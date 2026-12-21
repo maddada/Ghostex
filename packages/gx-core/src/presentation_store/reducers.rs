@@ -36,6 +36,12 @@ pub(super) fn upsert_session(
     if patch_done {
         overlays.session_patches.remove(&project_id, &session_id);
     }
+    // The daemon now owns this session row, so any optimistic pending row under the same id is
+    // replaced cleanly without a gap.
+    let settled_pending = overlays
+        .pending_sessions
+        .remove(&project_id, &session_id)
+        .is_some();
     // A locally closed session that the daemon now reports as stopped is no longer a live row the
     // hide has to keep out; what remains is the daemon's own stopped row (pinned, favorite, or
     // tagged), which the user must still be able to see.
@@ -51,7 +57,7 @@ pub(super) fn upsert_session(
         _ => true,
     };
     let hidden = overlays.is_session_hidden(&project_id, &session_id);
-    if (changed || patch_done || unhidden) && !hidden {
+    if (changed || patch_done || unhidden || settled_pending) && !hidden {
         summary.note_session_changed(key);
     }
 
@@ -86,6 +92,7 @@ pub(super) fn remove_session(
     let was_hidden = overlays.is_session_hidden(project_id, session_id);
     overlays.hidden_sessions.remove(project_id, session_id);
     overlays.session_patches.remove(project_id, session_id);
+    overlays.pending_sessions.remove(project_id, session_id);
     let Some(removed) = loaded.sessions.remove(project_id, session_id) else {
         return;
     };

@@ -51,8 +51,16 @@ const CLAUDE_SETTINGS_TIMEOUT: Duration = Duration::from_secs(5);
 /// exits answers at once (the reader drops pending requests), so this only stretches a slow boot.
 const CLAUDE_INIT_TIMEOUT: Duration = Duration::from_secs(180);
 
+#[path = "driver_claude_background_compaction.rs"]
+mod background;
 #[path = "driver_claude_rewind.rs"]
 mod rewind;
+
+/// Whether Background compaction is on (Settings > Extensions > Experimental); Native Codex asks
+/// too, for its own background compaction.
+pub(super) fn background_compaction_enabled() -> bool {
+    background::enabled()
+}
 
 struct ClaudeTransport {
     stdin: Mutex<Option<ChildStdin>>,
@@ -367,6 +375,8 @@ struct ClaudeState {
     /// Claude's guess at the user's next message after the last turn (`prompt_suggestion`), until
     /// the next turn starts (see [`PROMPT_SUGGESTION_ENV`]).
     prompt_suggestion: Option<String>,
+    /// The summary prepared beside the chat (driver_claude_background_compaction.rs).
+    background: background::BackgroundCompaction,
 }
 
 impl ClaudeState {
@@ -438,6 +448,7 @@ impl ClaudeState {
             resume_session_at: None,
             fresh_session_id: None,
             prompt_suggestion: None,
+            background: background::BackgroundCompaction::default(),
         }
     }
 
@@ -801,6 +812,14 @@ fn is_claude_auth_error(error_code: Option<&str>, text: &str) -> bool {
         || lower.contains("oauth token revoked")
         || lower.contains("please run /login")
         || (lower.contains("401") && lower.contains("authentication_error"))
+}
+
+/// Claude Code's words for a computer with no Claude login at all ("Not logged in · Please run
+/// /login"), as opposed to a login that expired or was revoked.
+///
+/// CDXC:AgentProviders 2026-12-10 WHY: the restart-and-replay on an auth error is for a stale in-memory token while a fresh login is on disk. Claude has already recorded the turn when it answers, so the replay on the resumed conversation is a second identical user turn; with no login at all the restart cannot help, and the fresh-install smoke's first chat showed the message twice, each with "Not logged in". The sign-in card's own flow restarts the session once a login is saved (session_chat_account_sign_in.rs), so nothing is retyped then either.
+fn claude_text_says_not_logged_in(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("not logged in")
 }
 
 /// Claude Code's words for a sign-in the server revoked ("OAuth token revoked", or the API's own
@@ -1172,12 +1191,24 @@ fn stop_claude_gracefully(
 /// SEE-ALSO: `promptSuggestion` in server/src/session_chat_options/detection.rs, packages/gx-chat-core/src/composer/next_message.rs.
 const PROMPT_SUGGESTION_ENV: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 
-fn spawn_and_init_claude(
+/// What starts a Native Claude: its program, flags and extra environment. The live chat and its
+/// background compaction copy (driver_claude_background_compaction.rs) start from the same flags,
+/// so the copy reads the same tools and settings and its summary hits the chat's prompt cache.
+struct ClaudeLaunch {
+    acp_envs: Vec<(String, String)>,
+    prog: String,
+    argv: Vec<String>,
+    prompt_suggestions: bool,
+    suggestions_on: bool,
+    /// The level to enforce once Claude is up; always Ask for a `--read-only` chat.
+    explicit_approval_level: Option<AcpApprovalLevel>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn claude_launch(
     spec: &AcpAgentSpec,
     parsed: &HostArgs,
     cwd: &str,
-    spool_session_id: &str,
-    record_target: Option<&super::child_lifetime::ChildRecordTarget>,
     resume_session_id: Option<&str>,
     fork_session: bool,
     model: Option<&str>,
@@ -1185,14 +1216,7 @@ fn spawn_and_init_claude(
     read_only: bool,
     explicit_approval_level: Option<AcpApprovalLevel>,
     state: &Arc<Mutex<ClaudeState>>,
-    turn_notify: &Arc<Condvar>,
-    activity: &ClaudeActivityReporter,
-    mode_sync_lock: &Arc<Mutex<()>>,
-    child_pid: &Arc<AtomicU32>,
-    active_transport: &Arc<Mutex<Option<Arc<ClaudeTransport>>>>,
-    process_gen: &Arc<AtomicU64>,
-    my_gen: u64,
-) -> Result<ClaudeProcess, String> {
+) -> Result<ClaudeLaunch, String> {
     let Some((acp_envs, prog, mut argv)) =
         build_acp_server_argv(spec, parsed.cli_command.as_deref(), &parsed.profile)
     else {
@@ -1260,7 +1284,10 @@ fn spawn_and_init_claude(
         argv.push("--effort".to_string());
         argv.push(effort.to_string());
     }
-    if super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog) {
+    let v2_coordinator = crate::coordinators::launched_as_v2_coordinator();
+    if (!v2_coordinator || parsed.profile.claude_chrome)
+        && super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog)
+    {
         argv.push("--chrome".to_string());
     }
     let suggestions_on = crate::agents::claude_prompt_suggestions::enabled();
@@ -1271,14 +1298,88 @@ fn spawn_and_init_claude(
         argv.push("--prompt-suggestions".to_string());
         argv.push("true".to_string());
     }
-    // A coordinator's Claude starts without its own question tool: a question goes to the user's
-    // Needs you instead (CDXC:Coordinators 2026-12-03 in coordinators/question_ping.rs).
-    if crate::coordinators::launched_as_coordinator() {
+    // A coordinator's Claude starts without its own question tool or built-in subagent/workflow
+    // tools: questions go to Needs you and delegated work goes to Ghostex worker threads
+    // (CDXC:Coordinators 2026-12-03 & 2026-12-09 in coordinators/question_ping.rs). Coordinator v2
+    // also trims the post-compaction floor via `--setting-sources user`, `--strict-mcp-config`,
+    // and the slim `--tools` whitelist while preserving Ghostex connectors and `/compact` (Q1094).
+    if v2_coordinator {
+        if super::claude_chrome::claude_cli_supports_setting_sources(Some(&prog)) {
+            argv.push("--setting-sources".to_string());
+            argv.push("user".to_string());
+        }
+        if super::claude_chrome::claude_cli_supports_strict_mcp_config(Some(&prog)) {
+            argv.push("--strict-mcp-config".to_string());
+        }
+        if super::claude_chrome::claude_cli_supports_tools(Some(&prog)) {
+            argv.push("--tools".to_string());
+            argv.push(crate::coordinators::CLAUDE_V2_COORDINATOR_TOOLS.to_string());
+        }
         argv.push("--disallowedTools".to_string());
-        argv.push(crate::coordinators::CLAUDE_QUESTION_TOOL.to_string());
+        argv.push(crate::coordinators::CLAUDE_V2_COORDINATOR_DISALLOWED_TOOLS.to_string());
+    } else if crate::coordinators::launched_as_coordinator() {
+        argv.push("--disallowedTools".to_string());
+        argv.push(crate::coordinators::CLAUDE_COORDINATOR_DISALLOWED_TOOLS.to_string());
     }
     // Last: `--mcp-config` and `--allowedTools` each take several values.
     argv.extend(crate::connectors::native_connector_tool_args("claude"));
+    Ok(ClaudeLaunch {
+        acp_envs,
+        prog,
+        argv,
+        prompt_suggestions,
+        suggestions_on,
+        explicit_approval_level,
+    })
+}
+
+fn spawn_and_init_claude(
+    spec: &AcpAgentSpec,
+    parsed: &HostArgs,
+    cwd: &str,
+    spool_session_id: &str,
+    record_target: Option<&super::child_lifetime::ChildRecordTarget>,
+    resume_session_id: Option<&str>,
+    fork_session: bool,
+    model: Option<&str>,
+    effort: Option<&str>,
+    read_only: bool,
+    explicit_approval_level: Option<AcpApprovalLevel>,
+    state: &Arc<Mutex<ClaudeState>>,
+    turn_notify: &Arc<Condvar>,
+    activity: &ClaudeActivityReporter,
+    mode_sync_lock: &Arc<Mutex<()>>,
+    child_pid: &Arc<AtomicU32>,
+    active_transport: &Arc<Mutex<Option<Arc<ClaudeTransport>>>>,
+    process_gen: &Arc<AtomicU64>,
+    my_gen: u64,
+) -> Result<ClaudeProcess, String> {
+    let ClaudeLaunch {
+        acp_envs,
+        prog,
+        argv,
+        prompt_suggestions,
+        suggestions_on,
+        explicit_approval_level,
+    } = claude_launch(
+        spec,
+        parsed,
+        cwd,
+        resume_session_id,
+        fork_session,
+        model,
+        effort,
+        read_only,
+        explicit_approval_level,
+        state,
+    )?;
+
+    // Background shells and agents end with the Claude that ran them.
+    state
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .background
+        .running_tasks = 0;
 
     let mut command = Command::new(&prog);
     // A resumed session's first request otherwise goes out before its MCP servers connect, and
@@ -1739,6 +1840,13 @@ fn spawn_and_init_claude(
                                 let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                                 s.compacting = false;
                                 s.compacting_started_at = None;
+                            } else if subtype == Some("background_tasks_changed") {
+                                let running = msg
+                                    .get("tasks")
+                                    .and_then(Value::as_array)
+                                    .map_or(0, Vec::len);
+                                let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                s.background.running_tasks = running;
                             }
                         }
                         "stream_event" => {
@@ -2066,6 +2174,7 @@ fn spawn_and_init_claude(
                                 } else if let Some(auth_err) = auth_error_text {
                                     if !s.active_turn_auth_retried
                                         && s.active_turn_user_msg.is_some()
+                                        && !claude_text_says_not_logged_in(&auth_err)
                                     {
                                         // Long-running Claude hosts can hold a stale in-memory
                                         // OAuth token even while cswap/disk holds a fresh one.
@@ -2694,25 +2803,24 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         let down_sig = shutting_down.clone();
         let ep_sig = endpoint.clone();
         let target_sig = record_target.clone();
+        let state_sig = state.clone();
         thread::spawn(move || {
-            while !down_sig.load(Ordering::Acquire) {
-                if super::host::termination_requested() {
-                    down_sig.store(true, Ordering::Release);
-                    if let Some(t) = transport_sig
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .take()
-                    {
-                        t.close_stdin();
-                    }
-                    let pid = pid_sig.swap(0, Ordering::AcqRel);
-                    super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
-                    if let Some(ep) = ep_sig.as_ref() {
-                        ep.close_channel();
-                    }
-                    std::process::exit(143);
+            if super::host::wait_for_termination(&down_sig) {
+                down_sig.store(true, Ordering::Release);
+                if let Some(t) = transport_sig
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .take()
+                {
+                    t.close_stdin();
                 }
-                thread::sleep(Duration::from_millis(50));
+                let pid = pid_sig.swap(0, Ordering::AcqRel);
+                super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
+                background::shut_down(&state_sig);
+                if let Some(ep) = ep_sig.as_ref() {
+                    ep.close_channel();
+                }
+                std::process::exit(143);
             }
         });
     }
@@ -2729,6 +2837,14 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     );
     let _ = std::io::stdout().flush();
     activity.sync();
+    background::start_watcher(background::Watcher {
+        spec: *spec,
+        parsed: parsed.clone(),
+        cwd: cwd.clone(),
+        state: state.clone(),
+        active_transport: active_transport.clone(),
+        shutting_down: shutting_down.clone(),
+    });
 
     // 3. Main `/api/agentChatChannel` long-poll loop.
     let mut switch_to_cli_requested = false;
@@ -3310,6 +3426,46 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             continue;
                         }
                     };
+                    if !is_working {
+                        match background::apply_before_send(
+                            &mut proc,
+                            spec,
+                            &parsed,
+                            &cwd,
+                            &spool_session_id,
+                            record_target.as_ref(),
+                            &state,
+                            &turn_notify,
+                            &activity,
+                            &mode_sync_lock,
+                            &child_pid,
+                            &active_transport,
+                            &process_gen,
+                            &text,
+                            !images.is_empty(),
+                        ) {
+                            background::Applied::Compacted => {
+                                let snap = state
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .snapshot_json();
+                                ep.ack(
+                                    id,
+                                    true,
+                                    json!({
+                                        "accepted": true,
+                                        "compacted": true,
+                                        "sessionId": snap["nativeSessionId"],
+                                        "transcriptPath": snap["transcriptPath"],
+                                        "childPid": snap["childPid"],
+                                    }),
+                                    None,
+                                );
+                                continue;
+                            }
+                            background::Applied::Switched | background::Applied::No => {}
+                        }
+                    }
                     if is_working && !interrupt {
                         let sid = state
                             .lock()
@@ -3552,6 +3708,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
     }
 
+    background::shut_down(&state);
     if switch_to_cli_requested {
         drop(signal_guard);
         let (sid, approval_level, read_only, carry_model, carry_effort) = {

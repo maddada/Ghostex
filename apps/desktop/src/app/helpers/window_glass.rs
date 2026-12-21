@@ -1090,17 +1090,19 @@ fn animated_glass_alpha(alpha: f32, light: bool) -> f32 {
 /// sidebar and by the chrome that belongs to its column (its resize divider, the floating panel's
 /// rail).
 pub(crate) fn sidebar_glass_tint() -> Hsla {
+    // The selected Space's colour, as the opaque fill takes it (helpers/space_tint.rs).
+    space_tinted(sidebar_glass_base(), SpaceTintPart::Chrome)
+}
+
+/// [`sidebar_glass_tint`] before the selected Space's colour.
+pub(crate) fn sidebar_glass_base() -> Hsla {
     let light = CHROME_LIGHT_APPEARANCE.load(Ordering::Relaxed);
     let alpha = if light {
         load_glass_alpha(&SIDEBAR_GLASS_PERCENT_LIGHT)
     } else {
         load_glass_alpha(&SIDEBAR_GLASS_PERCENT_DARK)
     };
-    // The selected Space's colour, as the opaque fill takes it (helpers/space_tint.rs).
-    space_tinted(
-        titlebar_background().opacity(animated_glass_alpha(alpha, light)),
-        SpaceTintPart::Chrome,
-    )
+    titlebar_background().opacity(animated_glass_alpha(alpha, light))
 }
 
 /// The workspace column's fill: under glass its own tint straight over the blurred desktop.
@@ -1186,8 +1188,7 @@ pub(crate) fn glass_lifted_opaque_surface(fallback: Hsla) -> Hsla {
 const GLASS_VEIL_ALPHA: f32 = 0.6;
 
 /// A dimming layer under glass (a scrim behind a card, a busy pane, a picture viewer): a veil of
-/// the work area's own colour instead of black, as Settings' nested dialogs dim their page
-/// (`nested_glass::nested_backdrop`). Glass off, `fallback`.
+/// the work area's own colour instead of black. Glass off, `fallback`.
 pub(crate) fn glass_veil(fallback: Hsla) -> Hsla {
     if window_glass_active() {
         workspace_background_color().opacity(GLASS_VEIL_ALPHA)

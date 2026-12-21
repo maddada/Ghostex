@@ -303,11 +303,21 @@ impl NativeChatView {
         } else if kind == "chart" {
             let source = text(&modal, "source");
             let fence = format!("```visual\n{source}\n```");
-            self.visual_card(format!("resource-modal-chart:{id}"), &fence, p, cx)
+            // Its Copy takes the real source while Broadcast mode masks the drawn one.
+            let real = modal["realSource"]
+                .as_str()
+                .map(|real| format!("```visual\n{real}\n```"));
+            self.visual_card(
+                format!("resource-modal-chart:{id}"),
+                &fence,
+                real.as_deref(),
+                p,
+                cx,
+            )
         } else {
             self.sync_modal_form_inputs(&id, window, cx);
             self.form_in_modal.set(true);
-            let card = self.question_form(&id, "", p, cx);
+            let card = self.question_form(&id, "", None, p, cx);
             self.form_in_modal.set(false);
             card
         };

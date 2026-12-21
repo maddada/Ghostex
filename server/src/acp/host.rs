@@ -44,14 +44,74 @@ const SPOOL_MAX_LINE_BYTES: usize = 16 * 1024;
 #[cfg(unix)]
 static SIGNAL_TERMINATE: AtomicBool = AtomicBool::new(false);
 
+/// Write end of the async-signal-safe self-pipe read by `acp-host-signal-watcher`.
 #[cfg(unix)]
-pub(super) fn termination_requested() -> bool {
-    SIGNAL_TERMINATE.load(Ordering::Acquire)
+static SIGNAL_WAKE_WRITE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// Broadcast channel woken by `acp-host-signal-watcher` on SIGTERM/SIGHUP/SIGINT and by
+/// `TerminationSignalGuard::drop` on clean exit.
+#[cfg(unix)]
+static SIGNAL_WAIT_LOCK: std::sync::LazyLock<(Mutex<u64>, std::sync::Condvar)> =
+    std::sync::LazyLock::new(|| (Mutex::new(0), std::sync::Condvar::new()));
+
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignalWatcherMode {
+    Unstarted,
+    SelfPipe,
+    PollingFallback,
+}
+
+#[cfg(unix)]
+static SIGNAL_WATCHER_MODE: Mutex<SignalWatcherMode> = Mutex::new(SignalWatcherMode::Unstarted);
+
+/// True only while the self-pipe watchdog thread is live and reading `SIGNAL_WAKE_WRITE_FD`.
+/// When false, `wait_for_termination` falls back to bounded 40ms waits instead of an unbounded
+/// condvar wait so termination waiters can never sleep forever.
+#[cfg(unix)]
+static SIGNAL_SELF_PIPE_READY: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+pub(super) fn notify_termination_waiters() {
+    let (lock, cv) = &*SIGNAL_WAIT_LOCK;
+    let mut seq = lock.lock().unwrap_or_else(|p| p.into_inner());
+    *seq = seq.wrapping_add(1);
+    cv.notify_all();
+}
+
+/// Blocks until either a termination signal arrives (`true`) or `shutting_down` becomes true
+/// (`false`). Uses zero-polling condvar waits while the self-pipe watchdog is live, and fails
+/// closed to a 40ms timed wait if the self-pipe is unavailable.
+#[cfg(unix)]
+pub(super) fn wait_for_termination(shutting_down: &AtomicBool) -> bool {
+    let (lock, cv) = &*SIGNAL_WAIT_LOCK;
+    let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    loop {
+        if SIGNAL_TERMINATE.load(Ordering::Acquire) {
+            return true;
+        }
+        if shutting_down.load(Ordering::Acquire) {
+            return false;
+        }
+        if SIGNAL_SELF_PIPE_READY.load(Ordering::Acquire) {
+            guard = cv.wait(guard).unwrap_or_else(|p| p.into_inner());
+        } else {
+            let (next_guard, _) = cv
+                .wait_timeout(guard, Duration::from_millis(40))
+                .unwrap_or_else(|p| p.into_inner());
+            guard = next_guard;
+        }
+    }
 }
 
 #[cfg(unix)]
 extern "C" fn handle_termination_signal(_signal: libc::c_int) {
     SIGNAL_TERMINATE.store(true, Ordering::SeqCst);
+    let fd = SIGNAL_WAKE_WRITE_FD.load(Ordering::Relaxed);
+    if fd >= 0 {
+        let byte = 1_u8;
+        let _ = unsafe { libc::write(fd, (&byte as *const u8).cast(), 1) };
+    }
 }
 
 /// Which installed guard the unhandled-termination watchdog belongs to; a dropped guard bumps it.
@@ -59,25 +119,114 @@ extern "C" fn handle_termination_signal(_signal: libc::c_int) {
 static SIGNAL_GUARD_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// How long a termination signal may go unanswered before the host exits on its own. A driver's
-/// signal thread acts within 50 ms and spends at most about a second stopping the agent.
+/// signal thread acts immediately on the signal wake and spends at most about a second stopping
+/// the agent.
 #[cfg(unix)]
 const UNHANDLED_TERMINATION_EXIT_AFTER: Duration = Duration::from_secs(3);
 
-pub(super) struct TerminationSignalGuard;
+pub(super) struct TerminationSignalGuard {
+    #[cfg(unix)]
+    installed: bool,
+}
 
 impl TerminationSignalGuard {
     pub(super) fn install() -> Self {
         #[cfg(unix)]
-        unsafe {
-            SIGNAL_TERMINATE.store(false, Ordering::SeqCst);
-            let handler = handle_termination_signal as extern "C" fn(libc::c_int);
-            libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
-            libc::signal(libc::SIGHUP, handler as libc::sighandler_t);
-            libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+        {
+            if !Self::ensure_signal_watcher() {
+                eprintln!(
+                    "[Native] Could not start termination watchdog; leaving default signal handlers active."
+                );
+                return Self { installed: false };
+            }
+            SIGNAL_GUARD_GENERATION.fetch_add(1, Ordering::AcqRel);
+            unsafe {
+                SIGNAL_TERMINATE.store(false, Ordering::SeqCst);
+                let handler = handle_termination_signal as extern "C" fn(libc::c_int);
+                libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
+                libc::signal(libc::SIGHUP, handler as libc::sighandler_t);
+                libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+            }
+            Self { installed: true }
         }
-        #[cfg(unix)]
-        Self::watch_for_unhandled_termination();
-        Self
+        #[cfg(not(unix))]
+        {
+            Self {}
+        }
+    }
+
+    #[cfg(unix)]
+    fn wait_for_unhandled_termination_or_exit() {
+        notify_termination_waiters();
+        if !SIGNAL_TERMINATE.load(Ordering::Acquire) {
+            return;
+        }
+        let active_gen = SIGNAL_GUARD_GENERATION.load(Ordering::Acquire);
+        let deadline = std::time::Instant::now() + UNHANDLED_TERMINATION_EXIT_AFTER;
+        let (lock, cv) = &*SIGNAL_WAIT_LOCK;
+        let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if !SIGNAL_TERMINATE.load(Ordering::Acquire)
+                || SIGNAL_GUARD_GENERATION.load(Ordering::Acquire) != active_gen
+            {
+                break;
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                drop(guard);
+                eprintln!(
+                    "[Native] Stopping: a termination signal arrived while the agent was still starting."
+                );
+                std::process::exit(143);
+            }
+            let (next_guard, _) = cv
+                .wait_timeout(guard, deadline.saturating_duration_since(now))
+                .unwrap_or_else(|p| p.into_inner());
+            guard = next_guard;
+        }
+    }
+
+    #[cfg(unix)]
+    fn run_polling_watchdog() -> ! {
+        loop {
+            if SIGNAL_TERMINATE.load(Ordering::Acquire) {
+                Self::wait_for_unhandled_termination_or_exit();
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[cfg(unix)]
+    fn open_signal_self_pipe() -> Result<(libc::c_int, libc::c_int), std::io::Error> {
+        let mut fds = [-1 as libc::c_int; 2];
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let read_fd = fds[0];
+        let write_fd = fds[1];
+        let configure_result: Result<(), std::io::Error> = unsafe {
+            if libc::fcntl(read_fd, libc::F_SETFD, libc::FD_CLOEXEC) == -1
+                || libc::fcntl(write_fd, libc::F_SETFD, libc::FD_CLOEXEC) == -1
+            {
+                Err(std::io::Error::last_os_error())
+            } else {
+                let flags = libc::fcntl(write_fd, libc::F_GETFL);
+                if flags < 0 || libc::fcntl(write_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) == -1
+                {
+                    Err(std::io::Error::last_os_error())
+                } else {
+                    Ok(())
+                }
+            }
+        };
+        if let Err(err) = configure_result {
+            unsafe {
+                libc::close(read_fd);
+                libc::close(write_fd);
+            }
+            return Err(err);
+        }
+        Ok((read_fd, write_fd))
     }
 
     /// CDXC:AgentProviders 2026-11-27 WHY (GitHub #786 follow-up):
@@ -89,47 +238,119 @@ impl TerminationSignalGuard {
     /// `UNHANDLED_TERMINATION_EXIT_AFTER`. The agent it may have started is stopped by the
     /// `acp-child-watch` process (and `PR_SET_PDEATHSIG` on Linux) that already covers a host
     /// that dies hard (child_lifetime.rs).
+    ///
+    /// Uses an async-signal-safe self-pipe instead of polling `thread::sleep` so idle hosts stay
+    /// at zero timer wakeups while still acting immediately when a signal arrives. If creating or
+    /// configuring the self-pipe fails (or the reader ever exits unexpectedly), logs a one-time
+    /// warning and falls back to the legacy 50ms polling watchdog and 40ms timed waits in
+    /// `wait_for_termination`; if thread spawning itself fails, returns `false` so `install()`
+    /// leaves `SIG_DFL` intact instead of installing handlers that could hang silently.
     #[cfg(unix)]
-    fn watch_for_unhandled_termination() {
-        let generation = SIGNAL_GUARD_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
-        let _ = thread::Builder::new()
-            .name("acp-host-termination-watchdog".to_string())
-            .spawn(move || {
-                let mut requested_at: Option<std::time::Instant> = None;
-                loop {
-                    thread::sleep(Duration::from_millis(100));
-                    if SIGNAL_GUARD_GENERATION.load(Ordering::Acquire) != generation {
-                        return;
-                    }
-                    if !termination_requested() {
-                        requested_at = None;
-                        continue;
-                    }
-                    let since = *requested_at.get_or_insert_with(std::time::Instant::now);
-                    if since.elapsed() >= UNHANDLED_TERMINATION_EXIT_AFTER {
+    fn ensure_signal_watcher() -> bool {
+        let mut mode = SIGNAL_WATCHER_MODE
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        match *mode {
+            SignalWatcherMode::SelfPipe if SIGNAL_SELF_PIPE_READY.load(Ordering::Acquire) => {
+                return true;
+            }
+            SignalWatcherMode::PollingFallback => return true,
+            _ => {}
+        }
+
+        let pipe_err = match Self::open_signal_self_pipe() {
+            Ok((read_fd, write_fd)) => {
+                SIGNAL_WAKE_WRITE_FD.store(write_fd, Ordering::Release);
+                let spawned = thread::Builder::new()
+                    .name("acp-host-termination-watchdog".to_string())
+                    .spawn(move || {
+                        let mut buf = [0_u8; 64];
+                        let exit_reason = loop {
+                            let n =
+                                unsafe { libc::read(read_fd, buf.as_mut_ptr().cast(), buf.len()) };
+                            if n < 0 {
+                                let err = std::io::Error::last_os_error();
+                                if err.kind() == std::io::ErrorKind::Interrupted {
+                                    continue;
+                                }
+                                break format!("read error: {err}");
+                            }
+                            if n == 0 {
+                                break "unexpected EOF".to_string();
+                            }
+                            Self::wait_for_unhandled_termination_or_exit();
+                        };
+                        // Self-pipe unexpectedly closed: switch waiters to 40ms bounded waits and
+                        // continue on this thread as the 50ms polling watchdog so neither waiters
+                        // nor the startup-hang watchdog are ever lost.
+                        SIGNAL_SELF_PIPE_READY.store(false, Ordering::Release);
+                        SIGNAL_WAKE_WRITE_FD.store(-1, Ordering::Release);
+                        {
+                            let mut state = SIGNAL_WATCHER_MODE
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner());
+                            *state = SignalWatcherMode::PollingFallback;
+                        }
+                        notify_termination_waiters();
+                        unsafe {
+                            libc::close(read_fd);
+                        }
                         eprintln!(
-                            "[Native] Stopping: a termination signal arrived while the agent was still starting."
+                            "[Native] Termination self-pipe reader ended ({exit_reason}); switching to 50ms polling watchdog."
                         );
-                        std::process::exit(143);
-                    }
+                        Self::run_polling_watchdog();
+                    });
+                if spawned.is_ok() {
+                    SIGNAL_SELF_PIPE_READY.store(true, Ordering::Release);
+                    *mode = SignalWatcherMode::SelfPipe;
+                    return true;
                 }
-            });
+                SIGNAL_WAKE_WRITE_FD.store(-1, Ordering::Release);
+                unsafe {
+                    libc::close(read_fd);
+                    libc::close(write_fd);
+                }
+                return false;
+            }
+            Err(err) => err,
+        };
+
+        // Self-pipe could not be created (e.g. FD exhaustion); log once and fall back to the
+        // legacy 50ms polling watchdog and 40ms timed `wait_for_termination` waits.
+        SIGNAL_SELF_PIPE_READY.store(false, Ordering::Release);
+        let spawned = thread::Builder::new()
+            .name("acp-host-termination-watchdog-poll".to_string())
+            .spawn(|| Self::run_polling_watchdog());
+        if spawned.is_ok() {
+            eprintln!(
+                "[Native] Termination self-pipe unavailable ({pipe_err}); falling back to 50ms polling watchdog."
+            );
+            *mode = SignalWatcherMode::PollingFallback;
+            return true;
+        }
+        false
     }
 }
 
 impl Drop for TerminationSignalGuard {
     fn drop(&mut self) {
         #[cfg(unix)]
-        unsafe {
-            SIGNAL_GUARD_GENERATION.fetch_add(1, Ordering::AcqRel);
-            libc::signal(libc::SIGTERM, libc::SIG_DFL);
-            libc::signal(libc::SIGHUP, libc::SIG_DFL);
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-            SIGNAL_TERMINATE.store(false, Ordering::SeqCst);
+        {
+            if self.installed {
+                unsafe {
+                    SIGNAL_GUARD_GENERATION.fetch_add(1, Ordering::AcqRel);
+                    libc::signal(libc::SIGTERM, libc::SIG_DFL);
+                    libc::signal(libc::SIGHUP, libc::SIG_DFL);
+                    libc::signal(libc::SIGINT, libc::SIG_DFL);
+                    SIGNAL_TERMINATE.store(false, Ordering::SeqCst);
+                }
+            }
+            notify_termination_waiters();
         }
     }
 }
 
+#[derive(Clone)]
 pub(super) struct HostArgs {
     pub(super) family: String,
     pub(super) cli_command: Option<String>,
@@ -236,6 +457,7 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                 }
             }
             "--gbot-chat" => profile.gbot_chat = true,
+            "--full-gbot-connectors" => profile.full_gbot_connectors = true,
             "--gbot-api-chat" => profile.gbot_api_chat = true,
             "--gbot-computer-use-off" => profile.gbot_computer_use_off = true,
             "--lean-worker" => profile.lean_worker = true,
@@ -266,6 +488,14 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                 if let Some(folder) = args.get(i).map(|s| s.trim()).filter(|s| !s.is_empty()) {
                     profile.claude_add_dirs.push(folder.to_string());
                 }
+            }
+            "--claude-config-dir" => {
+                i += 1;
+                profile.claude_config_dir = args
+                    .get(i)
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
             }
             "--custom-agent" => {
                 i += 1;
@@ -314,6 +544,36 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
         channel_secret_file,
         profile,
     })
+}
+
+/// CDXC:SideChats 2026-12-09 WHY:
+/// A fork (a side chat or Fork) of a Native chat on the generic host opens a copy of the conversation through ACP `session/fork` (Antigravity 1.5 advertises `sessionCapabilities.fork`), which answers with the copy's id, ready for prompts. An agent without it is refused, never resumed in place: the side chat's questions would land in the main conversation.
+/// SEE-ALSO: server/src/agents/fork.rs (the Antigravity arm), acp/driver_grok/process.rs (Grok's own fork call).
+fn fork_conversation(
+    transport: &AcpTransport,
+    supported: bool,
+    source_id: &str,
+    cwd: &str,
+    params: Value,
+) -> Result<Value, String> {
+    if !supported {
+        return Err(
+            "This agent can't copy a conversation, so the side chat or fork could not start."
+                .to_string(),
+        );
+    }
+    let result = transport.call("session/fork", params, ACP_LOAD_TIMEOUT)?;
+    let fork_id = result
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != source_id);
+    if fork_id.is_none() {
+        return Err(format!(
+            "The agent did not return a new conversation for the fork of {source_id} in {cwd}."
+        ));
+    }
+    Ok(result)
 }
 
 pub(super) fn now_ms() -> i64 {
@@ -405,13 +665,16 @@ impl GxserverEndpoint {
         timeout: Duration,
     ) -> Result<Value, String> {
         let url = format!("{}{path}", self.base_url);
-        let agent: ureq::Agent = crate::http_agent::config()
-            .http_status_as_error(false)
+        // CDXC:ServerDaemon 2026-12-08 WHY: a new agent per call opened (and on drop closed) one TCP
+        // connection per report and per chat-channel poll, about one a second per running session:
+        // ~11 new loopback connections a second on a busy computer, 2,000 sockets in TIME_WAIT and a
+        // /proc/net/tcp of 2,800 lines for every client's listener-owner check to read. One shared
+        // agent keeps its connections alive between calls; the time limit is set per request.
+        let mut req = crate::http_agent::answering_agent()
+            .post(&url)
+            .config()
             .timeout_global(Some(timeout))
             .build()
-            .into();
-        let mut req = agent
-            .post(&url)
             .header("Content-Type", "application/json")
             .header(
                 GXSERVER_PROTOCOL_HEADER,
@@ -660,6 +923,24 @@ impl GxserverEndpoint {
         let _ = self.post_json("/api/agentChatChannel", body, Duration::from_secs(3));
     }
 
+    /// Tells gxserver the agent refused to start because it is updating, and the host is waiting
+    /// to start it again (acp/agent_updating.rs).
+    pub(super) fn report_agent_updating(&self, family: &str) {
+        let mut params = json!({
+            "action": "agentUpdating",
+            "sessionRef": self.session_ref,
+            "family": family,
+        });
+        if let Some(secret) = self.channel_secret.as_deref() {
+            params["channelSecret"] = json!(secret);
+        }
+        let body = json!({
+            "requestId": format!("acp-agent-updating-{}", now_ms()),
+            "params": params,
+        });
+        let _ = self.post_json("/api/agentChatChannel", body, Duration::from_secs(3));
+    }
+
     pub(super) fn report_startup_error(&self, family: &str, message: &str, is_auth: bool) {
         let trimmed = message.trim();
         if trimmed.is_empty() {
@@ -690,6 +971,8 @@ pub(super) fn extract_jsonrpc_error_message(error: &Value, fallback: &str) -> St
     error
         .pointer("/data/message")
         .and_then(Value::as_str)
+        // OMP puts its own words under `data.details` and only "Internal error" in `message`.
+        .or_else(|| error.pointer("/data/details").and_then(Value::as_str))
         .or_else(|| error.get("data").and_then(Value::as_str))
         .or_else(|| error.get("message").and_then(Value::as_str))
         .map(str::trim)
@@ -1162,6 +1445,9 @@ struct HostState {
     /// When the current turn's prompt went to the agent (`turn_quiet.rs` counts quiet from here).
     turn_started_at_ms: i64,
     child_exited: bool,
+    /// Why the last turn failed when the agent said it isn't signed in (the chat's sign-in card,
+    /// session_chat_agent_sign_in.rs); cleared when the next turn starts.
+    last_auth_error: Option<String>,
 }
 
 impl HostState {
@@ -1206,6 +1492,7 @@ impl HostState {
             last_event_at_ms: now_ms(),
             turn_started_at_ms: now_ms(),
             child_exited: false,
+            last_auth_error: None,
         }
     }
 
@@ -1312,6 +1599,7 @@ impl HostState {
             "lastEventAtMs": self.last_event_at_ms,
             "transcriptPath": transcript_path,
             "childExited": self.child_exited,
+            "authError": self.last_auth_error,
         })
     }
 }
@@ -2043,7 +2331,9 @@ fn resync_native_mode_if_drifted(
             || s.current_mode
                 .as_deref()
                 .is_some_and(is_auto_or_bypass_mode_id);
-        (expected != AcpApprovalLevel::Auto && still_in_auto).then_some(s.approval_level)
+        let auto_expected = expected == AcpApprovalLevel::Auto
+            || super::antigravity_review::runs_native_auto_at(&s.family, expected);
+        (!auto_expected && still_in_auto).then_some(s.approval_level)
     };
     if let Some(level) = target_level {
         if let Err(err) = apply_approval_level_and_sync_native_mode_locked(transport, state, level)
@@ -2243,7 +2533,7 @@ pub(super) fn exec_interactive_cli(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> i32 {
-    let (envs, program, args) = build_cli_switch_argv_with_options(
+    let (mut envs, program, mut args) = build_cli_switch_argv_with_options(
         spec,
         cli_command,
         native_session_id,
@@ -2254,6 +2544,9 @@ pub(super) fn exec_interactive_cli(
         model,
         effort,
     );
+    if spec.family == "codex" {
+        crate::codex_workers::apply(&mut envs, &program, &mut args, native_session_id);
+    }
     println!(
         "\r\nSwitching to interactive {} terminal...",
         spec.display_name
@@ -2305,6 +2598,15 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 2;
     };
+    // The owner's Claude profile folder is this host's too, so its transcript, resume and task
+    // lookups read that profile (claude_config_dir.rs). Set before any thread starts.
+    if parsed.profile.account_wrapper.is_none() && parsed.profile.hub_id.is_none() {
+        if let Some((key, folder)) =
+            super::claude_config_dir::launch_env(&parsed.family, &parsed.profile, &[])
+        {
+            std::env::set_var(key, folder);
+        }
+    }
     let gx_paths = crate::paths::get_gxserver_paths(None);
     let _host_lock = match super::host_lock::acquire_for_current_session(&gx_paths) {
         super::host_lock::AcquireResult::NotApplicable => None,
@@ -2340,6 +2642,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     crate::agent_model_catalog::adopt_cached_copy(&gx_paths);
+    crate::agent_model_catalog::follow_cached_copy(&gx_paths);
     if spec.family == "claude" {
         return super::driver_claude::run(spec, parsed);
     }
@@ -2352,19 +2655,59 @@ pub fn run(args: &[String]) -> i32 {
     if spec.family == "grok" {
         return super::driver_grok::run(spec, parsed);
     }
-    if spec.family == "cursor" {
-        return super::driver_cursor::run(spec, parsed);
-    }
     if spec.family == "pi" {
         return super::driver_pi::run(spec, parsed);
     }
     if spec.family == "muse" {
         return super::driver_muse::run(spec, parsed);
     }
+    let endpoint = GxserverEndpoint::from_env_or_secret_file(parsed.channel_secret_file.as_deref());
+    run_waiting_for_updates(spec, &parsed, endpoint)
+}
+
+/// What [`run_generic`] answers when its agent refused to start because it is updating itself
+/// (acp/agent_updating.rs). Never a process exit code.
+const EXIT_AGENT_UPDATING: i32 = i32::MIN + 75;
+
+/// Runs the generic Native host, starting its agent again every
+/// [`super::agent_updating::UPDATE_RETRY_EVERY`] while the agent says it is updating, so the
+/// message queued in gxserver goes out once the update is done (CDXC:AgentProviders 2026-12-15 in
+/// agent_updating.rs). The endpoint is read once: its channel secret file is gone after the first
+/// read.
+fn run_waiting_for_updates(
+    spec: &'static AcpAgentSpec,
+    parsed: &HostArgs,
+    endpoint: Option<GxserverEndpoint>,
+) -> i32 {
+    let first_start = std::time::Instant::now();
+    loop {
+        let code = run_generic(spec, parsed, endpoint.clone(), first_start.elapsed());
+        if code != EXIT_AGENT_UPDATING {
+            return code;
+        }
+        if let Some(ep) = endpoint.as_ref() {
+            ep.report_agent_updating(spec.family);
+        }
+        println!(
+            "Ghostex Native Host · {} · Updating; starting it again when the update is done...",
+            spec.display_name
+        );
+        let _ = std::io::stdout().flush();
+        thread::sleep(super::agent_updating::UPDATE_RETRY_EVERY);
+    }
+}
+
+/// One start of the generic Native host (every family without a driver of its own), and its run
+/// until the chat ends.
+fn run_generic(
+    spec: &'static AcpAgentSpec,
+    parsed: &HostArgs,
+    endpoint: Option<GxserverEndpoint>,
+    waited_for_update: Duration,
+) -> i32 {
     let cwd_path = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cwd = cwd_path.to_string_lossy().to_string();
     let writable_roots = canonicalize_writable_roots(&cwd_path, &parsed.writable_roots);
-    let endpoint = GxserverEndpoint::from_env_or_secret_file(parsed.channel_secret_file.as_deref());
     let spool_session_id = endpoint
         .as_ref()
         .map(|ep| ep.session_id.clone())
@@ -2515,18 +2858,15 @@ pub fn run(args: &[String]) -> i32 {
         let ep_sig = endpoint.clone();
         let target_sig = record_target.clone();
         thread::spawn(move || {
-            while !down_sig.load(Ordering::Acquire) {
-                if SIGNAL_TERMINATE.load(Ordering::Acquire) {
-                    down_sig.store(true, Ordering::Release);
-                    t_sig.close_stdin();
-                    let pid = pid_sig.swap(0, Ordering::AcqRel);
-                    super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
-                    if let Some(ep) = ep_sig.as_ref() {
-                        ep.close_channel();
-                    }
-                    std::process::exit(143);
+            if wait_for_termination(&down_sig) {
+                down_sig.store(true, Ordering::Release);
+                t_sig.close_stdin();
+                let pid = pid_sig.swap(0, Ordering::AcqRel);
+                super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
+                if let Some(ep) = ep_sig.as_ref() {
+                    ep.close_channel();
                 }
-                thread::sleep(Duration::from_millis(50));
+                std::process::exit(143);
             }
         });
     }
@@ -2640,9 +2980,17 @@ pub fn run(args: &[String]) -> i32 {
                                     &st_out.lock().unwrap_or_else(|p| p.into_inner()).family,
                                     eval_level,
                                 );
+                                let person_only = super::antigravity_review::person_only_reason(
+                                    &st_out.lock().unwrap_or_else(|p| p.into_inner()).family,
+                                    &params,
+                                );
                                 match if family_asks {
                                     PermissionDecision::AskUser {
                                         reason: Some(super::FX_HELD_BACK_ASK_REASON.to_string()),
+                                    }
+                                } else if let Some(reason) = person_only {
+                                    PermissionDecision::AskUser {
+                                        reason: Some(reason),
                                     }
                                 } else {
                                     evaluate_permission(
@@ -2845,8 +3193,12 @@ pub fn run(args: &[String]) -> i32 {
                                         let expected =
                                             s.in_flight_target_level.unwrap_or(s.approval_level);
                                         if is_auto_or_bypass_mode_id(mode_id) {
-                                            s.native_auto_active = true;
-                                            expected != AcpApprovalLevel::Auto
+                                            let full_on_auto =
+                                                super::antigravity_review::runs_native_auto_at(
+                                                    &s.family, expected,
+                                                ) && mode_id == "auto";
+                                            s.native_auto_active = !full_on_auto;
+                                            expected != AcpApprovalLevel::Auto && !full_on_auto
                                         } else {
                                             s.native_auto_active = false;
                                             false
@@ -3001,7 +3353,7 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     // 1. Initialize ACP protocol.
-    let init_params = json!({
+    let mut init_params = json!({
         "protocolVersion": 1,
         "clientCapabilities": {
             "fs": { "readTextFile": false, "writeTextFile": false },
@@ -3010,6 +3362,9 @@ pub fn run(args: &[String]) -> i32 {
         },
         "clientInfo": crate::acp::client_info(),
     });
+    if let Some(meta) = super::antigravity_review::client_capabilities_meta(spec.family) {
+        init_params["clientCapabilities"]["_meta"] = meta;
+    }
     let init_result = match transport.call("initialize", init_params, ACP_RPC_TIMEOUT) {
         Ok(res) => res,
         Err(err) => {
@@ -3030,6 +3385,17 @@ pub fn run(args: &[String]) -> i32 {
                 None => message,
             };
             eprintln!("Native host initialize failed: {message}");
+            let message = match super::agent_updating::on_start_failure(
+                spec.family,
+                &message,
+                waited_for_update,
+            ) {
+                super::agent_updating::StartFailure::WaitForUpdate => {
+                    stop_child_gracefully(&transport, &mut child, &mut child_lifetime, &child_pid);
+                    return EXIT_AGENT_UPDATING;
+                }
+                super::agent_updating::StartFailure::Report(message) => message,
+            };
             report_driver_startup_error(
                 endpoint.as_ref(),
                 spec.family,
@@ -3064,11 +3430,28 @@ pub fn run(args: &[String]) -> i32 {
         }
         params
     };
-    let session_result = if let Some(resume_id) = parsed.resume_session_id.as_deref() {
+    // Ghostex's connector tools (connectors/agent/launch.rs); none for other families.
+    let mcp_servers = crate::connectors::acp_connector_mcp_servers(spec.family);
+    let supports_session_fork = init_result
+        .pointer("/agentCapabilities/sessionCapabilities/fork")
+        .is_some_and(|v| !v.is_null() && v.as_bool() != Some(false));
+    let session_result = if let (Some(source_id), true) =
+        (parsed.resume_session_id.as_deref(), parsed.fork_session)
+    {
+        fork_conversation(
+            &transport,
+            supports_session_fork,
+            source_id,
+            &cwd,
+            with_meta(
+                json!({ "sessionId": source_id, "cwd": cwd, "mcpServers": mcp_servers.clone() }),
+            ),
+        )
+    } else if let Some(resume_id) = parsed.resume_session_id.as_deref() {
         let load_params = with_meta(json!({
             "sessionId": resume_id,
             "cwd": cwd,
-            "mcpServers": [],
+            "mcpServers": mcp_servers.clone(),
         }));
         let attach_id = |mut res: Value| {
             if res.get("sessionId").is_none() {
@@ -3096,7 +3479,7 @@ pub fn run(args: &[String]) -> i32 {
     } else {
         transport.call(
             "session/new",
-            with_meta(json!({ "cwd": cwd, "mcpServers": [] })),
+            with_meta(json!({ "cwd": cwd, "mcpServers": mcp_servers })),
             ACP_RPC_TIMEOUT,
         )
     };
@@ -3108,6 +3491,20 @@ pub fn run(args: &[String]) -> i32 {
         Ok(res) => res,
         Err(err) => {
             eprintln!("Native session open failed: {err}");
+            let err =
+                match super::agent_updating::on_start_failure(spec.family, &err, waited_for_update)
+                {
+                    super::agent_updating::StartFailure::WaitForUpdate => {
+                        stop_child_gracefully(
+                            &transport,
+                            &mut child,
+                            &mut child_lifetime,
+                            &child_pid,
+                        );
+                        return EXIT_AGENT_UPDATING;
+                    }
+                    super::agent_updating::StartFailure::Report(err) => err,
+                };
             let is_auth = super::startup_error::looks_like_auth_error(&err);
             // A profile chat's sign-in card points at the profile's row in Settings
             // (startup_error.rs reads the sentence the message starts with).
@@ -4037,6 +4434,7 @@ pub fn run(args: &[String]) -> i32 {
                         s.working = true;
                         s.turn_started_at_ms = now_ms();
                         s.last_turn_interrupted = false;
+                        s.last_auth_error = None;
                         if !is_mid_turn {
                             s.clear_live_turn_output();
                         }
@@ -4128,6 +4526,17 @@ pub fn run(args: &[String]) -> i32 {
                                 let reply = s.turn_reply_text.clone();
                                 s.working = false;
                                 let cancelled = was_cancelled || s.last_turn_interrupted;
+                                // A turn the agent refused because it isn't signed in (OMP's "No
+                                // model selected. Use /login…", agy's `auth_required`) shows the
+                                // chat's sign-in card instead of ending without a word.
+                                s.last_auth_error = res
+                                    .as_ref()
+                                    .err()
+                                    .filter(|err| {
+                                        !cancelled
+                                            && super::startup_error::looks_like_auth_error(err)
+                                    })
+                                    .cloned();
                                 if cancelled {
                                     s.last_turn_interrupted = true;
                                 }

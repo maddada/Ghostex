@@ -42,15 +42,19 @@ fn escape(text: &str) -> String {
 }
 
 fn page(error: Option<&str>) -> String {
-    let title = if error.is_some() {
-        "Couldn't connect Composio"
-    } else {
-        "Composio is connected"
-    };
-    let body = match error {
-        Some(error) => escape(error),
-        None => "Composio is connected. You can close this tab and go back to Ghostex.".to_string(),
-    };
+    match error {
+        Some(error) => result_page("Couldn't connect Composio", error),
+        None => result_page(
+            "Composio is connected",
+            "Composio is connected. You can close this tab and go back to Ghostex.",
+        ),
+    }
+}
+
+/// The small page a browser sign-in ends on: `title` and one line of `body` (escaped here).
+pub(in crate::connectors) fn result_page(title: &str, body: &str) -> String {
+    let title = escape(title);
+    let body = escape(body);
     format!(
         r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · Ghostex</title>
@@ -68,7 +72,7 @@ fn page(error: Option<&str>) -> String {
     )
 }
 
-fn html_response(status: StatusCode, html: String) -> RoutedResponse {
+pub(in crate::connectors) fn html_response(status: StatusCode, html: String) -> RoutedResponse {
     let mut response = Response::new(Body::from(html));
     *response.status_mut() = status;
     response.headers_mut().insert(
@@ -98,7 +102,8 @@ pub(crate) async fn serve_oauth_redirect(
     let mut oauth_state = None;
     let mut error = None;
     let mut error_description = None;
-    for (key, value) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+    let query = query.unwrap_or_default();
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
         match key.as_ref() {
             "code" => code = Some(value.into_owned()),
             "state" => oauth_state = Some(value.into_owned()),
@@ -125,6 +130,13 @@ pub(crate) async fn serve_oauth_redirect(
     .ok()
     .flatten();
     let Some(workspace) = workspace else {
+        // A sign-in this computer started for the main computer for connectors finishes there.
+        if let Some((status, html)) =
+            super::super::main_computer::finish_oauth_elsewhere(&state, query).await
+        {
+            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
+            return html_response(status, html);
+        }
         return html_response(StatusCode::BAD_REQUEST, page(Some(STALE_LINK)));
     };
     let mut failure = error_description.or(error);

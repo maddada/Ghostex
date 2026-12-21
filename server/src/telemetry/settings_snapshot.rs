@@ -303,7 +303,11 @@ fn other_property_spec(key: &str) -> Option<PropertySpec> {
         "linux_distro_version" => PropertySpec::Version,
         "linux_desktop" => PropertySpec::Enum(taxonomy::LINUX_DESKTOPS),
         "linux_session" => PropertySpec::Enum(taxonomy::LINUX_SESSION_TYPES),
-        "linux_wsl" | "boosts_on" => PropertySpec::Bool,
+        "linux_wsl"
+        | "boosts_on"
+        | "app_update_auto_install"
+        | "app_update_available"
+        | "app_update_major_behind" => PropertySpec::Bool,
         "remote_machine_count" => PropertySpec::Number,
         "workspace_count"
         | "custom_boost_count"
@@ -658,6 +662,11 @@ pub struct SnapshotFacts {
     /// Installed official Store extensions with their version.
     pub store_extensions: Vec<(String, String)>,
     pub custom_extensions_installed: usize,
+    /// Whether "Keep this machine up to date" (install Ghostex updates by itself) is on.
+    pub app_update_auto_install: bool,
+    /// What the app last said about a newer Ghostex: `None` when it has not answered since
+    /// gxserver started (no app open, a gxserver-only computer), left out rather than sent as false.
+    pub app_update: Option<crate::app_update::KnownAppUpdate>,
 }
 
 pub fn snapshot_properties(
@@ -751,6 +760,24 @@ pub fn snapshot_properties(
         "custom_extensions_installed",
         PropertyValue::Enum(taxonomy::count_bucket(facts.custom_extensions_installed)),
     ));
+    /*
+    CDXC:Telemetry 2026-12-07 DECISION:
+    User approved Q4 (Dec 2026 update audit: 167 installs on 10.x/11.x): measure the updater so an audit can tell "ignored the Update button" from "never saw an update" and see who installs updates by themselves. Only booleans: whether a newer release is known, whether it is a newer major version, and whether "Keep this machine up to date" is on; never a version, URL or path.
+    */
+    properties.push((
+        "app_update_auto_install",
+        PropertyValue::Bool(facts.app_update_auto_install),
+    ));
+    if let Some(update) = facts.app_update {
+        properties.push((
+            "app_update_available",
+            PropertyValue::Bool(update.available),
+        ));
+        properties.push((
+            "app_update_major_behind",
+            PropertyValue::Bool(update.major_behind),
+        ));
+    }
     let modes = super::capture::resolve_install_session_modes(settings);
     properties.push(("antigravity_mode", PropertyValue::Enum(modes.antigravity)));
     properties.push(("claude_mode", PropertyValue::Enum(modes.claude)));

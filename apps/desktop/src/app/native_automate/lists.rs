@@ -72,18 +72,22 @@ impl NativeAutomateView {
     ) -> AnyElement {
         let selected_index = self.selected_automation_index(state);
         let all = self.is_all_projects();
+        let mut unread_counts: std::collections::HashMap<&str, usize> =
+            std::collections::HashMap::new();
+        for run in &state.runs {
+            if run.is_unread && !run.is_archived {
+                *unread_counts.entry(run.automation_id.as_str()).or_insert(0) += 1;
+            }
+        }
         let rows = state
             .automations
             .iter()
             .enumerate()
             .map(|(index, automation)| {
-                let unread = state
-                    .runs
-                    .iter()
-                    .filter(|run| {
-                        run.automation_id == automation.id && run.is_unread && !run.is_archived
-                    })
-                    .count();
+                let unread = unread_counts
+                    .get(automation.id.as_str())
+                    .copied()
+                    .unwrap_or(0);
                 let busy = self.busy_id.as_deref() == Some(automation.id.as_str());
                 let mut subtitle = Vec::new();
                 if all
@@ -92,7 +96,13 @@ impl NativeAutomateView {
                     subtitle.push(project.label.clone());
                 }
                 subtitle.push(describe_schedule(&automation.schedule));
+                let event_trigger = matches!(
+                    automation.schedule,
+                    super::model::AutomationSchedule::Event { .. }
+                );
                 subtitle.push(match automation.next_run_at.as_deref() {
+                    _ if event_trigger && automation.enabled => "Listening".to_string(),
+                    _ if event_trigger => "Paused".to_string(),
                     Some(next) => format!("Next run {}", format_short_date(Some(next))),
                     None => "Not scheduled".to_string(),
                 });

@@ -17,7 +17,6 @@ use gpui::px;
 use gpui_component::h_flex;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
-use gpui_component::tooltip::Tooltip;
 
 use crate::app::consts::*;
 use crate::app::helpers::*;
@@ -111,7 +110,10 @@ impl GhostexGpuiApp {
                 |this| {
                     this.managed_tooltip_with_placement(
                         ManagedTooltipPlacement::BelowRight,
-                        |window, cx| Tooltip::new(COMMAND_PANE_MINIMIZE_TOOLTIP).build(window, cx),
+                        |window, cx| {
+                            crate::app::screenshot_mode::tooltip(COMMAND_PANE_MINIMIZE_TOOLTIP)
+                                .build(window, cx)
+                        },
                     )
                 },
             )
@@ -184,7 +186,8 @@ impl GhostexGpuiApp {
                 }),
             )
             .managed_tooltip_with_placement(tooltip_placement, move |window, cx| {
-                Tooltip::new(command_pane_sticky_active_tab_tooltip()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(command_pane_sticky_active_tab_tooltip())
+                    .build(window, cx)
             })
             .child(titlebar_svg_icon(
                 command_pane_sticky_active_tab_icon_path(edge),
@@ -635,7 +638,9 @@ impl GhostexGpuiApp {
                     } else {
                         ManagedTooltipPlacement::Left
                     },
-                    move |window, cx| Tooltip::new(tooltip).build(window, cx),
+                    move |window, cx| {
+                        crate::app::screenshot_mode::tooltip(tooltip).build(window, cx)
+                    },
                 )
             })
             .child(titlebar_svg_icon(

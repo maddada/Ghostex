@@ -1,11 +1,11 @@
-//! Settings > Collab (Ghostex Collab): Your name, what a new share starts with, and the chats
+//! Settings > Shared Chats (Ghostex Collab; id `collab`): Your name, what a new share starts with, and the chats
 //! shared right now with Stop sharing. Everything here is the Collab component's (`/api/collab`,
 //! server/collab/src/owner.rs, through gxserver), read when the page opens, every 5 seconds while
 //! it is the open page, and after each change. The page shows only while Collab is installed
 //! (Settings > Extensions installs it, with the owner's approval); Uninstall is here too.
 //!
 //! CDXC:Collab 2026-11-07 DECISION:
-//! User (Q1610): "we need a page in settings called "Collab" and we need to call this feature Ghostex Collab": the global switch (off by default), the defaults a new share starts with (24-hour expiry, a code the guest types, approve each message) and the list of active shares.
+//! User (Q1610): "we need a page in settings called "Collab" and we need to call this feature Ghostex Collab": the global switch (off by default), the defaults a new share starts with (24-hour expiry, a code the guest types, approve each message) and the list of active shares. The page has been called Shared Chats since 2026-12-08 (CDXC:Settings in settings_modal/model.rs `title`); the feature is still Ghostex Collab.
 //!
 //! CDXC:Collab 2026-11-08 DECISION:
 //! User (#495): a link lasts an hour by default and a day at most, a code is always asked, and Send is never a default (it is turned on per chat, with approval).
@@ -20,8 +20,9 @@ use super::super::fields::notice::{
 };
 use super::super::fields::{
     ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, ListItemStatus, RowSpec, SettingsPage,
-    segmented_field, setting_row, settings_button, settings_list_item, settings_note_row,
-    settings_section, settings_text_input, static_note,
+    open_log_dialog, segmented_field, setting_row, settings_button, settings_list_item,
+    settings_log_dialog, settings_log_row, settings_note_row, settings_section,
+    settings_text_input, static_note,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -29,8 +30,8 @@ use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, refresh_collab_component, store_gxserver_rpc};
 use gpui::{
-    AnyView, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Task, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
+    ParentElement as _, Render, Styled as _, Task, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -51,6 +52,8 @@ pub(crate) struct CollabTab {
     saving: usize,
     /// The guest messages log, newest first (`op: "audit"`).
     log: Vec<Value>,
+    /// The log's dialog while it is open.
+    log_dialog: Option<super::super::fields::LogDialogHandle>,
     /// The Your name field's typing, saved once it pauses.
     name_edit: u64,
     /// Uninstalling now.
@@ -127,6 +130,7 @@ impl CollabTab {
             error: None,
             saving: 0,
             log: Vec::new(),
+            log_dialog: None,
             name_edit: 0,
             removing: false,
             was_active: true,
@@ -283,7 +287,7 @@ impl CollabTab {
             "Uninstalling Collab\u{2026}".to_string()
         } else {
             format!(
-                "Installed{}. Share is in each chat's header: it makes a link that opens the chat in any browser. Each share needs your approval. Uninstalling ends every share at once and removes Collab from this computer.",
+                "Installed{}. Share is in each chat's header: it makes a link that opens the chat in any browser. Uninstalling ends every share at once and removes Collab from this computer.",
                 if version.is_empty() {
                     String::new()
                 } else {
@@ -310,7 +314,7 @@ impl CollabTab {
             uninstall,
             cx,
         )];
-        // CDXC:Collab 2026-11-07 DECISION: the coordinator, for the user: a "Your name" field in Settings > Collab; empty, guests see this computer's user name.
+        // CDXC:Collab 2026-11-07 DECISION: the coordinator, for the user: a "Your name" field in Settings > Shared Chats; empty, guests see this computer's user name.
         let config = self.config();
         let name = config["ownerName"].as_str().unwrap_or_default().to_string();
         let placeholder = config["ownerDisplayName"]
@@ -354,7 +358,7 @@ impl CollabTab {
                 "collabMode",
                 RowSpec::new("Guest messages").description(match mode.as_str() {
                     "view" => "Guests watch; their chat box is off.",
-                    _ => "A guest's message waits for you as a card: Send (with your approval), Edit or Decline. Send straight to the agent is turned on per chat, in its Share popover.",
+                    _ => "A guest's message waits for you as a card: Send, Edit or Decline. Send straight to the agent is turned on per chat, in its Share popover.",
                 }),
                 None,
                 &[option("Ask me", "approve"), option("View only", "view")],
@@ -367,7 +371,7 @@ impl CollabTab {
                 p,
                 "collabExpiry",
                 RowSpec::new("Link ends after").description(
-                    "Until I stop it keeps a link live until you stop sharing. Stop sharing, or deleting the chat, ends a link at once. Guests always type the eight-digit code that comes with the link, and every link asks for Touch ID.",
+                    "Until I stop it keeps a link live until you stop sharing. Stop sharing, or deleting the chat, ends a link at once. Guests always type the eight-digit code that comes with the link.",
                 ),
                 None,
                 &[
@@ -488,15 +492,9 @@ fn ago(at_ms: i64) -> String {
 }
 
 impl CollabTab {
-    /// Every guest message and who joined, left or was removed, newest first.
-    fn log_section(&mut self, p: &SettingsPalette) -> Option<Div> {
-        let mut rows = Vec::new();
-        if self.log.is_empty() {
-            rows.push(settings_note_row(
-                p,
-                "Nothing yet. Every guest message and what you did with it shows here.",
-            ));
-        }
+    /// Every guest message and who joined, left or was removed, newest first: title, detail, dot.
+    fn log_entries(&self) -> Vec<(String, String, ListItemStatus)> {
+        let mut out = Vec::new();
         for entry in &self.log {
             let guest = entry["guest"].as_str().unwrap_or("A guest");
             let text = entry["text"].as_str().unwrap_or_default();
@@ -542,16 +540,86 @@ impl CollabTab {
                 entry["title"].as_str().unwrap_or("A chat"),
                 ago(entry["atMs"].as_i64().unwrap_or_default())
             );
-            rows.push(settings_list_item(
-                p,
-                Some(status),
-                None,
-                title,
-                Some(div().child(detail).into_any_element()),
-                None,
-            ));
+            out.push((title, detail, status));
         }
-        settings_section(p, "Guest messages log", None, None, rows)
+        out
+    }
+
+    /// The log's row: the newest entry, and Open log for all of them (CDXC:Settings 2026-12-09 in
+    /// fields/log_dialog.rs).
+    fn log_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
+        let summary = match self.log_entries().into_iter().next() {
+            Some((title, _, _)) => format!("Latest: {title}"),
+            None => "Nothing yet".to_string(),
+        };
+        let row = settings_log_row(
+            p,
+            "collab-log-open",
+            "Guest messages log",
+            summary,
+            |page: &mut Self, window, cx| {
+                page.log_dialog = Some(open_log_dialog(window, cx));
+                cx.notify();
+            },
+            cx,
+        );
+        settings_section(p, "Guest messages log", None, None, vec![row])
+    }
+
+    /// The log's dialog: every entry, newest first.
+    fn log_dialog(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let handle = self.log_dialog.clone()?;
+        let entries = std::sync::Arc::new(self.log_entries());
+        let count = entries.len().max(1);
+        let palette = *p;
+        Some(settings_log_dialog(
+            p,
+            "collab-log-dialog",
+            &handle,
+            "Guest messages log",
+            Some(
+                "The latest 30 entries: guest messages, and who joined, left or was removed."
+                    .into(),
+            ),
+            None,
+            count,
+            move |index, _window, _cx| {
+                if entries.is_empty() {
+                    return settings_note_row(
+                        &palette,
+                        "Nothing yet. Every guest message and what you did with it shows here.",
+                    );
+                }
+                let (title, detail, status) = &entries[index];
+                settings_list_item(
+                    &palette,
+                    Some(*status),
+                    None,
+                    // Broadcast mode masks guest names and messages (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                    crate::app::screenshot_mode::masked_string(title.to_string()),
+                    Some(
+                        div()
+                            .child(crate::app::screenshot_mode::masked_string(
+                                detail.to_string(),
+                            ))
+                            .into_any_element(),
+                    ),
+                    None,
+                )
+            },
+            None,
+            |page: &mut Self, _window, cx| {
+                page.log_dialog = None;
+                cx.notify();
+            },
+            window,
+            cx,
+        ))
     }
 }
 
@@ -660,9 +728,12 @@ impl Render for CollabTab {
             blocks.push(PageBlock::section("shared", section));
         }
         if shown("log")
-            && let Some(section) = self.log_section(&p)
+            && let Some(section) = self.log_section(&p, cx)
         {
             blocks.push(PageBlock::section("log", section));
+        }
+        if let Some(dialog) = self.log_dialog(&p, window, cx) {
+            blocks.push(PageBlock::plain(dialog));
         }
         settings_page(&self.store, SettingsTabId::Collab, &p, blocks, cx)
     }

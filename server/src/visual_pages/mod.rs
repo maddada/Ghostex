@@ -4,9 +4,13 @@
 //! kit), `publish` is the authenticated route that stores it, `serve` answers the page itself.
 
 mod answers;
+mod assets;
 mod autofix;
+mod broadcast_mask;
 mod builtin;
+pub(crate) mod computer;
 mod delivery;
+mod draft_carry;
 mod drafts;
 mod exported;
 mod file_page;
@@ -29,23 +33,29 @@ mod questions;
 mod retire;
 mod scroll;
 mod serve;
+mod serve_lane;
 mod shared;
+mod size_report;
 mod source;
 mod status_page;
 mod store;
 mod theme;
+mod thread_answers;
 mod thumbnail;
 mod version;
+mod videos;
 
 pub(crate) use answers::{
-    is_answers_route, mark_flow_page_seen, submit as submit_answers, submit_outside_answers,
+    deliver_message as deliver_chat_message, is_answers_route, mark_flow_page_seen,
+    submit_from as submit_answers_from, submit_http as submit_answers_http, submit_outside_answers,
     ANSWERS_BODY_MAX_BYTES as VISUAL_PAGE_ANSWERS_BODY_MAX_BYTES,
 };
+pub(crate) use assets::{is_asset_route, serve_asset as serve_page_asset};
 pub(crate) use autofix::autofix_page;
 pub(crate) use builtin::with_app_block;
 pub(crate) use delivery::{
-    is_retried_answer_send, resume as resume_answer_deliveries, retry as retry_answer_delivery,
-    shared_status as shared_answer_status,
+    is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
+    retry as retry_answer_delivery, shared_status as shared_answer_status,
 };
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
 pub(crate) use exported::{
@@ -54,9 +64,10 @@ pub(crate) use exported::{
 };
 pub(crate) use file_page::{linked_page_summary, page_for_file};
 pub(crate) use forward::{
-    forward_unpasted_thread_pages, forwarded_note,
-    handle_read_http as handle_read_visual_page_http, has_page_blocks, note_forwarded_thread_pages,
-    page_blocks, page_question_tags, read_forwarded_thread_pages, stored_page, ForwardPage,
+    forward_thread_pages, forward_unpasted_thread_pages, forwarded_note,
+    handle_read_http as handle_read_visual_page_http, has_page_blocks,
+    is_full_path_on_some_computer, note_forwarded_thread_pages, page_blocks, page_question_tags,
+    read_forwarded_thread_pages, stored_page, with_forward_slashes_if_windows_path, ForwardPage,
     READ_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use guards::{
@@ -75,22 +86,25 @@ pub(crate) use markup::has_element;
 pub(crate) use mentions::{is_mentions_route, read as read_page_mentions};
 pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
-pub(crate) use prepare::{page_too_large, prepare_page};
+pub(crate) use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
-    handle_publish_visual_page_http, publish_page, publish_system_page, published_page_summary,
-    visual_block_for_published_page, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
-    PUBLISH_VISUAL_PAGE_ENDPOINT,
+    handle_publish_visual_page_http, publish_page, publish_system_page, published_page_metadata,
+    published_page_summary, read_published_page_summary, rewrite_stored_page_tags,
+    visual_block_for_published_page, PublishedPageSummaryRead,
+    PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES, PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use questions::{
-    page_answered, page_overview, page_question_counts, page_questions, written_questions,
+    page_answered, page_overview, page_question_counts, page_questions, page_title,
+    stored_page_tags, written_questions,
 };
 pub(crate) use retire::{
-    handle_retire_visual_pages_http, page_id_of, read_retired_page_ids, take_back_retired_pages,
-    RETIRE_VISUAL_PAGES_ENDPOINT,
+    handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,
+    retire_pages, take_back_retired_pages, RETIRE_VISUAL_PAGES_ENDPOINT,
 };
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
 pub(crate) use serve::{serve, PAGE_SCRIPT_QUERY, VISUAL_PAGE_ROUTE_PREFIX};
 pub(crate) use shared::{shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY};
+pub(crate) use size_report::size_report;
 pub(crate) use source::{
     handle_read_http as handle_read_visual_page_source_http,
     handle_refresh_http as handle_refresh_visual_page_http, READ_VISUAL_PAGE_SOURCE_ENDPOINT,
@@ -98,7 +112,9 @@ pub(crate) use source::{
 };
 pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{
-    page_exists as page_is_stored, page_from_thread, page_source_path, prune_old_pages,
+    note_page_purpose, page_answered_at_ms, page_exists as page_is_stored, page_from_thread,
+    page_purpose, page_records_generation, page_session_ref, page_source_path, prune_old_pages,
+    read_import_page_record, repoint_page_session, source_key_of, ImportPageRecord,
     VISUAL_PAGE_MAX_BYTES,
 };
 pub(crate) use thumbnail::{
@@ -107,3 +123,4 @@ pub(crate) use thumbnail::{
     READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT, STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT,
 };
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};
+pub(crate) use videos::{is_video_route, serve_video as serve_page_video, MediaReport};

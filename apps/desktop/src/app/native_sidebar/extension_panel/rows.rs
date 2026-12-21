@@ -67,6 +67,35 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        let mut reviews =
+            super::coordinator::reviews(row.action.as_ref(), row.menu.as_deref()).peekable();
+        if reviews.peek().is_some() {
+            let mut base = row.clone();
+            super::coordinator::without_reviews(&mut base.action, &mut base.menu);
+            return v_flex()
+                .w_full()
+                .min_w_0()
+                .child(self.render_native_panel_row(
+                    &base,
+                    element_id.clone(),
+                    place,
+                    block_id,
+                    appearance,
+                    cx,
+                ))
+                .children(reviews.enumerate().map(|(i, action)| {
+                    self.render_panel_review(
+                        format!("{element_id}-review-{i}"),
+                        place,
+                        block_id,
+                        row.id.as_deref(),
+                        action,
+                        appearance,
+                        cx,
+                    )
+                }))
+                .into_any_element();
+        }
         if row.project.is_some() || row.session.is_some() {
             return self
                 .render_native_panel_ref_row(row, element_id, place, block_id, appearance, cx);
@@ -87,7 +116,9 @@ impl GhostexGpuiApp {
                 appearance.chrome_icon,
             ),
         };
-        let title = row.title.clone().unwrap_or_default();
+        let title =
+            crate::app::screenshot_mode::masked_string(row.title.clone().unwrap_or_default());
+        let side_panel = place.surface == "sidePanel";
         let click_place = place.clone();
         let click_block = block_id.to_string();
         let click_item = row.id.clone();
@@ -119,7 +150,7 @@ impl GhostexGpuiApp {
                                 .truncate()
                                 .text_size(px(11.0 * scale))
                                 .text_color(appearance.muted)
-                                .child(subtitle),
+                                .child(crate::app::screenshot_mode::masked_string(subtitle)),
                         )
                     }),
             )
@@ -128,7 +159,7 @@ impl GhostexGpuiApp {
                     div()
                         .flex_shrink_0()
                         .text_color(appearance.muted)
-                        .child(trailing),
+                        .child(crate::app::screenshot_mode::masked_string(trailing)),
                 )
             })
             .when_some(row.badge.clone(), |frame, badge| {
@@ -138,8 +169,8 @@ impl GhostexGpuiApp {
                         .px(px(6.0 * scale))
                         .rounded_full()
                         .bg(appearance.hover)
-                        .text_size(px(10.5 * scale))
-                        .child(badge),
+                        .text_size(px(11.0 * scale))
+                        .child(crate::app::screenshot_mode::masked_string(badge)),
                 )
             })
             .when_some(row.action.clone(), |frame, action| {
@@ -158,13 +189,13 @@ impl GhostexGpuiApp {
             .when_some(menu, |frame, menu| {
                 frame.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |_, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        Self::show_native_sidebar_context_menu(
+                        Self::show_native_pointer_menu(
                             &menu,
-                            None,
                             event.position,
                             scale,
+                            side_panel.then_some(app.native_sidebar.extension_side_panel_bounds),
                             window,
                             cx,
                         );

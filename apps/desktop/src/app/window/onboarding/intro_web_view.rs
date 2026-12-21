@@ -2,7 +2,7 @@
 //! native/macos/GpuiIntroVideoWebView.m shim, WebView2 through wry on Windows. It is a real child
 //! view of the onboarding window, placed each frame at the exact bounds the page lays out for it,
 //! and it is removed when this value drops. Linux builds have none (`SUPPORTED` is false).
-//! SEE-ALSO: apps/desktop/src/app/window/onboarding/intro_video.rs (the page and the CDXC:Onboarding 2026-10-01 decision).
+//! SEE-ALSO: apps/desktop/src/app/window/onboarding/welcome.rs (the Welcome card and popup, CDXC:Onboarding 2026-12-10).
 use gpui::{Bounds, Pixels, Window};
 use std::cell::Cell;
 

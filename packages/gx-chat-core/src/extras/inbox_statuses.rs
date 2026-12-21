@@ -4,7 +4,7 @@
 //! first, each with the thread that sent it and when it was sent. Opening one counts as reading
 //! it: its row moves to Recent, and so does one read through Read, Catch up or Mark all read
 //! ([`read_rows`]), so a status can be found again for a day. They never count among the pings, sound or notify: the dock's
-//! header shows them as a small gray number of their own (`statusCount`).
+//! header showed them as a small gray number (`statusCount`) until the user removed it on 2026-12-16 (work_cards.rs `work_dock_header`).
 //!
 //! CDXC:Coordinators 2026-12-06 DECISION:
 //! User: "can we please make these live pages that are just reports about what was done or stuff
@@ -28,7 +28,7 @@
 //! "Check on hover"): "Remove right click and swipe no need". Every status row carries its Seen
 //! (`seen`): the computer shows a check in place of the row's time under the pointer, tooltip
 //! "Seen"; the phone a small check at the row's end. Status rows have no right-click menu and no
-//! swipe; asks keep theirs (Q4917, work_cards.rs).
+//! swipe; asks keep theirs (Q4917, work_cards/questions.rs).
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_statuses.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx (the phone),
 //! server/src/session_chat_open_questions.rs (statuses leave the pink dot and never notify).
@@ -42,11 +42,64 @@ pub const SHOWN: usize = 3;
 
 /// What this chat did to the Statuses section: folded to its header, or showing every status
 /// instead of the first [`SHOWN`]. Kept per chat for as long as the app runs, as Being built's
-/// open list is.
+/// open list is. `sections` holds the same for each kind's own section ([`KINDS`]); `folded` and
+/// `all` stay for a renderer from before them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatusesState {
     pub folded: bool,
     pub all: bool,
+    pub sections: std::collections::BTreeMap<String, SectionFold>,
+}
+
+/// One kind's section: folded to its header, or showing every row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SectionFold {
+    pub folded: bool,
+    pub all: bool,
+}
+
+impl StatusesState {
+    /// Each kind's section's fold, for the dock's cache (a fold is a toggle it patches in place).
+    pub fn folded_map(&self) -> std::collections::BTreeMap<String, bool> {
+        self.sections
+            .iter()
+            .map(|(id, fold)| (id.clone(), fold.folded))
+            .collect()
+    }
+
+    /// Each kind's section's "show all", for the dock's cache (it changes the rows shown).
+    pub fn all_map(&self) -> std::collections::BTreeMap<String, bool> {
+        self.sections
+            .iter()
+            .map(|(id, fold)| (id.clone(), fold.all))
+            .collect()
+    }
+
+    fn fold_of(&self, id: &str) -> SectionFold {
+        self.sections.get(id).copied().unwrap_or_default()
+    }
+}
+
+/// The kinds Statuses is split into, in the order the Inbox shows them: the coordinator's
+/// suggestions (the only rows that want an answer), then everything finished: one row per finished
+/// piece of work, its report page when it has one, else its `Done:` card, and every other status.
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// User, on the Statuses page (W243): "right now im seeing a LOT show up there i think we can do
+/// better than this", then picked "By kind" (Q1199) and Suggestions in their own section (Q1200).
+/// Then (W261 Q1218 "One Finished section"), seeing the same "work finished" news split between Done
+/// and Reports only by whether the thread made a page: one Finished section, one row per finished
+/// item that opens its page when it has one; progress updates never go in it. Supersedes the Done
+/// and Reports sections of Q1199.
+pub const KINDS: [(&str, &str); 2] = [("suggestions", "Suggestions"), FINISHED];
+pub const FINISHED: (&str, &str) = ("finished", "Finished");
+
+/// Which kind's section a status row goes in ([`KINDS`]).
+pub fn kind_of(row: &Value) -> &'static str {
+    if row["note"] == true && text(row, "noteKind") == "suggestion" {
+        return "suggestions";
+    }
+    "finished"
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -65,16 +118,24 @@ fn thread_title(state: &ChatState, id: &str) -> String {
         .session
         .resource_index
         .view()
-        .records()
-        .iter()
-        .find(|entry| entry.kind == "page" && entry.id.eq_ignore_ascii_case(id))
-        .and_then(|entry| entry.thread.as_ref())
+        .page_by_id_ignore_ascii_case(id)
+        .and_then(|entry| entry.from_thread.as_ref().or(entry.thread.as_ref()))
         .map(|thread| thread.title.trim().to_string())
         .unwrap_or_default()
 }
 
+/// Whether page `id` fulfilled an explicit `--page` coming-page request (`ResourceEntry.requested`,
+/// preserved across republishes; CDXC:Coordinators 2026-12-09 W151 Q1059).
+fn is_requested_page(state: &ChatState, id: &str) -> bool {
+    state
+        .session
+        .resource_index
+        .view()
+        .is_requested_page_ignore_ascii_case(id)
+}
+
 /// When a status was sent, as its row says it: the clock time today ("2:14 PM"), "Yesterday",
-/// the weekday within a week ("Mon"), else the date ("04/12").
+/// the weekday within a week ("Mon"), else the date ("04/12", in the user's date order).
 pub fn sent_label(at: i64, context: &ChatContext) -> String {
     use crate::transcript::message_time::{civil, clock_label};
     let sent = civil(at, context.utc_offset_minutes);
@@ -87,7 +148,7 @@ pub fn sent_label(at: i64, context: &ChatContext) -> String {
             const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
             DAYS[sent.local_day.rem_euclid(7) as usize].to_string()
         }
-        _ => format!("{:02}/{:02}", sent.day, sent.month),
+        _ => context.clock_format.short_date(sent.month, sent.day),
     }
 }
 
@@ -103,9 +164,12 @@ fn status_row(state: &ChatState, context: &ChatContext, at: i64, mut row: Value)
         crate::transcript::message_time::message_time(Some(at), context)["title"].clone();
     row["at"] = json!(at);
     row["unread"] = json!(true);
+    if is_requested_page(state, &id) {
+        row["requested"] = json!(true);
+    }
     // A status asks for nothing: it never counts among the pings.
     row["needs"] = json!(false);
-    // The row's own Seen (its check), with the Inbox's Undo toast.
+    // The row's own Seen (its check); no toast, Recent's Mark as unread brings it back.
     row["seen"] = json!({ "type": "markAllInboxRead", "pageIds": [id], "todoTags": [] });
     row["seenLabel"] = json!("Seen");
     row
@@ -117,7 +181,7 @@ fn note_key(id: &str) -> String {
     format!("status-note:{id}")
 }
 
-/// Marks to-do style status `id` seen (`seen`) or unseen again (the Undo toast): hidden or shown
+/// Marks to-do style status `id` seen (`seen`) or unseen again (Clear Inbox's Undo toast, Recent's Mark as unread): hidden or shown
 /// at once, and gxserver told (`/api/coordinatorBoard {op: seen | restore, item: "S3"}`,
 /// server/src/session_needs_you/api.rs `status_seen`), which tells the agent with its next
 /// message. `None` when the session holds no such status.
@@ -127,24 +191,71 @@ pub fn mark_note_seen(
     seen: bool,
     request_id: u64,
 ) -> Option<crate::effect::Effect> {
-    let known = notes(state)
-        .iter()
-        .any(|note| text(note, "id").eq_ignore_ascii_case(id));
-    if !known {
+    let note = notes(state)
+        .into_iter()
+        .find(|note| text(note, "id").eq_ignore_ascii_case(id))?;
+    let key = note_key(id);
+    let id_lower = id.to_ascii_lowercase();
+    let sent_at = text(&note, "sentAt").to_string();
+    let already_seen = !state
+        .extras
+        .panels
+        .status_note_reopening
+        .contains(&id_lower)
+        && (super::work_cards::at_ms(text(&note, "seenAt")).is_some()
+            || state
+                .extras
+                .panels
+                .board_answer_for(&key, &sent_at)
+                .is_some());
+    // Double-click / double-hotkey dedupe: no-op when already in the target state.
+    if seen == already_seen {
         return None;
     }
-    let key = note_key(id);
+    let previous_answer = state.extras.panels.board_answers.get(&key).cloned();
+    let previous_version = state.extras.panels.board_answer_versions.get(&key).cloned();
+    let was_reopening = state
+        .extras
+        .panels
+        .status_note_reopening
+        .contains(&id_lower);
     if seen {
+        state.extras.panels.status_note_reopening.remove(&id_lower);
         state
             .extras
             .panels
             .board_answers
-            .insert(key, "Seen".to_string());
+            .insert(key.clone(), "Seen".to_string());
+        if sent_at.is_empty() {
+            state.extras.panels.board_answer_versions.remove(&key);
+        } else {
+            state
+                .extras
+                .panels
+                .board_answer_versions
+                .insert(key.clone(), sent_at);
+        }
     } else {
         state.extras.panels.board_answers.remove(&key);
+        state.extras.panels.board_answer_versions.remove(&key);
+        state
+            .extras
+            .panels
+            .status_note_reopening
+            .insert(id_lower.clone());
     }
     state.core.request_publish();
-    state.extras.panels.board_change_requests.insert(request_id);
+    state.extras.panels.board_change_requests.insert(
+        request_id,
+        crate::state::PendingBoardChange::MarkNoteSeen {
+            key,
+            id_lower,
+            seen,
+            previous_answer,
+            previous_version,
+            was_reopening,
+        },
+    );
     Some(crate::effect::Effect::SendRpc {
         request_id,
         method: crate::wire::ChatRpcMethod::CoordinatorBoard,
@@ -168,8 +279,50 @@ fn notes(state: &ChatState) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// A status card's one footer link (`statusAction`): a pull request, issue, commit or other web
+/// link opens in Ghostex's browser (the default browser on right-click); a Live page (`…/visual/<id>`) opens where Settings > Chat >
+/// Open Live pages in says (the popup by default; the phone's own page viewer), with
+/// `page: true` and a `menu` the renderers show on right-click (desktop, which adds its own Open
+/// in Side Panel first) or long press (phone).
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User, of a Done card's "Open Live page": "clicking this should please open is as pop up and i should be able to right click on this button to open it in the sidepanel and the default browser". Supersedes the card always sending its link to the default browser.
+pub(super) fn status_action(label: &str, url: &str) -> Value {
+    let page = url
+        .split(['?', '#'])
+        .next()
+        .is_some_and(|path| path.contains("/visual/"));
+    // CDXC:Coordinators 2026-12-15 DECISION:
+    // User, of a Done card's "Open what was posted" that opened the system browser: "it should've
+    // opened in embedded unless i right click and select open external". A web link opens in
+    // Ghostex's browser as a chat link does; the system browser is only the right-click item.
+    if !page {
+        return json!({
+            "label": label,
+            "url": url,
+            "command": { "type": "openMarkdownLink", "href": url, "external": false },
+            "menu": [{
+                "label": "Open in Default Browser",
+                "iconPath": "titlebar/external-link.svg",
+                "command": { "type": "openMarkdownLink", "href": url, "external": true },
+            }],
+        });
+    }
+    json!({
+        "label": label,
+        "url": url,
+        "page": true,
+        "command": { "type": "openMarkdownLink", "href": url, "external": false },
+        "menu": [{
+            "label": "Open in Default Browser",
+            "iconPath": "titlebar/external-link.svg",
+            "command": { "type": "openMarkdownLink", "href": url, "external": true },
+        }],
+    })
+}
+
 /// The to-do style statuses: the unread ones as Statuses rows, in a to-do's shape (its row and
-/// floating card: title, Markdown details, Seen in place of Done, no Reply), and the ones seen
+/// floating card: title, Markdown details, Seen in place of Done, and its Reply), and the ones seen
 /// within Recent's day as Recent rows with their read-only view.
 pub fn note_rows(
     state: &ChatState,
@@ -186,14 +339,48 @@ pub fn note_rows(
         let sent_at = super::work_cards::at_ms(text(&note, "sentAt")).unwrap_or(now_ms);
         let title = text(&note, "title");
         let detail = text(&note, "detail");
+        let availability = text(&note, "availability");
+        let details_raw = text(&note, "details");
+        let details_body = crate::transcript::native_markdown::ask_markdown(details_raw);
+        let status_action = note
+            .get("action")
+            .and_then(Value::as_object)
+            .and_then(|action| {
+                let label = action.get("label").and_then(Value::as_str)?.trim();
+                let url = action.get("url").and_then(Value::as_str)?.trim();
+                (!label.is_empty() && !url.is_empty()).then(|| status_action(label, url))
+            })
+            .unwrap_or(Value::Null);
         let key = note_key(id);
-        let seen_here = state.extras.panels.board_answers.contains_key(&key);
-        let seen_at = super::work_cards::at_ms(text(&note, "seenAt"));
+        let id_lower = id.to_ascii_lowercase();
+        let sent_at_raw = text(&note, "sentAt");
+        let reopening = state
+            .extras
+            .panels
+            .status_note_reopening
+            .contains(&id_lower);
+        let marked_here = if reopening {
+            None
+        } else {
+            state.extras.panels.board_answer_for(&key, sent_at_raw)
+        };
+        let seen_here = marked_here.is_some();
+        let seen_at = if reopening {
+            None
+        } else {
+            super::work_cards::at_ms(text(&note, "seenAt"))
+        };
         if seen_at.is_some() || seen_here {
             let at = seen_at.unwrap_or(now_ms);
             if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
                 continue;
             }
+            // A suggestion answered with Do it or Reply says so in Recent ("Do it", "Replied:
+            // words"); a plain Seen or Not now says Seen.
+            let answer = Some(text(&note, "answer"))
+                .filter(|answer| !answer.is_empty())
+                .or(marked_here.filter(|mark| *mark != "Seen"))
+                .unwrap_or_default();
             seen.push((
                 at,
                 json!({
@@ -201,15 +388,20 @@ pub fn note_rows(
                     "kind": "answered",
                     "askKind": "todo",
                     // Its read-only view says "Seen 5m ago" where an answer's says "Answered".
-                    "settledWord": "Seen",
+                    "settledWord": if answer.is_empty() { "Seen" } else { "Answered" },
                     "title": title,
                     "titleRuns": crate::questions::form_links::word_runs(title),
-                    "outcome": "",
+                    "outcome": answer,
                     "age": crate::transcript::message_time::age_label(now_ms, at),
                     "at": at,
                     "body": crate::transcript::native_markdown::ask_markdown(detail),
+                    "availability": availability,
+                    "detailsBody": details_body,
+                    "statusAction": status_action,
                     "readOnly": super::recent_answers::read_only(&[], ""),
                     "showInChat": Value::Null,
+                    // Back under Statuses, unseen (`mark_note_seen`).
+                    "markUnread": { "type": "markInboxUnread", "statusId": id },
                 }),
             ));
             continue;
@@ -232,6 +424,25 @@ pub fn note_rows(
         } else {
             ""
         };
+        // gxserver offers Do it and Reply on an unseen suggestion (`answerable`); an older one
+        // does not, and its card keeps Seen.
+        let answerable = note["answerable"] == true;
+        let suggestion = if answerable {
+            suggestion_actions(id, &key, title, &seen_command)
+        } else {
+            Value::Null
+        };
+        // Every other status takes the to-do's Reply beside its Seen, when gxserver says it takes
+        // one (`replyable`); a suggestion's Reply is in its own foot, so it is never shown twice.
+        let reply = if suggestion.is_null() && note["replyable"] == true {
+            reply_of(id, &key, title)
+        } else {
+            Value::Null
+        };
+        // A `Done:` status names the work item it reports: Copy reference and Reference in chat
+        // point at it, as a to-do's do (`work_item_link`).
+        let link = crate::transcript::item_references::work_item_link(title, text(&note, "item"))
+            .unwrap_or_default();
         let row = json!({
             "key": key,
             "kind": "status",
@@ -243,31 +454,171 @@ pub fn note_rows(
             "title": title,
             "titleRuns": crate::questions::form_links::word_runs(title),
             "body": crate::transcript::native_markdown::ask_markdown(detail),
-            "hasDetail": !detail.trim().is_empty(),
+            "availability": availability,
+            "detailsBody": details_body,
+            "statusAction": status_action,
+            "hasDetail": !detail.trim().is_empty() || !availability.is_empty() || !details_raw.trim().is_empty(),
             "detail": [],
             "thread": text(&note, "thread"),
             "sent": sent_label(sent_at, context),
             "sentTitle": crate::transcript::message_time::message_time(Some(sent_at), context)["title"].clone(),
-            "age": sent_label(sent_at, context),
+            // CDXC:Coordinators 2026-12-21 DECISION: Finished shows the same elapsed
+            // time as Pings (Q2169). Page rows already carry it. Keep sent for Catch up.
+            "age": if note_kind == "suggestion" {
+                sent_label(sent_at, context)
+            } else {
+                crate::transcript::message_time::age_label(now_ms, sent_at)
+            },
             "at": sent_at,
             "unread": true,
             "needs": false,
             "seen": seen_command,
             "seenLabel": "Seen",
-            // Its card's one button, where a to-do's Done stands.
+            // Its card's one button, where a to-do's Done stands. A suggestion's card draws its own
+            // three (`suggestion`) in place of it; an older renderer keeps this Seen.
             "buttons": [{ "label": "Seen", "command": seen_command }],
+            "suggestion": suggestion,
+            "reply": reply,
             "showInChat": Value::Null,
-            "mention": "",
-            "reference": "",
+            "mention": link,
+            "reference": link,
         });
         unread.push((sent_at, row));
     }
     (unread, seen)
 }
 
-/// An opened status as a Recent row, as an answered page's row reads (`work_cards::dock_with`).
-fn recent_row(at: i64, row: &Value, now_ms: i64) -> Value {
+/// A suggestion card's foot: Not now at the left (its Seen: the card goes, the agent is told
+/// nothing now), Reply and Do it at the right. Reply is every ping's Reply: its `reply` opens the
+/// floating reply box (desktop reply_popover.rs, the phone's QuestionReply sheet) on the session's
+/// one Reply draft, and the box sends its words through `send` as `text`. The user's decision is in
+/// server/src/session_needs_you/suggestion_answers.rs.
+///
+/// CDXC:Coordinators 2026-12-08 DECISION:
+/// User, of the first build's text field in the card: "this way of replying is different than the
+/// usual way i have on todo ping modals here in ghostex ... pls use the floating reply we use
+/// everywhere not this new one!!". Supersedes the 2026-12-07 box inside the card.
+fn suggestion_actions(id: &str, key: &str, title: &str, seen_command: &Value) -> Value {
+    let answer = |answer: &str| json!({ "type": "inboxStatuses", "op": "answer", "id": id, "answer": answer });
     json!({
+        "notNow": { "label": "Not now", "command": seen_command },
+        "reply": {
+            "key": key,
+            "tag": "",
+            "name": title,
+            "send": answer("reply"),
+        },
+        "doIt": { "label": "Do it", "command": answer("do") },
+    })
+}
+
+/// A status's Reply: every ping's floating reply box (desktop reply_popover.rs, the phone's
+/// QuestionReply sheet) on the session's one Reply draft; its `send` takes the words as `text` to
+/// gxserver, which sends them to the coordinator with the card named
+/// (server/src/session_needs_you/suggestion_answers.rs, CDXC:Coordinators 2026-12-08).
+fn reply_of(id: &str, key: &str, title: &str) -> Value {
+    json!({
+        "key": key,
+        "tag": "",
+        "name": super::work_cards::reply_name(title),
+        "send": { "type": "inboxStatuses", "op": "answer", "id": id, "answer": "reply" },
+    })
+}
+
+/// A suggestion's Do it (`answer: "do"`) or Reply (`answer: "reply"` with its `text`): the card goes
+/// at once, as a Seen does, and gxserver sends the coordinator the answer
+/// (`/api/coordinatorBoard {op: "do" | "reply", item: "S3", text}`, server/src/session_needs_you/
+/// suggestion_answers.rs), retrying on its own; a refusal comes back as a toast.
+fn answer_suggestion(
+    state: &mut ChatState,
+    params: &serde_json::Map<String, Value>,
+    request_id: u64,
+) -> Option<crate::effect::Effect> {
+    let field = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    let (id, answer, words) = (field("id"), field("answer"), field("text"));
+    let op = match answer.as_str() {
+        "do" => "do",
+        "reply" if !words.is_empty() => "reply",
+        _ => return None,
+    };
+    let note = notes(state).into_iter().find(|note| {
+        text(note, "id").eq_ignore_ascii_case(&id)
+            && (note["answerable"] == true || (op == "reply" && note["replyable"] == true))
+    })?;
+    let key = note_key(&id);
+    let sent_at = text(&note, "sentAt").to_string();
+    // Double-click / double-hotkey dedupe: ignore if this suggestion version was already answered.
+    if state
+        .extras
+        .panels
+        .board_answer_for(&key, &sent_at)
+        .is_some()
+    {
+        return None;
+    }
+    let mark = if op == "do" {
+        "Do it".to_string()
+    } else {
+        format!("Replied: {words}")
+    };
+    let previous_answer = state.extras.panels.board_answers.get(&key).cloned();
+    let previous_version = state.extras.panels.board_answer_versions.get(&key).cloned();
+    state
+        .extras
+        .panels
+        .status_note_reopening
+        .remove(&id.to_ascii_lowercase());
+    state.extras.panels.board_answers.insert(key.clone(), mark);
+    if sent_at.is_empty() {
+        state.extras.panels.board_answer_versions.remove(&key);
+    } else {
+        state
+            .extras
+            .panels
+            .board_answer_versions
+            .insert(key.clone(), sent_at);
+    }
+    state.core.request_publish();
+    state.extras.panels.board_change_requests.insert(
+        request_id,
+        crate::state::PendingBoardChange::AnswerSuggestion {
+            key,
+            previous_answer,
+            previous_version,
+            reply_text: (op == "reply").then(|| words.clone()),
+        },
+    );
+    Some(crate::effect::Effect::SendRpc {
+        request_id,
+        method: crate::wire::ChatRpcMethod::CoordinatorBoard,
+        params: Box::new(json!({
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "op": op,
+            "item": id,
+            "text": words,
+        })),
+    })
+}
+
+/// An opened or read status as a Recent row, as an answered page's row reads
+/// (`work_cards::dock_with`). `unread` says whether Mark as unread can bring it back: a page read
+/// only through its own Mark as read (answered on gxserver) cannot.
+fn recent_row(at: i64, row: &Value, now_ms: i64, unread: bool) -> Value {
+    let mark_unread = if unread {
+        json!({ "type": "markInboxUnread", "pageId": text(row, "pageId") })
+    } else {
+        Value::Null
+    };
+    json!({
+        "markUnread": mark_unread,
         "key": format!("answered:status:{}", text(row, "pageId")),
         "kind": "answered",
         "askKind": "page",
@@ -288,6 +639,13 @@ fn recent_row(at: i64, row: &Value, now_ms: i64) -> Value {
 /// CDXC:Coordinators 2026-12-06 DECISION:
 /// The user (through the coordinator, after the first build): statuses read through Read, Catch up
 /// or Mark all read also go to Recent, "so they can be found again", as opened ones do.
+/// CDXC:Coordinators 2026-12-09 DECISION (W172):
+/// Order and retain read/seen/opened status pages in Recent by when the user actually handled them
+/// (`later::page_settled_at`, falling back to publish time `at_ms` for older records), never by
+/// publish time alone (which buried a freshly-seen page below newer items past `RECENT_SHOWN = 5`
+/// or dropped pages published >24h ago). Skip withdrawn/retired pages so superseded republishes do
+/// not consume Recent slots, and include loaded transcript `seen_only` pages not yet in
+/// `resource_index` so every place a page is marked Seen shows once under Recent.
 pub fn read_rows(
     state: &ChatState,
     context: &ChatContext,
@@ -298,11 +656,38 @@ pub fn read_rows(
         .into_iter()
         .map(|id| id.to_ascii_lowercase())
         .collect();
+    let retired: std::collections::BTreeSet<String> = state
+        .session
+        .retired_page_ids
+        .iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
+    let show_in_chat_for = |id: &str| -> Value {
+        state
+            .transcript_view
+            .askers
+            .iter()
+            .find(|asker| asker.id.eq_ignore_ascii_case(id) && !asker.message_id.is_empty())
+            .map(|asker| {
+                json!({
+                    "type": "showInChat",
+                    "messageId": asker.message_id,
+                    "target": asker.id,
+                })
+            })
+            .unwrap_or(Value::Null)
+    };
     let mut out: Vec<(i64, Value)> = Vec::new();
     for entry in state.session.resource_index.view().records().iter() {
+        let lower_id = entry.id.to_ascii_lowercase();
+        if entry.status == "withdrawn" || retired.contains(&lower_id) {
+            continue;
+        }
         let seen_only = entry.kind == "page" && (entry.awaits_seen || entry.tags.is_empty());
-        let read = removed.contains(&entry.id.to_ascii_lowercase()) || entry.status == "answered";
-        let Some(at) = entry.at_ms else {
+        let read = removed.contains(&lower_id) || entry.status == "answered";
+        let Some(at) =
+            crate::questions::later::page_settled_at(state, &entry.id, now_ms).or(entry.at_ms)
+        else {
             continue;
         };
         if !seen_only || !read || now_ms - at > super::recent_answers::RECENT_KEPT_MS {
@@ -312,7 +697,7 @@ pub fn read_rows(
         if shown
             .iter()
             .chain(out.iter())
-            .any(|(_, row)| text(row, "key") == key)
+            .any(|(_, row)| text(row, "key").eq_ignore_ascii_case(&key))
         {
             continue;
         }
@@ -326,14 +711,142 @@ pub fn read_rows(
             }),
             None => json!({ "type": "openResource", "id": entry.id }),
         };
-        let row = json!({ "pageId": entry.id, "title": entry.title, "open": open, "showInChat": Value::Null });
-        out.push((at, recent_row(at, &row, now_ms)));
+        let row = json!({
+            "pageId": entry.id,
+            "title": entry.title,
+            "open": open,
+            "showInChat": show_in_chat_for(&entry.id),
+        });
+        let restorable =
+            removed.contains(&lower_id) || crate::questions::later::page_opened(state, &entry.id);
+        out.push((at, recent_row(at, &row, now_ms, restorable)));
+    }
+    for asker in state.transcript_view.askers.iter() {
+        if !matches!(
+            asker.kind,
+            crate::transcript::open_questions::AskerKind::Page
+        ) || !asker.seen_only
+            || asker.obsolete
+        {
+            continue;
+        }
+        let lower_id = asker.id.to_ascii_lowercase();
+        if lower_id.is_empty() || retired.contains(&lower_id) {
+            continue;
+        }
+        let read = removed.contains(&lower_id) || asker.answered;
+        if !read {
+            continue;
+        }
+        let Some(at) =
+            crate::questions::later::page_settled_at(state, &asker.id, now_ms).or(asker.at)
+        else {
+            continue;
+        };
+        if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
+            continue;
+        }
+        let key = format!("answered:status:{}", asker.id);
+        if shown
+            .iter()
+            .chain(out.iter())
+            .any(|(_, row)| text(row, "key").eq_ignore_ascii_case(&key))
+        {
+            continue;
+        }
+        let title = if asker.title.is_empty() {
+            "Live page"
+        } else {
+            asker.title.as_str()
+        };
+        let open = match crate::questions::open_questions::page_url(state, &asker.id) {
+            Some(url) => json!({
+                "type": "openResource",
+                "id": asker.id,
+                "page": { "url": url, "title": title, "pageId": asker.id },
+            }),
+            None => json!({ "type": "openResource", "id": asker.id }),
+        };
+        let show = if asker.message_id.is_empty() {
+            Value::Null
+        } else {
+            json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
+        };
+        let row = json!({
+            "pageId": asker.id,
+            "title": title,
+            "open": open,
+            "showInChat": show,
+        });
+        let restorable =
+            removed.contains(&lower_id) || crate::questions::later::page_opened(state, &asker.id);
+        out.push((at, recent_row(at, &row, now_ms, restorable)));
     }
     out
 }
 
+/// Extracts the lowercase Live page id from a `/visual/<id>` URL, if any.
+fn visual_page_id_from_url(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let mut segments = path.split('/').filter(|seg| !seg.is_empty());
+    while let Some(seg) = segments.next() {
+        if seg == "visual" {
+            let id = segments.next()?.trim();
+            if !id.is_empty() {
+                return Some(id.to_ascii_lowercase());
+            }
+        }
+    }
+    None
+}
+
+/// Lowercase `/visual/<id>` page id referenced by a status note row's primary footer action link.
+fn note_action_page_id(row: &Value) -> Option<String> {
+    let url = row
+        .get("statusAction")
+        .and_then(|action| action.get("url"))
+        .and_then(Value::as_str)?;
+    visual_page_id_from_url(url)
+}
+
+/// Demotes a superseded/duplicate unread Done status note row into a read-only Recent row so the
+/// user can still inspect its Details without seeing a second unread Finished card.
+fn settled_note_recent_row(at: i64, row: &Value, now_ms: i64) -> Value {
+    let key = text(row, "key");
+    let status_id = text(row, "statusId");
+    json!({
+        "key": format!("answered:{key}"),
+        "kind": "answered",
+        "askKind": "todo",
+        "settledWord": "Seen",
+        "title": row["title"],
+        "titleRuns": row["titleRuns"],
+        "outcome": "",
+        "age": crate::transcript::message_time::age_label(now_ms, at),
+        "at": at,
+        "body": row["body"],
+        "availability": row["availability"],
+        "detailsBody": row["detailsBody"],
+        "statusAction": row["statusAction"],
+        "readOnly": super::recent_answers::read_only(&[], ""),
+        "showInChat": Value::Null,
+        "markUnread": if status_id.is_empty() {
+            Value::Null
+        } else {
+            json!({ "type": "markInboxUnread", "statusId": status_id })
+        },
+    })
+}
+
 /// Takes the statuses out of the dock's rows: what is left (the asks), the unread statuses as the
 /// section's rows (newest first), and the opened ones as Recent rows within Recent's day.
+///
+/// CDXC:Coordinators 2026-12-12 DECISION (Q1114 `chat-core-dedup`):
+/// Shared across desktop, web, and phone: never show an unread Finished `Done:` note row whose
+/// primary Live page is already sitting unread in Pings or Finished, or whose Live page was
+/// answered/opened/dismissed/retired after the note was sent (within a 60s skew grace). Those
+/// duplicates stay out of unread Finished (and recently settled ones fold into Recent) so a Live
+/// page already in Inbox never produces a second unread card.
 #[allow(clippy::type_complexity)]
 pub fn split(
     state: &ChatState,
@@ -348,21 +861,112 @@ pub fn split(
     let mut asks = Vec::new();
     let mut unread = Vec::new();
     let mut opened = Vec::new();
+    let mut active_page_ids = std::collections::BTreeSet::new();
+    let mut settled_page_at: std::collections::BTreeMap<String, Option<i64>> =
+        std::collections::BTreeMap::new();
+    let mut record_settled = |id: &str, at: Option<i64>| {
+        let lower = id.trim().to_ascii_lowercase();
+        if lower.is_empty() {
+            return;
+        }
+        settled_page_at
+            .entry(lower)
+            .and_modify(|existing| {
+                if let (Some(prev), Some(next)) = (*existing, at) {
+                    if next > prev {
+                        *existing = Some(next);
+                    }
+                } else if existing.is_none() {
+                    *existing = at;
+                }
+            })
+            .or_insert(at);
+    };
     for (sinks, at, row) in rows {
+        let row_page_id = text(&row, "pageId").trim().to_ascii_lowercase();
         if !is_status(&row) {
+            if !row_page_id.is_empty() {
+                active_page_ids.insert(row_page_id);
+            }
             asks.push((sinks, at, row));
         } else if row["opened"] == true {
-            if now_ms - at <= super::recent_answers::RECENT_KEPT_MS {
-                opened.push((at, recent_row(at, &row, now_ms)));
+            let seen_at =
+                crate::questions::later::page_settled_at(state, text(&row, "pageId"), now_ms)
+                    .unwrap_or(at);
+            if !row_page_id.is_empty() {
+                record_settled(&row_page_id, Some(seen_at));
+            }
+            if now_ms - seen_at <= super::recent_answers::RECENT_KEPT_MS {
+                opened.push((seen_at, recent_row(seen_at, &row, now_ms, true)));
             }
         } else {
+            if !row_page_id.is_empty() {
+                active_page_ids.insert(row_page_id);
+            }
             unread.push((at, status_row(state, context, at, row)));
         }
     }
+    for id in crate::questions::later::removed_ids(state) {
+        let at = crate::questions::later::page_settled_at(state, &id, now_ms);
+        record_settled(&id, at);
+    }
+    for id in &state.session.retired_page_ids {
+        record_settled(id, None);
+    }
+    for entry in state.session.resource_index.view().records().iter() {
+        if entry.kind == "page" && matches!(entry.status.as_str(), "answered" | "withdrawn") {
+            let at = entry
+                .settled_at_ms
+                .or_else(|| crate::questions::later::page_settled_at(state, &entry.id, now_ms));
+            record_settled(&entry.id, at);
+        }
+    }
+    for asker in &state.transcript_view.askers {
+        if matches!(
+            asker.kind,
+            crate::transcript::open_questions::AskerKind::Page
+        ) && (asker.answered || asker.obsolete)
+        {
+            let at = crate::questions::later::page_settled_at(state, &asker.id, now_ms);
+            record_settled(&asker.id, at);
+        }
+    }
+    const SETTLE_SKEW_GRACE_MS: i64 = 60_000;
     let (notes_unread, notes_seen) = note_rows(state, context);
-    unread.extend(notes_unread);
+    for (at, row) in notes_unread {
+        if kind_of(&row) != "suggestions" {
+            if let Some(page_id) = note_action_page_id(&row) {
+                if active_page_ids.contains(&page_id) {
+                    continue;
+                }
+                if let Some(settled_at) = settled_page_at.get(&page_id) {
+                    let supersedes = settled_at.is_none_or(|s| s + SETTLE_SKEW_GRACE_MS >= at);
+                    if supersedes {
+                        let recent_at = settled_at.unwrap_or(at);
+                        if now_ms - recent_at <= super::recent_answers::RECENT_KEPT_MS {
+                            opened.push((
+                                recent_at,
+                                settled_note_recent_row(recent_at, &row, now_ms),
+                            ));
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        unread.push((at, row));
+    }
+    for (_, row) in unread.iter_mut() {
+        row["section"] = json!(kind_of(row));
+    }
     opened.extend(notes_seen);
-    unread.sort_by(|left, right| right.0.cmp(&left.0));
+    // Requested `--page` status pages stay ahead of unrequested proof/done rows before "N more",
+    // ordered newest first within each group (W151 Q1059).
+    unread.sort_by(|left, right| {
+        let left_req = left.1["requested"] == true;
+        let right_req = right.1["requested"] == true;
+        right_req.cmp(&left_req).then_with(|| right.0.cmp(&left.0))
+    });
     (asks, unread, opened)
 }
 
@@ -409,20 +1013,118 @@ pub fn section(state: &ChatState, statuses: &[Value]) -> Value {
         },
         "markAllRead": {
             "label": "Mark all read",
-            "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids },
+            "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
         },
+        // The same rows split by kind ([`KINDS`]), each its own section; a renderer that reads
+        // them draws these in place of the one above.
+        "sections": kind_sections(state, statuses),
     })
 }
 
-/// `inboxStatuses {op}`: fold or unfold the section, show every status or the first few.
-pub fn handle(state: &mut ChatState, params: &serde_json::Map<String, Value>) {
+/// One section per kind that has unread rows ([`KINDS`]), each shaped like [`section`]'s value
+/// with its `id`: its own count, fold, "N more" and Mark all read.
+fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
+    let panel = &state.extras.panels.inbox_statuses;
+    KINDS
+        .iter()
+        .filter_map(|(id, label)| {
+            let rows: Vec<Value> = statuses
+                .iter()
+                .filter(|row| kind_of(row) == *id)
+                .cloned()
+                .collect();
+            if rows.is_empty() {
+                return None;
+            }
+            let fold = panel.fold_of(id);
+            let count = rows.len();
+            let hidden = count.saturating_sub(SHOWN);
+            let all = fold.all && hidden > 0;
+            let page_ids: Vec<&str> = rows
+                .iter()
+                .map(|row| text(row, "pageId"))
+                .filter(|id| !id.is_empty())
+                .collect();
+            let status_ids: Vec<&str> = rows
+                .iter()
+                .map(|row| text(row, "statusId"))
+                .filter(|id| !id.is_empty())
+                .collect();
+            let noun = match *id {
+                "suggestions" => ("suggestion", "suggestions"),
+                _ => ("finished item", "finished items"),
+            };
+            Some(json!({
+                "id": id,
+                "label": label,
+                "count": count,
+                "countLabel": if count == 1 { format!("1 {}", noun.0) } else { format!("{count} {}", noun.1) },
+                "folded": fold.folded,
+                "toggle": section_toggle(id, fold.folded),
+                "rows": rows,
+                "shown": if all { count } else { SHOWN.min(count) },
+                "more": if hidden == 0 {
+                    Value::Null
+                } else {
+                    json!({
+                        "label": if all { "Show fewer".to_string() } else { format!("{hidden} more") },
+                        "expanded": all,
+                        "command": { "type": "inboxStatuses", "op": if all { "fewer" } else { "all" }, "section": id },
+                    })
+                },
+                // The header's double-check button (extras/inbox_pings.rs, CDXC:Coordinators
+                // 2026-12-12): a section only lists unread statuses, so it always has one.
+                "markAllRead": {
+                    "label": "Mark all as read",
+                    "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
+                },
+            }))
+        })
+        .collect()
+}
+
+/// A kind's section's header command.
+pub fn section_toggle(id: &str, folded: bool) -> Value {
+    json!({ "type": "inboxStatuses", "op": if folded { "unfold" } else { "fold" }, "section": id })
+}
+
+/// `inboxStatuses {op}`: fold or unfold the section, show every status or the first few, or answer
+/// a suggestion (`op: "answer"`, [`answer_suggestion`]).
+pub fn handle(
+    state: &mut ChatState,
+    params: &serde_json::Map<String, Value>,
+    next_request_id: &mut impl FnMut() -> u64,
+) -> Vec<crate::effect::Effect> {
+    let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
+    if op == "answer" {
+        return answer_suggestion(state, params, next_request_id())
+            .into_iter()
+            .collect();
+    }
+    let section = params
+        .get("section")
+        .and_then(Value::as_str)
+        .filter(|id| KINDS.iter().any(|(kind, _)| kind == id));
     let panel = &mut state.extras.panels.inbox_statuses;
-    match params.get("op").and_then(Value::as_str).unwrap_or_default() {
+    if let Some(id) = section {
+        let fold = panel.sections.entry(id.to_string()).or_default();
+        match op {
+            "fold" => fold.folded = true,
+            "unfold" => fold.folded = false,
+            "all" => fold.all = true,
+            "fewer" => fold.all = false,
+            _ => return Vec::new(),
+        }
+        state.core.request_publish();
+        return Vec::new();
+    }
+    match op {
         "fold" => panel.folded = true,
         "unfold" => panel.folded = false,
         "all" => panel.all = true,
         "fewer" => panel.all = false,
-        _ => return,
+        _ => return Vec::new(),
     }
     state.core.request_publish();
+    Vec::new()
 }

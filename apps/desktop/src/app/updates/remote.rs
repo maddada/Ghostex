@@ -1,6 +1,6 @@
 //! Every connected computer's own Updates: its agent CLIs, tools, account switchers and extensions,
 //! read from that computer's gxserver (`/api/updates`, server/src/updates/) through the machine's
-//! tunnel, the way Settings > Remote reads and installs its Ghostex (remote_conn/app_update.rs).
+//! tunnel, the way Settings > Devices reads and installs its Ghostex (remote_conn/app_update.rs).
 //! Its items carry ids `remote:<machineId>:<id>`, so Update, Retry, Dismiss and the switch go back
 //! to the computer that listed them and run there.
 //!
@@ -150,6 +150,25 @@ fn request(
     Err((Some(status), message))
 }
 
+/// Has `machine_id`'s rows among `ids` (full `remote:` ids) say they wait for the password, and the
+/// watch read that computer's list until they end (password.rs).
+pub(super) fn mark_waiting_for_password(machine_id: &str, ids: &[String]) {
+    with_remote(|remote| {
+        let entry = remote.entry(machine_id.to_string()).or_default();
+        entry.running = true;
+        for item in &mut entry.items {
+            if item["id"]
+                .as_str()
+                .is_some_and(|id| ids.iter().any(|wanted| wanted == id))
+            {
+                item["state"] = json!("updating");
+                item["progress"] = json!("Waiting for password");
+                item["error"] = Value::Null;
+            }
+        }
+    });
+}
+
 impl GhostexGpuiApp {
     /// The remote computers Updates groups, in the sidebar's order: every machine with a tab,
     /// then any other connected machine; never one that is this computer.
@@ -240,6 +259,50 @@ impl GhostexGpuiApp {
 
     pub(super) fn remote_updates_running(&self) -> bool {
         with_remote(|remote| remote.values().any(|entry| entry.running))
+    }
+
+    /// Shortest wait until any configured remote computer needs an updates sync, or `None` when no
+    /// remote computer needs attention right now.
+    pub(super) fn remote_updates_next_wait(&self) -> Option<Duration> {
+        let mut min_wait: Option<Duration> = None;
+        let update_min = |min_wait: &mut Option<Duration>, candidate: Duration| {
+            *min_wait = Some(match *min_wait {
+                Some(current) => current.min(candidate),
+                None => candidate,
+            });
+        };
+        for (machine_id, _) in self.update_computers() {
+            if !self.update_computer_connected(&machine_id) {
+                let needs_clear = with_remote(|remote| {
+                    remote.get(&machine_id).is_some_and(|entry| {
+                        entry.reach != Reach::Offline || !entry.items.is_empty()
+                    })
+                });
+                if needs_clear {
+                    return Some(Duration::ZERO);
+                }
+                continue;
+            }
+            let wait = with_remote(|remote| {
+                let Some(entry) = remote.get(&machine_id) else {
+                    return Duration::ZERO;
+                };
+                if entry.running || entry.in_flight {
+                    return super::WATCH_TICK;
+                }
+                let max_age = if entry.reach == Reach::Offline {
+                    OFFLINE_RETRY
+                } else {
+                    super::REFRESH_INTERVAL
+                };
+                match entry.refreshed_at {
+                    None => Duration::ZERO,
+                    Some(at) => max_age.saturating_sub(at.elapsed()),
+                }
+            });
+            update_min(&mut min_wait, wait);
+        }
+        min_wait
     }
 
     /// The watch's pass: a computer that went offline drops its items (and is read as soon as it

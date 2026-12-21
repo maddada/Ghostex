@@ -381,25 +381,47 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
     if has_state_path {
         write_hook_state(Path::new(state_path), &state)?;
     }
-    // A coordinator's question tool call went to the user's Needs you: the tool is refused with
-    // where it went, so the turn goes on (coordinators/question_ping.rs). gxserver answers with it
-    // only for a Claude-contract PreToolUse.
-    if event_name.eq_ignore_ascii_case("PreToolUse")
-        && matches!(agent_key.as_str(), "claude" | "openclaude")
-    {
-        if let Some(ping) = response_result_text(&response, "questionPing") {
-            let answer = json!({
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": ping,
-                },
-            });
-            return Ok(Some(serde_json::to_string(&answer).map_err(|error| {
-                DomainStateError::bad_request(format!(
-                    "Could not serialize the question ping: {error}"
-                ))
-            })?));
+    // A coordinator's question tool call (Needs you ping) or built-in subagent tool call is
+    // refused through PreToolUse with a reason the agent reads (coordinators/question_ping.rs).
+    if event_name.eq_ignore_ascii_case("PreToolUse") {
+        if matches!(agent_key.as_str(), "claude" | "openclaude") {
+            let denial =
+                response_result_text(&response, crate::coordinators::QUESTION_PING_RESULT_KEY)
+                    .or_else(|| {
+                        response_result_text(
+                            &response,
+                            crate::coordinators::COORDINATOR_TOOL_REFUSAL_RESULT_KEY,
+                        )
+                    });
+            if let Some(reason) = denial {
+                let answer = json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason,
+                    },
+                });
+                return Ok(Some(serde_json::to_string(&answer).map_err(|error| {
+                    DomainStateError::bad_request(format!(
+                        "Could not serialize the PreToolUse refusal: {error}"
+                    ))
+                })?));
+            }
+        } else if agent_key == "antigravity" {
+            if let Some(reason) = response_result_text(
+                &response,
+                crate::coordinators::COORDINATOR_TOOL_REFUSAL_RESULT_KEY,
+            ) {
+                let answer = json!({
+                    "decision": "deny",
+                    "reason": reason,
+                });
+                return Ok(Some(serde_json::to_string(&answer).map_err(|error| {
+                    DomainStateError::bad_request(format!(
+                        "Could not serialize the Antigravity PreToolUse refusal: {error}"
+                    ))
+                })?));
+            }
         }
     }
     // A coordinator or thread Stop guard blocked the turn so it puts a long reply on a Live page
@@ -420,6 +442,24 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
                 ))
             })?));
         }
+    }
+    // Broadcast mode's one-line note with each prompt (agents/broadcast_note.rs): Claude Code,
+    // OpenClaude and Codex add a UserPromptSubmit hook's `additionalContext` to the turn.
+    if event_name.eq_ignore_ascii_case("UserPromptSubmit")
+        && matches!(agent_key.as_str(), "claude" | "openclaude" | "codex")
+        && crate::agents::broadcast_note::broadcast_note_due()
+    {
+        let answer = json!({
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": crate::agents::broadcast_note::BROADCAST_NOTE,
+            },
+        });
+        return Ok(Some(serde_json::to_string(&answer).map_err(|error| {
+            DomainStateError::bad_request(format!(
+                "Could not serialize the Broadcast mode note: {error}"
+            ))
+        })?));
     }
     let session_start = event_name.eq_ignore_ascii_case("SessionStart")
         || (agent_key == "kiro" && event_name.eq_ignore_ascii_case("agentSpawn"));
@@ -688,7 +728,16 @@ fn post_gxserver_hook_event(
             }
         }
         if let Some(tool) = first_string([nested_get(&payload, &["toolCall", "name"])]) {
-            params.insert("toolCall".to_string(), json!({ "name": tool }));
+            let mut call = Map::new();
+            call.insert("name".to_string(), json!(tool));
+            if tool == "swarm" {
+                if let Some(action) =
+                    first_string([nested_get(&payload, &["toolCall", "args", "action"])])
+                {
+                    call.insert("action".to_string(), json!(action));
+                }
+            }
+            params.insert("toolCall".to_string(), Value::Object(call));
         }
     }
     params.insert("agentName".to_string(), json!(agent_key));

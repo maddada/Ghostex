@@ -255,7 +255,7 @@ pub(crate) fn account_usage_notice_suppressed(
 /// A notice the cache keeps but no client may see: a usage notice an account
 /// switch is hiding, a trust prompt on a remembered folder that the
 /// detection funnel is answering itself, or Claude's Bypass Permissions
-/// warning while Ghostex accepts it (session_chat_claude_bypass_consent.rs). The cache keeps it so the send path
+/// warning while Ghostex accepts it (session_chat_claude_bypass_consent.rs), or Claude's first-run text style picker while Ghostex answers it (session_chat_claude_text_style.rs). The cache keeps it so the send path
 /// and the queue still treat the screen as blocked until it is gone.
 pub fn session_chat_notice_hidden(
     project_id: &str,
@@ -266,6 +266,9 @@ pub fn session_chat_notice_hidden(
         || account_usage_notice_suppressed(project_id, session_id, notice)
         || crate::accounts::quota_wait::is_suppressed_notice(project_id, session_id, notice)
         || crate::session_chat_claude_bypass_consent::bypass_consent_being_answered(
+            project_id, session_id, notice,
+        )
+        || crate::session_chat_claude_text_style::picker_being_answered(
             project_id, session_id, notice,
         )
 }

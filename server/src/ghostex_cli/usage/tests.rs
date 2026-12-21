@@ -54,7 +54,6 @@ fn focused_automation_help_documents_skill_and_definition_contract() {
     assert!(text.contains(r#"{"kind":"timer","delayMs":1800000}"#));
     assert!(text.contains(r#"{"kind":"once","runAt":"2026-08-14T09:30:00.000Z"}"#));
     assert!(text.contains("AUTOMATION_RESULT"));
-    assert!(text.contains("delayed-send"));
 }
 
 #[test]

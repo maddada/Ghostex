@@ -219,6 +219,9 @@ impl Capturer {
             me.pump()?;
         }
         if me.next.is_none() {
+            if unsafe { CGDisplayIsAsleep(display) } != 0 {
+                return Err(format!("capture display {display} is asleep"));
+            }
             log::warn!("no frame from ScreenCaptureKit yet");
         }
         me.grab(me.full())?;

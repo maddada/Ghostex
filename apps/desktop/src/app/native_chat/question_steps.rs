@@ -233,7 +233,7 @@ impl NativeChatView {
     }
 
     /// Next with nothing stepped yet: the first page or form the Session Inbox lists. A page opens
-    /// in its window, which steps it from there; a form is scrolled to and stepped here.
+    /// in its window, which steps it from there; a form opens in its popup and is stepped there.
     fn open_next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let rows = self.snapshot["workDock"]["rows"]
             .as_array()
@@ -262,7 +262,8 @@ impl NativeChatView {
                 slot: 0,
                 answer: first_answer(form, 0),
             });
-            self.invoke(json!({"type":"jumpToQuestion","id":id}), cx);
+            // The chat shows the form as a card (gx-chat-core `asCard`): it is stepped in its popup.
+            self.invoke(json!({"type":"openResource","id":id}), cx);
             self.step_scroll_pending.set(true);
             cx.notify();
             return true;

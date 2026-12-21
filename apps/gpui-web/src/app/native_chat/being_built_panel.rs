@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_chat/being_built_panel.rs

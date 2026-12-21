@@ -93,6 +93,25 @@ pub fn queue_session_chat_option(
         state
             .get(&catalog.model.id)
             .map(|entry| entry.value.clone())
+            .or_else(|| {
+                catalog
+                    .model
+                    .default_value
+                    .as_deref()
+                    .filter(|v| !crate::menus::catalog::is_placeholder_model_value(v))
+                    .map(str::to_string)
+            })
+            .or_else(|| {
+                catalog
+                    .model
+                    .choice_list()
+                    .iter()
+                    .find(|c| {
+                        c.group.as_deref() != Some(crate::menus::catalog::LEGACY_GROUP_ID)
+                            && !crate::menus::catalog::is_placeholder_model_value(&c.value)
+                    })
+                    .map(|c| c.value.clone())
+            })
     };
     let Some(model) = model.filter(|model| !model.is_empty()) else {
         return Some(QueuedOption::Swallowed);
@@ -337,10 +356,9 @@ pub fn exit_plan_delivery(descriptor: &OptionDescriptor) -> OptionDescriptor {
 
 /// `modelPickScope(provider, secondary)`.
 ///
-/// CDXC:SessionChat 2026-09-21 DECISION:
-/// User: "left-clicking on a model selected, as always, the default. Right-clicking should just
-/// apply that for that session." The Session-only model picks setting and the Also set as default
-/// switch are removed.
+/// CDXC:SessionChat 2026-12-12 SEE-ALSO: the user's words on the Picking a model setting are on
+/// `model_pick_scope` in menus/picker/model_picker.rs; callers pass `secondary` already flipped by
+/// `pick_is_secondary`.
 pub fn model_pick_scope(provider: Option<&str>, secondary: bool) -> &'static str {
     match provider {
         Some(provider)

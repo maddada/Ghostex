@@ -155,6 +155,16 @@ pub(crate) fn file_extension(path: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A video or audio file Ghostex's CEF cannot decode, which Files and the Browser hand to the
+/// system's player (`system_player_media_url` in cef/shell/site_requests.rs).
+pub(crate) fn plays_only_in_system_player(path: &str) -> bool {
+    DocsFileKind::for_path(path) == DocsFileKind::SystemApp
+        && matches!(
+            DocsMediaKind::for_path(path),
+            Some(DocsMediaKind::Video | DocsMediaKind::Audio)
+        )
+}
+
 impl DocsMediaKind {
     pub(crate) fn for_path(path: &str) -> Option<Self> {
         let extension = file_extension(path);

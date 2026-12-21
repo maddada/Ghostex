@@ -39,8 +39,48 @@ pub(super) fn user_processes() -> Vec<ProcessRow> {
         .collect()
 }
 
-/// Resident memory (VmRSS).
+/// Private + shared-anonymous memory (`RssAnon + RssShmem` from `/proc/<pid>/status`), falling
+/// back to `VmRSS` from `/proc/<pid>/statm` when the split fields are unavailable.
+///
+/// CDXC:MemoryGuard 2026-12-17 WHY:
+/// `/proc/<pid>/statm` reports VmRSS, which double-counts shared executable and library pages
+/// (`RssFile`) across every process that maps them (e.g. 10x across ghostex helpers). Reading
+/// `RssAnon + RssShmem` from `/proc/<pid>/status` stays ~15 ms across ~400 processes while matching
+/// `Pss_Anon` within 0.6%, so Memory Guard ranks sessions by real heap/tmpfs weight without the
+/// ~600 ms `smaps_rollup` cost on every 5-second tick.
 pub(super) fn resident_bytes(pid: u32) -> Option<u64> {
+    if let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) {
+        let mut rss_anon = 0_u64;
+        let mut rss_shmem = 0_u64;
+        let mut vm_rss = None;
+        let mut saw_split = false;
+        for line in status.lines() {
+            let parse_kb = |rest: &str| {
+                rest.split_whitespace()
+                    .next()
+                    .and_then(|value| value.parse::<u64>().ok())
+            };
+            if let Some(rest) = line.strip_prefix("RssAnon:") {
+                if let Some(kb) = parse_kb(rest) {
+                    rss_anon = kb;
+                    saw_split = true;
+                }
+            } else if let Some(rest) = line.strip_prefix("RssShmem:") {
+                if let Some(kb) = parse_kb(rest) {
+                    rss_shmem = kb;
+                    saw_split = true;
+                }
+            } else if let Some(rest) = line.strip_prefix("VmRSS:") {
+                vm_rss = parse_kb(rest);
+            }
+        }
+        if saw_split {
+            return Some(rss_anon.saturating_add(rss_shmem).saturating_mul(1024));
+        }
+        if let Some(kb) = vm_rss {
+            return Some(kb.saturating_mul(1024));
+        }
+    }
     let statm = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
     let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };

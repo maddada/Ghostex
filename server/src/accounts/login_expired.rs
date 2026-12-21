@@ -27,10 +27,20 @@ use serde_json::{json, Value};
 pub(crate) const NOTICE: &str =
     "A session on this account reported that its login expired. Reconnect it to use it again.";
 
-/// Whether a Claude transcript record is the API refusing the session's login as expired or
-/// revoked ("Login expired · Please run /login", `authentication_failed`).
+/// Whether a Claude or Codex transcript record reports that the login expired or its refresh
+/// token failed (Claude's "Login expired · Please run /login", `authentication_failed`; Codex's
+/// `event_msg` `task_complete.error` / `error` / `stream_error` with `unauthorized` or
+/// `"Your access token could not be refreshed"`).
+///
+/// CDXC:AgentProviders 2026-12-12 DECISION (Q3 `hold-switch-replay`):
+/// User after a 66-minute Codex ACP blackout (17 consecutive 1-second refresh-token crashes):
+/// "issue was i didn't see anything happen it was just showing thinking.. please fix this show me
+/// someting or automatically try to self heal then show me some card explaiing what's going on
+/// please". Codex rollouts record timestamped `task_complete.error` auth failures directly, so
+/// Codex now uses the same automatic account mark, self-heal switch, and needs-attention card as
+/// Claude.
 pub(crate) fn transcript_record_login_expired(record: &Value) -> bool {
-    record["isApiErrorMessage"] == true
+    if record["isApiErrorMessage"] == true
         && (record["error"] == "authentication_failed"
             || record["message"]["content"]
                 .as_array()
@@ -41,9 +51,46 @@ pub(crate) fn transcript_record_login_expired(record: &Value) -> bool {
                             .is_some_and(|text| text.contains("Please run /login"))
                     })
                 }))
+    {
+        return true;
+    }
+    if record["type"] == "event_msg" {
+        let payload = &record["payload"];
+        let kind = payload["type"].as_str();
+        let (code, message) = match kind {
+            Some("task_complete") => (
+                payload["error"]["codex_error_info"]
+                    .as_str()
+                    .or_else(|| payload["error"]["codexErrorInfo"].as_str()),
+                payload["error"]["message"].as_str(),
+            ),
+            Some("error" | "stream_error") => (
+                payload["codex_error_info"]
+                    .as_str()
+                    .or_else(|| payload["codexErrorInfo"].as_str()),
+                payload["message"].as_str(),
+            ),
+            _ => (None, None),
+        };
+        if code.is_some_and(|c| c.eq_ignore_ascii_case("unauthorized")) {
+            return true;
+        }
+        if let Some(msg) = message {
+            let lower = msg.to_ascii_lowercase();
+            if lower.contains("access token could not be refreshed")
+                || lower.contains("token could not be refreshed")
+                || lower.contains("refresh_token_reused")
+                || (lower.contains("login expired") && lower.contains("/login"))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
-/// The newest login error and the newest real reply in a Claude transcript tail, in milliseconds.
+/// The newest login error and the newest real reply in a Claude or Codex transcript tail, in
+/// milliseconds.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct TranscriptLogin {
     expired_at: Option<i64>,
@@ -64,13 +111,23 @@ fn read_transcript(text: &str) -> TranscriptLogin {
         };
         if transcript_record_login_expired(&record) {
             found.expired_at = Some(timestamp);
-        } else if record["type"] == "assistant"
-            && record["isApiErrorMessage"] != true
-            && record["message"]["model"]
-                .as_str()
-                .is_some_and(|model| model != "<synthetic>")
-        {
-            found.replied_at = Some(timestamp);
+        } else {
+            let payload = &record["payload"];
+            let claude_reply = record["type"] == "assistant"
+                && record["isApiErrorMessage"] != true
+                && record["message"]["model"]
+                    .as_str()
+                    .is_some_and(|model| model != "<synthetic>");
+            let codex_reply = (record["type"] == "response_item"
+                && payload["type"] == "message"
+                && payload["role"] == "assistant")
+                || (record["type"] == "event_msg" && payload["type"] == "agent_message")
+                || (record["type"] == "event_msg"
+                    && payload["type"] == "item_completed"
+                    && payload["item"]["type"] == "AgentMessage");
+            if claude_reply || codex_reply {
+                found.replied_at = Some(timestamp);
+            }
         }
     }
     found
@@ -154,8 +211,23 @@ fn millis(value: Option<&str>) -> Option<i64> {
         .map(|time| time.timestamp_millis())
 }
 
-fn transcript_tail(session: &Value) -> Option<String> {
-    let agent = crate::session_chat::resolve_session_chat_transcript_agent(Some("claude"))?;
+fn provider_name(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => "Claude",
+        Provider::Codex => "Codex",
+    }
+}
+
+fn supports_login_expired(provider: Provider) -> bool {
+    matches!(provider, Provider::Claude | Provider::Codex)
+}
+
+fn transcript_tail(session: &Value, provider: Provider) -> Option<String> {
+    let agent_id = match provider {
+        Provider::Claude => "claude",
+        Provider::Codex => "codex",
+    };
+    let agent = crate::session_chat::resolve_session_chat_transcript_agent(Some(agent_id))?;
     let path = crate::session_chat::resolve_session_chat_transcript_path(
         agent,
         session
@@ -180,21 +252,37 @@ fn observe(
     let (Some(pid), Some(sid)) = (old["projectId"].as_str(), old["sessionId"].as_str()) else {
         return Ok(());
     };
-    if provider != Provider::Claude
+    if !supports_login_expired(provider)
         || super::launch::session_uses_own_login(provider, old)
         || old["lifecycleState"].as_str() != Some("running")
         || disabled::switch_in_progress(old)
     {
         return Ok(());
     }
-    let registry = store::read(db)?;
-    let Some(id) = disabled::current_account(state, &registry, old) else {
-        return Ok(());
+    // Snapshot registry + account login fields + monotonic epoch atomically under `mutation_gate`
+    // before reading the transcript tail, so a reconnect between registry read and epoch capture
+    // cannot slip through with stale `login_confirmed_at`.
+    let (registry, id, started_epoch, pre_marked_raw, pre_confirmed_raw) = {
+        let _gate = state.accounts.mutation_gate();
+        let registry = store::read(db)?;
+        let Some(id) = disabled::current_account(state, &registry, old) else {
+            return Ok(());
+        };
+        let Some(account) = registry.accounts.iter().find(|a| a.id == id) else {
+            return Ok(());
+        };
+        let started_epoch = super::epoch::current(&id);
+        let pre_marked_raw = account.login_expired_at.clone();
+        let pre_confirmed_raw = account.login_confirmed_at.clone();
+        (
+            registry,
+            id,
+            started_epoch,
+            pre_marked_raw,
+            pre_confirmed_raw,
+        )
     };
-    let Some(account) = registry.accounts.iter().find(|a| a.id == id) else {
-        return Ok(());
-    };
-    let marked_at = millis(account.login_expired_at.as_deref());
+    let marked_at = millis(pre_marked_raw.as_deref());
     let card = crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
         .is_some_and(|notice| notice.sign_in_error());
     // Reading the transcript is the costly part: only a marked account or a card needs it.
@@ -202,7 +290,7 @@ fn observe(
     {
         return Ok(());
     }
-    let Some(text) = transcript_tail(old) else {
+    let Some(text) = transcript_tail(old, provider) else {
         return Ok(());
     };
     let since = millis(
@@ -210,7 +298,7 @@ fn observe(
             .and_then(Value::as_str),
     )
     .unwrap_or(i64::MIN);
-    let confirmed_at = millis(account.login_confirmed_at.as_deref()).max(reading_at(&id));
+    let confirmed_at = millis(pre_confirmed_raw.as_deref()).max(reading_at(&id));
     let Some(change) = decide(
         &read_transcript(&text),
         since,
@@ -221,11 +309,22 @@ fn observe(
         return Ok(());
     };
     let _gate = state.accounts.mutation_gate();
+    if !super::epoch::is_current(&id, started_epoch) {
+        return Ok(());
+    }
+    let mut registry = store::read(db)?;
+    let Some(fresh_account) = registry.accounts.iter().find(|a| a.id == id) else {
+        return Ok(());
+    };
+    if fresh_account.login_expired_at != pre_marked_raw
+        || fresh_account.login_confirmed_at != pre_confirmed_raw
+    {
+        return Ok(());
+    }
     if let Change::Mark(at) = change {
         mark(state, db, &id, at, old, "recovery")?;
         return Ok(());
     }
-    let mut registry = store::read(db)?;
     let Some(account) = registry.accounts.iter_mut().find(|a| a.id == id) else {
         return Ok(());
     };
@@ -233,6 +332,7 @@ fn observe(
     account.login_confirmed_at = Some(Utc::now().to_rfc3339());
     let name = account.name.clone();
     store::write(db, &registry)?;
+    super::epoch::bump(&id);
     state.accounts.invalidate();
     log(
         state,
@@ -270,8 +370,10 @@ fn mark(
         .map(|found| found.email.clone())
         .unwrap_or_default();
     let name = account.name.clone();
-    let provider_id = account.provider.id();
+    let provider = account.provider;
+    let provider_id = provider.id();
     store::write(db, &registry)?;
+    super::epoch::bump(id);
     state.accounts.invalidate();
     crate::telemetry::reliability_error("provider_auth_failed", Some(provider_id));
     log(
@@ -282,8 +384,90 @@ fn mark(
             "projectId": session["projectId"], "sessionId": session["sessionId"],
         }),
     );
-    announce(state, db, session, &label, &email);
+    announce(state, db, session, provider, &label, &email);
     Ok(true)
+}
+
+/// A Native session's agent refused to start because its login no longer works: its account is
+/// marked Needs sign-in. BLOCKING.
+///
+/// CDXC:AgentProviders 2026-12-17 WHY:
+/// GitHub #1772: the checks above read a login error from a transcript, and an agent that never started wrote none, so an account kept reading "ready" while every thread on it failed to start for three hours. The failed start itself is the evidence. One launched before the account's last sign-in says nothing about the new login.
+pub(crate) fn start_refused(state: &AppState, project_id: &str, session_id: &str, refused_at: i64) {
+    let launched = refused_at
+        - crate::acp::startup_error::launched_ago(project_id, session_id)
+            .map_or(0, |ago| ago.as_millis() as i64);
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repo = DomainRepository::new(&db, &state.metadata.server_id);
+    let Ok(Some(session)) = repo.get_session(project_id, session_id) else {
+        return;
+    };
+    let Some(id) = refused_account(&session, refused_at) else {
+        return;
+    };
+    let _gate = state.accounts.mutation_gate();
+    let Ok(registry) = store::read(&db) else {
+        return;
+    };
+    let refused = registry
+        .accounts
+        .iter()
+        .find(|account| account.id == id && supports_login_expired(account.provider))
+        .is_some_and(|account| {
+            millis(account.login_confirmed_at.as_deref())
+                .is_none_or(|confirmed| launched > confirmed)
+        });
+    if refused {
+        let _ = mark(state, &db, id, refused_at, &session, "failedStart");
+    }
+}
+
+/// The account whose agent refused to start at `refused_at`: during an account switch the one the
+/// switch starts, since the session names the account it is leaving until the switch worked.
+fn refused_account(session: &Value, refused_at: i64) -> Option<&str> {
+    let runtime = &session["runtimeSettings"];
+    let switch = &runtime["accountSwitch"];
+    let switching = match switch["phase"].as_str() {
+        Some("switching" | "resuming") => true,
+        // This refusal is what failed it.
+        Some("failed") => millis(switch["updatedAt"].as_str()).is_some_and(|at| at >= refused_at),
+        _ => false,
+    };
+    switching
+        .then(|| switch["toAccountId"].as_str())
+        .flatten()
+        .or_else(|| runtime["accountId"].as_str())
+}
+
+/// Sessions on these accounts that Ghostex gave up restarting because their login had expired
+/// start again by themselves now that it works (session_self_heal.rs).
+fn restart_given_up(state: &AppState, db: &rusqlite::Connection, accounts: &[String]) {
+    let repo = DomainRepository::new(db, &state.metadata.server_id);
+    for key in crate::session_self_heal::gave_up_sessions().into_keys() {
+        let stopped_by_login =
+            crate::acp::startup_error::get(&key.0, &key.1).is_some_and(|error| error.is_auth);
+        let on_account = || {
+            repo.get_session(&key.0, &key.1)
+                .ok()
+                .flatten()
+                .and_then(|session| {
+                    session
+                        .pointer("/runtimeSettings/accountId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .is_some_and(|id| accounts.contains(&id))
+        };
+        if stopped_by_login && on_account() && crate::session_self_heal::forget_give_up(&key) {
+            log(
+                state,
+                "sessionSelfHealResumedAfterSignIn",
+                json!({ "projectId": key.0, "sessionId": key.1 }),
+            );
+        }
+    }
 }
 
 /// The one bell row that says the account needs signing in again, on the session that found out.
@@ -291,6 +475,7 @@ fn announce(
     state: &AppState,
     db: &rusqlite::Connection,
     session: &Value,
+    provider: Provider,
     label: &str,
     email: &str,
 ) {
@@ -304,14 +489,15 @@ fn announce(
     } else {
         format!("{label} ({email})")
     };
+    let pname = provider_name(provider);
     let row = NewNotificationFeedRow {
         project_id: pid.to_string(),
         session_id: sid.to_string(),
         kind: NOTIFICATION_FEED_KIND_CUSTOM,
-        title: format!("Claude {label} needs to sign in again"),
+        title: format!("{pname} {label} is signed out"),
         subtitle: session["title"].as_str().unwrap_or_default().to_string(),
         body: format!(
-            "The login of Claude {who} expired. New sessions no longer start on it, and sessions that hit this move to another ready account. Reconnect it in Settings > Accounts, or run /login in a session on it."
+            "The login for {pname} {who} expired, so active chats switch to another ready account when one is available. Sign in again in Settings > Accounts to use it again."
         ),
         agent_name: notification_agent_icon(session),
         attention_event_id: None,
@@ -333,7 +519,7 @@ fn unanswered_error(
     if disabled::written_by_other_login(state, registry, session, &account.id) {
         return None;
     }
-    let found = read_transcript(&transcript_tail(session)?);
+    let found = read_transcript(&transcript_tail(session, account.provider)?);
     let since = millis(
         session
             .pointer("/runtimeSettings/accountSuppressedUsageNoticeAt")
@@ -361,12 +547,12 @@ pub(crate) fn mark_left_account(
     let Some(account) = registry
         .accounts
         .iter()
-        .find(|a| a.id == from && a.provider == Provider::Claude)
+        .find(|a| a.id == from && supports_login_expired(a.provider))
     else {
         return;
     };
     if account.login_expired_at.is_some()
-        || launch::session_uses_own_login(Provider::Claude, session)
+        || launch::session_uses_own_login(account.provider, session)
     {
         return;
     }
@@ -381,15 +567,16 @@ pub(crate) fn mark_left_account(
 fn replacement(
     registry: &Registry,
     snapshot: &Snapshot,
+    provider: Provider,
     session: &Value,
     current: &str,
     allowed_ids: Option<&[String]>,
 ) -> Option<String> {
-    let policy = launch::effective_policy(registry, Provider::Claude, session);
+    let policy = launch::effective_policy(registry, provider, session);
     if let Some(best) = super::recovery::ranked_in_pool(
         registry,
         snapshot,
-        Provider::Claude,
+        provider,
         Some(current),
         "",
         policy.priority,
@@ -403,7 +590,7 @@ fn replacement(
         .accounts
         .iter()
         .filter(|a| {
-            a.provider == Provider::Claude
+            a.provider == provider
                 && a.auto_switchable()
                 && a.id != current
                 && super::workspace_pool::in_pool(&a.id, allowed_ids)
@@ -419,10 +606,10 @@ fn replacement(
         .map(|a| a.id.clone())
 }
 
-/// Recovery-pass step for one running Claude session: when it shows the sign-in error card for an
-/// expired login on its account, the account is marked and the session moves to another ready
-/// account, which continues the task the way a usage-limit switch does. True when it owned the
-/// session this pass.
+/// Recovery-pass step for one running Claude or Codex session: when it shows the sign-in error
+/// card for an expired login on its account, the account is marked and the session moves to
+/// another ready account, which continues the task the way a usage-limit switch does. True when it
+/// owned the session this pass.
 pub(crate) fn recover(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -436,7 +623,7 @@ pub(crate) fn recover(
     let (Some(pid), Some(sid)) = (old["projectId"].as_str(), old["sessionId"].as_str()) else {
         return Ok(false);
     };
-    if provider != Provider::Claude
+    if !supports_login_expired(provider)
         || launch::session_uses_own_login(provider, old)
         || old["lifecycleState"].as_str() != Some("running")
         || disabled::switch_in_progress(old)
@@ -485,15 +672,41 @@ pub(crate) fn recover(
             "reason": reason, "updatedAt": Utc::now().to_rfc3339()
         })
     };
+    let pname = provider_name(provider);
+    // An account set to Manual (rigid) keeps its sessions (`SavedAccount::keeps_its_sessions`).
+    if registry
+        .accounts
+        .iter()
+        .find(|a| a.id == current)
+        .is_some_and(SavedAccount::keeps_its_sessions)
+    {
+        super::recovery::save(
+            state,
+            repo,
+            &session,
+            attention(&format!(
+                "{pname} is signed out on this account. It is set to Manual (rigid), so this chat stays on it. Sign in again on the card or switch this chat to another account."
+            )),
+        )?;
+        return Ok(true);
+    }
     let workspace_pool = super::workspace_pool::session_pool(db, project, &session, provider);
     let Some(target) = replacement(
         &registry,
         snapshot,
+        provider,
         &session,
         &current,
         workspace_pool.as_deref(),
     ) else {
-        super::recovery::save(state, repo, &session, attention("This account's login expired, and no other Claude account set to Automatic is ready. Run /login, reconnect the account in Settings > Accounts, or switch this session to another account."))?;
+        super::recovery::save(
+            state,
+            repo,
+            &session,
+            attention(&format!(
+                "{pname} is signed out, and no other automatic {pname} account is ready. Sign in again on the card or switch this chat to another account."
+            )),
+        )?;
         return Ok(true);
     };
     match endpoint::select(
@@ -550,6 +763,9 @@ pub(crate) fn heal(state: &AppState, db: &rusqlite::Connection) -> Result<(), Do
         account.login_confirmed_at = Some(Utc::now().to_rfc3339());
     }
     store::write(db, &registry)?;
+    for id in &healed {
+        super::epoch::bump(id);
+    }
     state.accounts.invalidate();
     log(
         state,
@@ -560,7 +776,8 @@ pub(crate) fn heal(state: &AppState, db: &rusqlite::Connection) -> Result<(), Do
 }
 
 /// The account in `provider`'s slot `selector` signed in again through Ghostex (setup.rs): it no
-/// longer needs signing in, and the errors its sessions showed before this never mark it again.
+/// longer needs signing in, the errors its sessions showed before this never mark it again, and
+/// the sessions its expired login stopped for good are started again.
 pub(crate) fn signed_in(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -570,16 +787,24 @@ pub(crate) fn signed_in(
     let _gate = state.accounts.mutation_gate();
     let mut registry = store::read(db)?;
     let mut cleared = false;
+    let mut accounts = Vec::new();
     for account in registry
         .accounts
         .iter_mut()
         .filter(|a| a.provider == provider && a.selector == selector)
     {
         cleared |= account.login_expired_at.take().is_some();
-        account.login_confirmed_at = Some(Utc::now().to_rfc3339());
+        accounts.push(account.id.clone());
+        let now = Utc::now().to_rfc3339();
+        account.login_confirmed_at = Some(now.clone());
+        account.signed_in_at = Some(now);
     }
     store::write(db, &registry)?;
+    for id in &accounts {
+        super::epoch::bump(id);
+    }
     state.accounts.invalidate();
+    restart_given_up(state, db, &accounts);
     if cleared {
         log(
             state,

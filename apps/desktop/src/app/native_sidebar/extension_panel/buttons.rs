@@ -31,6 +31,17 @@ impl GhostexGpuiApp {
             .px(px(6.0 * scale))
             .gap(px(6.0 * scale))
             .children(items.iter().enumerate().map(|(index, button)| {
+                if button.action.coordinator_submit().is_some() {
+                    return self.render_panel_review(
+                        format!("ext-review-{}-{}-{index}", place.ui_key(), block.id),
+                        place,
+                        &block.id,
+                        button.id.as_deref(),
+                        &button.action,
+                        appearance,
+                        cx,
+                    );
+                }
                 let primary = button.style.as_deref() == Some("primary");
                 let allowed = panel_action_allowed(&button.action, &place.granted_permissions);
                 let click_place = place.clone();
@@ -61,7 +72,9 @@ impl GhostexGpuiApp {
                         13.0 * scale,
                         appearance.chrome_icon,
                     ))
-                    .child(div().min_w_0().truncate().child(button.title.clone()))
+                    .child(div().min_w_0().truncate().child(
+                        crate::app::screenshot_mode::masked_string(button.title.clone()),
+                    ))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         cx.stop_propagation();
                         app.run_native_panel_action(

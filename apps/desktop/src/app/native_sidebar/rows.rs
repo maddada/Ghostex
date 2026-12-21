@@ -1,6 +1,6 @@
 use super::drag::SidebarDropTarget;
 use super::{appearance::SidebarAppearance, model::NativeSidebarGroup};
-use crate::{GhostexGpuiApp, app::helpers::*};
+use crate::GhostexGpuiApp;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
@@ -13,7 +13,12 @@ impl GhostexGpuiApp {
     /// CDXC:Bots 2026-09-27 DECISION:
     /// User: New Session under a bot starts a session with that bot, the same launch as its "+", so it opens in chat or terminal per the agent-interface setting instead of a plain terminal.
     ///
-    /// The "New Session" row of a group with no sessions: a project's opens a terminal.
+    /// The "New Session" row of a group with no sessions: a project's starts the agent remembered
+    /// for it, the same one-click start as the New session button and its hotkey.
+    ///
+    /// CDXC:AgentLauncher 2026-12-08 WHY: the row opened a plain terminal, so with "Remember the
+    /// agent you pick" set it ignored the remembered agent every other start in the project used
+    /// (GitHub #1426). The phone's row matches (DrawerBlockView.tsx `PROJECT_EMPTY`).
     fn start_native_sidebar_empty_group_session(
         &mut self,
         group_id: &str,
@@ -26,10 +31,7 @@ impl GhostexGpuiApp {
                 cx,
             );
         } else {
-            self.dispatch_native_sidebar_command(
-                json!({"type": "createProjectTerminal", "groupId": group_id}),
-                cx,
-            );
+            self.start_new_agent_session_in_group(group_id.to_string(), cx);
         }
     }
 
@@ -49,18 +51,9 @@ impl GhostexGpuiApp {
         let scale = appearance.scale;
         // CDXC:Sidebar 2026-09-24 DECISION:
         // User: don't show the Sessions label under a project or worktree when it's the only label there (no pinned, drafts or parked sessions). Superseded 2026-10-04: it no longer comes back while a session is dragged, because a drag must never change the sidebar's layout.
-        // Main Hub's GBots, drawn after its Pinned section (Chief of Staff) and before its loose
-        // sessions (native_sidebar/gbots_rows.rs).
         let snapshot = self.native_sidebar.snapshot.clone();
-        let mut gbots = snapshot
-            .as_deref()
-            .and_then(|snapshot| self.render_native_gbots_section(group, snapshot, appearance, cx));
-        let gbots_after = group
-            .sections
-            .iter()
-            .position(|section| section.id == "pinned");
         let hide_lone_sessions_heading =
-            gbots.is_none() && matches!(group.sections.as_slice(), [only] if only.id == "sessions");
+            matches!(group.sections.as_slice(), [only] if only.id == "sessions");
         // CDXC:Autopilot 2026-12-05 DECISION in gx-core sidebar_view/chief.rs
         // `split_autopilot_rows`: in Autopilot's list the Ghostex AI entry holds only Autopilot's
         // rows, drawn bare (no header, heading or fold), the way the Bots list draws only bots.
@@ -82,9 +75,6 @@ impl GhostexGpuiApp {
                             self.render_native_sidebar_chief_placeholder(group, appearance, cx),
                         )
                     })
-                    .when(gbots_after.is_none(), |column| {
-                        column.children(gbots.take())
-                    })
                     // CDXC:Projects 2026-12-05 DECISION: User, of the quiet "New Chat" row that ended No project's Chats: "remove this please from the sidebar". No project draws no start row of its own, not even while it has no chats; its header's New Chat button and menu, the sidebar menu's New Chat and the New session button start one. Supersedes the 2026-11-26 and 2026-11-27 decisions that added the row (Q5260 C, Q5263 A, Q5283 A).
                     .when(
                         !group.is_home
@@ -103,7 +93,7 @@ impl GhostexGpuiApp {
                                     .pl(px(26.0 * scale))
                                     .flex()
                                     .items_center()
-                                    .rounded(px(5.0 * scale))
+                                    .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                                     .hover(|row| row.bg(appearance.hover))
                                     .relative()
                                     .child(label)
@@ -191,9 +181,6 @@ impl GhostexGpuiApp {
                                 )
                             })
                             .children(body)
-                            .when(gbots_after == Some(index), |column| {
-                                column.children(gbots.take())
-                            })
                             .into_any_element()
                     }));
                 self.render_native_project_fold(
@@ -228,6 +215,10 @@ impl GhostexGpuiApp {
             .flex_shrink_0()
             .when(!autopilot_list, |block| {
                 block.child(self.render_native_project_header(group, hud, appearance, false, cx))
+            })
+            // The folder rows the header's folder count chip unfolds (project_folders.rs).
+            .when(!autopilot_list, |block| {
+                block.children(self.render_project_folder_rows(group, appearance, cx))
             })
             .children(body);
         div()

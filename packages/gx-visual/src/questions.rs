@@ -712,6 +712,11 @@ pub fn answers_message(form: &QuestionForm, answers: &Value) -> String {
     page_answers_message(&form.id, &form.title, answers)
 }
 
+/// [`answers_message`] tagged as an automated Ghostex Autopilot submission (`source="autopilot"`).
+pub fn answers_message_autopilot(form: &QuestionForm, answers: &Value, by: &str) -> String {
+    page_answers_message_autopilot(&form.id, &form.title, answers, &[], by)
+}
+
 /// The `<ghostex-page-answers page="…" title="…">` message, for a question form or a published page
 /// alike (server/src/visual_pages/answers.rs).
 ///
@@ -808,6 +813,40 @@ pub fn page_answers_message_outside(
     );
     format!(
         "<ghostex-page-answers page=\"{id}\" title=\"{}\" by=\"{escaped_by}\" source=\"shared-link\" note=\"{note}\"{tags}>\n{body}\n</ghostex-page-answers>",
+        escape_title(title)
+    )
+}
+
+/// [`page_answers_message_tagged`] for answers submitted automatically by Ghostex Autopilot
+/// (rather than the user's own click). Carries `by` ("Autopilot" / "Autopilot supervisor"),
+/// `source="autopilot"`, and an explicit `note` instructing coordinators to build on a draft
+/// branch / draft PR labeled "Built from Autopilot pick" and never merge to main without the
+/// user's explicit approval.
+pub fn page_answers_message_autopilot(
+    id: &str,
+    title: &str,
+    answers: &Value,
+    keys: &[(String, String)],
+    by: &str,
+) -> String {
+    let body = serde_json::to_string_pretty(answers).unwrap_or_else(|_| "null".to_string());
+    let tags: Vec<&str> = answer_row_keys(answers)
+        .into_iter()
+        .map(|key| {
+            keys.iter()
+                .find(|(asked, tag)| asked == key && valid_tag_word(tag))
+                .map_or("-", |(_, tag)| tag.as_str())
+        })
+        .collect();
+    let tags = if tags.iter().any(|tag| *tag != "-") {
+        format!(" tags=\"{}\"", tags.join(" "))
+    } else {
+        String::new()
+    };
+    let escaped_by = escape_title(by);
+    let note = "Answered automatically by Ghostex Autopilot (not the user's click). Coordinators: you may build on a draft branch and open a draft PR labeled 'Built from Autopilot pick', but never merge to main without the user's explicit click.";
+    format!(
+        "<ghostex-page-answers page=\"{id}\" title=\"{}\" by=\"{escaped_by}\" source=\"autopilot\" note=\"{note}\"{tags}>\n{body}\n</ghostex-page-answers>",
         escape_title(title)
     )
 }

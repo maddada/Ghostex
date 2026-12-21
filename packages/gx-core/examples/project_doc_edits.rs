@@ -124,6 +124,7 @@ fn group(group_id: &str, sidebar_session_ids: &[&str]) -> ghostex_gx_core::Group
             summary: GroupSummary::default(),
             collapsed: false,
             hover_actions_expanded: false,
+            folders_expanded: false,
             sections: Vec::new(),
             sessions: sidebar_session_ids
                 .iter()

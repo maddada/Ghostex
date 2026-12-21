@@ -10,6 +10,17 @@ use crate::app::helpers::*;
 use crate::app::titlebar::popup_menu_builders::titlebar_popup_menu_with_scroll_behavior;
 use crate::*;
 
+/// A row's label or subtitle as the menu draws (and sizes) it: masked while Broadcast mode is on,
+/// so a menu naming a project, session, worktree or path never shows it in full. The row's action
+/// keeps the real value.
+fn shown(text: impl Into<SharedString>) -> SharedString {
+    let text = text.into();
+    match crate::app::screenshot_mode::mask_for_screen(&text) {
+        std::borrow::Cow::Owned(masked) => masked.into(),
+        std::borrow::Cow::Borrowed(_) => text,
+    }
+}
+
 /// A row with a `subtitle`: its label and the dimmed line under it.
 const CONTEXT_MENU_SUBTITLE_ROW_HEIGHT: f32 = 46.0;
 const CONTEXT_MENU_SUBTITLE_TEXT_SIZE: f32 = 11.5;
@@ -144,7 +155,7 @@ impl GpuiContextMenu {
         action: Box<dyn gpui::Action>,
     ) -> Self {
         self.entries.push(ContextMenuEntry::Row(ContextMenuRow {
-            label: label.into(),
+            label: shown(label),
             icon: None,
             checked: false,
             disabled,
@@ -165,7 +176,7 @@ impl GpuiContextMenu {
         action: Box<dyn gpui::Action>,
     ) -> Self {
         self.entries.push(ContextMenuEntry::Row(ContextMenuRow {
-            label: label.into(),
+            label: shown(label),
             icon: Some(icon),
             checked: false,
             disabled,
@@ -187,7 +198,7 @@ impl GpuiContextMenu {
         callback: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.entries.push(ContextMenuEntry::Row(ContextMenuRow {
-            label: label.into(),
+            label: shown(label),
             icon: None,
             checked: false,
             disabled,
@@ -210,7 +221,7 @@ impl GpuiContextMenu {
         callback: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.entries.push(ContextMenuEntry::Row(ContextMenuRow {
-            label: label.into(),
+            label: shown(label),
             icon,
             checked,
             disabled: false,
@@ -262,7 +273,7 @@ impl GpuiContextMenu {
     /// User, of the Start work menu's "Send to coordinator (Acme coordinator)": "just dont mention the name of the coordinator here in the same row, put it in 2nd row as dimmed subtitle there and truncate if too long".
     pub(crate) fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
         if let Some(ContextMenuEntry::Row(row)) = self.entries.last_mut() {
-            row.subtitle = Some(subtitle.into()).filter(|text| !text.is_empty());
+            row.subtitle = Some(shown(subtitle)).filter(|text| !text.is_empty());
         }
         self
     }
@@ -274,7 +285,7 @@ impl GpuiContextMenu {
         action: Box<dyn gpui::Action>,
     ) -> Self {
         self.entries.push(ContextMenuEntry::Row(ContextMenuRow {
-            label: label.into(),
+            label: shown(label),
             icon: None,
             checked,
             disabled: false,
@@ -298,7 +309,7 @@ impl GpuiContextMenu {
         action: Box<dyn gpui::Action>,
     ) -> Self {
         self.entries.push(ContextMenuEntry::Row(ContextMenuRow {
-            label: label.into(),
+            label: shown(label),
             icon: Some(icon),
             checked,
             disabled,
@@ -321,7 +332,7 @@ impl GpuiContextMenu {
         action: Box<dyn gpui::Action>,
     ) -> Self {
         self.entries.push(ContextMenuEntry::Row(ContextMenuRow {
-            label: label.into(),
+            label: shown(label),
             icon: None,
             checked,
             disabled,
@@ -344,14 +355,14 @@ impl GpuiContextMenu {
     ) -> Self {
         let disabled = rows.is_empty();
         self.entries.push(ContextMenuEntry::Submenu {
-            label: label.into(),
+            label: shown(label),
             icon,
             disabled,
             entries: rows
                 .into_iter()
                 .map(|(label, action)| {
                     ContextMenuEntry::Row(ContextMenuRow {
-                        label,
+                        label: shown(label),
                         icon: None,
                         checked: false,
                         disabled: false,
@@ -379,7 +390,7 @@ impl GpuiContextMenu {
             return self;
         }
         self.entries.push(ContextMenuEntry::Submenu {
-            label: label.into(),
+            label: shown(label),
             icon: None,
             disabled: false,
             entries: submenu.entries,
@@ -744,7 +755,7 @@ impl GpuiContextMenu {
                             .items_center()
                             .justify_center()
                             .size(px(22.0))
-                            .rounded(px(5.0))
+                            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                             .opacity(0.7)
                             .hover(|button| button.opacity(1.0).bg(titlebar_button_hover_color()))
                             .child(titlebar_svg_icon(

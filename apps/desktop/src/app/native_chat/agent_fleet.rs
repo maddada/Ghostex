@@ -214,7 +214,7 @@ impl NativeChatView {
                     .text_color(p.card_muted)
                     .font_features(FontFeatures(vec![("tnum".into(), 1)].into()))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
                     })
                     .child(format!("+{nested}")),
             );

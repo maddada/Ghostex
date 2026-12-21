@@ -5,7 +5,7 @@
       "first": 1,
       "icon": "bug",
       "title": "Found a bug? Tell us",
-      "body": "Open the sidebar's menu > Send Bug / Feedback and turn on Collect more data with an agent."
+      "body": "Open the sidebar's menu > Send Bug / Feedback with AI and turn on Collect details with AI to help the developer."
     },
     {
       "id": "drag-session-to-split",
@@ -64,7 +64,7 @@
       "id": "group-projects-into-spaces",
       "icon": "layout-dashboard",
       "title": "Group projects into Spaces",
-      "body": "Turn on Spaces in Settings > Sidebar & Sessions, then swipe sideways on the sidebar to switch."
+      "body": "Turn on Spaces in Settings > Sidebar, then swipe sideways on the sidebar to switch."
     },
     {
       "id": "unified-sidebar",
@@ -236,7 +236,6 @@
       "icon": "coffee",
       "title": "Keep your computer awake",
       "body": "The sidebar's menu > Keep Awake stops your computer from sleeping for hours, or until you turn it off.",
-      "requires": "keepAwake",
       "platforms": [
         "macos"
       ]
@@ -328,7 +327,7 @@
       "id": "use-ghostex-computer-use-skill",
       "icon": "device-desktop",
       "title": "Let agents use your apps",
-      "body": "Install Fast Computer & Browser Use in Settings > Integrations, then ask for /cua-driver."
+      "body": "Install Fast Computer Use in Settings > Computer Use, then add the Computer use Boost (type *). It uses many tokens."
     },
     {
       "id": "use-ghostex-embedded-browser-use-skill",
@@ -341,7 +340,7 @@
       "id": "floating-capture",
       "icon": "camera",
       "title": "Prompt from any app",
-      "body": "Turn on Floating Capture in Settings > Extensions > Experimental for a small button over every app that sends a prompt."
+      "body": "Turn on Floating Capture in Settings > Extensions > Beta for a small button over every app that sends a prompt."
     }
   ]
 }

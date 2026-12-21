@@ -30,6 +30,9 @@ struct HubState {
     lists: HashMap<u64, oneshot::Sender<Vec<Value>>>,
     /// Open page sessions: the host connection they belong to, and their socket's sender.
     sessions: HashMap<u64, (u64, mpsc::UnboundedSender<SessionEvent>)>,
+    /// The page sessions a session's own token opened: its project, its session and the page, so
+    /// a tab the user takes back ends the agent's socket to it (`end_agent_page_sessions`).
+    agent_sessions: HashMap<u64, (String, String, String)>,
 }
 
 enum SessionEvent {
@@ -138,9 +141,56 @@ impl CefDevtoolsHub {
     }
 
     fn close_session(&self, session: u64) {
-        if self.state().sessions.remove(&session).is_some() {
+        let removed = {
+            let mut state = self.state();
+            state.agent_sessions.remove(&session);
+            state.sessions.remove(&session).is_some()
+        };
+        if removed {
             self.send_to_host(json!({ "type": "detach", "session": session }));
         }
+    }
+
+    /// Notes that `session` is an agent session's socket to `page_id`.
+    fn note_agent_page_session(
+        &self,
+        session: u64,
+        project_id: &str,
+        session_id: &str,
+        page_id: &str,
+    ) {
+        self.state().agent_sessions.insert(
+            session,
+            (
+                project_id.to_string(),
+                session_id.to_string(),
+                page_id.to_string(),
+            ),
+        );
+    }
+
+    /// Ends every socket the agent session (`project_id`, `session_id`) has open to `page_id`, the
+    /// tab the user just took back. Returns how many it ended.
+    pub(crate) fn end_agent_page_sessions(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        page_id: &str,
+    ) -> usize {
+        let state = self.state();
+        let mut ended = 0;
+        for (session, (project, agent, page)) in &state.agent_sessions {
+            if project != project_id || agent != session_id || page != page_id {
+                continue;
+            }
+            if let Some((_, sender)) = state.sessions.get(session) {
+                let _ = sender.send(SessionEvent::Closed(
+                    "The user took this Browser tab back.".to_string(),
+                ));
+                ended += 1;
+            }
+        }
+        ended
     }
 
     /// Routes one frame from the host.
@@ -284,19 +334,20 @@ pub(crate) async fn handle_cef_devtools_pages(
     // A session's own token sees only its project's Browser tabs (cef_devtools_scope.rs).
     let own_pages = match &caller {
         RelayCaller::Full => None,
-        RelayCaller::Session { project_id, .. } => {
-            match project_page_ids(&state, project_id).await {
-                Ok(ids) => Some(ids),
-                Err(message) => {
-                    return devtools_failure(
-                        &headers,
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "unavailable",
-                        &message,
-                    )
-                }
+        RelayCaller::Session {
+            project_id,
+            session_id,
+        } => match project_page_ids(&state, project_id, session_id).await {
+            Ok(ids) => Some(ids),
+            Err(message) => {
+                return devtools_failure(
+                    &headers,
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "unavailable",
+                    &message,
+                )
             }
-        }
+        },
     };
     let Some(pages) = state.cef_devtools.list_pages().await else {
         return devtools_failure(
@@ -342,8 +393,12 @@ pub(crate) async fn handle_cef_devtools_page(
             "gxserver authorization is required.",
         );
     };
-    if let RelayCaller::Session { project_id, .. } = &caller {
-        let own = match project_page_ids(&state, project_id).await {
+    if let RelayCaller::Session {
+        project_id,
+        session_id,
+    } = &caller
+    {
+        let own = match project_page_ids(&state, project_id, session_id).await {
             Ok(own) => own,
             Err(message) => {
                 return devtools_failure(
@@ -359,7 +414,7 @@ pub(crate) async fn handle_cef_devtools_page(
                 &headers,
                 StatusCode::FORBIDDEN,
                 "forbidden",
-                "A session's browser tools reach only its own project's Browser tabs.",
+                "A session's browser tools reach only its own project's Browser tabs and a tab the user lent it.",
             );
         }
     }
@@ -382,6 +437,13 @@ pub(crate) async fn handle_cef_devtools_page(
             "No Ghostex app with browser pages is connected to this gxserver.",
         );
     };
+    if let RelayCaller::Session {
+        project_id,
+        session_id,
+    } = &caller
+    {
+        hub.note_agent_page_session(session, project_id, session_id, &page_id);
+    }
     let mut shutdown = state.shutdown_tx.subscribe();
     ws.max_frame_size(DEVTOOLS_MESSAGE_BYTES)
         .max_message_size(DEVTOOLS_MESSAGE_BYTES)

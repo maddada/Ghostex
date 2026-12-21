@@ -1,4 +1,4 @@
-//! Fast Computer & Browser Use (Trycua's `cua-driver`) and SpaceO as managed tools, so a remote Mac
+//! Fast Computer Use (Trycua's `cua-driver`) and SpaceO as managed tools, so a remote Mac
 //! installs, updates, reinstalls and uninstalls them through its own gxserver like the other tools
 //! (Settings > Integrations with that Mac picked, and the phone's machine screen). Both run only on
 //! macOS (SpaceO only on Apple Silicon with macOS 14 or later), and both need Accessibility and
@@ -6,7 +6,7 @@
 //! says so (`permissionNote`) instead of looking finished.
 //!
 //! CDXC:ManagedTools 2026-10-26 DECISION:
-//! User (Q610), asked whether Fast Computer & Browser Use and SpaceO should be installable on a remote Mac from the machine picker: "Allow it on a remote Mac." This supersedes the 2026-09-29 reason in apps/desktop/src/app/helpers/os_cli/cli_settings_actions.rs for keeping them out of gxserver ("Trycua controls the desktop it runs on"): a Mac's own gxserver runs the official installers here. They are never offered for Linux or Windows, and only the `list` that asks for them (`includeDesktopControl`) shows them, since this computer's Settings already draws its own Desktop control rows.
+//! User (Q610), asked whether Fast Computer Use and SpaceO should be installable on a remote Mac from the machine picker: "Allow it on a remote Mac." This supersedes the 2026-09-29 reason in apps/desktop/src/app/helpers/os_cli/cli_settings_actions.rs for keeping them out of gxserver ("Trycua controls the desktop it runs on"): a Mac's own gxserver runs the official installers here. They are never offered for Linux or Windows, and only the `list` that asks for them (`includeDesktopControl`) shows them, since this computer's Settings already draws its own Desktop control rows.
 //! SEE-ALSO: apps/desktop/src/app/helpers/os_cli/cli_settings_actions.rs and spaceo_job.rs (the same official commands, which this computer's own Desktop control rows run as desktop jobs; change both together), apps/desktop/src/app/window/settings_modal/tabs/integrations/remote_machine.rs, apps/mobile/app (the machine screen).
 use std::{
     path::{Path, PathBuf},
@@ -30,8 +30,10 @@ pub(crate) const TRYCUA_INSTALL: &str =
 /// does not answer.
 ///
 /// CDXC:ManagedTools 2026-11-07 FIX: Gregg Housh (Discord, 2026-11-06): "On multiple networks and with multiple DNS providers i've found cua.ai wont resolve to an IP ... the normal install command just fails", and "It also happens on one of my digitalocean droplets, and not on another one." The user: "Will switch it to make node first". Node cannot be that first step: Cua publishes `@trycua/cua-driver` on npm only as a Node SDK (no `cua-driver` command, no CuaDriver.app, no `bin` in any of its versions), so an npm install gives agents nothing to run. What `cua.ai` serves is only the two installer scripts; the driver itself downloads from github.com/trycua/cua releases, and the same scripts are in that repository. So when `cua.ai` fails to answer, the job runs `_install-rust.sh` (and its optional `_install-common.sh`, which stops a running daemon before an upgrade) straight from raw.githubusercontent.com, side by side in a temporary folder so the installer finds the sibling on disk. Reporter reply and the open question about a true Node route: ~/.local/share/agent-work/Ghostex/discord-fixes/cua-node.md.
+/// CDXC:ManagedTools 2026-12-08 DECISION: the user picked "install with --no-connect, plus wording" (Q845): `CUA_DRIVER_NO_CONNECT=1` keeps Cua's installer from adding Cua Driver as an MCP server to Claude Code, Codex and Cursor, which made every new agent chat start CuaDriver.app and pop its setup window while its permissions were off. Agents use the cua-driver skill installed after the job.
 /// SEE-ALSO: apps/desktop/src/app/helpers/os_cli/cli_settings_actions.rs (`GPUI_TRYCUA_INSTALL_JOB_COMMAND`, the same script; change both together).
 const TRYCUA_INSTALL_JOB: &str = r#"{
+export CUA_DRIVER_NO_CONNECT=1
 if cua_installer="$(curl -fsSL --connect-timeout 10 https://cua.ai/driver/install.sh)"; then
   /bin/bash -c "$cua_installer"
 else
@@ -88,7 +90,7 @@ pub(crate) fn permission_note(grants: &Grants) -> Option<String> {
     }
     let unknown = grants.accessibility.is_none() && grants.screen_recording.is_none();
     Some(format!(
-        "{} Only someone at that Mac can allow {}: in Ghostex's Settings > Integrations there, or System Settings > Privacy & Security.",
+        "{} Only someone at that Mac can allow {}: in Ghostex's Settings > Computer Use there, or System Settings > Privacy & Security.",
         if unknown {
             "Installed, but Ghostex couldn't check its permissions yet."
         } else {
@@ -198,7 +200,7 @@ pub(crate) fn status(tool: ToolId, home: &Path) -> (Status, Option<Grants>) {
     let trycua = tool == ToolId::Trycua;
     let supported = if platform::os() != Os::Mac {
         Err(if trycua {
-            "Ghostex installs Fast Computer & Browser Use only on a Mac.".to_string()
+            "Ghostex installs Fast Computer Use only on a Mac.".to_string()
         } else {
             "SpaceO runs only on Apple Silicon Macs with macOS 14 or later.".to_string()
         })
@@ -211,7 +213,7 @@ pub(crate) fn status(tool: ToolId, home: &Path) -> (Status, Option<Grants>) {
         return (Status::unsupported(reason), None);
     }
     let plan = if trycua {
-        format!("Runs Trycua's official installer ({TRYCUA_INSTALL}) in the background (from GitHub instead when cua.ai does not answer), starts CuaDriver, then installs its cua-driver skill and Ghostex Computer Use. Someone at that Mac then allows Accessibility and Screen Recording.")
+        format!("Runs Trycua's official installer ({TRYCUA_INSTALL}) in the background (from GitHub instead when cua.ai does not answer), without adding it to the agents' own settings, starts CuaDriver, then installs its cua-driver skill. CuaDriver then opens its own setup window on that Mac, where someone there allows Accessibility and Screen Recording.")
     } else {
         format!("Runs SpaceO's official installer from GitHub ({SPACEO_INSTALL}) in the background, keeps SpaceO running as its own background service, then installs Ghostex SpaceO. Someone at that Mac then allows Accessibility and Screen Recording.")
     };
@@ -374,7 +376,7 @@ pub(crate) fn run_operation(
             .is_err()
             {
                 log.line(&format!(
-                    "The cua-driver skill could not be {}; use Install skill on the Fast Computer & Browser Use row later.",
+                    "The cua-driver skill could not be {}; use Install skill on the Fast Computer Use row later.",
                     if verb == "update" { "updated" } else { "installed" }
                 ));
             }
@@ -390,7 +392,7 @@ pub(crate) fn run_operation(
 /// User (Q4262, "for browser and computer use let's just refer to the /cua-driver skill"): the Ghostex Computer Use and Browser Use wrapper skills are retired, so `ghostex computer-use install-skill` and `ghostex browser-use install-skill` install this skill instead of refusing; the Computer use and Browser use Boosts send agents there when the skill is missing (Opus review, finding 2).
 pub(crate) fn install_trycua_skill(home: &Path) -> Result<String, String> {
     let Some(executable) = trycua_executable(home) else {
-        return Err("Cua Driver isn't installed: install Fast Computer & Browser Use in Settings > Integrations first, which adds the cua-driver skill.".to_string());
+        return Err("Cua Driver isn't installed: install Fast Computer Use in Settings > Computer Use first, which adds the cua-driver skill.".to_string());
     };
     let refresh = home
         .join(".cua-driver/skills/cua-driver/SKILL.md")

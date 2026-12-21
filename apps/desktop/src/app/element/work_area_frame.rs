@@ -12,9 +12,53 @@ use gpui::{
 
 use crate::app::helpers::{
     WORK_AREA_FRAME_BORDER, WORK_AREA_FRAME_INNER_RADIUS, WORK_AREA_FRAME_MARGIN,
-    WORK_AREA_FRAME_RADIUS, floating_sidebar_layout, sidebar_glass_tint, window_glass_active,
-    workspace_column_background,
+    WORK_AREA_FRAME_RADIUS, sidebar_glass_tint, window_glass_active, workspace_column_background,
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BoundsBits(u32, u32, u32, u32);
+
+impl BoundsBits {
+    fn from_bounds(b: Bounds<Pixels>) -> Self {
+        Self(
+            b.origin.x.as_f32().to_bits(),
+            b.origin.y.as_f32().to_bits(),
+            b.size.width.as_f32().to_bits(),
+            b.size.height.as_f32().to_bits(),
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NotchBits(u32, u32);
+
+impl NotchBits {
+    fn from_notch(n: WorkAreaCardNotch) -> Self {
+        Self(n.width.to_bits(), n.height.to_bits())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GlassGutterPathKey {
+    bounds: BoundsBits,
+    card: BoundsBits,
+    side: u32,
+    strip: u32,
+    notch: Option<NotchBits>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NotchedCardPathKey {
+    bounds: BoundsBits,
+    notch: NotchBits,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NotchBandSpacerPathKey {
+    bounds: BoundsBits,
+    card: BoundsBits,
+    notch: NotchBits,
+}
 
 thread_local! {
     /// Each window's card this frame (its outer edge, border included), by window id. The card
@@ -25,10 +69,25 @@ thread_local! {
     /// ends, as layout snapped it. Taken by the glass gutter when it paints.
     static SIDEBAR_DIVIDER_BOUNDS: RefCell<HashMap<u64, Bounds<Pixels>>> =
         RefCell::new(HashMap::new());
-    /// Each window's floating sidebar card parts this frame (the rail's and the sidebar's), by
-    /// window id and part, with their corner radii (`work_area_frame_sidebar_card_marker`).
-    static SIDEBAR_CARD_BOUNDS: RefCell<HashMap<(u64, u8), (Bounds<Pixels>, gpui::Corners<Pixels>)>> =
+    /// Cached Lyon-tessellated frame paths per window so idle/30 FPS indicator repaints skip
+    /// re-tessellating unchanged window chrome geometry.
+    static GLASS_GUTTER_PATHS: RefCell<HashMap<u64, (GlassGutterPathKey, gpui::Path<Pixels>)>> =
         RefCell::new(HashMap::new());
+    static NOTCHED_FILL_PATHS: RefCell<HashMap<u64, (NotchedCardPathKey, gpui::Path<Pixels>)>> =
+        RefCell::new(HashMap::new());
+    static NOTCH_OVERLAY_PATHS: RefCell<
+        HashMap<
+            u64,
+            (
+                NotchedCardPathKey,
+                Option<gpui::Path<Pixels>>,
+                Option<gpui::Path<Pixels>>,
+            ),
+        >,
+    > = RefCell::new(HashMap::new());
+    static NOTCH_BAND_SPACER_PATHS: RefCell<
+        HashMap<u64, (NotchBandSpacerPathKey, gpui::Path<Pixels>)>,
+    > = RefCell::new(HashMap::new());
 }
 
 fn window_key(window: &Window) -> u64 {
@@ -40,12 +99,8 @@ pub(crate) fn work_area_frame_card_bounds(window: &Window) -> Option<Bounds<Pixe
     CARD_BOUNDS.with(|cards| cards.borrow().get(&window_key(window)).copied())
 }
 
-/// The inside of the card's border, where its panes and web pages sit. `None` in the Floating
-/// sidebar layout, where the work area is flat and nothing in it rounds to a card.
+/// The inside of the card's border, where its panes and web pages sit.
 pub(crate) fn work_area_frame_inner_bounds(window: &Window) -> Option<Bounds<Pixels>> {
-    if floating_sidebar_layout() {
-        return None;
-    }
     work_area_frame_card_bounds(window).map(|card| {
         let border = px(WORK_AREA_FRAME_BORDER);
         Bounds::from_corners(
@@ -173,41 +228,6 @@ fn add_rect(path: &mut PathBuilder, bounds: Bounds<Pixels>) {
     path.close();
 }
 
-/// Adds `bounds` with each corner rounded by its own radius (square where it is 0) as one closed
-/// subpath.
-fn add_rounded_rect_corners(
-    path: &mut PathBuilder,
-    bounds: Bounds<Pixels>,
-    radii: gpui::Corners<Pixels>,
-) {
-    let (left, top, right, bottom) = (bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
-    let arc = |path: &mut PathBuilder, radius: Pixels, to: gpui::Point<Pixels>| {
-        if radius > px(0.0) {
-            path.arc_to(point(radius, radius), px(0.0), false, true, to);
-        } else {
-            path.line_to(to);
-        }
-    };
-    path.move_to(point(left + radii.top_left, top));
-    path.line_to(point(right - radii.top_right, top));
-    arc(path, radii.top_right, point(right, top + radii.top_right));
-    path.line_to(point(right, bottom - radii.bottom_right));
-    arc(
-        path,
-        radii.bottom_right,
-        point(right - radii.bottom_right, bottom),
-    );
-    path.line_to(point(left + radii.bottom_left, bottom));
-    arc(
-        path,
-        radii.bottom_left,
-        point(left, bottom - radii.bottom_left),
-    );
-    path.line_to(point(left, top + radii.top_left));
-    arc(path, radii.top_left, point(left + radii.top_left, top));
-    path.close();
-}
-
 /// Adds `bounds` with all four corners rounded by `radius` as one closed subpath.
 fn add_rounded_rect(path: &mut PathBuilder, bounds: Bounds<Pixels>, radius: Pixels) {
     let (left, top, right, bottom) = (bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
@@ -240,7 +260,7 @@ const WORK_AREA_CARD_NOTCH_RADIUS: f32 = 10.0;
 impl WorkAreaCardNotch {
     /// The tab's corner radius: `WORK_AREA_CARD_NOTCH_RADIUS`, or the tab's width while it is
     /// narrower, as it gets while the sidebar slides open (`work_area_card_notch`).
-    fn radius(self) -> f32 {
+    pub(crate) fn radius(self) -> f32 {
         WORK_AREA_CARD_NOTCH_RADIUS.min(self.width.max(0.0))
     }
 }
@@ -262,10 +282,8 @@ fn add_notched_card(
         card.right() - d,
         card.bottom() - d,
     );
-    let step_x = card.left() + px(notch.width) + d;
-    let step_y = card.top() + px(notch.height) + d;
+    let (step_x, step_y) = notch_step(card, notch, inset);
     let outer = px(WORK_AREA_FRAME_RADIUS - inset);
-    let inner = px(notch.radius() + inset);
     let convex = |path: &mut PathBuilder, radius: Pixels, to: gpui::Point<Pixels>| {
         path.arc_to(point(radius, radius), px(0.0), false, true, to);
     };
@@ -277,6 +295,33 @@ fn add_notched_card(
     path.line_to(point(left + outer, bottom));
     convex(path, outer, point(left, bottom - outer));
     path.line_to(point(left, step_y));
+    add_notch_corner(path, notch, inset, step_x, step_y);
+    path.line_to(point(step_x, top + outer));
+    convex(path, outer, point(step_x + outer, top));
+    path.close();
+}
+
+/// Where the step's corner is on the edge of a surface whose outer bounds are `surface`, `inset` in
+/// from that edge (half the border for its centre line).
+fn notch_step(surface: Bounds<Pixels>, notch: WorkAreaCardNotch, inset: f32) -> (Pixels, Pixels) {
+    let d = px(inset);
+    (
+        surface.left() + px(notch.width) + d,
+        surface.top() + px(notch.height) + d,
+    )
+}
+
+/// Continues `path` from the tab's bottom edge round the tab's rounded corner up to its right edge,
+/// the edge following the tab on the inside, `inset` in. The work area card's outline takes the
+/// step from here.
+fn add_notch_corner(
+    path: &mut PathBuilder,
+    notch: WorkAreaCardNotch,
+    inset: f32,
+    step_x: Pixels,
+    step_y: Pixels,
+) {
+    let inner = px(notch.radius() + inset);
     path.line_to(point(step_x - inner, step_y));
     path.arc_to(
         point(inner, inner),
@@ -285,9 +330,6 @@ fn add_notched_card(
         false,
         point(step_x, step_y - inner),
     );
-    path.line_to(point(step_x, top + outer));
-    convex(path, outer, point(step_x + outer, top));
-    path.close();
 }
 
 /// Adds the tab, the part of the card's rectangle the step leaves out, as one closed subpath.
@@ -319,9 +361,25 @@ pub(crate) fn work_area_card_notched_fill(notch: WorkAreaCardNotch) -> impl Into
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _cx| {
-            let mut fill = PathBuilder::fill();
-            add_notched_card(&mut fill, bounds, notch, 0.0);
-            if let Ok(path) = fill.build() {
+            let win_key = window_key(window);
+            let cache_key = NotchedCardPathKey {
+                bounds: BoundsBits::from_bounds(bounds),
+                notch: NotchBits::from_notch(notch),
+            };
+            let path = NOTCHED_FILL_PATHS.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if let Some((key, cached)) = cache.get(&win_key)
+                    && *key == cache_key
+                {
+                    return Some(cached.clone());
+                }
+                let mut fill = PathBuilder::fill();
+                add_notched_card(&mut fill, bounds, notch, 0.0);
+                let built = fill.build().ok()?;
+                cache.insert(win_key, (cache_key, built.clone()));
+                Some(built)
+            });
+            if let Some(path) = path {
                 window.paint_path(path, workspace_column_background());
             }
         },
@@ -364,6 +422,10 @@ pub(crate) fn work_area_card_notch_tint_holes(notch: WorkAreaCardNotch) -> impl 
 /// The tab under the lights and the card's border around the step, painted after the card (and
 /// over what passes under its header). `tab` is the rail's colour there: its extra cover over the
 /// gutter ring under glass, its fill's top colour on an opaque theme.
+///
+/// The same with a floating panel joined to the rail open: the panel steps around the tab
+/// (`floating_reveal_lights_tab` in app/floating_reveal/model.rs), so this window draws the rail
+/// and its tab together and all three lights sit on the rail's colour.
 pub(crate) fn work_area_card_notch_overlay(
     notch: WorkAreaCardNotch,
     tab: gpui::Hsla,
@@ -375,23 +437,40 @@ pub(crate) fn work_area_card_notch_overlay(
             let Some(card) = work_area_frame_card_bounds(window) else {
                 return;
             };
-            let mut fill = PathBuilder::fill();
-            add_card_notch_tab(&mut fill, card, notch);
-            // The rail's cover runs up through the body row's top gutter to the window's top, so
-            // the tab does too: under glass the gutter ring alone left a lighter strip above it.
-            add_rect(
-                &mut fill,
-                Bounds::from_corners(
-                    point(card.left(), card.top() - px(WORK_AREA_FRAME_MARGIN)),
-                    point(card.left() + px(notch.width), card.top()),
-                ),
-            );
-            if let Ok(path) = fill.build() {
+            let win_key = window_key(window);
+            let cache_key = NotchedCardPathKey {
+                bounds: BoundsBits::from_bounds(card),
+                notch: NotchBits::from_notch(notch),
+            };
+            let (fill_path, line_path) = NOTCH_OVERLAY_PATHS.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if let Some((key, fill, line)) = cache.get(&win_key)
+                    && *key == cache_key
+                {
+                    return (fill.clone(), line.clone());
+                }
+                let mut fill = PathBuilder::fill();
+                add_card_notch_tab(&mut fill, card, notch);
+                // The rail's cover runs up through the body row's top gutter to the window's top, so
+                // the tab does too: under glass the gutter ring alone left a lighter strip above it.
+                add_rect(
+                    &mut fill,
+                    Bounds::from_corners(
+                        point(card.left(), card.top() - px(WORK_AREA_FRAME_MARGIN)),
+                        point(card.left() + px(notch.width), card.top()),
+                    ),
+                );
+                let built_fill = fill.build().ok();
+                let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
+                add_notched_card(&mut line, card, notch, WORK_AREA_FRAME_BORDER / 2.0);
+                let built_line = line.build().ok();
+                cache.insert(win_key, (cache_key, built_fill.clone(), built_line.clone()));
+                (built_fill, built_line)
+            });
+            if let Some(path) = fill_path {
                 window.paint_path(path, tab);
             }
-            let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
-            add_notched_card(&mut line, card, notch, WORK_AREA_FRAME_BORDER / 2.0);
-            if let Ok(path) = line.build() {
+            if let Some(path) = line_path {
                 window.paint_path(path, border);
             }
         },
@@ -415,11 +494,28 @@ pub(crate) fn work_area_card_notch_band_spacer(
             let Some(card) = work_area_frame_card_bounds(window) else {
                 return;
             };
-            let mut fill = PathBuilder::fill()
-                .with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
-            add_rect(&mut fill, bounds);
-            add_card_notch_tab(&mut fill, card, notch);
-            if let Ok(path) = fill.build() {
+            let win_key = window_key(window);
+            let cache_key = NotchBandSpacerPathKey {
+                bounds: BoundsBits::from_bounds(bounds),
+                card: BoundsBits::from_bounds(card),
+                notch: NotchBits::from_notch(notch),
+            };
+            let path = NOTCH_BAND_SPACER_PATHS.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if let Some((key, cached)) = cache.get(&win_key)
+                    && *key == cache_key
+                {
+                    return Some(cached.clone());
+                }
+                let mut fill = PathBuilder::fill()
+                    .with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
+                add_rect(&mut fill, bounds);
+                add_card_notch_tab(&mut fill, card, notch);
+                let built = fill.build().ok()?;
+                cache.insert(win_key, (cache_key, built.clone()));
+                Some(built)
+            });
+            if let Some(path) = path {
                 window.paint_path(path, header);
             }
         },
@@ -436,7 +532,8 @@ pub(crate) fn work_area_card_notch_band_spacer(
 /// The user on Windows: "i see a 2nd line between the native ... please remove this line here no need for it. on linux and mac i dont see this extra line". The ring's left edge was worked out as the card's left less the 6pt gutter, but layout snaps the divider (1pt) and the card's padding (5pt) to device pixels one by one. At 175% that is 2 + 9 = 11 device pixels, not the 10.5 the 6pt gutter comes to, so the ring started half a device pixel right of the sidebar and left a column that was barely tinted, where the blurred desktop showed through as a second line beside the card's border. At 200% every one of those is a whole pixel, which is why macOS never showed it. The ring now starts at the divider's own snapped edge, where the sidebar's tint ends (`work_area_frame_sidebar_edge_marker`).
 ///
 /// With the card stepping around the lights (`notch`), the ring leaves the stepped shape out, so it
-/// tints the tab too.
+/// tints the tab too, which the rail's extra cover over it makes the rail's colour
+/// (`work_area_card_notch_overlay`), with a floating panel open or not.
 pub(crate) fn work_area_frame_glass_gutter(
     card_beside_rail: bool,
     notch: Option<WorkAreaCardNotch>,
@@ -450,37 +547,12 @@ pub(crate) fn work_area_frame_glass_gutter(
             let Some(card) = work_area_frame_card_bounds(window) else {
                 return;
             };
-            if floating_sidebar_layout() {
-                // The Floating sidebar layout's gutter is the work area's: its tint everywhere the
-                // flat work area and the sidebar card do not cover (the rail included, which draws
-                // no fill of its own there).
-                let key = window_key(window);
-                let parts: Vec<_> = SIDEBAR_CARD_BOUNDS.with(|cards| {
-                    let mut cards = cards.borrow_mut();
-                    [0u8, 1]
-                        .iter()
-                        .filter_map(|part| cards.remove(&(key, *part)))
-                        .collect()
-                });
-                let mut ring = PathBuilder::fill()
-                    .with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
-                add_rect(&mut ring, bounds);
-                for (part, radii) in parts {
-                    if part.right() <= card.left() {
-                        add_rounded_rect_corners(&mut ring, part, radii);
-                    }
-                }
-                add_rect(&mut ring, card);
-                if let Ok(path) = ring.build() {
-                    window.paint_path(path, workspace_column_background());
-                }
-                return;
-            }
             // The gutter: the strip above the sidebar and the card, then everything right of the
             // sidebar down to the window's bottom edge.
             let margin = px(WORK_AREA_FRAME_MARGIN);
-            let divider = SIDEBAR_DIVIDER_BOUNDS
-                .with(|dividers| dividers.borrow_mut().remove(&window_key(window)));
+            let win_key = window_key(window);
+            let divider =
+                SIDEBAR_DIVIDER_BOUNDS.with(|dividers| dividers.borrow_mut().remove(&win_key));
             // A divider recorded in an earlier frame (glass turned on with the sidebar since
             // hidden) no longer sits left of the card and is ignored.
             let (side, strip) = match divider {
@@ -490,20 +562,38 @@ pub(crate) fn work_area_frame_glass_gutter(
                 _ if card_beside_rail => (card.left(), bounds.top() + margin),
                 _ => (card.left() - margin, bounds.top() + margin),
             };
-            let mut ring = PathBuilder::fill()
-                .with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
-            ring.move_to(bounds.origin);
-            ring.line_to(point(bounds.right(), bounds.top()));
-            ring.line_to(point(bounds.right(), bounds.bottom()));
-            ring.line_to(point(side, bounds.bottom()));
-            ring.line_to(point(side, strip));
-            ring.line_to(point(bounds.left(), strip));
-            ring.close();
-            match notch {
-                Some(notch) => add_notched_card(&mut ring, card, notch, 0.0),
-                None => add_rounded_rect(&mut ring, card, px(WORK_AREA_FRAME_RADIUS)),
-            }
-            if let Ok(path) = ring.build() {
+            let cache_key = GlassGutterPathKey {
+                bounds: BoundsBits::from_bounds(bounds),
+                card: BoundsBits::from_bounds(card),
+                side: side.as_f32().to_bits(),
+                strip: strip.as_f32().to_bits(),
+                notch: notch.map(NotchBits::from_notch),
+            };
+            let path = GLASS_GUTTER_PATHS.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if let Some((key, cached)) = cache.get(&win_key)
+                    && *key == cache_key
+                {
+                    return Some(cached.clone());
+                }
+                let mut ring = PathBuilder::fill()
+                    .with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
+                ring.move_to(bounds.origin);
+                ring.line_to(point(bounds.right(), bounds.top()));
+                ring.line_to(point(bounds.right(), bounds.bottom()));
+                ring.line_to(point(side, bounds.bottom()));
+                ring.line_to(point(side, strip));
+                ring.line_to(point(bounds.left(), strip));
+                ring.close();
+                match notch {
+                    Some(notch) => add_notched_card(&mut ring, card, notch, 0.0),
+                    None => add_rounded_rect(&mut ring, card, px(WORK_AREA_FRAME_RADIUS)),
+                }
+                let built = ring.build().ok()?;
+                cache.insert(win_key, (cache_key, built.clone()));
+                Some(built)
+            });
+            if let Some(path) = path {
                 window.paint_path(path, sidebar_glass_tint());
             }
         },
@@ -522,32 +612,6 @@ pub(crate) fn work_area_frame_sidebar_edge_marker() -> impl IntoElement {
         |bounds, window, _cx| {
             SIDEBAR_DIVIDER_BOUNDS.with(|dividers| {
                 dividers.borrow_mut().insert(window_key(window), bounds);
-            });
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
-/// A zero-paint child of one part of the floating sidebar card (the Floating sidebar layout: `part`
-/// 0 the rail's, 1 the sidebar's) that records its laid-out bounds (inside the card's border) and its
-/// corners for the glass gutter this frame, which leaves every part's shape out.
-pub(crate) fn work_area_frame_sidebar_card_marker(
-    part: u8,
-    radii: gpui::Corners<Pixels>,
-) -> impl IntoElement {
-    canvas(
-        move |bounds, window, _cx| {
-            // The marker spans the card's inside (its border excluded), so the gutter's tint runs
-            // under the card's see-through 1px border; leaving the border out of the tint showed
-            // the raw artwork's dots through it as a glowing, dotted edge.
-            SIDEBAR_CARD_BOUNDS.with(|cards| {
-                cards
-                    .borrow_mut()
-                    .insert((window_key(window), part), (bounds, radii));
             });
         },
         |_, _, _, _| {},
@@ -577,7 +641,7 @@ pub(crate) fn refresh_native_work_area_frame_clip(
         );
         fn GhostexGpuiCEFClearNativeViewWorkAreaCardCorners(native_view: *mut std::ffi::c_void);
     }
-    // A window with no card (a popped-out side panel, the Floating layout) clears the clip: one
+    // A window with no card (a popped-out side panel) clears the clip: one
     // made in the window the page was last drawn in would cut it to that window's card.
     let Some(inner) = work_area_frame_inner_bounds(window) else {
         unsafe { GhostexGpuiCEFClearNativeViewWorkAreaCardCorners(native_view) };
@@ -598,7 +662,7 @@ pub(crate) fn refresh_native_work_area_frame_clip(
 /// Rounds a web page's native window on Windows and Linux to the card's inner corners in `window`
 /// where it meets them; square where it does not and before the window has drawn its card.
 /// SEE-ALSO: cef/linux_x11.rs and cef/windows.rs (`set_native_view_corner_radii`).
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(all(not(ghostex_web), any(target_os = "windows", target_os = "linux")))]
 pub(crate) fn clip_native_view_to_work_area_frame(
     browser: &crate::cef::CefBrowser,
     bounds: Bounds<Pixels>,
@@ -620,5 +684,8 @@ pub(crate) fn forget_work_area_frame_window(window_id: gpui::WindowId) {
     let key = window_id.as_u64();
     CARD_BOUNDS.with(|cards| cards.borrow_mut().remove(&key));
     SIDEBAR_DIVIDER_BOUNDS.with(|dividers| dividers.borrow_mut().remove(&key));
-    SIDEBAR_CARD_BOUNDS.with(|cards| cards.borrow_mut().retain(|(window, _), _| *window != key));
+    GLASS_GUTTER_PATHS.with(|cache| cache.borrow_mut().remove(&key));
+    NOTCHED_FILL_PATHS.with(|cache| cache.borrow_mut().remove(&key));
+    NOTCH_OVERLAY_PATHS.with(|cache| cache.borrow_mut().remove(&key));
+    NOTCH_BAND_SPACER_PATHS.with(|cache| cache.borrow_mut().remove(&key));
 }

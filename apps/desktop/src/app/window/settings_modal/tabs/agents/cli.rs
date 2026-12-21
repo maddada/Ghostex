@@ -201,6 +201,29 @@ pub(super) struct CliState {
     pub(super) update_note: Option<String>,
     pub(super) methods: Vec<CliMethod>,
     pub(super) job: Option<CliJobInfo>,
+    /// The package manager installed the copy in use and the agent has its own installer:
+    /// "Switch, no more passwords" (server/src/agent_cli/switch_runs.rs).
+    pub(super) no_password_switch: Option<SwitchFields>,
+    /// A switch stopped before the removal: the package manager's copy is still installed.
+    pub(super) system_copy_left: Option<SwitchFields>,
+}
+
+/// `noPasswordSwitch` or `systemCopyLeft` in an agent's state.
+#[derive(Clone, Debug)]
+pub(super) struct SwitchFields {
+    pub(super) name: String,
+    pub(super) manager: String,
+    pub(super) folder: String,
+}
+
+impl SwitchFields {
+    fn parse(value: &Value) -> Self {
+        Self {
+            name: nonempty(value, "name").unwrap_or_else(|| "the agent".to_string()),
+            manager: nonempty(value, "manager").unwrap_or_else(|| "system".to_string()),
+            folder: nonempty(value, "folder").unwrap_or_else(|| "your home folder".to_string()),
+        }
+    }
 }
 
 fn nonempty(value: &Value, key: &str) -> Option<String> {
@@ -230,6 +253,8 @@ impl CliState {
             update_checking: value.get("updateChecking").and_then(Value::as_bool) == Some(true),
             update_held_back: nonempty(value, "updateHeldBack"),
             update_note: nonempty(value, "updateNote"),
+            no_password_switch: value.get("noPasswordSwitch").map(SwitchFields::parse),
+            system_copy_left: value.get("systemCopyLeft").map(SwitchFields::parse),
             methods: value
                 .get("methods")
                 .and_then(Value::as_array)
@@ -823,7 +848,8 @@ impl AgentsTab {
                 if error.is_some() {
                     "Retry install"
                 } else {
-                    "Install CLI"
+                    // User: "call install just install not install cli" (the row's button).
+                    "Install"
                 },
                 icons::DOWNLOAD,
                 title,
@@ -1129,7 +1155,7 @@ impl AgentsTab {
                     .line_height(px(16.0))
                     .text_color(hsla(muted))
                     // The CLI's file opens in Files (CDXC:PathLinks 2026-11-08).
-                    .child(path_link("agent-cli-executable-path", path.clone(), path)),
+                    .child(path_link_text("agent-cli-executable-path", path)),
             );
         }
         if let Some(directory) = state
@@ -1219,9 +1245,10 @@ impl AgentsTab {
                     _ => "Installing…",
                 }
             } else if installed {
-                "Update CLI"
+                // User: "call it just Install" (and Update beside it), as on the row.
+                "Update"
             } else {
-                "Install CLI"
+                "Install"
             };
             let start_disabled = running
                 || loading
@@ -1347,6 +1374,11 @@ impl AgentsTab {
         if let Some(message) = action_error.or(error) {
             body = body.child(small(message, p.destructive));
         }
+        if let Some(state) = state.as_ref().filter(|_| connected && !running) {
+            if let Some(section) = self.render_cli_switch(p, agent_id, state, cx) {
+                body = body.child(section);
+            }
+        }
         if let Some(job) = state.as_ref().and_then(|state| state.job.clone()) {
             let failed = job.status == "failed";
             let text = match job.status.as_str() {
@@ -1430,7 +1462,7 @@ impl AgentsTab {
 /// The `<details>` marker: a small filled triangle, pointing down while open.
 fn disclosure_triangle(open: bool, color: gpui::Rgba) -> AnyElement {
     div()
-        .text_size(px(9.0))
+        .text_size(px(11.0))
         .text_color(hsla(color))
         .child(if open { "▼" } else { "▶" })
         .into_any_element()
@@ -1565,7 +1597,9 @@ fn cli_quiet_link(
         .whitespace_nowrap()
         .hover(move |this| this.bg(hsla(fills.hover)))
         .active(move |this| this.bg(hsla(fills.pressed)))
-        .tooltip(tooltip_text(title))
+        .when_some(button_tooltip(label, &tr_text(title), ""), |this, tip| {
+            this.tooltip(tip)
+        })
         .on_press(cx, move |page, window, cx| {
             on_click(page, window, cx);
         })
@@ -1588,7 +1622,9 @@ fn cli_titled_button(
     div()
         .id(SharedString::from(format!("{id}-title")))
         .flex_shrink_0()
-        .tooltip(tooltip_text(title))
+        .when_some(button_tooltip(label, &tr_text(title), ""), |this, tip| {
+            this.tooltip(tip)
+        })
         .child(cli_icon_button(p, id, label, icon, false, on_click, cx))
         .into_any_element()
 }

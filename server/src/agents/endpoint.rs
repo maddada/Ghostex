@@ -103,32 +103,10 @@ pub(crate) fn dispatch_agent_endpoint_with_presence(
         .map_err(sql_error)?;
     let output = match endpoint_path {
         "/api/readAgentSettings" => {
-            let mut result = read_agent_settings_with_metadata(db)?;
-            // The desktop app asks at its start whether the one-time "Cursor CLI is now Grok
-            // Build" notice is due (agents/retired.rs); other readers never pay for the check.
-            if params.get("cursorRetiredNotice").and_then(Value::as_bool) == Some(true) {
-                let due = super::retired::notice_due(repository, db)?;
-                if let Some(result) = result.as_object_mut() {
-                    result.insert("cursorRetiredNotice".to_string(), Value::Bool(due));
-                }
-            }
+            let result = read_agent_settings_with_metadata(db)?;
             AgentEndpointOutput {
                 presentation_session: None,
                 result,
-            }
-        }
-        // The notice was shown: only that is recorded, never the agent settings, so an app that
-        // has not stored them yet keeps its own (agents/retired.rs).
-        "/api/updateAgentSettings"
-            if params
-                .get("cursorRetiredNoticeShown")
-                .and_then(Value::as_bool)
-                == Some(true) =>
-        {
-            super::retired::mark_notice_shown(db)?;
-            AgentEndpointOutput {
-                presentation_session: None,
-                result: json!({ "cursorRetiredNoticeShown": true }),
             }
         }
         "/api/updateAgentSettings" => AgentEndpointOutput {

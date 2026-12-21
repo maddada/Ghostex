@@ -61,13 +61,6 @@ pub(crate) fn sidebar_agent_buttons_from_projects(projects: &[Value]) -> Value {
     sidebar_agent_buttons_from_state(&stored_agents, &stored_order)
 }
 
-/// Whether Cursor CLI's switch in Settings > Agents is on (its stored row, else its default),
-/// though it is no longer offered for new chats (agents/retired.rs).
-pub(crate) fn cursor_agent_turned_on(projects: &[Value]) -> bool {
-    let (stored_agents, _) = sidebar_agent_state_from_projects(projects);
-    is_sidebar_agent_enabled(&stored_agents, crate::agents::retired::CURSOR_AGENT_ID)
-}
-
 pub(super) fn sidebar_agent_state_from_projects(
     projects: &[Value],
 ) -> (Vec<StoredSidebarAgent>, Vec<String>) {
@@ -95,11 +88,6 @@ pub(super) fn sidebar_agent_buttons_from_state(
             .iter()
             .find(|agent| agent.agent_id == default_agent.agent_id);
         if stored_agent.is_none() && default_agent.hidden_by_default {
-            continue;
-        }
-        // Cursor CLI is offered for no new chat (agents/retired.rs); every new-chat list, the
-        // phone's included, starts from these buttons.
-        if crate::agents::retired::retired_for_new_chats(default_agent.agent_id) {
             continue;
         }
         if stored_agent.map(|agent| agent.hidden).unwrap_or(false) {
@@ -131,7 +119,12 @@ pub(super) fn sidebar_agent_buttons_from_state(
     }
 
     for stored_agent in stored_agents {
-        if is_default_sidebar_agent_id(&stored_agent.agent_id) || stored_agent.hidden {
+        // An older client may still save a built-in Cursor row. Keep it out of the
+        // custom buttons without rewriting the user's saved agent settings or order.
+        if is_default_sidebar_agent_id(&stored_agent.agent_id)
+            || crate::agents::retired::retired_for_new_chats(&stored_agent.agent_id)
+            || stored_agent.hidden
+        {
             continue;
         }
         buttons.push((
@@ -328,6 +321,7 @@ pub(super) fn sidebar_command_project_mutation(
         string_array_value(&state.deleted_default_command_ids),
     );
     Ok(SidebarHudSettingsMutation {
+        agent_roster: None,
         global_command_update: None,
         hud_active_project_id: command_scope.hud_active_project_id,
         item_ids: None,
@@ -409,31 +403,17 @@ pub(crate) fn synced_agent_roster(projects: &[Value]) -> (Vec<Value>, Vec<String
     (agents, stored_order)
 }
 
-/// The project updates that store `agents` (normalized as a Settings save would) and `order` on
-/// every project, as an agent mutation writes them.
-pub(crate) fn synced_agent_roster_updates(
-    projects: &[Value],
-    agents: &[Value],
+/// Apply the same row normalization as a local Settings save.
+pub(crate) fn synced_agent_roster_update(
+    agents: Vec<Value>,
     order: &[String],
-) -> Vec<serde_json::Map<String, Value>> {
-    let normalized = normalized_stored_sidebar_agents(Some(&Value::Array(agents.to_vec())));
-    let custom_agents = stored_sidebar_agents_value(&normalized);
-    let custom_agent_order = Value::Array(order.iter().cloned().map(Value::String).collect());
-    projects
-        .iter()
-        .filter_map(Value::as_object)
-        .filter_map(|project| {
-            let project_id = trimmed_json_string_field(project, "projectId")?;
-            let mut update = serde_json::Map::new();
-            update.insert(
-                "projectId".to_string(),
-                Value::String(project_id.to_string()),
-            );
-            update.insert("customAgents".to_string(), custom_agents.clone());
-            update.insert("customAgentOrder".to_string(), custom_agent_order.clone());
-            Some(update)
-        })
-        .collect()
+) -> SidebarAgentRosterUpdate {
+    let normalized = normalized_stored_sidebar_agents(Some(&Value::Array(agents)));
+    SidebarAgentRosterUpdate {
+        agents: stored_sidebar_agents_value(&normalized),
+        order: string_array_value(order),
+        forget_acp_command: None,
+    }
 }
 
 /// The stored icon and command of sidebar agent `agent_id` (case-sensitive, as the save

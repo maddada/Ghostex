@@ -134,10 +134,79 @@ const ROWS: &[RowAvailability] = &[
         only_on: AGENTBOX_PLATFORMS,
         hidden_while: None,
     },
-    // CDXC:HelperNames 2026-11-21: Settings > Security's "Ghostex in permission prompts" explains the names macOS and Windows show for Ghostex's helpers; Linux asks nothing of them.
+    // CDXC:HelperNames 2026-11-21: Settings > Permissions' "Ghostex in permission prompts" explains the names macOS and Windows show for Ghostex's helpers; Linux asks nothing of them.
     RowAvailability {
         key: "helperNames",
         only_on: &[Platform::MacOs, Platform::Windows],
+        hidden_while: None,
+    },
+    // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829) so every Mac user
+    // sees Power in Settings > Power & Sleep; caffeinate and the lid-sleep helper exist on macOS
+    // only, so these rows stay hidden on Windows and Linux. Always keep this computer awake and
+    // Keep the screen from locking (2026-12-19) work on all three.
+    RowAvailability {
+        key: "hideKeepAwakeTitlebarControl",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeDefaultDurationMinutes",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeAllowDisplaySleep",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakePreventLidSleep",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeRemoteDisplay",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeActivation",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeDeactivation",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeActivateOnLaunch",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeActivateOnExternalDisplay",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeWhileWorkingSessions",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeBatteryThresholdPercent",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeDeactivateOnLowPowerMode",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeDeactivateOnUserSwitch",
+        only_on: &[Platform::MacOs],
         hidden_while: None,
     },
 ];

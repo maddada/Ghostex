@@ -30,14 +30,19 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
     let journal_mode: String = db
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .expect("journal_mode");
-    assert_eq!(user_version, 94);
+    assert_eq!(user_version, 105);
     assert_eq!(foreign_keys, 1);
     assert_eq!(journal_mode, "wal");
-    assert_eq!(schema_migration_count(&db), 94);
+    assert_eq!(
+        schema_migration_count(&db),
+        crate::constants::GXSERVER_MIGRATION_IDS.len() as i64
+    );
     assert_eq!(
         explicit_index_names(&db),
         vec![
             "agent_message_deliveries_waiting".to_string(),
+            "agent_reminders_project".to_string(),
+            "agent_reminders_status_due".to_string(),
             "chat_message_numbers_id".to_string(),
             "chat_message_numbers_message".to_string(),
             "idx_app_user_data_kind_updated".to_string(),
@@ -45,6 +50,8 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_automation_runs_project_created".to_string(),
             "idx_automations_due".to_string(),
             "idx_automations_project_updated".to_string(),
+            "idx_cleanup_scope_grants_active".to_string(),
+            "idx_coordinator_coming_pages_open".to_string(),
             "idx_coordinator_remote_threads_coordinator".to_string(),
             "idx_coordinator_threads_coordinator".to_string(),
             "idx_delayed_sends_due".to_string(),
@@ -65,6 +72,10 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_portless_domain_worktree_slug".to_string(),
             "idx_projects_recent_closed".to_string(),
             "idx_projects_visibility".to_string(),
+            "idx_role_addresses_scope_slug".to_string(),
+            "idx_role_addresses_target".to_string(),
+            "idx_role_handoffs_source".to_string(),
+            "idx_role_handoffs_target".to_string(),
             "idx_session_agent_restarts_session".to_string(),
             "idx_session_chat_queued_prompts_session".to_string(),
             "idx_session_handovers_from".to_string(),
@@ -111,6 +122,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "recentClosedAt",
             "visibility",
             "systemKind",
+            "extraFoldersJson",
         ]
     );
     assert_eq!(
@@ -212,6 +224,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "failureStreak",
             "model",
             "effort",
+            "reportToJson",
         ]
     );
     assert_eq!(

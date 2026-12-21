@@ -5,9 +5,6 @@
 use gpui::AnyElement;
 use gpui::InteractiveElement as _;
 use gpui::KeyDownEvent;
-use gpui::MouseButton;
-use gpui::MouseDownEvent;
-use gpui::MouseUpEvent;
 use gpui::ParentElement as _;
 use gpui::Styled as _;
 use gpui::Window;
@@ -171,40 +168,7 @@ impl GhostexGpuiApp {
         on_click: impl Fn(&mut Self, &mut Window, &mut gpui::Context<Self>) + 'static,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        div()
-            .id(id)
-            .flex()
-            .flex_shrink_0()
-            .h_full()
-            .w(px(width))
-            .items_center()
-            .justify_center()
-            .border_l_1()
-            .border_color(terminal_search_bar_border_color())
-            .rounded(px(0.0))
-            .text_size(px(12.0))
-            .line_height(px(20.0))
-            .text_color(terminal_search_bar_button_color())
-            .bg(terminal_search_bar_button_background_color())
-            .cursor_default()
-            .hover(|this| this.bg(terminal_search_bar_button_hover_color()))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |this, _event: &MouseUpEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    on_click(this, window, cx);
-                }),
-            )
-            .child(div().child(glyph))
-            .into_any_element()
+        crate::app::page_find_bar::find_bar_button(id, glyph, width, on_click, cx)
     }
 
     /// Fork/Reload for Agents terminals follow macOS ownership: Rust resolves the mapped gxserver

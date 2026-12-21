@@ -187,11 +187,11 @@ fn subagent_tail_lifecycle_stays_working_until_completion() {
             // Keep only one message to prove pagination cannot lose the active turn's start.
             let page = read_session_chat_tail_page(agent, &path, 1, None).expect("child page");
             fs::remove_file(path).expect("remove transcript");
-            let SessionChatTailPage::Page { lifecycle, .. } = page else {
+            let SessionChatTailPage::Page { lifecycle, .. } = &*page else {
                 panic!("missing child transcript");
             };
             assert_eq!(
-                lifecycle.expect("child lifecycle").state,
+                lifecycle.as_ref().expect("child lifecycle").state,
                 if count == lines.len() {
                     SessionChatTurnLifecycleState::Completed
                 } else {
@@ -528,14 +528,16 @@ fn base64_images_render_as_a_pasted_image_chip() {
     )
     .expect("base64 image decodes");
     assert_eq!(pasted.role, SessionChatRole::User);
-    assert_eq!(
-        pasted.blocks,
-        vec![SessionChatBlock::ImageRef {
-            path: None,
-            url: None,
-            alt: Some("Pasted image".to_string()),
-        }]
-    );
+    // Since 12.14.0 the bytes are kept once as a `ghostex-paste-…` file and the turn carries the
+    // `[Image #N](path)` reference a Ghostex paste does, so every client draws the same chip.
+    match pasted.blocks.as_slice() {
+        [SessionChatBlock::Text { text }] => {
+            assert!(text.starts_with("[Image #1]("), "{text}");
+            assert!(text.contains("ghostex-paste-"), "{text}");
+            assert!(text.ends_with(".png)"), "{text}");
+        }
+        other => panic!("expected one pasted image reference, got {other:?}"),
+    }
     // Bytes must never ride the wire.
     let serialized = serde_json::to_string(&pasted).expect("serialize");
     assert!(!serialized.contains("iVBORw0KGgo"));
@@ -782,7 +784,7 @@ fn pi_tail_reader_follows_the_current_branch() {
     ]);
     let tail = read_session_chat_tail_page(SessionChatTranscriptAgent::Pi, &path, 300, None)
         .expect("Pi tail");
-    let SessionChatTailPage::Page { messages, .. } = tail else {
+    let SessionChatTailPage::Page { messages, .. } = &*tail else {
         panic!("expected Pi transcript page");
     };
     assert_eq!(

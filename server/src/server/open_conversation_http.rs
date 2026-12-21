@@ -4,10 +4,35 @@
 
 use super::*;
 
-use crate::open_conversation::{open_conversation, OpenConversationRequest};
+use crate::open_conversation::{open_conversation_with_db, OpenConversationRequest};
+use crate::previous_session_restore::RestoreDbAccess;
 
 /// A fork starts a provider and can take a while.
 const STEP_TIMEOUT_MS: u64 = 60_000;
+
+/// Short-lived pooled `state.db` access that drops its checkout before every internal loopback
+/// HTTP call so outer requests can never deadlock waiting on the pool's active-checkout gate.
+pub(super) struct PooledRestoreDb<'a> {
+    pub(super) paths: &'a crate::paths::GxserverPaths,
+    pub(super) server_id: &'a str,
+}
+
+impl RestoreDbAccess for PooledRestoreDb<'_> {
+    fn with_db<R>(
+        &self,
+        f: impl FnOnce(
+            &DomainRepository<'_>,
+            &rusqlite::Connection,
+        ) -> std::result::Result<R, DomainStateError>,
+    ) -> std::result::Result<R, DomainStateError> {
+        let db = open_gxserver_database(self.paths).map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite gxserver state error: {error}"),
+        })?;
+        let repository = DomainRepository::new(&db, self.server_id);
+        f(&repository, &db)
+    }
+}
 
 pub(crate) async fn handle_open_conversation_http(
     state: &AppState,
@@ -21,19 +46,33 @@ pub(crate) async fn handle_open_conversation_http(
     let worker_request_id = request_id.clone();
     let is_user_device = caller.is_user_device();
     match tokio::task::spawn_blocking(move || {
-        handle_domain_http(
-            &worker_state,
-            worker_endpoint,
-            worker_request_id,
-            &body,
-            |repository, db, params, _| {
-                let request = OpenConversationRequest::read(params)?;
-                let token = worker_state.auth_token.clone();
-                open_conversation(&request, repository, db, is_user_device, &|path, params| {
-                    loopback(&token, path, params)
-                })
-            },
-        )
+        let _off = super::http_dispatch::mark_off_worker();
+        let params = match crate::domain::read_domain_rpc_params(&body) {
+            Ok(params) => params,
+            Err(error) => return domain_error_response(worker_endpoint, worker_request_id, error),
+        };
+        let identity_source = crate::session_identity_log::identity_write_source(format!(
+            "endpoint:{worker_endpoint}"
+        ));
+        let outcome = OpenConversationRequest::read(&params).and_then(|request| {
+            let token = worker_state.auth_token.clone();
+            let db_access = PooledRestoreDb {
+                paths: &worker_state.paths,
+                server_id: worker_state.metadata.server_id.as_str(),
+            };
+            open_conversation_with_db(&request, &db_access, is_user_device, &|path, params| {
+                loopback(&token, path, params)
+            })
+        });
+        drop(identity_source);
+        match outcome {
+            Ok(result) => routed_json(
+                Some(worker_endpoint),
+                StatusCode::OK,
+                crate::protocol::rpc_success_of(worker_request_id, result),
+            ),
+            Err(error) => domain_error_response(worker_endpoint, worker_request_id, error),
+        }
     })
     .await
     {

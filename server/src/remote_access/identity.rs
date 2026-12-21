@@ -1,4 +1,4 @@
-use std::process::Stdio;
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -174,13 +174,21 @@ fn read_login_username() -> Result<String> {
 }
 
 pub(crate) fn read_first_line(program: &str, args: &[&str]) -> Option<String> {
-    let output = crate::platform::process::background_command(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    use crate::platform::process::{self, Keep, RunLimits};
+    let mut command = process::background_command(program);
+    command.args(args);
+    // The first inventory may need an uncached computer name. Bound the
+    // identity helpers too, before any remote checks have started.
+    let output = process::run_bounded(
+        command,
+        RunLimits {
+            timeout: Duration::from_secs(1),
+            stdin: None,
+            stdout: Keep::AtMost(4096),
+            stderr: Keep::Head(0),
+        },
+    )
+    .ok()?;
     if !output.status.success() {
         return None;
     }

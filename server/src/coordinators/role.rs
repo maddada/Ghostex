@@ -46,6 +46,9 @@ use ghostex_settings_catalog::MarkedHandovers;
 ///
 /// CDXC:AgentSkills 2026-11-20 DECISION:
 /// User (Q4262 "B"): Ghostex's own skills are retired for CLI help. The pointer skill is gone: every coordinator's first line sends it to `ghostex coordinator guide` itself (gx-chat-core `COORDINATOR_GUIDE_LINE`), nothing installs `ghostex-coordinator` any more, and the startup pass removes the copies Ghostex shipped (agent_skills.rs `RETIRED_GHOSTEX_AGENT_SKILL_NAMES`). An app from before this keeps its own copy, since the signed skill list no longer has it.
+///
+/// CDXC:Coordinators 2026-12-09 DECISION:
+/// User (W185): "Please tell the coordinator to never use the native subagents that come with its harness, like Claude Code, Codex, or Antigravity, for example. They come with subagents. We should not use those if we are the coordinator thread. We should use the worker threads in case we need something like this, because worker threads work better with our inbox and with the work items paradigm that we have here." Coordinator 2.16 forbids built-in subagent tools in `playbook.md`, and Ghostex also blocks them at launch and via PreToolUse for coordinators while leaving worker threads and ordinary sessions untouched (coordinators/question_ping.rs).
 /// SEE-ALSO: apps/desktop/src/bin/native_modal_demo/new_coordinator.rs (`demo_guide`).
 pub const COORDINATOR_PLAYBOOK_MD: &str = include_str!("playbook.md");
 /// Verbatim Coordinators v1 playbook kept for existing coordinators until they convert to v2.
@@ -194,7 +197,32 @@ pub const PLAYBOOK_OVERRIDES_PRECEDENCE: &str = "The user wrote these overrides 
 /// User: "Let us actually make people override parts of the original playbook, not edit it ok? So they have a section for overriding any part of the playbook so this way updates still work and all that. we need to add a note that what the user mentions in the override below takes higher precedence than the playbook instructions since the playbook instructions are general while the overrides are specific to the actual current user". Ghostex's playbook is never edited any more; the user's overrides (one text for every coordinator) follow it under their own heading with that precedence line.
 /// The reply format a coordinator's guide ends with while Marked handovers is Off (see
 /// `coordinator_guide_for`): news in prose.
-pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1-3 short lines; the Inbox holds all details (Being built, Statuses, Blocked, Pings). Name work in plain words (no bare W<n>). Put every user ask in a ping or page, never plain text only. No marked emoji sections (Marked handovers is Off).";
+pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1-3 short lines; never repeat what the Inbox already shows (In progress, Statuses, Blocked, Pings). Name work in plain words (no bare W<n>). Put every user ask in a ping or page, never plain text only. No marked emoji sections (Marked handovers is Off).";
+
+/// Plain 1-3 sentence reply format for Coordinator v2 sessions (retires legacy v1 emoji handover
+/// sections on v2 so replies stop duplicating the Inbox).
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User picked `plain-short-replies` (Q1096) on the 74-hour `Ghostex PM v2` audit: v2 coordinators
+/// reply in 1-3 plain sentences instead of repeating Inbox buckets under v1 emoji handover
+/// sections (`✅ Done`, `🛫 Kicked off`, `🔄 In progress`, etc.). v1 coordinators keep `Marked
+/// handovers` unchanged.
+///
+/// CDXC:Coordinators 2026-12-12 DECISION (Q1 `retire-v1-override-no-emoji`, Q2 `full-quiet-coord`):
+/// User on Codex Coordinator v2: "i feel it's sending too much replies in chat" and "also sometimes
+/// it sends me random emojis please let's stop this !!". v2 replies never use decorative emojis
+/// anywhere in text or headings, reply only `ok` (hidden from chat) on internal worker notes,
+/// reports, or peer handoffs that need no user update, and stop echoing Live page links in chat
+/// since Ghostex inserts Live page cards automatically.
+/// CDXC:Coordinators 2026-12-18 DECISION (Q1123 `inbox-plus-instant-qa`, Q1124 `one-line-ack`,
+/// Q1125 `hide-internal-turns` + `stop-needs-you-loop` + `direct-answer-card`):
+/// User on Ghostex PM v2: "I want people to not need to read the chat at all, chat should just
+/// reply confirming that something was started... the catch should go to pings". Every internal
+/// wake stays silent in chat (`ok`), work starts reply in 1 crisp line with any catch in Pings,
+/// quick direct factual questions may get a 1-2 line chat reply while answers with steps or
+/// research go to Inbox (`ghostex coordinator answer` or Live page), and `Needs you:` / `Done:` /
+/// `In progress:` / `Since last time:` chat footers are forbidden.
+pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): Inbox is where the user reads, not chat, with zero decorative emojis anywhere. On every internal wake (thread report, note, pipeline check, peer message, reminder), never narrate in chat: put user-facing updates in Inbox (`item done`, `coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok` (folded in Quiet View, zero unread dot). After starting work, reply in 1 short line naming what started (no brief recap, bullet plan, or bare W<n>) and put any catch in Inbox > Pings. Quick factual questions the user typed directly may get a 1-2 line chat answer; answers with steps or research go to Inbox (`ghostex coordinator answer` or a Live page). Never write `Needs you:`, `Done:`, `In progress:`, or `Since last time:` sections in chat.";
 
 /// The reply format a coordinator's guide ends with while Marked handovers is Coordinators only or
 /// Every session, after the line that names the value ([`coordinator_marked_reply_format`]): what a
@@ -210,7 +238,14 @@ pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1
 /// things into the section. Now every ❓ Needs you and 🛑 Blocked bullet points at an open ping by
 /// its tag, and the drift check reminds a coordinator whose reply has either section with no ping
 /// open (coordinators/drift.rs). Supersedes the Needs you part of the 2026-11-11 decision below.
-pub const COORDINATOR_MARKED_REPLY_FORMAT: &str = "Keep chat replies ultra-short (the Inbox is the user's primary view). Use non-empty marked sections, marker + title alone on their line, capitalized short bullets below, only for what changed this turn: ✅ Done, 🚀 Shipped, 📣 Comms, 🛫 Kicked off, 🔄 In progress, 📦 Held for release, 🧪 Untested; then ⚠️ Read this, 🛑 Blocked, 💡 Suggestions, ❓ Needs you (last). Point ❓/🛑 bullets at an existing ping tag only (never duplicate page questions or approval cards). Name work in plain words (no bare W<n>).";
+///
+/// CDXC:Coordinators 2026-12-08 DECISION:
+/// User, after a v2 coordinator sent multi-paragraph Done / Kicked off / In progress sections
+/// repeating the Inbox ("how to avoid this man... again i get this"): keep the 2026-11-11 marked
+/// sections and headings, never drop them, but cap every bullet to one short single-clause line
+/// (~15 words max) with no explanatory clauses or spec recaps, and omit status details already
+/// shown in In progress, Statuses (Done cards, status pages), Blocked, or Pings.
+pub const COORDINATOR_MARKED_REPLY_FORMAT: &str = "Keep chat replies ultra-short (the Inbox is the user's primary view). Use non-empty marked sections, marker + title alone on their line, capitalized bullets below, only for what changed this turn: ✅ Done, 🚀 Shipped, 📣 Comms, 🛫 Kicked off, 🔄 In progress, 📦 Held for release, 🧪 Untested; then ⚠️ Read this, 🛑 Blocked, 💡 Suggestions, ❓ Needs you (last). Hard length cap: one short line per bullet (about 15 words max, single clause; no multi-sentence explanations, background, or spec recaps). Do not repeat what the Inbox already shows: its In progress fold lists started and running threads (keep 🛫 Kicked off to name + tiny phrase, omit the 🔄 In progress section for unchanged running threads); Statuses holds Done cards and status pages (keep ✅ Done to outcome + commit/link); drop any section that only echoes Inbox cards. Point ❓/🛑 bullets at an existing ping tag only (never duplicate page questions or approval cards). Keep ⚠️ Read this to genuine 1-line caveats. Answer the user's own question in a plain section, never under 💡, which is only for unasked ideas (1 short line each). Name work in plain words (no bare W<n>).";
 
 /// The marked reply format with its opening, which says what the user picked: the guide changes
 /// with the setting, so a coordinator re-reads it after a change (playbook.rs `playbook_update_note`).
@@ -223,6 +258,20 @@ pub fn coordinator_marked_reply_format(setting: MarkedHandovers) -> String {
 }
 
 pub fn coordinator_guide_for(playbook: &str, overrides: &str, paths: &GxserverPaths) -> String {
+    coordinator_guide_for_version(
+        playbook,
+        overrides,
+        paths,
+        super::v2_rollout::CoordinatorVersion::V1,
+    )
+}
+
+pub fn coordinator_guide_for_version(
+    playbook: &str,
+    overrides: &str,
+    paths: &GxserverPaths,
+    coord_version: super::v2_rollout::CoordinatorVersion,
+) -> String {
     let playbook = playbook.trim();
     // CDXC:Coordinators 2026-11-10 DECISION:
     // User (Q2166 "A"): for coordinators the work item cards take over the handover's status
@@ -254,9 +303,11 @@ pub fn coordinator_guide_for(playbook: &str, overrides: &str, paths: &GxserverPa
     // SEE-ALSO: server/src/agents/marked_handovers.rs (`coordinator_marks_replies`, the note),
     // server/src/coordinators/playbook.md "Your reply" (says the guide's reply format decides).
     let setting = crate::agents::marked_handovers_setting(paths);
-    // Coordinators v2: single compact reply-format line (drops redundant 414-word
-    // MARKED_HANDOVERS_NOTE repetition and retired-skill migration residue; GitHub #1354).
-    let mut guide = if setting.coordinators() {
+    // Coordinators v2 (Q1096 `plain-short-replies`): retire legacy v1 emoji handover sections on
+    // v2 coordinators in favor of 1-3 plain sentences; v1 keeps Marked handovers unchanged.
+    let mut guide = if coord_version == super::v2_rollout::CoordinatorVersion::V2 {
+        format!("{playbook}\n\n{COORDINATOR_V2_REPLY_FORMAT}\n")
+    } else if setting.coordinators() {
         format!(
             "{playbook}\n\n{}\n",
             coordinator_marked_reply_format(setting)
@@ -408,6 +459,9 @@ pub fn coordinator_role_again(
         "{why}, but this session is still this project's Ghostex coordinator: the user talks only to you, and you hand real work to thread sessions. {}\n\nBefore your next reply, run `ghostex coordinator guide` and follow it for the rest of the session, then `ghostex coordinator status` for your goal, standing instructions, threads and work items. Your threads keep reporting to this session.",
         coordinator_skill_line(family)
     );
+    if super::v2_rollout::is_coordinator_v2(db, key) {
+        text.push_str("\n\nProject CLAUDE.md/AGENTS.md is omitted on coordinators to keep context slim; worker threads load it automatically, and you can read or rg it only when a specific project rule comes up.");
+    }
     if let Some((summary, _)) = super::work::compaction_summary(db, key) {
         text.push_str("\n\n");
         text.push_str(&summary);

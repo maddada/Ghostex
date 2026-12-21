@@ -43,6 +43,8 @@ pub(crate) struct ChatHostHandle {
     id: u64,
     outputs: mpsc::Receiver<ChatHostOutput>,
     idle: Arc<AtomicBool>,
+    holds_unrecorded_send: Arc<AtomicBool>,
+    oversized: Arc<AtomicBool>,
 }
 
 static COMMANDS: OnceLock<Arc<Lanes>> = OnceLock::new();
@@ -140,6 +142,65 @@ impl Lanes {
 fn lanes() -> &'static Arc<Lanes> {
     COMMANDS.get_or_init(spawn)
 }
+// Moving a draft between computers can retire its view before the renderer
+// drains the send. Settle the linked send on the retained chat instead. The
+// core owns its sendRequestId and retry policy exactly as it does for a view.
+#[cfg(not(ghostex_web))]
+pub(super) fn dispatch_link_send(
+    identity: &ChatIdentity,
+    request: &ghostex_gx_chat_core::HostRequest,
+) -> bool {
+    use ghostex_gx_chat_core::RequestKind;
+    if request.kind != RequestKind::Rpc
+        || !matches!(
+            request.method.as_str(),
+            "sendSessionChatMessage" | "queueSessionChatPrompt"
+        )
+    {
+        return false;
+    }
+    let Some(target) = identity
+        .machine_id
+        .as_deref()
+        .and_then(crate::app::gx_store::linked::target)
+    else {
+        return false;
+    };
+    let Some(id) = request.id else {
+        return false;
+    };
+    let key = identity.retention_key();
+    let path = format!("/api/{}", request.method);
+    let mut params = request.params.clone();
+    params.insert("projectId".into(), identity.project_id.clone().into());
+    params.insert("sessionId".into(), identity.session_id.clone().into());
+    std::thread::Builder::new()
+        .name("linked-chat-send".into())
+        .spawn(move || {
+            let result = futures::executor::block_on(crate::app::native_chat::rpc::request(
+                Some(target),
+                &path,
+                &Value::Object(params),
+            ));
+            let arguments = match result {
+                Ok(value) => vec![id.into(), value, Value::Null],
+                Err(error) => vec![id.into(), Value::Null, error],
+            };
+            if let Some(commands) = COMMANDS.get() {
+                commands.push(
+                    Lane::App,
+                    HostCommand::Call {
+                        key,
+                        sink: 0,
+                        method: "resolve",
+                        arguments,
+                    },
+                );
+            }
+        })
+        .is_ok()
+}
+
 static NEXT_SINK: AtomicU64 = AtomicU64::new(1);
 
 /// How much wire text the socket threads may have handed the host that it has not handled yet,
@@ -170,9 +231,26 @@ pub(super) fn nudge_computers() {
     lanes().push(Lane::App, HostCommand::Computers);
 }
 
+/// Settings changed in a way open chats must show at once (Broadcast mode turned on or off, or
+/// its private values changed): compare every chat's settings now.
+pub(crate) fn nudge_settings() {
+    lanes().push(Lane::App, HostCommand::Settings);
+}
+
 /// Read aloud's app-wide facts and the speaker's answers, for every chat (`read_aloud.rs`).
 pub(super) fn send_read_aloud(input: ReadAloudInput) {
     lanes().push(Lane::App, HostCommand::ReadAloud(input));
+}
+
+/// Synchronously flushes any coalesced non-durable chat storage writes (such as recent composer
+/// drafts) before the app exits. Does nothing if the chat host thread was never started.
+pub(crate) fn flush_pending_writes() {
+    let Some(commands) = COMMANDS.get() else {
+        return;
+    };
+    let (reply, rx) = mpsc::channel();
+    commands.push(Lane::App, HostCommand::FlushStorage { reply });
+    let _ = rx.recv_timeout(Duration::from_secs(2));
 }
 
 impl ChatHostHandle {
@@ -191,6 +269,8 @@ impl ChatHostHandle {
         }
         let id = NEXT_SINK.fetch_add(1, Ordering::Relaxed);
         let (outputs, receiver) = mpsc::channel();
+        let holds_unrecorded_send = Arc::new(AtomicBool::new(false));
+        let oversized = Arc::new(AtomicBool::new(false));
         commands.push(
             Lane::App,
             HostCommand::Attach {
@@ -203,6 +283,8 @@ impl ChatHostHandle {
                     last_revision: 0,
                     paused: false,
                     focused: false,
+                    holds_unrecorded_send: holds_unrecorded_send.clone(),
+                    oversized: oversized.clone(),
                 },
             },
         );
@@ -224,7 +306,20 @@ impl ChatHostHandle {
             idle: IDLE
                 .get_or_init(|| Arc::new(AtomicBool::new(false)))
                 .clone(),
+            holds_unrecorded_send,
+            oversized,
         }
+    }
+
+    /// Whether the retained chat core currently holds a sent message the agent has not recorded
+    /// yet (`Retained::holds_unrecorded_send`, GitHub #1050).
+    pub(crate) fn holds_unrecorded_send(&self) -> bool {
+        self.holds_unrecorded_send.load(Ordering::Acquire)
+    }
+
+    /// Whether the retained chat core's composed transcript passes `MAX_RETAINED_MESSAGES`.
+    pub(crate) fn is_oversized(&self) -> bool {
+        self.oversized.load(Ordering::Acquire)
     }
 
     /// The chat's retention key, which names it as the chat on screen (`read_aloud.rs`).

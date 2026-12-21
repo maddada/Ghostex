@@ -110,6 +110,15 @@ pub enum Event {
     ChatViewChanged {
         chat_view: ghostex_gx_protocol::ChatViewPick,
     },
+    /// What script extensions add to the chat (the `chatExtensions` of the session's computer's
+    /// presentation, `chatExtensionsChanged`), and the origin of that computer's gxserver as this
+    /// host reaches it (`http://127.0.0.1:port`), which a slot's page path is joined to
+    /// (`extras/chat_extensions.rs`). A host that never sends this shows no Extensions pill and no
+    /// slots.
+    ChatExtensionsChanged {
+        extensions: ghostex_gx_protocol::chat_extension::ChatExtensions,
+        origin: String,
+    },
 }
 
 /// One session the host's session list knows (the sidebar on the desktop and the web build, the
@@ -134,6 +143,10 @@ pub struct KnownSession {
     /// The coordinator is its project's main one on its computer (gxserver's
     /// `isMainCoordinator`): the `+` picker draws its crown gold. Not a name.
     pub main_coordinator: bool,
+    /// A coordinator started or linked it as one of its worker threads, and it is no coordinator
+    /// itself (the phone's `isCoordinatorWorker`). Its own chat draws messages between agents as
+    /// bubbles (the document's `agentMessageBubbles`). Not a name.
+    pub coordinator_worker: bool,
     /// `working`, `idle` or `attention`, for the composer's `+` picker. Not a name: a change to it
     /// alone does not rebuild the transcript ([`KnownSession::same_names`]).
     pub activity: String,
@@ -344,6 +357,9 @@ pub struct ChatSettings {
     /// Whether answers wait for the agent's turn to end; the phone learns this from each read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers_wait_for_idle: Option<bool>,
+    /// Global Send preference, independent of form answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_while_working: Option<bool>,
     /// The Show all effort levels setting (`orchestratorAllEfforts`), the same way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_orchestrator_efforts: Option<bool>,
@@ -355,6 +371,11 @@ pub struct ChatSettings {
     /// reply arrow puts the row in the chat box instead of opening the small reply form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_reply_in_chat: Option<bool>,
+    /// The Picking a model setting (`chatModelPickScope` set to `session`), the same way: on, a
+    /// plain pick in the model picker applies to this chat only and the other gesture saves the
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_picks_session_only: Option<bool>,
     /// The Handover heading color strength setting (`markedHandoversHeadingStrength`, 0 to 100),
     /// the same way.
     #[serde(default, skip_serializing_if = "Option::is_none")]

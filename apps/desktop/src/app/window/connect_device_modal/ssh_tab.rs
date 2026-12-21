@@ -1,5 +1,5 @@
 //! Connect a computer's SSH details tab: the Add a computer form (name, SSH host, username,
-//! password, and Advanced), the same one Settings > Remote's Add a computer dialog shows. Both use
+//! password, and Advanced), the same one Settings > Devices's Add a computer dialog shows. Both use
 //! `settings_modal/tabs/remote/ssh_form.rs` for the fields' limits, wording and checks.
 //!
 //! CDXC:RemotePairing 2026-11-16 DECISION:
@@ -131,6 +131,7 @@ impl GpuiConnectDeviceWindow {
         let Some(form) = self.ssh_form.as_ref() else {
             return div().into_any_element();
         };
+        form.inputs.sync_broadcast_mask(window, cx);
         let name = form.inputs.name.clone();
         let host = form.inputs.host.clone();
         let user = form.inputs.user.clone();
@@ -139,7 +140,6 @@ impl GpuiConnectDeviceWindow {
         let identity = form.inputs.identity.clone();
         let wsl = form.inputs.wsl.clone();
         let advanced_open = form.advanced_open;
-        let agent_access = form.agent_access();
         let reuse = form.reuse_ssh_connection();
         let offers_reuse = form.offers_reuse_ssh_connection();
         let (can_save, reason) = form.can_save();
@@ -167,14 +167,6 @@ impl GpuiConnectDeviceWindow {
             )));
         if advanced_open {
             advanced = advanced
-                .child(self.ssh_switch_row(
-                    "connect-computer-ssh-agent-access",
-                    words::AGENT_ACCESS_TITLE,
-                    words::AGENT_ACCESS_INFO,
-                    agent_access,
-                    SshComputerForm::toggle_agent_access,
-                    cx,
-                ))
                 .child(self.ssh_field("SSH port", &port, None, window, cx))
                 .child(self.ssh_field(
                     "Identity file",

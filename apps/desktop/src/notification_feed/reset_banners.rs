@@ -20,6 +20,8 @@ const HUB_GOOGLE_LOGIN_NOTICE_PREFIX: &str = "cliproxy-google:";
 
 /// The banner's id prefix: a click on a banner with it opens the account, not a session.
 pub(crate) const ACCOUNT_RESET_BANNER_PREFIX: &str = "account-reset:";
+/// A low-space banner's id prefix: a click opens Storage, not a session.
+pub(crate) const STORAGE_BANNER_PREFIX: &str = "storage-low:";
 pub(crate) const RESET_EXPIRY_SYSTEM_NOTIFICATIONS_SETTINGS_KEY: &str =
     "resetExpirySystemNotifications";
 /// On the first feed this process reads, only warnings this recent are new enough to announce;
@@ -44,14 +46,37 @@ impl GhostexGpuiApp {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs() as i64);
-        let (fresh_reset, fresh_pool, fresh_hub_google) = {
+        let (fresh_reset, fresh_pool, fresh_hub_google, fresh_storage) = {
             let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
             let first_read = seen.is_none();
             let seen = seen.get_or_insert_with(HashSet::new);
             let mut fresh_reset = Vec::new();
             let mut fresh_pool = Vec::new();
             let mut fresh_hub_google = Vec::new();
+            let mut fresh_storage = Vec::new();
             for item in state.items.iter() {
+                // CDXC:Storage 2026-12-16 WHY: the bell is off by default, so a computer running
+                // low on space (server/src/storage_extension/notices.rs) also shows as a system
+                // notification, once, on any computer's feed; a click opens Storage. What a
+                // cleanup freed is written read and never gets here.
+                if item.open_view.as_deref() == Some("storage") {
+                    if !item.read
+                        && seen.insert(item.id.clone())
+                        && (!first_read
+                            || item
+                                .created_at_epoch_secs
+                                .is_some_and(|at| now - at <= FIRST_READ_RECENT_SECS))
+                    {
+                        fresh_storage.push(GpuiSessionAttentionNotificationCandidate {
+                            session_id: format!("{STORAGE_BANNER_PREFIX}{}", item.id),
+                            title: item.title.clone(),
+                            subtitle: None,
+                            body: item.body.clone(),
+                            icon_data_url: None,
+                        });
+                    }
+                    continue;
+                }
                 // A remote computer's accounts are not this computer's to warn about.
                 if !item.machine.is_local() || !seen.insert(item.id.clone()) || item.read {
                     continue;
@@ -101,6 +126,7 @@ impl GhostexGpuiApp {
                 let candidate = GpuiSessionAttentionNotificationCandidate {
                     session_id: format!("{ACCOUNT_RESET_BANNER_PREFIX}{account_id}"),
                     title: item.title.clone(),
+                    subtitle: None,
                     body: if item.subtitle.is_empty() {
                         item.body.clone()
                     } else {
@@ -115,8 +141,13 @@ impl GhostexGpuiApp {
                 }
             }
             seen.retain(|id| state.items.iter().any(|item| &item.id == id));
-            (fresh_reset, fresh_pool, fresh_hub_google)
+            (fresh_reset, fresh_pool, fresh_hub_google, fresh_storage)
         };
+        if gpui_macos_attention_notifications_enabled() {
+            for candidate in fresh_storage {
+                self.deliver_gpui_macos_session_attention_notification(candidate, cx);
+            }
+        }
         // CDXC:AgentProviders 2026-11-27 DECISION: User (Q5230): "please warn the user with a
         // dialog saying that we don't support agy in cliproxyapi since it's not allowed by
         // google." gxserver writes the row once per hub; a toast with Open Accounts opens as the

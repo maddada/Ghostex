@@ -10,6 +10,9 @@ pub(crate) enum GpuiAppModalKind {
     AddProject,
     AgentHooksRequired,
     Settings,
+    /// The Docs window (window/docs_window/): ghostex.dev/docs in Settings' frame, in Settings'
+    /// own slot (`uses_settings_slot`).
+    Docs,
     /// Compact draggable floating theme editor opened from Settings > Themes (Q4386).
     ThemeEditor,
     Hotkeys,
@@ -59,6 +62,8 @@ pub(crate) enum GpuiAppModalKind {
     NewBot,
     /// The one-time Native mode announcement modal (app/native_mode_intro.rs).
     NativeModeIntro,
+    /// "How Ghostex works", once onboarding closes (app/onboarding_wrap_up.rs).
+    GhostexWay,
     /// The one-time Coordinators v2 announcement modal (app/coordinators_v2_intro.rs).
     CoordinatorsV2Intro,
     /// A GBot's Profile, Instructions and Memory, from its row (gbot_settings_modal_lifecycle.rs).
@@ -148,6 +153,7 @@ impl GpuiAppModalKind {
             "newGbot" => Some(Self::NewGbot),
             "newBot" => Some(Self::NewBot),
             "nativeModeIntro" => Some(Self::NativeModeIntro),
+            "ghostexWay" => Some(Self::GhostexWay),
             "coordinatorsV2Intro" => Some(Self::CoordinatorsV2Intro),
             "gbotSettings" => Some(Self::GbotSettings),
             "gbotTeam" => Some(Self::GbotTeam),
@@ -174,6 +180,7 @@ impl GpuiAppModalKind {
             Self::SecurityUpgrade => "securityUpgrade",
             Self::EasyConnectHelperNotice => "easyConnectHelperNotice",
             Self::Settings => "settings",
+            Self::Docs => "docs",
             Self::ThemeEditor => "themeEditor",
             Self::Hotkeys => "hotkeys",
             Self::MissingProjectFolder => "missingProjectFolder",
@@ -210,6 +217,7 @@ impl GpuiAppModalKind {
             Self::NewGbot => "newGbot",
             Self::NewBot => "newBot",
             Self::NativeModeIntro => "nativeModeIntro",
+            Self::GhostexWay => "ghostexWay",
             Self::CoordinatorsV2Intro => "coordinatorsV2Intro",
             Self::GbotSettings => "gbotSettings",
             Self::GbotTeam => "gbotTeam",
@@ -236,7 +244,8 @@ impl GpuiAppModalKind {
             Self::SecurityUpgrade => "Ghostex Pair Your Devices Again",
             Self::EasyConnectHelperNotice => "Ghostex Easy Connect Is More Secure",
             Self::Settings => "Ghostex Settings",
-            Self::ThemeEditor => "Ghostex Theme Editor",
+            Self::Docs => "Ghostex Docs",
+            Self::ThemeEditor => "Ghostex Floating Editor",
             Self::Hotkeys => "Ghostex Hotkeys",
             Self::MissingProjectFolder => "Ghostex Project Folder Missing",
             Self::CommandPalette
@@ -269,6 +278,7 @@ impl GpuiAppModalKind {
             Self::NewGbot => "Ghostex New GBot",
             Self::NewBot => "Ghostex New Bot",
             Self::NativeModeIntro => "Ghostex Native Mode",
+            Self::GhostexWay => "How Ghostex works",
             Self::CoordinatorsV2Intro => "Meet Coordinators v2",
             Self::GbotSettings => "Ghostex GBot Settings",
             Self::GbotTeam => "Ghostex GBots Team",
@@ -301,6 +311,7 @@ impl GpuiAppModalKind {
         matches!(
             self,
             Self::Settings
+                | Self::Docs
                 | Self::Hotkeys
                 | Self::ConfigureAgents
                 | Self::ConfigureActions
@@ -329,7 +340,8 @@ impl GpuiAppModalKind {
     /// CDXC:Settings 2026-10-14 DECISION:
     /// User: "please make settings for ghostex bigger by 20%". The Settings dialog (every entry that renders it, `is_settings_dialog`) opens another 20% wider and taller than the large panel size: 1188 x 875 instead of 990 x 729. Only the window grows, not the fonts or controls, and the other large panels keep the 10% step. This supersedes the 990 x 729 Settings size above.
     pub(crate) fn large_panel_size(self, width: f32, height: f32) -> (f32, f32) {
-        if self.is_settings_dialog() {
+        // The Docs window opens at Settings' size ("a popup just like settings", CDXC:GhostexDocs).
+        if self.is_settings_dialog() || self == Self::Docs {
             return crate::app::window::settings_dialog_modal_size(width, height);
         }
         if !self.is_large_panel() {
@@ -397,6 +409,7 @@ impl GpuiAppModalKind {
             */
             // The Settings and Search by Prompt base frame; they open 10% bigger, Settings another 20% (CDXC:AppModal 2026-10-01 and CDXC:Settings 2026-10-14 on `large_panel_size`).
             Self::Settings
+            | Self::Docs
             | Self::Hotkeys
             | Self::FindPrompts
             | Self::ConfigureAgents
@@ -465,6 +478,9 @@ impl GpuiAppModalKind {
                 px(crate::app::window::NEW_BOT_MODAL_WIDTH),
                 px(crate::app::window::NEW_BOT_MODAL_INITIAL_HEIGHT),
             ),
+            // `GHOSTEX_WAY_MODAL_WIDTH` / `_HEIGHT` in window/ghostex_way_modal/window.rs (the web
+            // build has no such window).
+            Self::GhostexWay => size(px(1000.0), px(760.0)),
             Self::NativeModeIntro => size(
                 px(crate::app::window::NATIVE_MODE_INTRO_MODAL_WIDTH),
                 px(crate::app::window::NATIVE_MODE_INTRO_MODAL_INITIAL_HEIGHT),
@@ -570,6 +586,13 @@ impl GpuiAppModalKind {
         self.window_size_for_open(open_message)
     }
 
+    /// Whether the window opens in Settings' own slot, which other dialogs leave open: Settings in
+    /// every entry, and the Docs window, which is "a popup just like settings" (CDXC:GhostexDocs
+    /// 2026-12-18 in server/src/docs_site/mod.rs). Docs and Settings take each other's place.
+    pub(crate) fn uses_settings_slot(self) -> bool {
+        self.is_settings_modal_entry() || self == Self::Docs
+    }
+
     pub(crate) fn is_settings_modal_entry(self) -> bool {
         matches!(
             self,
@@ -638,10 +661,12 @@ impl GpuiAppModalKind {
             | Self::NewGbot
             | Self::NewBot
             | Self::NativeModeIntro
+            | Self::GhostexWay
             | Self::CoordinatorsV2Intro
             | Self::TerminalPasteConfirm
             | Self::CloseSessionsConfirm
             | Self::ChiefNewChat
+            | Self::Docs
             | Self::Onboarding => serde_json::json!({
                 "modal": self.modal_id(),
                 "type": "open",

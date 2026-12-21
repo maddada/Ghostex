@@ -76,13 +76,28 @@ pub(crate) async fn run_first_prompt_auto_title_job(
     if !is_current_first_prompt_auto_title_attempt(&session, &attempt_id) {
         return Ok(());
     }
-    if !decision.should_run || decision.normalized_prompt.is_none() || decision.strategy.is_none() {
+    // See CDXC:SessionTitles 2026-12-09 DECISION on `quick_tasks_off` (title_command.rs).
+    let off = quick_tasks_off_here(&state.paths);
+    let auto_name_off =
+        !background_job_enabled_here(&state.paths, BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY);
+    if off
+        || auto_name_off
+        || !decision.should_run
+        || decision.normalized_prompt.is_none()
+        || decision.strategy.is_none()
+    {
         mark_first_prompt_auto_title_skipped(
             &state,
             &project_id,
             &session_id,
             &attempt_id,
-            &decision.reason,
+            if off {
+                "quickTasksOff"
+            } else if auto_name_off {
+                "autoNameOff"
+            } else {
+                &decision.reason
+            },
         );
         return Ok(());
     }

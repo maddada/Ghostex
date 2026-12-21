@@ -65,7 +65,7 @@ use crate::app::native_sidebar::{SIDEBAR_MENU_ROW_HEIGHT, SIDEBAR_MENU_SEPARATOR
 /// The menu's width, its inset around the rows and its corner radius (the sidebar menu's).
 const MENU_WIDTH: f32 = 220.0;
 const MENU_PADDING: f32 = 6.0;
-const MENU_RADIUS: f32 = 8.0;
+const MENU_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 /// Kept from the window's edges.
 const MENU_MARGIN: f32 = 8.0;
 /// The layer's paint order: above GPUI Kit's popups (`POPUP_PRIORITY`, 100) and dialogs.

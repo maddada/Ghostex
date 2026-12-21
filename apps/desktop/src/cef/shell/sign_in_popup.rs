@@ -72,6 +72,7 @@ pub(crate) fn prepare_sign_in_popup(
         None,
         None,
         StdRc::new(Cell::new(false)),
+        None,
     ));
 }
 
@@ -98,6 +99,9 @@ wrap_life_span_handler! {
             let Some(host) = browser.and_then(|browser| browser.host()) else {
                 return;
             };
+            if let Some(context) = host.request_context() {
+                flush_persistent_cookies(&context);
+            }
             unregister_native_view_browser(platform::native_view_ptr(host.window_handle()));
         }
 

@@ -21,12 +21,26 @@ use gpui_component::h_flex;
 
 const ICON_X: &str = "modals/settings/x.svg";
 
-/// `tracking-widest`: 0.1em.
-const CHORD_TRACKING_EM: f32 = 0.1;
-
 /// The platform the stored `cmd` means (`detectghostexHotkeyPlatform`).
 fn is_mac() -> bool {
     cfg!(target_os = "macos")
+}
+
+// Chat-owned chords follow the browser keyboard on web, including when recording them.
+pub(crate) fn reply_platform() -> ghostex_settings_catalog::Platform {
+    #[cfg(ghostex_web)]
+    if crate::terminal_element::uses_macos_text_editing() {
+        return ghostex_settings_catalog::Platform::MacOs;
+    }
+    ghostex_settings_catalog::Platform::current()
+}
+
+fn key_is_mac(id: &str) -> bool {
+    if ghostex_settings_catalog::hotkeys::is_reply_hotkey(id) {
+        reply_platform() == ghostex_settings_catalog::Platform::MacOs
+    } else {
+        is_mac()
+    }
 }
 
 /// `normalizeHotkeyText`: lower-case, glyphs and long names to `cmd`/`alt`/`ctrl`/`shift`, one
@@ -118,7 +132,7 @@ pub(crate) fn is_reserved_hotkey(text: &str) -> bool {
 ///
 /// CDXC:Hotkeys 2026-09-10 WHY:
 /// The key's identity is recorded rather than the character it typed (`key_char`): macOS reports Option+S as `ß` and an Arabic layout reports Cmd+V as `ر`, while GPUI dispatches the letter key in both cases.
-pub(crate) fn hotkey_text_from_keystroke(keystroke: &Keystroke) -> Option<String> {
+fn hotkey_text_from_keystroke(keystroke: &Keystroke, mac: bool) -> Option<String> {
     let key = keystroke.key.to_lowercase();
     if key.is_empty()
         || matches!(
@@ -130,14 +144,14 @@ pub(crate) fn hotkey_text_from_keystroke(keystroke: &Keystroke) -> Option<String
     }
     let modifiers = keystroke.modifiers;
     let mut parts: Vec<&str> = Vec::new();
-    if if is_mac() {
+    if if mac {
         modifiers.platform
     } else {
         modifiers.control
     } {
         parts.push("cmd");
     }
-    if is_mac() && modifiers.control {
+    if mac && modifiers.control {
         parts.push("ctrl");
     }
     if modifiers.alt {
@@ -153,28 +167,37 @@ pub(crate) fn hotkey_text_from_keystroke(keystroke: &Keystroke) -> Option<String
 /// `formatSidebarHotkeyLabel`: each chord in the OS convention (`⌘⌥S` on macOS, `Ctrl+Alt+S`
 /// elsewhere), chords separated by a space.
 pub(crate) fn format_hotkey_label(text: &str) -> String {
+    format_label(text, is_mac())
+}
+
+fn format_label(text: &str, mac: bool) -> String {
     normalize_hotkey_text(text)
         .split(' ')
         .filter(|chord| !chord.is_empty())
-        .map(crate::hotkey_label::terminal_overlay_hotkey_chord_label)
+        .map(|key| crate::hotkey_label::hotkey_chord_label(key, mac))
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-/// Text with `tracking-widest`: GPUI has no letter spacing, so each character is its own box
-/// with a tenth of the font size after it.
+/// Text with `tracking-widest`: GPUI has no letter spacing, so hair spaces (`\u{200A}`, ~0.1em)
+/// separate the characters in one text run instead of laying out one `div` per character (which
+/// multiplied Settings > Hotkeys to ~10k layout nodes and >60ms/frame on scroll).
 ///
 /// CDXC:Hotkeys 2026-09-27 DECISION:
 /// User: Settings hotkeys must look like the shortcuts in the app's menus, and an unassigned hotkey shows just `-`. Chords use the UI font with the menu shortcut's wide tracking, not the monospace font.
-fn tracked_text(text: &str, size: f32) -> AnyElement {
-    h_flex()
+fn tracked_text(text: &str, _size: f32) -> AnyElement {
+    let mut spaced = String::with_capacity(text.len() * 4);
+    for (idx, character) in text.chars().enumerate() {
+        if idx > 0 {
+            spaced.push('\u{200A}');
+        }
+        spaced.push(character);
+    }
+    div()
         .min_w_0()
         .overflow_hidden()
-        .children(text.chars().map(|character| {
-            div()
-                .mr(px(size * CHORD_TRACKING_EM))
-                .child(character.to_string())
-        }))
+        .whitespace_nowrap()
+        .child(spaced)
         .into_any_element()
 }
 
@@ -267,11 +290,15 @@ fn handle_recorded_key<V: HotkeyRecorderHost>(
         cx.notify();
         return true;
     }
-    let Some(recorded) = hotkey_text_from_keystroke(keystroke) else {
+    let Some(recorded) = hotkey_text_from_keystroke(keystroke, key_is_mac(field)) else {
         // A lone modifier: keep listening, and keep it from the rest of the window.
         return true;
     };
-    if is_reserved_hotkey(&recorded) {
+    if is_reserved_hotkey(&recorded)
+        || (ghostex_settings_catalog::hotkeys::is_reply_hotkey(field)
+            && ghostex_settings_catalog::hotkeys::reply_keystroke(&recorded, reply_platform())
+                .is_none())
+    {
         page.hotkey_recorder().reserved = Some(recorded);
         cx.notify();
         return true;
@@ -329,6 +356,7 @@ pub(crate) fn hotkey_recorder_field<V: HotkeyRecorderHost>(
     let reserved = recording.then(|| recorder.reserved.clone()).flatten();
     let normalized = normalize_hotkey_text(hotkey);
     let normalized_original = normalize_hotkey_text(original);
+    let format_hotkey_label = |key: &str| format_label(key, key_is_mac(&id));
     let original_label = format_hotkey_label(&normalized_original);
     let original_description = if original_label.is_empty() {
         "Unassigned".to_string()

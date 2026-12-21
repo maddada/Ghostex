@@ -98,6 +98,7 @@ pub(crate) fn create_agent_session_params_for_project(
     // client-supplied `runtimeSettings` (so a caller cannot override `acceptAllMode: "disabled"`).
     runtime_settings.remove(crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY);
     runtime_settings.remove(crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
+    runtime_settings.remove(crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY);
     // Autopilot's supervisor starts without asking; the mark is read once and never kept, so a
     // copy of the session starts as its agent's setting says.
     let supervisor_launch = runtime_settings
@@ -219,12 +220,16 @@ pub(crate) fn create_agent_session_params_for_project(
             json!(true),
         );
     }
-    // `coordinator start-thread` marks its thread, for Lean Codex workers (codex_lean.rs); only
-    // that param sets the marker, so a copy of a thread is the user's own session. A lead's
-    // session gets its own marker from its link, never from a create (lead_links `link`), so a
-    // copy of one starts without it.
+    // `coordinator start-thread` marks its thread, for Lean Codex workers (codex_lean.rs), and
+    // `ghostex lead start` / `agents create --lead --worktree|--computer` marks a lead worker via
+    // the top-level param so worktree and remote creates start lean on turn 1. Only those top-level
+    // params set the markers, so a copy or fork of a session starts without them.
     let coordinator_thread = params
         .get(super::codex_lean::COORDINATOR_THREAD_KEY)
+        .and_then(Value::as_bool)
+        == Some(true);
+    let lead_worker = params
+        .get(super::codex_lean::LEAD_WORKER_KEY)
         .and_then(Value::as_bool)
         == Some(true);
     runtime_settings.remove(super::codex_lean::COORDINATOR_THREAD_KEY);
@@ -234,6 +239,9 @@ pub(crate) fn create_agent_session_params_for_project(
             super::codex_lean::COORDINATOR_THREAD_KEY.to_string(),
             json!(true),
         );
+    }
+    if lead_worker {
+        runtime_settings.insert(super::codex_lean::LEAD_WORKER_KEY.to_string(), json!(true));
     }
     let thread_marked_handovers =
         params.get("markedHandovers").and_then(Value::as_bool) == Some(true);
@@ -518,6 +526,8 @@ pub(crate) fn create_agent_session_params_for_project(
             // says (`gbot_asks_first`).
             let gbot_asks = gbot_asks_first(&runtime_settings, &launch_settings);
             let launch_level = super::permission_level::launch_level(&settings, project);
+            let full_gbot =
+                crate::connectors::full_gbot_terminal(project, &runtime_settings, &launch_settings);
             let mut plan = build_session_launch_plan_for_workspace(
                 AgentLaunchInput {
                     // Autopilot's supervisor runs without asking whatever its agent's own
@@ -535,8 +545,8 @@ pub(crate) fn create_agent_session_params_for_project(
                                 launch_level,
                             )
                         }),
+                    full_gbot,
                     agent_id: agent_id.clone(),
-                    agent_session_id: read_text_from_map(&runtime_settings, "agentSessionId"),
                     command: account_command.or(configured_command),
                     delayed_send_deadline_at: read_text_from_map(
                         &launch_settings,
@@ -547,6 +557,7 @@ pub(crate) fn create_agent_session_params_for_project(
                         launch_level,
                     ),
                     icon: agent_icon.clone(),
+                    extra_folders: super::extra_folders::launch_extra_folders(db, project),
                 },
                 coordinator,
                 workspace_note.as_ref(),
@@ -988,6 +999,7 @@ pub(crate) fn create_agent_session_params_for_project(
                             append_system_prompt_file,
                             developer_instructions,
                             gbot_chat: is_gbot_chat(Some(&runtime_settings)),
+                            full_gbot_connectors: full_gbot,
                             gbot_api_chat: api_chat,
                             gbot_computer_use_off: super::gbot_computer_use(Some(
                                 &runtime_settings,
@@ -1009,6 +1021,13 @@ pub(crate) fn create_agent_session_params_for_project(
                                 })
                                 .flatten(),
                             claude_add_dirs: crate::acp::claude_add_dirs::from_owner_command(
+                                fam,
+                                owner_notice_command.as_deref(),
+                            ),
+                            project_extra_folders: super::extra_folders::launch_extra_folders(
+                                db, project,
+                            ),
+                            claude_config_dir: crate::acp::claude_config_dir::from_owner_command(
                                 fam,
                                 owner_notice_command.as_deref(),
                             ),
@@ -1244,7 +1263,7 @@ fn empryo_cwd(
 /// The flags live in the session's saved base command, which resume, fork and account wrapping all rebuild from.
 /// Sven extended it to Empryo on 2026-10-06 (Empryo harness spec). Empryo's terminal app ignores launch flags, so the model goes into a session folder Ghostex seeds and launches with `--session`, and the effort is typed with `/effort` once Empryo is up; neither changes Empryo's default. A resume keeps the model (it reopens that tab), but Empryo 3.9.0-beta drops a tab's effort when it resumes it (seen 2026-10-06), so the effort lasts until the session restarts (session_chat_empryo_launch_selection.rs).
 /// Antigravity CLI joined on 2026-10-13 (user: port the launch flags after checking agy still accepts `--effort`): agy 1.2.14 takes `--model <id>` and `--effort low|medium|high|max` for that CLI session only.
-/// On 2026-11-01 the user approved every other agent whose installed CLI has the flags, so a coordinator on any agent can start threads on its own model and effort (server/src/coordinators/playbook.md): OMP 18.13.2 (`--model`, `--thinking`), Copilot 1.0.103 (`--model`, `--reasoning-effort`), Grok Build 1.0.70 (`--model`, `--reasoning-effort`) and Hermes Agent 0.22.5 (`--model`, `--reasoning`) take both; Cursor CLI 2026.10.22 (effort lives with each model) takes a model only. DeepSeek Harness 0.17.0 and OpenCode 2.1.4 (the build `with_opencode2` launches; 1.19.4's `-m` is gone from its terminal app, only `opencode run` takes one) have no interactive model flag and stay refused, except an OpenCode coordinator and (since 2026-11-25, GitHub #747) a coordinator's OpenCode thread, whose model arrives as a `/model` line.
+/// On 2026-11-01 the user approved every other agent whose installed CLI has the flags, so a coordinator on any agent can start threads on its own model and effort (server/src/coordinators/playbook.md): OMP 18.13.2 (`--model`, `--thinking`), Copilot 1.0.103 (`--model`, `--reasoning-effort`), Grok Build 1.0.70 (`--model`, `--reasoning-effort`) and Hermes Agent 0.22.5 (`--model`, `--reasoning`) take both. DeepSeek Harness 0.17.0 and OpenCode 2.1.4 (the build `with_opencode2` launches; 1.19.4's `-m` is gone from its terminal app, only `opencode run` takes one) have no interactive model flag and stay refused, except an OpenCode coordinator and (since 2026-11-25, GitHub #747) a coordinator's OpenCode thread, whose model arrives as a `/model` line.
 /// SEE-ALSO: server/src/ghostex_cli/actions/create.rs (create-agent), server/src/ghostex_cli/board.rs and server/src/board_start_work.rs (board start-work).
 fn apply_requested_agent_model(
     project: &Value,
@@ -1271,7 +1290,6 @@ fn apply_requested_agent_model(
                     | "copilot"
                     | "grok"
                     | "hermes-agent"
-                    | "cursor"
                     | "zcode"
                     | "empryo"
                     | "antigravity"
@@ -1281,14 +1299,9 @@ fn apply_requested_agent_model(
         })
         .ok_or_else(|| {
             DomainStateError::bad_request(
-                "A launch model or effort can only be set for Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo, Muse Code and Antigravity agents; Cursor CLI takes a model only, ZCode only a coordinator's model, and OpenCode only a coordinator's or its thread's model and variant.",
+                "A launch model or effort can only be set for Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo, Muse Code and Antigravity agents; ZCode only a coordinator's or its thread's model, and OpenCode only a coordinator's or its thread's model and variant.",
             )
         })?;
-    if effort.is_some() {
-        if let Some(refusal) = model_only_effort_refusal(&family) {
-            return Err(DomainStateError::bad_request(refusal));
-        }
-    }
     if family == "empryo" {
         use crate::session_chat_empryo_launch_selection as launch;
         let model = launch::empryo_launch_model(model.as_deref())?;
@@ -1305,19 +1318,26 @@ fn apply_requested_agent_model(
         return Ok((command, Some(session_id)));
     }
     if family == "zcode" {
-        // CDXC:Coordinators 2026-10-04 WHY:
+        // CDXC:Coordinators 2026-12-16 WHY:
         // ZCode has no launch model flag, so a coordinator create's chosen model reaches the
-        // session as a `/model` line the create flow queues before the first request. There is
-        // no such delivery for a spawned thread yet, so a thread's model request stays refused
-        // rather than silently dropped, and ZCode takes no effort choice at all.
+        // session as a `/model` line the create flow queues before the first request, and since
+        // GitHub #1698 a coordinator's ZCode thread gets the same line ahead of its brief from
+        // `start-thread` (ghostex_cli/coordinator/threads.rs). Other
+        // creates have no such delivery and stay refused rather than silently dropped, and ZCode
+        // takes no effort choice at all. Supersedes the 2026-10-04 refusal of every thread model.
         if effort.is_some() {
             return Err(DomainStateError::bad_request(
                 "ZCode agents take no effort choice.",
             ));
         }
-        if crate::coordinators::coordinator_create_request(params)?.is_none() {
+        let coordinator_thread = params
+            .get(super::codex_lean::COORDINATOR_THREAD_KEY)
+            .and_then(Value::as_bool)
+            == Some(true);
+        if !coordinator_thread && crate::coordinators::coordinator_create_request(params)?.is_none()
+        {
             return Err(DomainStateError::bad_request(
-                "A ZCode thread keeps its configured model; only a coordinator's own model can be set.",
+                "A ZCode session keeps its configured model; only a coordinator's model, or its thread's, can be set.",
             ));
         }
         return Ok((command, None));
@@ -1325,14 +1345,15 @@ fn apply_requested_agent_model(
     if family == "opencode" {
         // CDXC:Coordinators 2026-11-02 WHY:
         // OpenCode 2's terminal app has no launch model flag, so a coordinator create's model and
-        // variant reach the session as a `/model provider/model [variant]` line the create flow
-        // queues before the first message (`start_orchestrator_role`), which the OpenCode send
-        // path applies through OpenCode's server like the chat's model pill.
+        // variant reach the session as a deferred session-only model pick the create flow queues
+        // before the first message (`start_orchestrator_role`; since GitHub #1845 instead of a
+        // `/model` line, `coordinators::coordinator_model_selection`), applied through OpenCode's
+        // server like the chat's model pill.
         // CDXC:Coordinators 2026-11-25 DECISION:
         // GitHub #747: `coordinator start-thread --agent opencode --model provider/model
         // [--effort <variant>]` was refused, so research threads started on OpenCode's saved
         // default, which any click in a model picker changes. `start-thread` now queues the same
-        // `/model` line ahead of the brief (ghostex_cli/coordinator/threads.rs), applied with
+        // model pick ahead of the brief (ghostex_cli/coordinator/threads.rs), applied with
         // scope session, so OpenCode's saved default never changes. Other creates (create-agent,
         // board start-work, automations) have no such delivery and stay refused.
         let coordinator_thread = params
@@ -1476,16 +1497,6 @@ fn refuse_model_outside_picker(family: &str, model: &str) -> Result<(), DomainSt
     )))
 }
 
-/// Why a family whose CLI takes a launch model but has no effort flag refuses a launch effort.
-fn model_only_effort_refusal(family: &str) -> Option<&'static str> {
-    match family {
-        "cursor" => Some(
-            "Cursor CLI takes a launch model but no effort: Cursor keeps the effort with each model, so pick a model id that names it, such as gpt-5.3-codex-high.",
-        ),
-        _ => None,
-    }
-}
-
 /// The effort levels a family's CLI lists for its launch effort flag, so a typo is refused here
 /// instead of the CLI exiting to the shell. Grok Build lists none, so its value goes through.
 fn launch_effort_levels(family: &str) -> Option<(&'static str, &'static [&'static str])> {
@@ -1583,7 +1594,7 @@ fn pin_remembered_agent_model(
         return Ok(command);
     }
     let pinned = resolve_launch_default(family, Some(settings)).and_then(|pin| {
-        let effort = pin.effort.as_deref().filter(|_| family != "cursor");
+        let effort = pin.effort.as_deref();
         with_agent_model_options(&base, family, Some(&pin.model), effort)
             .ok()
             .map(|command| (command, pin))
@@ -1714,7 +1725,6 @@ pub(crate) fn default_agent_session_title_name(agent_id: &str) -> Option<&'stati
         "codex" => Some("Codex"),
         "command-code" => Some("Command Code"),
         "copilot" => Some("Copilot"),
-        "cursor" => Some("Cursor CLI"),
         "mastra" => Some("Mastra Code"),
         "devin" => Some("Devin"),
         "droid" => Some("Factory Droid"),
@@ -1738,28 +1748,19 @@ pub(crate) fn default_agent_session_title_name(agent_id: &str) -> Option<&'stati
 }
 
 pub(crate) struct AgentLaunchInput {
+    pub(crate) full_gbot: bool,
     pub(crate) accept_all_mode: Option<String>,
     pub(crate) agent_id: String,
-    pub(crate) agent_session_id: Option<String>,
     pub(crate) command: Option<String>,
     pub(crate) delayed_send_deadline_at: Option<String>,
     pub(crate) first_user_message: Option<String>,
     pub(crate) global_accept_all_enabled: bool,
     pub(crate) icon: Option<String>,
+    /// The project's extra folders (extra_folders.rs), behind the agent's own flag.
+    pub(crate) extra_folders: Vec<String>,
 }
 
-pub(crate) fn build_agent_launch_plan(input: AgentLaunchInput) -> Value {
-    build_session_launch_plan(input, false)
-}
-
-/// [`build_agent_launch_plan`] for a session that may be a `coordinator`
-/// ([`session_is_coordinator`]), which takes no extension lines in its launch note.
-pub(crate) fn build_session_launch_plan(input: AgentLaunchInput, coordinator: bool) -> Value {
-    build_session_launch_plan_for_workspace(input, coordinator, None)
-}
-
-/// [`build_session_launch_plan`] with optional workspace context so per-workspace instructions
-/// are attached to the launch command.
+/// Attach the workspace instructions to the launch command when available.
 pub(crate) fn build_session_launch_plan_for_workspace(
     input: AgentLaunchInput,
     coordinator: bool,
@@ -1769,30 +1770,17 @@ pub(crate) fn build_session_launch_plan_for_workspace(
         .command
         .or_else(|| default_agent_command(&input.agent_id).map(str::to_string))
         .unwrap_or_default();
-    let launch_command = resolve_session_launch_command_for_workspace(
+    let command = resolve_session_launch_command_for_workspace(
         &input.agent_id,
         &base_command,
         input.accept_all_mode.as_deref(),
         input.global_accept_all_enabled,
         input.icon.as_deref(),
+        input.full_gbot,
         coordinator,
         workspace,
+        &input.extra_folders,
     );
-    let command = if input.agent_id == "cursor" {
-        input
-            .agent_session_id
-            .filter(|value| !value.trim().is_empty())
-            .and_then(|session_id| get_cursor_chat_session_id(Some(&session_id)))
-            .map(|chat_id| {
-                format!(
-                    "{launch_command} --resume {}",
-                    quote_shell_double_arg(&chat_id)
-                )
-            })
-            .unwrap_or(launch_command)
-    } else {
-        launch_command
-    };
     let mut plan = Map::new();
     plan.insert("agentCommand".to_string(), Value::String(base_command));
     plan.insert("command".to_string(), Value::String(command.clone()));
@@ -2034,8 +2022,10 @@ pub(crate) fn resolve_session_launch_command(
         accept_all_mode,
         global_accept_all_enabled,
         icon,
+        false,
         coordinator,
         None,
+        &[],
     )
 }
 
@@ -2046,8 +2036,10 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
     accept_all_mode: Option<&str>,
     global_accept_all_enabled: bool,
     icon: Option<&str>,
+    full_gbot: bool,
     coordinator: bool,
     workspace: Option<&WorkspaceNoteContext>,
+    extra_folders: &[String],
 ) -> String {
     let is_auto = accept_all_mode == Some("auto");
     let gbot_asks = accept_all_mode == Some(GBOT_ASKS_MODE);
@@ -2070,19 +2062,22 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
         command
     };
     let command = with_codex_no_daemon(agent_id, icon, &command);
+    let command = super::extra_folders::with_extra_folders(agent_id, icon, &command, extra_folders);
     let command = with_launch_notes_for_workspace(agent_id, icon, &command, coordinator, workspace);
-    // A coordinator starts without its agent's own question tool where the agent can turn one
-    // off (CDXC:Coordinators 2026-12-03 in coordinators/question_ping.rs).
+    // A coordinator starts without its agent's own question tool or native subagent tools where
+    // the agent can turn them off (CDXC:Coordinators 2026-12-03 & 2026-12-09 in
+    // coordinators/question_ping.rs). Worker threads keep their subagents.
     let command = if coordinator {
         let family = default_agent_session_title_name(agent_id)
             .map(|_| agent_id.to_string())
             .or_else(|| icon.and_then(default_agent_icon_to_id).map(str::to_string))
             .or_else(|| infer_agent_id_from_command_executable(&command));
-        crate::coordinators::coordinator_question_tool_off(family.as_deref(), &command)
+        crate::coordinators::coordinator_launch_tools_off(family.as_deref(), &command)
     } else {
         command
     };
-    let command = crate::connectors::with_connector_tools(agent_id, icon, &command);
+    let command =
+        crate::connectors::with_connector_tools(agent_id, icon, &command, full_gbot && enabled);
     // Last, so the steps above still read the program's own name (agent_cli/launch_path.rs).
     let command = crate::agent_cli::launch_path::with_reachable_program(&command);
     #[cfg(windows)]
@@ -2200,25 +2195,16 @@ mod launch_choice_tests {
             .as_deref(),
             Some("hermes --model anthropic/claude-sonnet-4.6 --reasoning high")
         );
-        assert_eq!(
-            launch("cursor", Some("grok-4.7"), None).unwrap().as_deref(),
-            Some("cursor-agent --model grok-4.7")
-        );
     }
 
     #[test]
-    fn an_agent_without_an_effort_flag_refuses_only_the_effort() {
-        let refusal = launch("cursor", Some("m"), Some("high")).unwrap_err();
-        assert!(
-            refusal.contains("takes a launch model but no effort"),
-            "{refusal}"
-        );
+    fn invalid_launch_models_and_efforts_are_refused() {
         assert!(launch("opencode", Some("opencode/big-pickle"), None)
             .unwrap_err()
             .contains("An OpenCode session keeps its configured model"));
         assert!(launch("dsh", Some("deepseek-v4"), None)
             .unwrap_err()
-            .contains("Cursor CLI takes a model only"));
+            .contains("A launch model or effort can only be set"));
         assert!(launch("copilot", None, Some("hgih"))
             .unwrap_err()
             .contains("A Copilot effort is one of"));

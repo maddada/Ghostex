@@ -88,6 +88,7 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
 
     let root_cache_path = cef_root_cache_path()?;
     drain_pending_workspace_profile_clears(&root_cache_path);
+    super::remote_browser::drain_pending_remote_profile_clears(&root_cache_path);
     /*
     CDXC:Telemetry 2026-06-23-13:18:
     The built-in Default Browser profile and first-party app UI use the app-owned persistent global CEF store, while generated Browser profiles remain memory-backed. Keep CEF file logging disabled and Chromium runtime data out of support-bundle logs.
@@ -100,6 +101,9 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
         persist_session_cookies: 1,
         log_severity: cef::LogSeverity::DISABLE,
         remote_debugging_port: remote_debugging_port(),
+        // Chat extension slots are windowless browsers, and with Windowless web views on every
+        // page is (CDXC:CefRuntime 2026-12-09 DECISION in shell/offscreen/mod.rs).
+        windowless_rendering_enabled: 1,
         ..Default::default()
     };
     platform::apply_platform_settings(&mut settings);
@@ -159,6 +163,19 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
 
     match start_result {
         Ok(()) => {
+            cx.on_app_quit(|_| {
+                // GPUI runs this part before dropping windows and polling quit futures
+                // (including Windows CEF shutdown). Never block the CEF UI thread here.
+                CEF_GLOBAL_REQUEST_CONTEXT.with(|cached| {
+                    if let Some(context) = cached.borrow().as_ref() {
+                        flush_persistent_cookies(context);
+                    }
+                });
+                flush_workspace_cookies();
+                super::remote_browser::flush_remote_browser_cookies();
+                async {}
+            })
+            .detach();
             *state = CefRuntimeState::Active {
                 _platform: platform_runtime,
                 _app: runtime_app,
@@ -415,6 +432,9 @@ wrap_app! {
                 // behind the platform seam like every other OS-specific
                 // decision.
                 platform::append_platform_command_line_switches(command_line);
+                // Linux: ANGLE on Vulkan, only when windowless pages can take GPU frames
+                // (offscreen/gpu_frames/).
+                offscreen::gpu_frames::append_command_line_switches(command_line);
                 /*
                 CDXC:CefRuntime 2026-10-23 DECISION:
                 User: turn off Chromium's spare page process to save memory; a new site's first page may open slightly slower. Chromium otherwise keeps one idle renderer process (about 105 MB) started ahead of the next page that needs a new process. Added after the platform switches on every OS, so the features they disable (MacAppCodeSignClone on macOS) are kept. A page put to sleep by Auto Sleep (CDXC:SessionSleep in app/web_page_sleep.rs) also starts its process when it is selected again rather than taking the spare one.
@@ -508,9 +528,11 @@ wrap_focus_handler! {
 
     impl FocusHandler {
         fn on_got_focus(&self, browser: Option<&mut cef::Browser>) {
+            // A windowless page takes focus only from the element GPUI focused.
             let native_view = browser
                 .and_then(|browser| browser.host())
-                .map(|host| platform::native_view_ptr(host.window_handle()));
+                .map(|host| host_view_key(&host))
+                .filter(|view| !is_windowless_view_key(*view));
             if let Some(native_view) = native_view {
                 receive_native_page_focus(native_view);
             }
@@ -550,14 +572,24 @@ wrap_focus_handler! {
             let (native_view, browser_id) = browser
                 .map(|browser| {
                     (
-                        browser
-                            .host()
-                            .map(|host| platform::native_view_ptr(host.window_handle())),
+                        browser.host().map(|host| host_view_key(&host)),
                         Some(browser.identifier()),
                     )
                 })
                 .unwrap_or((None, None));
             let hidden = native_view.is_some_and(cef_native_view_is_hidden);
+            /*
+            CDXC:FocusRouting 2026-12-09 WHY:
+            A windowless page owns no native view, so the rules below cannot apply to it. Its element knows: a page takes Chromium's focus only while the element drawing it has GPUI's keyboard focus (`note_windowless_page_focus`, set by a click in the page or an explicit `CefBrowser::focus`), so a hidden or background page's own `focus()` calls never pull the keyboard away from a terminal or the chat.
+            */
+            if let (Some(view), Some(browser_id)) = (native_view, browser_id)
+                && is_windowless_view_key(view)
+            {
+                // A navigation's focus is taken only by the page the user has in front (the
+                // registry), so a page loaded by its URL keeps the keyboard it had.
+                let cancel = hidden || !windowless_page_has_focus(browser_id);
+                return cancel as c_int;
+            }
             let responder_outside = native_view
                 .is_some_and(|native_view| !platform::native_view_owns_first_responder(native_view));
             /*
@@ -618,28 +650,133 @@ type SurfaceKeyOsEvent<'a> = Option<&'a mut cef::sys::MSG>;
 #[cfg(target_os = "linux")]
 type SurfaceKeyOsEvent<'a> = Option<&'a mut cef::sys::XEvent>;
 
+/// The Cmd+X/C/V presses (their `NSEvent`s) the AppKit clipboard mirror left to a page that owns its
+/// clipboard keys, so its OnKeyEvent runs the edit command only for a press nothing else acted on
+/// (CDXC:Clipboard 2026-12-21 in GpuiCefAppKitHooks.m).
+#[derive(Clone, Default)]
+pub(crate) struct ClipboardKeysLeftToPage(StdRc<RefCell<std::collections::VecDeque<usize>>>);
+
+impl ClipboardKeysLeftToPage {
+    fn note(&self, key: usize) {
+        let mut keys = self.0.borrow_mut();
+        // A press the page takes never comes back, so only the latest are kept: enough that a held
+        // Cmd+V repeating while the page is busy never pushes out a press still waiting for its answer.
+        if keys.len() >= 64 {
+            keys.pop_front();
+        }
+        keys.push_back(key);
+    }
+
+    fn take(&self, key: usize) -> bool {
+        let mut keys = self.0.borrow_mut();
+        let Some(index) = keys.iter().position(|left| *left == key) else {
+            return false;
+        };
+        keys.remove(index);
+        true
+    }
+}
+
+/// macOS: a Cmd+X/C/V press Chromium is handing the page, once the AppKit clipboard mirror has
+/// agreed to stay out of it. Windows and Linux pages run Ctrl+X/C/V themselves and have no mirror.
+#[cfg(target_os = "macos")]
+fn leave_clipboard_key_to_page(os_event: SurfaceKeyOsEvent<'_>) -> Option<usize> {
+    (platform::clipboard_edit_command_for_native_event(os_event).is_some()
+        && platform::note_clipboard_key_delivered_to_page())
+    .then_some(os_event as usize)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn leave_clipboard_key_to_page(_os_event: SurfaceKeyOsEvent<'_>) -> Option<usize> {
+    None
+}
+
+/// macOS: the press a key event comes from and the Cmd+X/C/V edit command it stands for.
+#[cfg(target_os = "macos")]
+fn clipboard_key_press(os_event: SurfaceKeyOsEvent<'_>) -> Option<(usize, CefEditCommand)> {
+    let command = platform::clipboard_edit_command_for_native_event(os_event)?;
+    Some((os_event as usize, command))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clipboard_key_press(_os_event: SurfaceKeyOsEvent<'_>) -> Option<(usize, CefEditCommand)> {
+    None
+}
+
 /*
 CDXC:Browser 2026-09-09 SEE-ALSO:
 Browser CEF child views own page keystrokes, so history, reload (F5 and primary+R) and non-macOS find must be handled here as well as the GPUI Browser key context in main.rs.
-Other pages keep their page-owned shortcuts; Windows retains its existing surface zoom commands.
+Other pages keep their page-owned shortcuts; Windows and Linux keep the surface zoom commands (Ctrl+= / Ctrl+- / Ctrl+0).
 */
 wrap_keyboard_handler! {
     pub(crate) struct GhostexGpuiSurfaceKeyboardHandler {
         zoom_enabled: bool,
         page_metadata_handler: Option<BrowserPageMetadataHandler>,
+        // A windowless page: GPUI forwards its keys, and the ones it does not take go back to
+        // GPUI's key bindings (offscreen/key_routing.rs).
+        windowless: bool,
+        // Find for a page without a page metadata handler (`BrowserFindCallbacks`).
+        find_sink: Option<BrowserFindSink>,
+        // macOS, a windowed page that reads the clipboard itself (the Code view): it gets Cmd+X/C/V
+        // first, and the edit command runs only for a press it leaves alone.
+        page_clipboard_keys: Option<ClipboardKeysLeftToPage>,
     }
 
     impl KeyboardHandler {
+        fn on_key_event(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            event: Option<&KeyEvent>,
+            os_event: SurfaceKeyOsEvent<'_>,
+        ) -> c_int {
+            if let Some(clipboard_keys) = &self.page_clipboard_keys
+                && let (Some(browser), Some(event)) = (browser.as_deref(), event)
+                && event.type_ == KeyEventType::RAWKEYDOWN
+                && let Some((key, command)) = clipboard_key_press(os_event)
+                && clipboard_keys.take(key)
+            {
+                // Answered here, so CEF does not offer the chord to the main menu as well.
+                edit_command_in_browser(browser, command);
+                return 1;
+            }
+            // CDXC:Hotkeys 2026-12-12 WHY: User, on a Live page: "when i hit the d key i get
+            // 'start dictation' toggling on and off". A 0 here lets CEF hand the key it rebuilt to
+            // `[NSApp mainMenu] performKeyEquivalent:`, and CEF has no Fn flag, so a plain "d"
+            // matched Edit > Start Dictation (Fn+D), through the key down and through the CHAR
+            // that types the letter. Plain typing the page left alone, and every CHAR and key up,
+            // is answered here and never reaches a menu; key downs a shortcut could be (Command,
+            // Control, Alt, Fn, the F keys, Escape, noted in page_keys.rs) still go on to the
+            // menu and GPUI, so Fn+D still dictates and Command chords still work.
+            if self.windowless
+                && let (Some(browser), Some(event)) = (browser, event)
+            {
+                if event.type_ != KeyEventType::RAWKEYDOWN {
+                    return 1;
+                }
+                if !page_key_unhandled(browser.identifier(), event.windows_key_code) {
+                    return 1;
+                }
+            }
+            0
+        }
+
         fn on_pre_key_event(
             &self,
             browser: Option<&mut cef::Browser>,
             event: Option<&KeyEvent>,
-            _os_event: SurfaceKeyOsEvent<'_>,
+            os_event: SurfaceKeyOsEvent<'_>,
             _is_keyboard_shortcut: Option<&mut c_int>,
         ) -> c_int {
             let Some(event) = event else {
                 return 0;
             };
+            // Chromium is handing this page the key right now, inside AppKit's dispatch.
+            if let Some(clipboard_keys) = &self.page_clipboard_keys
+                && event.type_ == KeyEventType::RAWKEYDOWN
+                && let Some(key) = leave_clipboard_key_to_page(os_event)
+            {
+                clipboard_keys.note(key);
+            }
             if event.type_ != KeyEventType::RAWKEYDOWN && event.type_ != KeyEventType::KEYDOWN {
                 return 0;
             }
@@ -668,10 +805,20 @@ wrap_keyboard_handler! {
             if cfg!(not(target_os = "macos"))
                 && event.windows_key_code == 0x46
                 && modifiers == primary
-                && let Some(handler) = &self.page_metadata_handler {
+            {
+                if let Some(handler) = &self.page_metadata_handler {
                     handler(BrowserPageMetadataEvent::FindRequested);
                     return 1;
                 }
+                let callbacks = self
+                    .find_sink
+                    .as_ref()
+                    .and_then(|sink| sink.borrow().clone());
+                if let Some(callbacks) = callbacks {
+                    (callbacks.requested)();
+                    return 1;
+                }
+            }
             // The Annotate hotkey in a Browser page (CDXC:Docs 2026-11-14 DECISION in
             // packages/settings-catalog/src/hotkey_definitions.rs) and the Settings hotkey in any
             // page: a focused page owns its keys on Windows and Linux, and on macOS when no GPUI
@@ -717,6 +864,16 @@ wrap_keyboard_handler! {
                     return 1;
                 }
             }
+            /*
+            CDXC:ContextMenus 2026-12-15 WHY:
+            Ghostex's right-click menu for a page never takes the keyboard (a non-activating popup on macOS and Windows; on Linux X focus stays on the page or its window), so an Escape typed while it was open reached only the page and the menu stayed. The page's owner closes its menu here; the page still gets the key, since only the owner knows whether a menu is open.
+            */
+            if event.windows_key_code == 0x1B
+                && modifiers == 0
+                && let Some(handler) = &self.page_metadata_handler
+            {
+                handler(BrowserPageMetadataEvent::EscapePressed);
+            }
             let reload_chord = (event.windows_key_code == 0x74 && modifiers == 0)
                 || (event.windows_key_code == 0x52 && modifiers == primary);
             if reload_chord && self.page_metadata_handler.is_some()
@@ -724,7 +881,10 @@ wrap_keyboard_handler! {
                     browser.reload();
                     return 1;
                 }
-            #[cfg(target_os = "windows")]
+            // CDXC:Hotkeys 2026-12-10 WHY: Linux, like Windows, gives the page's keys to its
+            // Chromium child window before any GPUI binding, so Ctrl+= / Ctrl+- / Ctrl+0 zoom the
+            // page here on both (a Live page's zoom, asked for on macOS "like i can on windows").
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             if event.type_ == KeyEventType::RAWKEYDOWN
                 && self.zoom_enabled
                 && modifiers & control != 0
@@ -741,19 +901,57 @@ wrap_keyboard_handler! {
                     return 1;
                 }
             }
-            #[cfg(not(target_os = "windows"))]
-            let _ = (browser, self.zoom_enabled);
+            // A windowless page on macOS has no AppKit responder to zoom it (CDXC:Hotkeys
+            // 2026-07-14 in native_view.rs), so Cmd+= / Cmd+- / Cmd+0 zoom it here.
+            #[cfg(target_os = "macos")]
+            if self.windowless
+                && event.type_ == KeyEventType::RAWKEYDOWN
+                && self.zoom_enabled
+                && modifiers & command != 0
+                && modifiers & (alt | control) == 0
+            {
+                let zoom = match event.windows_key_code {
+                    0xBB => ZoomCommand::IN,
+                    0xBD => ZoomCommand::OUT,
+                    0x30 => ZoomCommand::RESET,
+                    _ => return 0,
+                };
+                if let Some(host) = browser.and_then(|browser| browser.host()) {
+                    host.zoom(zoom);
+                    return 1;
+                }
+            }
             0
         }
     }
 }
 
+/// `find_sink` gives every windowed page on Windows and Linux a handler, so Ctrl+F reaches a page's
+/// find even without a page metadata handler; every other key it leaves to the page.
+/// `page_owns_clipboard_keys` matters only on macOS for a windowed page.
 pub(crate) fn surface_keyboard_handler(
     zoom_enabled: bool,
     page_metadata_handler: Option<BrowserPageMetadataHandler>,
+    windowless: bool,
+    find_sink: Option<BrowserFindSink>,
+    page_owns_clipboard_keys: bool,
 ) -> Option<KeyboardHandler> {
-    (page_metadata_handler.is_some() || (cfg!(target_os = "windows") && zoom_enabled))
-        .then(|| GhostexGpuiSurfaceKeyboardHandler::new(zoom_enabled, page_metadata_handler))
+    let page_clipboard_keys =
+        (cfg!(target_os = "macos") && !windowless && page_owns_clipboard_keys)
+            .then(ClipboardKeysLeftToPage::default);
+    (windowless
+        || page_metadata_handler.is_some()
+        || page_clipboard_keys.is_some()
+        || (cfg!(not(target_os = "macos")) && (zoom_enabled || find_sink.is_some())))
+    .then(|| {
+        GhostexGpuiSurfaceKeyboardHandler::new(
+            zoom_enabled,
+            page_metadata_handler,
+            windowless,
+            find_sink,
+            page_clipboard_keys,
+        )
+    })
 }
 pub(crate) fn cef_normalized_origin(value: &str) -> Option<String> {
     // Mirrors macOS `GhostexCEFNormalizedOrigin`: lowercased scheme://host with
@@ -800,6 +998,22 @@ pub(crate) fn cef_origins_match(lhs: &str, rhs: &str) -> bool {
 #[cfg(target_os = "windows")]
 pub(crate) fn register_windows_shutdown(cx: &gpui::App) {
     cx.on_app_quit(|_| async { shutdown() }).detach();
+}
+
+/// CDXC:Browser 2026-12-13 WHY:
+/// CEF 158 lost even persistent cookies written ten seconds before an interrupted exit.
+/// AppKit can also terminate inside Chromium's nested loop, before the normal shutdown.
+/// Ask CEF to commit after Browser main-frame loads and sign-in popups on every desktop,
+/// then again at quit for updates without a navigation.
+/// Use the originating context. An empty cache path is an intentionally temporary profile.
+pub(super) fn flush_persistent_cookies(context: &cef::RequestContext) {
+    use cef::ImplCookieManager as _;
+
+    if CefString::from(&context.cache_path()).as_slice().is_some()
+        && let Some(cookies) = context.cookie_manager(None)
+    {
+        cookies.flush_store(None);
+    }
 }
 
 #[allow(dead_code)]

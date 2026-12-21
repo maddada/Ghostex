@@ -13,7 +13,7 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(session) = self.open_session.clone() else {
+        let Some(session) = self.web_visible_session().cloned() else {
             return;
         };
         if self.web_shows_terminal(&session) {
@@ -43,8 +43,7 @@ impl GhostexGpuiApp {
 
     /// Whether `session_id` is the session the work area shows.
     pub(crate) fn sidebar_keyboard_row_is_active(&self, session_id: &str) -> bool {
-        self.open_session
-            .as_ref()
+        self.web_visible_session()
             .is_some_and(|session| session.session_id == session_id)
     }
 }

@@ -1,8 +1,8 @@
 use super::super::window::ChatOptionMenuPanel;
 use super::style::{
-    BAR_HEIGHT, BUTTON_GAP, ERROR_HEIGHT, FLYOUT_WIDTH, ITEM_RADIUS, LIST_HEIGHT, Palette, ROW_GAP,
-    TRAIT_ROW_HEIGHT, button_lines,
+    BAR_HEIGHT, ERROR_HEIGHT, FLYOUT_WIDTH, ITEM_RADIUS, Palette, ROW_GAP, TRAIT_ROW_HEIGHT,
 };
+use crate::app::window::native_modal_kit::SideListPlace;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -95,25 +95,14 @@ impl ChatOptionMenuPanel {
         }
         state.flyout = Some(index);
         state.active = state.footer_start() + index;
-        let error = if state.view["error"].is_string() {
-            ERROR_HEIGHT
-        } else {
-            0.0
-        };
         let scale = self.menu.read(cx).appearance.scale;
-        let line = index / button_lines(state.traits().len()).1.max(1);
-        // Beside the card rather than over it, level with the button's line.
         let mut anchor = window.bounds();
-        anchor.origin.y += px((1.0
-            + BAR_HEIGHT
-            + error
-            + LIST_HEIGHT
-            + 5.0
-            + line as f32 * (TRAIT_ROW_HEIGHT + BUTTON_GAP))
-            * scale);
+        if let Some(top) = state.button_tops.borrow().get(index) {
+            anchor.origin.y += *top;
+        }
         anchor.size.height = px(TRAIT_ROW_HEIGHT * scale);
         self.menu.update(cx, |menu, cx| {
-            menu.open_panel(
+            menu.open_side_list(
                 vec![json!({"modelMenuFlyout":setting})],
                 anchor,
                 FLYOUT_WIDTH,
@@ -177,7 +166,7 @@ impl ChatOptionMenuPanel {
             px((1.0 + BAR_HEIGHT + search + error + 4.0 + index as f32 * MODEL_ROW_HEIGHT) * scale);
         anchor.size.height = px(MODEL_ROW_HEIGHT * scale);
         self.menu.update(cx, |menu, cx| {
-            menu.open_panel(
+            menu.open_side_list(
                 vec![json!({"modelMenuFlyout":setting})],
                 anchor,
                 FLYOUT_WIDTH,
@@ -261,7 +250,10 @@ impl ChatOptionMenuPanel {
         let key = &event.keystroke;
         let cursor = self.model_flyout_cursor(&choices);
         match key.key.as_str() {
-            "escape" | "left" => {
+            // The arrow that points back at the picker shuts the list; over the picker either does.
+            "left" if self.menu.read(cx).side_list_place == SideListPlace::Left => {}
+            "right" if self.menu.read(cx).side_list_place == SideListPlace::Right => {}
+            "escape" | "left" | "right" => {
                 let depth = self.depth;
                 self.menu
                     .update(cx, |menu, cx| menu.truncate(depth, true, cx));
@@ -336,7 +328,7 @@ impl ChatOptionMenuPanel {
                     .on_click(cx.listener(move |panel, _, _, cx| {
                         panel.choose_model_flyout(index, false, cx)
                     }))
-                    // Right-click applies the choice to this session only, where the agent can.
+                    // Right-click takes the other scope from a click's, where the agent can.
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(move |panel, _, _, cx| {
@@ -348,7 +340,7 @@ impl ChatOptionMenuPanel {
                         row.child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(10.0 * scale))
+                                .text_size(px(11.0 * scale))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(palette.muted)
                                 .child("Default"),
@@ -395,7 +387,7 @@ impl ChatOptionMenuPanel {
                     .h(px(HEADING_HEIGHT * scale))
                     .px(px(8.0 * scale))
                     .pt(px(8.0 * scale))
-                    .text_size(px(10.0 * scale))
+                    .text_size(px(11.0 * scale))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(palette.muted)
                     .child(heading),

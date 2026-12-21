@@ -48,8 +48,14 @@ pub(super) enum PromptAct {
     Leave { note: String },
     /// A question in the user's wait: nothing yet, look again in this many milliseconds.
     Hold { after_ms: i64 },
-    /// Answer the session's open Ghostex forms with their recommended choices.
-    Forms,
+    /// Answer the session's open Ghostex forms and/or Live pages with their recommended choices.
+    Forms {
+        forms: bool,
+        live_pages: bool,
+        /// When the other kind (forms vs Live pages) still has a longer wait pending, wake again
+        /// in this many milliseconds instead of marking the waiting card done yet.
+        more_after_ms: Option<i64>,
+    },
     /// Hand it to the supervisor.
     Judge { why: String, detail: String },
     /// A removal Claude flagged as dangerous that the rules would approve: the supervisor checks
@@ -144,6 +150,31 @@ fn classify_request(
     claude_flagged_place: bool,
 ) -> Class {
     let tool = tool.to_ascii_lowercase();
+    // A card that asks to open a folder names no command (autopilot_folder_access.rs).
+    if super::autopilot_folder_access::opens_folder(&tool) {
+        use super::autopilot_folder_access::{judge, FolderAccess, OUTSIDE_NOTE};
+        return match judge(text, project_path) {
+            FolderAccess::Inside => Class::Safe,
+            // Allowed: approved as that limit. Not allowed: it may only read there, so it
+            // waits for the user rather than being declined.
+            FolderAccess::Outside(limits) => {
+                if refused_limit(config, Class::Limit(limits)).is_none() {
+                    Class::Limit(limits)
+                } else {
+                    Class::Left(Limits::default(), OUTSIDE_NOTE)
+                }
+            }
+            FolderAccess::Left(note) => Class::Left(Limits::default(), note),
+        };
+    }
+    // Codex's request for more access than its sandbox gives (files or the network): the card
+    // shows only its reason, so what it opens cannot be judged.
+    if tool == "permissions" {
+        return Class::Left(
+            Limits::default(),
+            "It asked for more access to files or the network, which Autopilot can't judge, so it waits for you.",
+        );
+    }
     let mut asked =
         super::autopilot_hard_limits::asked(&tool, text, project_path, claude_flagged_place);
     // The user's "GitHub commands" choice (CDXC:Autopilot 2026-12-01 DECISION in
@@ -177,6 +208,8 @@ fn classify_request(
         "notebookread",
         "webfetch",
         "websearch",
+        "web_fetch",
+        "web_search",
         "todowrite",
         "edit",
         "write",
@@ -271,6 +304,8 @@ fn reads_only(tool: &str, text: &str) -> bool {
         "notebookread",
         "webfetch",
         "websearch",
+        "web_fetch",
+        "web_search",
         "todowrite",
     ]
     .contains(&tool.as_str())
@@ -285,11 +320,22 @@ fn reads_only(tool: &str, text: &str) -> bool {
         || contains_any(
             &command,
             &[
-                ">", ";", "&", "`", "$(", "<(", "\n", " -exec", " -ok", " -delete", " -fprint",
-                " -fls", "--output", "--pre",
+                "`", "$(", "<(", "\n", " -exec", " -ok", " -delete", " -fprint", " -fls",
+                "--output", "--pre",
             ],
         )
     {
+        return false;
+    }
+    // CDXC:Autopilot 2026-12-16 WHY: The redirect and chain marks were looked for anywhere in the text, so a read-only thread could not search for `a|b` or `x > y` with rg, nor send a read's errors to its output (`rg … 2>&1 | head`), and every such read was declined (GitHub #1701). They are now looked for outside quotes, with only the harmless redirects allowed; the reader below still reads every part the way a shell does.
+    let Some(bare) = outside_quotes(&command) else {
+        return false;
+    };
+    let mut marks = bare.clone();
+    for harmless in ["2>&1", "1>&2", "2>/dev/null", ">/dev/null", ">&2"] {
+        marks = marks.replace(harmless, " ");
+    }
+    if contains_any(&marks, &[">", "<", ";", "&"]) {
         return false;
     }
     let reads = [
@@ -306,20 +352,116 @@ fn reads_only(tool: &str, text: &str) -> bool {
         "file",
         "tree",
         "which",
+        // Numbers the lines it prints; it has no option that writes a file.
+        "nl",
+        // Only `sed -n 'N,Mp' file`, the way Codex reads a file (`sed_prints_lines`).
+        "sed -n",
         "git status",
         "git diff",
         "git log",
         "git show",
         "git blame",
+        // GitHub listings and views (GitHub #1701): gh's own groups, so no alias stands in them.
+        "gh release list",
+        "gh release view",
+        "gh pr list",
+        "gh pr view",
+        "gh pr diff",
+        "gh pr checks",
+        "gh issue list",
+        "gh issue view",
+        "gh run list",
+        "gh run view",
     ];
-    let reads_as_written = command.split('|').all(|part| {
+    // Split at the pipes outside quotes: `bare` has the same characters as the command where it
+    // is not quoted.
+    let chars: Vec<char> = command.chars().collect();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (at, mark) in bare.chars().enumerate() {
+        if mark == '|' {
+            parts.push(chars[start..at].iter().collect::<String>());
+            start = at + 1;
+        }
+    }
+    parts.push(chars[start..].iter().collect::<String>());
+    let reads_as_written = parts.iter().all(|part| {
         let part = part.trim();
-        reads
+        let listed = reads
             .iter()
-            .any(|read| part == *read || part.starts_with(&format!("{read} ")))
+            .any(|read| part == *read || part.starts_with(&format!("{read} ")));
+        listed && (!part.starts_with("sed ") || sed_prints_lines(part))
     });
     // CDXC:Autopilot 2026-11-30 WHY: The tests above are on the text, so a quoted or tab-separated `find . "-delete"` or `find . '-exec' rm {} +` passed as a read and a read-only thread's Autopilot approved it. The Safe steps reader reads the command into words the way a shell does (autopilot_safe_command.rs), so every part must also be one of the reads to it: it knows a `find` action, `rg --pre` and git's `--output` however they are quoted or shortened, and refuses what it cannot follow.
     reads_as_written && super::autopilot_safe_command::every_part_safe(&command, &reads)
+}
+
+/// The command with what is quoted turned into `q`, one for each quoted character, so its
+/// characters stand where the command's do; a backslash and the character after it become `e e`
+/// the same way. `None` when a quote is left open.
+fn outside_quotes(command: &str) -> Option<String> {
+    let chars: Vec<char> = command.chars().collect();
+    let mut bare = String::with_capacity(command.len());
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => {
+                bare.push('e');
+                if i + 1 < chars.len() {
+                    bare.push('e');
+                }
+                i += 2;
+                continue;
+            }
+            quote @ ('\'' | '"') => {
+                bare.push('q');
+                let mut j = i + 1;
+                loop {
+                    let c = *chars.get(j)?;
+                    if c == '\\' && quote == '"' && j + 1 < chars.len() {
+                        bare.push_str("qq");
+                        j += 2;
+                        continue;
+                    }
+                    bare.push('q');
+                    if c == quote {
+                        break;
+                    }
+                    j += 1;
+                }
+                i = j + 1;
+                continue;
+            }
+            other => bare.push(other),
+        }
+        i += 1;
+    }
+    Some(bare)
+}
+
+/// `sed -n 'N,Mp' file…`: one script that only prints lines by number (`12p`, `1,200p`, `40,$p`),
+/// then the files it reads (none: what is piped into it), nothing else. Any other script may write a file (`w`) or run a command (`e`).
+fn sed_prints_lines(part: &str) -> bool {
+    let words: Vec<String> = part
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c| c == '\'' || c == '"').to_string())
+        .collect();
+    let [sed, n, script, files @ ..] = words.as_slice() else {
+        return false;
+    };
+    let number = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    let lines = script
+        .strip_suffix('p')
+        .is_some_and(|range| match range.split_once(',') {
+            Some((from, to)) => number(from) && (number(to) || to == "$"),
+            None => number(range),
+        });
+    sed == "sed"
+        && n == "-n"
+        && lines
+        && files
+            .iter()
+            .all(|file| !file.is_empty() && !file.starts_with('-'))
 }
 
 enum Verdict {
@@ -421,28 +563,40 @@ fn approve_why(config: &AutopilotConfig, class: Class, read_only: bool, reads: b
     .to_string()
 }
 
-/// ", and you didn't answer for 10 minutes", or nothing when questions are answered right away.
-fn unanswered_for(config: &AutopilotConfig) -> String {
-    if config.answer_after_minutes == 0 {
+/// ", and you didn't answer for 10 minutes", or nothing when answered right away.
+fn unanswered_for_minutes(minutes: u64) -> String {
+    if minutes == 0 {
         String::new()
     } else {
         format!(
             " and you didn't answer for {}",
-            ghostex_gx_protocol::plural(config.answer_after_minutes, "minute", "minutes")
+            ghostex_gx_protocol::plural(minutes, "minute", "minutes")
         )
     }
 }
 
-/// Why Autopilot answers a question now, for the chat's "Autopilot did" rows.
-fn question_why(config: &AutopilotConfig) -> String {
-    if config.answer_after_minutes == 0 {
-        "You set questions to be answered right away, with the recommended choice.".to_string()
+fn unanswered_for(config: &AutopilotConfig) -> String {
+    unanswered_for_minutes(config.answer_after_minutes)
+}
+
+/// Why Autopilot answers a question or Live page now, for the chat's "Autopilot did" rows.
+fn question_why_for(minutes: u64, live_page: bool) -> String {
+    if minutes == 0 {
+        if live_page {
+            "You set Live pages to be answered right away, with the recommended choice.".to_string()
+        } else {
+            "You set questions to be answered right away, with the recommended choice.".to_string()
+        }
     } else {
         format!(
             "You didn't answer for {}, so it took the recommended choice.",
-            ghostex_gx_protocol::plural(config.answer_after_minutes, "minute", "minutes")
+            ghostex_gx_protocol::plural(minutes, "minute", "minutes")
         )
     }
+}
+
+fn question_why(config: &AutopilotConfig) -> String {
+    question_why_for(config.answer_after_minutes, false)
 }
 
 /// Whether what stops an approval is only the "GitHub commands" choice set to the supervisor's
@@ -919,13 +1073,34 @@ pub(super) fn decide_prompt(
                 let connector = questions
                     .iter()
                     .any(|question| question.tool_name.as_deref() == Some(CONNECTOR_CARD_TOOL));
-                if connector {
-                    let text = questions
-                        .first()
-                        .map(|question| question.question.clone())
-                        .unwrap_or_default();
+                // A card of Ghostex's own tools is judged as the command it would run, as the
+                // same command's approval in the shell is (crate::ghostex_tools).
+                let command = questions.first().and_then(|question| {
+                    crate::ghostex_tools::command_on_card(
+                        question.tool_name.as_deref(),
+                        &question.question,
+                    )
+                });
+                if connector || command.is_some() {
+                    let tool = if command.is_some() {
+                        "bash"
+                    } else {
+                        "connector"
+                    };
+                    let text = match command {
+                        Some(command) => command.to_string(),
+                        None => questions
+                            .first()
+                            .map(|question| question.question.clone())
+                            .unwrap_or_default(),
+                    };
                     let saw = format!(
-                        "A Connectors call waits for approval: {}",
+                        "{} waits for approval: {}",
+                        if command.is_some() {
+                            "A Ghostex command"
+                        } else {
+                            "A Connectors call"
+                        },
                         short(&text, 160)
                     );
                     let body = |index: usize| {
@@ -935,7 +1110,7 @@ pub(super) fn decide_prompt(
                             "selections": [{ "indices": [index], "other": null }],
                         })
                     };
-                    let class = classify(config, "connector", &text, project_path);
+                    let class = classify(config, tool, &text, project_path);
                     memory.why = Some(approve_why(config, class, read_only, false));
                     return match rewrite_guard(
                         memory,
@@ -1521,27 +1696,71 @@ pub(super) fn decide_prompt(
         };
     }
 
-    // Ghostex question forms the agent printed in its chat.
+    // Ghostex question forms and Live pages the agent printed in its chat (configured separately).
     if open_forms > 0 {
-        if !config.answer_questions || config.tier == Tier::Heal {
+        if (!config.answer_questions && !config.answer_live_pages) || config.tier == Tier::Heal {
             return wait();
         }
-        if waited < question_wait {
-            return hold(question_wait - waited);
+        let (form_count, page_count) =
+            crate::voice_agent::question_forms::open_question_counts(state, &key.0, &key.1);
+        let want_forms = form_count > 0 && config.answer_questions;
+        let want_pages = page_count > 0 && config.answer_live_pages;
+        if !want_forms && !want_pages {
+            return wait();
         }
-        memory.why = Some(question_why(config));
+        let live_page_wait = crate::coordinators::test_scaled(
+            config.answer_live_pages_after_minutes as i64 * 60_000,
+        );
+        let forms_due = want_forms && waited >= question_wait;
+        let pages_due = want_pages && waited >= live_page_wait;
+        if !forms_due && !pages_due {
+            let remaining = [
+                want_forms.then_some(question_wait - waited),
+                want_pages.then_some(live_page_wait - waited),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(0);
+            return hold(remaining);
+        }
+        let more_after_ms = [
+            (want_forms && !forms_due).then_some(question_wait - waited),
+            (want_pages && !pages_due).then_some(live_page_wait - waited),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        let (wait_minutes, live_page_only) = if pages_due && !forms_due {
+            (config.answer_live_pages_after_minutes, true)
+        } else {
+            (config.answer_after_minutes, false)
+        };
+        memory.why = Some(question_why_for(wait_minutes, live_page_only));
+        let due_count =
+            (if forms_due { form_count } else { 0 }) + (if pages_due { page_count } else { 0 });
+        let subject = if pages_due && !forms_due {
+            if due_count == 1 {
+                "a Live page".to_string()
+            } else {
+                format!("{due_count} Live pages")
+            }
+        } else if due_count == 1 {
+            "a question".to_string()
+        } else {
+            format!("{due_count} questions")
+        };
         return decision(
             "question",
             format!(
-                "Its chat asks {}{}.",
-                if open_forms == 1 {
-                    "a question".to_string()
-                } else {
-                    format!("{open_forms} questions")
-                },
-                unanswered_for(config)
+                "Its chat asks {subject}{}.",
+                unanswered_for_minutes(wait_minutes)
             ),
-            PromptAct::Forms,
+            PromptAct::Forms {
+                forms: forms_due,
+                live_pages: pages_due,
+                more_after_ms,
+            },
         );
     }
     None

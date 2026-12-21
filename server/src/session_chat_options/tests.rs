@@ -156,12 +156,19 @@ fn claude_without_a_statusline_detects_nothing() {
     assert_eq!(claude(text), None);
 }
 
+/// A versioned name is its own catalog row, else its own full id: a model the catalog does not
+/// list yet never reads as the alias of an older one.
 #[test]
-fn claude_version_variants_map_to_the_family_value() {
+fn claude_version_variants_map_to_their_own_rows() {
     for (segment, value) in [
-        ("Opus 4.5", "opus"),
+        ("Opus 5.6", "opus[1m]"),
+        ("Opus 5.5", "claude-opus-5-5"),
+        ("Opus 5.7", "claude-opus-5-7"),
+        ("Opus 4.5", "claude-opus-4-5"),
         ("Opus", "opus"),
-        ("Sonnet 5.5", "sonnet"),
+        ("Sonnet 5.6", "sonnet"),
+        ("Sonnet 5.5", "claude-sonnet-5-5"),
+        ("Sonnet 5.10", "claude-sonnet-5-10"),
         ("Sonnet 5", "claude-sonnet-5"),
         ("Haiku", "haiku"),
     ] {

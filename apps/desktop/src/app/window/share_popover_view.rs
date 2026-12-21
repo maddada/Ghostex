@@ -52,7 +52,7 @@ pub(crate) const MODES: [(&str, &str); 3] = [
     ("view", "View only"),
 ];
 
-/// How long a new link lasts (the chip before Create link, and Settings > Collab).
+/// How long a new link lasts (the chip before Create link, and Settings > Shared Chats).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lifetime {
     Hour,
@@ -253,7 +253,7 @@ impl Palette {
         PopupSurface {
             fill: self.surface(),
             border: self.ink(0.12),
-            radius: 8.0,
+            radius: crate::app::window::native_modal_kit::UI_RADIUS_PANEL,
         }
     }
 
@@ -433,7 +433,7 @@ fn band(p: Palette, tile: AnyElement, title: AnyElement, subtitle: String) -> An
             div()
                 .flex_shrink_0()
                 .size(px(34.0))
-                .rounded(px(9.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .bg(p.ink(0.09))
                 .flex()
                 .items_center()
@@ -487,14 +487,18 @@ fn hint(p: Palette, path: &'static str, text: &str, centered: bool) -> AnyElemen
         .when(!path.is_empty(), |this| {
             this.child(div().mt(px(2.0)).child(icon(p, path, 12.0, 0.58)))
         })
-        .child(div().min_w_0().child(text.to_string()))
+        .child(
+            div()
+                .min_w_0()
+                .child(crate::app::screenshot_mode::masked_string(text)),
+        )
         .into_any_element()
 }
 
 fn card(p: Palette) -> gpui::Div {
     div()
         .w_full()
-        .rounded(px(8.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .bg(p.ink(0.055))
         .border_1()
         .border_color(p.ink(0.09))
@@ -511,7 +515,7 @@ fn fact(p: Palette, path: &'static str, text: &str) -> AnyElement {
             div()
                 .flex_shrink_0()
                 .size(px(26.0))
-                .rounded(px(7.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .bg(p.ink(0.07))
                 .flex()
                 .items_center()
@@ -631,7 +635,7 @@ fn modes<V: 'static>(
             .items_center()
             .justify_center()
             .gap(px(4.0))
-            .rounded(px(5.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .text_size(px(12.0))
             .text_color(p.ink(if on_seg { 0.96 } else { 0.68 }))
             .when(on_seg, |this| this.bg(p.ink(0.15)))
@@ -646,7 +650,7 @@ fn modes<V: 'static>(
     h_flex()
         .w_full()
         .p(px(2.0))
-        .rounded(px(7.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .bg(p.ink(0.06))
         .border_1()
         .border_color(p.ink(0.08))
@@ -656,7 +660,7 @@ fn modes<V: 'static>(
 
 fn mode_line(mode: usize) -> &'static str {
     match MODES[mode.min(2)].0 {
-        "send" => "Messages go straight to the agent. Turning this on asks for Touch ID.",
+        "send" => "Messages go straight to the agent.",
         "view" => "Guests watch; they can't write.",
         _ => "You approve each message before the agent sees it.",
     }
@@ -772,7 +776,9 @@ fn guest_row<V: 'static>(
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.ink(0.94))
                         .truncate()
-                        .child(guest.name.clone()),
+                        .child(crate::app::screenshot_mode::masked_string(
+                            guest.name.clone(),
+                        )),
                 )
                 .child(
                     div()
@@ -850,7 +856,7 @@ fn invite_card<V: 'static>(
                 div()
                     .w(px(18.0))
                     .h(px(26.0))
-                    .rounded(px(5.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .bg(p.ink(0.08))
                     .flex()
                     .items_center()
@@ -858,7 +864,12 @@ fn invite_card<V: 'static>(
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink(0.96))
-                    .child(digit.to_string())
+                    // Dots in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                    .child(if crate::app::screenshot_mode::screenshot_mode_on() {
+                        "•".to_string()
+                    } else {
+                        digit.to_string()
+                    })
                     .into_any_element(),
             );
             out
@@ -1020,19 +1031,16 @@ fn invite_row<V: 'static>(
                         )),
                 ),
             )
-            .child(hint(
-                p,
-                ICON_INFO,
-                "Showing them again asks for Touch ID or your phone.",
-                false,
-            ))
             .into_any_element(),
     }
 }
 
 /// The link as the popover shows it: without `https://` (Copy copies it whole).
+/// The link without its scheme; in Broadcast mode only its site (`broadcast_link`): anyone
+/// holding the link and code can join.
 fn shown_link(link: &str) -> String {
-    link.trim_start_matches("https://")
+    broadcast_link(link)
+        .trim_start_matches("https://")
         .trim_start_matches("http://")
         .to_string()
 }
@@ -1101,37 +1109,27 @@ pub(crate) fn render_share_popover<V: 'static>(
                 band_title(p, "Collab isn't installed", false),
                 "It's an extension: Ghostex downloads it once".to_string(),
             ))
-            .child(
-                body()
-                    .child(facts(p, false))
-                    .child(if *can_install {
-                        button(
-                            p,
-                            "share-install",
-                            "Install Collab",
-                            Some(ICON_DOWNLOAD),
-                            Tone::Primary,
-                            true,
-                            false,
-                            ShareAction::Install,
-                            on,
-                            cx,
-                        )
-                    } else {
-                        hint(
-                            p,
-                            ICON_INFO,
-                            "This build of Ghostex has no Collab component to install.",
-                            false,
-                        )
-                    })
-                    .child(hint(
-                        p,
-                        "",
-                        "Installing asks for Touch ID or your phone",
-                        true,
-                    )),
-            )
+            .child(body().child(facts(p, false)).child(if *can_install {
+                button(
+                    p,
+                    "share-install",
+                    "Install Collab",
+                    Some(ICON_DOWNLOAD),
+                    Tone::Primary,
+                    true,
+                    false,
+                    ShareAction::Install,
+                    on,
+                    cx,
+                )
+            } else {
+                hint(
+                    p,
+                    ICON_INFO,
+                    "This build of Ghostex has no Collab component to install.",
+                    false,
+                )
+            }))
             .child(footer(p).justify_center().child(button(
                 p,
                 "share-dont-show",
@@ -1361,7 +1359,7 @@ pub(crate) fn render_share_popover<V: 'static>(
                         .py(px(12.0))
                         .text_size(px(12.5))
                         .text_color(p.ink(0.82))
-                        .child(line),
+                        .child(crate::app::screenshot_mode::masked_string(line)),
                 )
                 .child(
                     footer(p)
@@ -1419,7 +1417,7 @@ pub(crate) fn render_share_popover<V: 'static>(
                 .pb(px(11.0))
                 .text_size(px(12.0))
                 .text_color(p.danger())
-                .child(text),
+                .child(crate::app::screenshot_mode::masked_string(text)),
         );
     }
     panel.into_any_element()
@@ -1481,7 +1479,7 @@ fn lifetime_row<V: 'static>(
             .px(px(8.0))
             .items_center()
             .justify_between()
-            .rounded(px(5.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .text_size(px(12.5))
             .text_color(p.ink(0.92))
             .when(on_now, |this| this.bg(p.ink(0.12)))
@@ -1500,7 +1498,7 @@ fn lifetime_row<V: 'static>(
                 v_flex()
                     .w(px(150.0))
                     .p(px(4.0))
-                    .rounded(px(8.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .bg(p.menu_fill())
                     .border_1()
                     .border_color(p.ink(0.14))
@@ -1611,5 +1609,29 @@ pub(crate) fn stage_from_read(
         Stage::ConfirmStop(live)
     } else {
         Stage::Live(live)
+    }
+}
+
+/// A share link as Broadcast mode lets the screen show it: anyone holding the link can open the
+/// chat, so only its site stays readable (CDXC:ScreenshotMode 2026-12-16 in
+/// app/screenshot_mode.rs). Copy link still copies the whole link.
+pub(crate) fn broadcast_link(url: &str) -> String {
+    if !crate::app::screenshot_mode::screenshot_mode_on() {
+        return url.to_string();
+    }
+    let after_scheme = url.find("://").map(|index| index + 3).unwrap_or(0);
+    let site_end = url[after_scheme..]
+        .find(['/', '?', '#'])
+        .map(|index| after_scheme + index)
+        .unwrap_or(url.len());
+    format!("{}/••••••••", &url[..site_end])
+}
+
+/// A share passcode or join code as Broadcast mode lets the screen show it: dots.
+pub(crate) fn broadcast_code(code: &str) -> String {
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        "••••••".to_string()
+    } else {
+        code.to_string()
     }
 }

@@ -55,7 +55,8 @@ fn gpui_linux_resize_region(
     div()
         .flex()
         .flex_shrink_0()
-        .bg(titlebar_button_border_color())
+        // The window's own edge, so it takes the frame's one line colour.
+        .bg(work_area_frame_border_color())
         .cursor(cursor)
         .when(
             matches!(shape, GpuiLinuxResizeRegionShape::Horizontal),
@@ -200,8 +201,15 @@ impl Render for GhostexGpuiApp {
         #[cfg(target_os = "macos")]
         self.sync_terminal_model_picker_keyboard_scope();
         self.main_window_bounds = window.bounds();
+        // No chat has drawn in this frame yet (window/toast/placement.rs).
+        crate::app::window::toast::begin_toast_frame();
+        // Broadcast mode's private values, when settings or accounts changed (broadcast_known_values.rs).
+        self.refresh_broadcast_known_values_from_app();
         // This window's Space colour, before anything paints (helpers/space_tint.rs).
         self.sync_space_tint();
+        // Broadcast mode turning on or off covers or uncovers web pages at once, in this app's
+        // window whichever it is (app/broadcast_cover.rs).
+        self.sync_broadcast_cover(cx);
         // A popped-out side panel's own app draws only that panel (app/side_panel_window/instance.rs).
         if self.is_side_panel_instance() {
             self.main_window_handle = Some(gpui::Window::window_handle(window));
@@ -220,8 +228,8 @@ impl Render for GhostexGpuiApp {
         self.check_native_sidebar_keyboard_entry(cx);
         // Native mode announcement, once after updating on desktop (app/native_mode_intro.rs).
         self.maybe_open_native_mode_intro(cx);
-        // Coordinators v2 announcement, once for existing coordinator users (app/coordinators_v2_intro.rs).
-        self.maybe_open_coordinators_v2_intro(cx);
+        // After onboarding: the How Ghostex works window (app/onboarding_wrap_up.rs).
+        self.maybe_run_onboarding_wrap_up(cx);
         crate::app::workspace_windows::sync_workspace_window_title(window, &self.project_name, cx);
         self.sync_main_window_glass(window, cx);
         crate::app::window::frosted_host::sync_frosted_tooltip_presenter(window, cx);
@@ -254,6 +262,9 @@ impl Render for GhostexGpuiApp {
             self.sidebar_width,
             current_sidebar_max_width(window, self.active_mode),
         );
+        // Before anything lays out from the sidebar: a window too narrow for it beside an open view
+        // leaves it out of this frame (sidebar_dispatch/sidebar_divider.rs).
+        self.sync_sidebar_hidden_for_narrow_window(window, cx);
         self.sample_panel_motion(window, cx);
         self.sync_client_viewed_sessions(window, cx);
         // The shown sessions are reported to gxserver's Auto Sleep; while the selection is still moving that would happen once per tab step. The settle repaints, so the set is reported for the tab the user landed on.
@@ -270,7 +281,7 @@ impl Render for GhostexGpuiApp {
         self.drain_pending_keyboard_handoff_in_render(window, cx);
         self.sync_session_chat_pane_focus(window, cx);
         self.refresh_zmx_persistence_focused_terminal_if_changed(cx);
-        let sidebar_chrome_visible = gpui_sidebar_chrome_visible(self.sidebar_collapsed);
+        let sidebar_chrome_visible = gpui_sidebar_chrome_visible(self.sidebar_layout_collapsed());
         // The sidebar's peeking usage strip draws in a frosted window of its own, which outlives a
         // docked sidebar that is no longer drawn unless it is taken down here.
         if !sidebar_chrome_visible {
@@ -282,21 +293,17 @@ impl Render for GhostexGpuiApp {
         }
         // Collapsing or expanding, the sidebar and its divider slide at their full width inside a
         // clip that tweens (panel_motion.rs).
+        // Where the lights are, before the rail, the card's step and the header lay out from it.
+        #[cfg(target_os = "macos")]
+        self.refresh_window_lights_span();
         let sidebar_frame = self.panel_motion.sidebar.frame();
-        let rail = {
-            let rail = self.render_sidebar_rail(window, cx);
-            if floating_sidebar_layout() {
-                self.render_rail_card(rail, sidebar_frame.animating || sidebar_chrome_visible)
-            } else {
-                rail
-            }
-        };
+        let rail = self.render_sidebar_rail(window, cx);
         let card_left_gutter =
             self.work_area_frame_left_gutter(sidebar_frame.animating || sidebar_chrome_visible);
         // The card steps around the macOS lights while it starts at the rail's edge, and while the
         // sidebar slides open, narrowing as the card moves right (`work_area_card_notch`); not while
         // the sidebar slides closed.
-        let card_notch = if card_left_gutter == 0.0 || !self.sidebar_collapsed {
+        let card_notch = if card_left_gutter == 0.0 || !self.sidebar_layout_collapsed() {
             self.work_area_card_notch()
         } else {
             None
@@ -351,27 +358,55 @@ impl Render for GhostexGpuiApp {
                 Escape -> TitlebarDropdownCancel binding dispatches from
                 wherever focus currently is.
                 */
-                this.key_context(TITLEBAR_DROPDOWN_KEY_CONTEXT)
-                    .capture_any_mouse_down(cx.listener(
-                        |app, event: &MouseDownEvent, window, cx| {
-                            let outside_popup_menu_trigger =
-                                app.titlebar_popup_menu.as_ref().is_some_and(|state| {
-                                    !state.trigger_bounds.contains(&event.position)
-                                });
-                            let outside_extension_trigger =
-                                app.titlebar_extension_popup.as_ref().is_some_and(|state| {
-                                    !state.trigger_bounds.contains(&event.position)
-                                });
-                            let outside_extension_popup = app
-                                .titlebar_extension_popup_bounds(window)
-                                .is_some_and(|bounds| !bounds.contains(&event.position));
-                            if outside_popup_menu_trigger {
-                                app.close_gpui_titlebar_popup(None, window, cx);
-                            } else if outside_extension_trigger && outside_extension_popup {
-                                app.close_titlebar_extension_popup(window, cx);
-                            }
-                        },
-                    ))
+                let this = this.key_context(TITLEBAR_DROPDOWN_KEY_CONTEXT);
+                let dismiss = cx.listener(|app, event: &MouseDownEvent, window, cx| {
+                    // A press on a dropdown drawn in this window is its own
+                    // (titlebar/in_window_popup.rs); the bell's window-wide listener below
+                    // sees it too.
+                    if app.in_window_popup_contains(event.position) {
+                        return;
+                    }
+                    let outside_popup_menu_trigger = app
+                        .titlebar_popup_menu
+                        .as_ref()
+                        .is_some_and(|state| !state.trigger_bounds.contains(&event.position));
+                    let outside_extension_trigger = app
+                        .titlebar_extension_popup
+                        .as_ref()
+                        .is_some_and(|state| !state.trigger_bounds.contains(&event.position));
+                    let outside_extension_popup = app
+                        .titlebar_extension_popup_bounds(window)
+                        .is_some_and(|bounds| !bounds.contains(&event.position));
+                    if outside_popup_menu_trigger {
+                        app.close_gpui_titlebar_popup(None, window, cx);
+                    } else if outside_extension_trigger && outside_extension_popup {
+                        app.close_titlebar_extension_popup(window, cx);
+                    }
+                });
+                if self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Notifications) {
+                    // CDXC:Notifications 2026-12-13 WHY: capture_any_mouse_down still requires
+                    // root hover. The chat input and other occluding children hide that hitbox.
+                    // Listen in window capture before the chat handles the same press. The bell
+                    // keeps its toggle, and the dropdown's own window never enters this path.
+                    this.child(
+                        gpui::canvas(
+                            |_, _, _| {},
+                            move |_, _, window, _| {
+                                window.on_mouse_event(
+                                    move |event: &MouseDownEvent, phase, window, cx| {
+                                        if phase == gpui::DispatchPhase::Capture {
+                                            dismiss(event, window, cx);
+                                        }
+                                    },
+                                );
+                            },
+                        )
+                        .absolute()
+                        .size_0(),
+                    )
+                } else {
+                    this.capture_any_mouse_down(dismiss)
+                }
             })
             .when(
                 self.sidebar_drag.is_some()
@@ -440,6 +475,11 @@ impl Render for GhostexGpuiApp {
                     || this.terminal_search_input_owns_keyboard_focus(window, cx)
                     || this.browser_find_input_owns_keyboard_focus(window, cx)
                 {
+                    return;
+                }
+                // A dropdown drawn in the window has the keyboard (titlebar/in_window_popup.rs):
+                // its keys neither wake a sleeping terminal under it nor type into one.
+                if this.in_window_popup_has_keyboard(window, cx) {
                     return;
                 }
                 if this
@@ -585,9 +625,6 @@ impl Render for GhostexGpuiApp {
                     .map(|row| {
                         if window_glass_active() {
                             row.bg(window_body_row_background())
-                        } else if floating_sidebar_layout() {
-                            // The work area's colour behind the floating sidebar card.
-                            row.bg(workspace_column_background())
                         } else {
                             row.bg(work_area_frame_gutter_fill())
                         }
@@ -622,7 +659,7 @@ impl Render for GhostexGpuiApp {
                                         .id("ghostex-gpui-docked-sidebar")
                                         .w(px(self.sidebar_width))
                                         .h_full()
-                                        .child(self.render_sidebar_card(cx)),
+                                        .child(self.render_docked_native_sidebar(cx)),
                                 )
                                 .child(self.render_sidebar_resize_divider(cx))
                                 .into_any_element(),
@@ -650,11 +687,11 @@ impl Render for GhostexGpuiApp {
                                     {
                                         this.floating_reveal.sidebar_hovered = *hovered;
                                     }
-                                    if !*hovered && !this.sidebar_collapsed {
+                                    if !*hovered && !this.sidebar_layout_collapsed() {
                                         this.disarm_floating_reveal_edge();
                                     }
                                 }))
-                                .child(self.render_sidebar_card(cx)),
+                                .child(self.render_docked_native_sidebar(cx)),
                         )
                     })
                     .when(sidebar_chrome_visible && !sidebar_frame.animating, |this| {
@@ -711,21 +748,11 @@ impl Render for GhostexGpuiApp {
                         // The gutter between the card and the window: the body row holds the top one,
                         // this wrapper the others, the divider's 1pt counting toward it beside the
                         // sidebar, and none beside the rail (`work_area_frame_left_gutter`).
-                        // The Floating sidebar layout draws the work area flat, to the window's
-                        // right and bottom edges (CDXC:Workarea 2026-11-25 in
-                        // helpers/work_area_frame.rs).
-                        let floating = floating_sidebar_layout();
-                        let margin = px(if floating {
-                            0.0
-                        } else {
-                            WORK_AREA_FRAME_MARGIN
-                        });
+                        let margin = px(WORK_AREA_FRAME_MARGIN);
                         let left = px(card_left_gutter);
                         // Stepping around the lights, the card keeps its border's room and paints
                         // the line itself, around the step (`work_area_card_notch_overlay`).
-                        let card = if floating {
-                            column
-                        } else if card_notch.is_some() {
+                        let card = if card_notch.is_some() {
                             column
                                 .border(px(WORK_AREA_FRAME_BORDER))
                                 .border_color(gpui::transparent_black())
@@ -750,6 +777,8 @@ impl Render for GhostexGpuiApp {
                                 .pl(left)
                                 .child(crate::app::element::work_area_frame_card(card)),
                         )
+                        // The tab keeps the rail's colour with a floating panel open too, which steps
+                        // around it (CDXC:Titlebar 2026-12-08 on `floating_reveal_lights_tab`).
                         .when_some(card_notch, |row, notch| {
                             row.child(crate::app::element::work_area_card_notch_overlay(
                                 notch,
@@ -772,9 +801,36 @@ impl Render for GhostexGpuiApp {
                         this
                     }),
             )
+            // Under the light line macOS draws round the window's edge (top, left, right and
+            // bottom), so the two mix to the frame's line colour (`FRAME_LINE_MAC_TOP_UNDERLAY_RGB`).
+            // Painted chrome only: no id and no listener, so they take no clicks from the drag
+            // region, the lights' row or the panes beside them.
+            .when(
+                cfg!(all(target_os = "macos", not(ghostex_web)))
+                    && !self.main_window_fullscreen
+                    && !chrome_uses_light_appearance(),
+                |this| {
+                    let underlay = || {
+                        div()
+                            .absolute()
+                            .bg(gpui::rgb(FRAME_LINE_MAC_TOP_UNDERLAY_RGB))
+                    };
+                    this.child(underlay().top_0().left_0().right_0().h(px(1.0)))
+                        .child(underlay().bottom_0().left_0().right_0().h(px(1.0)))
+                        .child(underlay().top_0().bottom_0().left_0().w(px(1.0)))
+                        .child(underlay().top_0().bottom_0().right_0().w(px(1.0)))
+                },
+            )
             // Hides the sidebar extensions' web pages whose block this frame did not paint whole
             // (extensions/web_blocks.rs); after everything that can draw one.
             .child(self.extension_web_blocks_frame_end(cx))
+            // A dropdown (menu or popover panel) drawn in the window with Windowless web views on
+            // (titlebar/in_window_popup.rs).
+            .children(self.render_in_window_titlebar_popup(window, cx))
+            // Toasts beside a sidebar row or above the chat's controls (window/toast/placement.rs).
+            .children(self.render_in_window_app_toasts(cx))
+            // Freefall's panel while it is on (freefall/panel.rs), under the work area header.
+            .children(self.render_freefall_panel(window, cx))
             // Last child, so a resize drag in progress sees each mouse move
             // before the panes it is dragged across do.
             .child(self.render_resize_drag_pointer_tracker(cx))

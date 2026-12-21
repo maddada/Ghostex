@@ -42,7 +42,11 @@ pub(super) fn render_panel_progress(
                         .min_w_0()
                         .truncate()
                         .when(label.is_none(), |text| text.text_color(appearance.muted))
-                        .child(label.map(str::to_string).unwrap_or(amount)),
+                        .child(
+                            label
+                                .map(crate::app::screenshot_mode::masked_string)
+                                .unwrap_or(amount),
+                        ),
                 ),
         )
         .child(

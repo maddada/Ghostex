@@ -9,6 +9,8 @@ use super::config::{
 };
 use super::probing::path_string;
 
+/// CDXC:AgentHooks 2026-12-20 WHY:
+/// The payload is read a line at a time with a timeout, not to the end of stdin, so an agent that never closes stdin can't hold the hook. The Rovo CLI (202612.18.1) writes its payload indented over several lines with `{` alone on the first, and reading only that line gave the helper `{` for every Rovo Dev event: it never learnt the session id `rovo run --restore` needs or which event fired. So a first line that opens an object and doesn't close it is followed by the rest of its lines, for about 3 seconds at most in all, since an agent that keeps writing lines would otherwise hold the hook. `$SECONDS` sets that limit because bash 3.2 has no clock finer than a second and takes only whole seconds for `read -t`. macOS `/bin/bash` 3.2 keeps a variable's old value when `read` times out, so the line is cleared before each read and the loop goes on only after a whole line; `read … || [ -n "$INPUT_LINE" ]` repeated the last line on every timeout.
 pub(crate) fn build_notify_hook_script(executable: &str, hook_state_directory: &Path) -> String {
     format!(
         r#"#!/bin/bash
@@ -18,6 +20,17 @@ if [ -n "${{1:-}}" ]; then
 else
   INPUT_ARG=""
   IFS= read -r -t 1 INPUT_ARG || true
+  if [[ "$INPUT_ARG" == "{{"* && "$INPUT_ARG" != *"}}" ]]; then
+    INPUT_DEADLINE=$((SECONDS + 2))
+    INPUT_LINE=""
+    while [ "$SECONDS" -lt "$INPUT_DEADLINE" ] && IFS= read -r -t 1 INPUT_LINE; do
+      INPUT_ARG="$INPUT_ARG"$'\n'"$INPUT_LINE"
+      INPUT_LINE=""
+    done
+    if [ -n "$INPUT_LINE" ]; then
+      INPUT_ARG="$INPUT_ARG"$'\n'"$INPUT_LINE"
+    fi
+  fi
 fi
 
 # Codex's Interrupt hook output schema permits only `systemMessage`; the
@@ -180,10 +193,11 @@ function sendHook(
     ...extra,
   };
   // Windows cannot run the notify hook script itself; gxserver runs it for the agent there.
+  // Elsewhere bash runs it: starting a script by its path leaks kernel memory on macOS 26 (#1747).
   const [command, args] =
     process.platform === "win32"
       ? [__GXSERVER_PATH_JSON__, ["agent-hook-notify-native", __NOTIFY_HOOK_PATH_JSON__, "amp"]]
-      : [__NOTIFY_HOOK_PATH_JSON__, []];
+      : ["/bin/bash", [__NOTIFY_HOOK_PATH_JSON__]];
   try {
     const child = spawn(command, args, {
       stdio: ["pipe", "ignore", "ignore"],
@@ -450,10 +464,11 @@ function sendHook(subcommand: string, ctx: ExtensionContext, extra: Record<strin
     ...extra,
   };
   // Windows cannot run the notify hook script itself; gxserver runs it for the agent there.
+  // Elsewhere bash runs it: starting a script by its path leaks kernel memory on macOS 26 (#1747).
   const [command, args] =
     process.platform === "win32"
       ? [__GXSERVER_PATH_JSON__, ["agent-hook-notify-native", __NOTIFY_HOOK_PATH_JSON__, "pi"]]
-      : [__NOTIFY_HOOK_PATH_JSON__, []];
+      : ["/bin/bash", [__NOTIFY_HOOK_PATH_JSON__]];
   try {
     spawnSync(command, args, {
       input: JSON.stringify(payload),
@@ -802,10 +817,11 @@ async function deliverHook(invocation: NonNullable<ReturnType<typeof hookInvocat
       resolve();
     };
     // Windows cannot run the notify hook script itself; gxserver runs it for the agent there.
+    // Elsewhere bash runs it: starting a script by its path leaks kernel memory on macOS 26 (#1747).
     const [command, args] =
       process.platform === "win32"
         ? [__GXSERVER_PATH_JSON__, ["agent-hook-notify-native", __NOTIFY_HOOK_PATH_JSON__, "omp"]]
-        : [__NOTIFY_HOOK_PATH_JSON__, []];
+        : ["/bin/bash", [__NOTIFY_HOOK_PATH_JSON__]];
     try {
       const child = spawn(command, args, {
         env: invocation.env,
@@ -1008,18 +1024,22 @@ pub(crate) fn current_plugin_marker(marker: &str) -> String {
     // OMP v8 reports its `task` spawns as SubagentStart/SubagentStop; v12 bounds each hook's
     // delivery and sends held hooks before a new session's; Pi v8 and OMP v13 run the owner check
     // (`ghostex loopback-owner-check`) before each chat channel request; Pi v9 keeps print/json/rpc
-    // and subagent runs' hooks off the lead's session (#769).
+    // and subagent runs' hooks off the lead's session (#769); Pi v10, Amp v6 and OMP v14 start the notify
+    // script through /bin/bash (#1747).
     if marker == PI_EXTENSION_MARKER {
-        format!("{marker} v9")
+        format!("{marker} v10")
     } else if marker == AMP_PLUGIN_MARKER {
-        format!("{marker} v5")
+        format!("{marker} v6")
     } else if marker == OMP_EXTENSION_MARKER {
-        format!("{marker} v13")
+        format!("{marker} v14")
     } else {
         format!("{marker} v2")
     }
 }
 
+/// CDXC:AgentHooks 2026-12-17 WHY:
+/// On macOS 26.3 every start of a script by its own path (the kernel reading its `#!` line) leaks about 1 KB of kernel memory (zone `data_shared.kalloc.1024`) that is never given back, while starting `/bin/bash` with the script as its argument does not (GitHub #1747: 1,200-1,400 blocks per 1,000 starts against about 240). Ghostex's hooks run on every tool call of every agent, so the hook commands, the statusline command and the Pi, OMP, Amp and OpenCode plugins all start the notify script through `/bin/bash`, which its `#!/bin/bash` line already requires. The start-up repair rewrites the older path-only commands because they no longer match this one.
+/// SEE-ALSO: the `/bin/bash` spawns in the Pi, OMP and Amp sources above and in `install/opencode_tui.js`, `statusline_script_token`.
 pub(crate) fn command_for_agent(definition: &HookDefinition, notify_hook_path: &Path) -> String {
     #[cfg(windows)]
     {
@@ -1030,13 +1050,16 @@ pub(crate) fn command_for_agent(definition: &HookDefinition, notify_hook_path: &
     #[cfg(not(windows))]
     match command_agent(definition.agent_id) {
         Some(agent) => format!(
-            "GHOSTEX_AGENT={} {}",
+            "GHOSTEX_AGENT={} {NOTIFY_SCRIPT_SHELL} {}",
             shell_quote(agent),
             shell_quote(&notify_hook_path)
         ),
-        None => shell_quote(&notify_hook_path),
+        None => format!("{NOTIFY_SCRIPT_SHELL} {}", shell_quote(&notify_hook_path)),
     }
 }
+
+/// The shell Ghostex starts its hook scripts with on macOS and Linux (CDXC:AgentHooks 2026-12-17 on `command_for_agent`).
+pub(crate) const NOTIFY_SCRIPT_SHELL: &str = "/bin/bash";
 
 pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))

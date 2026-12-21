@@ -65,6 +65,9 @@
 //! Q24 "Merge into one" supersedes the two separate Triage Boosts: one Triage on one Live page with Requests and Messages sections. Messages keep the time window, urgency and suggested replies.
 //! Q25 "Ask first time, then remember" saves the source choices on the computer. The user's message takes precedence: "tell the user they can say *Triage github or *Triage all except slack etc if they want to customize the triage sources later".
 //! Q26: "give the user pings for each missing triage source". Triage the sources that are reachable.
+//! CDXC:Boosts 2026-12-12 DECISION:
+//! User: "in the Triage boost we must show more details about the poster of the issue. right now we often dont even show who sent it!" Every Triage card opens with its poster: avatar, linked name and @login, relation to the project, prior issue count, opened and last-activity times, and the reported Ghostex version and OS.
+//! Q1441-Q1444: also a plain "what they hit" line, then under a Details fold: attachments inline, code area, effort and risk, PRs that may already fix it, duplicates, version gap, reactions, the last comment and who owes a reply, and the poster's past reports. Not reproduction status or labels.
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
 //! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview, hint chip, Try a
 //! Boost), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
@@ -98,8 +101,9 @@ pub struct Boost {
     /// One line on what the agent does, for the menu, the picker and the callout.
     pub description: &'static str,
     /// What the little preview beside the menu draws (`page`, `chart`, `compare`, `map`,
-    /// `triage`, `form`, `app`, `web`, `browser`, `shots`, `second`, `workers`, `swarm`,
-    /// `balance`, `worktree`, `ship`, `docs`, `steps`, `needs-you`, `inbox`, `schedule`, `notify`).
+    /// `triage`, `image-gen`, `video-gen`, `form`, `app`, `web`, `browser`, `shots`, `second`,
+    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `ship`, `docs`, `steps`, `needs-you`,
+    /// `inbox`, `schedule`, `notify`).
     pub preview: &'static str,
     /// What the agent is told, unless the user edited it.
     pub prompt: &'static str,
@@ -116,7 +120,7 @@ pub const TABS: [(&str, &str); 4] = [
 ];
 
 /// Ghostex's Boosts, in the menu's order.
-pub const BOOSTS: [Boost; 22] = [
+pub const BOOSTS: [Boost; 25] = [
     Boost {
         id: "live-page",
         label: "Live page",
@@ -188,7 +192,7 @@ pub const BOOSTS: [Boost; 22] = [
         label: "Computer use",
         icon: "titlebar/device-desktop.svg",
         category: "do",
-        description: "The agent drives your desktop apps with Cua Driver, and shows what it did.",
+        description: "The agent drives your desktop apps with Cua Driver and shows what it did. It uses many tokens.",
         preview: "app",
         prompt: "Do this by driving the desktop apps on my computer yourself with Cua Driver. Read the cua-driver skill first and follow it (if it isn't installed, `ghostex computer-use install-skill` adds it), then show me what you did with a screenshot.",
     },
@@ -234,14 +238,41 @@ For each selected source that needs a connection, add one Ping with `ghostex nee
 
 Check open requests in scope. For messages, read since the last successful triage of that source. If there is no last-read time, start with recent open items and state the window used. Save the upper bound of each message search (Unix seconds) with `ghostex visual boosts triage-sources mark-read <app> <unix-seconds>` after successfully delivering the results for that source. Leave the time alone after a narrowed, partial, or failed read.
 
-Put everything on one Live page with Requests and Messages sections and one card per item. Give each card a link, short bullets on what it asks for, your recommendation and choices I can click to decide. Show a useful visual for a request where it helps. For messages, surface open mentions, DMs, promises and unanswered asks, drop settled items, group cards by urgency, and include a suggested reply and a note box. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it."#,
+Put everything on one Live page with Requests and Messages sections and one card per item. Open every card with who posted it: avatar, name and @login linked, their relation to the project (owner, member, contributor, first-time, bot), how many issues they opened here and how those went, when it was opened and last active, and the Ghostex version and OS they report ("not given" when missing). For GitHub, `gh api repos/<owner>/<repo>/issues/<n>` has these, and `gh api "search/issues?q=repo:<owner>/<repo>+type:issue+author:<login>"` their past issues. Then one plain sentence on what they hit. Keep that, your recommendation and the choices in view; fold the rest under Details: screenshots and attachments inline, the code area it touches, an effort and risk guess, commits or PRs that may already fix it, duplicates, their version against the latest release, 👍 and comment counts, and the last comment with who owes the next reply. For messages, show the sender's avatar, name, handle and send time. Then give each card a link, short bullets on what it asks for, your recommendation and choices I can click to decide. Show a useful visual for a request where it helps. For messages, surface open mentions, DMs, promises and unanswered asks, drop settled items, group cards by urgency, and include a suggested reply and a note box. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it."#,
+    },
+    Boost {
+        id: "image-gen",
+        label: "Image Gen",
+        icon: "titlebar/photo.svg",
+        category: "work",
+        description: "Generate or edit images using your Media Gen models and spend limits.",
+        preview: "image-gen",
+        prompt: "Generate or edit the requested image using Ghostex's Media Gen CLI (`ghostex media`). Run `ghostex media status` first to see which image providers, Main and Secondary fallback defaults, and spend limits are set on my Media Gen page (Settings > Media Gen). For new images, run `ghostex media image \"<prompt>\" [--size <WxH>] [--aspect <ratio>] [--out <path>] --json` (uses my Main image model and automatically falls back to Secondary if Main fails; if unset, Ghostex asks me in chat with options + custom input and saves my defaults). For editing an existing image, run `ghostex media edit \"<prompt>\" --image <input-path> [--out <path>] --json`. Always respect my spending guardrails (per-call confirmation and daily cap on the main computer): never bypass approval with `--yes` unless I explicitly asked you to in this message, and never read or print API keys. When finished, share the saved file path (or show the image on a Live page if asked), which model ran (including any fallback), and note that it is saved in the Media Gen gallery. Run `ghostex media guide` if you need full flags.",
+    },
+    Boost {
+        id: "video-gen",
+        label: "Video Gen",
+        icon: "titlebar/movie.svg",
+        category: "work",
+        description: "Generate video clips with priced OpenRouter, fal.ai, and Google AI Studio models.",
+        preview: "video-gen",
+        prompt: "Generate the requested video using Ghostex's Media Gen CLI (`ghostex media`). Run `ghostex media status` first to see which video providers (OpenRouter, fal.ai, Google AI Studio) and spend limits are set on my Media Gen page (Settings > Media Gen). Because video models vary widely in cost and quality, never guess a model or pass `--yes`: run `ghostex media video \"<prompt>\" [--duration 5|8] [--resolution 480p|720p|1080p] [--image <start-frame>] [--out <path>] --json` so Ghostex shows priced OpenRouter, fal.ai, and Google AI Studio options in chat for me to pick (unless I explicitly named `--model` in this message). Always respect my spending guardrails (per-call confirmation and daily cap on the main computer): never bypass approval with `--yes` unless I explicitly asked you to in this message, and never read or print API keys. When finished, share the saved video path, duration and resolution, which model ran and its cost, and note that it is saved in the Media Gen gallery. Run `ghostex media guide` if you need full flags.",
+    },
+    Boost {
+        id: "lead",
+        label: "Lead",
+        icon: "titlebar/users.svg",
+        category: "work",
+        description: "Stay hands-on here, discuss freely, and spin up cross-harness worker agents.",
+        preview: "lead",
+        prompt: "Act as a hands-on Lead in this regular chat (do not promote to a Coordinator; keep discussing tradeoffs, designing, and editing directly with me here). Run `ghostex lead guide` first, then spin up linked worker agents for parallel or specialized pieces with `ghostex lead start <agent> [--worktree] [--computer <name>] --task \"...\"` (check status with `ghostex lead status`, unlink with `ghostex lead unlink`, stop leading with `ghostex lead stop`). Keep track of your open workers and synthesize their results for me here.",
     },
     Boost {
         id: "workers",
         label: "Plan with workers",
         icon: "titlebar/users-group.svg",
         category: "work",
-        description: "A coordinator splits the job, runs workers on it and sends you one report.",
+        description: "Hands-off Coordinator with Inbox, work board and structured reports.",
         preview: "workers",
         prompt: "Treat this as a bigger job for workers: unless this session already is a coordinator, make it one with `ghostex coordinator promote`, split the work into threads with `ghostex coordinator start-thread`, and send me one report when they finish. Read `ghostex coordinator --help` first.",
     },
@@ -754,6 +785,10 @@ pub fn read_for_picker(state: &mut ChatState) -> Option<Effect> {
     Some(read(state, request_id, json!({ "op": "list" })))
 }
 
+/// What the Boost pill is for: its hover text on the desktop and the line at the top of the
+/// phone's Boosts sheet.
+pub const MENU_PILL_HINT: &str = "Boosts add a one-click extra to your next message: a Live page, a chart, a browser run and more. Type * to pick one.";
+
 /// Takes gxserver's `{boosts: [{id, prompt, edited}], custom: [...], on, hintSeen}`.
 fn apply_answer(state: &mut ChatState, result: &Value) {
     let boosts = &mut state.extras.boosts;
@@ -779,6 +814,16 @@ fn apply_answer(state: &mut ChatState, result: &Value) {
     boosts.hint_seen = Some(result.get("hintSeen") == Some(&Value::Bool(true)));
 }
 
+/// Whether a refused Boosts read means the gxserver has no Boosts at all: it does not know
+/// `/api/boosts` (`notFound`) or does not offer it to another computer (`forbidden`). Anything
+/// else (the link not up yet, a timeout, a restart, an expired sign-in) is worth asking again.
+///
+/// CDXC:Boosts 2026-12-15 WHY:
+/// User: "I'm trying to do * then write live page ... but nothing happens" in a chat whose session runs on another computer. Every failed first read used to mark the chat as talking to a gxserver without Boosts, for as long as the chat stayed open; a chat on a connected computer often starts before its link answers, so its Boost pill and `*` picker never came. Only a refusal that names the endpoint as missing ends the reads now; after any other failure typing `*` (or opening the Boost menu) asks again.
+fn gxserver_has_no_boosts(code: Option<&str>) -> bool {
+    matches!(code, Some("notFound" | "forbidden"))
+}
+
 /// An answer to a Boosts call, or `None` when it was not one.
 pub fn settle_rpc(
     state: &mut ChatState,
@@ -798,25 +843,24 @@ pub fn settle_rpc(
                 return Some(vec![Effect::Toast {
                     level: "info".to_string(),
                     message: format!(
-                        "Saved as a Boost: {label}. It is in the Boost menu's Custom tab; Settings > Boosts on your computer edits it."
+                        "Boost saved. Find \"{label}\" under Custom in the Boost menu."
                     ),
                 }]);
             }
         }
-        // Save as Boost says why it could not; a read that fails (an older gxserver has no
-        // `/api/boosts`) leaves the chat without Boosts, quietly.
-        RpcOutcome::Err { message, .. } => {
+        // Save as Boost says why it could not; a read the gxserver refuses as unknown (an older
+        // one has no `/api/boosts`) leaves the chat without Boosts, quietly.
+        RpcOutcome::Err { code, message, .. } => {
             if state.extras.boosts.saving.take().is_some() {
                 return Some(vec![Effect::Toast {
                     level: "error".to_string(),
-                    message: if message.is_empty() {
-                        "Couldn't save the Boost.".to_string()
-                    } else {
-                        message.clone()
-                    },
+                    message: crate::session::error_card::failure_toast_message(
+                        "Boost not saved",
+                        message,
+                    ),
                 }]);
             }
-            if state.extras.boosts.hint_seen.is_none() {
+            if state.extras.boosts.hint_seen.is_none() && gxserver_has_no_boosts(code.as_deref()) {
                 state.extras.boosts.unsupported = true;
             }
         }
@@ -1010,7 +1054,8 @@ pub const BOOST_PILL: &str = "boost";
 
 /// The `boosts` document key: `null` while there are no Boosts here (an older gxserver, no answer
 /// yet, or Boosts switched off), else `{pill, tabs, tab, list, hint}`:
-/// - `pill`: the strip's Boost pill (`label`, `ariaLabel`, `active` while the draft has a Boost).
+/// - `pill`: the strip's Boost pill (`label`, `ariaLabel`, `hint`, `active` while the draft has a
+///   Boost).
 /// - `tabs`: `[{id, label, count}]`, Custom only once the user has a Boost of their own; `tab`
 ///   the open one.
 /// - `list`: every Boost with `id`, `label`, `iconPath`, `category`, `description`, `preview`,
@@ -1066,6 +1111,9 @@ pub fn document(state: &ChatState, allow_hint: bool) -> Value {
             "id": BOOST_PILL,
             "label": "Boost",
             "ariaLabel": "Boosts: add one to your message",
+            // The hover text and the line atop the phone's Boosts sheet (CDXC:ExplainGhostex
+            // 2026-12-09 in document/panels.rs).
+            "hint": MENU_PILL_HINT,
             "active": !in_draft.is_empty(),
         },
         "tabs": tabs,

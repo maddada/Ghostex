@@ -34,7 +34,6 @@ pub(crate) struct BrowseGpuiExtensions;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GpuiExtensionLaunch {
     View(ExtensionId),
-    ChatBar(ExtensionId),
     Popup(ExtensionId),
     Modal(ExtensionId),
     TerminalPane(ExtensionId),
@@ -89,7 +88,6 @@ impl GhostexGpuiApp {
         }
         match extension.placement? {
             GpuiExtensionPlacement::View => Some(GpuiExtensionLaunch::View(id)),
-            GpuiExtensionPlacement::ChatBar => Some(GpuiExtensionLaunch::ChatBar(id)),
             GpuiExtensionPlacement::Popup => Some(GpuiExtensionLaunch::Popup(id)),
             GpuiExtensionPlacement::Modal => Some(GpuiExtensionLaunch::Modal(id)),
         }
@@ -105,11 +103,20 @@ impl GhostexGpuiApp {
             .values()
             .filter(|extension| self.view_scope_allows(&extension_view_scope_key(&extension.id)))
             .filter_map(|extension| {
-                let kind = match self.extension_launch_for_id(ExtensionId::new(&extension.id)?)? {
+                let id = ExtensionId::new(&extension.id)?;
+                let kind = match self.extension_launch_for_id(id)? {
                     GpuiExtensionLaunch::TerminalPane(_) => "terminal",
+                    // A web view is not offered while the built-in browser is uninstalled.
+                    GpuiExtensionLaunch::View(_)
+                        if self.titlebar_mode_hidden_without_built_in_browser(
+                            TitlebarMode::Extension(id),
+                        ) =>
+                    {
+                        return None;
+                    }
                     GpuiExtensionLaunch::View(_) => "view",
                     GpuiExtensionLaunch::Modal(_) => "modal",
-                    GpuiExtensionLaunch::ChatBar(_) | GpuiExtensionLaunch::Popup(_) => return None,
+                    GpuiExtensionLaunch::Popup(_) => return None,
                 };
                 Some(ghostex_gx_core::QuickAccessExtension {
                     id: extension.id.clone(),
@@ -148,7 +155,7 @@ impl GhostexGpuiApp {
             Some(GpuiExtensionLaunch::TerminalPane(id)) => {
                 self.launch_terminal_pane_extension(id, cx);
             }
-            Some(GpuiExtensionLaunch::ChatBar(_) | GpuiExtensionLaunch::Popup(_)) | None => {}
+            Some(GpuiExtensionLaunch::Popup(_)) | None => {}
         }
     }
 
@@ -170,8 +177,6 @@ impl GhostexGpuiApp {
                 self.close_titlebar_extension_popup(window, cx);
                 self.set_active_mode(TitlebarMode::Extension(id), window, cx)
             }
-            // CDXC:Extensions 2026-09-21 WHY: chat-bar panels were hosted only by the React chat page, which the desktop app no longer ships; GPUI chat has no chat-bar panel host yet.
-            GpuiExtensionLaunch::ChatBar(_) => false,
             GpuiExtensionLaunch::Popup(id) => {
                 self.set_titlebar_extension_popup_open(id, trigger_bounds, window, cx)
             }

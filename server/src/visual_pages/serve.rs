@@ -6,15 +6,19 @@ use axum::{
     response::IntoResponse,
 };
 
+use bytes::Bytes;
+
 use crate::server::RoutedResponse;
 
 use super::{
-    builtin::with_current_block,
+    assets::{self, ASSETS_QUERY},
+    builtin::{block_len_hint, published_block, push_block, with_current_block},
     file_page::opened_from_file,
     prepare::PAGE_CONTENT_SECURITY_POLICY,
-    store::{is_page_id, read_page, read_record},
+    serve_lane,
+    store::{is_page_id, read_page, read_record, visual_pages_dir},
     theme::PAGE_STATE_MARKER,
-    version::is_modern_page,
+    version::{is_current_layout, is_modern_page, uses_standard_layout, PAGE_VERSION_META_TAG},
 };
 
 pub(crate) const VISUAL_PAGE_ROUTE_PREFIX: &str = "/visual/";
@@ -48,11 +52,14 @@ const PAGE_SCRIPT: &str =
 /// CDXC:SessionChat 2026-10-06 DECISION:
 /// User: no JavaScript engine is added to the desktop. An HTML page runs only in a browser page (Ghostex's browser, the system browser, or the phone's WebView) that opens this URL, never inline in the GPUI chat.
 pub(crate) async fn serve(
-    gxserver_state_dir: PathBuf,
+    paths: crate::paths::GxserverPaths,
+    server_id: String,
     path: String,
     query: Option<String>,
     host: Option<String>,
+    linked_port: Option<u16>,
 ) -> RoutedResponse {
+    let gxserver_state_dir: PathBuf = paths.root_dir.clone();
     let Some(id) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
         .filter(|id| is_page_id(id))
@@ -60,34 +67,96 @@ pub(crate) async fn serve(
     else {
         return status(StatusCode::NOT_FOUND);
     };
-    let policy = served_policy(&id, host.as_deref());
-    let content_security_policy =
-        format!("sandbox allow-scripts allow-forms allow-popups; {policy}");
     let page_script = query
         .as_deref()
         .is_some_and(|query| query.split('&').any(|pair| pair == PAGE_SCRIPT_QUERY));
+    // Split pictures only for a viewer whose picture viewer takes them (assets.rs): one that asks,
+    // or one that runs gxserver's own page script.
+    let wants_assets = page_script
+        || query
+            .as_deref()
+            .is_some_and(|query| query.split('&').any(|pair| pair == ASSETS_QUERY));
+    let prefix = linked_port
+        .map(|_| format!("{}{}", super::computer::PREFIX, server_id))
+        .unwrap_or_default();
+    let linked_host = linked_port.map(|port| format!("127.0.0.1:{port}{prefix}"));
+    let host = linked_host
+        .as_deref()
+        .or_else(|| served_host(host.as_deref()));
+    let assets = wants_assets && host.is_some();
+    let policy = served_policy(&id, host, assets);
+    let content_security_policy =
+        format!("sandbox allow-scripts allow-forms allow-popups; {policy}");
     let read_only = query
         .as_deref()
         .is_some_and(|query| query.split('&').any(|pair| pair == READ_ONLY_QUERY));
-    let page = tokio::task::spawn_blocking(move || {
-        let record = read_record(&gxserver_state_dir, &id);
+    // A v2 coordinator's thread's page takes answers wherever it is opened (thread_answers.rs).
+    // That reads the database, which can wait on a lock, so it is asked here and not on the lane.
+    let answers_to_thread = read_only
+        && crate::server::blocking_section(|| {
+            read_record(&gxserver_state_dir, &id).is_some_and(|record| {
+                super::thread_answers::answers_to_v2_thread(&paths, &server_id, &record)
+            })
+        })
+        .await;
+    let settings_paths = paths.clone();
+    let page = serve_lane::run(move || {
+        let pages_dir = visual_pages_dir(&gxserver_state_dir);
+        // Broadcast mode (`screenshotMode`, synced everywhere): the page is served masked.
+        let broadcast = crate::session_chat_notice::screenshot_mode_on_at(&settings_paths);
+        // Stamped before it is read, so a page rewritten meanwhile is read again next time.
+        let stamp = serve_lane::FileStamp::of(&pages_dir.join(format!("{id}.html")))?;
+        let record_bytes = std::fs::read(pages_dir.join(format!("{id}.json"))).ok();
+        let key = serve_lane::ServedKey {
+            id: id.clone(),
+            page: stamp,
+            record: record_bytes,
+            page_script,
+            read_only,
+            answers_to_thread,
+            assets,
+            policy: policy.clone(),
+            broadcast,
+        };
+        if let Some(body) = serve_lane::cached(&key) {
+            return Some(body);
+        }
+        let record: Option<serde_json::Value> = key
+            .record
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            // Answers the page shows read-only are masked like its text (broadcast_mask.rs).
+            .map(|record| {
+                if broadcast {
+                    super::broadcast_mask::masked_record(record)
+                } else {
+                    record
+                }
+            });
         // A page opened from its file that no session published has no agent to answer to.
-        let note = if read_only {
+        let note = if read_only && !answers_to_thread {
             Some(WORKER_PAGE_NOTE)
         } else if record.as_ref().is_some_and(opened_from_file) {
             Some(FILE_PAGE_NOTE)
         } else {
             None
         };
-        read_page(&gxserver_state_dir, &id)
-            .map(|page| with_page_state(page, record, page_script, &policy))
-            .map(|page| match note {
-                Some(note) => with_read_only(page, note),
-                None => page,
-            })
+        let page = read_page(&gxserver_state_dir, &id)?;
+        let page = if assets {
+            assets::split_page_at(page, &id, &prefix)
+        } else {
+            page
+        };
+        let page = match String::from_utf8(page) {
+            Ok(html) if broadcast => super::broadcast_mask::masked_page(html).into_bytes(),
+            Ok(html) => html.into_bytes(),
+            Err(error) => error.into_bytes(),
+        };
+        let body = Bytes::from(render(page, record.as_ref(), page_script, &policy, note));
+        serve_lane::keep(key, body.clone());
+        Some(body)
     })
     .await
-    .ok()
     .flatten();
     let Some(page) = page else {
         return status(StatusCode::NOT_FOUND);
@@ -115,43 +184,35 @@ pub(crate) async fn serve(
     response
 }
 
-/// The read-only note of a page a coordinator's Resources list opened (`?gx-readonly=1`).
+/// The read-only note of a page a v1 coordinator's Resources list opened (`?gx-readonly=1`).
 const WORKER_PAGE_NOTE: &str =
-    "Read-only: a Worker posted this page, so answers sent from here go nowhere.";
+    "You can review this page here, but it belongs to a Worker. To reply, type your answer in the coordinator’s chat.";
 /// The read-only note of a page opened from its file that no session published
 /// (`file_page.rs`).
 const FILE_PAGE_NOTE: &str =
-    "Read-only: no agent sent this page, so answers sent from here go nowhere.";
-
-/// What the page API's `submit` says when a page opened from its file refuses to send
-/// (`window.__gxReadOnlyWhy`); a Worker's page keeps the API's own words.
-const FILE_PAGE_REFUSAL: &str =
-    "No agent sent this page, so it is read-only here. Nothing was sent.";
+    "You can read this file, but it isn’t linked to an agent. To reply, open the original Live page in chat or send a chat message.";
 
 /// The page opened read-only: `window.__gxReadOnly` makes the page API's `submit` refuse (so no
-/// answers leave it, whatever the page's own script does), and a note says why.
+/// answers leave it, whatever the page's own script does), and the info button explains why.
 ///
-/// CDXC:SessionChat 2026-10-30 DECISION:
-/// User: a coordinator's Resources lists "any of the inline html files that were posted in a thread". A thread's questions are answered by its coordinator bringing them over, and a page answers to the session that published it, so a page opened from the coordinator's list must not send answers on its own. It opens read-only; pressing Send says nothing was sent and why. The thread's own chat opens the same page normally, and it still takes answers there.
+/// CDXC:SessionChat 2026-12-08 DECISION:
+/// User (Q4, picked "Send straight to the thread"): a page a v2 coordinator's thread posted takes answers wherever it is opened, and they go straight to that thread (thread_answers.rs), so `serve` no longer opens it read-only. This supersedes the 2026-10-30 rule ("a page opened from the coordinator's list must not send answers on its own") for v2 coordinators only: a v1 coordinator's list still opens its threads' pages read-only, with replies handled in the coordinator’s chat. A page opened from its file that no session published stays read-only everywhere.
 pub(super) fn with_read_only(page: Vec<u8>, note: &str) -> Vec<u8> {
-    let why = if note == FILE_PAGE_NOTE {
-        format!(
-            "window.__gxReadOnlyWhy={};",
-            serde_json::Value::from(FILE_PAGE_REFUSAL)
-                .to_string()
-                .replace('<', "\\u003c")
-        )
-    } else {
-        String::new()
-    };
-    let script = format!(
-        "<script>window.__gxReadOnly=true;{why}document.addEventListener('DOMContentLoaded',function(){{var n=document.createElement('div');n.textContent={};n.style.cssText='position:fixed;top:8px;right:8px;z-index:2147483647;max-width:280px;padding:6px 10px;border-radius:8px;font:12px/1.35 system-ui,sans-serif;background:rgba(236,236,240,.86);color:#1c1c1e;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 1px 6px rgba(0,0,0,.18);pointer-events:none';document.body.appendChild(n);}});</script>",
-        serde_json::Value::from(note).to_string().replace('<', "\\u003c")
-    );
+    let script = read_only_script(note);
     let Ok(html) = String::from_utf8(page) else {
         return Vec::new();
     };
     in_head(html, &script).into_bytes()
+}
+
+/// The script [`with_read_only`] puts after `<head>`.
+fn read_only_script(note: &str) -> String {
+    format!(
+        "<script>window.__gxReadOnly=true;window.__gxReadOnlyWhy={};</script>",
+        serde_json::Value::from(note)
+            .to_string()
+            .replace('<', "\\u003c")
+    )
 }
 
 /// `html` with `script` just after its `<head>` tag (never before the doctype, which would put the
@@ -188,22 +249,46 @@ fn status(code: StatusCode) -> RoutedResponse {
 ///
 /// CDXC:ServerApi 2026-11-10 WHY:
 /// A page's answers and drafts never left an iPhone: Send said "Not sent yet: Ghostex can't be reached" for good. Only the header named the page's address; the page's own tag said `'self'`, as it is stored (prepare.rs, where the address is not known: each reader reaches the page under its own, the phone under its forward's port). The response's sandbox gives the page an opaque origin, and WebKit matches `'self'` against that origin, so it matched nothing and the tag refused every request the header allowed; Chromium matches it against the address the page was loaded from, so the desktop and Android sent. The tag now carries the same policy as the header. It is not dropped from the served page instead, because a copy of the page that is saved or handed on without this response's header would then run under no policy at all.
-fn served_policy(id: &str, host: Option<&str>) -> String {
-    let host = host.filter(|host| {
-        !host.is_empty()
-            && host
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b".-:[]".contains(&byte))
-    });
+///
+/// With `assets` (a host is named), `img-src` also allows the page's own picture route
+/// (assets.rs), named by address for the same reason as its connect rule.
+pub(super) fn served_policy(id: &str, host: Option<&str>, assets: bool) -> String {
     match host {
-        Some(host) => PAGE_CONTENT_SECURITY_POLICY.replace(
-            "connect-src https: 'self'",
-            &format!("connect-src https: http://{host}{VISUAL_PAGE_ROUTE_PREFIX}{id}/"),
-        ),
+        Some(host) => {
+            let policy = PAGE_CONTENT_SECURITY_POLICY.replace(
+                "connect-src https: 'self'",
+                &format!("connect-src https: http://{host}{VISUAL_PAGE_ROUTE_PREFIX}{id}/"),
+            );
+            let policy = policy.replace(
+                "media-src data: blob: https:",
+                &format!("media-src data: blob: https: http://{host}/visual/video/"),
+            );
+            if assets {
+                policy.replace(
+                    "img-src data: blob: https:",
+                    &format!(
+                        "img-src data: blob: https: {}",
+                        assets::image_source(host, id)
+                    ),
+                )
+            } else {
+                policy
+            }
+        }
         None => {
             PAGE_CONTENT_SECURITY_POLICY.replace("connect-src https: 'self'", "connect-src https:")
         }
     }
+}
+
+/// The request's `Host` when it can be written into the page's content policy as is.
+fn served_host(host: Option<&str>) -> Option<&str> {
+    host.filter(|host| {
+        !host.is_empty()
+            && host
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b".-:[]".contains(&byte))
+    })
 }
 
 /// The page with today's built-in block (builtin.rs) and its answered state where `PAGE_API`
@@ -220,26 +305,163 @@ pub(super) fn with_page_state(
     page_script: bool,
     policy: &str,
 ) -> Vec<u8> {
+    render(page, record.as_ref(), page_script, policy, None)
+}
+
+/// The page as it is served: [`with_page_state`], then [`with_read_only`] when `note` is given,
+/// built in one pass over the stored page where its built-in block is found.
+///
+/// CDXC:SessionChat 2026-12-08 WHY:
+/// Opening an 8.36 MB page (inline pictures) took 477 ms at the median on the user's computer: the
+/// block swap, the state splice and the read-only note each copied the whole page, and the layout
+/// checks lowercased all of it twice more (version.rs, 75 ms each in a local build). The stored
+/// page is now copied once, into the response, and the layout checks only look at its tags (149 ms
+/// to 10 ms for that page on a test server). Pages whose start this cannot place exactly (no block,
+/// a `<head>` after it) take the old passes; all 781 pages on the user's computer were served byte
+/// for byte as before.
+pub(super) fn render(
+    page: Vec<u8>,
+    record: Option<&serde_json::Value>,
+    page_script: bool,
+    policy: &str,
+    note: Option<&str>,
+) -> Vec<u8> {
     let html = match String::from_utf8(page) {
-        Ok(html) => with_current_block(html, policy),
+        Ok(html) => html,
+        // The passes below send such a page as stored, and nothing when it is read-only.
+        Err(_) if note.is_some() => return Vec::new(),
         Err(error) => return error.into_bytes(),
     };
-    let script = if page_script {
+    if let Some(out) = render_in_one_pass(&html, record, page_script, policy, note) {
+        return out.into_bytes();
+    }
+    let page = with_page_state_in_passes(html, record, page_script, policy);
+    match note {
+        Some(note) => with_read_only(page, note),
+        None => page,
+    }
+}
+
+/// [`render`] for a page whose built-in block `published_block` finds and whose `<head>` tag
+/// comes before it: the prefix (with the read-only script after `<head>`), today's block with the
+/// state where its marker was, the v2 marker when the page only forgot it, then the rest, in one
+/// buffer. The layout checks give what they give on the page with today's block in place: they
+/// read the author's own parts, and today's block counts for nothing in them (`uses_standard_layout`
+/// skips any built-in block, and [`new_block_is_current`] checks the other).
+fn render_in_one_pass(
+    html: &str,
+    record: Option<&serde_json::Value>,
+    page_script: bool,
+    policy: &str,
+    note: Option<&str>,
+) -> Option<String> {
+    let block = published_block(html)?;
+    let (prefix, old, suffix) = (
+        &html[..block.start],
+        &html[block.clone()],
+        &html[block.end..],
+    );
+    if prefix.contains(PAGE_STATE_MARKER) {
+        return None;
+    }
+    let read_only = match note {
+        Some(note) => {
+            let head = prefix.find("<head")?;
+            let at = head + prefix[head..].find('>')? + 1;
+            Some((at, read_only_script(note)))
+        }
+        None => None,
+    };
+    // `add_version_meta` as builtin.rs `with_current_block` decides it on the stored page, and
+    // `modern` as `is_modern_page` answers on the page with today's block in place.
+    let (add_version_meta, modern) = if is_current_layout(prefix) || is_current_layout(suffix) {
+        (false, true)
+    } else {
+        let standard = uses_standard_layout(prefix) || uses_standard_layout(suffix);
+        let add = !is_current_layout(old) && (standard || uses_standard_layout(old));
+        (add, add || standard || new_block_is_current())
+    };
+    let mut state = String::new();
+    push_state_script(&mut state, record, modern, page_script);
+    let read_only_len = read_only.as_ref().map_or(0, |(_, script)| script.len());
+    let mut out = String::with_capacity(
+        prefix.len()
+            + read_only_len
+            + block_len_hint(policy)
+            + state.len()
+            + PAGE_VERSION_META_TAG.len()
+            + suffix.len(),
+    );
+    match &read_only {
+        Some((at, script)) => {
+            out.push_str(&prefix[..*at]);
+            out.push_str(script);
+            out.push_str(&prefix[*at..]);
+        }
+        None => out.push_str(prefix),
+    }
+    push_block(&mut out, policy, &state);
+    if add_version_meta {
+        out.push_str(PAGE_VERSION_META_TAG);
+    }
+    out.push_str(suffix);
+    Some(out)
+}
+
+/// Whether today's built-in block itself reads as carrying the v2 marker (it does not; checked
+/// once, so [`render_in_one_pass`] answers as a check of the whole served page would).
+fn new_block_is_current() -> bool {
+    static CURRENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CURRENT.get_or_init(|| is_current_layout(&super::builtin::current_block()))
+}
+
+/// [`PAGE_SCRIPT`] as a script element, or nothing.
+fn page_script_element(page_script: bool) -> String {
+    if page_script {
         // `</` never appears raw inside the script, so nothing in it can close the element.
         format!("<script>{}</script>", PAGE_SCRIPT.replace("</", "<\\/"))
     } else {
         String::new()
-    };
+    }
+}
+
+/// [`with_page_state`] as separate passes over the page, for a page [`render_in_one_pass`] cannot
+/// place exactly.
+fn with_page_state_in_passes(
+    html: String,
+    record: Option<&serde_json::Value>,
+    page_script: bool,
+    policy: &str,
+) -> Vec<u8> {
+    let html = with_current_block(html, policy);
     let Some(at) = html.find(PAGE_STATE_MARKER) else {
         return match html.find("</head>").filter(|_| page_script) {
             Some(head_end) => {
                 let mut out = html;
-                out.insert_str(head_end, &script);
+                out.insert_str(head_end, &page_script_element(true));
                 out.into_bytes()
             }
             None => html.into_bytes(),
         };
     };
+    let mut state = String::new();
+    push_state_script(&mut state, record, is_modern_page(&html), page_script);
+    let mut out = String::with_capacity(html.len() + state.len());
+    out.push_str(&html[..at]);
+    out.push_str(&state);
+    out.push_str(&html[at + PAGE_STATE_MARKER.len()..]);
+    out.into_bytes()
+}
+
+/// The script that hands the page API its state (whether the reader already sent answers, what
+/// they were, and when, or else the draft they left; the delivery state; `oldLayout` for a page
+/// that is not `modern`), then [`PAGE_SCRIPT`] when `page_script` asks for it.
+fn push_state_script(
+    out: &mut String,
+    record: Option<&serde_json::Value>,
+    modern: bool,
+    page_script: bool,
+) {
     let answered_at = record
         .as_ref()
         .and_then(|record| record.get("answeredAt"))
@@ -257,6 +479,13 @@ pub(super) fn with_page_state(
         }),
     };
     if let Some(record) = &record {
+        // Its Replaced banner and its Undo bar for answers brought over (draft_carry.rs).
+        for (key, value) in super::draft_carry::page_notices(record) {
+            if key == "carried" && answered_at.is_some() {
+                continue;
+            }
+            state[key] = value;
+        }
         // Only reader-facing status crosses into the page. The on-disk jobs also contain
         // internal send data and may include submissions by other visitors.
         if let Some(jobs) = record["answerDeliveries"].as_object() {
@@ -301,7 +530,7 @@ pub(super) fn with_page_state(
     }
     // A page written without the v2 marker shows the page API's old-layout notice until the
     // reader closes it (version.rs, notice.rs).
-    if !is_modern_page(&html) {
+    if !modern {
         state["oldLayout"] = serde_json::Value::Bool(true);
         state["noticeDismissed"] = serde_json::Value::Bool(
             record
@@ -311,14 +540,10 @@ pub(super) fn with_page_state(
     }
     // `<` never appears raw inside the script, so no value can close it.
     let state = state.to_string().replace('<', "\\u003c");
-    let mut out = String::with_capacity(html.len() + state.len() + script.len() + 64);
-    out.push_str(&html[..at]);
     out.push_str("<script>window.ghostex&&ghostex.__state(");
     out.push_str(&state);
     out.push_str(");</script>");
-    out.push_str(&script);
-    out.push_str(&html[at + PAGE_STATE_MARKER.len()..]);
-    out.into_bytes()
+    out.push_str(&page_script_element(page_script));
 }
 
 #[cfg(test)]

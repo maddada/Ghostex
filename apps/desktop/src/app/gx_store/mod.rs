@@ -66,9 +66,11 @@ mod client_storage_init;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
+mod computer_presence;
 mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
+mod default_agent;
 mod delayed_send_seed;
 mod diagnostics;
 mod diagnostics_open;
@@ -86,6 +88,7 @@ mod indicators;
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
 mod layout_persist;
+pub(crate) mod linked;
 mod live_snapshot;
 mod local_delayed_sends;
 mod local_focus;
@@ -98,6 +101,7 @@ mod presentation_ready;
 mod primary_launcher;
 mod project_activation;
 mod project_docs;
+mod project_folders;
 mod quick_access_data;
 mod quick_access_files;
 mod records_storage;
@@ -173,7 +177,7 @@ mod workspaces;
 /// one busy timeout, and a second pool would deadlock against this one.
 pub(crate) use records_storage::{
     RecordRead, RecordStore, RecordWrite, read_record_raw, remove_record, scan_record_raw,
-    write_record,
+    scan_record_raw_on, write_record,
 };
 pub(crate) use sidebar_ui_storage::{
     read_preference_value, with_read_connection, with_write_connection, write_client_document_value,
@@ -189,7 +193,7 @@ pub(crate) use agentbox::{
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
-pub(crate) use computer_icons::COMPUTER_ICON_SETTINGS_SOURCE;
+pub(crate) use computer_icons::{COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts};
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
 pub(crate) use primary_launcher::{

@@ -64,7 +64,6 @@ pub(crate) fn default_store_entry(manifest: &ExtensionManifest) -> ExtensionStor
     ExtensionStoreEntry {
         enabled: true,
         pinned: manifest.kind == Some(ExtensionKind::TerminalPane),
-        chat_bar_auto_open: false,
         placement: manifest.default_placement,
         terminal_placement: ExtensionTerminalPlacement::SplitRight,
         preferences: manifest
@@ -84,6 +83,7 @@ pub(crate) fn default_store_entry(manifest: &ExtensionManifest) -> ExtensionStor
         sidebar_mode_hidden: false,
         sidebar_sections_hidden: false,
         skill_installed: None,
+        disabled_reason: None,
     }
 }
 
@@ -119,7 +119,6 @@ pub(crate) fn store_entry_for_install(
     };
     entry.enabled = previous.enabled;
     entry.pinned = previous.pinned;
-    entry.chat_bar_auto_open = previous.chat_bar_auto_open;
     entry.terminal_placement = previous.terminal_placement;
     entry.storage = previous.storage.clone();
     entry.sidebar_mode_hidden = previous.sidebar_mode_hidden;
@@ -201,12 +200,12 @@ pub(crate) fn apply_state_patch(
 ) -> ExtensionResult<()> {
     if let Some(enabled) = patch.enabled {
         entry.enabled = enabled;
+        if enabled {
+            entry.disabled_reason = None;
+        }
     }
     if let Some(pinned) = patch.pinned {
         entry.pinned = pinned;
-    }
-    if let Some(chat_bar_auto_open) = patch.chat_bar_auto_open {
-        entry.chat_bar_auto_open = chat_bar_auto_open;
     }
     if let Some(placement) = patch.placement {
         if !manifest.placements.contains(&placement) {

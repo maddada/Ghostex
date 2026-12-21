@@ -1,8 +1,12 @@
 use std::{
+    collections::HashSet,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
-    sync::Mutex,
-    time::Duration,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
@@ -13,20 +17,28 @@ use super::apply_wal_durability;
 /// The busy wait every borrow gets unless it asks for its own: spent in turn (`fair_busy`). A pooled connection is reset to it on each borrow, because a caller may have changed it for its own statements.
 pub(super) const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
-/// Open connections kept for reuse. Further concurrent borrowers open their own connection, which is closed when they drop it.
-///
-/// CDXC:ServerDaemon 2026-11-26 WHY: with 6, busy moments (the supervisor's tick, the sweeps and
-/// HTTP requests at once) borrowed more than were idle, so each extra borrower opened a fresh
-/// connection, ran its PRAGMAs and reparsed the whole schema, then closed it: 8.5% of gxserver's
-/// CPU in one sample on the profiled Mac. 16 keeps those warm for a few MB of page cache.
+/// Open connections kept for reuse.
 const POOLED_CONNECTIONS_MAX_IDLE: usize = 16;
+/// Connections kept warm indefinitely when the server is quiet; burst connections above this count
+/// are trimmed once they sit idle for `POOLED_CONNECTION_IDLE_TTL` so post-burst SQLite page
+/// caches do not linger forever.
+const POOLED_CONNECTIONS_WARM_IDLE: usize = 4;
+const POOLED_CONNECTION_IDLE_TTL: Duration = Duration::from_secs(60);
 
 /// Room for every hot statement the repositories prepare with `prepare_cached`.
 const POOLED_STATEMENT_CACHE_CAPACITY: usize = 64;
 
+struct PooledConnection {
+    connection: Connection,
+    work_items_dirty: Arc<AtomicBool>,
+    coordinator_threads_dirty: Arc<AtomicBool>,
+    sessions_dirty: Arc<AtomicBool>,
+    last_used: Instant,
+}
+
 struct ConnectionPool {
     path: PathBuf,
-    idle: Vec<Connection>,
+    idle: Vec<PooledConnection>,
 }
 
 /// One pool, for the state.db this process opened last: gxserver and the CLI only ever open one, and a test that moves to a new temporary database simply replaces it.
@@ -38,6 +50,9 @@ static POOL: Mutex<Option<ConnectionPool>> = Mutex::new(None);
 /// Every storage call used to open its own connection: a file open, three PRAGMA round trips, a fresh parse of the whole schema on the first statement and a cold page cache, paid several times a second by the background tasks and once per open chat per second by the chat follower's live-state read. Connections now return to a small pool when the borrower drops them, so a call reuses an open connection whose schema, page cache and cached statements are already warm. A connection that comes back inside an open transaction is closed instead of pooled, and each borrow resets the busy timeout, the only per-connection setting callers change.
 pub struct GxserverDatabase {
     connection: Option<Connection>,
+    work_items_dirty: Arc<AtomicBool>,
+    coordinator_threads_dirty: Arc<AtomicBool>,
+    sessions_dirty: Arc<AtomicBool>,
     path: PathBuf,
 }
 
@@ -64,26 +79,85 @@ impl Drop for GxserverDatabase {
         // A turn in the busy queue this thread still holds ends with its connection.
         super::fair_busy::release_current_thread();
         let Some(connection) = self.connection.take() else {
+            if self.work_items_dirty.swap(false, Ordering::AcqRel) {
+                crate::coordinators::note_work_items_write_finished();
+            }
+            if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
+                crate::coordinators::note_coordinator_threads_write_finished();
+            }
+            if self.sessions_dirty.swap(false, Ordering::AcqRel) {
+                crate::domain::note_sessions_written();
+            }
             return;
         };
         if !connection.is_autocommit() {
-            return;
-        }
-        let path = std::mem::take(&mut self.path);
-        let mut pool = POOL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(current) = pool.as_mut().filter(|current| current.path == path) {
-            if current.idle.len() < POOLED_CONNECTIONS_MAX_IDLE {
-                current.idle.push(connection);
+            // Closing an uncommitted connection rolls back its transaction first, then clears any
+            // active-writer marks so `*_ACTIVE_WRITERS` can never leak.
+            drop(connection);
+            if self.work_items_dirty.swap(false, Ordering::AcqRel) {
+                crate::coordinators::note_work_items_write_finished();
+            }
+            if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
+                crate::coordinators::note_coordinator_threads_write_finished();
+            }
+            if self.sessions_dirty.swap(false, Ordering::AcqRel) {
+                crate::domain::note_sessions_written();
             }
             return;
         }
-        // Closing the previous database's connections can wait for the lock to be released.
-        let replaced = pool.replace(ConnectionPool {
-            path,
-            idle: vec![connection],
-        });
-        drop(pool);
-        drop(replaced);
+        // `is_autocommit()` is true, so any write on this connection has already committed to WAL.
+        // Bump generations strictly post-commit and release active-writer holds.
+        if self.work_items_dirty.swap(false, Ordering::AcqRel) {
+            crate::coordinators::note_work_items_write_finished();
+        }
+        if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
+            crate::coordinators::note_coordinator_threads_write_finished();
+        }
+        if self.sessions_dirty.swap(false, Ordering::AcqRel) {
+            crate::domain::note_sessions_written();
+        }
+        let now = Instant::now();
+        let pooled = PooledConnection {
+            connection,
+            work_items_dirty: Arc::clone(&self.work_items_dirty),
+            coordinator_threads_dirty: Arc::clone(&self.coordinator_threads_dirty),
+            sessions_dirty: Arc::clone(&self.sessions_dirty),
+            last_used: now,
+        };
+        let path = std::mem::take(&mut self.path);
+        let mut evicted = Vec::new();
+        {
+            let mut pool = POOL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(current) = pool.as_mut().filter(|current| current.path == path) {
+                if current.idle.len() < POOLED_CONNECTIONS_MAX_IDLE {
+                    current.idle.push(pooled);
+                } else {
+                    evicted.push(pooled);
+                }
+                // `idle` is LIFO (hot connections are pushed/popped at the back), so the stalest
+                // burst connections sit at index 0. Evict stale entries above the warm baseline
+                // and close them outside the pool lock.
+                let mut trim_count = 0usize;
+                while current.idle.len().saturating_sub(trim_count) > POOLED_CONNECTIONS_WARM_IDLE
+                    && now.saturating_duration_since(current.idle[trim_count].last_used)
+                        >= POOLED_CONNECTION_IDLE_TTL
+                {
+                    trim_count += 1;
+                }
+                if trim_count > 0 {
+                    evicted.extend(current.idle.drain(..trim_count));
+                }
+            } else {
+                // Closing the previous database's connections can wait for the lock to be released.
+                if let Some(replaced) = pool.replace(ConnectionPool {
+                    path,
+                    idle: vec![pooled],
+                }) {
+                    evicted.extend(replaced.idle);
+                }
+            }
+        }
+        drop(evicted);
     }
 }
 
@@ -99,18 +173,69 @@ pub(super) fn borrow_gxserver_database(
             .and_then(|pool| pool.idle.pop())
     };
     // rusqlite 0.41+: installing a hook or busy handler needs `&mut Connection`.
-    let mut connection = match pooled {
-        Some(connection) => connection,
+    let (mut connection, work_items_dirty, coordinator_threads_dirty, sessions_dirty) = match pooled
+    {
+        Some(pooled) => (
+            pooled.connection,
+            pooled.work_items_dirty,
+            pooled.coordinator_threads_dirty,
+            pooled.sessions_dirty,
+        ),
         None => {
             let mut connection = open_unpooled_gxserver_database(path, busy_timeout)?;
             connection.set_prepared_statement_cache_capacity(POOLED_STATEMENT_CACHE_CAPACITY);
+            let work_items_dirty = Arc::new(AtomicBool::new(false));
+            let coordinator_threads_dirty = Arc::new(AtomicBool::new(false));
+            let sessions_dirty = Arc::new(AtomicBool::new(false));
             // A write that commits or rolls back ends its thread's turn in the busy queue.
             connection.commit_hook(Some(|| {
                 super::fair_busy::release_current_thread();
                 false
             }))?;
-            connection.rollback_hook(Some(super::fair_busy::release_current_thread))?;
-            connection
+            let dirty_for_rollback = Arc::clone(&work_items_dirty);
+            let threads_dirty_for_rollback = Arc::clone(&coordinator_threads_dirty);
+            let sessions_dirty_for_rollback = Arc::clone(&sessions_dirty);
+            connection.rollback_hook(Some(move || {
+                super::fair_busy::release_current_thread();
+                if dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    crate::coordinators::note_work_items_write_finished();
+                }
+                if threads_dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    crate::coordinators::note_coordinator_threads_write_finished();
+                }
+                if sessions_dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    crate::domain::note_sessions_written();
+                }
+            }))?;
+            let dirty_for_update = Arc::clone(&work_items_dirty);
+            let threads_dirty_for_update = Arc::clone(&coordinator_threads_dirty);
+            let sessions_dirty_for_update = Arc::clone(&sessions_dirty);
+            connection.update_hook(Some(
+                move |_action: rusqlite::hooks::Action, _db: &str, table: &str, _rowid: i64| {
+                    if table == "coordinator_work_items" {
+                        if !dirty_for_update.swap(true, Ordering::AcqRel) {
+                            crate::coordinators::note_work_items_write_started();
+                        } else {
+                            crate::coordinators::note_work_items_written();
+                        }
+                    } else if table == "coordinator_threads" {
+                        if !threads_dirty_for_update.swap(true, Ordering::AcqRel) {
+                            crate::coordinators::note_coordinator_threads_write_started();
+                        } else {
+                            crate::coordinators::note_coordinator_threads_written();
+                        }
+                    } else if table == "sessions" {
+                        sessions_dirty_for_update.store(true, Ordering::Release);
+                        crate::domain::note_sessions_written();
+                    }
+                },
+            ))?;
+            (
+                connection,
+                work_items_dirty,
+                coordinator_threads_dirty,
+                sessions_dirty,
+            )
         }
     };
     // The default wait is taken in turn (`fair_busy`); a caller's own timeout keeps SQLite's.
@@ -120,21 +245,44 @@ pub(super) fn borrow_gxserver_database(
     }
     Ok(GxserverDatabase {
         connection: Some(connection),
+        work_items_dirty,
+        coordinator_threads_dirty,
+        sessions_dirty,
         path: path.to_path_buf(),
     })
 }
 
-/// A plain connection with the state.db PRAGMAs. A busy timeout, when given, is applied before the PRAGMAs so they wait for a concurrent writer as well.
+/// state.db files this process already switched to WAL. WAL mode is stored in the database file, so later connections skip the `journal_mode` PRAGMA, which needs a lock and could fail with SQLITE_BUSY while another connection writes.
+static WAL_CONFIRMED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+/// A plain connection with the state.db PRAGMAs. The busy wait (the caller's timeout, or the fair default) is installed before the PRAGMAs so they wait for a concurrent writer as well.
 pub(super) fn open_unpooled_gxserver_database(
     path: &Path,
     busy_timeout: Option<Duration>,
 ) -> Result<Connection> {
-    let db = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
-    if let Some(busy_timeout) = busy_timeout {
-        db.busy_timeout(busy_timeout)?;
+    let mut db = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
+    match busy_timeout {
+        Some(busy_timeout) => db.busy_timeout(busy_timeout)?,
+        None => db.busy_handler(Some(super::fair_busy::busy))?,
     }
     db.pragma_update(None, "foreign_keys", "ON")?;
-    db.pragma_update(None, "journal_mode", "WAL")?;
+    let wal_confirmed = WAL_CONFIRMED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .is_some_and(|confirmed| confirmed.contains(path));
+    if !wal_confirmed {
+        let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
+        if mode.eq_ignore_ascii_case("wal") {
+            WAL_CONFIRMED
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get_or_insert_with(HashSet::new)
+                .insert(path.to_path_buf());
+        }
+    }
     apply_wal_durability(&db)?;
+    // A turn the PRAGMAs took in the busy queue ends here, not when the connection is first used.
+    super::fair_busy::release_current_thread();
     Ok(db)
 }

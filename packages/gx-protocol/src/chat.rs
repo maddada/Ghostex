@@ -338,6 +338,15 @@ pub struct ModeRestart {
     pub background_tasks: Option<u32>,
 }
 
+/// A chat's connectors reload (server/src/connectors/reload/): `pending` while it waits for the
+/// agent's current reply to end, which the chat shows as a card while the agent works.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorsReload {
+    #[serde(default)]
+    pub pending: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnLifecycle {
@@ -400,6 +409,11 @@ pub struct ChatSideState {
     pub queue: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_version: Option<u64>,
+    /// Monotonic per-session counter bumped on every Inbox/open-questions/work/needs-you/secret
+    /// mutation on gxserver. Older frames with a strictly lower `inboxVersion` never overwrite
+    /// newer Inbox state on clients. Optional and ignored by older phones (11.2.1+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_version: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<crate::shared::Shared<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -433,6 +447,9 @@ pub struct ChatSideState {
     /// its composer. gxserver writes it on every frame. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_requests: Option<Value>,
+    /// Owner can save a private file without an agent prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_attach_secret: Option<bool>,
     /// The to-dos for the user this session's agent added with `ghostex needs-you add`
     /// (`{ items: [{ tag, title, detail, command, answers, askedAt }] }`,
     /// server/src/session_needs_you/); rows of the dock above its composer. gxserver writes it on
@@ -478,6 +495,12 @@ pub struct ChatSideState {
     /// error (server/src/accounts/api_errors.rs), or `null` when none is running.
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub api_retry: Tri<Value>,
+    /// A switch to another account waiting for the agent's task to finish (`{ accountId,
+    /// accountName, provider, requestedAt, failed?, failedAt? }`, `failed` once it could not
+    /// happen; server/src/accounts/queued_switch.rs), or `null` when none waits. Absent means
+    /// unchanged (a gxserver before 2026-12-12 never sends it).
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub account_switch_queued: Tri<Value>,
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub pending_model_selection: Tri<Value>,
     /// A new coordinator's first message, typed into its agent's input box and waiting for Start
@@ -511,6 +534,10 @@ pub struct ChatSideState {
     /// The Mode menu's "Claude in Chrome" switch. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_chrome: Option<ClaudeChromeSwitch>,
+    /// A connectors reload waiting for the agent's current reply to end
+    /// (server/src/connectors/reload/). Absent means unchanged (an older gxserver never sends it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connectors_reload: Option<ConnectorsReload>,
     /// True while this session runs through a Non-CLI host (e.g. ACP), so the chat box's Mode
     /// button offers the four approval levels instead of the agent CLI's Shift+Tab modes.
     /// Absent means unchanged.
@@ -713,7 +740,7 @@ pub struct ChatForkInfo {
 }
 
 /// The chat look settings as the stored option ids (`chatMessageLayout`, `chatUserMessageStyle`,
-/// `chatAgentWorkStyle`, `chatMessageSpacing`), which the chat read and
+/// `chatAgentWorkStyle`, `chatMessageSpacing`) and the Agent replies in a bubble switch, which the chat read and
 /// the desktop host's chat settings carry. A field left out keeps what the chat core has; the core
 /// reads an unknown id as Default (`gx-chat-core`'s `transcript/chat_look.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -731,6 +758,12 @@ pub struct ChatLookSettings {
     pub status_in_transcript: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spacing: Option<String>,
+    /// Agent replies in a bubble (`chatAgentReplyBubble`); an older computer leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_bubble: Option<bool>,
+    /// Show who sent each message (`chatShowMessageSender`); an older computer leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_names: Option<bool>,
 }
 
 /// Result of `POST /api/readSessionChat`: a snapshot without the routing keys.
@@ -797,6 +830,10 @@ pub struct ReadSessionChatResult {
     /// the same way as `catch_up`; off, it opens the small reply form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_reply_in_chat: Option<bool>,
+    /// Whether a plain model or effort pick applies to this chat only (`chatModelPickScope` set to
+    /// `session`), the same way as `catch_up`; off or absent, a pick saves the agent's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_picks_session_only: Option<bool>,
     /// The icons of the agents turned on in Settings › Agents (an agent with no icon gives its
     /// id), the same way as `catch_up`; the model menu shows only their providers' tabs.
     #[serde(default, skip_serializing_if = "Option::is_none")]

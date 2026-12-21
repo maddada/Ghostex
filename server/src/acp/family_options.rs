@@ -123,6 +123,22 @@ pub(crate) fn level_sync(
                 mode_id: Some(target.to_string()),
             }))
         }
+        // Full permissions runs agy's own Auto (acp/antigravity_review.rs); the other levels take
+        // the generic `session/set_mode` sync, which also brings agy back out of Auto.
+        "antigravity" if super::antigravity_review::runs_native_auto_at(family, level) => {
+            let has_auto = select_values(config_options, MODE_CONFIG_ID)
+                .is_some_and(|values| values.iter().any(|v| v == "auto"));
+            if !has_auto {
+                return Some(Err(
+                    "Antigravity doesn't offer its Auto mode, so Full permissions can't start. Update Antigravity, or pick another level.".to_string(),
+                ));
+            }
+            Some(Ok(LevelSync {
+                write: Some((MODE_CONFIG_ID.to_string(), "auto".to_string())),
+                native_auto: false,
+                mode_id: Some("auto".to_string()),
+            }))
+        }
         _ => None,
     }
 }
@@ -218,15 +234,12 @@ pub(crate) fn config_state(family: &str, config_options: &Value) -> ConfigState 
     let available_models = parsed
         .available_models
         .into_iter()
-        .filter_map(|entry| {
-            let id = entry.get("modelId").and_then(Value::as_str)?.to_string();
-            let name = entry
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(&id)
-                .to_string();
-            let full = prefix(&id);
-            Some(json!({ "modelId": full, "id": full, "name": name, "group": backend }))
+        .filter_map(|mut entry| {
+            let full = prefix(entry.get("modelId")?.as_str()?);
+            entry["modelId"] = json!(full);
+            entry["id"] = json!(full);
+            entry["group"] = json!(backend);
+            Some(entry)
         })
         .collect();
     ConfigState {
@@ -407,6 +420,11 @@ pub(crate) fn model_catalog_json(
                 "label": label,
                 "efforts": efforts,
             });
+            if let Some(description) = super::omp_elicitation::model_description(entry)
+                .filter(|text| *text != label.trim())
+            {
+                row["description"] = json!(description);
+            }
             if let Some(group) = entry
                 .get("group")
                 .and_then(Value::as_str)
@@ -470,31 +488,9 @@ fn select_entries(config_options: &Value, id: &str) -> Vec<(String, String)> {
     let Some(options) = find_select(config_options, id).and_then(|item| item.get("options")) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    let mut push = |entry: &Value| {
-        if let Some(value) = entry
-            .get("value")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let label = entry
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(value);
-            out.push((value.to_string(), label.to_string()));
-        }
-    };
-    for item in options.as_array().into_iter().flatten() {
-        if let Some(nested) = item.get("options").and_then(Value::as_array) {
-            nested.iter().for_each(&mut push);
-        } else {
-            push(item);
-        }
-    }
-    out
+    super::omp_elicitation::config_option_entries(options)
+        .map(|(value, label, _)| (value.to_owned(), label.to_owned()))
+        .collect()
 }
 
 fn select_values(config_options: &Value, id: &str) -> Option<Vec<String>> {
@@ -505,4 +501,89 @@ fn select_values(config_options: &Value, id: &str) -> Option<Vec<String>> {
             .map(|(value, _)| value)
             .collect(),
     )
+}
+
+/// CDXC:Drafts 2026-12-21 WHY: A moved pick may come from a different project's catalog.
+/// Check the exact id before writing, then read the model's own effort list from the reply.
+/// Some agents only advertise effort after the switch (OpenCode's Hy4 flash), and the
+/// generic host echoes an effort even when there is no control to write it to.
+pub(crate) async fn apply_local_pick(
+    project: &str,
+    session: &str,
+    family: &str,
+    model: &str,
+    effort: &str,
+) -> Result<(), crate::domain::DomainStateError> {
+    use crate::session_chat_codex_picker::unsupported_selection;
+    let state = super::channel::request(
+        project,
+        session,
+        "state",
+        json!({}),
+        std::time::Duration::from_secs(3),
+    )
+    .await
+    .map_err(|_| crate::domain::DomainStateError {
+        code: "dependencyUnavailable",
+        message: "Waiting for the agent's model list.".into(),
+    })?;
+    if state["family"] != family {
+        return Err(crate::domain::DomainStateError {
+            code: "dependencyUnavailable",
+            message: "Waiting for the selected agent to start.".into(),
+        });
+    }
+    let state = if state["model"] == model {
+        state
+    } else {
+        if !state["availableModels"].as_array().is_some_and(|models| {
+            models.iter().any(|entry| {
+                entry
+                    .get("modelId")
+                    .or_else(|| entry.get("id"))
+                    .and_then(Value::as_str)
+                    == Some(model)
+            })
+        }) {
+            return Err(unsupported_selection(format!(
+                "This agent doesn't offer {model} here. Check the current model or choose another one."
+            )));
+        }
+        super::channel::set_model(project, session, family, model, "").await?
+    };
+    let configs = &state["configOptions"];
+    if super::omp_elicitation::find_model_config_id(configs)
+        .and_then(|id| select_current(configs, &id))
+        .is_some_and(|actual| actual != model)
+        || state["model"] != model
+    {
+        return Err(unsupported_selection(format!(
+            "The agent didn't confirm {model}. Check the current model before sending."
+        )));
+    }
+    if effort.is_empty() {
+        return Ok(());
+    }
+    let unavailable = || {
+        unsupported_selection(format!(
+            "{model} doesn't offer {effort} effort here. Check the current effort or choose another level."
+        ))
+    };
+    let id = super::omp_elicitation::find_effort_config_id(configs).ok_or_else(unavailable)?;
+    let value = select_values(configs, &id)
+        .and_then(|levels| {
+            levels
+                .into_iter()
+                .find(|level| level.eq_ignore_ascii_case(effort))
+        })
+        .ok_or_else(unavailable)?;
+    if select_current(configs, &id).as_deref() != Some(value.as_str()) {
+        let reply = super::channel::set_model(project, session, family, model, &value).await?;
+        if select_current(&reply["configOptions"], &id).as_deref() != Some(value.as_str()) {
+            return Err(unsupported_selection(format!(
+                "The agent didn't confirm {effort} effort for {model}. Check its current effort."
+            )));
+        }
+    }
+    Ok(())
 }

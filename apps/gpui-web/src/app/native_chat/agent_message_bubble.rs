@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_chat/agent_message_bubble.rs

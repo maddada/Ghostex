@@ -31,7 +31,12 @@ fn serve_extension_static_sync(registry: &ExtensionRegistry, request_path: &str)
         Ok(path) => path,
         Err(()) => return status_response(StatusCode::FORBIDDEN),
     };
-    let icon = registry.static_icon_path(id, &relative_path);
+    // A script extension run in place with `ghostex extensions dev` (script/host.rs).
+    let dev_icon = registry.scripts().dev_icon_path(id, &relative_path);
+    let icon = match dev_icon {
+        Some(path) => Ok(Some(path)),
+        None => registry.static_icon_path(id, &relative_path),
+    };
     // A sidebar extension's web blocks: its pages and what they load (sidebar.rs).
     let sidebar_page = matches!(icon, Ok(None))
         .then(|| registry.sidebar_page_file(id, &relative_path))

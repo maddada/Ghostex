@@ -19,7 +19,7 @@ use crate::action::UserAction;
 use crate::effect::Effect;
 use crate::menus::option_menus::NativeChatMenuItem;
 use crate::state::ChatState;
-use crate::wire::ChatRpcMethod;
+use crate::wire::{ChatRpcMethod, RpcOutcome};
 
 /// The switch row's label.
 pub const LABEL: &str = "Claude in Chrome";
@@ -96,6 +96,7 @@ pub fn toggle(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         return Vec::new();
     }
     let on = action.param("on").and_then(Value::as_bool) == Some(true);
+    let before = switch.clone();
     // Moving it back while a restart waits lands on what the chat already runs with.
     switch.pending = !switch.pending;
     switch.on = on;
@@ -103,6 +104,7 @@ pub fn toggle(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     switch.background_tasks = None;
     state.core.request_publish();
     let request_id = state.core.allocate_request_id();
+    state.menus.chrome_switch_request = Some((request_id, before));
     vec![Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::SetSessionClaudeChrome,
@@ -112,4 +114,44 @@ pub fn toggle(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
             "on": on,
         })),
     }]
+}
+
+/// gxserver answered the switch's move: the row takes the switch as gxserver now holds it
+/// (`claudeChrome`), so it never shows "Waiting for Claude to be idle" while nothing waits. An
+/// older gxserver answers only `pending` and `on`; a refusal puts the row back as it was, saying
+/// why (CDXC:SessionChat 2026-12-11 in server/src/session_chat_chrome_switch.rs `answer`).
+pub fn settled(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) {
+    let Some((asked, before)) = state.menus.chrome_switch_request.take() else {
+        return;
+    };
+    if asked != request_id {
+        state.menus.chrome_switch_request = Some((asked, before));
+        return;
+    }
+    let switch = &mut state.session.claude_chrome;
+    match outcome {
+        RpcOutcome::Ok { result } => {
+            if let Some(held) = result
+                .get("claudeChrome")
+                .and_then(|value| serde_json::from_value::<ClaudeChromeSwitch>(value.clone()).ok())
+                .filter(|held| held.offered)
+            {
+                *switch = held;
+            } else if result.get("pending").and_then(Value::as_bool) == Some(false) {
+                switch.pending = false;
+                if let Some(on) = result.get("on").and_then(Value::as_bool) {
+                    switch.on = on;
+                }
+            } else {
+                return;
+            }
+        }
+        RpcOutcome::Err { message, .. } => {
+            *switch = ClaudeChromeSwitch {
+                failed: Some(message.clone()).filter(|why| !why.trim().is_empty()),
+                ..before
+            };
+        }
+    }
+    state.core.request_publish();
 }

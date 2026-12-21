@@ -109,7 +109,8 @@ static CEF_INIT_FAILED: AtomicBool = AtomicBool::new(false);
 static CEF_INIT_FAILED_PROCESS_NOTIFIED: AtomicBool = AtomicBool::new(false);
 static CEF_CONTEXT_INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CEF_SHUTDOWN_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
-const CEF_CONTEXT_MENU_INSPECT_ELEMENT_COMMAND_ID: c_int = 26_001;
+const CEF_CONTEXT_MENU_INSPECT_ELEMENT_COMMAND_ID: c_int =
+    crate::app::helpers::web_bridge_types::PAGE_MENU_INSPECT_ELEMENT_COMMAND_ID;
 // Stable Chromium content-context commands used by the production macOS CEF
 // host (cef_command_ids.h).
 const CEF_CONTEXT_MENU_OPEN_LINK_NEW_TAB_COMMAND_ID: c_int = 50_100;
@@ -122,6 +123,7 @@ const CEF_CONTEXT_MENU_OPEN_IMAGE_NEW_TAB_COMMAND_ID: c_int = 26_504;
 const CEF_CONTEXT_MENU_SAVE_IMAGE_AS_COMMAND_ID: c_int = 26_505;
 const CEF_CONTEXT_MENU_COPY_IMAGE_COMMAND_ID: c_int = 26_506;
 const CEF_CONTEXT_MENU_COPY_IMAGE_ADDRESS_COMMAND_ID: c_int = 26_507;
+const CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID: c_int = 26_508;
 const BROWSER_APP_OWNED_SCRIPT_URL: &str = "ghostex://gpui/browser-feedback";
 thread_local! {
     static CEF_BROWSERS_BY_NATIVE_VIEW: RefCell<HashMap<usize, cef::Browser>> = RefCell::new(HashMap::new());
@@ -148,6 +150,7 @@ static ACTIVE_CEF_NATIVE_VIEW: AtomicUsize = AtomicUsize::new(0);
 // `shell::name` and `super::shell::name` path (cef/mod.rs's `pub use
 // shell::*`, cef/macos.rs, cef/windows.rs, cef/linux_x11.rs) resolving
 // unchanged.
+mod agent_page_size;
 mod browser;
 mod browser_appearance;
 mod browser_device_emulation;
@@ -157,11 +160,13 @@ mod browser_password_manager;
 mod claude_cloud_page;
 mod client;
 mod devtools_relay;
+mod docked_devtools;
 mod hidden_page_dialogs;
 mod lifecycle;
 mod macos_deferred_close;
 mod message_routing;
 mod native_view;
+mod offscreen;
 mod page_bridge;
 mod page_first_paint;
 mod page_keep_awake;
@@ -172,9 +177,11 @@ mod request_handling;
 mod sign_in_popup;
 mod site_permissions;
 mod site_requests;
+mod stuck_video;
 mod v8_bridges;
 mod workspace_browser;
 
+pub(crate) use agent_page_size::*;
 pub(crate) use browser::*;
 pub(crate) use browser_appearance::*;
 pub(crate) use browser_device_emulation::*;
@@ -184,11 +191,13 @@ pub(crate) use browser_password_manager::*;
 pub(crate) use claude_cloud_page::*;
 pub(crate) use client::*;
 pub(crate) use devtools_relay::*;
+pub(crate) use docked_devtools::*;
 pub(crate) use hidden_page_dialogs::*;
 pub(crate) use lifecycle::*;
 pub(crate) use macos_deferred_close::*;
 pub(crate) use message_routing::*;
 pub(crate) use native_view::*;
+pub(crate) use offscreen::*;
 pub(crate) use page_bridge::*;
 pub(crate) use page_first_paint::*;
 pub(crate) use page_keep_awake::*;

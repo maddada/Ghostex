@@ -11,8 +11,8 @@ use crate::paths::GxserverPaths;
 
 use super::config::{
     pi_extension_paths, resolve_config_directory, resolve_omp_agent_directory, HookPaths,
-    AMP_PLUGIN_MARKER, HOOK_DEFINITIONS, OMP_EXTENSION_MARKER, OPENCODE_PLUGIN_MARKER,
-    PI_EXTENSION_MARKER,
+    AMP_PLUGIN_MARKER, CHECK_ONLY_AGENTS, HOOK_DEFINITIONS, OMP_EXTENSION_MARKER,
+    OPENCODE_PLUGIN_MARKER, PI_EXTENSION_MARKER,
 };
 use super::install::read_json_object;
 use super::probing::{list_profile_hook_paths, normalize_environment_path, read_file_text};
@@ -283,7 +283,17 @@ pub(crate) fn provider_hook_paths(agent_id: &str, hook_paths: &HookPaths) -> Vec
             .join("config.json")]
         }
         "droid" => vec![hook_paths.home_dir.join(".factory").join("settings.json")],
-        "rovodev" => vec![hook_paths.home_dir.join(".rovodev").join("config.yml")],
+        /*
+        CDXC:AgentHooks 2026-12-18 WHY:
+        `rovo` reads `~/.rovo/config.yml` and `acli rovodev` reads `~/.rovodev/config.yml`, so each session runs the hooks of one file only.
+        The old file is listed only when it exists: `acli rovodev` sessions keep their hooks, uninstall removes both, and no file is created for someone who never used acli.
+        */
+        "rovodev" => {
+            let legacy = hook_paths.home_dir.join(".rovodev").join("config.yml");
+            let mut paths = vec![hook_paths.home_dir.join(".rovo").join("config.yml")];
+            paths.extend(Some(legacy).filter(|path| path.is_file()));
+            paths
+        }
         /*
         CDXC:AgentHooks 2026-09-27 WHY:
         A `hermes -p <name>` session reads only `profiles/<name>/config.yaml`, so hooks in the root config never fire for a bot and its chat stays blank.
@@ -378,7 +388,15 @@ pub(crate) fn text_contains_ghostex_owned_hook_command(text: &str) -> bool {
         || normalized.contains("ghostex-session-extension-marker")
 }
 
+/// The agents a hook call names, or every agent the check knows (the hook agents, then
+/// `CHECK_ONLY_AGENTS`) when it names none it knows.
 pub(crate) fn normalize_agent_ids(value: Option<&Value>) -> Vec<String> {
+    let known = || {
+        HOOK_DEFINITIONS
+            .iter()
+            .chain(CHECK_ONLY_AGENTS)
+            .map(|definition| definition.agent_id)
+    };
     let requested = value
         .and_then(Value::as_array)
         .map(|items| {
@@ -387,27 +405,19 @@ pub(crate) fn normalize_agent_ids(value: Option<&Value>) -> Vec<String> {
                 .filter_map(normalize_requested_agent_id)
                 .collect::<Vec<_>>()
         })
-        .unwrap_or_else(|| {
-            HOOK_DEFINITIONS
-                .iter()
-                .map(|definition| definition.agent_id.to_string())
-                .collect()
-        });
+        .unwrap_or_default();
     let mut output = Vec::new();
     for agent_id in requested {
-        if HOOK_DEFINITIONS
-            .iter()
-            .any(|definition| definition.agent_id == agent_id)
+        // Keep a scoped legacy request scoped: an empty selection means every agent.
+        if (known().any(|known| known == agent_id)
+            || agent_id == crate::agents::retired::CURSOR_AGENT_ID)
             && !output.contains(&agent_id)
         {
             output.push(agent_id);
         }
     }
     if output.is_empty() {
-        HOOK_DEFINITIONS
-            .iter()
-            .map(|definition| definition.agent_id.to_string())
-            .collect()
+        known().map(str::to_string).collect()
     } else {
         output
     }
@@ -429,7 +439,7 @@ fn normalize_requested_agent_id(value: &Value) -> Option<String> {
         "code buddy" => "codebuddy",
         "codex cli" => "codex",
         "command code" | "commandcode" => "command-code",
-        "cursor agent" | "cursor cli" | "cursor-agent" => "cursor",
+        "cursor agent" | "cursor cli" | "cursor-agent" | "cursor-cli" => "cursor",
         "factory" | "factory droid" => "droid",
         "github copilot" => "copilot",
         "kimi code" => "kimi",

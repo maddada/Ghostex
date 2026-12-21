@@ -394,7 +394,7 @@ fn settings_button_bound(
         .gap(px(gap))
         .items_center()
         .justify_center()
-        .rounded(px(if primary { 10.0 } else { MODAL_RADIUS_CONTROL }))
+        .rounded(px(MODAL_RADIUS_CONTROL))
         .when(primary, |this| this.font_weight(gpui::FontWeight::MEDIUM))
         .border_1()
         .border_color(transparent())
@@ -404,9 +404,12 @@ fn settings_button_bound(
         .text_color(hsla(text))
         .whitespace_nowrap()
         .when(disabled, |this| this.opacity(0.5))
-        .when_some(disabled_reason.filter(|_| disabled), |this, reason| {
-            this.tooltip(tooltip_text(reason))
-        })
+        .when_some(
+            disabled_reason
+                .filter(|_| disabled)
+                .and_then(|reason| button_tooltip(&label, &reason, "")),
+            |this, tip| this.tooltip(tip),
+        )
         .when(!disabled, |this| {
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))

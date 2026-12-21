@@ -170,6 +170,57 @@ pub(crate) fn wait_for_switch() {
     }
 }
 
+/// The launchers uv wrote for the tool in `venv`, from the receipt it keeps there.
+fn receipt_launchers(venv: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(venv.join("uv-receipt.toml"))
+        .ok()
+        .and_then(|raw| raw.parse::<toml_edit::DocumentMut>().ok())
+        .and_then(|receipt| {
+            receipt
+                .get("tool")?
+                .get("entrypoints")?
+                .as_array()
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .filter_map(|entry| entry.as_inline_table()?.get("install-path")?.as_str())
+                        .map(PathBuf::from)
+                        .collect()
+                })
+        })
+        .unwrap_or_default()
+}
+
+/// Whether uv wrote the launcher `executable`, read from its receipts in the folders uv uses by
+/// default: the answer when uv itself is gone (on Windows a launcher is a copy, not a link into
+/// uv's folder).
+pub(super) fn uv_wrote_launcher(home: &Path, executable: &Path) -> bool {
+    // uv may write its folder as `…/share/../bin`.
+    let key = |path: &Path| {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        path.to_string_lossy().replace('\\', "/").to_lowercase()
+    };
+    let env = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    [
+        env("UV_TOOL_DIR"),
+        env("XDG_DATA_HOME").map(|data| data.join("uv").join("tools")),
+        env("APPDATA").map(|data| data.join("uv").join("data").join("tools")),
+        env("APPDATA").map(|data| data.join("uv").join("tools")),
+        Some(home.join(".local").join("share").join("uv").join("tools")),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|tools| {
+        receipt_launchers(&tools.join("claude-swap"))
+            .iter()
+            .any(|launcher| key(launcher) == key(executable))
+    })
+}
+
 /// The installed venv and launchers of the cswap `owner` manages, read from the tool itself.
 pub(crate) fn installed_paths(owner: Owner, program: &Path) -> Result<Vec<PathBuf>, String> {
     let ask = |args: &[&str]| {
@@ -198,21 +249,7 @@ pub(crate) fn installed_paths(owner: Owner, program: &Path) -> Result<Vec<PathBu
         Owner::Uv => {
             let venv = ask(&["tool", "dir"])?.join("claude-swap");
             // uv records every launcher it wrote in the tool's receipt.
-            let mut launchers: Vec<PathBuf> = std::fs::read_to_string(venv.join("uv-receipt.toml"))
-                .ok()
-                .and_then(|raw| raw.parse::<toml_edit::DocumentMut>().ok())
-                .and_then(|receipt| {
-                    receipt["tool"]["entrypoints"].as_array().map(|entries| {
-                        entries
-                            .iter()
-                            .filter_map(|entry| {
-                                entry.as_inline_table()?.get("install-path")?.as_str()
-                            })
-                            .map(PathBuf::from)
-                            .collect()
-                    })
-                })
-                .unwrap_or_default();
+            let mut launchers = receipt_launchers(&venv);
             if launchers.is_empty() {
                 let bin = ask(&["tool", "dir", "--bin"])?;
                 launchers = launcher_names.iter().map(|name| bin.join(name)).collect();
@@ -343,7 +380,7 @@ fn stage(uv: &Path, spec: &str, log: &managed_tools::Log) -> Result<(), String> 
     Ok(())
 }
 
-/// "Claude Swap 1.0.0.post1+ghostex", or "the latest Claude Swap" when Ghostex follows PyPI.
+/// "Claude Swap 1.0.0.post2+ghostex", or "the latest Claude Swap" when Ghostex follows PyPI.
 fn target_label() -> String {
     claude_swap_build::pinned().map_or_else(
         || "the latest Claude Swap".to_string(),

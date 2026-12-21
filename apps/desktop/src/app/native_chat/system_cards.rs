@@ -537,7 +537,7 @@ impl NativeChatView {
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
                         .text_color(p.muted)
                         .child(time),
                 )
@@ -579,13 +579,16 @@ impl NativeChatView {
             .aria_label(text(card, "title"))
             .aria_expanded(expanded)
             .chat_cursor_pointer()
+            .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_marker_disclosure(toggle.clone(), expanded, cx)
-            }));
+            .on_click({
+                let disclosure_row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.toggle_marker_disclosure(toggle.clone(), expanded, disclosure_row, cx)
+                })
+            });
         let opened = (expanded || motion.is_some()).then(|| {
             let notes = div()
-                .map(|body| shape.open_body(body, p))
                 .px(px(12.0 * s))
                 .pt(px(8.0 * s))
                 .pb(px(10.0 * s))
@@ -626,9 +629,10 @@ impl NativeChatView {
                                         )
                                         .child(text(note, "label")),
                                 )
-                                .child(div().flex_1().min_w_0().child(self.markdown(
+                                .child(div().flex_1().min_w_0().child(self.markdown_real(
                                     format!("{key}:note:{index}"),
                                     text(note, "markdown"),
+                                    note["realMarkdown"].as_str(),
                                     &note["references"],
                                     p,
                                     cx,
@@ -636,6 +640,7 @@ impl NativeChatView {
                         }),
                 )
                 .into_any_element();
+            let notes = self.card_fold_body(&key, notes, p, cx);
             self.disclosure_body_motion(&key, motion, 0.0, notes)
         });
         shape
@@ -687,17 +692,12 @@ impl NativeChatView {
                     .size(px(14.0 * s))
                     .text_color(p.muted),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.anchor_disclosure_toggle(&key, !expanded);
-                if expanded {
-                    this.expanded.remove(&key);
-                    this.collapsed.insert(key.clone());
-                } else {
-                    this.collapsed.remove(&key);
-                    this.expanded.insert(key.clone());
-                }
-                cx.notify();
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.toggle_marker_disclosure(key.clone(), expanded, row, cx)
+                })
+            })
             .into_any_element()
     }
 }

@@ -30,17 +30,6 @@ const COMMAND_BOX_ROWS: usize = 8;
 /// rows of its command, so several cards scroll as a list instead of each shrinking to nothing.
 const APPROVALS_CARD_FLOOR: f32 = 230.0;
 
-/// "2:15 PM" for an ISO time, empty when it does not parse.
-fn clock(at: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(at)
-        .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%-I:%M %p")
-                .to_string()
-        })
-        .unwrap_or_default()
-}
-
 impl NativeChatView {
     fn relayed_cards(&self) -> &[Value] {
         self.snapshot["relayedApprovals"]
@@ -89,16 +78,30 @@ impl NativeChatView {
         }
         let thread = text(card, "threadTitle");
         let header = text(card, "header");
+        // A usage limit's pick list (gx-chat-core relayed_approvals.rs `pick_list`) says why in
+        // its own wrapped line under the title, not cut off at the end of this one.
+        let pick_list = card["pickList"] == true;
+        let source = text(card, "source");
         let detail = [
             header.as_str(),
             thread.as_str(),
-            text(card, "source").as_str(),
+            if pick_list { "" } else { source.as_str() },
         ]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
         let mut body = Vec::new();
+        if pick_list && !source.is_empty() {
+            body.push(
+                div()
+                    .text_size(px(13.0 * s))
+                    .line_height(px(18.0 * s))
+                    .text_color(p.card_muted)
+                    .child(source.clone())
+                    .into_any_element(),
+            );
+        }
         let path = text(card, "path");
         if !path.is_empty() {
             body.push(
@@ -190,7 +193,12 @@ impl NativeChatView {
             );
         }
         let busy = card["busy"] == true;
-        let footer_end = self.relayed_buttons(card, place, busy, p, cx);
+        let footer_end = if pick_list {
+            body.push(self.relayed_pick_list(card, place, busy, p, cx));
+            vec![self.relayed_pick_continue(card, place, busy, p, cx)]
+        } else {
+            self.relayed_buttons(card, place, busy, p, cx)
+        };
         // Autopilot's line, as on the thread's own card, takes the card's buttons on its row
         // (`autopilot_card_line`), pinned at the card's bottom as the buttons were.
         let (autopilot, footer_end) = if Self::has_autopilot_line(&card["autopilot"]) {
@@ -229,7 +237,7 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .hover(|style| style.text_color(p.foreground))
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Open the thread").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("Open the thread").build(window, cx)
                 })
                 .child(note)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -249,7 +257,13 @@ impl NativeChatView {
         self.tone_card_with_displays(
             ToneCardParts {
                 look: super::tone_card::ToneLook {
-                    icon: "titlebar/shield-check.svg".to_string(),
+                    // A usage limit is no approval: a clock, as its wait is (Q1073 page).
+                    icon: if text(card, "kind") == "account" {
+                        "titlebar/clock.svg"
+                    } else {
+                        "titlebar/shield-check.svg"
+                    }
+                    .to_string(),
                     ..tone_look("approval", p)
                 },
                 title: text(card, "title"),
@@ -266,6 +280,146 @@ impl NativeChatView {
             None,
             p,
         )
+    }
+
+    /// The row picked on `card`'s pick list: the reader's, else the first.
+    fn relayed_pick(&self, card: &Value) -> usize {
+        let count = card["choices"].as_array().map_or(0, Vec::len);
+        self.relay_picks
+            .get(&text(card, "key"))
+            .copied()
+            .filter(|index| *index < count)
+            .unwrap_or(0)
+    }
+
+    /// A usage limit's ways out as rows, each with what it does under it; a click picks one and
+    /// Continue ([`Self::relayed_pick_continue`]) sends it (CDXC:Coordinators 2026-12-09 in the
+    /// chat core's extras/relayed_approvals.rs `pick_list`).
+    fn relayed_pick_list(
+        &self,
+        card: &Value,
+        place: &'static str,
+        busy: bool,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let key = text(card, "key");
+        let picked = self.relayed_pick(card);
+        let rows = card["choices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, choice)| {
+                let on = index == picked;
+                let label = text(choice, "label");
+                let hint = text(choice, "hint");
+                let dot = div()
+                    .flex_none()
+                    .mt(px(2.0 * s))
+                    .size(px(16.0 * s))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if on { p.foreground } else { p.muted })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(on, |dot| {
+                        dot.child(div().size(px(8.0 * s)).rounded_full().bg(p.foreground))
+                    });
+                let words = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0 * s))
+                    .child(
+                        div()
+                            .text_size(px(13.5 * s))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(if text(choice, "tone") == "deny" {
+                                gpui::rgb(0xec5357).into()
+                            } else {
+                                p.foreground
+                            })
+                            .child(label.clone()),
+                    )
+                    .when(!hint.is_empty(), |words| {
+                        words.child(
+                            div()
+                                .text_size(px(12.0 * s))
+                                .line_height(px(16.0 * s))
+                                .text_color(p.card_muted)
+                                .child(hint),
+                        )
+                    });
+                let card_key = key.clone();
+                div()
+                    .id(gpui::SharedString::from(format!(
+                        "relay-pick:{place}:{key}:{index}"
+                    )))
+                    .role(gpui::Role::RadioButton)
+                    .aria_label(gpui::SharedString::from(label))
+                    .flex()
+                    .items_start()
+                    .gap(px(10.0 * s))
+                    .px(px(10.0 * s))
+                    .py(px(8.0 * s))
+                    .rounded(px(8.0 * s))
+                    .border_1()
+                    .border_color(if on { p.foreground } else { p.border })
+                    .when(!busy, |row| {
+                        row.chat_cursor_pointer()
+                            .hover(|style| style.bg(p.card_row))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.relay_picks.insert(card_key.clone(), index);
+                                cx.notify();
+                            }))
+                    })
+                    .child(dot)
+                    .child(words)
+                    .into_any_element()
+            });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0 * s))
+            .children(rows)
+            .into_any_element()
+    }
+
+    /// The pick list's one button: sends the picked row's answer, as its own button would.
+    fn relayed_pick_continue(
+        &self,
+        card: &Value,
+        place: &'static str,
+        busy: bool,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let key = text(card, "key");
+        let button = self.tone_button(
+            gpui::SharedString::from(format!("relay-pick-continue:{place}:{key}")),
+            "Continue",
+            None,
+            ToneButton::Secondary,
+            None,
+            busy,
+            p,
+        );
+        if busy {
+            return button.into_any_element();
+        }
+        let action =
+            json!({"type": "answerRelayedApproval", "key": key, "choice": self.relayed_pick(card)});
+        button
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.invoke(action.clone(), cx);
+            }))
+            .into_any_element()
     }
 
     /// The card's buttons, in the thread card's order, each with its tooltip.
@@ -300,13 +454,10 @@ impl NativeChatView {
                 } else {
                     button
                 };
-                let button = if tooltip.is_empty() {
-                    button
-                } else {
-                    button.tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-                    })
-                };
+                let button = button.when_some(
+                    crate::app::window::native_modal_kit::button_tooltip(&label, &tooltip, ""),
+                    |button, tip| button.tooltip(tip),
+                );
                 if busy {
                     return button.into_any_element();
                 }
@@ -341,7 +492,8 @@ impl NativeChatView {
         let key = format!("relay-settled:{place}:{}", text(card, "key"));
         let open = self.is_expanded(&key, false);
         let motion = self.disclosure_frame(&key, open, cx);
-        let time = clock(&text(card, "settledAt"));
+        let time = text(card, "settledTime");
+        let detail = text(card, "settledDetail");
         let lead = text(card, "settledLead");
         let title = lead.trim_end_matches('.').to_string();
         let sentence = text(card, "settledText");
@@ -368,7 +520,7 @@ impl NativeChatView {
         let header = div()
             .id(gpui::SharedString::from(format!("{key}:header")))
             .role(gpui::Role::Button)
-            .aria_label(format!("{lead} {sentence}"))
+            .aria_label(format!("{lead} {detail} {sentence}"))
             .aria_expanded(open)
             .h(px(shape.header_height(s)))
             .px(px(shape.padding_x * s))
@@ -380,35 +532,56 @@ impl NativeChatView {
             .hover(move |style| style.bg(hover))
             .when(!tooltip.is_empty(), |row| {
                 row.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                 })
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.toggle_marker_disclosure(toggle_key.clone(), open, cx)
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_marker_disclosure(toggle_key.clone(), open, row, cx)
+                })
+            })
             .child(tile)
             .child(
-                shape
-                    .title(div().flex_1().min_w_0().truncate(), p)
-                    .text_color(p.foreground)
-                    .child(title),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0 * s))
+                    .child(
+                        shape
+                            .title(div().min_w_0().truncate(), p)
+                            .text_color(p.foreground)
+                            .child(title),
+                    )
+                    .when(!detail.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .text_size(px(shape.title_size * s))
+                                .text_color(p.muted)
+                                .child(detail),
+                        )
+                    }),
             )
             .when(!time.is_empty(), |row| {
                 row.child(
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
                         .text_color(p.muted)
                         .child(time),
                 )
             });
         let opened = (open || motion.is_some()).then(|| {
             let code = text(card, "code");
-            let body = div()
-                .border_t_1()
-                .border_color(shape.hairline(p))
+            let body = shape
+                .open_body(div(), p)
                 .px(px(12.0 * s))
                 .pt(px(8.0 * s))
                 .pb(px(10.0 * s))
@@ -432,7 +605,7 @@ impl NativeChatView {
             self.disclosure_body_motion(&key, motion, 0.0, body)
         });
         shape
-            .boxed_shell(div(), p)
+            .shell(div(), p)
             .id(gpui::SharedString::from(key.clone()))
             .w_full()
             .min_w_0()
@@ -658,7 +831,7 @@ impl NativeChatView {
                     .px(px(8.0 * s))
                     .flex()
                     .items_center()
-                    .rounded(px(11.0 * s))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
                     .border(px(s))
                     .border_color(p.foreground.opacity(0.12))
                     .bg(p.foreground.opacity(0.05))
@@ -674,7 +847,7 @@ impl NativeChatView {
                             .hover(|style| style.bg(p.foreground.opacity(0.1)))
                     })
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                     })
                     .child(div().min_w_0().truncate().child(label))
                     .on_click(cx.listener(move |this, _, _, cx| {

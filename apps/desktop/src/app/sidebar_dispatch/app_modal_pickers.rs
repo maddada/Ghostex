@@ -235,7 +235,7 @@ impl GhostexGpuiApp {
 
     /// The system folder dialog could not open (on Linux: no xdg-desktop-portal file chooser).
     /// The reason is logged and posted to the open app modal. The native onboarding no longer asks
-    /// for a folder (window/onboarding/get_started.rs), so only a bridge caller reaches this.
+    /// for a folder (Add Project does, after setup), so only a bridge caller reaches this.
     fn first_launch_folder_dialog_unavailable(
         &mut self,
         reason: &str,

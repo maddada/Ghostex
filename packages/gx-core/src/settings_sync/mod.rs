@@ -4,7 +4,7 @@
 //! the desktop app already opens between two connected computers; the phone runs the same rules.
 //!
 //! CDXC:SettingsSync 2026-12-05 DECISION:
-//! User (Q1370 to Q1378): settings sync only between the user's own computers when they are connected to each other, never through a server ("peer to peer only, not centralized"), over the links Ghostex already has (Easy Connect and Tailscale, "why are u talking about iroh"). Merge is our own per-key last-writer-wins; when two computers changed the same thing apart, the later edit wins and the other gets a "changed on X · Undo" note; a deleted Space is deleted everywhere; the computers in the group are the ones already paired with each other, and a removed computer stops syncing; the phone is a full peer; a Settings > Sync toggle list where only Spaces is on by default; no per-computer overrides; sign-ins and secrets never sync. Superseded in part on 2026-12-05 (Q491, "Primary wins, only for people who pick one; with no primary, sync works exactly as today"): once a primary computer is picked (primary.rs), its change wins over a change another computer made apart, and the Sync switches are the primary's on every computer.
+//! User (Q1370 to Q1378): settings sync only between the user's own computers when they are connected to each other, never through a server ("peer to peer only, not centralized"), over the links Ghostex already has (Easy Connect and Tailscale, "why are u talking about iroh"). Merge is our own per-key last-writer-wins; when two computers changed the same thing apart, the later edit wins and the other gets a "changed on X · Undo" note; a deleted Space is deleted everywhere; the computers in the group are the ones already paired with each other, and a removed computer stops syncing; the phone is a full peer; a Settings > Sync toggle list where only Spaces is on by default; no per-computer overrides; sign-ins and secrets never sync. Superseded in part on 2026-12-05 (Q491, "Primary wins, only for people who pick one; with no primary, sync works exactly as today"): once a primary computer is picked (primary.rs), its change wins over a change another computer made apart, and the Sync switches are the primary's on every computer. Since 2026-12-19 (Q1965, server/src/settings_sync/follow_main.rs) a new install starts with every switch on; `default_on` below is what an existing install that never set a switch keeps.
 //!
 //! SEE-ALSO: server/src/settings_sync/ (storage, the exchange and the Spaces bridge), apps/desktop/src/app/window/settings_modal/tabs/sync.rs (Settings > Sync).
 
@@ -104,6 +104,14 @@ pub const SYNC_CATEGORIES: &[SyncCategory] = &[
         default_on: false,
         available: true,
     },
+    // CDXC:SettingsSync 2026-12-12 DECISION: User (Q1435 "New Boosts switch, on"): the user's own Boosts and edited prompts sync under a Boosts switch that is on by default, so Boosts made on one computer show in `*` on the others; the one exception to "only Spaces is on by default" (2026-12-05 above) for existing installs; since 2026-12-19 (Q1965) a new install starts with every switch on. Why they sync: CDXC:Boosts 2026-12-12 in server/src/boosts.rs.
+    SyncCategory {
+        prefix: "boosts",
+        setting_key: "syncBoosts",
+        label: "Boosts",
+        default_on: true,
+        available: true,
+    },
     SyncCategory {
         prefix: "sounds",
         setting_key: "syncSoundsAndNotifications",
@@ -122,6 +130,14 @@ pub const SYNC_CATEGORIES: &[SyncCategory] = &[
         prefix: "coordinator",
         setting_key: "syncCoordinator",
         label: "Coordinator",
+        default_on: false,
+        available: true,
+    },
+    // CDXC:SettingsSync 2026-12-19 DECISION: User (Q1967): Autopilot gains a Sync switch. Its shared settings sync as one `autopilot/config` entry (server/src/settings_sync/autopilot_bridge.rs); older computers don't know the category and ignore it.
+    SyncCategory {
+        prefix: "autopilot",
+        setting_key: "syncAutopilot",
+        label: "Autopilot",
         default_on: false,
         available: true,
     },

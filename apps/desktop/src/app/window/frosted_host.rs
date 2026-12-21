@@ -59,13 +59,15 @@ pub(crate) enum FrostedHostKind {
 /// How many stacked sidebar menu panels get a window of their own; deeper ones share none.
 pub(crate) const SIDEBAR_MENU_HOST_LEVELS: u8 = 4;
 
-/// The corner radius of a sidebar menu panel's window (the panel's own 8px at 100% zoom).
-pub(crate) const SIDEBAR_MENU_HOST_RADIUS: f32 = 8.0;
+/// The corner radius of a sidebar menu panel's window (the panel's own corner at 100% zoom, the
+/// UI scale's panel corner).
+pub(crate) const SIDEBAR_MENU_HOST_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 
 /// The corner radius of the page window's ⋯ menu and its Snooze lengths, which their windows'
 /// blur takes too: `MENU_RADIUS` in `visual_page_modal/more_menu_panel.rs`, which the GPUI web
 /// build does not compile.
-const PAGE_WINDOW_MENU_HOST_RADIUS: f32 = 12.0;
+const PAGE_WINDOW_MENU_HOST_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 
 /// Whether a sidebar menu panel drawn alone in its host window takes that window's whole height
 /// rather than its own, so nothing of the window shows below it.
@@ -77,14 +79,16 @@ pub(crate) fn hosted_menu_fills_window() -> bool {
 }
 
 /// The corner radius of the sidebar's peeking usage strip, which its window's blur takes too.
-pub(crate) const SIDEBAR_USAGE_HOST_RADIUS: f32 = 8.0;
+pub(crate) const SIDEBAR_USAGE_HOST_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 
 /// The corner radius of the terminal bar's ⋯ menu and its flyouts, which their windows' blur
 /// takes too.
 pub(crate) const TERMINAL_BAR_FLYOUT_HOST_RADIUS: f32 = 10.0;
 
 /// The corner radius of the Docs selection toolbar, which its window's blur takes too.
-pub(crate) const DOCS_SELECTION_TOOLBAR_RADIUS: f32 = 8.0;
+pub(crate) const DOCS_SELECTION_TOOLBAR_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 
 /// Whether menus and tooltips drawn inside the main window move into frosted host windows now:
 /// never. They draw inside their window on every platform, over the theme's blurred artwork when
@@ -415,7 +419,7 @@ fn open_host(
                 }
                 FrostedHostKind::QuickAccessPicker => {
                     window.set_background_corner_radius(gpui::px(
-                        crate::app::window::quick_access::palette::QUICK_ACCESS_RADIUS_CONTROL,
+                        crate::app::window::quick_access::palette::QUICK_ACCESS_RADIUS_ACTIONS_MENU,
                     ))
                 }
                 FrostedHostKind::QuickAccessActions => {
@@ -427,7 +431,7 @@ fn open_host(
                     window.set_background_corner_radius(gpui::px(SIDEBAR_USAGE_HOST_RADIUS))
                 }
                 FrostedHostKind::ModalPopover => window.set_background_corner_radius(gpui::px(
-                    super::native_modal_kit::MODAL_RADIUS_CONTROL,
+                    super::native_modal_kit::UI_RADIUS_PANEL,
                 )),
                 FrostedHostKind::TerminalBarMenu | FrostedHostKind::TerminalBarFlyout => {
                     window.set_background_corner_radius(gpui::px(TERMINAL_BAR_FLYOUT_HOST_RADIUS))

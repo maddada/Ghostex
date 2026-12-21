@@ -28,6 +28,17 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         let scale = appearance.scale;
         let button = action.map(|action| {
+            if action.coordinator_submit().is_some() {
+                return self.render_panel_review(
+                    format!("ext-review-{}-{}", place.ui_key(), block.id),
+                    place,
+                    &block.id,
+                    None,
+                    action,
+                    appearance,
+                    cx,
+                );
+            }
             let action = action.clone();
             let click_place = place.clone();
             let click_block = block.id.clone();
@@ -57,6 +68,7 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }))
+                .into_any_element()
         });
         v_flex()
             .w_full()
@@ -74,7 +86,12 @@ impl GhostexGpuiApp {
             .child(
                 div()
                     .text_center()
-                    .child(block.title.clone().unwrap_or_default()),
+                    .text_size(px(
+                        crate::app::native_sidebar::appearance::SIDEBAR_NOTE_TEXT_SIZE * scale,
+                    ))
+                    .child(crate::app::screenshot_mode::masked_string(
+                        block.title.clone().unwrap_or_default(),
+                    )),
             )
             .when_some(subtitle, |column, subtitle| {
                 column.child(
@@ -82,7 +99,9 @@ impl GhostexGpuiApp {
                         .text_center()
                         .text_size(px(11.5 * scale))
                         .text_color(appearance.muted)
-                        .child(subtitle.to_string()),
+                        .child(crate::app::screenshot_mode::masked_string(
+                            subtitle.to_string(),
+                        )),
                 )
             })
             .children(button)

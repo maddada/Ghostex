@@ -21,7 +21,7 @@
 //!
 //! CDXC:Collab 2026-11-08 DECISION:
 //! User (#495): sharing, Send mode and approving a guest's message need the owner's signed approval. The app's own call shows Touch ID at once (`approve_own_call` in gx_rpc's transport); if that is declined the request can still be approved on the phone, which the popover waits for. No read returns a link or a code: they come only with an approved Create link (or Show), and the app keeps them in memory for this run, never on disk.
-//! SEE-ALSO: apps/desktop/src/app/render/workarea_header/share_button.rs (the button), apps/desktop/src/app/window/settings_modal/tabs/collab.rs (Settings > Collab).
+//! SEE-ALSO: apps/desktop/src/app/render/workarea_header/share_button.rs (the button), apps/desktop/src/app/window/settings_modal/tabs/collab.rs (Settings > Shared Chats).
 
 use std::rc::Rc;
 
@@ -100,11 +100,15 @@ fn revealed(share_id: &str) -> Option<(String, String)> {
 
 /// Waits for approval request `id` to be decided: `Ok` once approved (gxserver then makes the
 /// change itself), `Err` with a sentence when it was denied or lapsed. Polls
-/// `/api/readApprovalRequest` (the requester may read its own request).
-pub(crate) async fn wait_for_approval(id: String) -> Result<(), String> {
+/// `/api/readApprovalRequest` (the requester may read its own request) once a second on GPUI's
+/// timer, which starts no thread.
+pub(crate) async fn wait_for_approval(
+    id: String,
+    executor: gpui::BackgroundExecutor,
+) -> Result<(), String> {
     // A pending request lapses after 10 minutes.
     for _ in 0..(11 * 60) {
-        futures_timer_delay(Duration::from_secs(1)).await;
+        executor.timer(Duration::from_secs(1)).await;
         let Ok(answer) = gx_rpc(None, "/api/readApprovalRequest", json!({ "id": id })).await else {
             continue;
         };
@@ -116,15 +120,6 @@ pub(crate) async fn wait_for_approval(id: String) -> Result<(), String> {
         }
     }
     Err("The approval request ran out. Try again.".to_string())
-}
-
-async fn futures_timer_delay(duration: Duration) {
-    let (sender, receiver) = futures::channel::oneshot::channel::<()>();
-    std::thread::spawn(move || {
-        std::thread::sleep(duration);
-        let _ = sender.send(());
-    });
-    let _ = receiver.await;
 }
 
 impl CollabSharePanel {
@@ -254,7 +249,8 @@ impl CollabSharePanel {
                 if !still {
                     return;
                 }
-                result = match wait_for_approval(id.clone()).await {
+                result = match wait_for_approval(id.clone(), cx.background_executor().clone()).await
+                {
                     Ok(()) => {
                         let mut again = params;
                         again["approvalId"] = json!(id);
@@ -597,14 +593,16 @@ impl Render for CollabSharePanel {
         let measured = div().w(px(SHARE_POPOVER_WIDTH)).child(popover).on_prepaint(
             move |bounds, window, cx| {
                 let height = bounds.size.height.as_f32().clamp(80.0, MAX_HEIGHT);
+                let reveal_app = main_app.clone();
                 super::popup_frame::fit_popup_window_to_content(
                     height,
                     ready,
                     &hold,
+                    &main_app,
                     window,
                     cx,
                     move |cx| {
-                        let _ = main_app.update(cx, |app, cx| {
+                        let _ = reveal_app.update(cx, |app, cx| {
                             app.reveal_titlebar_popup(GpuiTitlebarPopupKind::CollabShare, cx)
                         });
                     },

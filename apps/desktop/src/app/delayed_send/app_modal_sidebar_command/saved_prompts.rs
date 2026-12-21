@@ -250,7 +250,7 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_app_modal_toast(
                         "info",
                         "Prompt copied to clipboard",
-                        "The session's terminal is not available for direct insert.",
+                        "Paste it into the terminal.",
                         cx,
                     );
                 }

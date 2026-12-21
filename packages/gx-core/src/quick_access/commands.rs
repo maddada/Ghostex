@@ -157,7 +157,7 @@ pub(crate) enum PaletteCommand {
         search_text: String,
         title: String,
     },
-    /// "Open <computer> Screen": a connected computer with Remote screen turned on.
+    /// "Open screen: <computer>": a connected computer with Remote screen turned on.
     RemoteScreen {
         machine_id: String,
         search_text: String,
@@ -261,12 +261,14 @@ fn view_scope_visible(data: &QuickAccessData, official_extension_id: &str) -> bo
 fn hidden_workarea_command_ids(data: &QuickAccessData) -> BTreeSet<&'static str> {
     let settings = data.settings();
     let mut hidden = BTreeSet::new();
-    if flag(settings, "browserViewTabHidden") || !view_scope_visible(data, "browser") {
+    let no_browser = data.built_in_browser_missing;
+    if no_browser || flag(settings, "browserViewTabHidden") || !view_scope_visible(data, "browser")
+    {
         hidden.insert("switchGitHubView");
         hidden.insert("openBrowserPane");
         hidden.insert("quickBrowserTab");
     }
-    if flag(settings, "codeViewTabHidden") || !view_scope_visible(data, "code") {
+    if no_browser || flag(settings, "codeViewTabHidden") || !view_scope_visible(data, "code") {
         hidden.insert("switchSourceView");
     }
     if flag(settings, "docsViewTabHidden") || !view_scope_visible(data, "docs") {
@@ -339,10 +341,10 @@ fn remote_screen_commands(data: &QuickAccessData) -> Vec<PaletteCommand> {
         .map(|screen| PaletteCommand::RemoteScreen {
             machine_id: screen.machine_id.clone(),
             search_text: format!(
-                "Open {} Screen remote screen view control computer desktop share",
+                "Open screen: {} remote screen view control computer desktop share",
                 screen.name
             ),
-            title: format!("Open {} Screen", screen.name),
+            title: format!("Open screen: {}", screen.name),
         })
         .collect()
 }
@@ -438,6 +440,9 @@ const QUESTION_COMMAND_IDS: &[&str] = &[
     "inboxNextItem",
     "inboxPreviousItem",
     "inboxSnooze",
+    "inboxReply",
+    "inboxOpenLink",
+    "inboxMarkRead",
 ];
 
 /// `quickAccessCommandPopulations`.

@@ -14,9 +14,9 @@ use crate::composer::slash_commands::{
 };
 use crate::composer::text::Utf16Text;
 use crate::composer::trigger::{
-    detect_composer_trigger, file_basename, file_directory, file_mention, filter_files,
-    filter_skills, is_command_entry, linked_skill_mention, skill_detail, ComposerTrigger, Skill,
-    TriggerKind,
+    detect_composer_trigger, file_mention, filter_files_and_folders, filter_skills,
+    is_command_entry, is_folder_path, linked_skill_mention, path_entry_directory, path_entry_name,
+    skill_detail, ComposerTrigger, Skill, TriggerKind,
 };
 use crate::transcript::session_mentions::{
     choice_detail, choice_mention, choices_span_computers, filter_session_choices, SessionChoice,
@@ -101,12 +101,18 @@ pub struct SuggestionRow {
     /// A `#` row's state word at the row's end (`Open`, `Merged`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_label: Option<String>,
+    /// An `@` row that is a folder: the folder icon before its name and the word "Folder" at the
+    /// row's end (CDXC:SessionChat 2026-12-08 on `project_folders`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder: bool,
 }
 
 /// The popup as the renderer draws it, or absent when no list is open.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SuggestionPopup {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<super::session_projects::SessionProject>,
     pub kind: SuggestionKind,
     pub rows: Vec<SuggestionRow>,
     pub selected: usize,
@@ -143,6 +149,7 @@ pub struct SuggestionSources {
     pub agent: Option<String>,
     /// The chat is Native (structured host), whose `/` list is its own (`slash_commands_for_session`).
     pub non_cli: bool,
+    pub can_attach_secret: bool,
     pub session_agent_id: Option<String>,
     /// The draft session's agent rows, for the `$` heading.
     pub available_agents: Vec<AvailableAgent>,
@@ -152,6 +159,9 @@ pub struct SuggestionSources {
     pub skills_error: Option<String>,
     /// `None` until a read has answered.
     pub files: Option<Vec<String>>,
+    /// The folders `files` passes through (`project_folders`), worked out once when the files
+    /// arrive.
+    pub folders: Vec<String>,
     pub files_loading: bool,
     /// The `+` list: every reachable agent session but this chat's, newest first
     /// (`session_choices`).
@@ -189,12 +199,14 @@ impl Default for SuggestionSources {
         Self {
             agent: None,
             non_cli: false,
+            can_attach_secret: false,
             session_agent_id: None,
             available_agents: Vec::new(),
             skills: None,
             skills_loading: true,
             skills_error: None,
             files: None,
+            folders: Vec::new(),
             files_loading: false,
             sessions: Vec::new(),
             messages: Vec::new(),
@@ -305,13 +317,25 @@ pub fn composer_suggestions(
     let commands = slash_commands_for_session(sources.agent.as_deref(), sources.non_cli);
     let slash_query = slash_query(draft).map(str::to_string);
     let skills = sources.skills.clone().unwrap_or_default();
-    let (slash_matches, slash_skills) = match &slash_query {
+    let (mut slash_matches, slash_skills) = match &slash_query {
         Some(query) if !dismissed.slash => (
             filter_slash_commands(commands, query),
             ranked_skill_matches(&skills, query),
         ),
         _ => (Vec::new(), Vec::new()),
     };
+    if sources.can_attach_secret && !dismissed.slash {
+        if let Some(query) = &slash_query {
+            slash_matches.extend(filter_slash_commands(
+                &[SlashCommand {
+                    name: "secret",
+                    description: "Add a private key or password",
+                    insert_text: Some(""),
+                }],
+                query,
+            ));
+        }
+    }
     let slash_commands_first = slash_query.as_deref().is_some_and(|query| {
         slash_matches.iter().any(|command| command.name == query)
             && !slash_skills.iter().any(|skill| skill.name == query)
@@ -348,9 +372,9 @@ pub fn composer_suggestions(
         .as_ref()
         .filter(|trigger| trigger.kind == TriggerKind::Path)
         .map(|trigger| trigger.query.clone());
-    let files = sources.files.clone().unwrap_or_default();
+    let files = sources.files.as_deref().unwrap_or_default();
     let file_matches: Vec<String> = match &file_query {
-        Some(query) if !dismissed.file => filter_files(&files, query)
+        Some(query) if !dismissed.file => filter_files_and_folders(files, &sources.folders, query)
             .into_iter()
             .map(str::to_string)
             .collect(),
@@ -730,8 +754,8 @@ pub fn suggestion_popup(
             .iter()
             .map(|path| {
                 (
-                    file_basename(path).to_string(),
-                    file_directory(path).to_string(),
+                    path_entry_name(path).to_string(),
+                    path_entry_directory(path).to_string(),
                 )
             })
             .chain(
@@ -791,6 +815,7 @@ pub fn suggestion_popup(
             .get(selected)
             .is_some_and(|(label, _)| text == label.as_str());
     Some(SuggestionPopup {
+        projects: super::session_projects::session_projects(&matches.session_matches),
         kind,
         rows: rows
             .into_iter()
@@ -831,9 +856,25 @@ pub fn suggestion_popup(
                     computer: choice(row_index).and_then(|choice| row_computer(choice, marked)),
                     number: pull_request(row_index).map(|choice| format!("#{}", choice.number)),
                     state: pull_request(row_index).map(|choice| choice.state.clone()),
-                    state_label: pull_request(row_index).map(|choice| {
-                        crate::composer::pull_requests::pull_request_state_label(choice).to_string()
-                    }),
+                    state_label: choice(row_index)
+                        .map(|session| {
+                            if session.own {
+                                crate::transcript::session_mentions::OWN_CHOICE_DETAIL.to_string()
+                            } else {
+                                session.state.clone()
+                            }
+                        })
+                        .or_else(|| {
+                            pull_request(row_index).map(|choice| {
+                                crate::composer::pull_requests::pull_request_state_label(choice)
+                                    .to_string()
+                            })
+                        }),
+                    folder: kind == SuggestionKind::File
+                        && matches
+                            .file_matches
+                            .get(row_index)
+                            .is_some_and(|path| is_folder_path(path)),
                 }
             })
             .collect(),
@@ -1076,6 +1117,7 @@ pub fn reply_mention_popup(
                         number: None,
                         state: None,
                         state_label: None,
+                        folder: false,
                     }
                 })
                 .collect();
@@ -1121,6 +1163,7 @@ pub fn reply_mention_popup(
                         number: None,
                         state: None,
                         state_label: None,
+                        folder: false,
                     }
                 })
                 .collect();
@@ -1178,6 +1221,7 @@ pub fn reply_mention_popup(
                         number: None,
                         state: None,
                         state_label: None,
+                        folder: false,
                     }
                 })
                 .collect();
@@ -1283,7 +1327,8 @@ mod session_picker_tests {
         assert_eq!(opened.kind, SuggestionKind::Session);
         assert_eq!(opened.heading, SESSION_SUGGESTION_HEADING);
         let labels: Vec<&str> = opened.rows.iter().map(|row| row.label.as_str()).collect();
-        assert_eq!(labels, vec!["Fix login", "C++ build"]);
+        assert_eq!(labels, vec!["Fix login", "C++ build", "This chat"]);
+        assert!(opened.rows[2].detail.starts_with("This chat \u{b7} Claude"));
         assert_eq!(opened.rows[0].detail, "Claude \u{b7} Working");
         assert_eq!(opened.rows[0].agent_icon.as_deref(), Some("claude"));
         assert!(opened.rows[0].working);

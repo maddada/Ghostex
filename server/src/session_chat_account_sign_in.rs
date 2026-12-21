@@ -183,7 +183,7 @@ pub(crate) fn enrich_notice(
                 id: SESSION_CHAT_NOTICE_ACTION_RECONNECT.to_string(),
                 label: button.to_string(),
                 kind: SessionChatTerminalNoticeActionKind::RestartAgent,
-                send: None,
+                send: Some(account.id.clone()),
             },
         );
     }

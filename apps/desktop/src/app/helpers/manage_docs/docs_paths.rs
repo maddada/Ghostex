@@ -528,7 +528,7 @@ pub(crate) fn manage_docs_root(
     })
 }
 
-/// No project's `~/.ghostex/drawings`, which answers for its `.ghostex/drawings` (CDXC:Canvas
+/// No project's drawing folder in app data, which answers for its `.ghostex/drawings` (CDXC:Canvas
 /// 2026-11-28 in packages/project-docs/src/project.rs), canonicalized; `None` for any other
 /// project, or while the folder does not exist.
 pub(crate) fn manage_no_project_drawings_folder(project_root: &Path) -> Option<PathBuf> {
@@ -536,7 +536,7 @@ pub(crate) fn manage_no_project_drawings_folder(project_root: &Path) -> Option<P
     ghostex_docs::project::no_project_drawings_folder(
         project_root,
         &paths.state_dir,
-        &paths.home_dir,
+        &ghostex_paths::home_layout::drawings(&paths.data_dir, &paths.home_dir),
     )
     .and_then(|folder| fs::canonicalize(folder).ok())
     .filter(|folder| folder.is_dir())
@@ -563,7 +563,7 @@ pub(crate) struct ManageDocsRoots {
     pub(crate) chat: Option<PathBuf>,
     pub(crate) chat_file_name: Option<String>,
     /// The folder that answers for `.ghostex/drawings` instead of the project's own (No
-    /// project's `~/.ghostex/drawings`).
+    /// project's drawing folder in app data).
     pub(crate) drawings: Option<PathBuf>,
     pub(crate) extra: Option<ManageDocsExtraMount>,
     pub(crate) project: PathBuf,

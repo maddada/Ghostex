@@ -87,7 +87,11 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
         maximized: false,
         note_open: composer.note.open,
         suggestions_open: popup.is_some(),
-        has_error: state.core.operation_error.is_some(),
+        has_error: crate::session::unreachable_grace::visible_operation_error(
+            state,
+            context.now_ms,
+        )
+        .is_some(),
         attachment_count: composer.draft_attachment_count,
         pending_attachments: box_pending,
         queued_prompts: into.queue.prompts.len(),
@@ -128,6 +132,8 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
 
     let card_visible = notice_visible(state);
     let choice_pending = terminal_choice_pending(state, notice.as_ref());
+    into.send_will_queue =
+        crate::composer::send::ordinary_send_queues(state, &composer.text, false);
     into.send_blocked_reason = send_refused(state);
     into.send_hold_reason = send_hold(state);
     into.send_held = crate::composer::delivery::held_words(state);
@@ -264,7 +270,11 @@ pub fn queue(state: &ChatState) -> Queue {
                             == prompt.get("id").and_then(Value::as_str)
                 })
         })
-        .map(queued_prompt)
+        .filter_map(queued_prompt)
+        .map(|mut row| {
+            row.can_pause = capabilities.can_retry && !row.paused.is_absent() && !row.busy;
+            row
+        })
         .collect();
     prompts.extend(queueing_prompts(state, &prompts));
     Queue {
@@ -297,8 +307,11 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
                     .contains(&crate::composer::send::SendPhase::QueueText)
         })
         .filter_map(|(index, submission)| {
-            let text = submission.text.trim().to_string();
-            if text.is_empty() || queued.iter().any(|row| row.text.trim() == text) {
+            let text = crate::session::appended_notes::without_system_blocks(&submission.text)
+                .unwrap_or_else(|| submission.text.trim().to_string());
+            if (text.is_empty() && submission.image_paths.is_empty())
+                || queued.iter().any(|row| row.text.trim() == text)
+            {
                 return None;
             }
             let key = submission
@@ -311,8 +324,11 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
                         .map(|version| version.draft_id.clone())
                 })
                 .unwrap_or_else(|| index.to_string());
+            let (images, pictures_label) = queue_row_pictures(&submission.image_paths);
             Some(QueuedPrompt {
                 id: format!("{QUEUEING_PROMPT_ID_PREFIX}{key}"),
+                images,
+                pictures_label,
                 preview: queue_row_preview(&text),
                 text,
                 state: "queued".to_string(),
@@ -323,8 +339,14 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
         .collect()
 }
 
-fn queued_prompt(prompt: &Value) -> QueuedPrompt {
+fn queued_prompt(prompt: &Value) -> Option<QueuedPrompt> {
     let mut row: QueuedPrompt = serde_json::from_value(prompt.clone()).unwrap_or_default();
+    if let Some(plain) = crate::session::appended_notes::without_system_blocks(&row.text) {
+        if plain.is_empty() && row.image_paths.is_empty() {
+            return None;
+        }
+        row.text = plain;
+    }
     // Answers a page or question form queued (`transcript/page_answers.rs`) read as what they are,
     // not as their envelope.
     let (envelopes, rest) = crate::transcript::page_answers::split_all_page_answers(&row.text);
@@ -364,7 +386,7 @@ fn queued_prompt(prompt: &Value) -> QueuedPrompt {
     {
         row.wait_label = Tri::Value(QUEUE_WAIT_FALLBACK_LABEL.to_string());
     }
-    row
+    Some(row)
 }
 
 /// The status chip's words on a row whose gxserver gave a reason but no label.
@@ -402,6 +424,9 @@ fn send_gate(state: &ChatState) -> SendGate {
 
 /// Why a send is refused outright, or `None`; a send that is only blocked is held instead.
 pub fn send_refused(state: &ChatState) -> Option<String> {
+    if crate::extras::secret_requests::saving_attachment(state) {
+        return Some("Wait for the secret to finish saving, then send again.".into());
+    }
     let notice = TerminalNotice::parse(state.session.terminal_notice.as_ref());
     send_refused_reason(&SendGate {
         can_send: true,

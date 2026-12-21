@@ -54,6 +54,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 mod agent_matchers;
+#[cfg(test)]
+mod claude_model_tests;
 mod codex_permissions_memory;
 mod detection;
 mod detector;

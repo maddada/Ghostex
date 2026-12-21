@@ -41,61 +41,36 @@ pub(super) struct ParsedConfigOptions {
     pub(super) available_modes: Vec<Value>,
 }
 
-fn flatten_config_option_entries(raw_options: &Value) -> Vec<(String, String, Option<String>)> {
-    let mut out = Vec::new();
-    let Some(items) = raw_options.as_array() else {
-        return out;
-    };
-    for item in items {
-        // Grouped config option: `{ group, name, options: [{ value, name, description }] }`.
-        if let Some(nested) = item.get("options").and_then(Value::as_array) {
-            for sub in nested {
-                if let Some(val) = sub
-                    .get("value")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let name = sub
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(val);
-                    let desc = sub
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string);
-                    out.push((val.to_string(), name.to_string(), desc));
-                }
-            }
-            continue;
-        }
-        // Flat config option: `{ value, name, description }`.
-        if let Some(val) = item
-            .get("value")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let name = item
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(val);
-            let desc = item
-                .get("description")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            out.push((val.to_string(), name.to_string(), desc));
-        }
-    }
-    out
+/// Flat and grouped selects have the same leaf shape. Keep the leaf for model metadata.
+pub(super) fn config_option_entries(options: &Value) -> impl Iterator<Item = (&str, &str, &Value)> {
+    options
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|item| {
+            item.get("options")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(item))
+        })
+        .filter_map(|entry| {
+            let value = nonempty_text(entry.get("value")?)?;
+            let name = entry.get("name").and_then(nonempty_text).unwrap_or(value);
+            Some((value, name, entry))
+        })
+}
+
+fn nonempty_text(value: &Value) -> Option<&str> {
+    value.as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// CDXC:AgentProviders 2026-12-21 DECISION: Show the provider's own description once.
+/// Only use credits when supplied as text and no description was given. Never infer a price.
+pub(super) fn model_description(entry: &Value) -> Option<&str> {
+    entry
+        .get("description")
+        .and_then(nonempty_text)
+        .or_else(|| entry.pointer("/_meta/credits").and_then(nonempty_text))
 }
 
 /// Extract model, thinking/effort, and mode state from an ACP `configOptions` array.
@@ -123,24 +98,25 @@ pub(super) fn parse_config_options(configs: &Value) -> ParsedConfigOptions {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let entries = item
-            .get("options")
-            .map(flatten_config_option_entries)
-            .unwrap_or_default();
+        let entries = config_option_entries(&item["options"]);
 
         if category == "model" || id == "model" {
             if let Some(val) = current.filter(|m| !is_placeholder_model_value(m)) {
                 parsed.current_model = Some(val.to_string());
             }
-            for (val, name, _desc) in entries {
-                if is_placeholder_model_value(&val) || is_placeholder_model_label(&name) {
+            for (val, name, entry) in entries {
+                if is_placeholder_model_value(val) || is_placeholder_model_label(name) {
                     continue;
                 }
-                parsed.available_models.push(json!({
+                let mut model = json!({
                     "modelId": val,
                     "id": val,
                     "name": name,
-                }));
+                });
+                if let Some(description) = model_description(entry) {
+                    model["description"] = json!(description);
+                }
+                parsed.available_models.push(model);
             }
         } else if category.contains("thought")
             || category.contains("effort")
@@ -156,12 +132,12 @@ pub(super) fn parse_config_options(configs: &Value) -> ParsedConfigOptions {
             if let Some(val) = current {
                 parsed.current_mode = Some(val.to_string());
             }
-            for (val, name, desc) in entries {
+            for (val, name, entry) in entries {
                 let mut mode_obj = json!({
                     "id": val,
                     "name": name,
                 });
-                if let Some(description) = desc {
+                if let Some(description) = entry.get("description").and_then(nonempty_text) {
                     mode_obj["description"] = json!(description);
                 }
                 parsed.available_modes.push(mode_obj);

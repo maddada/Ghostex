@@ -382,6 +382,11 @@ pub(crate) const CLAUDE_CODE: &[SlashCommand] = &[
         insert_text: None,
     },
     SlashCommand {
+        name: "side",
+        description: "Ask a side question in a side chat (same as /btw)",
+        insert_text: Some(crate::composer::side_chat::SIDE_CHAT_PREFIX),
+    },
+    SlashCommand {
         name: "skill-doctor",
         description: "Show which loaded skills are unused",
         insert_text: None,
@@ -712,8 +717,8 @@ pub(crate) const CODEX: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "side",
-        description: "Start a side conversation",
-        insert_text: None,
+        description: "Ask a side question in a side chat (same as /btw)",
+        insert_text: Some(crate::composer::side_chat::SIDE_CHAT_PREFIX),
     },
     SlashCommand {
         name: "skills",
@@ -780,6 +785,11 @@ pub(crate) const CODEX_NATIVE: &[SlashCommand] = &[
         description: "Mention a file",
         insert_text: Some("@"),
     },
+    SlashCommand {
+        name: "side",
+        description: "Ask a side question in a side chat (same as /btw)",
+        insert_text: Some(crate::composer::side_chat::SIDE_CHAT_PREFIX),
+    },
 ];
 
 /// CDXC:SessionChat 2026-11-24 WHY:
@@ -794,6 +804,11 @@ pub(crate) const ANTIGRAVITY_NATIVE: &[SlashCommand] = &[
         name: "browser",
         description: "Invoke a browser agent for web tasks",
         insert_text: None,
+    },
+    SlashCommand {
+        name: "btw",
+        description: "Ask a side question in a side chat, without interrupting",
+        insert_text: Some(crate::composer::side_chat::SIDE_CHAT_PREFIX),
     },
     SlashCommand {
         name: "compact",
@@ -824,6 +839,11 @@ pub(crate) const ANTIGRAVITY_NATIVE: &[SlashCommand] = &[
         name: "schedule",
         description: "Run an instruction on a schedule or as a one-time timer",
         insert_text: None,
+    },
+    SlashCommand {
+        name: "side",
+        description: "Ask a side question in a side chat (same as /btw)",
+        insert_text: Some(crate::composer::side_chat::SIDE_CHAT_PREFIX),
     },
     SlashCommand {
         name: "teamwork",
@@ -869,6 +889,7 @@ const CLAUDE_NATIVE_NAMES: &[&str] = &[
     "run-skill-generator",
     "schedule",
     "security-review",
+    "side",
     "skill-doctor",
     "team-onboarding",
     "ultrareview",
@@ -899,7 +920,7 @@ pub(crate) const OPENCODE_NATIVE: &[SlashCommand] = &[
     SlashCommand {
         name: "btw",
         description: "Ask a quick side question without interrupting",
-        insert_text: None,
+        insert_text: Some(crate::composer::side_chat::SIDE_CHAT_PREFIX),
     },
     SlashCommand {
         name: "compact",
@@ -921,11 +942,21 @@ pub(crate) const OPENCODE_NATIVE: &[SlashCommand] = &[
         description: "Review changes in the repository",
         insert_text: None,
     },
+    SlashCommand {
+        name: "side",
+        description: "Ask a side question in a side chat (same as /btw)",
+        insert_text: Some(crate::composer::side_chat::SIDE_CHAT_PREFIX),
+    },
 ];
 
 /// Built-in slash commands that `grok agent stdio` supports over ACP (omitting `/always-approve`,
 /// which bypasses Ghostex's permission mode, and `/context`, which completes silently over ACP).
 pub(crate) const GROK_NATIVE: &[SlashCommand] = &[
+    SlashCommand {
+        name: "btw",
+        description: "Ask a side question in a side chat, without interrupting",
+        insert_text: Some(crate::composer::side_chat::SIDE_CHAT_PREFIX),
+    },
     SlashCommand {
         name: "compact",
         description: "Compress conversation history to save context window",
@@ -946,6 +977,11 @@ pub(crate) const GROK_NATIVE: &[SlashCommand] = &[
         name: "session-info",
         description: "Show session details (model, turns, context usage)",
         insert_text: None,
+    },
+    SlashCommand {
+        name: "side",
+        description: "Ask a side question in a side chat (same as /btw)",
+        insert_text: Some(crate::composer::side_chat::SIDE_CHAT_PREFIX),
     },
     SlashCommand {
         name: "workflow",

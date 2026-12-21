@@ -2,8 +2,6 @@
 
 use std::sync::atomic::Ordering;
 
-use gpui::point;
-
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
@@ -155,11 +153,8 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// App toasts from the sidebar bridge (git/worktree/sync/clone progress)
-    /// render in a dedicated bottom-center popup window, mirroring the macOS
-    /// native toast panels. An in-window layer cannot work here: the workspace
-    /// area is covered by native Ghostty/CEF child views that draw above all
-    /// GPUI content.
+    /// App toasts from the sidebar bridge (git/worktree/sync/clone progress), drawn in the main
+    /// window like every toast (window/toast/placement.rs).
     pub(crate) fn receive_gpui_app_toast_bridge_message(
         &mut self,
         message: &serde_json::Value,
@@ -187,11 +182,6 @@ impl GhostexGpuiApp {
         let Some(mut toast) = gpui_app_toast_without_repeats(&self.app_toasts, toast) else {
             return;
         };
-        let main_window_bounds = self.main_window_bounds;
-        self.app_toast_anchor = Some(point(
-            main_window_bounds.origin.x + main_window_bounds.size.width / 2.0,
-            main_window_bounds.origin.y + main_window_bounds.size.height,
-        ));
         self.app_toast_epoch = self.app_toast_epoch.wrapping_add(1);
         toast.epoch = self.app_toast_epoch;
         let auto_dismiss =
@@ -256,10 +246,35 @@ impl GhostexGpuiApp {
                     );
                 });
             }
+            GpuiAppToastAction::OpenPasswordTerminal {
+                machine_id,
+                project_id,
+                session_id,
+            } => {
+                self.gx_store_focus_shown_command_terminal(
+                    machine_id.as_deref(),
+                    project_id,
+                    session_id,
+                    cx,
+                );
+            }
             GpuiAppToastAction::OpenAgentSettings => {
                 self.open_gpui_settings_tab("agents", None, cx);
             }
-            GpuiAppToastAction::SetUpGrokBuild => self.set_up_grok_build_from_note(cx),
+            GpuiAppToastAction::InstallAgent {
+                agent_id,
+                name,
+                group_id,
+                account_id,
+            } => {
+                self.install_missing_agent_from_notice(
+                    agent_id.clone(),
+                    name.clone(),
+                    group_id.clone(),
+                    account_id.clone(),
+                    cx,
+                );
+            }
             GpuiAppToastAction::OpenUpdateDownloadPage => {
                 #[cfg(target_os = "linux")]
                 self.open_linux_update_download_page(cx);
@@ -284,6 +299,13 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::RepairSpaceo => {
                 self.repair_gpui_spaceo(cx);
             }
+            // The same command the step's Settings button sends.
+            GpuiAppToastAction::RetrySetupStep { command } => {
+                let message = serde_json::json!({ "message": { "type": command } });
+                self.defer_in_main_window(cx, move |app, window, cx| {
+                    app.handle_gpui_app_modal_sidebar_command(message, window, cx);
+                });
+            }
             GpuiAppToastAction::SecurityApproval {
                 request,
                 deny,
@@ -301,6 +323,9 @@ impl GhostexGpuiApp {
             }
             GpuiAppToastAction::ProjectFileTrust { ask_id } => {
                 crate::app::project_file_trust::answer(ask_id, true);
+            }
+            GpuiAppToastAction::WindowlessRestart { turn_on, .. } => {
+                self.windowless_save_and_restart(*turn_on, cx);
             }
             GpuiAppToastAction::RemoteScreenApproval {
                 approval_id,
@@ -352,9 +377,9 @@ impl GhostexGpuiApp {
     /// parity): persist shell state, restore lid-close sleep by stopping the
     /// Keep Awake runtime, stop the app-owned code-server and remote tunnels,
     /// and deliberately never stop gxserver. The remote tunnels close in the
-    /// returned wait, after every Live page saved over them (visual_page_quit.rs). CEF owns the durable Browser-profile store and
-    /// flushes it during the existing CEF shutdown sequence; GPUI does not
-    /// duplicate cookies or site storage in shell state here.
+    /// returned wait, after every Live page saved over them (visual_page_quit.rs).
+    /// CEF owns the Browser store and requests cookie flushes separately
+    /// (cef/shell/lifecycle.rs). Never copy cookies or site storage into shell state.
     pub(crate) fn flush_gpui_quit_persistence(
         &mut self,
         cx: &mut gpui::Context<Self>,

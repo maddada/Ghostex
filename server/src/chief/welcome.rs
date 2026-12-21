@@ -7,7 +7,7 @@
 //! run each agent's own status command, happen on a thread of their own every few minutes.
 
 use std::collections::HashSet;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension};
@@ -30,8 +30,15 @@ const SIGN_IN_AGENTS: &[&str] = &["claude", "codex"];
 /// The prompts of the card the user sent to Ask Ghostex AI, in gxserver's `metadata`.
 const ASKED_KEY: &str = "chiefWelcomeAsked";
 
-fn reading() -> &'static Mutex<Option<(Instant, Value)>> {
-    static READING: OnceLock<Mutex<Option<(Instant, Value)>>> = OnceLock::new();
+#[derive(Default)]
+struct WelcomeCache {
+    refreshed_at: Option<Instant>,
+    value: Option<Value>,
+    refreshing: bool,
+}
+
+fn reading() -> &'static Mutex<WelcomeCache> {
+    static READING: OnceLock<Mutex<WelcomeCache>> = OnceLock::new();
     READING.get_or_init(Default::default)
 }
 
@@ -183,19 +190,103 @@ fn read(paths: &GxserverPaths) -> Option<Value> {
     }))
 }
 
-/// The state for Ask Ghostex AI's welcome card, at most [`FRESH_FOR`] old.
-pub(crate) fn welcome_state(paths: &GxserverPaths) -> Option<Value> {
-    let mut guard = reading()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((at, value)) = guard.as_ref() {
-        if at.elapsed() < FRESH_FOR {
-            return Some(value.clone());
+fn spawn_welcome_refresh(
+    paths: GxserverPaths,
+    republish: Option<(Arc<crate::server::AppState>, String, String)>,
+) {
+    let work = move || {
+        let next = read(&paths);
+        let changed = {
+            let mut guard = reading()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let changed = next.is_some() && guard.value != next;
+            if let Some(value) = next {
+                guard.value = Some(value);
+                guard.refreshed_at = Some(Instant::now());
+            }
+            guard.refreshing = false;
+            changed
+        };
+        if changed {
+            if let Some((state, project_id, session_id)) = republish {
+                crate::server::republish_session_chat(&state, &project_id, &session_id);
+            }
         }
+    };
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(work);
+    } else {
+        let _ = std::thread::Builder::new()
+            .name("gxserver-chief-welcome".into())
+            .spawn(work);
     }
-    let value = read(paths)?;
-    *guard = Some((Instant::now(), value.clone()));
-    Some(value)
+}
+
+/// Non-blocking cache read for chat stream frame builders (`insert_coordinator_threads`): returns
+/// the last reading immediately and refreshes off-lock when older than [`FRESH_FOR`].
+pub(crate) fn welcome_state_cached(
+    paths: &GxserverPaths,
+    republish: Option<(Arc<crate::server::AppState>, String, String)>,
+) -> Option<Value> {
+    let (cached, should_refresh) = {
+        let mut guard = reading()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stale = !guard.refreshing
+            && guard
+                .refreshed_at
+                .is_none_or(|at| at.elapsed() >= FRESH_FOR);
+        if stale {
+            guard.refreshing = true;
+        }
+        (guard.value.clone(), stale)
+    };
+    if should_refresh {
+        spawn_welcome_refresh(paths.clone(), republish);
+    }
+    cached
+}
+
+/// The state for Ask Ghostex AI's welcome card, at most [`FRESH_FOR`] old. Warms a cold cache once
+/// synchronously (for initial HTTP chat reads outside the emit lock), then uses SWR.
+pub(crate) fn welcome_state(paths: &GxserverPaths) -> Option<Value> {
+    let (cold, cached, should_refresh) = {
+        let mut guard = reading()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.refreshed_at.is_some() {
+            let stale = !guard.refreshing
+                && guard
+                    .refreshed_at
+                    .is_some_and(|at| at.elapsed() >= FRESH_FOR);
+            if stale {
+                guard.refreshing = true;
+            }
+            (false, guard.value.clone(), stale)
+        } else if guard.refreshing {
+            (false, guard.value.clone(), false)
+        } else {
+            guard.refreshing = true;
+            (true, None, false)
+        }
+    };
+    if cold {
+        let value = read(paths);
+        let mut guard = reading()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(ref value) = value {
+            guard.value = Some(value.clone());
+            guard.refreshed_at = Some(Instant::now());
+        }
+        guard.refreshing = false;
+        return value;
+    }
+    if should_refresh {
+        spawn_welcome_refresh(paths.clone(), None);
+    }
+    cached
 }
 
 /// A message the user sent to session `project_id`/`session_id`: when that is one of Ask Ghostex
@@ -233,5 +324,5 @@ pub(crate) fn remember_asked(
     );
     *reading()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = WelcomeCache::default();
 }

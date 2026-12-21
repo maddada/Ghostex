@@ -1,4 +1,4 @@
-//! The Advanced collapsible at the bottom of Settings > Remote (remote-advanced.tsx (deleted 2026-10-01)).
+//! The Advanced collapsible at the bottom of Settings > Devices (remote-advanced.tsx (deleted 2026-10-01)).
 //!
 //! (Since 2026-11-10 it sits behind the page's Advanced row, with the Relay picker moved in from
 //! the Easy Connect card; see CDXC:RemotePairing 2026-11-10 in mod.rs.)
@@ -7,11 +7,13 @@
 //! One collapsible for the controls a regular user never needs: the ports Easy Connect serves, the raw allowed client key list (Paired devices above is its friendly face), the bare pairing address for pasting by hand, the binary, the local gxserver endpoint, and the raw sidecar status for bug reports.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    FieldStates, full_value_tooltip, settings_textarea, short_id, short_path, short_version,
+    FieldStates, RowCardTone, full_value_tooltip, row_card, settings_textarea, short_id,
+    short_path, short_version,
 };
 use super::RemoteTab;
 use super::model::*;
 use super::paired_devices::{remote_row, rows_frame};
+use super::remote_screen::remote_row_with_card;
 use super::style::*;
 use super::tailscale::copy_icon_button;
 use gpui::prelude::FluentBuilder as _;
@@ -214,7 +216,7 @@ fn advanced_rows(
     let fields_disabled = !rpc || status.is_none();
     let input = ports_input(tab, &ports_value, &api_port.to_string(), window, cx);
     let mut rows: Vec<AnyElement> = Vec::new();
-    rows.push(remote_row(
+    let ports_row = remote_row(
         row_main(
             t,
             "Easy Connect served ports",
@@ -231,27 +233,23 @@ fn advanced_rows(
             window,
             cx,
         )),
-    ));
-    if let Some(error) = tab.advanced.ports_error.clone() {
-        rows.push(
-            div()
-                .w_full()
-                .px(px(12.0))
-                .pt(px(4.0))
-                .pb(px(8.0))
-                .text_size(px(13.0))
-                .line_height(px(18.85))
-                .text_color(hsla(t.failed))
-                .child(error)
-                .into_any_element(),
-        );
-    }
+    );
+    let ports_card = tab.advanced.ports_error.clone().map(|error| {
+        row_card(
+            "remote-advanced-ports-error",
+            RowCardTone::Error,
+            "Ports aren't valid",
+        )
+        .body(error)
+        .render(&t.p)
+    });
+    rows.push(remote_row_with_card(ports_row, ports_card));
     let keys_open = tab.advanced.keys_open;
     rows.push(remote_row(
         row_main(
             t,
             "Allowed client keys",
-            Some("Empty lets no device in; paired phones are added by themselves and listed on the Easy Connect tab. Add a computer that connects with Easy Connect here."),
+            Some("Empty lets no device in; paired phones are added by themselves and listed under Pairing & access. Add a computer that connects with Easy Connect here."),
         ),
         Some(compact_button(
             &t.p,
@@ -317,15 +315,28 @@ fn advanced_rows(
                 .py(px(8.0))
                 .gap(px(8.0))
                 .child(detail(t, "One client key per line.", false))
-                .child(div().font_family(MODAL_MONO_FONT).child(settings_textarea(
-                    &t.p,
-                    &textarea,
-                    64.0,
-                    true,
-                    fields_disabled,
-                    window,
-                    cx,
-                )))
+                // CDXC:ScreenshotMode 2026-12-16 WHY: a text box shows what it holds and cannot
+                // draw a masked copy while it edits, so in Broadcast mode the keys box is not shown
+                // and a line says why; it comes back when Broadcast mode is off.
+                .map(|this| {
+                    if crate::app::screenshot_mode::screenshot_mode_on() {
+                        this.child(detail(
+                            t,
+                            "Client keys are hidden while Broadcast mode is on.",
+                            true,
+                        ))
+                    } else {
+                        this.child(div().font_family(MODAL_MONO_FONT).child(settings_textarea(
+                            &t.p,
+                            &textarea,
+                            64.0,
+                            true,
+                            fields_disabled,
+                            window,
+                            cx,
+                        )))
+                    }
+                })
                 .into_any_element(),
         );
     }
@@ -348,8 +359,16 @@ fn advanced_rows(
                     .border_color(hsla(t.edge(0.72)))
                     .bg(hsla(css_fade(t.background, 0.44)))
                     .text_color(hsla(css_mix(t.foreground, 0.88, t.muted)))
-                    .child(short_id(&token)),
-                token.clone(),
+                    .child(if crate::app::screenshot_mode::screenshot_mode_on() {
+                        "••••••••".to_string()
+                    } else {
+                        short_id(&token)
+                    }),
+                if crate::app::screenshot_mode::screenshot_mode_on() {
+                    "••••••••".to_string()
+                } else {
+                    token.clone()
+                },
             ))
             .child(copy_icon_button(
                 tab,
@@ -398,8 +417,10 @@ fn advanced_rows(
     let binary_value = match binary {
         Some((short, full)) => row_value(t, true)
             .child(full_value_tooltip(
-                div().id("remote-easy-connect-binary").child(short),
-                full,
+                div()
+                    .id("remote-easy-connect-binary")
+                    .child(on_screen(short)),
+                on_screen(full).to_string(),
             ))
             .into_any_element(),
         None => row_value(t, true)
@@ -464,7 +485,7 @@ fn advanced_rows(
                     div().whitespace_nowrap().child(if line.is_empty() {
                         " ".to_string()
                     } else {
-                        line.to_string()
+                        on_screen(line.to_string()).to_string()
                     })
                 }))
                 .into_any_element(),

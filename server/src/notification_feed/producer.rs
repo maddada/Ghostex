@@ -49,6 +49,16 @@ pub(crate) fn observe_agent_activity_result(
     // A GBot's chat that finished a turn adds a line to the bot's daily log.
     if let Some(session) = result.get("session") {
         crate::gbots::observe_gbot_activity(&state.paths, previous, next, activity, session);
+        // ...and, once it stays quiet, a reflection that saves what it learned (gbots/memory/reflect.rs).
+        crate::gbots::observe_gbot_reflection(state, previous, next, activity, session);
+        // Automations with an event trigger (server/src/automations/events.rs).
+        crate::automations::observe_session_activity(
+            previous,
+            next,
+            activity,
+            session,
+            params.get("event").and_then(Value::as_str) == Some("bell"),
+        );
     }
     // A thread's finished turn stored as already seen (Workers Off, Q3241 in
     // server/src/worker_alerts.rs) has no row; a phone whose own Workers choice is on still hears.
@@ -93,6 +103,15 @@ pub(crate) fn observe_agent_activity_result(
         return;
     };
     let outcome = if entered_attention {
+        if let (Some(event_id), Some(message)) = (
+            activity.get("attentionEventId").and_then(Value::as_str),
+            params
+                .get("lastAssistantMessage")
+                .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty()),
+        ) {
+            crate::presentation::handover_asks::remember_hook_reply(session_id, event_id, message);
+        }
         record_attention_row(state, session, project_id, session_id, activity, params)
     } else {
         record_attention_left(state, session_id, explicitly_acknowledged)
@@ -192,26 +211,25 @@ fn record_attention_row(
     }
     // CDXC:Notifications 2026-11-14 (server/src/worker_alerts.rs): a coordinator's thread's own
     // news (its finished turn, Q3241; its question card, Q3244) is the coordinator's: no row while
-    // Workers is Off, and its push follows the phone's Workers choice. What only the user can do
-    // in it (an approval, a permission, a bell) is the user's, and opens the coordinator (Q3243).
+    // Workers is Off, and its push follows the phone's Workers choice (with worker questions also
+    // following Questions when the phone turns on Include worker questions). What only the user
+    // can do in it (an approval, a permission, a bell) is the user's, and opens the coordinator
+    // (Q3243).
     // CDXC:Notifications 2026-12-06 DECISION (server/src/worker_alerts.rs `is_worker_session`):
     // Finished rows are suppressed for every worker thread (local open, local resolved, and
     // threads started by a coordinator on another computer via `remoteCoordinatorThreadOf` /
     // `coordinatorThread`).
+    let needs_input_alert_kind = (kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT)
+        .then(|| crate::push::classify_needs_input(session));
     let coordinator = crate::worker_alerts::worker_coordinator(&db, project_id, session_id);
     let is_thread = coordinator.is_some() || crate::worker_alerts::is_worker_session(&db, session);
     let worker_news = (is_thread && kind == NOTIFICATION_FEED_KIND_FINISHED)
         || (coordinator.is_some()
-            && kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT
-            && crate::session_approval::session_has_question(session)
-            && !crate::session_approval::session_awaits_reported_approval(
-                session,
-                &crate::presentation::now_iso(),
-            ));
+            && needs_input_alert_kind == Some(crate::push::message::AlertKind::Question));
     let worker_alert_kind = if kind == NOTIFICATION_FEED_KIND_FINISHED {
         crate::push::message::AlertKind::ThreadReport
     } else {
-        crate::push::message::AlertKind::NeedsInput
+        crate::push::message::AlertKind::Question
     };
     let workers = crate::worker_alerts::worker_alerts();
     if worker_news && !workers.rows() {
@@ -274,6 +292,8 @@ fn record_attention_row(
                         NOTIFICATION_FEED_KIND_FINISHED => {
                             crate::push::message::AlertKind::Finished
                         }
+                        NOTIFICATION_FEED_KIND_NEEDS_INPUT => needs_input_alert_kind
+                            .unwrap_or(crate::push::message::AlertKind::NeedsInput),
                         _ => crate::push::message::AlertKind::NeedsInput,
                     };
                     if kind != NOTIFICATION_FEED_KIND_BELL {
@@ -287,7 +307,17 @@ fn record_attention_row(
                         );
                     }
                 }
-                None => crate::push::announce_feed_row(state, &repository, session, &row),
+                None => match needs_input_alert_kind {
+                    Some(alert_kind) => crate::push::announce_feed_row_as(
+                        state,
+                        &repository,
+                        session,
+                        &row,
+                        alert_kind,
+                        crate::push::PushRoute::default(),
+                    ),
+                    None => crate::push::announce_feed_row(state, &repository, session, &row),
+                },
             }
         }
     }
@@ -371,7 +401,7 @@ fn attention_row_alert_verdict(
             push_alerts: false,
         };
     }
-    // A finished reply that landed while the user was viewing that chat in a focused Ghostex
+    // A finished reply that landed while the user was there, viewing that chat in a focused Ghostex
     // window (`quietWhileViewing` -> `attention.alerts == false`) writes its bell row already read
     // so it does not light the bell or dock badge, while phone pushes still go through
     // `push/runtime.rs`'s `quietPhoneWhileActive` 2-minute interaction gate (so walking away with

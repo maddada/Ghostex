@@ -156,7 +156,10 @@ impl GhostexGpuiApp {
                     .flex_shrink_1()
                     .flex_basis(relative(0.0))
                     .h_full()
-                    .min_w(px(WORKAREA_VIEW_PANEL_MIN_WIDTH))
+                    // The split ratio keeps the view's 455pt minimum whenever the window has room
+                    // (`workarea_split_ratio_for_span`); a hard minimum here ran the panel past the
+                    // window's right edge in a window too narrow for both columns.
+                    .min_w_0()
                     .min_h_0()
                     .overflow_hidden()
                     .child(

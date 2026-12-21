@@ -204,6 +204,10 @@ pub fn compute_context_meter(
             .map(|item| {
                 let mut masked = item.clone();
                 masked.value = text(&item.value);
+                // Styled runs carry the unmasked text, so a line the mask changed shows plain.
+                if masked.value != item.value {
+                    masked.spans = None;
+                }
                 masked.to_json()
             })
             .collect::<Vec<_>>(),

@@ -11,7 +11,6 @@
 //! (rather than the page calling `window.close()` after the hand-off), so the answers are with the
 //! app before the page goes away.
 
-use ghostex_gx_core::pending_actions::{PendingAction, page_action_kind};
 use gpui::{Context, Entity, Window};
 use serde_json::Value;
 
@@ -20,11 +19,13 @@ use crate::app::element::CefSurface;
 use crate::app::page_dictation::{PAGE_DICTATION_BRIDGE_SCRIPT, PageDictation, PageShown};
 
 /// Added to every document the page window loads, with the page bridge's queue.
-const PAGE_SUBMIT_SCRIPT: &str = include_str!("page_submit.js");
+pub(crate) const PAGE_SUBMIT_SCRIPT: &str = include_str!("page_submit.js");
 
 impl GpuiVisualPageModalWindow {
     /// Installs the page's one bridge, for Dictate (where the app dictates) and for Send and
     /// Archive, and reads it while the page lives.
+    ///
+    /// CDXC:Dictate 2026-12-13 WHY: Toggle and Restore check PageShown, which reads this modal. Dispatch them in bridge order outside the modal update to avoid a second borrow (#1607).
     pub(super) fn install_page_bridge(
         &mut self,
         surface: &Entity<CefSurface>,
@@ -38,22 +39,40 @@ impl GpuiVisualPageModalWindow {
         } else {
             PAGE_SUBMIT_SCRIPT.to_string()
         };
+        let (permit, video) = CefSurface::video_bridge();
+        let script = format!("{script}\n{video}");
         let Some(mut bridge) = CefSurface::install_page_bridge(surface, &script, cx) else {
             return;
         };
+        let handle_dictation = dictation.as_ref().map(PageDictation::message_handler);
         self.dictation = dictation;
         self._page_bridge = Some(cx.spawn_in(window, async move |this, cx| {
             while let Some(message) = bridge.next().await {
                 let Ok(message) = serde_json::from_str::<Value>(&message) else {
                     continue;
                 };
+                if message["type"] == "dictate" {
+                    if let Some(handle) = &handle_dictation
+                        && cx.update(|_, cx| handle(&message, cx)).is_err()
+                    {
+                        return;
+                    }
+                    continue;
+                }
                 let alive = this.update_in(cx, |this, window, cx| match message["type"].as_str() {
-                    Some("submit") => this.hand_off_answers(&message, window, cx),
-                    Some("dictate") => {
-                        if let Some(dictation) = &this.dictation {
-                            dictation.take_message(&message, cx);
+                    None if message["permit"].as_str() == Some(&permit)
+                        && message["payload"]["type"] == "liveVideo" =>
+                    {
+                        if !this.hidden
+                            && let Some(surface) = &this.surface
+                        {
+                            surface.update(cx, |view, cx| {
+                                view.video_message(&this.url, &message["payload"], window, cx)
+                            });
                         }
                     }
+                    Some("submit") => this.hand_off_answers(&message, window, cx),
+                    Some("htmlReady") => this.html_arrived(message["path"].as_str(), cx),
                     _ => {}
                 });
                 if alive.is_err() {
@@ -86,35 +105,21 @@ impl GpuiVisualPageModalWindow {
         } else {
             page_title.to_string()
         };
-        let address = self
-            .url
-            .split(['?', '#'])
-            .next()
-            .unwrap_or(&self.url)
-            .trim_end_matches('/');
-        let action = PendingAction {
-            id: format!(
-                "page\u{1f}{}\u{1f}{page_id}",
-                machine_id.as_deref().unwrap_or("local")
-            ),
-            kind: page_action_kind(body),
+        crate::app::pending_actions::enqueue_live_page_submit(
+            &page_id,
+            &self.url,
+            body,
             subject,
-            machine_id,
-            url: format!("{address}/answers"),
-            body: body.to_string(),
-            created_at_ms: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_millis() as i64)
-                .unwrap_or_default(),
-            attempts: 0,
-            failure: None,
-        };
-        crate::app::pending_actions::enqueue(action, cx);
+            machine_id.clone(),
+            cx,
+        );
         // The page answered: its pill and question counts go with the window.
         self.page_answered = Some(true);
         let modal = cx.weak_entity();
         let own_window = gpui::Window::window_handle(window);
         cx.spawn(async move |_, cx| {
+            crate::app::pending_actions::wait_for_page_hidden_and_painted(page_id, machine_id, cx)
+                .await;
             super::fade_out_and_close(modal, own_window, cx).await;
         })
         .detach();

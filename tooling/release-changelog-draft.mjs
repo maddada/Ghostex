@@ -367,18 +367,19 @@ export function renderChangelogSection({ commits, date, primaryAuthor, version }
   );
   for (const scope of scopes) {
     const members = changes.filter((commit) => (commit.scope ?? '') === scope);
-    lines.push('', scopeHeading(scope), ...members.map((commit) => renderBullet(commit, primaryAuthor)));
+    lines.push('', scopeHeading(scope), '', ...members.map((commit) => renderBullet(commit, primaryAuthor)));
   }
   const fixes = commits
     .filter((commit) => commit.bucket === 'fix')
     .sort((left, right) => (left.scope ?? '~').localeCompare(right.scope ?? '~'));
   if (fixes.length > 0) {
-    lines.push('', fixesHeading, ...fixes.map((commit) => renderBullet(commit, primaryAuthor)));
+    lines.push('', fixesHeading, '', ...fixes.map((commit) => renderBullet(commit, primaryAuthor)));
   }
   if (scopes.length === 0 && fixes.length === 0) {
     lines.push(
       '',
       noScopeHeading,
+      '',
       '- TODO: no commit was classified as user-facing. Write the release headline here before this ships.'
     );
   }

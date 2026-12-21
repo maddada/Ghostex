@@ -201,6 +201,11 @@ pub enum OpenTarget {
         line: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         column: Option<u32>,
+        /// For a relative path: the folders of files the chat's tool calls named, newest first
+        /// (`transcript::touched_folders`), where the host looks for it when it is not under the
+        /// project or the working folder (GitHub #1583). Hosts that predate it ignore it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        near: Vec<String>,
     },
 }
 

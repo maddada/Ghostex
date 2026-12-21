@@ -60,15 +60,14 @@ pub(crate) fn newest_reply_markdown(session: &Value) -> Option<String> {
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    let SessionChatTailPage::Page { messages, .. } =
-        crate::session_chat::read_session_chat_tail_page(
-            transcript_agent,
-            &path,
-            NOTIFICATION_BODY_SCAN_LIMIT,
-            None,
-        )
-        .ok()?
-    else {
+    let page = crate::session_chat::read_session_chat_tail_page(
+        transcript_agent,
+        &path,
+        NOTIFICATION_BODY_SCAN_LIMIT,
+        None,
+    )
+    .ok()?;
+    let SessionChatTailPage::Page { messages, .. } = &*page else {
         return None;
     };
     let text_of = |message: &crate::session_chat::SessionChatMessage| {
@@ -86,7 +85,7 @@ pub(crate) fn newest_reply_markdown(session: &Value) -> Option<String> {
     let (message, text) = messages
         .iter()
         .rev()
-        .filter(|message| !message.queued)
+        .filter(|message| !message.queued && message.role != SessionChatRole::System)
         .map(|message| (message, text_of(message)))
         .find(|(_, text)| !text.is_empty())?;
     (message.role == SessionChatRole::Assistant).then_some(text)
@@ -143,6 +142,23 @@ pub(crate) fn finished_turn_reply(session: &Value, reported_ms: Option<i64>) -> 
     }
 }
 
+/// Transcript rows read back for turns that ended since the last report: a turn's tool rows count,
+/// so this reaches further than the newest reply needs.
+const EARLIER_TURNS_SCAN_LIMIT: usize = 400;
+
+/// The final replies of turns that ended after `since_ms` other than the newest turn, oldest first
+/// (`coordinators::earlier_turn_replies`, GitHub #1525).
+pub(crate) fn unreported_earlier_turns(session: &Value, since_ms: i64) -> Vec<String> {
+    let Some(messages) = tail_messages_within(session, EARLIER_TURNS_SCAN_LIMIT) else {
+        return Vec::new();
+    };
+    let rows: Vec<_> = messages
+        .iter()
+        .map(crate::coordinators::earlier_turn_row)
+        .collect();
+    crate::coordinators::earlier_turn_replies(&rows, |row| row.at.is_some_and(|at| at > since_ms))
+}
+
 fn reply_text(message: &crate::session_chat::SessionChatMessage, separator: &str) -> String {
     message
         .blocks
@@ -174,13 +190,13 @@ pub(crate) fn tail_messages_within(
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    let SessionChatTailPage::Page { messages, .. } =
+    let page =
         crate::session_chat::read_session_chat_tail_page(transcript_agent, &path, limit, None)
-            .ok()?
-    else {
+            .ok()?;
+    let SessionChatTailPage::Page { messages, .. } = &*page else {
         return None;
     };
-    Some(messages)
+    Some(messages.clone())
 }
 
 fn last_assistant_message_joined(

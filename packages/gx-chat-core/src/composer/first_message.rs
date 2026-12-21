@@ -41,12 +41,14 @@ pub const COLLAPSED_LINES: u64 = 2;
 ///
 /// CDXC:Coordinators 2026-11-18 DECISION:
 /// User (follow-up to GitHub #658): the first-message card shows "This model might give a degraded experience." with a confirm control while the chosen model is one the model picker flags as low-end (gx-protocol `coordinator_model_may_degrade`). Start stays disabled until the user confirms, and Enter with a request typed must not start it either; a model that is not flagged hides the line and enables Start. A confirm holds for the model and effort it was given on only, so switching to another flagged pick asks again.
+/// CDXC:Coordinators 2026-12-07 DECISION:
+/// User: the coordinator warning "must show only when Low effort is actually selected" (gx-protocol `coordinator_effort_may_degrade`), so the line names Low effort rather than the model.
 /// SEE-ALSO: apps/desktop/src/app/native_chat/first_message_card.rs and apps/mobile/app/src/chat/native/composer/FirstMessageCard.tsx (the line and its Confirm), packages/gx-chat-core/src/extras/coordinator_quality.rs (`degraded_choice`, the rule's reading of the chat's model and effort).
-pub const DEGRADED_TEXT: &str = "This model might give a degraded experience.";
+pub const DEGRADED_TEXT: &str = "Low effort might give a degraded experience.";
 pub const CONFIRM_LABEL: &str = "Confirm";
 pub const CONFIRMED_LABEL: &str = "Confirmed";
 /// Why Start and Enter wait (the send gate's reason, shown when Enter is pressed).
-pub const CONFIRM_FIRST: &str = "Confirm the model on the First message card before you start.";
+pub const CONFIRM_FIRST: &str = "Confirm the effort on the First message card before you start.";
 
 /// The card's own state in the chat.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -112,6 +114,21 @@ pub fn start_blocked(state: &ChatState) -> Option<&'static str> {
     (waiting(state) && unconfirmed_degraded(state).is_some()).then_some(CONFIRM_FIRST)
 }
 
+/// What the card shows of the message: the user's own request, without the coordinator's skill
+/// line it starts with (still sent; Start hands gxserver's whole message to the agent).
+///
+/// CDXC:Coordinators 2026-12-08 DECISION:
+/// User (Coordinator start card options, Q3 "Yes"): the First message card after New Coordinator… hides the hidden bootstrap line ("Read and adhere to this skill: run `ghostex coordinator guide`…") as the new-chat card does, and shows only the user's own request with Edit and Start: "the user doesn't need to know about the 1st message we're attaching". A message that is only that line shows no text.
+/// SEE-ALSO: apps/desktop/src/app/native_chat/first_message_card.rs and apps/mobile/app/src/chat/native/composer/FirstMessageCard.tsx draw `text`/`preview` as given.
+fn shown_text(text: &str) -> &str {
+    let Some(rest) = text.strip_prefix(crate::composer::skill_invocation::SKILL_LINE_PREFIX) else {
+        return text;
+    };
+    rest.split_once('\n')
+        .map_or("", |(_, request)| request)
+        .trim_start_matches(['\n', '\r'])
+}
+
 /// The card, or `None` while no first message waits (or once Start has gone out).
 pub fn card(state: &ChatState) -> Option<Value> {
     let message = message(state)?;
@@ -123,16 +140,17 @@ pub fn card(state: &ChatState) -> Option<Value> {
     {
         return None;
     }
-    let text = message
-        .get("text")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let text = shown_text(
+        message
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
     let in_box = matches!(
         message.get("state").and_then(Value::as_str),
         Some("typed" | "lifted")
     );
-    // The collapsed card shows the message without its blank lines, so the skill line's blank
-    // line does not take one of its two lines from the request under it.
+    // The collapsed card shows the message without its blank lines.
     let preview = text
         .lines()
         .filter(|line| !line.trim().is_empty())

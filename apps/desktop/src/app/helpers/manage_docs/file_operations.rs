@@ -53,7 +53,7 @@ pub(crate) fn manage_project_file_preview_with_baseline(
         .and_then(|name| name.to_str())
         .unwrap_or("")
         .to_string();
-    if size > MANAGE_FILE_PREVIEW_MAX_BYTES && manage_file_opens_in_markdown_editor(&name) {
+    if size > MANAGE_FILE_PREVIEW_MAX_BYTES {
         return Ok(manage_unsupported_file_preview(
             "File is too large to preview.",
             &name,
@@ -195,7 +195,7 @@ pub(crate) fn manage_save_project_file(
     ));
     fs::write(&temp, content).map_err(|_| "Could not save project file.".to_string())?;
     fs::rename(&temp, &target).map_err(|_| "Could not save project file.".to_string())?;
-    manage_project_file_preview(context, Some(&path.outer))
+    manage_project_file_preview_with_baseline(context, Some(&path.outer), false)
 }
 
 pub(crate) fn manage_rename_project_file(
@@ -238,7 +238,11 @@ pub(crate) fn manage_rename_project_file(
     }
     if source_path.outer == destination_path.outer {
         if !source_is_directory {
-            return manage_project_file_preview(context, Some(&source_path.outer));
+            return manage_project_file_preview_with_baseline(
+                context,
+                Some(&source_path.outer),
+                false,
+            );
         }
         return Ok(serde_json::Value::Null);
     }
@@ -251,7 +255,7 @@ pub(crate) fn manage_rename_project_file(
     if source_is_directory {
         return Ok(serde_json::Value::Null);
     }
-    manage_project_file_preview(context, Some(&destination_path.outer))
+    manage_project_file_preview_with_baseline(context, Some(&destination_path.outer), false)
 }
 
 pub(crate) fn manage_delete_project_file(
@@ -319,7 +323,7 @@ pub(crate) fn manage_duplicate_project_file(
         return Err("A file with that name already exists.".to_string());
     }
     fs::copy(&source, &destination).map_err(|_| "Could not duplicate file.".to_string())?;
-    manage_project_file_preview(context, Some(&destination_path.outer))
+    manage_project_file_preview_with_baseline(context, Some(&destination_path.outer), false)
 }
 
 pub(crate) fn manage_create_project_folder(
@@ -379,7 +383,11 @@ pub(crate) fn manage_move_project_item(
             .map(|metadata| !metadata.is_dir())
             .unwrap_or(false);
         if is_file {
-            return manage_project_file_preview(context, Some(&source_path.outer));
+            return manage_project_file_preview_with_baseline(
+                context,
+                Some(&source_path.outer),
+                false,
+            );
         }
         return Ok(serde_json::Value::Null);
     }
@@ -408,7 +416,7 @@ pub(crate) fn manage_move_project_item(
     if source_is_directory {
         return Ok(serde_json::Value::Null);
     }
-    manage_project_file_preview(context, Some(&destination_path.outer))
+    manage_project_file_preview_with_baseline(context, Some(&destination_path.outer), false)
 }
 
 /// macOS `manageFileOperationURL` parity: resolve symlinks for the escape

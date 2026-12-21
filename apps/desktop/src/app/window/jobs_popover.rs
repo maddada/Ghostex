@@ -51,12 +51,19 @@ impl JobsPopoverPanel {
         cx.notify();
     }
 
+    /// CDXC:BackgroundJobs 2026-12-09 WHY:
+    /// Issue #1465: Retry on a failed clone crashed the app. The app hands the panel its new rows
+    /// (`background_jobs_changed`) on every job move, so calling it from inside the panel's own
+    /// click update re-entered the panel. The action runs once the panel's update has ended.
     fn act(&mut self, action: JobsAction, cx: &mut gpui::Context<Self>) {
-        let _ = self.main_app.update(cx, |app, cx| match action {
-            JobsAction::Cancel(id) => app.background_job_cancel(id, cx),
-            JobsAction::Retry(id) => app.background_job_retry(id, cx),
-            JobsAction::Dismiss(id) => app.background_job_dismiss(id, cx),
-            JobsAction::RunInTerminal(id) => app.background_job_run_in_terminal(id, cx),
+        let main_app = self.main_app.clone();
+        cx.defer(move |cx| {
+            let _ = main_app.update(cx, |app, cx| match action {
+                JobsAction::Cancel(id) => app.background_job_cancel(id, cx),
+                JobsAction::Retry(id) => app.background_job_retry(id, cx),
+                JobsAction::Dismiss(id) => app.background_job_dismiss(id, cx),
+                JobsAction::RunInTerminal(id) => app.background_job_run_in_terminal(id, cx),
+            });
         });
     }
 }
@@ -85,14 +92,16 @@ impl Render for JobsPopoverPanel {
                     .height
                     .as_f32()
                     .clamp(60.0, JOBS_POPOVER_MAX_HEIGHT);
+                let reveal_app = main_app.clone();
                 crate::app::window::popup_frame::fit_popup_window_to_content(
                     height,
                     true,
                     &hold,
+                    &main_app,
                     window,
                     cx,
                     move |cx| {
-                        let _ = main_app.update(cx, |app, cx| {
+                        let _ = reveal_app.update(cx, |app, cx| {
                             app.reveal_titlebar_popup(GpuiTitlebarPopupKind::Jobs, cx)
                         });
                     },

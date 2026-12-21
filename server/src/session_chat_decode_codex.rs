@@ -17,6 +17,15 @@ pub fn decode_codex_transcript_line(line: &str, fallback_id: &str) -> Option<Ses
         .map(crate::chat_import::continued::hide_lead_in)
 }
 
+/// Same as [`decode_codex_transcript_line`] for a record the caller already parsed.
+pub(crate) fn decode_codex_transcript_record(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    decode_codex_transcript_record_raw(record, fallback_id)
+        .map(crate::chat_import::continued::hide_lead_in)
+}
+
 /// [`decode_codex_transcript_line`] with the lead-in left in, for reading which history a
 /// rollout continues (session_chat_fork_stitch.rs).
 pub(crate) fn decode_codex_transcript_line_raw(
@@ -24,6 +33,13 @@ pub(crate) fn decode_codex_transcript_line_raw(
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
     let record = parse_json_object(line)?;
+    decode_codex_transcript_record_raw(&record, fallback_id)
+}
+
+fn decode_codex_transcript_record_raw(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
     let payload = as_record(record.get("payload"))?;
     let timestamp = parse_timestamp(record.get("timestamp"));
     let base_id = extract_string(payload.get("id")).unwrap_or_else(|| fallback_id.to_string());
@@ -63,13 +79,14 @@ fn codex_response_item(
     id: String,
     timestamp: Option<i64>,
 ) -> Option<SessionChatMessage> {
+    let turn_id = extract_string(payload.get("turn_id"));
     let transcript_message = |role, blocks| SessionChatMessage {
         id: id.clone(),
         role,
         blocks,
         timestamp,
         source: SessionChatSource::Transcript,
-        turn_id: None,
+        turn_id: turn_id.clone(),
         byte_offset: None,
         async_questions: None,
         queued: false,
@@ -202,13 +219,14 @@ fn codex_event_message(
     id: String,
     timestamp: Option<i64>,
 ) -> Option<SessionChatMessage> {
+    let turn_id = extract_string(payload.get("turn_id"));
     let transcript_message = |role, blocks| SessionChatMessage {
         id: id.clone(),
         role,
         blocks,
         timestamp,
         source: SessionChatSource::Transcript,
-        turn_id: None,
+        turn_id: turn_id.clone(),
         byte_offset: None,
         async_questions: None,
         queued: false,
@@ -281,7 +299,7 @@ fn codex_event_message(
                     ],
                     timestamp,
                     source: SessionChatSource::Transcript,
-                    turn_id: None,
+                    turn_id,
                     byte_offset: None,
                     async_questions: None,
                     queued: false,
@@ -332,7 +350,7 @@ fn codex_event_message(
                     ))],
                     timestamp,
                     source: SessionChatSource::Transcript,
-                    turn_id: None,
+                    turn_id,
                     byte_offset: None,
                     async_questions: None,
                     queued: false,
@@ -385,7 +403,7 @@ fn codex_event_message(
                     blocks,
                     timestamp,
                     source: SessionChatSource::Transcript,
-                    turn_id: None,
+                    turn_id,
                     byte_offset: None,
                     async_questions: None,
                     queued: false,
@@ -426,7 +444,7 @@ fn codex_event_message(
                     blocks: vec![text_block(CONTEXT_COMPACTED_STATUS_TEXT)],
                     timestamp,
                     source: SessionChatSource::Transcript,
-                    turn_id: None,
+                    turn_id,
                     byte_offset: None,
                     async_questions: None,
                     queued: false,
@@ -445,7 +463,7 @@ fn codex_event_message(
                     blocks: vec![text_block(text.trim_end().to_string())],
                     timestamp,
                     source: SessionChatSource::Transcript,
-                    turn_id: None,
+                    turn_id,
                     byte_offset: None,
                     async_questions: None,
                     queued: false,
@@ -500,7 +518,7 @@ fn codex_event_message(
                 blocks,
                 timestamp,
                 source: SessionChatSource::Transcript,
-                turn_id: None,
+                turn_id,
                 byte_offset: None,
                 async_questions,
                 queued: false,
@@ -819,7 +837,14 @@ pub fn decode_codex_turn_lifecycle(
     line: &str,
     fallback_id: &str,
 ) -> Option<SessionChatTurnLifecycle> {
-    let record = parse_json_object(line)?;
+    decode_codex_turn_lifecycle_record(&parse_json_object(line)?, fallback_id)
+}
+
+/// Same as [`decode_codex_turn_lifecycle`] for a record the caller already parsed.
+pub(crate) fn decode_codex_turn_lifecycle_record(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+) -> Option<SessionChatTurnLifecycle> {
     if record.get("type").and_then(Value::as_str) != Some("event_msg") {
         return None;
     }

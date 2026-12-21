@@ -42,9 +42,29 @@ const BLOCKING_STOP_HOOK_AGENTS: &[&str] = &["claude", "openclaude", "codex"];
 /// Non-empty prose line threshold (outside fenced code blocks) that counts as "over a few lines".
 const LONG_REPLY_LINES: usize = 8;
 
-/// Prose character threshold (outside fenced code blocks) that counts as a long text wall even
-/// when written in fewer paragraphs.
+/// Tighter prose line ceiling for Coordinator v2 chat replies (CDXC:Coordinators 2026-12-18,
+/// Q1123/Q1125 `inbox-plus-instant-qa` + `acp-reply-guard`): v2 coordinators keep chat to 1-line
+/// start confirmations and 1-2 line instant Q&A, putting longer answers and status updates in Inbox.
+const LONG_REPLY_LINES_V2_COORDINATOR: usize = 4;
+
+/// Tighter visible prose character ceiling for Coordinator v2 chat replies.
+const LONG_REPLY_CHARS_V2_COORDINATOR: usize = 420;
+
+/// Prose character threshold (outside fenced code blocks) for Coordinator v1 replies.
 pub(crate) const LONG_REPLY_CHARS: usize = 600;
+
+/// Prose character threshold (outside fenced code blocks, counting visible Markdown link labels
+/// rather than raw URLs) for Coordinator v2 replies (GitHub #1534, user pick
+/// `fix-v2-defaults-only` on Q1081).
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// GitHub #1534 (@cagatay-io): 600 raw chars counted full Markdown URLs and blocked normal 4-line
+/// German answers, while worker threads without `item done` were still forced to build HTML status
+/// pages. User picked `fix-v2-defaults-only` (Q1081, no v1 changes and no new settings UI): on
+/// Coordinator v2, strip Markdown link URL targets before counting chars, raise the v2 ceiling to
+/// 1,000 chars (keeping 8 lines), and stop forcing v2 worker threads to build status pages on
+/// ordinary replies unless the task explicitly requested `--page "<title>"`.
+pub(crate) const LONG_REPLY_CHARS_V2: usize = 1_000;
 
 /// Fallback cooldown for the once-per-turn loop guard when a session has no `workingStartedAt`.
 const FALLBACK_TURN_LOCK: Duration = Duration::from_secs(60);
@@ -267,9 +287,136 @@ pub(crate) fn hook_stop_block(
     None
 }
 
+/// Returns the v2 coordinator key owning `(project_id, session_id)` (itself for a v2 coordinator,
+/// or its parent coordinator for a v2 worker thread), or `None` for v1 sessions.
+fn v2_coordinator_key_for(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    role: StopRole,
+) -> Option<(String, String)> {
+    match role {
+        StopRole::Coordinator => {
+            let key = (project_id.to_string(), session_id.to_string());
+            super::v2_rollout::is_coordinator_v2(db, &key).then_some(key)
+        }
+        StopRole::Thread => {
+            let thread = read_thread(db, project_id, session_id).ok()??;
+            let coord_key = (thread.coordinator_project_id, thread.coordinator_session_id);
+            super::v2_rollout::is_coordinator_v2(db, &coord_key).then_some(coord_key)
+        }
+    }
+}
+
+/// The per-project switches (project_checks.rs) of the coordinator `(project_id, session_id)`
+/// belongs to: its own project, or for a thread its coordinator's.
+fn reply_checks_for(
+    state: &AppState,
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    role: StopRole,
+) -> super::ProjectChecks {
+    let coordinator_project = match role {
+        StopRole::Coordinator => project_id.to_string(),
+        StopRole::Thread => read_thread(db, project_id, session_id)
+            .ok()
+            .flatten()
+            .map_or_else(
+                || project_id.to_string(),
+                |thread| thread.coordinator_project_id,
+            ),
+    };
+    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+    let coord_sid = match role {
+        StopRole::Coordinator => session_id.to_string(),
+        StopRole::Thread => read_thread(db, project_id, session_id)
+            .ok()
+            .flatten()
+            .map(|t| t.coordinator_session_id)
+            .unwrap_or_default(),
+    };
+    super::control::checks(&state.paths, &repository, &coordinator_project, &coord_sid)
+}
+
+/// Whether `reply` is long under the limits in effect: the project's own (project_checks.rs),
+/// else Ghostex's for the coordinator's version.
+fn is_long_reply_for(reply: &str, role: StopRole, v2: bool, checks: &super::ProjectChecks) -> bool {
+    match (checks.max_lines, checks.max_chars) {
+        (None, None) if v2 => is_long_reply_without_page_for_v2(reply, role),
+        (None, None) => is_long_reply_without_page(reply, role),
+        (lines, chars) => is_long_reply_without_page_with_limit(
+            reply,
+            role,
+            lines.unwrap_or(LONG_REPLY_LINES),
+            chars.unwrap_or(if v2 {
+                LONG_REPLY_CHARS_V2
+            } else {
+                LONG_REPLY_CHARS
+            }),
+            v2,
+            false,
+        ),
+    }
+}
+
 /// Checks whether a coordinator or thread reply is long with no Live page attached.
 fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
-    if !is_long_reply_without_page(ctx.reply, ctx.role) {
+    let checks = reply_checks_for(ctx.state, ctx.db, ctx.project_id, ctx.session_id, ctx.role);
+    if !checks.reply_length_check {
+        return None;
+    }
+    let v2_coord = v2_coordinator_key_for(ctx.db, ctx.project_id, ctx.session_id, ctx.role);
+    // Coordinator v2 worker threads: do not force a Live status page on ordinary reports to the
+    // coordinator (they use `item done` for silent Done cards); only block when the task
+    // explicitly requested a named `--page "<title>"` that has not been shown yet (GitHub #1534).
+    if ctx.role == StopRole::Thread {
+        if let Some(ref coord_key) = v2_coord {
+            if !is_long_reply_for(ctx.reply, ctx.role, true, &checks) {
+                return None;
+            }
+            if super::digest::peek_thread_handled_status(&(
+                ctx.project_id.to_string(),
+                ctx.session_id.to_string(),
+            )) || published_page_this_turn(
+                ctx.state,
+                ctx.db,
+                ctx.project_id,
+                ctx.session_id,
+                ctx.session,
+                ctx.role,
+            ) || reply_links_own_published_page(
+                ctx.state,
+                ctx.db,
+                ctx.project_id,
+                ctx.session_id,
+                ctx.session,
+                ctx.role,
+                ctx.reply,
+            ) {
+                return None;
+            }
+            // CDXC:Coordinators 2026-12-10 DECISION:
+            // User (W261 Q1219 "Ask for the page only when finishing"): a thread still at work (its
+            // reply has an In progress or Kicked off section) is not told to make its requested page
+            // at every long turn, which made thin early pages; `item done` still refuses to finish
+            // while the page is unshown.
+            if super::report_page::reply_still_working(ctx.reply) {
+                return None;
+            }
+            let thread_key = (ctx.project_id.to_string(), ctx.session_id.to_string());
+            if let Some(page_title) =
+                super::coming_pages::unshown_page_title_for_thread(ctx.db, coord_key, &thread_key)
+            {
+                return Some(format!(
+                    "This task asked for the Live page \"{page_title}\". Build it with `ghostex visual build` and publish it with `ghostex show <file.html>` before ending your turn."
+                ));
+            }
+            return None;
+        }
+    }
+
+    if !is_long_reply_for(ctx.reply, ctx.role, v2_coord.is_some(), &checks) {
         return None;
     }
     if ctx.role == StopRole::Thread
@@ -280,11 +427,37 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
     {
         return None;
     }
+    if published_page_this_turn(
+        ctx.state,
+        ctx.db,
+        ctx.project_id,
+        ctx.session_id,
+        ctx.session,
+        ctx.role,
+    ) || reply_links_own_published_page(
+        ctx.state,
+        ctx.db,
+        ctx.project_id,
+        ctx.session_id,
+        ctx.session,
+        ctx.role,
+        ctx.reply,
+    ) {
+        return None;
+    }
     let lines = prose_line_count(&without_code(ctx.reply));
     Some(match ctx.role {
-        StopRole::Coordinator => format!(
-            "Your reply is long ({lines} lines) with no Live page. Build a page from your items with `ghostex coordinator item page` (or write one and run `ghostex show <file.html>`), then reply with its ```visual block and a 1-2 line summary."
-        ),
+        StopRole::Coordinator => {
+            if v2_coord.is_some() {
+                format!(
+                    "Your reply is long ({lines} lines). Chat on Coordinator v2 is only for 1-line start confirmations (`Started: <what>.`) and 1-2 line instant Q&A. Put any catch or approval in Inbox > Pings (`item ask` / `needs-you add`), put longer answers or steps in Inbox (`ghostex coordinator answer \"<headline>\" --detail \"<markdown>\"` or a Live page with `ghostex show`), never write `Needs you:` / `Done:` / `Since last time:` sections in chat, and reply only `ok` on internal wakes."
+                )
+            } else {
+                format!(
+                    "Your reply is long ({lines} lines) with no Live page. Build a page from your items with `ghostex coordinator item page` (or write one and run `ghostex show <file.html>`), then reply with its ```visual block and a 1-2 line summary."
+                )
+            }
+        }
         StopRole::Thread => format!(
             "Your reply is long ({lines} lines) with no Live page. Build a v2 status page with `ghostex visual build` and publish it directly with `ghostex show <file.html>` (auto-checked and routed to the user's Statuses Inbox), then reply in 1-3 short lines."
         ),
@@ -314,27 +487,81 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     if read_converted_identity(&db, project_id, session_id).as_deref() == Some(identity.as_str()) {
         return;
     }
-    // Coordinators v2: auto-route any `💡 Suggestions` bullets in a coordinator's reply into
-    // Statuses as silent `Suggestion: <xyz>` items (deduplicated against existing statuses).
+    // Coordinators: each `💡` section of a coordinator's reply becomes one silent `Suggestion:` card
+    // under Statuses (`suggestion_cards`).
     if role == StopRole::Coordinator {
         extract_and_post_suggestions(state, &db, &repository, project_id, session_id, &reply);
     }
-    if !is_long_reply_without_page(&reply, role) {
+    let v2_coord = v2_coordinator_key_for(&db, project_id, session_id, role);
+    // Coordinator v2 worker threads do not auto-wrap ordinary coordinator reports into fallback
+    // status pages in the user's Inbox (GitHub #1534, Q1081).
+    if role == StopRole::Thread {
+        if let Some(coord_key) = &v2_coord {
+            let worker = (project_id.to_string(), session_id.to_string());
+            if super::progress_row::note_thread_progress(&db, coord_key, &worker, &reply) {
+                record_converted_identity(&db, project_id, session_id, &identity);
+            }
+            return;
+        }
+    }
+    let checks = reply_checks_for(state, &db, project_id, session_id, role);
+    if !checks.reply_length_check || !is_long_reply_for(&reply, role, v2_coord.is_some(), &checks) {
         return;
     }
-    // If this session already handled Statuses during this turn (worker `item done` auto-status,
-    // `needs-you status`, or a direct-published Live page), do not wrap its reply into a duplicate
-    // fallback report page.
+    // If this session already handled Inbox delivery during this turn (worker `item done`
+    // auto-status, `needs-you status`, or a direct-published status or question Live page), do not
+    // wrap its reply into a duplicate fallback status page (CDXC:Coordinators 2026-12-09 below).
     let worker_already_handled = role == StopRole::Thread
         && super::digest::peek_thread_handled_status(&(
             project_id.to_string(),
             session_id.to_string(),
         ));
     if worker_already_handled
-        || published_page_this_turn(state, &db, project_id, session_id, &session)
+        || published_page_this_turn(state, &db, project_id, session_id, &session, role)
+        || reply_links_own_published_page(
+            state, &db, project_id, session_id, &session, role, &reply,
+        )
     {
         record_converted_identity(&db, project_id, session_id, &identity);
         return;
+    }
+
+    // CDXC:Coordinators 2026-12-12 DECISION (Q1105-Q1107 `block-fallback-midstep`):
+    // User: "whenever he asks for something and it has a bunch of steps, the middle steps are also
+    // sending messages to him, which shouldn't appear in the inbox. We should only show a message in
+    // the inbox when the whole task is done." Never auto-wrap a long reply into an Inbox
+    // Finished/Seen status page when the reply signals remaining work or the thread's attached
+    // work item / multi-step group is still open.
+    if super::report_page::reply_still_working(&reply)
+        || super::report_page::reply_signals_remaining_work(&reply)
+    {
+        if role == StopRole::Thread {
+            if let Ok(Some(thread)) = read_thread(&db, project_id, session_id) {
+                let coord_key = (thread.coordinator_project_id, thread.coordinator_session_id);
+                let worker = (project_id.to_string(), session_id.to_string());
+                let _ = super::progress_row::note_thread_progress(&db, &coord_key, &worker, &reply);
+            }
+        }
+        record_converted_identity(&db, project_id, session_id, &identity);
+        return;
+    }
+    if role == StopRole::Thread {
+        if let Ok(Some(thread)) = read_thread(&db, project_id, session_id) {
+            let coord_key = (thread.coordinator_project_id, thread.coordinator_session_id);
+            if let Ok(all_items) = super::work::list_work_items(&db, &coord_key) {
+                if super::completion_gate::thread_midstep_hold_reason(
+                    &all_items, project_id, session_id,
+                )
+                .is_some()
+                {
+                    let worker = (project_id.to_string(), session_id.to_string());
+                    let _ =
+                        super::progress_row::note_thread_progress(&db, &coord_key, &worker, &reply);
+                    record_converted_identity(&db, project_id, session_id, &identity);
+                    return;
+                }
+            }
+        }
     }
 
     let session_title = session
@@ -363,6 +590,66 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     let (title, html) = match built {
         Ok(page) => page,
         Err(refusal) => {
+            // CDXC:Coordinators 2026-12-18 DECISION (Q1125 `acp-reply-guard`):
+            // Native Chat (ACP) coordinators skip `hook_stop_block` (`canBlockStop` is false), and
+            // heading-less coordinator answers fail `fallback_status_page` with "no title that says
+            // what happened". When a v2 coordinator writes a substantial direct answer to a user
+            // message (not an internal wake, not a `start-thread` turn, and with no status/ask/page
+            // already posted this turn), file a clean Markdown Inbox > Finished card automatically
+            // so the answer is never trapped only in chat (without risking blank HTML pages).
+            if role == StopRole::Coordinator
+                && v2_coord.is_some()
+                && should_auto_file_v2_answer_card(&db, &session, project_id, session_id, &reply)
+            {
+                if let Some(card_title) = derive_v2_answer_card_title(&reply, session_title) {
+                    let body = strip_v2_echo_footer(&reply);
+                    if !body.is_empty() {
+                        let (detail, details) = split_v2_answer_for_card(&body);
+                        let posted = crate::session_needs_you::add_auto_status_note_with_extras(
+                            state,
+                            &db,
+                            &repository,
+                            project_id,
+                            session_id,
+                            &card_title,
+                            &detail,
+                            "",
+                            "status",
+                            "",
+                            crate::session_needs_you::StatusNoteExtras {
+                                details,
+                                allow_same_title: true,
+                                ..Default::default()
+                            },
+                        );
+                        if let Some(tag) = posted {
+                            record_converted_identity(&db, project_id, session_id, &identity);
+                            let _ = state.logger.log_routine(
+                                crate::logging::DiagnosticLogScenario::AgentActivity,
+                                GxserverLogInput {
+                                    level: LogLevel::Info,
+                                    event: "coordinatorStopGuardAutoAnswerCard".to_string(),
+                                    server_id: Some(state.metadata.server_id.clone()),
+                                    request_id: None,
+                                    client: None,
+                                    duration_ms: None,
+                                    error: None,
+                                    details: Some(serde_json::json!({
+                                        "projectId": project_id,
+                                        "sessionId": session_id,
+                                        "tag": tag,
+                                        "title": card_title,
+                                    })),
+                                },
+                            );
+                            return;
+                        }
+                        // The card was not stored (the Inbox is full, or the store failed): the
+                        // reply is left unmarked so a later turn end can file it.
+                        return;
+                    }
+                }
+            }
             // The reply stays in the chat as it is; this reply is not tried again.
             record_converted_identity(&db, project_id, session_id, &identity);
             let _ = state.logger.log_routine(
@@ -452,8 +739,316 @@ fn auto_page_refusal(title: &str, html: &str) -> Option<String> {
 }
 
 /// Whether `reply` is a long text wall (over a few lines, over `LONG_REPLY_CHARS` prose chars, or
-/// containing a multi-row Markdown table) with no Live page or question form attached.
+/// containing a multi-row Markdown table) with no Live page or question form attached (v1 limits).
 pub(crate) fn is_long_reply_without_page(reply: &str, role: StopRole) -> bool {
+    is_long_reply_without_page_with_limit(
+        reply,
+        role,
+        LONG_REPLY_LINES,
+        LONG_REPLY_CHARS,
+        false,
+        true,
+    )
+}
+
+/// Same as [`is_long_reply_without_page`] with Coordinator v2 defaults (tighter 4-line / 420-char
+/// chat limits for v2 coordinators per Q1123/Q1125, keeping 8-line / 1,000-char limits for v2
+/// worker threads per GitHub #1534, counted over visible Markdown text with link URLs stripped).
+pub(crate) fn is_long_reply_without_page_for_v2(reply: &str, role: StopRole) -> bool {
+    let (lines, chars) = match role {
+        StopRole::Coordinator => (
+            LONG_REPLY_LINES_V2_COORDINATOR,
+            LONG_REPLY_CHARS_V2_COORDINATOR,
+        ),
+        StopRole::Thread => (LONG_REPLY_LINES, LONG_REPLY_CHARS_V2),
+    };
+    is_long_reply_without_page_with_limit(reply, role, lines, chars, true, true)
+}
+
+/// Decides whether a heading-less long v2 coordinator reply should be auto-filed as an Inbox >
+/// Finished status card on turn end (e.g. Native Chat / ACP direct answers to user questions).
+/// Returns false for internal wakes (handled by worker Inbox cards + drift), turns that launched
+/// threads, or turns that already posted a status note or ask.
+fn should_auto_file_v2_answer_card(
+    db: &Connection,
+    session: &Value,
+    project_id: &str,
+    session_id: &str,
+    reply: &str,
+) -> bool {
+    if super::is_quiet_ack_text(reply) {
+        return false;
+    }
+    let prose = without_code(reply);
+    let visible_chars = visible_markdown_text(prose.trim()).chars().count();
+    let line_count = prose_line_count(&prose);
+    if line_count < 5 && visible_chars < 450 {
+        return false;
+    }
+    let Some(messages) = crate::notification_feed::body::tail_messages_within(session, 30) else {
+        return false;
+    };
+    let join_text = |msg: &SessionChatMessage| {
+        msg.blocks
+            .iter()
+            .filter_map(|block| match block {
+                SessionChatBlock::Text { text } => Some(text.trim()),
+                _ => None,
+            })
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let Some(reply_idx) = messages.iter().rposition(|msg| {
+        msg.role == SessionChatRole::Assistant && !msg.queued && !join_text(msg).is_empty()
+    }) else {
+        return false;
+    };
+    let Some(prompt_idx) = messages[..reply_idx].iter().rposition(|msg| {
+        msg.role == SessionChatRole::User && !msg.queued && !join_text(msg).is_empty()
+    }) else {
+        return false;
+    };
+    // Never auto-file a Finished card on an internal wake (thread report/note/pipeline):
+    // workers already file their own Inbox results, and drift.rs reminds the coordinator to reply ok.
+    if super::is_internal_coordinator_wake_text(&join_text(&messages[prompt_idx])) {
+        return false;
+    }
+    // Never auto-file a Finished card if the coordinator already started a thread, posted an
+    // Inbox status/answer, or created an ask/ping during this turn.
+    for msg in &messages[prompt_idx + 1..=reply_idx] {
+        for block in &msg.blocks {
+            if let SessionChatBlock::ToolCall { name, input, .. } = block {
+                let lower_name = name.to_ascii_lowercase();
+                if lower_name.contains("bash")
+                    || lower_name.contains("shell")
+                    || lower_name.contains("exec")
+                {
+                    let raw = input.get("command").or_else(|| input.get("cmd"));
+                    let joined;
+                    let cmd = match raw {
+                        Some(Value::Array(parts)) => {
+                            joined = parts
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            joined.as_str()
+                        }
+                        Some(value) => value.as_str().unwrap_or_default(),
+                        None => "",
+                    };
+                    // A command that only names one of these (`rg 'coordinator answer'`) posts
+                    // nothing, so only a step that runs it counts.
+                    if runs_ghostex_verb(
+                        cmd,
+                        &[
+                            "coordinator start-thread",
+                            "needs-you status",
+                            "needs-you answer",
+                            "coordinator answer",
+                            "needs-you add",
+                            "coordinator item ask",
+                            "coordinator item done",
+                            "show",
+                        ],
+                    ) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    // Also skip if any status note or ask was recorded on this session after the turn started.
+    let turn_started = session
+        .pointer("/runtimeSettings/agentActivity/workingStartedAt")
+        .or_else(|| session.pointer("/runtimeSettings/workingStartedAt"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !turn_started.is_empty() {
+        let record = crate::session_needs_you::NeedsYouRecord::of(session);
+        if record
+            .statuses
+            .iter()
+            .any(|s| s.sent_at.as_str() >= turn_started)
+            || record
+                .open
+                .iter()
+                .any(|item| item.asked_at.as_str() >= turn_started)
+        {
+            return false;
+        }
+        if super::work::list_work_items(db, &(project_id.to_string(), session_id.to_string()))
+            .is_ok_and(|items| {
+                items.iter().any(|item| {
+                    item.asks
+                        .iter()
+                        .any(|ask| ask.asked_at.as_str() >= turn_started)
+                })
+            })
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether one of the shell `command`'s steps (split at `&&`, `||`, `;`, `|` and new lines) runs
+/// `ghostex <verb>` for one of `verbs`, rather than only mentioning it in an argument.
+fn runs_ghostex_verb(command: &str, verbs: &[&str]) -> bool {
+    // A step may sit inside `bash -lc "…"`, behind `VAR=value` settings, or name the binary by path.
+    let ghostex_rest = |step: &str| -> Option<String> {
+        let words: Vec<&str> = step
+            .split_whitespace()
+            .map(|word| word.trim_matches(['"', '\'', '(', ')']))
+            .collect();
+        let at = words
+            .iter()
+            .position(|word| *word == "ghostex" || word.ends_with("/ghostex"))?;
+        words[..at]
+            .iter()
+            .all(|word| {
+                word.contains('=')
+                    || matches!(*word, "env" | "command" | "exec" | "sudo" | "-c" | "-lc")
+                    || word.ends_with("sh")
+            })
+            .then(|| words[at + 1..].join(" "))
+    };
+    command
+        .split(['\n', ';', '|', '&'])
+        .map(str::trim)
+        .filter_map(ghostex_rest)
+        .any(|rest| {
+            let rest = rest.trim_start();
+            verbs.iter().any(|verb| {
+                rest.strip_prefix(verb)
+                    .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
+            })
+        })
+}
+
+/// Derives a concise plain-English title (<= 72 chars) from a heading-less v2 coordinator answer.
+fn derive_v2_answer_card_title(reply: &str, session_title: &str) -> Option<String> {
+    let cleaned = strip_v2_echo_footer(reply);
+    let first = cleaned
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("```"))?;
+    let plain = visible_markdown_text(first)
+        .trim_start_matches(['#', '-', '*', '>', ' '])
+        .replace("**", "")
+        .replace('`', "");
+    let sentence = plain
+        .split_once(". ")
+        .map(|(head, _)| head)
+        .unwrap_or(plain.as_str())
+        .trim()
+        .trim_end_matches(['.', ':']);
+    let mut title = String::new();
+    for word in sentence.split_whitespace() {
+        if !title.is_empty() && title.chars().count() + 1 + word.chars().count() > 72 {
+            break;
+        }
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        title.push_str(word);
+    }
+    let title = title.trim().to_string();
+    if title.chars().count() < 8
+        || title.eq_ignore_ascii_case(session_title.trim())
+        || crate::visual_pages::generic_title_refusal(&title).is_some()
+        || crate::visual_pages::internal_id_title_refusal(&title).is_some()
+    {
+        return None;
+    }
+    Some(title)
+}
+
+/// Characters of an automatic answer that go in the card's body, and again in its collapsed
+/// Details: under the 3,800 each holds, with room for the picture markup it escapes.
+const V2_ANSWER_CARD_PART_CHARS: usize = 3_600;
+
+/// Splits an automatic answer into the card's body and its collapsed Details at line breaks, so a
+/// long answer is not cut off silently: what fits in neither ends with a line saying the rest is in
+/// the chat, where the whole reply stays.
+fn split_v2_answer_for_card(body: &str) -> (String, String) {
+    fn take_lines(text: &str, budget: usize) -> (String, &str) {
+        if text.chars().count() <= budget {
+            return (text.trim().to_string(), "");
+        }
+        let cut = text
+            .char_indices()
+            .nth(budget)
+            .map_or(text.len(), |(at, _)| at);
+        let at = text[..cut].rfind('\n').filter(|at| *at > 0).unwrap_or(cut);
+        (text[..at].trim_end().to_string(), text[at..].trim_start())
+    }
+    let (detail, rest) = take_lines(body, V2_ANSWER_CARD_PART_CHARS);
+    if rest.is_empty() {
+        return (detail, String::new());
+    }
+    let note = "The rest of this answer is in the chat.";
+    let (mut details, left) = take_lines(rest, V2_ANSWER_CARD_PART_CHARS - note.len() - 2);
+    if !left.is_empty() {
+        details.push_str("\n\n");
+        details.push_str(note);
+    }
+    (detail, details)
+}
+
+/// Strips a trailing `Needs you:` echo footer before storing an auto-filed answer card.
+///
+/// Only a footer at the end counts: the last `Needs you:` line outside fenced code, followed by
+/// nothing but its own list items, so an example inside a code block or a `Needs you:` section in
+/// the middle of an answer stays in the card.
+fn strip_v2_echo_footer(reply: &str) -> String {
+    let lines: Vec<&str> = reply.lines().collect();
+    let mut in_fence = false;
+    let mut footer_at = None;
+    for (at, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let lower = trimmed
+            .trim_start_matches(['#', '*', ' '])
+            .to_ascii_lowercase();
+        if lower.starts_with("needs you:") || lower.starts_with("needs you**") {
+            footer_at = Some(at);
+        }
+    }
+    let is_footer_line = |line: &&str| {
+        let trimmed = line.trim();
+        trimmed.is_empty()
+            || line.starts_with([' ', '\t'])
+            || trimmed.starts_with(['-', '*', '+'])
+            || trimmed.split_once(". ").is_some_and(|(number, _)| {
+                !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+            })
+    };
+    match footer_at {
+        Some(at) if lines[at + 1..].iter().all(is_footer_line) => {
+            lines[..at].join("\n").trim().to_string()
+        }
+        _ => reply.trim().to_string(),
+    }
+}
+
+/// `tables_count`: a multi-row Markdown table makes a reply long on Ghostex's own limits only;
+/// with the project's own limits (project_checks.rs) only its lines and characters count.
+fn is_long_reply_without_page_with_limit(
+    reply: &str,
+    role: StopRole,
+    line_limit: usize,
+    char_limit: usize,
+    strip_link_urls: bool,
+    tables_count: bool,
+) -> bool {
     let lower = reply.to_ascii_lowercase();
     if lower.contains("```visual")
         || lower.contains("```html")
@@ -470,10 +1065,48 @@ pub(crate) fn is_long_reply_without_page(reply: &str, role: StopRole) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    if prose_line_count(trimmed) > LONG_REPLY_LINES || trimmed.chars().count() > LONG_REPLY_CHARS {
+    let counted_chars = if strip_link_urls {
+        visible_markdown_text(trimmed).chars().count()
+    } else {
+        trimmed.chars().count()
+    };
+    if prose_line_count(trimmed) > line_limit || counted_chars > char_limit {
         return true;
     }
-    has_markdown_table(trimmed)
+    tables_count && has_markdown_table(trimmed)
+}
+
+/// Replaces Markdown link syntax `[label](url)` with its visible `label` so raw GitHub/Live-page
+/// URLs do not count against the Coordinator v2 reply character ceiling (GitHub #1534).
+fn visible_markdown_text(prose: &str) -> String {
+    let mut out = String::with_capacity(prose.len());
+    let mut rest = prose;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        let matched = after_open.find("](").and_then(|close_label| {
+            let label = &after_open[..close_label];
+            if label.contains('[') || label.contains('\n') {
+                return None;
+            }
+            let after_paren = &after_open[close_label + 2..];
+            let close_url = after_paren.find(')')?;
+            let url = &after_paren[..close_url];
+            if url.contains('\n') {
+                return None;
+            }
+            Some((label, close_label + 2 + close_url + 1))
+        });
+        if let Some((label, consumed)) = matched {
+            out.push_str(label);
+            rest = &after_open[consumed..];
+        } else {
+            out.push('[');
+            rest = after_open;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn mentions_html_page_file(lower: &str) -> bool {
@@ -583,14 +1216,10 @@ fn newest_reply_from_session(session: &Value) -> Option<(String, String)> {
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    let messages = match crate::session_chat::read_session_chat_tail_page(
-        agent,
-        &path,
-        TRANSCRIPT_TAIL_LIMIT,
-        None,
-    )
-    .ok()?
-    {
+    let page =
+        crate::session_chat::read_session_chat_tail_page(agent, &path, TRANSCRIPT_TAIL_LIMIT, None)
+            .ok()?;
+    let messages = match &*page {
         crate::session_chat::SessionChatTailPage::Page { messages, .. } => messages,
         crate::session_chat::SessionChatTailPage::NotFound => return None,
     };
@@ -604,26 +1233,101 @@ fn newest_reply_from_session(session: &Value) -> Option<(String, String)> {
         .then(|| (format!("{}:{}", message.id, text.len()), text))
 }
 
+/// CDXC:Coordinators 2026-12-09 DECISION:
+/// User (W186, after triage thread G130d published its "Triage" question Live page into Needs you
+/// and Ghostex then also created a separate Statuses page "Triage (GitHub)" wrapping the worker's
+/// reply): "you already sent me, as a ping, as needs you, the triage live page. In that case, you
+/// do not need to send me again the status that you finished creating the live page. This doesn't
+/// make any sense. I can already see the live page, so you don't need to say it again."
+/// Worker threads under Coordinator v2 publish Live pages under their coordinator's session ref
+/// (with `fromThread` set to the worker), and `take_thread_self_actions` can clear the in-memory
+/// turn record before `maybe_auto_convert_long_reply` runs. So both the Stop guard and fallback
+/// check the coordinator's published pages matching `fromThread` (as well as any own open Live
+/// page linked in the reply), and `item done` skips posting a duplicate `Done:` card when no code
+/// landed and an open question Live page Ping for the task is already in Needs you
+/// (server/src/server/coordinator_runtime.rs).
+fn turn_publish_floor_ms(session: &Value) -> i64 {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let recent_floor = now_ms.saturating_sub(RECENT_PUBLISH_WINDOW_MS);
+    session
+        .pointer("/runtimeSettings/workingStartedAt")
+        .and_then(Value::as_str)
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.timestamp_millis().min(recent_floor))
+        .unwrap_or(recent_floor)
+}
+
+pub(crate) fn from_thread_matches(
+    from_thread: Option<&Value>,
+    project_id: &str,
+    session_id: &str,
+) -> bool {
+    let Some(obj) = from_thread.and_then(Value::as_object) else {
+        return false;
+    };
+    obj.get("projectId").and_then(Value::as_str) == Some(project_id)
+        && obj.get("sessionId").and_then(Value::as_str) == Some(session_id)
+}
+
+/// Extracts distinct `/visual/<id>` Live page ids mentioned anywhere in `text`.
+pub(crate) fn extract_visual_page_ids(text: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for raw in text.split(|c: char| {
+        c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '"' | '\'' | '`' | '<' | '>')
+    }) {
+        if !raw.contains("/visual/") {
+            continue;
+        }
+        let cleaned = raw.trim_end_matches([',', '.', ';', ':']);
+        if let Some(id) = crate::visual_pages::page_id_of(cleaned) {
+            if !ids.iter().any(|existing| existing == &id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+/// Whether `page_id` is currently an active, unanswered, unretired question Live page sitting in
+/// `(project_id, session_id)`'s Inbox Pings / Needs you (with at least one unwithdrawn tag).
+pub(crate) fn is_open_question_page_ping(
+    root_dir: &Path,
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    page_id: &str,
+) -> bool {
+    let Some(summary) =
+        crate::visual_pages::published_page_summary(root_dir, page_id, project_id, session_id)
+    else {
+        return false;
+    };
+    if summary.retired || summary.answered || summary.tags.is_empty() {
+        return false;
+    }
+    let anchor_ms = summary.imported_ms.or(summary.created_ms).unwrap_or(0);
+    let withdrawn =
+        crate::session_chat_open_questions::read_withdrawn_tags(db, project_id, session_id);
+    summary.tags.iter().any(|tag| {
+        let upper = tag.to_ascii_uppercase();
+        !withdrawn
+            .get(&upper)
+            .is_some_and(|withdrawn_at| *withdrawn_at >= anchor_ms)
+    })
+}
+
 fn published_page_this_turn(
     state: &AppState,
     db: &Connection,
     project_id: &str,
     session_id: &str,
     session: &Value,
+    role: StopRole,
 ) -> bool {
+    let floor_ms = turn_publish_floor_ms(session);
     let ids =
         crate::session_chat_open_questions::read_published_page_ids(db, project_id, session_id);
-    if ids.is_empty() {
-        return false;
-    }
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let floor_ms = session
-        .pointer("/runtimeSettings/workingStartedAt")
-        .and_then(Value::as_str)
-        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-        .map(|at| at.timestamp_millis())
-        .unwrap_or_else(|| now_ms.saturating_sub(RECENT_PUBLISH_WINDOW_MS));
-    ids.iter().rev().take(10).any(|id| {
+    if ids.iter().rev().take(10).any(|id| {
         crate::visual_pages::published_page_summary(
             &state.paths.root_dir,
             id,
@@ -636,6 +1340,109 @@ fn published_page_this_turn(
                     .created_ms
                     .is_some_and(|created| created >= floor_ms)
         })
+    }) {
+        return true;
+    }
+    if role == StopRole::Thread {
+        if let Ok(Some(thread)) = read_thread(db, project_id, session_id) {
+            let coord_ids = crate::session_chat_open_questions::read_published_page_ids(
+                db,
+                &thread.coordinator_project_id,
+                &thread.coordinator_session_id,
+            );
+            if coord_ids.iter().rev().take(25).any(|id| {
+                crate::visual_pages::published_page_summary(
+                    &state.paths.root_dir,
+                    id,
+                    &thread.coordinator_project_id,
+                    &thread.coordinator_session_id,
+                )
+                .is_some_and(|summary| {
+                    !summary.retired
+                        && from_thread_matches(summary.from_thread.as_ref(), project_id, session_id)
+                        && summary
+                            .created_ms
+                            .is_some_and(|created| created >= floor_ms)
+                })
+            }) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// True when `reply` links an unretired Live page published by this session (or by this thread
+/// under its coordinator) that is either an open question page in Pings or was created this turn.
+fn reply_links_own_published_page(
+    state: &AppState,
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+    role: StopRole,
+    reply: &str,
+) -> bool {
+    let linked_ids = extract_visual_page_ids(reply);
+    if linked_ids.is_empty() {
+        return false;
+    }
+    let floor_ms = turn_publish_floor_ms(session);
+    let coord_key = if role == StopRole::Thread {
+        read_thread(db, project_id, session_id)
+            .ok()
+            .flatten()
+            .map(|thread| (thread.coordinator_project_id, thread.coordinator_session_id))
+    } else {
+        None
+    };
+    linked_ids.iter().any(|id| {
+        if let Some(summary) = crate::visual_pages::published_page_summary(
+            &state.paths.root_dir,
+            id,
+            project_id,
+            session_id,
+        ) {
+            if !summary.retired
+                && (summary
+                    .created_ms
+                    .is_some_and(|created| created >= floor_ms)
+                    || is_open_question_page_ping(
+                        &state.paths.root_dir,
+                        db,
+                        project_id,
+                        session_id,
+                        id,
+                    ))
+            {
+                return true;
+            }
+        }
+        if let Some((ref coord_pid, ref coord_sid)) = coord_key {
+            if let Some(summary) = crate::visual_pages::published_page_summary(
+                &state.paths.root_dir,
+                id,
+                coord_pid,
+                coord_sid,
+            ) {
+                if !summary.retired
+                    && from_thread_matches(summary.from_thread.as_ref(), project_id, session_id)
+                    && (summary
+                        .created_ms
+                        .is_some_and(|created| created >= floor_ms)
+                        || is_open_question_page_ping(
+                            &state.paths.root_dir,
+                            db,
+                            coord_pid,
+                            coord_sid,
+                            id,
+                        ))
+                {
+                    return true;
+                }
+            }
+        }
+        false
     })
 }
 
@@ -673,8 +1480,8 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-/// Extracts top-level bullets under a `💡 Suggestions` heading from a coordinator's final reply
-/// and posts each as a silent `Suggestion: <xyz>` note under Statuses (deduplicated).
+/// Posts each `💡` section of a coordinator's final reply as one silent `Suggestion: <xyz>` note
+/// under Statuses (deduplicated by title), at most five per reply.
 fn extract_and_post_suggestions(
     state: &AppState,
     db: &Connection,
@@ -683,9 +1490,39 @@ fn extract_and_post_suggestions(
     session_id: &str,
     reply: &str,
 ) {
-    let mut in_suggestions = false;
+    for (title, detail) in suggestion_cards(reply).into_iter().take(5) {
+        let _ = crate::session_needs_you::add_auto_status_note(
+            state,
+            db,
+            repository,
+            project_id,
+            session_id,
+            &title,
+            &detail,
+            "",
+            "suggestion",
+            "",
+        );
+    }
+}
+
+/// One top-level bullet of a `💡` section: its bold-free lead (before `: `), the rest, and the
+/// bullet as written.
+struct SuggestionBullet {
+    lead: String,
+    rest: String,
+    written: String,
+}
+
+/// The cards a reply's `💡` sections make, as `(title, detail)`: one card per section.
+///
+/// CDXC:Coordinators 2026-12-08 DECISION:
+/// User, of a coordinator's four-step answer under a `💡 Best way to try Coordinator v2 here` heading that became four Inbox cards: "wtf is this why answering like this in 4 suggestion pieces are u serious? why not 1 with 4 steps maybe?". A section with one bullet keeps its own card (`Suggestion: <lead>`, the rest as its detail). A section with several makes one card titled from the heading's own words (`Suggestion: Best way to try Coordinator v2 here`), or, when the heading only says "Suggestion(s)", from the first bullet's lead plus "and N more"; its detail lists every bullet in order, so Do it, Reply and Not now act on the whole card. Supersedes one card per bullet.
+/// SEE-ALSO: the `💡` lines in playbook.md and playbook_v1.md (an answer to the user's own question never goes under `💡`).
+fn suggestion_cards(reply: &str) -> Vec<(String, String)> {
+    let mut sections: Vec<(String, Vec<SuggestionBullet>)> = Vec::new();
+    let mut in_section = false;
     let mut fenced = false;
-    let mut count = 0usize;
     for raw in reply.lines() {
         let trimmed = raw.trim();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
@@ -695,57 +1532,98 @@ fn extract_and_post_suggestions(
         if fenced {
             continue;
         }
-        if trimmed.starts_with('💡') {
-            in_suggestions = true;
+        let unheaded = trimmed.trim_start_matches('#').trim_start();
+        if let Some(heading) = unheaded.strip_prefix('💡') {
+            in_section = true;
+            sections.push((suggestion_heading(heading), Vec::new()));
             continue;
         }
-        if in_suggestions {
-            let starts_other_section = trimmed.starts_with('#')
-                || trimmed.starts_with(['✅', '🚀', '📣', '🛫', '🔄', '📦', '🧪', '⚠', '🛑', '❓']);
-            if starts_other_section {
-                in_suggestions = false;
-                continue;
-            }
-            let bullet = trimmed
-                .strip_prefix("- ")
-                .or_else(|| trimmed.strip_prefix("* "))
-                .map(str::trim);
-            let Some(bullet) =
-                bullet.filter(|b| !b.is_empty() && raw.len() - raw.trim_start().len() < 2)
-            else {
-                continue;
-            };
-            let clean = bullet.replace("**", "");
-            let (title_part, detail_part) = match clean.split_once(": ") {
-                Some((head, rest)) if !head.is_empty() && head.chars().count() <= 96 => {
-                    (head.trim(), rest.trim())
-                }
-                _ => (clean.as_str(), ""),
-            };
-            let title = if title_part.to_ascii_lowercase().starts_with("suggestion:") {
-                title_part.to_string()
-            } else {
-                format!("Suggestion: {title_part}")
-            };
-            let _ = crate::session_needs_you::add_auto_status_note(
-                state,
-                db,
-                repository,
-                project_id,
-                session_id,
-                &title,
-                if detail_part.is_empty() {
-                    bullet
-                } else {
-                    detail_part
-                },
-                "",
-                "suggestion",
-            );
-            count += 1;
-            if count >= 5 {
-                break;
-            }
+        if !in_section {
+            continue;
         }
+        if trimmed.starts_with('#')
+            || trimmed.starts_with(['✅', '🚀', '📣', '🛫', '🔄', '📦', '🧪', '⚠', '🛑', '❓'])
+        {
+            in_section = false;
+            continue;
+        }
+        let bullet = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+            .map(str::trim);
+        let Some(bullet) =
+            bullet.filter(|b| !b.is_empty() && raw.len() - raw.trim_start().len() < 2)
+        else {
+            continue;
+        };
+        let clean = bullet.replace("**", "");
+        let (lead, rest) = match clean.split_once(": ") {
+            Some((head, rest)) if !head.is_empty() && head.chars().count() <= 96 => {
+                (head.trim(), rest.trim())
+            }
+            _ => (clean.as_str(), ""),
+        };
+        let lead = lead
+            .strip_prefix("Suggestion:")
+            .or_else(|| lead.strip_prefix("suggestion:"))
+            .map(str::trim)
+            .unwrap_or(lead);
+        if let Some((_, bullets)) = sections.last_mut() {
+            bullets.push(SuggestionBullet {
+                lead: lead.to_string(),
+                rest: rest.to_string(),
+                written: bullet.to_string(),
+            });
+        }
+    }
+    sections
+        .into_iter()
+        .filter_map(|(heading, bullets)| match bullets.as_slice() {
+            [] => None,
+            [one] => Some((
+                format!("Suggestion: {}", one.lead),
+                if one.rest.is_empty() {
+                    one.written.clone()
+                } else {
+                    one.rest.clone()
+                },
+            )),
+            [first, others @ ..] => {
+                let title = if heading.is_empty() {
+                    format!("Suggestion: {} and {} more", first.lead, others.len())
+                } else {
+                    format!("Suggestion: {heading}")
+                };
+                let detail = bullets
+                    .iter()
+                    .map(|bullet| {
+                        if bullet.rest.is_empty() {
+                            format!("- {}", bullet.lead)
+                        } else {
+                            format!("- **{}:** {}", bullet.lead, bullet.rest)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Some((title, detail))
+            }
+        })
+        .collect()
+}
+
+/// A `💡` heading's own words (`Best way to try Coordinator v2 here`), or empty when it only says
+/// "Suggestion(s)".
+fn suggestion_heading(heading: &str) -> String {
+    let words = heading
+        .replace("**", "")
+        .trim()
+        .trim_start_matches('\u{fe0f}')
+        .trim()
+        .trim_end_matches(':')
+        .trim()
+        .to_string();
+    match words.to_ascii_lowercase().as_str() {
+        "" | "suggestion" | "suggestions" => String::new(),
+        _ => words,
     }
 }

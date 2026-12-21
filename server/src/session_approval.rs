@@ -15,7 +15,18 @@ use crate::session_chat_interactive::{
 /// SEE-ALSO: server/src/coordinators/state.rs (`classify_thread_session`, `screen_waits_on_approval`), server/src/session_chat_options/detector.rs (sets the screen marker), server/src/session_chat_compacting.rs (`refresh_screen_approval_marker_from_screen`), packages/gx-core/src/sidebar_view/view.rs (`CoordinatorBadgeTone::Approval`), apps/desktop/src/app/native_sidebar/status.rs (`APPROVAL_COLOR`).
 pub fn session_awaits_approval(session: &Value, generated_at: &str) -> bool {
     session_awaits_reported_approval(session, generated_at)
-        || (effective_lifecycle_state(session) == "running" && screen_shows_approval(session))
+        || (effective_lifecycle_state(session) == "running"
+            && (screen_shows_approval(session) || session_awaits_secret(session)))
+}
+
+fn session_awaits_secret(session: &Value) -> bool {
+    let (Some(pid), Some(sid)) = (
+        session.get("projectId").and_then(Value::as_str),
+        session.get("sessionId").and_then(Value::as_str),
+    ) else {
+        return false;
+    };
+    crate::secret_requests::has_pending_for_session(pid, sid)
 }
 
 /// CDXC:SessionStatus 2026-11-21 WHY:
@@ -29,6 +40,15 @@ pub fn session_awaits_reported_approval(session: &Value, generated_at: &str) -> 
         return true;
     }
     presentation_activity(session, generated_at) != "working" && stored_approval_card(session)
+}
+
+/// Whether a running session currently holds an active hook-stored approval card
+/// (`PermissionRequest` not yet cleared by `PostToolUse`, `Stop`, or a working transition),
+/// distinct from screen-only approval markers.
+pub fn session_holds_approval_card(session: &Value, generated_at: &str) -> bool {
+    effective_lifecycle_state(session) == "running"
+        && presentation_activity(session, generated_at) != "working"
+        && stored_approval_card(session)
 }
 
 fn stored_approval_card(session: &Value) -> bool {

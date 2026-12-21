@@ -1,8 +1,5 @@
-//! App toasts in the page. The desktop draws them in a bottom-centre popup window because native terminal and CEF views cover its work area; the page is one canvas, so the same toast stack (`window/toast.rs`, the desktop's file) is drawn as an overlay at the bottom centre of the shell.
-use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Styled as _,
-    div, px,
-};
+//! The page's toasts, placed as the desktop places them (window/toast/placement.rs).
+use gpui::{AnyElement, AppContext as _, Context, Entity, Styled as _, px};
 
 use crate::GhostexGpuiApp;
 use crate::app::window::notice_modal::{
@@ -10,11 +7,10 @@ use crate::app::window::notice_modal::{
     NoticeModalItem,
 };
 use crate::app::window::toast::{
-    GPUI_APP_TOAST_BOTTOM_MARGIN, GPUI_APP_TOAST_DEFAULT_DURATION_MS, GPUI_APP_TOAST_MAX_VISIBLE,
-    GPUI_APP_TOAST_WINDOW_WIDTH, GPUI_SWITCH_REQUEST_TOAST_DURATION_MS,
-    GPUI_SWITCH_REQUEST_TOAST_ID, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
-    GpuiAppToastWindow, GpuiSwitchRequestToast, gpui_app_toast_from_bridge_message,
-    gpui_app_toast_stack_height, gpui_app_toast_without_repeats,
+    GPUI_APP_TOAST_DEFAULT_DURATION_MS, GPUI_APP_TOAST_MAX_VISIBLE,
+    GPUI_SWITCH_REQUEST_TOAST_DURATION_MS, GPUI_SWITCH_REQUEST_TOAST_ID, GpuiAppToast,
+    GpuiAppToastAction, GpuiAppToastLevel, GpuiAppToastWindow, GpuiSwitchRequestToast,
+    ToastPlacement, gpui_app_toast_from_bridge_message, gpui_app_toast_without_repeats,
     gpui_normalized_app_toast_description, gpui_switch_request_now_ms, switch_request_hotkey_chord,
 };
 
@@ -180,17 +176,17 @@ impl GhostexGpuiApp {
             // Raised only by the app's note after Canvas's boards became drawings
             // (app/canvas/note.rs), which a page does not get.
             GpuiAppToastAction::OpenCanvas => {}
+            // Raised only by the app's Updates (app/updates/password.rs), which a page has not.
+            GpuiAppToastAction::OpenPasswordTerminal { .. } => {}
             // Desktop only: the web build answers chat file links with its own toast.
             GpuiAppToastAction::OpenChatFileInCode { .. } => {}
-            // Raised only by the app's note that Cursor CLI is now Grok Build
-            // (app/cursor_retired_note.rs), which a page does not get.
-            GpuiAppToastAction::SetUpGrokBuild => {}
-            GpuiAppToastAction::OpenAgentSettings => self.dispatch_gpui_workspace_action_toast(
-                "info",
-                "Not in the browser",
-                "Agents are installed in the Ghostex app's Settings > Agents.",
-                cx,
-            ),
+            GpuiAppToastAction::OpenAgentSettings | GpuiAppToastAction::InstallAgent { .. } => self
+                .dispatch_gpui_workspace_action_toast(
+                    "info",
+                    "Not in the browser",
+                    "Agents are installed in the Ghostex app's Settings > Agents.",
+                    cx,
+                ),
             GpuiAppToastAction::NativeProjectPathAction { payload, .. } => {
                 self.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
             }
@@ -207,12 +203,18 @@ impl GhostexGpuiApp {
             // Raised only by the Mac app's SpaceO watch (os_integration/spaceo_heal.rs); Repair
             // runs SpaceO's operator recovery on that Mac, which a page must not start.
             GpuiAppToastAction::RepairSpaceo => {}
+            // Raised only by the app's own installs (os_integration/toast_and_status_dispatch.rs
+            // `dispatch_gpui_setup_failure`), which a page does not run.
+            GpuiAppToastAction::RetrySetupStep { .. } => {}
             // Raised only by the app's approval cards (app/owner_security/ui.rs); approving needs
             // the computer's own key store and presence prompt, which a page has not.
             GpuiAppToastAction::SecurityApproval { .. } => {}
             // Raised only by the app's approval notices (app/owner_security/ui.rs); asking to
             // manage a computer needs this computer's own owner keys, which a page has not.
             GpuiAppToastAction::AskToManage { .. } => {}
+            // Raised only by the desktop app, whose web pages a browser page does not draw
+            // (app/windowless_switch_back.rs).
+            GpuiAppToastAction::WindowlessRestart { .. } => {}
             // A page's calls never ask gxserver to wait for this question
             // (app/project_file_trust.rs); answered for completeness.
             GpuiAppToastAction::ProjectFileTrust { ask_id } => {
@@ -254,47 +256,28 @@ impl GhostexGpuiApp {
                 self.app_notice_insert(notice, cx);
             }
         }
-        let toasts = self.web_host.toasts.toasts.clone();
-        match &self.web_host.toasts.view {
-            Some(view) => view.update(cx, |view, cx| view.set_toasts(toasts, cx)),
-            None if !toasts.is_empty() => {
-                let app = cx.weak_entity();
-                self.web_host.toasts.view = Some(cx.new(|_| GpuiAppToastWindow {
-                    app,
-                    toasts,
-                    hovered_toast_id: None,
-                    hovered_switch_button: None,
-                    blur_region: Vec::new(),
-                }));
-            }
-            None => {}
-        }
-        cx.notify();
+        let state = &mut self.web_host.toasts;
+        GpuiAppToastWindow::sync_view(&mut state.view, state.toasts.clone(), cx);
     }
 
-    /// The toast stack, bottom-centre over the shell; nothing while there is no toast.
-    pub(crate) fn render_web_toasts(&self) -> Option<AnyElement> {
-        let toasts = &self.web_host.toasts;
-        if toasts.toasts.is_empty() {
-            return None;
+    /// The page's toasts above the controls of the chat they came from or the open chat, or at
+    /// the bottom centre with no chat drawn (window/toast/placement.rs, as the desktop places them).
+    pub(crate) fn render_web_toasts(&self, cx: &gpui::App) -> Option<AnyElement> {
+        let view = self.web_host.toasts.view.clone()?;
+        let mut chats: Vec<_> = view.read(cx).source_chats().collect();
+        if let Some(open) = self.web_visible_session()
+            && let Some((_, chat)) = self.native_chats.get(open)
+        {
+            chats.push(chat.clone());
         }
-        let view = toasts.view.clone()?;
-        Some(
-            div()
-                .absolute()
-                .bottom(px(GPUI_APP_TOAST_BOTTOM_MARGIN))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .w(px(GPUI_APP_TOAST_WINDOW_WIDTH))
-                        .h(px(gpui_app_toast_stack_height(&toasts.toasts)))
-                        .child(view),
-                )
-                .into_any_element(),
-        )
+        chats.extend(self.native_chats.values().map(|(_, chat)| chat.clone()));
+        ToastPlacement {
+            main: Some(view),
+            beside: None,
+            chats,
+            drawn_only: true,
+        }
+        .into_overlay()
     }
 
     /// The notice modal as an overlay window centred on the page (the desktop's

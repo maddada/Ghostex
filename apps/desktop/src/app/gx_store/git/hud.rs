@@ -170,7 +170,7 @@ impl GhostexGpuiApp {
             Err(ScopeMiss::Unknown) => self.git_toast(
                 GitToastLevel::Warning,
                 "Git unavailable",
-                ToastOptions::described("No active gxserver project is available."),
+                ToastOptions::described("Pick a project in the sidebar first."),
                 cx,
             ),
         }
@@ -306,8 +306,10 @@ impl GhostexGpuiApp {
             this.update(cx, |this, cx| {
                 let state = this.git_apply_read(&scope, options, attempt, result, cx);
                 if this.git_scope_is_active(&scope) {
-                    this.gx_store.git.state = state.clone();
-                    this.git_publish_menu_state(cx);
+                    if this.gx_store.git.state != state || this.titlebar_git_menu_state.is_none() {
+                        this.gx_store.git.state = state.clone();
+                        this.git_publish_menu_state(cx);
+                    }
                 }
                 state
             })
@@ -350,7 +352,7 @@ impl GhostexGpuiApp {
                     self.git_toast(
                         GitToastLevel::Error,
                         "Could not refresh Git state",
-                        ToastOptions::described("gxserver could not inspect the selected project."),
+                        ToastOptions::described("Git info didn't load. Try again in a moment."),
                         cx,
                     );
                 }
@@ -474,8 +476,14 @@ impl GhostexGpuiApp {
             .core
             .presentation()
             .project(&key)
-            .and_then(|project| project.git_remote_origin_url.value())
-            .and_then(|url| ghostex_gx_protocol::git_provider::detect_provider_from_remote_url(url))
+            .and_then(|project| {
+                // gxserver's `gitProvider` decides; the URL is read only for an older gxserver.
+                project.git_provider.or_else(|| {
+                    project.git_remote_origin_url.value().and_then(|url| {
+                        ghostex_gx_protocol::git_provider::detect_provider_from_remote_url(url)
+                    })
+                })
+            })
             .unwrap_or_default()
     }
 

@@ -6,8 +6,10 @@
 
 use std::{
     collections::HashSet,
-    io::{Read, Write},
-    time::Duration,
+    io::{ErrorKind, Write},
+    net::TcpStream,
+    sync::Mutex,
+    time::{Duration, Instant},
 };
 
 use crate::app::helpers::*;
@@ -19,6 +21,42 @@ pub(crate) fn gpui_remote_gxserver_post_typed_operation(
     params: &serde_json::Value,
     timeout: Duration,
 ) -> Result<(u16, String), String> {
+    if let Some(sid) = target.linked_server()? {
+        // The desktop polls these even with no related panel open. They need a
+        // full connection, so avoid a stream of rejected requests in the relay log.
+        if matches!(
+            path,
+            "/api/sessionReplyDrafts"
+                | "/api/holdSessionChatGrid"
+                | "/api/projectView"
+                | "/api/agentAccounts"
+                | "/api/holdSessionsAwake"
+                | "/api/readSessionChatSkills"
+                | "/api/readSessionAgentNote"
+                | "/api/listStashedPrompts"
+                | "/api/draftWorktree"
+                | "/api/draftRunLocation"
+                | "/api/sessionForkBranches"
+                | "/api/claimSessionChatLaunchDraft"
+        ) {
+            return Ok((403, serde_json::json!({
+                "ok":false, "error":"forbidden", "message":"Connect this computer for full access."
+            }).to_string()));
+        }
+        // Let the relay report that a timed-out message may still arrive.
+        // Its own send deadline is 16 minutes (connected_computers/relay.rs).
+        let timeout = if path == "/api/sendSessionChatMessage" {
+            timeout + Duration::from_secs(60)
+        } else {
+            timeout
+        };
+        return gxserver_post_typed_operation_across_restart(
+            &format!("/api/computers/{sid}/relay{path}"),
+            params,
+            timeout,
+            Duration::ZERO,
+        );
+    }
     // The user's own Stop, answer or typing there waits for this app to be approved as the owner
     // there, instead of asking on its own (CDXC:Security 2026-11-08 in app/owner_security/mod.rs).
     if let Some(message) = crate::app::owner_security::steer_needs_owner(target, path) {
@@ -95,10 +133,12 @@ fn gpui_remote_post_riding_out_cuts(
     loop {
         let mut dropped = false;
         let answer = gpui_wait_out_gxserver_starting(deadline, |remaining| {
-            gpui_remote_gxserver_post_attempt(target, path, params, remaining).map_err(|failure| {
-                dropped = matches!(failure, RemotePostFailure::Dropped);
-                failure.into_message(repeatable)
-            })
+            gpui_remote_gxserver_post_attempt(target, path, params, remaining, repeatable).map_err(
+                |failure| {
+                    dropped = matches!(failure, RemotePostFailure::Dropped);
+                    failure.into_message(repeatable)
+                },
+            )
         });
         if !dropped || retries_left == 0 || std::time::Instant::now() >= deadline {
             return answer;
@@ -147,8 +187,119 @@ fn gpui_remote_gxserver_post_typed_operation_once(
     timeout: Duration,
 ) -> Result<(u16, String), String> {
     let repeatable = gxserver_request_is_safe_to_repeat(path, params);
-    gpui_remote_gxserver_post_attempt(target, path, params, timeout)
+    gpui_remote_gxserver_post_attempt(target, path, params, timeout, repeatable)
         .map_err(|failure| failure.into_message(repeatable))
+}
+
+/// Kept HTTP/1.1 connections to remote gxserver tunnels, keyed by `(local_port, machine_id)`.
+///
+/// Reuses the keep-alive pattern from `board_gxserver/keep_alive.rs`: every remote RPC used to
+/// send `Connection: close`, paying a fresh loopback connect + SSH channel open + remote TCP
+/// handshake per call. Reusing open sockets over the tunnel cuts repeat RPCs to one round trip;
+/// a stale or closed kept socket is dropped on peek or retried once on a fresh connection.
+static REMOTE_IDLE: Mutex<Vec<RemoteIdleConnection>> = Mutex::new(Vec::new());
+const REMOTE_MAX_IDLE_PER_PORT: usize = 4;
+const REMOTE_MAX_IDLE_TOTAL: usize = 16;
+const REMOTE_IDLE_LIMIT: Duration = Duration::from_secs(30);
+
+struct RemoteIdleConnection {
+    stream: TcpStream,
+    port: u16,
+    machine_id: String,
+    since: Instant,
+}
+
+fn remote_take_kept_connection(port: u16, machine_id: &str) -> Option<TcpStream> {
+    let mut idle = REMOTE_IDLE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    idle.retain(|kept| kept.since.elapsed() < REMOTE_IDLE_LIMIT);
+    while let Some(index) = idle
+        .iter()
+        .rposition(|kept| kept.port == port && kept.machine_id == machine_id)
+    {
+        let kept = idle.swap_remove(index);
+        if remote_connection_is_quiet(&kept.stream) {
+            return Some(kept.stream);
+        }
+    }
+    None
+}
+
+fn remote_keep_connection(stream: TcpStream, port: u16, machine_id: &str) {
+    let mut idle = REMOTE_IDLE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    idle.retain(|kept| kept.since.elapsed() < REMOTE_IDLE_LIMIT);
+    let per_port = idle
+        .iter()
+        .filter(|kept| kept.port == port && kept.machine_id == machine_id)
+        .count();
+    if per_port >= REMOTE_MAX_IDLE_PER_PORT {
+        if let Some(oldest) = idle
+            .iter()
+            .position(|kept| kept.port == port && kept.machine_id == machine_id)
+        {
+            idle.remove(oldest);
+        }
+    }
+    if idle.len() >= REMOTE_MAX_IDLE_TOTAL {
+        idle.remove(0);
+    }
+    idle.push(RemoteIdleConnection {
+        stream,
+        port,
+        machine_id: machine_id.to_string(),
+        since: Instant::now(),
+    });
+}
+
+/// Drops any idle kept HTTP/1.1 sockets for a remote tunnel port being torn down.
+pub(crate) fn gpui_remote_drop_kept_connections(port: u16) {
+    let mut idle = REMOTE_IDLE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    idle.retain(|kept| kept.port != port);
+}
+
+fn remote_connection_is_quiet(stream: &TcpStream) -> bool {
+    if stream.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let mut byte = [0u8; 1];
+    let quiet =
+        matches!(stream.peek(&mut byte), Err(error) if error.kind() == ErrorKind::WouldBlock);
+    stream.set_nonblocking(false).is_ok() && quiet
+}
+
+fn remote_read_error_is_dropped(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::BrokenPipe
+            | ErrorKind::UnexpectedEof
+            | ErrorKind::NotConnected
+    )
+}
+
+enum RemotePostAttempt {
+    Failed(RemotePostFailure),
+    /// The reused kept socket failed before any request bytes were written (or closed with an
+    /// empty response on a request proven safe to repeat).
+    KeptConnectionGone,
+}
+
+impl From<RemotePostFailure> for RemotePostAttempt {
+    fn from(failure: RemotePostFailure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
+impl From<String> for RemotePostAttempt {
+    fn from(message: String) -> Self {
+        Self::Failed(message.into())
+    }
 }
 
 fn gpui_remote_gxserver_post_attempt(
@@ -156,7 +307,30 @@ fn gpui_remote_gxserver_post_attempt(
     path: &str,
     params: &serde_json::Value,
     timeout: Duration,
+    repeatable: bool,
 ) -> Result<(u16, String), RemotePostFailure> {
+    match gpui_remote_gxserver_post_on_connection(target, path, params, timeout, true, repeatable) {
+        // Retry once on a fresh TCP connection only when the kept socket failed before writing or
+        // the request is explicitly safe to repeat.
+        Err(RemotePostAttempt::KeptConnectionGone) => gpui_remote_gxserver_post_on_connection(
+            target, path, params, timeout, false, repeatable,
+        ),
+        answer => answer,
+    }
+    .map_err(|attempt| match attempt {
+        RemotePostAttempt::Failed(failure) => failure,
+        RemotePostAttempt::KeptConnectionGone => RemotePostFailure::Dropped,
+    })
+}
+
+fn gpui_remote_gxserver_post_on_connection(
+    target: &GpuiRemoteGxserverRequestTarget,
+    path: &str,
+    params: &serde_json::Value,
+    timeout: Duration,
+    use_kept: bool,
+    repeatable: bool,
+) -> Result<(u16, String), RemotePostAttempt> {
     /*
     CDXC:RemoteMachines 2026-06-24-16:48:
     Remote gxserver RPCs use the live SSH tunnel target and in-memory token captured by Rust after Keychain storage. Keep this helper transport-only and response-unlogged: callers own endpoint allowlists and user-facing generic errors, while tokens, URLs, remote paths, params, stdout/stderr, and daemon bodies are never persisted or copied to renderer globals.
@@ -165,16 +339,33 @@ fn gpui_remote_gxserver_post_attempt(
         return Err("Invalid remote gxserver API path.".to_string().into());
     }
     let address = format!("127.0.0.1:{}", target.local_port);
-    ghostex_paths::loopback_owner::check_host_port("127.0.0.1", target.local_port)
-        .map_err(|error| error.to_string())?;
-    let mut stream = ghostex_paths::loopback_connect::connect(&address)
-        .map_err(|_| "Remote gxserver tunnel is not reachable.".to_string())?;
-    stream
+    let kept = use_kept
+        .then(|| remote_take_kept_connection(target.local_port, &target.machine_id))
+        .flatten();
+    let reused = kept.is_some();
+    let mut stream = match kept {
+        Some(stream) => stream,
+        None => {
+            ghostex_paths::loopback_owner::check_host_port("127.0.0.1", target.local_port)
+                .map_err(|error| error.to_string())?;
+            let stream = ghostex_paths::loopback_connect::connect(&address)
+                .map_err(|_| "Remote gxserver tunnel is not reachable.".to_string())?;
+            let _ = stream.set_nodelay(true);
+            stream
+        }
+    };
+    if stream
         .set_read_timeout(Some(timeout))
-        .map_err(|_| "Could not configure remote gxserver read timeout.".to_string())?;
-    stream
-        .set_write_timeout(Some(timeout))
-        .map_err(|_| "Could not configure remote gxserver write timeout.".to_string())?;
+        .and_then(|()| stream.set_write_timeout(Some(timeout)))
+        .is_err()
+    {
+        if reused {
+            return Err(RemotePostAttempt::KeptConnectionGone);
+        }
+        return Err("Could not configure remote gxserver timeout."
+            .to_string()
+            .into());
+    }
 
     let body = serde_json::json!({
         "protocolVersion": GPUI_GXSERVER_PROTOCOL_VERSION,
@@ -183,21 +374,55 @@ fn gpui_remote_gxserver_post_attempt(
     .to_string();
     // The app's owner session on that computer once it is open (GitHub #495), its token file
     // until then. A pairing code or an Approve goes with the owner session opened for them
-    // (CDXC:Security 2026-11-16 at `owner_security::is_door_call`).
+    // (CDXC:Security 2026-11-16 at `owner_security::is_door_call`). `/api/approvedComputerPair`
+    // requires both full server auth and the active owner session header.
+    let is_pair_endpoint = path == "/api/approvedComputerPair";
     let owner_token = match crate::app::owner_security::remote_door_token(target, path, params) {
         Some(Ok(token)) => Some(token),
-        Some(Err(refusal)) => return Err(refusal.into()),
+        Some(Err(refusal)) => return Err(RemotePostFailure::from(refusal).into()),
         None => crate::app::owner_security::cached_remote_owner_token(target),
     };
+    let (auth_token, owner_header_line) = if is_pair_endpoint {
+        let header = owner_token
+            .as_deref()
+            .map(|value| format!("x-ghostex-owner-session: {value}\r\n"))
+            .unwrap_or_default();
+        (target.token.as_str(), header)
+    } else {
+        (
+            owner_token.as_deref().unwrap_or(target.token.as_str()),
+            String::new(),
+        )
+    };
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\n{GPUI_GXSERVER_PROTOCOL_HEADER}: {GPUI_GXSERVER_PROTOCOL_VERSION}\r\nContent-Length: {}\r\n\r\n{body}",
-        owner_token.as_deref().unwrap_or(target.token.as_str()),
+        "POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {auth_token}\r\n{owner_header_line}Content-Type: application/json\r\nx-gxserver-compress: gzip\r\nAccept-Encoding: gzip\r\n{GPUI_GXSERVER_PROTOCOL_HEADER}: {GPUI_GXSERVER_PROTOCOL_VERSION}\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let write_error = stream.write_all(request.as_bytes()).err();
 
-    let mut response = Vec::new();
-    let read_error = stream.read_to_end(&mut response).err();
+    let GxserverHttpRead {
+        bytes: response,
+        error: read_error,
+        reusable,
+    } = gxserver_read_http_response(&mut stream);
+    if reused
+        && response.is_empty()
+        && (write_error.is_some()
+            || read_error
+                .as_ref()
+                .map_or(true, remote_read_error_is_dropped))
+    {
+        // Once `write_all` has been attempted, an empty EOF on a reused socket does not prove the
+        // remote daemon never received the POST: only replay requests proven safe to repeat, and
+        // surface `Dropped` for non-repeatable mutations (such as `/api/createAgentSession`).
+        if repeatable {
+            return Err(RemotePostAttempt::KeptConnectionGone);
+        }
+        return Err(RemotePostFailure::Dropped.into());
+    }
+    if reusable {
+        remote_keep_connection(stream, target.local_port, &target.machine_id);
+    }
     // A read that stopped waiting is a slow link, not a dropped one (GitHub #361).
     let timed_out = read_error.as_ref().is_some_and(|error| {
         matches!(
@@ -233,14 +458,16 @@ fn gpui_remote_gxserver_post_attempt(
             );
         }
         // Nothing, part of the headers, or part of the body: the link dropped.
-        GxserverHttpAnswer::CutOff => return Err(RemotePostFailure::Dropped),
+        GxserverHttpAnswer::CutOff => return Err(RemotePostFailure::Dropped.into()),
         GxserverHttpAnswer::Unreadable => {
             return Err("The remote computer's answer couldn't be read. Try again."
                 .to_string()
                 .into());
         }
     };
-    if status_code == 401 {
+    if status_code == 401
+        || (is_pair_endpoint && status_code == 403 && body.contains("Only a signed-in owner"))
+    {
         if let Some(token) = owner_token.as_deref() {
             crate::app::owner_security::forget_owner_token(token);
         }

@@ -7,6 +7,7 @@ use super::super::super::fields::{
 };
 use super::super::super::page::PageBlock;
 use super::{GeneralCx, GeneralTab, save};
+use ghostex_settings_catalog::NOTIFICATION_SOUND_VOLUME_KEY;
 use gpui::{AnyElement, Context, Window};
 use serde_json::{Map, json};
 use std::rc::Rc;
@@ -17,7 +18,7 @@ fn auto_sleep_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("autoSleep", g.power_visible) {
+    if !g.search.subsection_visible("autoSleep") {
         return None;
     }
     let s = "autoSleep";
@@ -186,17 +187,49 @@ fn power_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("power", g.power_visible) {
+    if !g.search.subsection_visible("power") {
         return None;
     }
     let s = "power";
     let mut rows: Vec<AnyElement> = Vec::new();
+    // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829). Keep awake for
+    // working sessions, Let the display sleep and Keep Awake lasts show as everyday Power rows on
+    // macOS; the finer-grained triggers and menu toggle stay under Power User Flags.
+    // Since 2026-12-19 Keep awake for working sessions comes under Always keep this computer awake
+    // and shows where it adds something to it (store.rs `hidden_keep_awake_keys`).
     rows.extend(page.toggle(
         g,
         s,
-        "hideKeepAwakeTitlebarControl",
-        "Hide Keep Awake from the sidebar menu",
-        "Hide the Keep Awake entry from the sidebar menu.",
+        "keepAwakeAlways",
+        "Always keep this computer awake",
+        "It does not go to sleep by itself while Ghostex is open, even with no session running, so your phone and other computers can always reach it. The screen still turns off and locks as usual, and closing a laptop's lid still puts it to sleep.",
+        false,
+        cx,
+    ));
+    rows.extend(page.toggle(
+        g,
+        s,
+        "keepAwakeWhileWorkingSessions",
+        "Keep awake for working sessions",
+        "Keep the computer awake while sessions are working and for 20 minutes after.",
+        true,
+        cx,
+    ));
+    rows.extend(page.toggle(
+        g,
+        s,
+        "keepAwakeScreenUnlocked",
+        "Keep the screen from locking",
+        "The screen stays on and does not lock by itself while Ghostex is open, so anyone who walks up to this computer can use it. You can still lock it yourself.",
+        false,
+        cx,
+    ));
+    rows.extend(page.toggle(
+        g,
+        s,
+        "keepAwakeAllowDisplaySleep",
+        "Let the display sleep while Keep Awake is on",
+        "Keep the computer awake but allow the display to turn off.",
         false,
         cx,
     ));
@@ -214,24 +247,18 @@ fn power_section(
     rows.extend(page.toggle(
         g,
         s,
-        "keepAwakeAllowDisplaySleep",
-        "Let the display sleep while Keep Awake is on",
-        "Keep the computer awake but allow the display to turn off.",
+        "hideKeepAwakeTitlebarControl",
+        "Hide Keep Awake from the sidebar menu",
+        "Hide the Keep Awake entry from the sidebar menu.",
         false,
         cx,
     ));
     rows.extend(page.toggle(g, s, "keepAwakePreventLidSleep", "Prevent lid-close sleep", "Optional. When Keep Awake is on, Ghostex can install a small privileged helper once so closing the lid stays awake only for that active keep-awake session. Keep Awake itself remains off until you enable it.", false, cx));
-    // CDXC:Settings 2026-10-29 DECISION (cleanup Q17): the three activate switches are the chips of
-    // Turn on automatically, the two deactivate switches and the battery rule the chips of Turn
-    // off automatically (Low battery keeps its level in a row under it).
-    const ACTIVATION: [(&str, &str); 3] = [
+    rows.extend(page.toggle(g, s, "keepAwakeRemoteDisplay", "Keep Remote screen available with the lid closed", "With Prevent lid-close sleep and Remote screen on, Keep Awake asks macOS to keep a display awake. This uses more battery and can delay automatic locking.", false, cx));
+    const ACTIVATION: [(&str, &str); 2] = [
         ("keepAwakeActivateOnLaunch", "On launch"),
         ("keepAwakeActivateOnExternalDisplay", "External display"),
-        ("keepAwakeWhileWorkingSessions", "While sessions work"),
     ];
-    // CDXC:Settings 2026-11-27: On launch, External display and the three Turn off automatically
-    // chips are Power User Flags (Keep Awake fine-tuning), so they show in the page's Power User
-    // Flags and While sessions work stays here (`GeneralCx::chip_visible`).
     let activation_chips = ACTIVATION
         .iter()
         .filter(|(key, _)| g.chip_visible(s, key))
@@ -254,7 +281,7 @@ fn power_section(
             .spec(
                 "keepAwakeActivation",
                 "Turn on automatically",
-                "When Keep Awake turns itself on: when Ghostex launches, when an external display is connected, or while any session is Working and for 20 minutes after.",
+                "When Keep Awake turns itself on: when Ghostex launches or when an external display is connected.",
             )
             .modified(ACTIVATION.iter().any(|(key, _)| g.values.is_modified(key)));
         let reset: PageAction<GeneralTab> = Rc::new(|page: &mut GeneralTab, _window, cx| {
@@ -388,7 +415,7 @@ fn sounds_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("sounds", g.power_visible) {
+    if !g.search.subsection_visible("sounds") {
         return None;
     }
     let s = "sounds";
@@ -461,7 +488,7 @@ fn sounds_section(
         let spec = g.spec(
             "workerNotifications",
             "Workers",
-            "How a coordinator's workers reach you. Off: when they finish, ask a question, can't take a message, stop moving or hit an error, their coordinator is told and you see only their dot. Silent: they also show in the bell, without the sound or system notification. Sound: they alert like any other agent. An approval, every account out of usage and a sign-in that stopped working always reach you.",
+            "How a coordinator's workers reach you. A worker shows only a yellow dot while it works, and its questions go to the coordinator that started it: one that still blocks the worker after a minute also shows in that coordinator's Inbox, where you can answer it. Off: when they finish, ask a question, can't take a message, stop moving or hit an error, only their coordinator is told, with no bell alerts. Silent: they also show in the bell, without the sound or system notification. Sound: they alert like any other agent. An approval, every account out of usage and a sign-in that stopped working always reach you.",
         );
         rows.extend(page.segmented(
             g,
@@ -481,7 +508,7 @@ fn sounds_section(
         s,
         "quietPhoneWhileActive",
         "Quiet the phone while I'm at a computer",
-        "Pause phone push notifications while you are typing, clicking or focusing Ghostex on this or any connected computer. Phone pushes resume after 2 minutes away. Security alerts and the Lock Screen Live Activity still go through.",
+        "Pause phone push notifications while you are typing, clicking or focusing Ghostex on this or any connected computer. Phone pushes resume after 2 minutes away. Approval requests, alerts to check an action was you, and the Lock Screen Live Activity still go through.",
         false,
         cx,
     ));
@@ -592,6 +619,21 @@ fn sounds_section(
             cx,
         ));
     }
+    rows.extend(page.slider(
+        g,
+        s,
+        NOTIFICATION_SOUND_VOLUME_KEY,
+        "Sound volume",
+        "How loud Ghostex plays its sounds, in percent: 0 is silent, 100 is full volume. It covers the agent finished, agent needs you, command finished, not-moving and copy sounds.",
+        (
+            g.number("MIN_NOTIFICATION_SOUND_VOLUME_PERCENT"),
+            g.number("MAX_NOTIFICATION_SOUND_VOLUME_PERCENT"),
+            g.number("NOTIFICATION_SOUND_VOLUME_PERCENT_STEP"),
+        ),
+        false,
+        window,
+        cx,
+    ));
     rows.extend(page.toggle(
         g,
         s,
@@ -631,38 +673,17 @@ fn sounds_section(
     .map(|section| PageBlock::section("notifications", section))
 }
 
-/// The two sleeping-session toggles (CDXC:SessionSleep 2026-09-29 DECISION in
-/// packages/shared/ghostex-settings/types.ts (deleted 2026-10-01)), on the Sidebar & Sessions page.
+/// What selecting a sleeping session does, on the Sessions page. Its two Dim switches are on the
+/// Sidebar page since CDXC:Settings 2026-12-08 (sidebar_look/page.rs).
 pub(super) fn sleeping_sessions_section(
     page: &mut GeneralTab,
     g: &GeneralCx,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g
-        .search
-        .subsection_visible("sleepingSessions", g.power_visible)
-    {
+    if !g.search.subsection_visible("sleepingSessions") {
         return None;
     }
     let mut rows: Vec<AnyElement> = Vec::new();
-    rows.extend(page.toggle(
-        g,
-        "sleepingSessions",
-        "dimSleepingSessions",
-        "Dim sleeping sessions",
-        "Fade sleeping sessions in the sidebar so they stand apart from awake ones.",
-        false,
-        cx,
-    ));
-    rows.extend(page.toggle(
-        g,
-        "sleepingSessions",
-        "dimInactiveProjects",
-        "Dim inactive projects",
-        "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.",
-        false,
-        cx,
-    ));
     rows.extend(page.bool_choice(
         g,
         "sleepingSessions",

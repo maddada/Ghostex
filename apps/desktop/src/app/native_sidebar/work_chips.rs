@@ -91,6 +91,9 @@ pub(crate) fn offer_in_banner(session: &NativeSidebarSession) -> bool {
 /// The offer the row answers itself: gxserver offers to clean up its merged PR and no banner of
 /// its coordinator answers for it.
 pub(crate) fn row_merged_offer(session: &NativeSidebarSession) -> Option<MergedOffer> {
+    if !super::link_chips::session_links_visible(super::threads::is_coordinator(session)) {
+        return None;
+    }
     let work = session
         .work
         .as_ref()
@@ -365,7 +368,12 @@ pub(crate) fn merged_pr_popup_card(
                         .text_size(px(11.5))
                         .text_color(muted)
                         .child(titlebar_svg_icon("titlebar/git-branch.svg", 12.0, muted))
-                        .child(div().min_w_0().truncate().child(branch))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(crate::app::screenshot_mode::masked_string(branch)),
+                        )
                 })),
         )
         .child(

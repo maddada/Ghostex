@@ -17,13 +17,36 @@ use crate::{
 
 pub(crate) const TRAY_STATUS_ENDPOINT: &str = "/api/trayStatus";
 
-/// Projects and sessions per project the menu lists; the counts include every session.
+/// Projects and sessions per project the menu lists; the counts include every session, and what is
+/// left out is counted too (`moreProjects`, `moreSessions`), so the menu can say so.
 const MAX_PROJECTS: usize = 12;
 const MAX_SESSIONS_PER_PROJECT: usize = 15;
 /// How often the app is asked whether an update exists (the tray reads its status every few seconds).
 const UPDATE_READ_EVERY: Duration = Duration::from_secs(60);
 
 static UPDATE_CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+/// The longest this computer's sessions are kept for the tray while no event says they changed.
+const HERE_KEPT_FOR: Duration = Duration::from_secs(30);
+
+/// This computer's sessions as the tray last grouped them, with the event count they were read at.
+///
+/// CDXC:Tray 2026-12-08 WHY:
+/// The tray asks every 2.5 s, and grouping read every project and live session and built each one's
+/// sidebar and phone row: about 175 ms of gxserver for 2.4 KB of answer on a machine with 396
+/// projects and 177 live sessions (measured 2026-12-08), all day, mostly while nothing changed.
+/// Every change the sidebar shows is broadcast on the event hub, so the grouping is kept until any
+/// event is broadcast; `HERE_KEPT_FOR` bounds it for a change nothing announces (a time running out).
+static HERE_CACHE: Mutex<Option<HereCache>> = Mutex::new(None);
+
+struct HereCache {
+    /// Broadcast mode as the cached words were masked under.
+    broadcast: bool,
+    /// The gxserver it was read for, so two in one process (tests) never share it.
+    state_dir: std::path::PathBuf,
+    changes: u64,
+    read_at: Instant,
+    here: Grouped,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TrayState {
@@ -40,6 +63,15 @@ impl TrayState {
             TrayState::Done => "done",
         }
     }
+
+    /// Waiting for you first, then working, then done.
+    fn rank(self) -> u8 {
+        match self {
+            TrayState::NeedsYou => 0,
+            TrayState::Working => 1,
+            TrayState::Done => 2,
+        }
+    }
 }
 
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
@@ -52,19 +84,14 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
 /// A phone summary row's state by the phone banner's rules (`live_activity::content::candidate_for`):
 /// a question, an approval or any attention that is not a finish waits for you; a finish is done;
 /// idle sessions are left out.
-fn tray_state(row: &Value) -> Option<TrayState> {
-    let activity = text(row, "activity");
-    let attention_kind = row
-        .get("attention")
-        .filter(|value| value.is_object())
-        .map(|attention| text(attention, "kind"))
-        .unwrap_or("");
-    let flag = |key: &str| row.get(key).and_then(Value::as_bool).unwrap_or(false);
-    let questions = row
-        .get("pendingQuestionCount")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
-    let waits_on_user = flag("awaitingApproval") || flag("awaitingAnswer") || questions >= 1.0;
+fn tray_state_of(
+    activity: &str,
+    attention_kind: &str,
+    awaiting_approval: bool,
+    awaiting_answer: bool,
+    pending_question_count: f64,
+) -> Option<TrayState> {
+    let waits_on_user = awaiting_approval || awaiting_answer || pending_question_count >= 1.0;
     if waits_on_user || (activity == "attention" && attention_kind != "finished") {
         return Some(TrayState::NeedsYou);
     }
@@ -75,22 +102,57 @@ fn tray_state(row: &Value) -> Option<TrayState> {
     }
 }
 
-/// Sessions counted and grouped for the menu.
-struct Grouped {
-    working: u32,
-    needs_you: u32,
-    projects: Vec<Value>,
+/// Borrowed input row for [`group_rows`], shared between local summary rows and remote
+/// presentation snapshots so both paths apply identical state, ordering, and capping rules.
+pub(super) struct TrayRow<'a> {
+    pub(super) project_id: &'a str,
+    pub(super) project_name: &'a str,
+    pub(super) session_id: &'a str,
+    pub(super) title: &'a str,
+    pub(super) activity: &'a str,
+    pub(super) attention_kind: &'a str,
+    pub(super) awaiting_approval: bool,
+    pub(super) awaiting_answer: bool,
+    pub(super) pending_question_count: f64,
 }
 
-/// Phone summary rows (`live_activity::runtime::rows_of`) as counts and the menu's projects:
-/// projects in the order their first session appears in the summary, which is the sidebar's,
-/// and within each the sessions waiting first, then working, then done.
-fn grouped(rows: &[Value]) -> Grouped {
+/// Sessions counted and grouped for the menu.
+#[derive(Clone, PartialEq)]
+pub(super) struct Grouped {
+    pub(super) working: u32,
+    pub(super) needs_you: u32,
+    pub(super) projects: Vec<Value>,
+    /// Projects with open sessions that `projects` leaves out.
+    pub(super) more_projects: usize,
+}
+
+/// Counts and groups tray rows into menu projects: projects in first-seen order, and within each
+/// the sessions waiting first, then working, then done. With more than `MAX_PROJECTS`, projects that
+/// wait for you are kept first, then ones with a working agent. Masks titles and project names when
+/// `broadcast` is true (`tray/broadcast.rs`).
+pub(super) fn group_rows<'a>(
+    rows: impl IntoIterator<Item = TrayRow<'a>>,
+    broadcast: bool,
+) -> Grouped {
     let mut working = 0_u32;
     let mut needs_you = 0_u32;
     let mut projects: Vec<(String, String, Vec<(TrayState, Value)>)> = Vec::new();
+    // Broadcast mode masks the menu's words (tray/broadcast.rs).
+    let shown = |text: &str| {
+        if broadcast {
+            super::broadcast::masked(text)
+        } else {
+            text.to_string()
+        }
+    };
     for row in rows {
-        let Some(row_state) = tray_state(row) else {
+        let Some(row_state) = tray_state_of(
+            row.activity,
+            row.attention_kind,
+            row.awaiting_approval,
+            row.awaiting_answer,
+            row.pending_question_count,
+        ) else {
             continue;
         };
         match row_state {
@@ -98,56 +160,117 @@ fn grouped(rows: &[Value]) -> Grouped {
             TrayState::NeedsYou => needs_you += 1,
             TrayState::Done => {}
         }
-        let project_id = text(row, "projectId").to_string();
-        let session_id = text(row, "sessionId").to_string();
+        let project_id = row.project_id.trim();
+        let session_id = row.session_id.trim();
         if project_id.is_empty() || session_id.is_empty() {
             continue;
         }
-        let title = [text(row, "displayTitle"), text(row, "title")]
-            .into_iter()
-            .find(|title| !title.is_empty())
-            .unwrap_or("Untitled session")
-            .to_string();
+        let title = row.title.trim();
+        let title = shown(if title.is_empty() {
+            "Untitled session"
+        } else {
+            title
+        });
         let session = json!({
             "projectId": project_id,
             "sessionId": session_id,
             "title": title,
             "state": row_state.word(),
         });
-        match projects.iter_mut().find(|(id, _, _)| *id == project_id) {
+        match projects.iter_mut().find(|(id, _, _)| id == project_id) {
             Some((_, _, sessions)) => sessions.push((row_state, session)),
             None => {
-                let name = [text(row, "projectName"), text(row, "groupTitle")]
-                    .into_iter()
-                    .find(|name| !name.is_empty())
-                    .unwrap_or("Project")
-                    .to_string();
-                projects.push((project_id, name, vec![(row_state, session)]));
+                let name = row.project_name.trim();
+                let name = shown(if name.is_empty() { "Project" } else { name });
+                projects.push((project_id.to_string(), name, vec![(row_state, session)]));
             }
         }
     }
+    let more_projects = projects.len().saturating_sub(MAX_PROJECTS);
+    if more_projects > 0 {
+        let mut ranked: Vec<(u8, usize)> = projects
+            .iter()
+            .enumerate()
+            .map(|(index, (_, _, sessions))| {
+                let best = sessions.iter().map(|(row_state, _)| row_state.rank()).min();
+                (best.unwrap_or(u8::MAX), index)
+            })
+            .collect();
+        ranked.sort_unstable();
+        let kept: std::collections::HashSet<usize> = ranked
+            .into_iter()
+            .take(MAX_PROJECTS)
+            .map(|(_, index)| index)
+            .collect();
+        let mut index = 0;
+        projects.retain(|_| {
+            index += 1;
+            kept.contains(&(index - 1))
+        });
+    }
     let projects = projects
         .into_iter()
-        .take(MAX_PROJECTS)
         .map(|(id, name, mut sessions)| {
-            sessions.sort_by_key(|(row_state, _)| match row_state {
-                TrayState::NeedsYou => 0,
-                TrayState::Working => 1,
-                TrayState::Done => 2,
-            });
+            sessions.sort_by_key(|(row_state, _)| row_state.rank());
+            let more_sessions = sessions.len().saturating_sub(MAX_SESSIONS_PER_PROJECT);
             let sessions: Vec<Value> = sessions
                 .into_iter()
                 .take(MAX_SESSIONS_PER_PROJECT)
                 .map(|(_, session)| session)
                 .collect();
-            json!({ "id": id, "name": name, "sessions": sessions })
+            json!({
+                "id": id,
+                "name": name,
+                "sessions": sessions,
+                "moreSessions": more_sessions,
+            })
         })
         .collect();
     Grouped {
         working,
         needs_you,
         projects,
+        more_projects,
     }
+}
+
+/// Phone summary rows (`live_activity::runtime::rows_only_of`) as counts and the menu's projects:
+/// projects in the order their first session appears in the summary, which is the sidebar's,
+/// and within each the sessions waiting first, then working, then done.
+pub(super) fn grouped_with_broadcast(rows: &[Value], broadcast: bool) -> Grouped {
+    group_rows(
+        rows.iter().map(|row| {
+            let attention_kind = row
+                .get("attention")
+                .filter(|value| value.is_object())
+                .map(|attention| text(attention, "kind"))
+                .unwrap_or("");
+            let flag = |key: &str| row.get(key).and_then(Value::as_bool).unwrap_or(false);
+            let title = [text(row, "displayTitle"), text(row, "title")]
+                .into_iter()
+                .find(|title| !title.is_empty())
+                .unwrap_or("");
+            let project_name = [text(row, "projectName"), text(row, "groupTitle")]
+                .into_iter()
+                .find(|name| !name.is_empty())
+                .unwrap_or("");
+            TrayRow {
+                project_id: text(row, "projectId"),
+                project_name,
+                session_id: text(row, "sessionId"),
+                title,
+                activity: text(row, "activity"),
+                attention_kind,
+                awaiting_approval: flag("awaitingApproval"),
+                awaiting_answer: flag("awaitingAnswer"),
+                pending_question_count: row
+                    .get("pendingQuestionCount")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0),
+            }
+        }),
+        broadcast,
+    )
 }
 
 /// The connected computers' sessions, each grouped like this computer's, and their counts.
@@ -157,15 +280,13 @@ fn grouped(rows: &[Value]) -> Grouped {
 /// away. List them under this computer's sessions, the way the old menu did.").
 ///
 /// Their working agents count in the icon's number too, as they did in the old menu bar item.
-fn connected_computers(now: i64) -> (Vec<Value>, u32, u32) {
+fn connected_computers(broadcast: bool) -> (Vec<Value>, u32, u32) {
     let mut working = 0;
     let mut needs_you = 0;
-    let computers = super::computers::connected()
+    let computers = super::computers::connected(broadcast)
         .into_iter()
         .map(|(computer, read)| match read {
-            super::computers::Read::Rows { projects, sessions } => {
-                let rows = crate::live_activity::runtime::rows_of(&projects, &sessions, now).0;
-                let grouped = grouped(&rows);
+            super::computers::Read::Grouped(grouped) => {
                 working += grouped.working;
                 needs_you += grouped.needs_you;
                 json!({
@@ -174,6 +295,7 @@ fn connected_computers(now: i64) -> (Vec<Value>, u32, u32) {
                     "working": grouped.working,
                     "needsYou": grouped.needs_you,
                     "projects": grouped.projects,
+                    "moreProjects": grouped.more_projects,
                 })
             }
             super::computers::Read::Unavailable(reason) => json!({
@@ -190,28 +312,133 @@ fn connected_computers(now: i64) -> (Vec<Value>, u32, u32) {
 /// sessions.
 pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     let now = chrono::Utc::now().timestamp_millis();
-    let rows = {
-        let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let projects = repository.list_projects().map_err(|error| error.message)?;
-        let sessions = repository
-            .list_sessions_excluding_stopped(None)
-            .map_err(|error| error.message)?;
-        crate::live_activity::runtime::rows_of(&projects, &sessions, now).0
-    };
-    let here = grouped(&rows);
-    let (computers, working_elsewhere, needs_you_elsewhere) = connected_computers(now);
-    let start_at_login =
-        crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server;
+    // Every project and live session row, read every 2.5 s while the tray is up: off the async
+    // workers (`blocking_section`), which it held for about 175 ms each time.
+    let (
+        (mut here, mut here_masked),
+        (mut computers, mut working_elsewhere, mut needs_you_elsewhere, mut computers_masked),
+        start_at_login,
+    ) = crate::server::blocking_section(|| -> Result<_, String> {
+        let (here, here_masked) = here_grouped(state, now, false)?;
+        let broadcast_for_computers = here_masked || super::broadcast::broadcast_on();
+        let (computers, working_elsewhere, needs_you_elsewhere) =
+            connected_computers(broadcast_for_computers);
+        Ok((
+            (here, here_masked),
+            (
+                computers,
+                working_elsewhere,
+                needs_you_elsewhere,
+                broadcast_for_computers,
+            ),
+            crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server,
+        ))
+    })
+    .await?;
+    let update = available_update(state).await;
+    // Recheck Broadcast mode right before building the response so enabling it during the DB read
+    // or update check can never return unmasked local or remote titles alongside `broadcastMode: true`.
+    let broadcast_mode = super::broadcast::broadcast_on();
+    if broadcast_mode && (!here_masked || !computers_masked) {
+        let (refreshed_here, (refreshed_computers, w, n)) =
+            crate::server::blocking_section(|| -> Result<_, String> {
+                let refreshed_here = if here_masked {
+                    None
+                } else {
+                    Some(here_grouped(state, now, true)?)
+                };
+                let refreshed_computers = connected_computers(true);
+                Ok((refreshed_here, refreshed_computers))
+            })
+            .await?;
+        if let Some((masked_here, masked)) = refreshed_here {
+            here = masked_here;
+            here_masked = masked;
+        }
+        computers = refreshed_computers;
+        working_elsewhere = w;
+        needs_you_elsewhere = n;
+        computers_masked = true;
+    }
+    if broadcast_mode && !here_masked {
+        here.projects.clear();
+    }
+    if broadcast_mode && !computers_masked {
+        for computer in &mut computers {
+            if let Some(obj) = computer.as_object_mut() {
+                if obj.contains_key("projects") {
+                    obj.insert("projects".to_string(), json!([]));
+                }
+            }
+        }
+    }
     Ok(json!({
         "version": GXSERVER_VERSION,
         "working": here.working + working_elsewhere,
         "needsYou": here.needs_you + needs_you_elsewhere,
         "projects": here.projects,
+        "moreProjects": here.more_projects,
         "computers": computers,
+        "moreComputers": super::computers::left_out(),
         "startServerAtLogin": start_at_login,
-        "update": available_update(state).await,
+        // The tray's Broadcast mode row and icon (tray/broadcast.rs).
+        "broadcastMode": broadcast_mode,
+        "update": update,
     }))
+}
+
+/// This computer's sessions grouped for the menu, from `HERE_CACHE` while no tray-relevant event
+/// was broadcast. Returns `(grouped, masked)` indicating whether Broadcast masking was applied.
+fn here_grouped(
+    state: &AppState,
+    now: i64,
+    force_broadcast: bool,
+) -> Result<(Grouped, bool), String> {
+    // Read before the sessions are, so a change during the read is grouped again next time.
+    let changes = state.event_hub.tray_change_count();
+    let broadcast = force_broadcast || super::broadcast::broadcast_on();
+    if let Ok(cache) = HERE_CACHE.lock() {
+        if let Some(kept) = cache.as_ref().filter(|kept| {
+            kept.changes == changes
+                && kept.broadcast == broadcast
+                && kept.read_at.elapsed() < HERE_KEPT_FOR
+                && kept.state_dir == state.paths.app_state_dir
+        }) {
+            if broadcast || !super::broadcast::broadcast_on() {
+                return Ok((kept.here.clone(), broadcast));
+            }
+        }
+    }
+    let (rows, broadcast_after) = {
+        let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let sessions = repository
+            .list_sessions_excluding_stopped(None)
+            .map_err(|error| error.message)?;
+        let rows = repository
+            .with_projects(|projects| {
+                crate::live_activity::runtime::rows_only_of(projects, &sessions, now)
+            })
+            .map_err(|error| error.message)?;
+        // Recheck Broadcast mode after the database read so enabling it mid-read still registers
+        // known values and masks every returned title.
+        let broadcast_after = broadcast || super::broadcast::broadcast_on();
+        if broadcast_after {
+            super::broadcast::register_known_values(&state.paths, &db);
+        }
+        (rows, broadcast_after)
+    };
+    let here = grouped_with_broadcast(&rows, broadcast_after);
+    if let Ok(mut cache) = HERE_CACHE.lock() {
+        *cache = Some(HereCache {
+            state_dir: state.paths.app_state_dir.clone(),
+            changes,
+            broadcast: broadcast_after,
+            read_at: Instant::now(),
+            here: here.clone(),
+        });
+    }
+    Ok((here, broadcast_after))
 }
 
 /// The newer version the app reports, read at most once a minute. None while the app is closed:

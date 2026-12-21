@@ -84,6 +84,12 @@ fn titlebar_uses_light_theme() -> bool {
     CHROME_LIGHT_APPEARANCE.load(Ordering::Relaxed)
 }
 
+/// The theme's accent in the header's own appearance: the Update button's colour while a Ghostex
+/// release waits, so it stands apart from the quiet count routine agent and tool updates show.
+pub(crate) fn titlebar_ghostex_update_accent() -> Hsla {
+    crate::app::helpers::theme_accent_rgba(titlebar_uses_light_theme()).into()
+}
+
 fn titlebar_overlay_base() -> gpui::Rgba {
     rgb(if titlebar_uses_light_theme() {
         0x000000
@@ -129,6 +135,14 @@ pub(crate) fn sidebar_chrome_gradient_bottom_color() -> Hsla {
     )
 }
 
+/// The sidebar's chrome gradient stops (top, bottom) before the selected Space's colour.
+pub(crate) fn sidebar_chrome_gradient_base_stops() -> (Hsla, Hsla) {
+    (
+        rgb(GPUI_TITLEBAR_GRADIENT_LEFT_RGB.load(Ordering::Relaxed) as u32).into(),
+        rgb(GPUI_TITLEBAR_GRADIENT_RIGHT_RGB.load(Ordering::Relaxed) as u32).into(),
+    )
+}
+
 /// The line that shows where a dragged view-strip tab would land (see `view_strip_drop_line`).
 pub(crate) fn view_strip_drop_line_color() -> Hsla {
     rgb(if titlebar_uses_light_theme() {
@@ -156,7 +170,9 @@ pub(crate) fn titlebar_button_hover_color() -> Hsla {
     theme_role_or(
         "hover",
         titlebar_uses_light_theme(),
-        titlebar_overlay_base().opacity(0.08).into(),
+        titlebar_overlay_base()
+            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA)
+            .into(),
     )
 }
 
@@ -187,7 +203,7 @@ pub(crate) fn popup_menu_surface() -> Hsla {
 }
 
 /// The corner radius of a header dropdown's panel and of the window that blurs behind it.
-pub(crate) const POPUP_MENU_RADIUS: f32 = 8.0;
+pub(crate) const POPUP_MENU_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 
 /// The whole frame of a header dropdown: [`popup_menu_surface`], the menus' hairline
 /// ([`titlebar_popup_menu_border_color`]) and [`POPUP_MENU_RADIUS`]. The Commit dropdown and every
@@ -223,6 +239,9 @@ pub(crate) fn titlebar_popup_menu_destructive() -> Hsla {
 
 /// CDXC:Theming 2026-09-23 DECISION:
 /// User: the hovered row of a menu read as a flat grey slab on the tinted menus ("hovered menu item color is ugly"). It is a wash of the menu's own ink instead, so it carries the theme's tint and works on frosted menus too.
+/// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Hover: one 4% wash everywhere?" on the UI
+/// consistency page, so menus, header buttons and tabs hover with the UI scale's one wash (menus
+/// were 6 to 8%, buttons and tabs 8%).
 /// The Hover theme role replaces it when set (helpers/theme_roles.rs).
 pub(crate) fn titlebar_popup_menu_hover_color() -> Hsla {
     let light = titlebar_uses_light_theme();
@@ -230,7 +249,7 @@ pub(crate) fn titlebar_popup_menu_hover_color() -> Hsla {
         "hover",
         light,
         titlebar_overlay_base()
-            .opacity(if light { 0.06 } else { 0.08 })
+            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA)
             .into(),
     )
 }

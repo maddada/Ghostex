@@ -546,11 +546,7 @@ pub fn settle(
         }],
         Err(message) => vec![Effect::Toast {
             level: "error".to_string(),
-            message: if message.is_empty() {
-                "Couldn't answer that message.".to_string()
-            } else {
-                message
-            },
+            message: crate::session::error_card::failure_toast_message("Answer not sent", &message),
         }],
     })
 }

@@ -86,6 +86,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         &parsed,
         initial_launch_mode,
         parsed.resume_session_id.as_deref(),
+        parsed.fork_session,
         &cwd,
         &spool_session_id,
         record_target.as_ref(),
@@ -127,20 +128,17 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         let ep_sig = endpoint.clone();
         let target_sig = record_target.clone();
         thread::spawn(move || {
-            while !down_sig.load(Ordering::Acquire) {
-                if crate::acp::host::termination_requested() {
-                    down_sig.store(true, Ordering::Release);
-                    let pid = pid_sig.swap(0, Ordering::AcqRel);
-                    crate::acp::child_lifetime::terminate_child_on_host_signal(
-                        pid,
-                        target_sig.as_ref(),
-                    );
-                    if let Some(ep) = ep_sig.as_ref() {
-                        ep.close_channel();
-                    }
-                    std::process::exit(143);
+            if crate::acp::host::wait_for_termination(&down_sig) {
+                down_sig.store(true, Ordering::Release);
+                let pid = pid_sig.swap(0, Ordering::AcqRel);
+                crate::acp::child_lifetime::terminate_child_on_host_signal(
+                    pid,
+                    target_sig.as_ref(),
+                );
+                if let Some(ep) = ep_sig.as_ref() {
+                    ep.close_channel();
                 }
-                thread::sleep(Duration::from_millis(50));
+                std::process::exit(143);
             }
         });
     }
@@ -205,6 +203,8 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             &parsed,
             target_launch_mode,
             sid.as_deref(),
+            // A restart reopens the conversation this host already runs (the fork, if it was one).
+            false,
             &cwd,
             &spool_session_id,
             record_target.as_ref(),

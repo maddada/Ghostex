@@ -16,10 +16,12 @@ pub(crate) mod gxserver_exit;
 pub(crate) mod gxserver_health_and_daemon;
 #[cfg(not(target_os = "windows"))]
 pub(crate) mod gxserver_start_failure;
+pub(crate) mod keep_alive;
 #[cfg(target_os = "macos")]
 pub(crate) mod launchd_job;
 pub(crate) mod managed_tools_client;
 pub(crate) mod os_integration;
+pub(crate) mod port_conflict;
 pub(crate) mod project_board_bridge;
 pub(crate) mod project_board_images;
 pub(crate) mod projects_and_previous_sessions;
@@ -36,10 +38,12 @@ pub(crate) use gxserver_exit::*;
 pub(crate) use gxserver_health_and_daemon::*;
 #[cfg(not(target_os = "windows"))]
 pub(crate) use gxserver_start_failure::*;
+pub(crate) use keep_alive::*;
 #[cfg(target_os = "macos")]
 pub(crate) use launchd_job::*;
 pub(crate) use managed_tools_client::*;
 pub(crate) use os_integration::*;
+pub(crate) use port_conflict::*;
 pub(crate) use project_board_bridge::*;
 pub(crate) use project_board_images::*;
 pub(crate) use projects_and_previous_sessions::*;

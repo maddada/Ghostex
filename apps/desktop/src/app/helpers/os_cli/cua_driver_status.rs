@@ -164,10 +164,10 @@ pub(crate) fn gpui_cua_driver_permission_status(
             accessibility_granted: None,
             daemon_stale: false,
             detail: if cua_app_installed {
-                "Fast Computer & Browser Use is installed, but the cua-driver CLI was not found on PATH, so GPUI cannot run the read-only permission check."
+                "Fast Computer Use is installed, but the cua-driver CLI was not found on PATH, so GPUI cannot run the read-only permission check."
                     .to_string()
             } else {
-                "Fast Computer & Browser Use is not installed.".to_string()
+                "Fast Computer Use is not installed.".to_string()
             },
             screen_recording: GpuiToolPermissionState::Unknown,
             screen_recording_granted: None,
@@ -196,9 +196,8 @@ pub(crate) fn gpui_cua_driver_permission_status(
                 accessibility: GpuiToolPermissionState::Unknown,
                 accessibility_granted: None,
                 daemon_stale: false,
-                detail:
-                    "Unable to check Fast Computer & Browser Use permissions without prompting."
-                        .to_string(),
+                detail: "Unable to check Fast Computer Use permissions without prompting."
+                    .to_string(),
                 screen_recording: GpuiToolPermissionState::Unknown,
                 screen_recording_granted: None,
             },
@@ -272,15 +271,15 @@ pub(crate) fn gpui_cua_driver_permission_detail(
 ) -> String {
     match (accessibility_granted, screen_recording_granted) {
         (Some(true), Some(true)) => {
-            "Fast Computer & Browser Use reports Accessibility and Screen Recording permissions are granted.".to_string()
+            "Fast Computer Use reports Accessibility and Screen Recording permissions are granted.".to_string()
         }
-        (Some(false), Some(false)) => "Fast Computer & Browser Use permissions need attention.".to_string(),
-        (Some(false), _) => "Fast Computer & Browser Use Accessibility permission needs attention.".to_string(),
-        (_, Some(false)) => "Fast Computer & Browser Use Screen Recording permission needs attention.".to_string(),
+        (Some(false), Some(false)) => "Fast Computer Use permissions need attention.".to_string(),
+        (Some(false), _) => "Fast Computer Use Accessibility permission needs attention.".to_string(),
+        (_, Some(false)) => "Fast Computer Use Screen Recording permission needs attention.".to_string(),
         _ if command_success => {
-            "Fast Computer & Browser Use permission check completed, but GPUI could not recognize the permission state."
+            "Fast Computer Use permission check completed, but GPUI could not recognize the permission state."
                 .to_string()
         }
-        _ => "Unable to check Fast Computer & Browser Use permissions without prompting.".to_string(),
+        _ => "Unable to check Fast Computer Use permissions without prompting.".to_string(),
     }
 }

@@ -352,11 +352,21 @@ pub(crate) fn discover(home: &Path, provider: Provider) -> Result<Vec<Discovered
     Ok(std::thread::scope(|scope| {
         let tasks: Vec<_> = rows
             .iter()
-            .map(|row| scope.spawn(move || discover_row(home, provider, row)))
+            .map(|row| {
+                std::thread::Builder::new()
+                    .name(format!("gx-account-{}", provider.id()))
+                    .spawn_scoped(scope, move || discover_row(home, provider, row))
+                    .inspect_err(|error| {
+                        eprintln!(
+                            "Could not start a {} account reading thread: {error}",
+                            provider.id()
+                        );
+                    })
+            })
             .collect();
         tasks
             .into_iter()
-            .filter_map(|task| task.join().ok().flatten())
+            .filter_map(|task| task.ok()?.join().ok().flatten())
             .collect()
     }))
 }
@@ -590,12 +600,18 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         if account.status == "ready" {
             // The reset credits are read alongside the usage, and kept only when the usage answered.
             let (usage, credits) = std::thread::scope(|scope| {
-                let credits = scope.spawn(|| super::reset_credits::read(row));
+                let credits = std::thread::Builder::new()
+                    .name("gx-account-reset-credits".to_string())
+                    .spawn_scoped(scope, || super::reset_credits::read(row))
+                    .inspect_err(|error| {
+                        eprintln!("Could not start the reset credits reading thread: {error}");
+                    });
                 (
                     codex_usage(row),
                     credits
-                        .join()
-                        .unwrap_or_else(|_| Err("Reset expiry details are unavailable.".into())),
+                        .ok()
+                        .and_then(|credits| credits.join().ok())
+                        .unwrap_or_else(|| Err("Reset expiry details are unavailable.".into())),
                 )
             });
             match usage {

@@ -1,9 +1,10 @@
+use crate::json::opt;
 use crate::rows::{row, section, Page, Section};
 
 pub(crate) fn page() -> Page {
     Page {
         id: "remote",
-        title: "Remote",
+        title: "Devices",
         sections: vec![
             current_machine(),
             easy_connect(),
@@ -57,7 +58,7 @@ pub(crate) fn remote_machines() -> Section {
         "remoteMachines",
         "Computers this machine connects to",
         vec![
-            row("addMachine", "Add a computer", "Opens Connect a Computer to add a computer with its code, or with SSH details; a saved computer's projects and sessions join your sidebar, and a project on both computers is one entry with the sessions of each (Computers: A tab each gives each computer its own tab instead)."),
+            row("addMachine", "Add a computer", "Connect both ways is on for new computer codes. Turn it off for one-way access or add the return later from a saved computer. Connect a Computer also accepts SSH details. A saved computer's projects and sessions join your sidebar, and a project on both computers is one entry with the sessions of each (Computers: A tab each gives each computer its own tab instead)."),
             row("showInSidebar", "Show in sidebar", "Hide a saved remote machine from the sidebar without deleting it."),
             row("machineIcon", "Computer icons", "Each saved computer's icon in the sidebar, picked in its settings while it is connected; it is kept on that computer."),
             row("sshHost", "SSH host", "Remote machine SSH host."),
@@ -72,7 +73,7 @@ pub(crate) fn remote_machines() -> Section {
 }
 
 /// CDXC:RemoteScreen 2026-12-06 DECISION: the Remote screen settings are a section of Settings >
-/// Remote (Q664), off by default; its other rows show only while Remote screen is on.
+/// Devices (Q664), off by default; its other rows show only while Remote screen is on.
 pub(crate) fn remote_screen() -> Section {
     section(
         "remoteScreen",
@@ -80,6 +81,8 @@ pub(crate) fn remote_screen() -> Section {
         vec![
             row("remoteScreenEnabled", "Allow remote screen", "Let your other computers and phone view and control this screen. Off by default; each new device asks first."),
             row("remoteScreenCapture", "Screen capture permission", "Whether this computer can share its screen, and the permission it needs."),
+            row("remoteScreenQuality", "Picture while things move", "How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 30, Smooth up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once.").options(&[opt("Sharp", "sharp"), opt("Balanced", "balanced"), opt("Smooth", "smooth")]),
+            row("remoteScreenSound", "Sound", "Let viewers hear this computer. Nothing is captured until one turns sound on."),
             row("remoteScreenFileTransfer", "File transfers", "Allow viewers to send and download files while connected."),
             row("remoteScreenAgentAccess", "Allow agents to use this screen", "Off by default. Lets agents take screenshots and click when you ask."),
             row("remoteScreenApprovedDevices", "Always allowed devices", "The devices you answered Always allow. Remove one and it asks again next time."),

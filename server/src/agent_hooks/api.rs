@@ -5,7 +5,9 @@ use serde_json::{json, Map, Value};
 use crate::{domain::DomainStateError, paths::GxserverPaths};
 
 use super::codex_trust::{codex_hook_trust_status_for_paths, CodexHookTrustStatus};
-use super::config::{hook_format, HookDefinition, HookFormat, HookPaths, HOOK_DEFINITIONS};
+use super::config::{
+    hook_format, HookDefinition, HookFormat, HookPaths, CHECK_ONLY_AGENTS, HOOK_DEFINITIONS,
+};
 use super::foreign_owner::hooks_belong_to_another_ghostex;
 use super::install::{
     antigravity_ghostex_hook_disabled, claude_all_hooks_disabled, inspect_agent_hook_installation,
@@ -42,6 +44,11 @@ pub fn read_agent_hook_status(
             {
                 let hook_free = super::hook_free::hook_free(paths, definition.agent_id);
                 rows.push(read_hook_status(definition, &hook_paths, hook_free)?);
+            } else if let Some(definition) = CHECK_ONLY_AGENTS
+                .iter()
+                .find(|definition| definition.agent_id == agent_id.as_str())
+            {
+                rows.push(read_check_only_status(definition, &hook_paths));
             }
         }
         Ok(rows)
@@ -93,11 +100,15 @@ pub fn install_agent_hooks(
     let agent_ids = normalize_agent_ids(params.get("agentIds"));
     let mut installed_paths = Vec::new();
     let mut refused_agents = Vec::new();
-    install_notify_hook(&hook_paths)?;
-    installed_paths.push(path_string(&hook_paths.notify_hook_path));
-    install_statusline_hook(&hook_paths)?;
-    installed_paths.push(path_string(&hook_paths.statusline_hook_path));
-    installed_paths.push(path_string(&hook_paths.cursor_statusline_hook_path));
+    if agent_ids
+        .iter()
+        .any(|id| id != crate::agents::retired::CURSOR_AGENT_ID)
+    {
+        install_notify_hook(&hook_paths)?;
+        installed_paths.push(path_string(&hook_paths.notify_hook_path));
+        install_statusline_hook(&hook_paths)?;
+        installed_paths.push(path_string(&hook_paths.statusline_hook_path));
+    }
     for agent_id in agent_ids {
         let Some(definition) = HOOK_DEFINITIONS
             .iter()
@@ -291,10 +302,6 @@ pub fn repair_installed_agent_hook_paths(
             &mut repaired_paths,
             path_string(&hook_paths.statusline_hook_path),
         );
-        push_unique_path(
-            &mut repaired_paths,
-            path_string(&hook_paths.cursor_statusline_hook_path),
-        );
     }
     if notify_stale {
         if let Some(previous_state_directory) = notify_hook_state_directory(&notify_hook_contents) {
@@ -393,6 +400,7 @@ pub fn uninstall_agent_hooks(
     for agent_id in &agent_ids {
         let Some(definition) = HOOK_DEFINITIONS
             .iter()
+            .chain(std::iter::once(&super::cursor_retired::CURSOR_HOOK))
             .find(|definition| definition.agent_id == agent_id)
         else {
             continue;
@@ -419,11 +427,14 @@ pub fn uninstall_agent_hooks(
             })),
         }
     }
-    let has_remaining_provider_hook = HOOK_DEFINITIONS.iter().any(|definition| {
-        let provider_paths = provider_hook_paths(definition.agent_id, &hook_paths);
-        inspect_agent_hook_installation(definition, &hook_paths, &provider_paths)
-            .ghostex_hook_present
-    });
+    let has_remaining_provider_hook = HOOK_DEFINITIONS
+        .iter()
+        .chain(std::iter::once(&super::cursor_retired::CURSOR_HOOK))
+        .any(|definition| {
+            let provider_paths = provider_hook_paths(definition.agent_id, &hook_paths);
+            inspect_agent_hook_installation(definition, &hook_paths, &provider_paths)
+                .ghostex_hook_present
+        });
     // A config Ghostex refused to edit may still run the notify script, so it stays.
     if !has_remaining_provider_hook && refused_agents.is_empty() {
         // The statusline scripts stay: Claude's and Cursor's statusLine may still run them
@@ -487,16 +498,12 @@ fn read_hook_status(
     }
     let notify_hook_contents = read_file_text(&hook_paths.notify_hook_path);
     let notify_current = is_notify_hook_current(hook_paths, &notify_hook_contents)
-        // CDXC:AgentHooks 2026-09-03 WHY: Claude and Cursor also depend on
-        // their statusline script being current; every other provider ignores it.
+        // CDXC:AgentHooks 2026-09-03 WHY: Claude also depends on
+        // its statusline script being current; every other provider ignores it.
         && match definition.agent_id {
             "claude" => is_statusline_hook_current(
                 hook_paths,
                 &read_file_text(&hook_paths.statusline_hook_path),
-            ),
-            "cursor" => is_statusline_hook_current(
-                hook_paths,
-                &read_file_text(&hook_paths.cursor_statusline_hook_path),
             ),
             _ => true,
         };
@@ -573,6 +580,41 @@ fn read_hook_status(
         row["hookFree"] = json!(true);
     }
     Ok(row)
+}
+
+/// The check of an agent that takes no hook from Ghostex (`CHECK_ONLY_AGENTS`): whether its CLI is
+/// installed, and nothing to install or repair.
+fn read_check_only_status(definition: &HookDefinition, hook_paths: &HookPaths) -> Value {
+    let presence = agent_cli_presence(
+        definition.agent_id,
+        definition.cli_command,
+        &hook_paths.home_dir,
+        false,
+    );
+    let cli_installed = presence == CliPresence::Installed;
+    let installs_on_demand = presence == CliPresence::InstallsOnDemand;
+    let name = crate::sidebar_hud::default_agent_name(definition.agent_id)
+        .unwrap_or(definition.cli_command);
+    let detail = if cli_installed {
+        format!("Not needed: {name} takes no hook from Ghostex.")
+    } else if installs_on_demand {
+        format!(
+            "Not installed yet: the {} on your PATH is a launcher that installs it the first time you start it.",
+            definition.cli_command
+        )
+    } else {
+        format!("{name} isn't installed on this computer.")
+    };
+    json!({
+        "agentId": definition.agent_id,
+        "cliCommand": definition.cli_command,
+        "cliInstalled": cli_installed,
+        "cliInstallsOnDemand": installs_on_demand,
+        "detail": detail,
+        "hookInstalled": false,
+        "paths": [],
+        "status": if cli_installed { "notRequired" } else { "cliMissing" },
+    })
 }
 
 /// The name an agent Ghostex follows without hooks goes by in its status line.

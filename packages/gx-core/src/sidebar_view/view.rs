@@ -42,6 +42,10 @@ pub struct SidebarView {
     pub autopilot_available: bool,
     /// The list shows only the Autopilot rows (`SidebarMode::Autopilot`).
     pub autopilot_mode: bool,
+    /// GBots are on and some computer has one, so the rail draws the GBots button (gbots.rs).
+    pub gbots_available: bool,
+    /// The list shows only the GBots, the rail's GBots space (`SidebarMode::Gbots`).
+    pub gbots_mode: bool,
     /// How the Autopilot rows count, for the Autopilot button's dot.
     pub autopilot_counts: MachineSummary,
     /// The Bots list starts with the pinned Automations row: Bots and Bot automations are both on.
@@ -64,7 +68,7 @@ pub struct SidebarView {
     /// The selected remote machine is not connected, so the list says why above whatever it still
     /// holds (`machines::machine_notice`). Absent for this computer and a connected machine.
     pub machine_notice: Option<MachineNotice>,
-    /// Main Hub's GBots section (`gbots.rs`): at most one, under the drawn home group.
+    /// The GBots space's list (`gbots.rs`): one section while `gbots_mode`, else none.
     pub gbots: Vec<super::gbots::GbotsSectionView>,
     /// Chief's rows (`chief.rs`): the selected machine's, or with computers combined this
     /// computer's first and then each other computer's. Drawn under the Spaces bar whether or
@@ -305,6 +309,8 @@ pub struct GroupCore {
     pub summary: GroupSummary,
     pub collapsed: bool,
     pub hover_actions_expanded: bool,
+    /// The project's folder rows are unfolded under its header (the folder count chip).
+    pub folders_expanded: bool,
     pub sections: Vec<SectionView>,
     /// Every row of the group that passes the tag filter, in display order.
     pub sessions: Vec<SessionView>,
@@ -411,10 +417,18 @@ pub struct ProjectContextView {
     /// The names of the repos the project's folder covers when it covers several (a folder of
     /// repos, a `.code-workspace`, a repo with submodules); empty for a single repo.
     pub repos: Vec<String>,
+    /// The project's extra folders beside its main folder `path`, in order
+    /// (server/src/domain/project_folders.rs); empty for a one-folder project.
+    pub extra_folders: Vec<String>,
+    /// The extra folders its gxserver found gone (server/src/project_folder_problem.rs).
+    pub missing_extra_folders: Vec<String>,
     /// The project's git origin, when the daemon has probed one. Absent and an explicit `null`
     /// read the same here, because the one reader (the project menu's Copy Remote URL) tests it
     /// for truthiness.
     pub git_remote_origin_url: Option<String>,
+    /// The hosting provider the project's gxserver resolved for its origin (`gitProvider`);
+    /// `None` with no origin or from an older gxserver.
+    pub git_provider: Option<ghostex_gx_protocol::git_provider::GitHostProvider>,
     /// The daemon's project probe found the project's folder in a git work tree (it published an
     /// origin, `null` for none, or a repository root). `false` for a plain folder, and also for a
     /// project the probe has not reached yet (the first minutes after its gxserver starts).
@@ -1042,6 +1056,10 @@ pub struct SessionRow {
     /// A GBot chat Chief of Staff opened (gxserver's `gbotsChat.openedBy`): its row carries a small
     /// "Chief" tag under the bot (apps/desktop/src/app/native_sidebar/gbots_rows.rs).
     pub opened_by_chief: bool,
+    /// Its GBot's main chat (`gbotsChat.main`), the one the bot's row opens (gbots.rs).
+    pub gbots_main: bool,
+    /// What its GBot said last in it (`gbotsChat.lastMessage`): the text and, when known, when.
+    pub gbots_last_message: Option<(String, Option<i64>)>,
     /// gxserver's `sidebarOrder`: the manual place the Project sidebar gives the row among its
     /// project's rows (and the order of its Pinned), which the Unified sidebar's pinned cards
     /// follow too (unified_sidebar/build.rs). `None` when the row has none.
@@ -1107,6 +1125,9 @@ pub struct SessionRow {
     pub machine_name: Option<String>,
     /// That machine's short name (`machine_short_names.rs`), which the badge draws.
     pub machine_short_name: Option<String>,
+    /// The project a coordinator's thread runs in, when the list draws it under a coordinator of
+    /// another project (`thread_fold.rs`): the row's project line.
+    pub thread_project: Option<String>,
     /// The worktree the session runs in, when its parent project's group lists it
     /// (`worktree_fold.rs`); `None` everywhere else, a worktree's own group included.
     pub worktree: Option<RowWorktree>,

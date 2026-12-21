@@ -69,11 +69,10 @@ impl std::io::Write for Utf16Count {
 /// Whether what a retained chat holds passes `MAX_RETAINED_BYTES`, in the UTF-16 bytes the
 /// TypeScript store measured its snapshot in.
 ///
-/// CDXC:SessionChat 2026-10-23 WHY: only the document used to be measured, which carries no
-/// transcript rows, so the cap never tripped. The transcript is held several times over: the
-/// authoritative list, the composed list, the retained fold, each message's projection and the
-/// built rows. All of them are counted, except that a built row shares its message's cached model
-/// (2026-10-24, `ProjectedMessage` in gx-chat-core), so the cache's models are not counted twice.
+/// Measures one authoritative copy (`document` + `messages.composed` + `transcript_view.deferred`)
+/// instead of serializing 6 overlapping internal representations (`list`, `composed`, `snapshot`,
+/// `items`, `projected.source`, `projected.arrived`) on the chat worker thread, which previously
+/// spent 6x the CPU and evicted ~600-800 KB sessions immediately on detach.
 fn retained_past_limit(core: &ChatCore) -> bool {
     let state = core.state();
     let mut count = Utf16Count {
@@ -82,17 +81,8 @@ fn retained_past_limit(core: &ChatCore) -> bool {
     };
     let walked = (|| -> serde_json::Result<()> {
         serde_json::to_writer(&mut count, core.document())?;
-        serde_json::to_writer(&mut count, &state.messages.list)?;
         serde_json::to_writer(&mut count, &state.messages.composed)?;
-        serde_json::to_writer(&mut count, &state.messages.snapshot)?;
-        serde_json::to_writer(&mut count, &*state.transcript_view.items)?;
         serde_json::to_writer(&mut count, &state.transcript_view.deferred)?;
-        for projected in state.transcript_view.projected.values() {
-            serde_json::to_writer(&mut count, &projected.source)?;
-            if let Some(arrived) = &projected.arrived {
-                serde_json::to_writer(&mut count, arrived)?;
-            }
-        }
         Ok(())
     })();
     // A value that does not serialize at all says nothing about its size, as before.
@@ -143,7 +133,17 @@ impl Retained {
         let session_key = identity.storage_session_key();
         Self {
             identity,
-            core: ChatCore::new(),
+            core: {
+                let core = ChatCore::new();
+                #[cfg(target_arch = "wasm32")]
+                let core = {
+                    let mut core = core;
+                    core.state_mut().core.private_attachments_blocked =
+                        !web_sys::window().is_some_and(|window| window.is_secure_context());
+                    core
+                };
+                core
+            },
             session_key,
             listeners: 0,
             touched_at: Instant::now(),
@@ -160,10 +160,8 @@ impl Retained {
     /// 4 MB), or as the oldest of 12, so leaving the session and coming back opened a new core and
     /// the message was gone from the chat while the terminal still showed it queued. Such a chat
     /// is kept as if a view watched it, for at most [`UNRECORDED_SEND_HOLD`] after the send.
-    fn holds_unrecorded_send(&self) -> bool {
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis() as i64);
+    pub(super) fn holds_unrecorded_send(&self) -> bool {
+        let now_ms = super::platform::now_millis();
         let hold_ms = UNRECORDED_SEND_HOLD.as_millis() as i64;
         self.core.state().pending.sends.iter().any(|send| {
             now_ms.saturating_sub(send.sent_at_ms) < hold_ms
@@ -171,12 +169,18 @@ impl Retained {
         })
     }
 
+    /// Cheap O(1) check for whether the chat's composed transcript already passes
+    /// `MAX_RETAINED_MESSAGES`, mirrored onto attached handles for warm-pool oversize eviction.
+    pub(super) fn exceeds_message_limit(&self) -> bool {
+        self.core.state().messages.composed.len() > MAX_RETAINED_MESSAGES
+    }
+
     /// Whether this chat has outgrown what the store keeps.
     ///
     /// The size is measured at most every five seconds, because it is a walk of the whole
     /// transcript, and not again while nothing it holds has changed.
     fn oversized(&mut self) -> bool {
-        if self.core.state().messages.composed.len() > MAX_RETAINED_MESSAGES {
+        if self.exceeds_message_limit() {
             return true;
         }
         let fingerprint = SizeFingerprint::of(&self.core);

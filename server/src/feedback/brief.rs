@@ -80,6 +80,9 @@ pub(super) fn save_screenshots(
 
 /// "What to do": checking the version, reading, gathering, changing nothing, keeping private
 /// things out, the issue's layout, showing the draft and posting it with `ghostex feedback send`.
+///
+/// CDXC:Feedback 2026-12-11 DECISION:
+/// User (GitHub #1572, from a reporter whose agent stopped on an outdated build): "Remove the version gate that blocks some reporters". The agent's first step only mentions a newer version and carries on; it no longer stops and waits for the user to update or say go on. Supersedes, for the agent's steps only, the 2026-11-20 "update first" rule; the Send Bug / Feedback pop-up keeps its "Please update first" line, which never blocked Review or Start Agent (apps/desktop/src/app/window/feedback_modal/state.rs).
 pub(super) fn report_steps(username: &str, report_folder: &Path, images: &[PathBuf]) -> String {
     let report_folder = report_folder.display();
     let image_flags = images
@@ -93,9 +96,9 @@ pub(super) fn report_steps(username: &str, report_folder: &Path, images: &[PathB
     };
     format!(
         r#"What to do:
-1. Check the version first. Run `ghostex app-update check`; its JSON says `updateAvailable` and `availableVersion` when a newer Ghostex than the installed `appVersion` is out. If one is, stop here: tell the user "You're on <appVersion>; <availableVersion> is out. Please update first: it may already be fixed.", say they can update from Settings > Updates (or the Update button in the top bar), and ask whether to update first or carry on anyway. Do not install it yourself. Carry on with the steps below only once they say to carry on; if they update, the report waits for them to come back on the new version. When the check says nothing is available, or cannot tell (an error, no network, `updateAvailable` missing), say nothing about it and go on.
+1. Check the version. Run `ghostex app-update check`; its JSON says `updateAvailable` and `availableVersion` when a newer Ghostex than the installed `appVersion` is out. If one is, tell the user once "You're on <appVersion>; <availableVersion> is out, and updating may already fix this.", say they can update from Settings > Updates (or the Update button in the top bar), and carry on with the report without waiting: a bug in the version they run is worth reporting, so the version never holds the report back. Do not install it yourself. When the check says nothing is available, or cannot tell (an error, no network, `updateAvailable` missing), say nothing about it and go on.
 2. Read `ghostex guide` (the overview) and `ghostex guide features` for how the part of Ghostex they describe is meant to work, so the issue says what was expected.
-3. Gather what helps us fix it from this computer: the Ghostex version (`ghostex server status --json`), the operating system, the settings that touch this feature (`ghostex settings list`, `ghostex settings get <key>`), the recent gxserver and app logs around it (`ghostex logs --lines 200`, `ghostex logs --grep <text>`), and the sessions involved (`ghostex sessions`).
+3. Gather what helps us fix it from this computer: the Ghostex version (`ghostex server status --json`), the operating system, the settings that touch this feature (`ghostex settings list`, `ghostex settings get <key>`), the recent gxserver and app logs around it (`ghostex logs --lines 200`, `ghostex logs --grep <text>`; for a chat message that did not send or a model change that failed, also `ghostex logs --file session-chat-send-failures.jsonl`, which holds the terminal screen Ghostex saw; for a remote screen that would not connect or could not be controlled, `ghostex logs --file remote-screen-connect.jsonl` and `ghostex logs --file remote-screen-helper.log` on the computer whose screen was opened), and the sessions involved (`ghostex sessions`).
 4. Debug it, and reproduce it where you can do that safely, to find what goes wrong and, if you can, why.
 5. Change nothing on this computer: do not change settings, files, projects or sessions, do not restart Ghostex or its background service, and do not install anything. The only files you write are your notes and the draft, in this report's folder: {report_folder}
 6. Keep private things out of the issue: no tokens, keys, passwords, cookies, email addresses or account names other than @{username}, and no contents of the user's own files. Shorten paths in their home folder to ~, and quote only the log lines that matter.
@@ -161,7 +164,7 @@ fn feedback_brief(
     let folder = new_report_folder(&state.paths.app_config_dir)?;
     let screenshots = save_screenshots(&folder, &images)?;
     let brief = format!(
-        "You are filing a Ghostex bug report or feedback as a GitHub issue on the Ghostex repository, the same way Send Bug / Feedback's \"Collect more data with an agent\" does. What the user wants reported is what they told you in your chat.\n\nTheir GitHub username: @{username}\n\n{}\n\n{}",
+        "You are filing a Ghostex bug report or feedback as a GitHub issue on the Ghostex repository, the same way Send Bug / Feedback's \"Collect details with AI to help the developer\" does. What the user wants reported is what they told you in your chat.\n\nTheir GitHub username: @{username}\n\n{}\n\n{}",
         screenshot_lines(&screenshots),
         report_steps(&username, &folder, &screenshots)
     );

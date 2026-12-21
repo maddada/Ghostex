@@ -19,6 +19,7 @@
 //! CDXC:SessionChat 2026-11-04 WHY:
 //! The controls can't float over the page itself: the page is a windowed CEF browser, a native view nothing drawn in the window can sit above, and a press the page passed back through the page bridge would arrive after its mouse-down, too late to start a window move (`start_window_move` drags with the event being handled). So the band is the window's own, and the page starts under it.
 //! SEE-ALSO: apps/desktop/src/app/visual_page_modal_lifecycle.rs (open and close), apps/desktop/src/app/native_chat/visual.rs (the card), packages/gx-visual (the `open` mark).
+mod busy_screen;
 pub(crate) mod frame;
 mod glass;
 pub(crate) mod kept_draft;
@@ -31,16 +32,17 @@ mod page_submit;
 mod question_steps;
 mod source;
 
-pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT};
+pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT, warm_page_glass_picture};
 pub(crate) use page::{
     READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme, with_theme_menu_query,
 };
+pub(crate) use page_submit::PAGE_SUBMIT_SCRIPT;
 
 use super::native_modal_kit::*;
 use crate::app::helpers::web_runtime::{
-    WEB_RUNTIME_DOWNLOAD_FAILED_TITLE, WEB_RUNTIME_TRY_AGAIN, WebRuntimeState,
-    web_runtime_download_failure, web_runtime_download_failure_line, web_runtime_loading,
-    web_runtime_loading_message, web_runtime_state,
+    WebRuntimeState, web_runtime_download_failure, web_runtime_download_failure_line,
+    web_runtime_download_failure_title, web_runtime_loading, web_runtime_loading_message,
+    web_runtime_state, web_runtime_try_again_label,
 };
 use crate::app::helpers::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
@@ -85,6 +87,10 @@ pub(crate) const VISUAL_PAGE_CEF_PROFILE_ID: &str = "visual-pages";
 /// Saves what the reader typed that the page has not saved yet, synchronously (the page API's
 /// `__flush`, server/src/visual_pages/theme.rs).
 const FLUSH_DRAFT: &str = "window.ghostex&&ghostex.__flush&&ghostex.__flush();";
+/// Asks the page to read its draft from its computer again (server/src/visual_pages/theme.rs
+/// `__refresh`): typing done on the phone or another computer while this window was put aside
+/// shows when it comes back, and a page replaced meanwhile shows its Replaced banner.
+const REFRESH_DRAFT: &str = "window.ghostex&&ghostex.__refresh&&ghostex.__refresh();";
 /// How long the app's quit waits for the page's flush, inside GPUI's 200 ms `SHUTDOWN_TIMEOUT`.
 pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
 
@@ -92,12 +98,22 @@ pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
 /// message showing in its place.
 ///
 /// CDXC:SessionChat 2026-12-07 WHY:
-/// User, on the Linux desktop while gxserver was overloaded: "wtf is this status page? it's completely blank". Linux cannot hold the page's view see-through until the page paints (cef/shell/page_first_paint.rs), so the view went on screen at once, filled with the top colour of the page's own dusk or dawn, and stayed that way for as long as gxserver took to send the page: a window that looked exactly like a page with nothing on it, with only a small spinner in its band. There the view now stays off screen until the page has loaded (an unmapped X host window keeps loading, `set_native_view_visible` in cef/linux_x11.rs), and the window says "Opening the page…", then why it waits (`SLOW_OPEN_AFTER`). On macOS and Windows the view is see-through until the page paints, so the same message shows through it.
-const VIEW_WAITS_FOR_LOAD: bool = cfg!(target_os = "linux");
-/// How long a page may take to load before the window says that Ghostex is busy.
+/// User, on the Linux desktop while gxserver was overloaded: "wtf is this status page? it's completely blank". Linux cannot hold the page's view see-through until the page paints (cef/shell/page_first_paint.rs), so the view went on screen at once, filled with the top colour of the page's own dusk or dawn, and stayed that way for as long as gxserver took to send the page: a window that looked exactly like a page with nothing on it, with only a small spinner in its band. There the view now stays off screen until the page's HTML is in (`html_arrived`, since 2026-12-08; before that until the whole load ended) or it has loaded (an unmapped X host window keeps loading, `set_native_view_visible` in cef/linux_x11.rs), and the window says "Opening the page…", then why it waits (`busy_screen.rs`). On macOS and Windows the view is see-through until the page paints, so the same message shows through it.
+/// A windowless page (Windowless web views on) is never drawn before its first paint
+/// (`hold_until_first_paint`) on any OS, Linux included, so it needs no wait.
+fn view_waits_for_load() -> bool {
+    cfg!(target_os = "linux") && !crate::cef::windowless_pages()
+}
+/// How long a page may take to arrive before the window says why it waits and offers a way out.
 const SLOW_OPEN_AFTER: Duration = Duration::from_secs(4);
-/// The second line of the opening message once `SLOW_OPEN_AFTER` passed.
-const SLOW_OPEN_LINE: &str = "Ghostex is busy, so this page is taking longer than usual.";
+/// The waits between asking for a page that has not arrived again, the last one repeating. They
+/// grow so a page a busy gxserver is still preparing is not cancelled over and over.
+const RETRY_AFTER: [Duration; 4] = [
+    Duration::from_secs(6),
+    Duration::from_secs(10),
+    Duration::from_secs(15),
+    Duration::from_secs(20),
+];
 
 pub(crate) enum VisualPageModalCommand {
     /// Escape, the close button, or the page closing itself once its answers were sent.
@@ -108,6 +124,9 @@ pub(crate) enum VisualPageModalCommand {
     /// The Keep open pin was turned on or off: the app saves it for every page window after this
     /// one (`chatPageKeepOpen`, `keep_open`).
     KeepOpen { on: bool },
+    /// The page was zoomed: the app saves the level for every page window after this one
+    /// (`chatPageZoomLevel`, `page_zoom_level`).
+    Zoomed { level: f64 },
     /// What its pill shows while it is hidden changed: whether a question is unanswered and how
     /// many are answered (`source.rs`), or the page's own title arrived for a page opened without
     /// one.
@@ -177,6 +196,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     keep_open: bool,
     /// When the window was last shown; presses elsewhere from before do not count.
     shown_at: Instant,
+    /// Broadcast mode as the page was last loaded under; a flip reloads it (`render`).
+    broadcast_loaded: bool,
     palette: ModalPalette,
     url: String,
     /// The page's title, for screen readers and its pill while hidden: the page shows its own.
@@ -194,8 +215,13 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// The page has loaded once; until then the header shows a spinner and the page's area says
     /// it is opening (`opening_message`).
     loaded: bool,
-    /// The page has taken `SLOW_OPEN_AFTER` without loading, so the window says why it waits.
+    /// The page has taken `SLOW_OPEN_AFTER` without arriving, so the window says why it waits.
     slow_open: bool,
+    /// The page's HTML has arrived and been read (`htmlReady` from `page_submit.js`), so the page
+    /// is shown while its pictures still load; before it, a wait is gxserver's.
+    html_ready: bool,
+    /// Turns `slow_open` on after `SLOW_OPEN_AFTER`, then asks for the page again until it arrives.
+    _slow_open_timer: Option<Task<()>>,
     error: Option<String>,
     focus_handle: FocusHandle,
     /// The page's id on the gxserver that serves it, for Refresh.
@@ -240,6 +266,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// What the page typed that its computer does not have yet, kept on disk (`kept_draft.rs`).
     kept: kept_draft::KeptDraft,
     _open: crate::app::visual_page_quit::OpenPageWindow,
+    /// Find in the page, Cmd+F (app/page_find_bar.rs).
+    find: crate::app::page_find_bar::PageFind,
 }
 
 /// Fades the page window out and closes it: the page's own close request, and its Send or Archive
@@ -270,22 +298,13 @@ pub(super) async fn fade_out_and_close(
     }
 }
 
-/// "Opening the page…", and once `slow` why it is taking a while.
-fn opening_message(slow: bool) -> impl IntoElement {
+/// "Opening the page…" while a page is on its way.
+fn opening_message() -> impl IntoElement {
     v_flex()
         .items_center()
-        .gap(px(4.0))
         .px(px(28.0))
         .text_center()
         .child(ghostex_i18n::tr("Opening the page…"))
-        .when(slow, |this| {
-            this.child(
-                div()
-                    .text_size(px(12.5))
-                    .max_w(px(260.0))
-                    .child(ghostex_i18n::tr(SLOW_OPEN_LINE)),
-            )
-        })
 }
 
 /// Which side of the floating window's top band holds its controls, as the page's
@@ -371,6 +390,7 @@ impl GpuiVisualPageModalWindow {
             hidden: false,
             keep_open: keep_open(),
             shown_at: Instant::now(),
+            broadcast_loaded: crate::app::screenshot_mode::screenshot_mode_on(),
             palette,
             url,
             title_known: title.is_some(),
@@ -381,6 +401,8 @@ impl GpuiVisualPageModalWindow {
             _page_bridge: None,
             loaded: false,
             slow_open: false,
+            html_ready: false,
+            _slow_open_timer: None,
             error: None,
             focus_handle,
             page_id,
@@ -409,6 +431,7 @@ impl GpuiVisualPageModalWindow {
                 remote_machine.as_deref(),
             ),
             _open: crate::app::visual_page_quit::OpenPageWindow::new(),
+            find: Default::default(),
         };
         modal.send_kept_draft_first(window, cx);
         modal.watch_pending_draft(cx);
@@ -505,6 +528,40 @@ impl GpuiVisualPageModalWindow {
                             .detach();
                         return;
                     }
+                    // Ctrl+F while the page has the keyboard on Windows and Linux, and what
+                    // Chromium counted for the query (app/page_find_bar.rs).
+                    cef::BrowserPageMetadataEvent::FindRequested => {
+                        let modal = modal.clone();
+                        let mut async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                let _ = modal.update(&mut async_cx, |this, cx| this.open_find(cx));
+                            })
+                            .detach();
+                        return;
+                    }
+                    cef::BrowserPageMetadataEvent::FindResult {
+                        match_count,
+                        active_match_ordinal,
+                        final_update,
+                    } => {
+                        let modal = modal.clone();
+                        let mut async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                let _ = modal.update(&mut async_cx, |this, cx| {
+                                    if this.find.take_result(
+                                        match_count,
+                                        active_match_ordinal,
+                                        final_update,
+                                    ) {
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .detach();
+                        return;
+                    }
                     cef::BrowserPageMetadataEvent::SettingsRequested => {
                         let modal = modal.clone();
                         let mut async_cx = async_cx.clone();
@@ -512,6 +569,20 @@ impl GpuiVisualPageModalWindow {
                             .spawn(async move {
                                 let _ = modal.update(&mut async_cx, |this, cx| {
                                     (this.host)(VisualPageModalCommand::OpenSettings, cx)
+                                });
+                            })
+                            .detach();
+                        return;
+                    }
+                    // The page's menu never has the keyboard (CDXC:ContextMenus 2026-12-15 in
+                    // cef/shell/lifecycle.rs).
+                    cef::BrowserPageMetadataEvent::EscapePressed => {
+                        let modal = modal.clone();
+                        let mut async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                let _ = modal.update(&mut async_cx, |this, cx| {
+                                    this.dismiss_page_context_menu(cx);
                                 });
                             })
                             .detach();
@@ -606,11 +677,10 @@ impl GpuiVisualPageModalWindow {
                                 open_timing::mark("pageLoaded");
                                 open_timing::finish("loaded");
                                 this.loaded = true;
-                                if VIEW_WAITS_FOR_LOAD && let Some(surface) = &this.surface {
-                                    surface.update(cx, |surface, _| surface.set_visible(true));
-                                }
+                                this.reveal_page(cx);
                                 cx.notify();
                             }
+                            this.apply_remembered_zoom(cx);
                             this.send_question_step_keys(cx);
                             // The ⋯ menu shows Dark and Light only for a page that can switch.
                             this.read_page_theme(cx);
@@ -679,10 +749,9 @@ impl GpuiVisualPageModalWindow {
                 // On Windows a Live page window showed a flat grey box over its glass for about half a second before the page (reported 2026-12-03): the browser's view was on screen in its default background colour until the page's first frame, over a surface filled with the same colour. The view is now held see-through until the page has painted (cef/shell/page_first_paint.rs) and the surface fills nothing, so the window's backdrop (`glass.rs`, from its first frame on) shows until the page appears on it.
                 CefSurface::hold_until_first_paint(&surface, cx);
                 surface.read(cx).add_page_script(page::PAGE_SCRIPT);
-                #[cfg(not(target_os = "macos"))]
                 surface
                     .read(cx)
-                    .add_page_script(page::PAGE_SCROLLBARS_SCRIPT);
+                    .add_page_script(&page::page_scrollbars_script());
                 report_page_presses(&surface, window, cx);
                 // Dictate starts only while this window is shown and the active one.
                 let shown: crate::app::page_dictation::PageShown = {
@@ -698,23 +767,12 @@ impl GpuiVisualPageModalWindow {
                 self.install_page_bridge(&surface, shown, window, cx);
                 surface.update(cx, |surface, _| {
                     surface.show_when_placed();
-                    if !VIEW_WAITS_FOR_LOAD {
+                    if !view_waits_for_load() {
                         surface.set_visible(true);
                     }
                 });
                 self.surface = Some(surface);
-                let slow = cx.background_executor().timer(SLOW_OPEN_AFTER);
-                cx.spawn(async move |this, cx| {
-                    slow.await;
-                    let _ = this.update(cx, |this, cx| {
-                        if !this.loaded && this.error.is_none() {
-                            open_timing::mark("slowOpenShown");
-                            this.slow_open = true;
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
+                self.start_slow_open_timer(cx);
                 self.follow_page_glass(window, cx);
             }
             Err(error) => {
@@ -728,6 +786,96 @@ impl GpuiVisualPageModalWindow {
             }
         }
         cx.notify();
+    }
+
+    /// The page is on its way, not shown yet: the window's own message shows in its place.
+    fn page_pending(&self) -> bool {
+        self.surface.is_some() && !self.loaded && !self.html_ready && self.error.is_none()
+    }
+
+    /// Shows the busy screen once `SLOW_OPEN_AFTER` passed without the page's HTML, then asks for
+    /// the page again after each wait in `RETRY_AFTER` (the last one repeating) until it arrives
+    /// (CDXC:SessionChat 2026-12-08 DECISION in busy_screen.rs).
+    fn start_slow_open_timer(&mut self, cx: &mut Context<Self>) {
+        self._slow_open_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW_OPEN_AFTER).await;
+            let shown = this.update(cx, |this, cx| {
+                if !this.page_pending() {
+                    return false;
+                }
+                open_timing::mark("slowOpenShown");
+                this.slow_open = true;
+                cx.notify();
+                true
+            });
+            if !matches!(shown, Ok(true)) {
+                return;
+            }
+            for attempt in 0.. {
+                let wait = RETRY_AFTER[attempt.min(RETRY_AFTER.len() - 1)];
+                cx.background_executor().timer(wait).await;
+                let again = this.update(cx, |this, cx| {
+                    if !this.page_pending() {
+                        return false;
+                    }
+                    if let Some(surface) = &this.surface {
+                        open_timing::mark("retried");
+                        let page_url = this.page_url.clone();
+                        surface.update(cx, |surface, _| surface.load_url(&page_url));
+                    }
+                    true
+                });
+                if !matches!(again, Ok(true)) {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// Puts the page's view on screen once its HTML is in or it has loaded, where it was held off
+    /// screen (`view_waits_for_load`).
+    fn reveal_page(&mut self, cx: &mut Context<Self>) {
+        self.slow_open = false;
+        self._slow_open_timer = None;
+        if !view_waits_for_load() {
+            return;
+        }
+        if let Some(surface) = &self.surface {
+            surface.update(cx, |surface, _| surface.set_visible(true));
+        }
+    }
+
+    /// The page's HTML arrived and was read (`htmlReady`, page_submit.js): the page shows now and
+    /// its pictures load in it.
+    ///
+    /// CDXC:SessionChat 2026-12-08 WHY:
+    /// Linux held the page off screen until its whole load ended (CDXC:SessionChat 2026-12-07 on `view_waits_for_load`), so a page with large pictures stayed behind "Opening the page…" after its text was already there. The blank window that rule fixed was gxserver not having sent the page yet; once the HTML is read, the page has something to paint, so it shows from then on.
+    pub(super) fn html_arrived(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
+        if self.html_ready || self.loaded {
+            return;
+        }
+        // A message from another document the window loaded (an error page) does not count.
+        if self.page_id.is_some() && path.and_then(page::page_id) != self.page_id {
+            return;
+        }
+        open_timing::mark("htmlReady");
+        self.html_ready = true;
+        self.reveal_page(cx);
+        cx.notify();
+    }
+
+    /// The busy screen (`busy_screen.rs`) once `SLOW_OPEN_AFTER` passed, before it "Opening the
+    /// page…".
+    fn busy_screen(&self) -> gpui::AnyElement {
+        if !self.slow_open {
+            return opening_message().into_any_element();
+        }
+        let p = self.palette;
+        let ink = busy_screen::BusyInk {
+            title: hsla(p.foreground),
+            text: hsla(p.muted),
+        };
+        busy_screen::busy_card(ink, self.remote.is_some(), modal_spinner(p.muted))
     }
 
     /// Keeps where the reader moved the window and the size they gave it for the next page window,
@@ -806,18 +954,36 @@ impl GpuiVisualPageModalWindow {
     pub(crate) fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         self.hidden = hidden;
         if hidden {
+            if let Some(surface) = &self.surface {
+                surface.update(cx, |view, _| view.stop_page_video());
+            }
             self.close_more_menu(cx);
             self.dismiss_page_context_menu(cx);
             if let Some(dictation) = &self.dictation {
                 dictation.cancel(cx);
             }
             self.flush_draft(cx);
+            self.pause_page_glass();
+            if let Some(surface) = &self.surface {
+                surface.update(cx, |surface, _| surface.set_visible(false));
+            }
             self.check_questions_left_soon(cx);
         } else {
             self.shown_at = Instant::now();
             // A page put aside before the pin was changed in another page window wears the
             // latest pick when it comes back.
             self.keep_open = keep_open();
+            if let Some(surface) = &self.surface {
+                let show_surface = !view_waits_for_load() || self.loaded || self.html_ready;
+                surface.update(cx, |surface, _| {
+                    if show_surface {
+                        surface.set_visible(true);
+                    }
+                    surface.execute_app_owned_script(REFRESH_DRAFT);
+                });
+            }
+            self.watch_page_source(cx);
+            self.resume_pending_draft_watch(cx);
         }
     }
 
@@ -834,6 +1000,73 @@ impl GpuiVisualPageModalWindow {
                 return;
             }
             (self.host)(VisualPageModalCommand::Close, cx);
+        }
+    }
+
+    /// Cmd+F: the find bar over the page, its field given the keyboard on the next draw.
+    fn open_find(&mut self, cx: &mut Context<Self>) {
+        if self.surface.is_none() || self.hidden {
+            return;
+        }
+        self.find.open();
+        cx.notify();
+    }
+
+    fn find_command(
+        &mut self,
+        command: crate::app::page_find_bar::PageFindCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::page_find_bar::PageFindCommand;
+        let surface = self.surface.clone();
+        match command {
+            PageFindCommand::Close => self.find.close_to_page(surface.as_ref(), window, cx),
+            PageFindCommand::Next => {
+                self.find.navigate(true, surface.as_ref(), cx);
+            }
+            PageFindCommand::Previous => {
+                self.find.navigate(false, surface.as_ref(), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Puts the page at the last zoom any Live page was left at (`page_zoom_level`).
+    fn apply_remembered_zoom(&mut self, cx: &mut Context<Self>) {
+        let level = page_zoom_level();
+        if let Some(surface) = &self.surface {
+            surface.update(cx, |surface, _| {
+                if (surface.zoom_level() - level).abs() > f64::EPSILON {
+                    surface.set_zoom_level(level);
+                }
+            });
+        }
+    }
+
+    /// Zooms the page (the Zoom In, Zoom Out and Reset Zoom hotkeys); the glass follows the new
+    /// zoom on its next check (`glass.rs`).
+    fn zoom_page(&mut self, zoom: impl FnOnce(&mut CefSurface), cx: &mut Context<Self>) {
+        if let Some(surface) = &self.surface {
+            surface.update(cx, |surface, _| zoom(surface));
+            // Read back on the next turn: CEF applies the zoom asynchronously.
+            let surface = surface.downgrade();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                let Some(level) = surface
+                    .read_with(cx, |surface, _| surface.zoom_level())
+                    .ok()
+                else {
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    (this.host)(VisualPageModalCommand::Zoomed { level }, cx);
+                });
+            })
+            .detach();
+            cx.notify();
         }
     }
 }
@@ -866,7 +1099,7 @@ impl GpuiVisualPageModalWindow {
             .cursor_pointer()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("The page's file changed. Reload it")
+                crate::app::screenshot_mode::tooltip("The page's file changed. Reload it")
                     .build(window, cx)
             })
             .on_click(cx.listener(|this, _, _, cx| this.refresh_page(cx)))
@@ -1005,9 +1238,30 @@ impl GpuiVisualPageModalWindow {
 }
 
 impl Render for GpuiVisualPageModalWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // CDXC:ScreenshotMode 2026-12-16 WHY: gxserver serves a page masked or not by Broadcast
+        // mode when it is loaded (server/src/visual_pages/broadcast_mask.rs), so an open page is
+        // loaded again when the switch flips; the reload keeps its draft and scroll (`reload_page`).
+        let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
+        if broadcast != self.broadcast_loaded {
+            self.broadcast_loaded = broadcast;
+            self.reload_page(cx);
+        }
         let p = self.palette;
         let band = self.top_band(cx);
+        self.find.sync(
+            |this: &mut Self| &mut this.find,
+            |this: &Self| this.surface.clone(),
+            true,
+            window,
+            cx,
+        );
+        let find_bar = self.find.render(
+            "visual-page-find",
+            None,
+            Rc::new(|this: &mut Self, command, window, cx| this.find_command(command, window, cx)),
+            cx,
+        );
         let body = div()
             .flex_1()
             .min_h_0()
@@ -1034,7 +1288,9 @@ impl Render for GpuiVisualPageModalWindow {
                                     .text_size(px(13.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(hsla(p.foreground))
-                                    .child(ghostex_i18n::tr(WEB_RUNTIME_DOWNLOAD_FAILED_TITLE)),
+                                    .child(ghostex_i18n::tr(web_runtime_download_failure_title(
+                                        failure,
+                                    ))),
                             )
                             .child(div().text_size(px(12.5)).max_w(px(250.0)).child(
                                 ghostex_i18n::tr(web_runtime_download_failure_line(failure)),
@@ -1048,7 +1304,7 @@ impl Render for GpuiVisualPageModalWindow {
                                     .text_color(hsla(p.foreground))
                                     .underline()
                                     .hover(|this| this.opacity(0.8))
-                                    .child(ghostex_i18n::tr(WEB_RUNTIME_TRY_AGAIN))
+                                    .child(ghostex_i18n::tr(web_runtime_try_again_label(failure)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         (this.host)(
                                             VisualPageModalCommand::TryWebRuntimeDownloadAgain,
@@ -1058,34 +1314,32 @@ impl Render for GpuiVisualPageModalWindow {
                             ),
                     ),
                     None if web_runtime_loading() => this.child(web_runtime_loading_message()),
-                    None => this.child(opening_message(self.slow_open)),
+                    None => this.child(opening_message()),
                 }
             })
-            // Under the page's view until the page has loaded: the view is see-through until it
-            // paints, or off screen (`VIEW_WAITS_FOR_LOAD`). Drawn only, never pressed.
-            .when(
-                self.surface.is_some() && !self.loaded && self.error.is_none(),
-                |this| {
-                    this.relative().child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(13.0))
-                            .text_color(hsla(p.muted))
-                            .child(opening_message(self.slow_open)),
-                    )
-                },
-            )
+            // Under the page's view until the page's HTML is in: the view is see-through until it
+            // paints, or off screen (`view_waits_for_load`). Drawn only, never pressed.
+            .when(self.page_pending(), |this| {
+                let busy = self.busy_screen();
+                this.relative().child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(13.0))
+                        .text_color(hsla(p.muted))
+                        .child(busy),
+                )
+            })
             .when_some(self.error.clone(), |this, error| {
                 this.flex()
                     .items_center()
                     .justify_center()
                     .text_size(px(13.0))
                     .text_color(hsla(p.muted))
-                    .child(error)
+                    .child(crate::app::screenshot_mode::masked_string(error))
             });
         // The page's own backdrop runs under the band (`glass.rs`): its picture and tint, or the
         // top colour of its painted dusk or dawn.
@@ -1117,6 +1371,61 @@ impl Render for GpuiVisualPageModalWindow {
                     }
                 },
             ))
+            // CDXC:Hotkeys 2026-12-10 WHY: User: "in live page on macos i want to be able to do
+            // cmd + = and cmd + - and cmd + 0 (like i can on windows) to zoom the ui". The Zoom In,
+            // Zoom Out and Reset Zoom hotkeys zoom this window's page with Chromium's page zoom,
+            // the same call the Browser pane and the Windows page keyboard handler make
+            // (cef/shell/lifecycle.rs), instead of scaling the app's UI. Chromium keeps the level
+            // for the page's address, as it does on Windows and Linux.
+            // Find (Cmd+F), Find Next and Find Previous in the page (app/page_find_bar.rs): the
+            // keys reach this window while the page has the keyboard on macOS, and a windowless
+            // page hands them back when it leaves them alone.
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::FindInFocusedTerminal, _, cx| {
+                    this.open_find(cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::FindNextInFocusedBrowser, window, cx| {
+                    if this.find.is_open() {
+                        this.find_command(
+                            crate::app::page_find_bar::PageFindCommand::Next,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        this.open_find(cx);
+                    }
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::FindPreviousInFocusedBrowser, window, cx| {
+                    if this.find.is_open() {
+                        this.find_command(
+                            crate::app::page_find_bar::PageFindCommand::Previous,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        this.open_find(cx);
+                    }
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::ZoomInFocusedSurface, _, cx| {
+                    this.zoom_page(|surface| surface.zoom_in(), cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::ZoomOutFocusedSurface, _, cx| {
+                    this.zoom_page(|surface| surface.zoom_out(), cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::ResetFocusedSurfaceZoom, _, cx| {
+                    this.zoom_page(|surface| surface.reset_zoom(), cx);
+                },
+            ))
             // A press anywhere in the window's own band closes the page's right-click menu.
             .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
                 this.dismiss_page_context_menu(cx);
@@ -1139,6 +1448,8 @@ impl Render for GpuiVisualPageModalWindow {
             })
             .aria_label(self.title.clone())
             .child(band)
+            // Find in the page, a row of the window's own between its band and the page.
+            .children(find_bar)
             .child(body)
     }
 }
@@ -1192,7 +1503,12 @@ impl GpuiVisualPageModalWindow {
         &mut self,
         menu: cef::BrowserPageContextMenu,
     ) -> cef::BrowserPageContextMenu {
-        let menu = menu.without_history();
+        let mut menu = menu.without_history();
+        // Inspect Element only for developers (CDXC:ContextMenus 2026-12-15 on
+        // `without_inspect_element`).
+        if !crate::shared_settings::shared_sidebar_settings_snapshot().debugging_mode() {
+            menu = menu.without_inspect_element();
+        }
         self.page_context_menu = Some(PageContextMenu {
             run: Rc::downgrade(&menu.run),
             opened_at: Instant::now(),
@@ -1249,18 +1565,27 @@ fn report_page_presses(
 fn dismiss_page_context_menu_on_click_away(
     window: &mut Window,
     cx: &mut Context<GpuiVisualPageModalWindow>,
-) -> [Subscription; 2] {
+) -> [Subscription; 3] {
     let own_window = gpui::Window::window_handle(window).window_id();
+    let modal = cx.entity().downgrade();
     [
         cx.observe_global_in::<super::popup_dismissal::PagePointerPress>(
             window,
             move |this, _, cx| {
                 let press = *cx.global::<super::popup_dismissal::PagePointerPress>();
-                if super::popup_dismissal::page_press_closes_popups_in(own_window, press)
-                    && this
-                        .page_context_menu
-                        .as_ref()
-                        .is_some_and(|menu| press.at > menu.opened_at)
+                if !super::popup_dismissal::page_press_closes_popups_in(own_window, press) {
+                    return;
+                }
+                // The ⋯ menu opens from a GPUI click, never from the page, so any page press
+                // seen while it is open came after it (user: "allow me to close this pop up in
+                // live page by clicking on the live page").
+                if this.more_menu.is_some() {
+                    this.close_more_menu(cx);
+                }
+                if this
+                    .page_context_menu
+                    .as_ref()
+                    .is_some_and(|menu| press.at > menu.opened_at)
                 {
                     this.dismiss_page_context_menu(cx);
                 }
@@ -1274,14 +1599,34 @@ fn dismiss_page_context_menu_on_click_away(
                 this.dismiss_page_context_menu(cx);
             });
         }),
+        // Escape closes the menu, which never has the keyboard (CDXC:ContextMenus 2026-12-15 in
+        // cef/shell/lifecycle.rs): this window's own keys here, the page's through
+        // `EscapePressed`.
+        cx.intercept_keystrokes(move |event, window, cx| {
+            let key = &event.keystroke;
+            if key.key != "escape"
+                || key.modifiers.modified()
+                || gpui::Window::window_handle(window).window_id() != own_window
+            {
+                return;
+            }
+            let dismissed = modal
+                .update(cx, |this, cx| this.dismiss_page_context_menu(cx))
+                .unwrap_or(false);
+            if dismissed {
+                cx.stop_propagation();
+            }
+        }),
     ]
 }
 
 impl ModalCornerClose for GpuiVisualPageModalWindow {
-    /// The window draws its own close button and Escape closes it directly, so the shared
-    /// click-away rule (`close_app_modal_on_click_in_ghostex`) is the only caller: a click away, which
-    /// only arms the window the first time.
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        (self.host)(VisualPageModalCommand::Close, cx);
+    }
+
+    /// Only a click outside the window needs the same-click guard and two-step dismissal.
+    fn close_on_click_away(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let pressed_just_now = super::popup_dismissal::latest_main_window_press(cx)
             .is_some_and(|press| press.at.elapsed() < SAME_CLICK);
         if !pressed_just_now {
@@ -1311,6 +1656,20 @@ fn keep_open() -> bool {
         .get("chatPageKeepOpen")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false)
+}
+
+/// The zoom the last Live page was left at, Settings' `chatPageZoomLevel` (Chromium zoom level,
+/// 0 is 100%).
+///
+/// CDXC:SessionChat 2026-12-10 DECISION:
+/// GitHub issue #1531 (Live page zoom): the user picked "remember the last zoom and apply it to every Live page opened". Every page window opens at the zoom the last one was left at, across pages, projects and computers' hosts (Chromium's own per-address zoom would differ by page address). Kept on this computer only, like the window's size; Cmd+0 / Ctrl+0 puts it back to 100% for the pages after it too.
+fn page_zoom_level() -> f64 {
+    shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("chatPageZoomLevel")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|level| level.is_finite())
+        .unwrap_or(0.0)
 }
 
 #[cfg(test)]

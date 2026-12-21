@@ -108,6 +108,8 @@ impl NativeChatView {
                     None,
                     if action["primary"] == true {
                         ToneButton::Primary
+                    } else if action["danger"] == true {
+                        ToneButton::Danger
                     } else {
                         ToneButton::Secondary
                     },

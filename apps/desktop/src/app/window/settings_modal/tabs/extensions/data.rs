@@ -181,6 +181,8 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "bots" | "gbots" => "modals/settings/robot.svg",
         "claudeWeb" => "agent-icons/claude.svg",
         "grokWeb" => "agent-icons/grok-build.svg",
+        "codexWeb" => "agent-icons/codex.svg",
+        "hermesWeb" => "agent-icons/hermes-agent.svg",
         "grokBot" => "agent-icons/grok-build.svg",
         "code" => "modals/space-editor/brand-vscode.svg",
         "storybook" => "modals/settings/code-dots.svg",
@@ -198,6 +200,7 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "terminal" => "modals/settings/terminal-2.svg",
         // They drew the globe below until 2026-11-09 (User, Q2037: their own icons).
         "voiceAgent" => "titlebar/headset.svg",
+        "freefall" => "titlebar/parachute.svg",
         "readAloud" => "titlebar/volume.svg",
         "sessionNotes" => "modals/settings/note.svg",
         "sessionTags" => "modals/settings/tag.svg",
@@ -206,10 +209,9 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "chatStatusLine" => "titlebar/info-circle.svg",
         "catchMeUp" => "titlebar/history.svg",
         "ghostexApps" => "titlebar/device-desktop.svg",
-        "keepAwake" => "titlebar/coffee.svg",
         "allAutomations" => "modals/settings/bolt.svg",
+        "computerLoadWarnings" => "modals/settings/alert-triangle.svg",
         "terminalShaders" => "modals/settings/sparkles.svg",
-        "fasterRendering" => "titlebar/rocket.svg",
         "toolCallLines" => "titlebar/list-details.svg",
         _ => "modals/settings/world.svg",
     }
@@ -268,12 +270,11 @@ impl SourceFilter {
 }
 
 /// `EXTENSION_TYPE_FILTERS`.
-pub(crate) const EXTENSION_TYPE_FILTERS: [&str; 9] = [
+pub(crate) const EXTENSION_TYPE_FILTERS: [&str; 8] = [
     "all",
     "view",
     "header-button",
     "menu-item",
-    "chat-bar",
     "popup",
     "modal",
     "terminal-pane",
@@ -284,7 +285,6 @@ pub(crate) const EXTENSION_TYPE_FILTERS: [&str; 9] = [
 pub(crate) fn extension_type_label(value: &str) -> String {
     match value {
         "all" => "All types".to_string(),
-        "chat-bar" => "Chat bar".to_string(),
         "terminal-pane" => "Terminal pane".to_string(),
         "header-button" => "Header button".to_string(),
         "menu-item" => "Menu item".to_string(),
@@ -434,10 +434,6 @@ impl InstalledExtension {
         self.state()["pinned"].as_bool() == Some(true)
     }
 
-    pub(crate) fn chat_bar_auto_open(&self) -> bool {
-        self.state()["chatBarAutoOpen"].as_bool() == Some(true)
-    }
-
     pub(crate) fn is_terminal_pane(&self) -> bool {
         self.manifest()["kind"].as_str() == Some("terminal-pane")
     }
@@ -535,12 +531,7 @@ impl InstalledExtension {
                 "Terminal split".into()
             };
         }
-        let placement = self.placement();
-        if placement == "chat-bar" {
-            "Chat bar".into()
-        } else {
-            capitalize(&placement)
-        }
+        capitalize(&self.placement())
     }
 
     /// `installedFilterSubject`.
@@ -594,6 +585,16 @@ impl CatalogEntry {
         string_list(self.raw.get("screenshots"))
     }
 
+    /// Its place among the Store extensions Staff picks shows first (`featured`, 1 is first).
+    pub(crate) fn featured(&self) -> Option<u64> {
+        self.raw["featured"].as_u64()
+    }
+
+    /// Marked New on its Store cards (`new`).
+    pub(crate) fn is_new(&self) -> bool {
+        self.raw["new"].as_bool() == Some(true)
+    }
+
     pub(crate) fn permissions(&self) -> Vec<String> {
         string_list(self.raw.get("permissions"))
     }
@@ -639,6 +640,35 @@ impl CatalogEntry {
         }
     }
 }
+
+/// Whether the extension draws web views (a view, popup or modal), which need the
+/// built-in browser; terminal-pane and sidebar extensions are drawn without it. The store will not
+/// install one while the user has the built-in browser uninstalled (CDXC:CefRuntime 2026-12-08 in
+/// app/helpers/web_runtime_removed.rs).
+pub(crate) fn needs_built_in_browser(manifest: &Value) -> bool {
+    !matches!(manifest["kind"].as_str(), Some("terminal-pane" | "sidebar"))
+}
+
+/// The Built-in cards whose view is a web page in the built-in browser.
+pub(crate) const BUILT_IN_BROWSER_VIEWS: &[&str] = &[
+    "linear",
+    "jira",
+    "github",
+    "sentry",
+    "figma",
+    "vercel",
+    "supabase",
+    "github-actions",
+    "posthog",
+    "custom-website",
+    "storybook",
+    "code",
+    "browser",
+];
+
+/// The one-line reason the store gives for not installing such an extension.
+pub(crate) const NEEDS_BUILT_IN_BROWSER_REASON: &str =
+    "Needs the built-in browser, which is uninstalled.";
 
 /// `catalogTypes`.
 pub(crate) fn catalog_types(manifest: &Value) -> Vec<String> {
@@ -769,6 +799,7 @@ pub(crate) fn permission_label(permission: &str) -> String {
         "agents.start" => "Start agents",
         "agents.message" => "Hear from your agents",
         "sessions.message" => "Message a thread when you tap its panel",
+        "coordinators.message" => "Send to a coordinator on click",
         "agents.note" => "Tell new agent sessions about it",
         "views.open" => "Open its view in the side panel",
         other => other,
@@ -789,6 +820,9 @@ pub(crate) fn permission_description(permission: &str) -> &'static str {
         "sessions.open" => "Open a project or session when you click it in its panel.",
         "agents.start" => "Start a new agent when you click it in its panel.",
         "agents.message" => "An agent can send it updates about its own thread.",
+        "coordinators.message" => {
+            "When you tap Send in its panel, the message shown goes to the named project's main coordinator."
+        }
         "sessions.message" => {
             "When you tap a button in a thread's panel, it can send that thread one short message."
         }

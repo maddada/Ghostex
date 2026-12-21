@@ -96,7 +96,7 @@ impl GhostexGpuiApp {
                         this.schedule_session_chat_received_draft_delivery(session_id, cx);
                         this.dispatch_gpui_app_modal_toast(
                             "warning",
-                            "Draft handoff failed",
+                            "Draft not moved",
                             &error,
                             cx,
                         );

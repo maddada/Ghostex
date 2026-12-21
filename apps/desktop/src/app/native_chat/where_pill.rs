@@ -20,7 +20,7 @@
 //! machine here. instead just show the icon of the machine that i set instead of the pc icon shown
 //! there on the left". The pill no longer names the computer (the hover card and the details still
 //! do); its icon is the computer's own, the one the sidebar draws for it (picked in Settings >
-//! Remote, else its system's), and today's plain icons only while that is not known yet.
+//! Devices, else its system's), and today's plain icons only while that is not known yet.
 
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
 use crate::app::native_sidebar::tooltips::CardInk;
@@ -773,7 +773,7 @@ impl NativeChatView {
                             .chat_cursor_pointer()
                             .child(svg().path(icon).size(px(14.0 * s)).text_color(p.card_muted))
                             .tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(label.clone())
+                                crate::app::screenshot_mode::tooltip(label.clone())
                                     .build(window, cx)
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {

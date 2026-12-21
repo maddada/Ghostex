@@ -12,7 +12,7 @@ use ghostex_gx_core::unified_sidebar::{
     UnifiedShelf, unified_shelf_key, unified_shelf_label as shelf_label, unified_shelf_open,
 };
 
-use super::cards::{mark_active, now_ms, repo_tile, show_project_icons};
+use super::cards::{mark_active, now_ms, repo_tile, show_last_active_time, show_project_icons};
 use super::model::{UnifiedCard, UnifiedShelfView};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::chrome_color;
@@ -101,22 +101,24 @@ impl GhostexGpuiApp {
                     }),
             )
             .when(open, |column| {
-                column.children(shelf.cards.iter().map(|card| {
-                    if matches!(
-                        kind,
-                        UnifiedShelf::Working | UnifiedShelf::Drafts | UnifiedShelf::Pinned
-                    ) {
-                        self.render_native_unified_card(card, hud, appearance, cx)
-                    } else {
-                        self.render_native_unified_slim_row(card, kind, hud, appearance, cx)
-                    }
-                }))
+                let slim_shelf = (!matches!(
+                    kind,
+                    UnifiedShelf::Working | UnifiedShelf::Drafts | UnifiedShelf::Pinned
+                ))
+                .then_some(kind);
+                column.child(self.render_native_unified_card_list(
+                    &shelf.cards,
+                    slim_shelf,
+                    hud,
+                    appearance,
+                    cx,
+                ))
             })
             .into_any_element()
     }
 
     /// One line: the greyed project tile, the title, and when it wakes or was last active.
-    fn render_native_unified_slim_row(
+    pub(super) fn render_native_unified_slim_row(
         &self,
         card: &UnifiedCard,
         shelf: UnifiedShelf,
@@ -162,6 +164,7 @@ impl GhostexGpuiApp {
                 .child(
                     card.row
                         .last_interaction_label(now.max(0) as u64)
+                        .filter(|_| show_last_active_time(hud))
                         .unwrap_or_default(),
                 )
                 .into_any_element(),
@@ -179,19 +182,37 @@ impl GhostexGpuiApp {
             .when(!focused, |row| {
                 row.hover(|row| row.bg(appearance.session_hover))
             })
-            // A coordinator's hat first, which folds its threads as on a card.
-            .when(
-                crate::app::native_sidebar::threads::is_coordinator(&card.session),
-                |row| {
-                    row.child(self.render_native_session_identity(
-                        &card.session,
+            // A coordinator's hat first, or a Lead's fold chevron when it has linked workers.
+            .when_some(
+                {
+                    let coordinator =
+                        crate::app::native_sidebar::threads::is_coordinator(&card.session);
+                    let lead_fold = (!coordinator)
+                        .then(|| {
+                            crate::app::native_sidebar::threads::coordinator_fold_state(
+                                &card.session,
+                            )
+                        })
+                        .flatten();
+                    (coordinator || lead_fold.is_some()).then_some((coordinator, lead_fold))
+                },
+                |row, (_, lead_fold)| {
+                    let base_icon = if let Some(collapsed) = lead_fold {
+                        crate::app::native_sidebar::threads::coordinator_fold_chevron(
+                            collapsed, appearance,
+                        )
+                    } else {
                         crate::app::native_sidebar::icons::session_icon(
                             &card.session,
                             hud,
                             appearance,
                             false,
                             hovered,
-                        ),
+                        )
+                    };
+                    row.child(self.render_native_session_identity(
+                        &card.session,
+                        base_icon,
                         hovered,
                         appearance,
                         cx,
@@ -199,14 +220,9 @@ impl GhostexGpuiApp {
                 },
             )
             .child(repo_tile(card, appearance, show_project_icons(hud), true))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .opacity(0.8)
-                    .child(card.session.title().to_owned()),
-            )
+            .child(div().flex_1().min_w_0().truncate().opacity(0.8).child(
+                crate::app::screenshot_mode::masked_string(card.session.title()),
+            ))
             .children(self.render_unified_crew_count(&card.session, appearance, cx))
             .children(super::threads::folded_slot(card, appearance).filter(|_| action.is_none()))
             .child(action.unwrap_or(trailing))

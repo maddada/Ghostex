@@ -83,7 +83,10 @@ impl ExtensionsTab {
             },
         );
         let order = reorder_order(self, LIST, count, cx);
-        let row_background = if p.light {
+        // Over an art theme the dialog is clear glass, so the rows take Settings' card wash.
+        let row_background = if dialog_background(p).a == 0.0 {
+            p.raised
+        } else if p.light {
             gpui::rgb(0xffffff)
         } else {
             dialog_background(p)

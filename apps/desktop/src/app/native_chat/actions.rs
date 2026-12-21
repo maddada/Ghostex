@@ -192,7 +192,7 @@ impl NativeChatView {
     }
 
     /// The Skills submenu: the Ghostex skills the agent has installed, each putting its pill in the
-    /// chat box, then Configure / Install more (Settings > Integrations > Agent skills).
+    /// chat box, then Manage skills (the Agents Hub).
     fn skills_row(&self) -> Value {
         let mut skills: Vec<Value> = self.snapshot["ghostexSkills"]
             .as_array()
@@ -209,7 +209,7 @@ impl NativeChatView {
             skills.push(json!({"label":"No Ghostex skills installed","iconPath":"titlebar/puzzle.svg","disabled":true}));
         }
         skills.push(json!({"separator":true}));
-        skills.push(json!({"label":"Configure / Install more","iconPath":"titlebar/settings.svg","command":{"type":"openSkillsSettings"}}));
+        skills.push(json!({"label":"Manage skills","iconPath":"titlebar/settings.svg","command":{"type":"openSkillsSettings"}}));
         json!({"label":"Skills","iconPath":"titlebar/sparkles.svg","openOnHover":false,"children":skills})
     }
 
@@ -339,9 +339,10 @@ impl NativeChatView {
             // Side chat: the core offers it only for agents that take `/btw` (composer/side_chat.rs).
             "sideChat" => self.snapshot["sideChat"]
                 .as_str()
-                .map(|prefix| {
+                .map(|_| {
                     named(json!({
-                        "checked": self.draft.starts_with(prefix),
+                        // `/btw ` or `/side ` (gx-chat-core composer/side_chat.rs).
+                        "checked": ghostex_gx_chat_core::composer::side_chat::has_side_chat_prefix(&self.draft),
                         "command": {"type":"toggleSideChat","text":self.draft},
                     }))
                 })
@@ -412,7 +413,8 @@ impl NativeChatView {
         Some(json!({
             "label": "Switch to Native",
             "iconPath": "titlebar/bolt.svg",
-            "info": ghostex_gx_chat_core::extras::native_switch::SWITCH_TO_NATIVE_INFO,
+            "info": ghostex_gx_chat_core::extras::native_switch::SWITCH_MODES_INFO,
+            "infoCard": "switchModes",
             "command": {
                 "type": "host",
                 "action": "switchToNative",
@@ -452,9 +454,9 @@ impl NativeChatView {
                 };
                 let mut row = json!({"label":label,"iconPath":icon,"command":{"type":"composerHost","action":action}});
                 if id == "terminal" && self.snapshot["nonCliMode"] == true {
-                    row["info"] = json!(
-                        ghostex_gx_chat_core::extras::native_switch::SWITCH_TO_TERMINAL_BASED_INFO
-                    );
+                    row["info"] =
+                        json!(ghostex_gx_chat_core::extras::native_switch::SWITCH_MODES_INFO);
+                    row["infoCard"] = json!("switchModes");
                 }
                 if id == "maximize" {
                     row["hotkeyAction"] = json!("toggleChatComposerMaximized");
@@ -650,6 +652,17 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A pick in the floating panel's ⋯ menu (dock_ask_modal.rs `wrap_menu_rows`): the panel
+        // closes, and the command it wraps runs here like any menu pick, so a copy, Reference in
+        // chat or Fork from here does what it does from any other menu.
+        if action.command["type"] == super::dock_ask_modal::THEN_CLOSE {
+            self.close_dock_ask_modal(cx);
+            let inner = NativeChatAction {
+                command: action.command["command"].clone(),
+            };
+            self.handle_action(&inner, window, cx);
+            return;
+        }
         if action.command["type"] == "submit" {
             self.submit(
                 action.command["mode"].as_str().unwrap_or("send"),
@@ -685,7 +698,7 @@ impl NativeChatView {
             })));
         } else if action.command["type"] == "openSkillsSettings" {
             cx.emit(super::state::NativeChatEvent::Host(json!({
-                "type":"open","modal":"settings","initialTab":"integrations","initialSection":"agentSkills",
+                "type":"open","modal":"agentsHub",
             })));
         } else if action.command["type"] == "insertSkill" {
             let selection = self
@@ -754,6 +767,11 @@ impl NativeChatView {
                 "type": "sidebarMenuCommand",
                 "command": action.command["command"],
             })));
+        } else if action.command["type"] == super::page_card::PAGE_CARD_HOST_COMMAND {
+            // Share link or Export on a Live page card's ⋯ menu (page_card.rs): the app does them.
+            cx.emit(super::state::NativeChatEvent::Host(
+                action.command["event"].clone(),
+            ));
         } else if action.command["type"] == "host" {
             self.host(
                 action.command["action"].as_str().unwrap_or_default(),

@@ -757,6 +757,22 @@ pub(crate) async fn handle_renderer_command_http(
     // ghostex actions dispatch updateSettingsPatch` inside a session cannot turn on "Let agents
     // open and switch pages without asking".
     if action == "updateSettingsPatch" {
+        // New phones echo the identity read with this level. A changed route must not
+        // apply a confirmation for Windows to its WSL server or vice versa.
+        if payload
+            .remove("expectedServerId")
+            .is_some_and(|id| id.as_str() != Some(state.metadata.server_id.as_str()))
+        {
+            return routed_json(
+                Some(endpoint_path),
+                StatusCode::BAD_REQUEST,
+                rpc_error(
+                    "badRequest",
+                    "The selected computer changed. Check its permission level again.",
+                    Some(request_id),
+                ),
+            );
+        }
         let is_user = caller.is_owner_device()
             && !(matches!(caller, crate::security::Principal::LocalAgent)
                 && crate::audit::token_file_names_session());
@@ -882,6 +898,7 @@ pub(crate) async fn handle_renderer_command_http(
             payload.insert("userInitiated".to_string(), Value::Bool(true));
         }
     }
+    let background_toast_action = background_open.then(|| action.clone());
     let answer = if action == "updateSettingsPatch" {
         save_settings_patch(state, payload, timeout_ms).await
     } else {
@@ -902,6 +919,24 @@ pub(crate) async fn handle_renderer_command_http(
             answer.as_ref().map_err(|error| error.message.as_str()),
         );
     }
+    // The page opened where the user isn't looking: say so (switch_requests.rs, Q996).
+    if let (Some(toast_action), Ok(result), Some((_, url))) =
+        (&background_toast_action, &answer, &logged_open)
+    {
+        if result.get("ok") == Some(&Value::Bool(true)) {
+            if let Some((caller_project_id, caller_session_id)) =
+                crate::switch_requests::caller_agent_session(state, caller)
+            {
+                crate::switch_requests::emit_background_open_toast(
+                    state,
+                    caller_project_id,
+                    caller_session_id,
+                    toast_action,
+                    url,
+                );
+            }
+        }
+    }
     match answer {
         Ok(result) => routed_json(
             Some(endpoint_path),
@@ -913,6 +948,26 @@ pub(crate) async fn handle_renderer_command_http(
             error.status,
             rpc_error(error.code, error.message, Some(request_id)),
         ),
+    }
+}
+
+/// A write that sets Broadcast mode by hand (`ghostex broadcast`, `ghostex settings set`, the
+/// app, a phone) also clears its auto-on marker, unless it carries the marker itself.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: the contract's rule 3 ("every manual change writes
+/// `screenshotModeAuto = ""`"). It was only kept by the desktop app when the switch's value changed,
+/// so turning it on by hand while it was already on by itself kept the marker (and the end of the
+/// sharing then turned it off), and a computer without the app never cleared it. Every API write
+/// passes here, with or without the app; settings sync and Broadcast mode's own turning on and off
+/// carry the marker they mean.
+fn clear_broadcast_auto_marker(payload: &mut Map<String, Value>) {
+    let Some(patch) = payload.get_mut("patch").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if patch.contains_key(crate::session_chat_notice::BROADCAST_MODE_SETTING) {
+        patch
+            .entry(crate::session_chat_notice::BROADCAST_MODE_AUTO_SETTING)
+            .or_insert_with(|| Value::String(String::new()));
     }
 }
 
@@ -929,9 +984,10 @@ pub(crate) struct SettingsSaveError {
 /// (settings_agent_writable.rs).
 pub(crate) async fn save_settings_patch(
     state: &AppState,
-    payload: Map<String, Value>,
+    mut payload: Map<String, Value>,
     timeout_ms: u64,
 ) -> Result<Value, SettingsSaveError> {
+    clear_broadcast_auto_marker(&mut payload);
     let settings_patch = payload.get("patch").and_then(Value::as_object).cloned();
     let patch_source = payload
         .get("source")
@@ -1081,7 +1137,9 @@ pub(crate) async fn save_settings_patch(
                     } else {
                         "native_to_terminal"
                     };
-                    crate::telemetry::session_mode_switched(family, direction, "settings", client);
+                    crate::telemetry::session_mode_switched(
+                        family, direction, "settings", client, None,
+                    );
                 }
             }
         }

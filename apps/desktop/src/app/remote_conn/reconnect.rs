@@ -26,7 +26,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Remote connect failed",
-                "Ghostex couldn't identify the remote machine to connect.",
+                "Pick the computer again in the sidebar.",
                 cx,
             );
             return;
@@ -88,7 +88,7 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        // Settings > Remote > the machine's Update gxserver or Reinstall: replace the package Ghostex installed there.
+        // Settings > Devices > the machine's Update gxserver or Reinstall: replace the package Ghostex installed there.
         let reinstalling = !automatic
             && command
                 .get("reinstall")
@@ -105,13 +105,25 @@ impl GhostexGpuiApp {
             return;
         }
 
-        self.stop_gpui_remote_gxserver_connection(&remote_machine_id);
-        let status_state = if install_approved || reinstalling {
-            "installing"
-        } else {
-            GpuiRemoteGxserverConnectState::Connecting.wire_status_state()
-        };
-        self.dispatch_gpui_remote_machine_status(remote_machine_id.as_str(), status_state, cx);
+        let silent_retry = automatic
+            && !install_approved
+            && !reinstalling
+            && !self
+                .remote_gxserver_connections
+                .contains_key(remote_machine_id.as_str())
+            && self
+                .remote_machine_connect_states
+                .get(remote_machine_id.as_str())
+                .is_some_and(|state| gpui_remote_gxserver_status_state_is_broken(state.as_str()));
+        if !silent_retry {
+            self.stop_gpui_remote_gxserver_connection(&remote_machine_id);
+            let status_state = if install_approved || reinstalling {
+                "installing"
+            } else {
+                GpuiRemoteGxserverConnectState::Connecting.wire_status_state()
+            };
+            self.dispatch_gpui_remote_machine_status(remote_machine_id.as_str(), status_state, cx);
+        }
         if !automatic {
             // CDXC:Notices 2026-11-06: the toasts name the computer, never "GPUI" or "gxserver" (Q1410, Q1412).
             let machine = saved_machine_name(&remote_machine_id);
@@ -139,7 +151,7 @@ impl GhostexGpuiApp {
                         ) {
                             return false;
                         }
-                        if !this
+                        let in_progress = this
                             .remote_machine_connect_states
                             .get(progress_remote_machine_id.as_str())
                             .is_some_and(|state| {
@@ -147,8 +159,17 @@ impl GhostexGpuiApp {
                                     state.as_str(),
                                 )
                             })
-                        {
+                            || this
+                                .gx_store
+                                .remote_reconnect
+                                .is_in_flight(progress_remote_machine_id.as_str());
+                        if !in_progress {
                             return false;
+                        }
+                        if silent_retry
+                            && matches!(progress.state, GpuiRemoteGxserverConnectState::Connecting)
+                        {
+                            return true;
                         }
                         this.dispatch_gpui_remote_machine_status(
                             progress_remote_machine_id.as_str(),
@@ -164,31 +185,51 @@ impl GhostexGpuiApp {
             }
         })
         .detach();
-        let background = cx.background_executor().clone();
         let pairing_machine_id = remote_machine_id.clone();
+        // Run blocking SSH connect on its own OS thread instead of GPUI's shared background
+        // executor pool so an unreachable remote computer never starves UI-adjacent background work.
+        let (result_tx, result_rx) = futures::channel::oneshot::channel();
+        let spawned = std::thread::Builder::new()
+            .name("ghostex-remote-connect".into())
+            .spawn(move || {
+                let easy_connect = config.uses_easy_connect();
+                let mut result =
+                    gpui_connect_remote_gxserver(config, install_approved, Some(progress_tx));
+                if easy_connect
+                    && matches!(
+                        result.state,
+                        GpuiRemoteGxserverConnectState::SshFailed
+                            | GpuiRemoteGxserverConnectState::TunnelFailed
+                    )
+                    && waits_to_pair_again(&pairing_machine_id)
+                {
+                    result.state = GpuiRemoteGxserverConnectState::PairingRequired;
+                    result.message = format!(
+                        "Since Ghostex 11.1, {name}'s Easy Connect lets in only computers paired with it, so this one is turned away. On {name}, open Settings > Devices and copy its Easy Connect code, then paste it into this machine's Easy Connect code here (Settings > Devices, Edit) and Save, or use Pair in the pair-again notice.",
+                        name = saved_machine_name(&pairing_machine_id)
+                    );
+                }
+                let _ = result_tx.send(result);
+            })
+            .is_ok();
+        if !spawned {
+            self.finish_gpui_reconnect_remote_machine(
+                remote_machine_id,
+                connect_generation,
+                automatic,
+                reinstalling,
+                GpuiRemoteGxserverConnectResult::without_connection(
+                    GpuiRemoteGxserverConnectState::SshFailed,
+                    "Could not start the remote connection worker.",
+                ),
+                cx,
+            );
+            return;
+        }
         cx.spawn(async move |this, cx| {
-            let result = background
-                .spawn(async move {
-                    let easy_connect = config.uses_easy_connect();
-                    let mut result =
-                        gpui_connect_remote_gxserver(config, install_approved, Some(progress_tx));
-                    if easy_connect
-                        && matches!(
-                            result.state,
-                            GpuiRemoteGxserverConnectState::SshFailed
-                                | GpuiRemoteGxserverConnectState::TunnelFailed
-                        )
-                        && waits_to_pair_again(&pairing_machine_id)
-                    {
-                        result.state = GpuiRemoteGxserverConnectState::PairingRequired;
-                        result.message = format!(
-                            "Since Ghostex 11.1, {name}'s Easy Connect lets in only computers paired with it, so this one is turned away. On {name}, open Settings > Remote and copy its Easy Connect code, then paste it into this machine's Easy Connect code here (Settings > Remote, Edit) and Save, or use Pair in the pair-again notice.",
-                            name = saved_machine_name(&pairing_machine_id)
-                        );
-                    }
-                    result
-                })
-                .await;
+            let Ok(result) = result_rx.await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
                 this.finish_gpui_reconnect_remote_machine(
                     remote_machine_id,
@@ -228,25 +269,33 @@ impl GhostexGpuiApp {
                     nothing kills on drop, so terminate it explicitly or every
                     reconnect leaks a live tunnel process.
                     */
-                    if let Some(mut replaced) = self
+                    let replaced_holder_id = self
                         .remote_gxserver_connections
                         .insert(remote_machine_id.clone(), connection)
-                    {
-                        replaced.terminate();
-                    }
+                        .map(|mut replaced| {
+                            let holder_id = replaced.holder_id;
+                            replaced.terminate();
+                            holder_id
+                        });
                     self.restart_gpui_remote_gxserver_presentation_stream(
                         remote_machine_id.clone(),
                         gpui_remote_gxserver_presentation_client_id(remote_machine_id.as_str()),
                         None,
                         cx,
                     );
-                    // Its Ghostex version and update, for the machine tab and Settings > Remote (app_update.rs).
+                    // Its Ghostex version and update, for the machine tab and Settings > Devices (app_update.rs).
                     self.refresh_remote_app_update(remote_machine_id.clone(), cx);
                     // Its sidebar meters read again now, so cards faded while it was away clear
                     // without waiting for the 30-second poll (titlebar/account_usage.rs).
                     self.refresh_titlebar_accounts(cx);
                     // Agents here can use the machine, and the machine's agents this computer.
                     self.renew_connected_computers(true, cx);
+                    if let Some(replaced_holder_id) = replaced_holder_id {
+                        self.release_replaced_connected_computer_holder(
+                            remote_machine_id.as_str(),
+                            replaced_holder_id,
+                        );
+                    }
                     let reconnects_active_remote_docs = self
                         .latest_sidebar_project_snapshot
                         .as_ref()
@@ -322,7 +371,7 @@ impl GhostexGpuiApp {
                 self.dispatch_gpui_app_modal_toast(
                     "warning",
                     "Install approval required",
-                    "gxserver is not installed on that machine. Approve the install to continue.",
+                    "Ghostex isn't installed on that computer yet. Approve to install it there.",
                     cx,
                 );
                 self.open_gpui_remote_gxserver_install_modal(remote_machine_id, cx);

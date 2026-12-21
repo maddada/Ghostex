@@ -12,7 +12,9 @@ use crate::menus::picker::favorites::{
     model_favorites_key, serialize_model_favorites, toggle_model_favorite,
 };
 use crate::menus::picker::model_menu::ModelMenuTabId;
-use crate::menus::picker::model_picker::{model_pick_scope, ModelPickerSelection};
+use crate::menus::picker::model_picker::{
+    model_pick_scope, pick_is_secondary, ModelPickerSelection,
+};
 use crate::menus::picker::projection::{model_menu_pick, ModelMenuPick};
 use crate::menus::picker::settle::queue_model_selection;
 use crate::state::{ChatContext, ChatState};
@@ -197,7 +199,7 @@ fn model_menu_pick_action(
                 return Vec::new();
             };
             let secondary = action.param("secondary").and_then(Value::as_bool) == Some(true);
-            let scope = model_pick_scope(Some(provider), secondary);
+            let scope = model_pick_scope(Some(provider), pick_is_secondary(state, secondary));
             queue_model_selection(
                 state,
                 ModelPickerSelection {
@@ -251,8 +253,22 @@ fn model_menu_pick_action(
                 };
                 return switch_draft_to(state, context, &agent_id, provider, model, effort);
             }
+            // Ghostex AI is one pinned chat per computer, so its picker changes its agent, as Change
+            // Agent on its row does, instead of handing the chat to a second one, which gxserver
+            // refuses (GitHub #1807).
+            let is_chief = crate::extras::coordinator_threads::is_chief(
+                state.session.coordinator_threads.as_deref(),
+            );
+            if is_chief {
+                state.pickers.model_menu_view = Default::default();
+            }
             vec![Effect::HostAction {
-                action: "handoffToModel".to_string(),
+                action: if is_chief {
+                    "changeChiefAgent"
+                } else {
+                    "handoffToModel"
+                }
+                .to_string(),
                 params: Box::new(json!({
                     "provider": provider.as_str(),
                     "model": model,

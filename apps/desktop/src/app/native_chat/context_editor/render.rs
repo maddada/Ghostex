@@ -84,7 +84,7 @@ impl ContextEditorWindow {
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(10.0 * s))
+                            .text_size(px(11.0 * s))
                             .text_color(p.muted)
                             .child(label.to_uppercase()),
                     )
@@ -197,7 +197,7 @@ impl Render for ContextEditorWindow {
                     div()
                         .pt(px(8.0 * s))
                         .pb(px(2.0 * s))
-                        .text_size(px(10.0 * s))
+                        .text_size(px(11.0 * s))
                         .text_color(p.muted)
                         .child(text(group, "label").to_uppercase()),
                 );

@@ -559,7 +559,7 @@ fn easy_connect_item(state: &AppState) -> Value {
 /// CDXC:Updates 2026-11-08 DECISION:
 /// User (#495, Q1733): every installed extension component with an update shows in the titlebar Updates dropdown and in Settings > Updates, with Update; GBots and Collab were missing. Uninstalled components don't show.
 pub(crate) fn component_items() -> Vec<Value> {
-    collab_item().into_iter().collect()
+    collab_item().into_iter().chain(storage_item()).collect()
 }
 
 /// One component's row, from what is on disk and what this release sealed.
@@ -652,14 +652,34 @@ fn collab_item() -> Option<Value> {
     ))
 }
 
+fn storage_item() -> Option<Value> {
+    use crate::storage_extension::install;
+    let installed = install::installed()?;
+    let component = install::item();
+    let update = install::update_available();
+    Some(component_item(
+        "storage",
+        install::TITLE,
+        Some(installed.version),
+        update
+            .clone()
+            .or_else(|| component["availableVersion"].as_str().map(str::to_string)),
+        &component,
+        update.is_some(),
+        component["running"] == true,
+    ))
+}
+
 /// Which agents this computer uses: switched on in Settings > Agents, used in the last week, or
 /// running now; and which of their sessions are working.
 #[derive(Default)]
 pub(super) struct Usage {
     enabled: HashSet<String>,
     recent: HashSet<String>,
-    /// Catalog agent id to its running sessions, `(projectId, sessionId)`.
-    running: HashMap<String, Vec<(String, String)>>,
+    /// Catalog agent id to its running sessions.
+    running: HashMap<String, Vec<RunningSession>>,
+    /// The live terminal daemons, from one `zmx list --short`; `None` when the list failed.
+    listed: Option<HashSet<String>>,
     working: HashSet<String>,
     any_working: bool,
     /// Which agents are on was read: a failed read leaves `enabled` empty, which must not read as
@@ -702,6 +722,7 @@ impl Usage {
             }
         }
         if let Ok(sessions) = repository.list_sessions_with_lifecycle_state("running") {
+            usage.listed = crate::zmx::read_cached_zmx_existing_session_names().ok();
             let now = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             for session in &sessions {
                 let working = presentation_activity(session, &now) == "working";
@@ -719,7 +740,11 @@ impl Usage {
                         .running
                         .entry(agent.to_string())
                         .or_default()
-                        .push((project.to_string(), id.to_string()));
+                        .push(RunningSession {
+                            project_id: project.to_string(),
+                            session_id: id.to_string(),
+                            row: session.clone(),
+                        });
                 }
             }
         }
@@ -739,9 +764,64 @@ impl Usage {
         self.any_working
     }
 
-    pub(super) fn running_sessions(&self, agent: &str) -> Vec<(String, String)> {
-        self.running.get(agent).cloned().unwrap_or_default()
+    /// The sessions of `agent` an update restarts: those whose agent runs now (its terminal daemon,
+    /// or a Native chat's host). Blocking (`session_agent_is_live`).
+    ///
+    /// CDXC:Updates 2026-12-18 WHY (GitHub #1837):
+    /// A row's lifecycle stays `running` after its terminal ended without Ghostex (a reboot, a crash,
+    /// a Windows sign-out), and restarting it is a sleep and a wake that starts it: a Claude update
+    /// woke about 300 month-old chats at once and locked gxserver's database. Only a session whose
+    /// terminal is live runs the old version; any other starts the new one when it next starts.
+    pub(super) fn live_sessions(&self, state: &AppState, agent: &str) -> Vec<RunningSession> {
+        self.running
+            .get(agent)
+            .into_iter()
+            .flatten()
+            .filter(|session| {
+                crate::session_chat_agent_restart::session_agent_is_live(
+                    state,
+                    &session.row,
+                    self.listed.as_ref(),
+                )
+            })
+            .cloned()
+            .collect()
     }
+
+    /// How many sessions of `agent` look live, for the row's note: in the daemon list, or a Native
+    /// chat whose host is connected. No process-table read per session, so a busy daemon that
+    /// missed this one list is not counted.
+    fn listed_live_count(&self, agent: &str) -> usize {
+        self.running.get(agent).map_or(0, |sessions| {
+            sessions
+                .iter()
+                .filter(|session| {
+                    let Some(listed) = &self.listed else {
+                        return true;
+                    };
+                    session.row["zmxName"]
+                        .as_str()
+                        .is_none_or(|zmx_name| listed.contains(zmx_name))
+                        || crate::acp::channel::live(
+                            &session.project_id,
+                            &session.session_id,
+                            "send",
+                        )
+                        .is_some()
+                })
+                .count()
+        })
+    }
+}
+
+/// A session of an agent whose stored lifecycle is `running`, which says nothing about its agent
+/// (`Usage::live_sessions`).
+#[derive(Clone)]
+pub(super) struct RunningSession {
+    pub(super) project_id: String,
+    pub(super) session_id: String,
+    /// Its stored row, for the liveness checks.
+    row: Value,
 }
 
 /// The catalog agent a session runs: its agent id, else (a custom agent) its icon.
@@ -764,8 +844,7 @@ fn session_agent(session: &Value) -> Option<&'static str> {
 }
 
 /// The agent icons whose names differ from their catalog id (`agent-icons/`).
-const ICON_ALIASES: [(&str, &str); 5] = [
-    ("cursor-cli", "cursor"),
+const ICON_ALIASES: [(&str, &str); 4] = [
     ("factory-droid", "droid"),
     ("grok-build", "grok"),
     ("amp-cli", "amp"),
@@ -1009,7 +1088,7 @@ fn agent_item(agent: &Value, usage: &Usage) -> Option<Value> {
     if let Some(summary) = agent["updateSummary"].as_str() {
         item.insert("summary".into(), json!(summary));
     }
-    let sessions = usage.running.get(id).map_or(0, Vec::len);
+    let sessions = usage.listed_live_count(id);
     let note = if let Some(held_back) = held_back {
         Some(held_back.to_string())
     } else if let Some(reason) = method_reason {
@@ -1027,6 +1106,10 @@ fn agent_item(agent: &Value, usage: &Usage) -> Option<Value> {
         ))
     } else if let Some(note) = agent["updateNote"].as_str() {
         Some(note.to_string())
+    } else if available && !can_run {
+        Some(format!(
+            "Ghostex can't tell how {name} was installed. Choose its install method in Settings > Agents and update it there."
+        ))
     } else if available && sessions > 0 {
         Some(if sessions == 1 {
             "1 session restarts on it when idle".to_string()
@@ -1078,8 +1161,8 @@ fn helper_item(tool: &Value, usage: &Usage) -> Option<Value> {
         _ => return None,
     };
     let detail = match tool["installMethod"].as_str() {
+        None | Some("unknown") => "Account switcher".to_string(),
         Some(method) => format!("Account switcher · {}", method_label(method)),
-        None => "Account switcher".to_string(),
     };
     let mut item = item(
         format!("helper:{provider}"),
@@ -1121,8 +1204,11 @@ fn helper_item(tool: &Value, usage: &Usage) -> Option<Value> {
     }
     let note = tool
         .pointer("/pendingSwitch/message")
-        .or(tool.get("checkError"))
-        .and_then(Value::as_str);
+        .and_then(Value::as_str)
+        .or(tool["checkError"].as_str())
+        .or(tool["updateBlocker"]
+            .as_str()
+            .filter(|_| settled == "available"));
     item.insert("note".into(), json!(note));
     item.insert("state".into(), json!(state));
     item.insert("canUpdate".into(), json!(can_update && state != "updating"));

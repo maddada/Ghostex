@@ -234,7 +234,9 @@ impl ShareManager {
         let (config, provider, existing_share_id) = {
             let guard = self.inner.lock().await;
             if !guard.config.enabled {
-                return Err("Sharing is turned off. Turn it on in Settings > Sharing.".to_string());
+                return Err(
+                    "Sharing is turned off. Turn it on in Settings > Share Links.".to_string(),
+                );
             }
             let existing = guard.shares.values().find_map(|share| match &share.kind {
                 ShareKind::Page { page_id: existing } if existing == &page_id => {
@@ -268,6 +270,7 @@ impl ShareManager {
                 page_id: page.id.clone(),
                 title: page.title.clone(),
                 html: Arc::new(page.html),
+                videos: page.videos,
                 answerable: page.answerable,
             },
             expires_at_ms,
@@ -325,7 +328,9 @@ impl ShareManager {
         let (config, provider, existing_share_id, active_proxy_ports) = {
             let guard = self.inner.lock().await;
             if !guard.config.enabled {
-                return Err("Sharing is turned off. Turn it on in Settings > Sharing.".to_string());
+                return Err(
+                    "Sharing is turned off. Turn it on in Settings > Share Links.".to_string(),
+                );
             }
             let existing = guard.shares.values().find_map(|share| match &share.kind {
                 ShareKind::Port { port: existing } if *existing == port => {

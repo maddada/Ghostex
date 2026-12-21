@@ -60,7 +60,21 @@ const DISCORD_URL: &str = "https://discord.gg/df7b3G92CS";
 
 /// `KEEP_AWAKE_DURATION_OPTIONS`.
 const KEEP_AWAKE_OPTIONS: [(&str, i64); 3] =
-    [("Until turned off", 0), ("2 hours", 120), ("5 hours", 300)];
+    [("Indefinitely", 0), ("2 hours", 120), ("5 hours", 300)];
+
+fn order_menu(label: &str, icon: &str, mut choices: Vec<MenuItem>) -> MenuItem {
+    for choice in &mut choices {
+        choice.keep_open = true;
+    }
+    let suffix = choices
+        .iter()
+        .find(|row| row.checked)
+        .and_then(|row| row.label.clone());
+    MenuItem {
+        suffix,
+        ..MenuItem::submenu(label, icon, choices).with_beside()
+    }
+}
 
 /// Everything the more menu reads.
 pub struct MoreMenuInput<'a> {
@@ -108,28 +122,10 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     if is_local || unified {
         sort.push(intent("Show Hidden", "eye", "showHidden").with_checked(ui.show_hidden));
     }
-    /*
-    CDXC:Sidebar 2026-11-07 DECISION:
-    User, of Settings > Sidebar & Sessions > Advanced > Pinned order: "works. pls add this setting to sort and filter menu". Both sidebars' Sort & Filter pages list it under a Pinned order heading as two ticked choices, Manual (drag to rearrange) and Most recently updated, written to `pinnedSessionOrder`, the setting the Advanced row picks (one setting, two places; CDXC:Sidebar 2026-11-07 DECISION in sidebar_view/inputs.rs). They go at the end of the page's switches, before the tag rows.
-    */
-    let pinned_order = |sort: &mut Vec<MenuItem>| {
-        let recent =
-            input.settings.pinned_session_order == crate::sidebar_view::PinnedSessionOrder::Recent;
-        sort.push(MenuItem::separator());
-        sort.push(MenuItem::heading("Pinned order"));
-        sort.push(
-            intent(
-                "Manual (drag to rearrange)",
-                "pin-outline",
-                PINNED_ORDER_MANUAL_ACTION,
-            )
-            .with_checked(!recent),
-        );
-        sort.push(
-            intent("Most recently updated", "clock", PINNED_ORDER_RECENT_ACTION)
-                .with_checked(recent),
-        );
-    };
+    // CDXC:Sidebar 2026-12-13 DECISION: Show the current orders in Sort & Filter and
+    // disclose their choices on demand. Keep the menu open as each choice takes effect.
+    // SEE-ALSO: SessionsScreenOverlays.tsx on the phone and SidebarMenuState::refresh.
+    let mut session_choices = Vec::new();
     if unified {
         sort.push(
             intent(
@@ -140,12 +136,8 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             .with_checked(input.settings.unified_group_by_project),
         );
         sort.push(
-            intent(
-                "Group sessions by tags",
-                "tag",
-                GROUP_SESSIONS_BY_TAGS_ACTION,
-            )
-            .with_checked(input.settings.group_sessions_by_tags),
+            intent("Group by tags", "tag", GROUP_SESSIONS_BY_TAGS_ACTION)
+                .with_checked(input.settings.group_sessions_by_tags),
         );
         // CDXC:Sidebar 2026-11-14 DECISION: User: while Group sessions by tags is on there is no Moving section, since its Working group already lists those sessions, and the Moving section's setting keeps its value in Settings. Its row leaves this menu while grouping is on, because a row here always changes what is on screen (the 2026-10-31 decision above, kept).
         if !input.settings.group_sessions_by_tags {
@@ -154,11 +146,9 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                     .with_checked(input.settings.unified_working_section),
             );
         }
-        // Session order, three ticked choices like Pinned order (CDXC:Sidebar 2026-11-17 in
+        // Session order, three choices in Unified (CDXC:Sidebar 2026-11-17 in
         // unified_sidebar/build.rs `unified_session_cmp`).
         let order = input.settings.unified_session_order;
-        sort.push(MenuItem::separator());
-        sort.push(MenuItem::heading("Session order"));
         for (label, icon, action, value) in [
             (
                 "Recent activity",
@@ -179,15 +169,14 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 crate::sidebar_view::UnifiedSessionOrder::Created,
             ),
         ] {
-            sort.push(intent(label, icon, action).with_checked(order == value));
+            session_choices.push(intent(label, icon, action).with_checked(order == value));
         }
-        pinned_order(&mut sort);
     } else {
         // The Settings > Sidebar switch writes the same setting (CDXC:Sidebar 2026-10-05 in
         // sidebar_view/ordering.rs `is_grouped_working`).
         sort.push(
             intent(
-                "Group Working Sessions",
+                "Group working sessions",
                 "stack",
                 GROUP_WORKING_SESSIONS_ACTION,
             )
@@ -195,7 +184,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         );
         sort.push(
             intent(
-                "Hide Projects Without Sessions",
+                "Hide empty projects",
                 "folder",
                 HIDE_PROJECTS_WITHOUT_SESSIONS_ACTION,
             )
@@ -203,11 +192,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         );
         // The Project sidebar's Session order, ticked choices like the Unified one above
         // (CDXC:Sidebar 2026-12-05 in sidebar_view/ordering.rs).
-        // CDXC:Sidebar 2026-12-05 DECISION:
-        // User (Q474): the Session order row is just "Manual" with a drag icon, so it no longer reads as Pinned order's "Manual (drag to rearrange)" right below it, which keeps the pin icon.
         let order = input.settings.project_session_order;
-        sort.push(MenuItem::separator());
-        sort.push(MenuItem::heading("Session order"));
         for (label, icon, action, value) in [
             (
                 "Recent activity",
@@ -234,9 +219,22 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 crate::sidebar_view::ProjectSessionOrder::Manual,
             ),
         ] {
-            sort.push(intent(label, icon, action).with_checked(order == value));
+            session_choices.push(intent(label, icon, action).with_checked(order == value));
         }
-        pinned_order(&mut sort);
+    }
+    sort.push(MenuItem::separator());
+    let recent =
+        input.settings.pinned_session_order == crate::sidebar_view::PinnedSessionOrder::Recent;
+    sort.push(order_menu(
+        "Pinned order",
+        "pin-outline",
+        vec![
+            intent("Manual", "pin-outline", PINNED_ORDER_MANUAL_ACTION).with_checked(!recent),
+            intent("Last updated", "clock", PINNED_ORDER_RECENT_ACTION).with_checked(recent),
+        ],
+    ));
+    sort.push(order_menu("Session order", "arrows-sort", session_choices));
+    if !unified {
         sort.push(MenuItem::separator());
         // The Cloud filter of Q1015 (CDXC:CloudBoxes in cloud_boxes.rs): offered on this
         // computer's tab while a box session is listed, or while it is ticked.
@@ -302,7 +300,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             tag_rows.pop();
         }
         if !tag_rows.is_empty() {
-            // The page already ends on a line here (after Pinned order or Cloud Box Sessions).
+            // The page already ends on a line here (after Session order or Cloud Box Sessions).
             let filtering = tag_rows.iter().any(|item| item.checked);
             sort.push(
                 MenuItem::submenu(SHOW_ONLY_TAGGED_LABEL, "tag", tag_rows)
@@ -391,7 +389,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     // Thread picker was removed.
     // CDXC:Sidebar 2026-11-27 DECISION:
     // User: "Add a "New" label above these so it's clear what they do". A "New" heading, in the
-    // menu's own heading style (the Sort & Filter page's "Pinned order"), sits over Terminal,
+    // menu's own heading style, sits over Terminal,
     // Coordinator and Browser.
     more.push(MenuItem::heading("New"));
     more.push(
@@ -427,7 +425,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         MenuCommand::command(message::open_automations_page()),
     ));
     // CDXC:RemotePairing 2026-11-14 DECISION: User, on the Easy Connect page (Q4 "Two items"):
-    // separate Connect a Phone and Connect a Computer, here and on Settings > Remote. Connect a
+    // separate Connect a Phone and Connect a Computer, here and on Settings > Devices. Connect a
     // Computer opens the Connect a computer window. Supersedes the 2026-11-11 single "Connect a
     // Device" row.
     more.push(intent("Connect a Phone", "devices", "remoteSetup"));
@@ -443,7 +441,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     if input.host.app_lifecycle {
         more.push(intent("Import Chats...", "download", IMPORT_CHATS_ACTION).with_tag("New"));
     }
-    if input.settings.keep_awake_enabled && !input.settings.hide_keep_awake_titlebar_control {
+    if input.host.keep_awake_supported && !input.settings.hide_keep_awake_titlebar_control {
         let active = input.host.keep_awake_minutes;
         let mut children: Vec<MenuItem> = KEEP_AWAKE_OPTIONS
             .iter()
@@ -459,7 +457,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         if active.is_some() {
             children.push(MenuItem::row(
                 "Don't Keep Awake",
-                "square-minus",
+                "moon",
                 MenuCommand::command(message::stop_keep_awake()),
             ));
         }
@@ -494,21 +492,15 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         MenuCommand::command(message::open_external_url(DISCORD_URL)),
     ));
     // Opens the Send Bug / Feedback pop-up (apps/desktop/src/app/window/feedback_modal/).
-    more.push(intent("Send Bug / Feedback", "message-circle", "feedback"));
+    more.push(intent(
+        "Send Bug / Feedback with AI",
+        "message-circle",
+        "feedback",
+    ));
     more.push(MenuItem::separator());
 
-    // Search by Prompt left Tools on 2026-11-27 (CDXC:Sessions in gx-core sidebar_rail.rs), and
-    // Import Sessions on 2026-12-03 for Import Chats... above (CDXC:ChatImport).
-    let mut tools = Vec::new();
-    if input.host.menu_panels {
-        tools.push(panel("Extensions", "puzzle", MENU_PANEL_EXTENSIONS));
-        tools.push(panel("Dev servers", "world", MENU_PANEL_DEV_SERVERS));
-        tools.push(panel("Resources", "device-desktop", MENU_PANEL_RESOURCES));
-    }
-    if !tools.is_empty() {
-        more.push(MenuItem::submenu("Tools", "tools", tools).with_beside());
-    }
-
+    // The Tools submenu (Extensions, Dev servers, Resources) left for the rail's ⋯ menu on
+    // 2026-12-19 (CDXC:Sidebar on `sidebar_rail::RAIL_MENU_GROUPS`).
     if input.host.app_lifecycle {
         let mut app = Vec::new();
         for action in APP_LIFECYCLE_ACTIONS {
@@ -538,11 +530,10 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     more
 }
 
-/// The rail item (`sidebar_rail::RAIL_ITEMS` key) that opens what this More menu row (or Tools
-/// row) opens, as the row's JSON (`menu_to_json`) has it; `None` for a row the rail can't reach.
+/// The rail item (`sidebar_rail::RAIL_ITEMS` key) that opens what this More menu row opens, as the row's JSON (`menu_to_json`) has it; `None` for a row the rail can't reach.
 ///
 /// CDXC:Sidebar 2026-11-27 DECISION:
-/// User: "also i see a lot of duplicates between the dropdown in the sidebar and the rail pls remove from the sidebar menu". While the rail is on, the host leaves out every ☰ row the rail reaches, pinned or under its ⋯ (whatever the user pinned): Commands, Agents Hub, All Automations, Ask Ghostex AI and Tools > Search by Prompt. Settings stays (the user kept it), as do the New rows, Sort & Filter, Collapse All, Connect a Phone and Connect a Computer (not rail items), Keep Awake, Join Discord, Send Bug / Feedback, the rest of Tools and the Ghostex submenu.
+/// User: "also i see a lot of duplicates between the dropdown in the sidebar and the rail pls remove from the sidebar menu". While the rail is on, the host leaves out every ☰ row the rail reaches, pinned or under its ⋯ (whatever the user pinned): Commands, Agents Hub, All Automations, Ask Ghostex AI and Tools > Search by Prompt. Settings stays (the user kept it), as do the New rows, Sort & Filter, Collapse All, Connect a Phone and Connect a Computer (not rail items), Keep Awake, Join Discord, Send Bug / Feedback and the Ghostex submenu (Tools moved to the rail's ⋯ on 2026-12-19).
 /// The menu's Ask Ghostex AI row opened the sample-question popup that starts a Ghostex Help chat, and the rail's opens Ask Ghostex AI's chat: one name, one purpose, so it counts as a duplicate (Ask Ghostex Help in Commands, and its `openGhostexHelp` hotkey, still open the popup).
 /// SEE-ALSO: apps/desktop/src/app/native_sidebar/menus.rs `native_sidebar_more_menu_now` (where the rows leave), apps/desktop/src/app/sidebar_rail/host.rs `sidebar_rail_item_state` (whether the rail offers the item).
 pub fn more_menu_row_rail_key(row: &serde_json::Value) -> Option<&'static str> {
@@ -587,6 +578,14 @@ mod tests {
             .and_then(|item| item.children.clone())
             .unwrap_or_default()
             .iter()
+            .flat_map(|item| {
+                let choices = item
+                    .children
+                    .iter()
+                    .filter(|_| item.suffix.is_some())
+                    .flatten();
+                std::iter::once(item).chain(choices)
+            })
             .filter_map(|item| item.label.clone())
             .collect();
         (top, sort)
@@ -603,17 +602,16 @@ mod tests {
         assert!(top.iter().any(|label| label == "Collapse All"));
         assert_eq!(sort[0], "Switch to Unified View");
         assert_eq!(sort[1], "Show Hidden");
-        assert_eq!(sort[2], "Group Working Sessions");
-        assert_eq!(sort[3], "Hide Projects Without Sessions");
-        assert_eq!(sort[4], "Session order");
-        assert_eq!(sort[5], "Recent activity");
-        assert_eq!(sort[6], "Alphabetical");
-        assert_eq!(sort[7], "Created");
-        assert_eq!(sort[8], "Manual");
-        // Pinned order, one setting with Settings > Advanced (CDXC:Sidebar 2026-11-07 above).
-        assert_eq!(sort[9], "Pinned order");
-        assert_eq!(sort[10], "Manual (drag to rearrange)");
-        assert_eq!(sort[11], "Most recently updated");
+        assert_eq!(sort[2], "Group working sessions");
+        assert_eq!(sort[3], "Hide empty projects");
+        assert_eq!(sort[4], "Pinned order");
+        assert_eq!(sort[5], "Manual");
+        assert_eq!(sort[6], "Last updated");
+        assert_eq!(sort[7], "Session order");
+        assert_eq!(sort[8], "Recent activity");
+        assert_eq!(sort[9], "Alphabetical");
+        assert_eq!(sort[10], "Created");
+        assert_eq!(sort[11], "Manual");
         // The tag rows are one submenu at the end (CDXC:Sidebar 2026-12-05 above).
         assert_eq!(sort[12], SHOW_ONLY_TAGGED_LABEL);
         assert_eq!(sort.len(), 13, "the tag rows are in the submenu: {sort:?}");
@@ -633,15 +631,15 @@ mod tests {
                 "Switch to Project View",
                 "Show Hidden",
                 "Group by Project",
-                "Group sessions by tags",
+                "Group by tags",
                 "Moving Section",
+                "Pinned order",
+                "Manual",
+                "Last updated",
                 "Session order",
                 "Recent activity",
                 "Alphabetical",
-                "Created",
-                "Pinned order",
-                "Manual (drag to rearrange)",
-                "Most recently updated"
+                "Created"
             ]
         );
         // Flat: nothing to fold, though the hidden Project list has a group.

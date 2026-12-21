@@ -199,19 +199,49 @@ impl NativeChatView {
         if is_question_step_keystroke(&event.keystroke) {
             return;
         }
+        // A chat extension's action key (`mod+e`), and Escape on the Extensions menu
+        // (chat_extensions.rs).
+        if self.chat_extension_key(event, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // The Work panel's Topic field owns Escape while it has focus: it cancels the rewrite.
         if self.work_topic_key_down(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
             return;
         }
-        // Catch up's card takes ←, →, Enter, Z and Escape while it shows and the chat box is empty
+        // The find bar over Catch up's Live page owns every key while its field has the keyboard
+        // (catch_up_page.rs): Catch up's own keys below are never taken from it.
+        if let Some(taken) = self.catch_up_find_key_down(event, window, cx) {
+            if taken {
+                cx.stop_propagation();
+                window.prevent_default();
+            }
+            return;
+        }
+        // Catch up's card takes its keys (Settings > Hotkeys' Catch up rows), Enter and Escape while it shows and the chat box is empty
         // (inbox_catch_up.rs), so typing is never taken.
         let draft_typed = self
             .input
             .as_ref()
             .is_some_and(|input| !input.read(cx).value().is_empty());
-        if !draft_typed && self.inbox_catch_up_key_down(event, cx) {
+        // The transcript's find field and the chat's other fields keep their own typing.
+        let other_field_focused = self
+            .search_input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+            || self
+                .answer_input
+                .iter()
+                .map(|(_, input)| input)
+                .chain(self.async_answer_input.iter().map(|(_, input)| input))
+                .chain(self.note_input.iter())
+                .chain(self.form_inputs.values().map(|entry| &entry.input))
+                .chain(self.board.topic_edit.iter().map(|(input, _)| input))
+                .any(|input| input.read(cx).focus_handle(cx).is_focused(window));
+        if !draft_typed && !other_field_focused && self.inbox_catch_up_key_down(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
             return;
@@ -478,10 +508,35 @@ impl NativeChatView {
             && !key.modifiers.control
             && !key.modifiers.platform
         {
+            if this.pending_suggestion_pick {
+                if !event.is_held {
+                    this.send_after_suggestion_pick = Some("compact");
+                }
+                cx.stop_propagation();
+                window.prevent_default();
+                return;
+            }
             this.submit("compact", window, cx);
             cx.stop_propagation();
             window.prevent_default();
             return;
+        }
+        if this.pending_suggestion_pick {
+            if key.key == "enter" {
+                if event.is_held {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
+                if let Some(mode) = send_mode_for_enter(key) {
+                    this.send_after_suggestion_pick = Some(mode);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
+            }
+            this.pending_suggestion_pick = false;
+            this.send_after_suggestion_pick = None;
         }
         this.update_suggestion_selection(cx);
         let suggestions = &this.snapshot["suggestions"];
@@ -497,6 +552,10 @@ impl NativeChatView {
             if key.key == "enter" && suggestions["sendOnEnter"] == true {
                 this.send(false, window, cx);
             } else {
+                if matches!(key.key.as_str(), "enter" | "tab") {
+                    this.pending_suggestion_pick = true;
+                    this.send_after_suggestion_pick = None;
+                }
                 this.invoke(json!({"type":"suggestionKey","key":key.key}), cx);
             }
             cx.stop_propagation();
@@ -696,30 +755,28 @@ impl NativeChatView {
             window.prevent_default();
         } else if key.key == "enter" {
             let enter_sends = enter_sends();
-            let mac = chat_mac_keys();
-            let ctrl_only = key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform;
-            let primary_only = primary_held(&key.modifiers)
-                && !key.modifiers.shift
-                && !key.modifiers.alt
-                && !(key.modifiers.platform && key.modifiers.control);
             let plain = !key.modifiers.shift
                 && !key.modifiers.alt
                 && !key.modifiers.control
                 && !key.modifiers.platform;
-            if !enter_sends && !mac && ctrl_only && key.modifiers.shift {
-                // On Linux and Windows with Ctrl+Enter set to send, Ctrl+Shift+Enter keeps
-                // Interrupt & Send available without clashing with normal Send.
-                this.submit("interrupt", window, cx);
+            if let Some(mode) = send_mode_for_enter(key) {
+                if mode == "send" {
+                    this.send(false, window, cx);
+                } else {
+                    this.submit(mode, window, cx);
+                }
                 cx.stop_propagation();
                 window.prevent_default();
-            } else if ctrl_only && !key.modifiers.shift && (enter_sends || mac) {
-                // Ctrl+Enter is Claude Code's own "send now" key in the terminal: on macOS in
-                // both modes, and on Linux/Windows while Enter sends.
-                this.submit("interrupt", window, cx);
-                cx.stop_propagation();
-                window.prevent_default();
-            } else if primary_only || (enter_sends && !key.modifiers.shift) {
-                this.send(false, window, cx);
+            } else if (if enter_sends {
+                key.modifiers.shift
+                    && !key.modifiers.alt
+                    && !key.modifiers.control
+                    && !key.modifiers.platform
+            } else {
+                plain
+            }) && auto_list_on()
+                && input.update(cx, |input, cx| auto_list(input, window, cx))
+            {
                 cx.stop_propagation();
                 window.prevent_default();
             } else if !enter_sends && plain {
@@ -778,8 +835,9 @@ impl NativeChatView {
             self.focus_composer_from_hotkey(window, cx);
             return true;
         }
+        // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
+        let rows = self.inbox_rows_shown().0;
         let dock = &self.snapshot["workDock"];
-        let rows: Vec<serde_json::Value> = dock["rows"].as_array().cloned().unwrap_or_default();
         if rows.is_empty() {
             self.board.inbox_focus = None;
             cx.notify();
@@ -801,6 +859,9 @@ impl NativeChatView {
             "inboxPreviousItem",
             "inboxOpenItem",
             "inboxSnooze",
+            "inboxReply",
+            "inboxOpenLink",
+            "inboxMarkRead",
         ] {
             if matches_configured_inbox_hotkey(action_id, &event.keystroke) {
                 return self.run_inbox_action(action_id, window, cx);
@@ -820,8 +881,9 @@ impl NativeChatView {
         let Some(current) = self.board.inbox_focus else {
             return false;
         };
+        // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
+        let rows = self.inbox_rows_shown().0;
         let dock = &self.snapshot["workDock"];
-        let rows: Vec<serde_json::Value> = dock["rows"].as_array().cloned().unwrap_or_default();
         let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()
@@ -849,6 +911,26 @@ impl NativeChatView {
                 self.open_work_target(row["open"].clone(), window, cx);
             } else if row["settled"] != true && !key.is_empty() {
                 self.open_dock_ask_modal(&key, window, cx);
+            }
+            return true;
+        }
+        if action_id == "inboxReply" {
+            self.reply_to_row_from_key(row, window, cx);
+            return true;
+        }
+        if action_id == "inboxOpenLink" {
+            if let Some(command) = super::dock_ask_modal::row_link_command(row) {
+                self.invoke(command, cx);
+            } else if row["open"].is_object() {
+                self.open_work_target(row["open"].clone(), window, cx);
+            }
+            return true;
+        }
+        if action_id == "inboxMarkRead" {
+            // Only a row whose own clear answer is Seen: a to-do's Not needed or an ask's Dismiss
+            // never goes on a key meant for reading.
+            if row["dismiss"].is_object() && row["dismissLabel"].as_str() == Some("Seen") {
+                self.invoke(row["dismiss"].clone(), cx);
             }
             return true;
         }
@@ -893,7 +975,10 @@ pub(super) fn is_question_step_keystroke(keystroke: &gpui::Keystroke) -> bool {
 
 /// Whether `keystroke` matches the user's configured chord for `action_id` in Settings > Hotkeys
 /// (including single keys like `up`, `down`, `enter`, `e`, `s`).
-fn matches_configured_inbox_hotkey(action_id: &str, keystroke: &gpui::Keystroke) -> bool {
+pub(super) fn matches_configured_inbox_hotkey(
+    action_id: &str,
+    keystroke: &gpui::Keystroke,
+) -> bool {
     let Some(chord) = crate::app::hotkeys::gpui_configured_hotkey_key(action_id) else {
         return false;
     };
@@ -963,6 +1048,39 @@ pub(super) fn interrupt_send_shortcut() -> &'static str {
     }
 }
 
+/// Settings > Chat > Auto List (`chatAutoList`); a missing key reads as its default, off.
+fn auto_list_on() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("chatAutoList")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
+/// The new-line key on a list item in the chat box while Auto List is on: the core's edit
+/// (`auto_list_newline`, gx-chat-core composer/auto_list.rs, where the user's words are) as one
+/// undoable change. False leaves the key to add a plain new line (no list item, or a selection).
+fn auto_list(
+    input: &mut gpui_component::input::TextareaState,
+    window: &mut Window,
+    cx: &mut Context<gpui_component::input::TextareaState>,
+) -> bool {
+    let selected = input.selected_range();
+    if !selected.is_empty() {
+        return false;
+    }
+    let text = input.value();
+    let Some(edit) =
+        ghostex_gx_chat_core::composer::auto_list::auto_list_newline(&text, selected.start)
+    else {
+        return false;
+    };
+    input.set_selected_range(edit.start..edit.end, cx);
+    input.replace(edit.text, window, cx);
+    input.set_selected_range(edit.caret..edit.caret, cx);
+    true
+}
+
 /// Settings > Chat > Tab to queue (`chatTabQueues`); a missing key reads as its default, on.
 ///
 /// CDXC:SessionChat 2026-11-28 DECISION: User: a Settings > Chat Power User Flags toggle that
@@ -998,4 +1116,29 @@ fn confirm_escape_interrupt() -> bool {
         .get("sessionChatConfirmEscapeInterrupt")
         .and_then(serde_json::Value::as_bool)
         != Some(false)
+}
+
+/// Which submit mode an Enter keystroke triggers (`"send"` or `"interrupt"`), or `None` when it
+/// should insert a newline.
+fn send_mode_for_enter(key: &gpui::Keystroke) -> Option<&'static str> {
+    let enter_sends = enter_sends();
+    let mac = chat_mac_keys();
+    let ctrl_only = key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform;
+    let primary_only = primary_held(&key.modifiers)
+        && !key.modifiers.shift
+        && !key.modifiers.alt
+        && !(key.modifiers.platform && key.modifiers.control);
+    if !enter_sends && !mac && ctrl_only && key.modifiers.shift {
+        // On Linux and Windows with Ctrl+Enter set to send, Ctrl+Shift+Enter keeps
+        // Interrupt & Send available without clashing with normal Send.
+        Some("interrupt")
+    } else if ctrl_only && !key.modifiers.shift && (enter_sends || mac) {
+        // Ctrl+Enter is Claude Code's own "send now" key in the terminal: on macOS in
+        // both modes, and on Linux/Windows while Enter sends.
+        Some("interrupt")
+    } else if primary_only || (enter_sends && !key.modifiers.shift) {
+        Some("send")
+    } else {
+        None
+    }
 }

@@ -34,15 +34,15 @@ const SHOWN_CHECK: Duration = Duration::from_millis(500);
 /// and a recording whose page left the screen is cancelled.
 pub(crate) type PageShown = Rc<dyn Fn(&mut App) -> bool>;
 
-/// A page's Dictate, for as long as its browser lives.
+/// A page's Dictate and submit bridge, for as long as its browser lives.
 pub(crate) struct PageDictation {
-    dictate: Entity<Dictate>,
+    dictate: Option<Entity<Dictate>>,
     /// Whether the page is on screen in the window the reader is using.
     shown: PageShown,
     _bridge: Option<Task<()>>,
-    _watch: Task<()>,
-    _events: Subscription,
-    _phase: Subscription,
+    _watch: Option<Task<()>>,
+    _events: Option<Subscription>,
+    _phase: Option<Subscription>,
 }
 
 /// What the page's script adds for Dictate, for a window that installs one page bridge for
@@ -50,29 +50,83 @@ pub(crate) struct PageDictation {
 pub(crate) const PAGE_DICTATION_BRIDGE_SCRIPT: &str = PAGE_DICTATION_SCRIPT;
 
 impl PageDictation {
-    /// Gives `surface`'s page the microphone; `None` where the app doesn't dictate or the page has
-    /// no bridge.
+    /// Gives `surface`'s page the microphone (where enabled), video bridge, and Live page submit
+    /// handoff into `pending_actions`.
     pub(crate) fn attach(
         surface: &Entity<CefSurface>,
         shown: PageShown,
+        page_url: String,
+        machine_id: Option<String>,
         cx: &mut App,
     ) -> Option<Self> {
-        if !PAGE_DICTATION {
-            return None;
-        }
-        let mut bridge = CefSurface::install_page_bridge(surface, PAGE_DICTATION_SCRIPT, cx)?;
-        let mut dictation = Self::without_bridge(surface, shown, cx)?;
-        let dictate = dictation.dictate.downgrade();
-        let shown = dictation.shown.clone();
+        // The Files viewer shares its single queue with the same submit + video host as the popup.
+        let submit = crate::app::window::visual_page_modal::PAGE_SUBMIT_SCRIPT;
+        let (permit, video) = CefSurface::video_bridge();
+        let script = if PAGE_DICTATION {
+            format!("{submit}\n{PAGE_DICTATION_SCRIPT}\n{video}")
+        } else {
+            format!("{submit}\n{video}")
+        };
+        let mut bridge = CefSurface::install_page_bridge(surface, &script, cx)?;
+        let page = surface.downgrade();
+        let mut dictation = Self::without_bridge(surface, shown.clone(), cx).unwrap_or(Self {
+            dictate: None,
+            shown,
+            _bridge: None,
+            _watch: None,
+            _events: None,
+            _phase: None,
+        });
+        let handle_dictation = dictation.message_handler();
         dictation._bridge = Some(cx.spawn(async move |cx| {
             while let Some(message) = bridge.next().await {
                 let Ok(message) = serde_json::from_str::<Value>(&message) else {
                     continue;
                 };
                 let _ = cx.update(|cx| {
-                    if let Some(dictate) = dictate.upgrade() {
-                        take_message(&dictate, &shown, &message, cx);
+                    if message["permit"].as_str() == Some(&permit)
+                        && message["payload"]["type"] == "liveVideo"
+                    {
+                        if let Some(page) = page.upgrade()
+                            && let Some((handle, _)) = page.read(cx).video_bounds.get()
+                        {
+                            let _ = cx.update_window(handle, |_, window, cx| {
+                                page.update(cx, |view, cx| {
+                                    view.video_message(&page_url, &message["payload"], window, cx)
+                                });
+                            });
+                        }
+                        return;
                     }
+                    if message["type"].as_str() == Some("submit") {
+                        if let Some(expected_id) =
+                            crate::app::window::visual_page_modal::page_id(&page_url)
+                        {
+                            let from_this_page = message["path"]
+                                .as_str()
+                                .and_then(crate::app::window::visual_page_modal::page_id)
+                                .is_some_and(|id| id == expected_id);
+                            if let Some(body) = message["body"].as_str().filter(|_| from_this_page)
+                            {
+                                let subject = message["title"]
+                                    .as_str()
+                                    .map(str::trim)
+                                    .filter(|title| !title.is_empty())
+                                    .unwrap_or("Page")
+                                    .to_string();
+                                crate::app::pending_actions::enqueue_live_page_submit(
+                                    &expected_id,
+                                    &page_url,
+                                    body,
+                                    subject,
+                                    machine_id.clone(),
+                                    cx,
+                                );
+                            }
+                        }
+                        return;
+                    }
+                    handle_dictation(&message, cx);
                 });
             }
         }));
@@ -156,24 +210,32 @@ impl PageDictation {
             );
         });
         Some(Self {
-            dictate,
+            dictate: Some(dictate),
             shown,
             _bridge: None,
-            _watch: watch,
-            _events: events,
-            _phase: phase,
+            _watch: Some(watch),
+            _events: Some(events),
+            _phase: Some(phase),
         })
     }
 
-    /// One message from the page's bridge; only Dictate's (`{"type":"dictate"}`) are taken.
-    pub(crate) fn take_message(&self, message: &Value, cx: &mut App) {
-        take_message(&self.dictate, &self.shown, message, cx);
+    /// The bridge can dispatch a message without borrowing the page that owns Dictate.
+    pub(crate) fn message_handler(&self) -> impl Fn(&Value, &mut App) + use<> {
+        let dictate = self.dictate.as_ref().map(Entity::downgrade);
+        let shown = self.shown.clone();
+        move |message, cx| {
+            if let Some(dictate) = dictate.as_ref().and_then(gpui::WeakEntity::upgrade) {
+                take_message(&dictate, &shown, message, cx);
+            }
+        }
     }
 
     /// Stops a recording without typing it (kept as dismissed); a transcription in flight types
     /// nothing either.
     pub(crate) fn cancel(&self, cx: &mut App) {
-        self.dictate.update(cx, |dictate, cx| dictate.cancel(cx));
+        if let Some(dictate) = &self.dictate {
+            dictate.update(cx, |dictate, cx| dictate.cancel(cx));
+        }
     }
 }
 

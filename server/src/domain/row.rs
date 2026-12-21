@@ -21,6 +21,7 @@ pub(crate) struct ProjectRow {
     custom_commands_json: String,
     default_command: Option<String>,
     deleted_default_command_ids_json: String,
+    extra_folders_json: String,
     git_config_json: String,
     identity_icon_json: String,
     is_favorite: i64,
@@ -72,6 +73,7 @@ pub(crate) fn project_row_without_session_history_from_sql(
         custom_commands_json: row.get("customCommandsJson")?,
         custom_command_order_json: row.get("customCommandOrderJson")?,
         deleted_default_command_ids_json: row.get("deletedDefaultCommandIdsJson")?,
+        extra_folders_json: row.get("extraFoldersJson")?,
         launch_settings_json: row.get("launchSettingsJson")?,
         runtime_settings_json: row.get("runtimeSettingsJson")?,
         completion_rules_json: row.get("completionRulesJson")?,
@@ -152,6 +154,18 @@ pub(crate) fn project_from_row(row: ProjectRow) -> DomainResult<Value> {
             &row.project_id,
         )?,
     );
+    let extra_folders = parse_string_array(
+        &row.extra_folders_json,
+        "extraFoldersJson",
+        "project",
+        &row.project_id,
+    )?;
+    if extra_folders
+        .as_array()
+        .is_some_and(|folders| !folders.is_empty())
+    {
+        project.insert("extraFolders".to_string(), extra_folders);
+    }
     project.insert(
         "gitConfig".to_string(),
         parse_object(
@@ -612,6 +626,7 @@ pub(crate) fn project_insert_values(project: &Value) -> DomainResult<Vec<rusqlit
         sql_text(required_string(object, "updatedAt")?),
         sql_text(required_string(object, "visibility")?),
         sql_optional_text(optional_string(object, "systemKind")),
+        sql_text(serde_json::to_string(object.get("extraFolders").unwrap_or(&json!([]))).unwrap()),
     ];
     Ok(values)
 }

@@ -27,7 +27,8 @@ use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
 
 pub(crate) use home::{
-    brief_section, forward_home, handle_gbots_remote_http, remember_state, GBOTS_REMOTE_ENDPOINT,
+    app_state, brief_section, forward_home, handle_gbots_remote_http, remember_state,
+    GBOTS_REMOTE_ENDPOINT,
 };
 pub(crate) use link::call as call_computer;
 pub(crate) use ops::{computer_status, handles, run, ComputerCaller};

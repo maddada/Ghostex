@@ -12,7 +12,7 @@ use crate::{
 
 use super::sounds::PushSounds;
 use super::store::{
-    AlertChoices, PushKinds, PushRegistration, PushRegistrationStore, PushStoreError,
+    AlertChoice, AlertChoices, PushKinds, PushRegistration, PushRegistrationStore, PushStoreError,
 };
 
 pub(crate) const REGISTER_PUSH_TOKEN_ENDPOINT: &str = "/api/registerPushToken";
@@ -161,13 +161,7 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
             // The phone's Sound, Silent or Off for each kind; a phone that sends none keeps `kinds`.
             let alerts = match params.get("alerts") {
                 None => None,
-                Some(value) => Some(
-                    serde_json::from_value::<AlertChoices>(value.clone()).map_err(|_| {
-                        PushTokenError::bad_request(
-                            "alerts must hold exactly needsYou, finished, errors and threadReports, each sound, silent or off.",
-                        )
-                    })?,
-                ),
+                Some(value) => Some(parse_alert_choices(value)?),
             };
             // The phone's sound file for each kind (push/sounds.rs); a phone that sends none keeps
             // the standard sound.
@@ -213,6 +207,79 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
         _ => Err(PushTokenError::bad_request(
             "action must be register or unregister.",
         )),
+    }
+}
+
+const ALERT_FIELDS: &[&str] = &[
+    "needsYou",
+    "approvals",
+    "questions",
+    "waiting",
+    "workerQuestions",
+    "finished",
+    "errors",
+    "threadReports",
+];
+
+fn parse_alert_choices(value: &Value) -> Result<AlertChoices, PushTokenError> {
+    let invalid = || {
+        PushTokenError::bad_request(
+            "alerts must hold finished, errors, threadReports and either needsYou or approvals, questions and waiting (each sound, silent or off, with optional boolean workerQuestions).",
+        )
+    };
+    let map = value.as_object().ok_or_else(invalid)?;
+    if !map.keys().all(|key| ALERT_FIELDS.contains(&key.as_str())) {
+        return Err(invalid());
+    }
+    let choice = |key: &str| -> Result<AlertChoice, PushTokenError> {
+        map.get(key)
+            .and_then(|field| serde_json::from_value::<AlertChoice>(field.clone()).ok())
+            .ok_or_else(invalid)
+    };
+    let optional_choice = |key: &str| -> Result<Option<AlertChoice>, PushTokenError> {
+        match map.get(key) {
+            None => Ok(None),
+            Some(field) => serde_json::from_value::<AlertChoice>(field.clone())
+                .map(Some)
+                .map_err(|_| invalid()),
+        }
+    };
+    let finished = choice("finished")?;
+    let errors = choice("errors")?;
+    let thread_reports = choice("threadReports")?;
+    let needs_you = optional_choice("needsYou")?;
+    let approvals = optional_choice("approvals")?;
+    let questions = optional_choice("questions")?;
+    let waiting = optional_choice("waiting")?;
+    let worker_questions = match map.get("workerQuestions") {
+        None => None,
+        Some(field) => Some(field.as_bool().ok_or_else(invalid)?),
+    };
+    match (approvals, questions, waiting) {
+        (Some(approvals), Some(questions), Some(waiting)) => Ok(AlertChoices {
+            needs_you: approvals.more_alerting(questions).more_alerting(waiting),
+            approvals: Some(approvals),
+            questions: Some(questions),
+            waiting: Some(waiting),
+            worker_questions: worker_questions.unwrap_or(false),
+            finished,
+            errors,
+            thread_reports,
+        }),
+        (None, None, None) if worker_questions.is_none() => {
+            let needs_you = needs_you.ok_or_else(invalid)?;
+            Ok(AlertChoices {
+                needs_you,
+                approvals: None,
+                questions: None,
+                waiting: None,
+                worker_questions: false,
+                finished,
+                errors,
+                thread_reports,
+            })
+        }
+        _ => Err(invalid()),
     }
 }
 

@@ -97,6 +97,7 @@ pub(crate) async fn handle_events(
     let cut_outputs = query_value(&uri, "toolOutputs").as_deref() == Some("cut");
     // Project icons by ref on the sessions list for a phone that asked (sessions/icon_refs.rs).
     let icon_refs = query_value(&uri, "iconRefs").as_deref() == Some("1");
+    let recent_preview = query_value(&uri, "recentPreview").as_deref() == Some("1");
     // The sign-in page's address and its sign-in id go to sockets on the main token or the owner's
     // session from outside a Ghostex pane, and to the owner's paired phones (a device token that
     // names its phone), Q216 in gx-chat-core questions/sign_in.rs. That includes the owner's other
@@ -127,6 +128,7 @@ pub(crate) async fn handle_events(
                 catalog_revision,
                 cut_outputs,
                 icon_refs,
+                recent_preview,
                 sign_in_link,
             },
             authentication.flatten(),
@@ -144,6 +146,7 @@ pub(crate) struct SocketOptions {
     pub(crate) catalog_revision: Option<String>,
     pub(crate) cut_outputs: bool,
     pub(crate) icon_refs: bool,
+    pub(crate) recent_preview: bool,
     pub(crate) sign_in_link: bool,
 }
 
@@ -154,7 +157,7 @@ pub(crate) enum EventStreamMode {
     Full,
     /// Subscribed session chat frames and the model catalog (CDXC:StateSync 2026-09-13 below).
     SessionChat,
-    /// Notification feed changes and the daemon's start and stop, nothing else.
+    /// Feed changes, approval and switch requests, meter invalidations and lifecycle.
     Notifications,
     /// The phone's sessions list, pushed (sessions_list_stream.rs), and the daemon's start and stop.
     SessionsList,
@@ -182,6 +185,8 @@ fn notification_event_matches(event: &Value) -> bool {
             crate::notification_feed::NOTIFICATION_FEED_CHANGED_EVENT_TYPE
                 | crate::server::security_http::APPROVALS_CHANGED_EVENT_TYPE
                 | ghostex_gx_protocol::SWITCH_REQUEST_EVENT_TYPE
+                // The phone refreshes visible meters without receiving any login data.
+                | "accountMetersChanged"
                 | "serverStarted"
                 | "serverStopping"
         )
@@ -231,6 +236,7 @@ pub(crate) async fn handle_terminal(
         ),
         paths: state.paths.clone(),
         server_id: state.metadata.server_id.clone(),
+        client_presence: state.client_presence.clone(),
     };
     ws.on_upgrade(move |socket| handle_terminal_socket(socket, uri, terminal_state))
 }
@@ -257,6 +263,7 @@ pub(crate) async fn handle_event_socket_scoped(
         catalog_revision,
         cut_outputs,
         icon_refs,
+        recent_preview,
         sign_in_link,
     } = options;
     let (mut socket_sender, mut socket_receiver) = socket.split();
@@ -299,23 +306,38 @@ pub(crate) async fn handle_event_socket_scoped(
     */
     let broadcast_outbound_tx = outbound_tx.clone();
     let broadcast_filter = chat_filter.clone();
+    let mut broadcast_shutdown_rx = state.shutdown_tx.subscribe();
     let broadcast_task = tokio::spawn(async move {
+        let forward_event = |event: crate::events::EventPayload| -> bool {
+            if let Some(filter) = &broadcast_filter {
+                if !chat_event_matches(filter, &event) {
+                    return true;
+                }
+            }
+            if mode == EventStreamMode::Notifications && !notification_event_matches(&event) {
+                return true;
+            }
+            if mode == EventStreamMode::SessionsList && !daemon_lifecycle_event(&event) {
+                return true;
+            }
+            broadcast_outbound_tx.try_send(event).is_ok()
+        };
         loop {
-            match broadcast_rx.recv().await {
-                Ok(event) => {
-                    if let Some(filter) = &broadcast_filter {
-                        if !chat_event_matches(filter, &event) {
-                            continue;
+            let received = tokio::select! {
+                biased;
+                received = broadcast_rx.recv() => received,
+                _ = broadcast_shutdown_rx.recv() => {
+                    while let Ok(event) = broadcast_rx.try_recv() {
+                        if !forward_event(event) {
+                            break;
                         }
                     }
-                    if mode == EventStreamMode::Notifications && !notification_event_matches(&event)
-                    {
-                        continue;
-                    }
-                    if mode == EventStreamMode::SessionsList && !daemon_lifecycle_event(&event) {
-                        continue;
-                    }
-                    if broadcast_outbound_tx.try_send(event).is_err() {
+                    break;
+                }
+            };
+            match received {
+                Ok(event) => {
+                    if !forward_event(event) {
                         break;
                     }
                 }
@@ -334,6 +356,12 @@ pub(crate) async fn handle_event_socket_scoped(
     });
     let thread_patches = super::chat_frame_dedupe::ThreadPatchOptIn::default();
     let sender_thread_patches = thread_patches.clone();
+    // Bounded pending control queue for `unsubscribeSessionChat` -> `ChatFrameMemory::prune`.
+    // Matches the bounded event queue so a stalled reader flooding unsubscribe commands cannot
+    // accumulate unbounded strings in RAM; overflow terminates via the existing overflow path.
+    const CHAT_FRAME_PRUNE_QUEUE_CAPACITY: usize = 256;
+    let (chat_frame_prune_tx, mut chat_frame_prune_rx) =
+        tokio::sync::mpsc::channel::<(String, String)>(CHAT_FRAME_PRUNE_QUEUE_CAPACITY);
     // A paired phone's socket is pinged and its end logged (phone_link_log.rs).
     let phone = device_socket.is_some();
     let opened_at = std::time::Instant::now();
@@ -348,11 +376,26 @@ pub(crate) async fn handle_event_socket_scoped(
             let every = super::phone_link_log::PHONE_PING_EVERY;
             tokio::time::interval_at(tokio::time::Instant::now() + every, every)
         });
+        let mut prune_open = true;
         loop {
             let event = tokio::select! {
+                biased;
                 event = outbound_rx.recv() => match event {
                     Some(event) => event,
-                    None => break,
+                    None => {
+                        let _ = socket_sender.send(Message::Close(None)).await;
+                        break;
+                    }
+                },
+                pruned = chat_frame_prune_rx.recv(), if prune_open => match pruned {
+                    Some(chat) => {
+                        chat_frames.prune(&chat);
+                        continue;
+                    }
+                    None => {
+                        prune_open = false;
+                        continue;
+                    }
                 },
                 _ = async {
                     match ping.as_mut() {
@@ -408,17 +451,24 @@ pub(crate) async fn handle_event_socket_scoped(
             state.clone(),
             outbound_tx.clone(),
             icon_refs,
+            recent_preview,
         )
     });
     use super::phone_link_log::PhoneLinkEnd;
     let mut last_heard_at = opened_at;
     let mut phone_closed = false;
+    let mut shutting_down = false;
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
     let end = loop {
         let silent_until = tokio::time::Instant::from_std(
             last_heard_at + super::phone_link_log::PHONE_SILENT_LIMIT,
         );
         let message = tokio::select! {
             biased;
+            _ = shutdown_rx.recv() => {
+                shutting_down = true;
+                break PhoneLinkEnd::Cut { error: None };
+            }
             _ = DeviceSocket::revoked(device_socket.as_ref()) => break PhoneLinkEnd::Revoked,
             _ = outbound_tx.wait_for_overflow() => break PhoneLinkEnd::Overflow,
             _ = tokio::time::sleep_until(silent_until), if phone => break PhoneLinkEnd::NoAnswer,
@@ -474,6 +524,8 @@ pub(crate) async fn handle_event_socket_scoped(
             &mut renderer_client_id,
             &mut session_chat_subscriptions,
             chat_filter.as_deref(),
+            &chat_frame_prune_tx,
+            icon_refs,
             message,
         )
         .await
@@ -499,7 +551,6 @@ pub(crate) async fn handle_event_socket_scoped(
             last_heard_at,
         );
     }
-    sender_task.abort();
     if let Some(client_id) = renderer_client_id {
         state.event_hub.unregister_renderer_client(&client_id).await;
     }
@@ -509,10 +560,35 @@ pub(crate) async fn handle_event_socket_scoped(
         unsubscribe_session_chat_follower(&state, &project_id, &session_id);
     }
     drop(sessions_list);
+    drop(chat_frame_prune_tx);
     drop(outbound_tx);
-    broadcast_task.abort();
-    let _ = broadcast_task.await;
-    let _ = sender_task.await;
+    if shutting_down {
+        // Let broadcast_task drain any queued serverStopping frame and sender_task write it plus a
+        // Close frame so axum's graceful shutdown exits in milliseconds instead of waiting out the
+        // 3 s HTTP_DRAIN_LIMIT.
+        let mut broadcast_task = broadcast_task;
+        let mut sender_task = sender_task;
+        let drain_budget = Duration::from_millis(75);
+        if tokio::time::timeout(drain_budget, &mut broadcast_task)
+            .await
+            .is_err()
+        {
+            broadcast_task.abort();
+            let _ = broadcast_task.await;
+        }
+        if tokio::time::timeout(drain_budget, &mut sender_task)
+            .await
+            .is_err()
+        {
+            sender_task.abort();
+            let _ = sender_task.await;
+        }
+    } else {
+        sender_task.abort();
+        broadcast_task.abort();
+        let _ = broadcast_task.await;
+        let _ = sender_task.await;
+    }
 }
 
 pub(crate) async fn send_event_message(
@@ -528,6 +604,8 @@ pub(crate) async fn handle_event_client_message(
     renderer_client_id: &mut Option<String>,
     session_chat_subscriptions: &mut HashSet<(String, String)>,
     chat_filter: Option<&RwLock<HashSet<(String, String)>>>,
+    chat_frame_prune_tx: &tokio::sync::mpsc::Sender<(String, String)>,
+    socket_icon_refs: bool,
     message: Message,
 ) -> bool {
     let Some(parsed) = parse_event_client_message(message) else {
@@ -553,7 +631,12 @@ pub(crate) async fn handle_event_client_message(
                         .await,
                 );
             }
-            send_presentation_snapshot_for_subscription(state, outbound_tx, &parsed)
+            send_presentation_snapshot_for_subscription(
+                state,
+                outbound_tx,
+                &parsed,
+                socket_icon_refs,
+            )
         }
         Some("subscribeSessionChat") => {
             if let Some((project_id, session_id)) = event_message_session_ids(&parsed) {
@@ -640,6 +723,15 @@ pub(crate) async fn handle_event_client_message(
                 if session_chat_subscriptions.remove(&(project_id.clone(), session_id.clone())) {
                     unsubscribe_session_chat_follower(state, &project_id, &session_id);
                 }
+                match chat_frame_prune_tx.try_send((project_id, session_id)) {
+                    Ok(()) => {}
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                        outbound_tx.signal_overflow();
+                    }
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                        return false;
+                    }
+                }
             }
             true
         }
@@ -709,6 +801,7 @@ pub(crate) fn send_presentation_snapshot_for_subscription(
     state: &AppState,
     outbound_tx: &EventClientSender,
     parsed: &Map<String, Value>,
+    socket_icon_refs: bool,
 ) -> bool {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return true;
@@ -762,83 +855,74 @@ pub(crate) fn send_presentation_snapshot_for_subscription(
             }
         }
     }
-    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    // Opt-in icon deduplication (`?iconRefs=1` on the WS URL or `"iconRefs": true` in
+    // `subscribePresentation`). Legacy callers and older phones (`>= 11.2.1`) omit both and
+    // receive unchanged inline `discoveredIconDataUrl` payloads.
+    let use_icon_refs =
+        socket_icon_refs || parsed.get("iconRefs").and_then(Value::as_bool) == Some(true);
+    let client_id = parsed.get("clientId").and_then(Value::as_str);
     /*
-    CDXC:StateSync 2026-09-01:
-    One session list feeds both sync passes and the snapshot projection.
-    The passes can mutate rows, so re-read only when one of them reports an
-    actual change.
-
-    CDXC:StateSync 2026-09-11 WHY:
-    Presentation-scoped, for the same reason as `/api/readPresentationSnapshot`:
-    the passes act on `running` rows and the projection drops unpinned stopped
-    rows, so the full registry read only burned CPU.
+    Own the producer sequencer at this delivery boundary and answer from the in-memory revision
+    cache (or build once if cold) instead of blocking subscribe on sidecar/zmx repair passes.
+    Once snapshot R enters the client's FIFO, any row changed by the async post-subscribe repair
+    publishes an ordered R+1 delta into the same FIFO.
     */
-    let sessions = repository.list_presentation_sessions().unwrap_or_default();
-    let sidecars_changed =
-        sync_session_state_sidecars(state, &db, &repository, &sessions, "presentation-subscribe")
-            .unwrap_or(false);
-    let identities_changed = sync_live_zmx_process_identities(
-        state,
-        &db,
-        &repository,
-        &sessions,
-        None,
-        "presentation-subscribe",
-    )
-    .unwrap_or(false);
-    let sessions = if sidecars_changed || identities_changed {
-        repository.list_presentation_sessions().unwrap_or(sessions)
-    } else {
-        sessions
+    let sent = {
+        let Ok(_event_sequence) = lock_presentation_event_sequence(state) else {
+            return true;
+        };
+        let Ok(cached) = read_or_build_cached_full_presentation_snapshot_locked(
+            state,
+            &db,
+            &state.metadata.server_id,
+        ) else {
+            return true;
+        };
+        let event = cached.ws_event(&state.metadata.server_id, client_id, use_icon_refs);
+        outbound_tx.try_send(event).is_ok()
     };
-    /*
-    Own the producer sequencer at this delivery boundary rather than calling
-    read_presentation_snapshot_in_sequence and dropping its guard before the
-    event is queued. Once this snapshot R enters the client's single FIFO,
-    producers may publish R+1 into that same FIFO, never ahead of it.
-    */
-    let auto_settle_after_days = session_lifecycle::read_sweep_auto_settle_after_days(&state.paths);
-    let sidebar_v2_selected = session_lifecycle::read_sidebar_v2_selected(&state.paths);
-    let sidebar_spaces_enabled = crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths);
-    let Ok(_event_sequence) = lock_presentation_event_sequence(state) else {
-        return true;
-    };
-    let Ok(mut snapshot) = read_presentation_snapshot(
-        &db,
-        &state.metadata.server_id,
-        auto_settle_after_days,
-        sidebar_v2_selected,
-        sidebar_spaces_enabled,
-        sessions,
-    ) else {
-        return true;
-    };
-    crate::extensions::ext_api::insert_extension_panels_presentation_payload(&mut snapshot, state);
-    let revision = snapshot
-        .get("revision")
-        .and_then(Value::as_i64)
-        .unwrap_or(1);
-    let mut event = Map::new();
-    if let Some(client_id) = parsed.get("clientId").and_then(Value::as_str) {
-        event.insert("clientId".to_string(), Value::String(client_id.to_string()));
+    drop(db);
+    if sent {
+        spawn_post_subscribe_repair(state);
     }
-    event.insert(
-        "protocolVersion".to_string(),
-        Value::Number(serde_json::Number::from(GXSERVER_PROTOCOL_VERSION)),
-    );
-    event.insert(
-        "revision".to_string(),
-        Value::Number(serde_json::Number::from(revision)),
-    );
-    event.insert(
-        "serverId".to_string(),
-        Value::String(state.metadata.server_id.clone()),
-    );
-    event.insert("snapshot".to_string(), snapshot);
-    event.insert(
-        "type".to_string(),
-        Value::String("presentationSnapshot".to_string()),
-    );
-    outbound_tx.try_send(Value::Object(event)).is_ok()
+    sent
+}
+
+fn spawn_post_subscribe_repair(state: &AppState) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    if RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let state = state.clone();
+    runtime.spawn_blocking(move || {
+        struct Reset<'a>(&'a AtomicBool);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _reset = Reset(&RUNNING);
+        let Ok(db) = open_gxserver_database(&state.paths) else {
+            return;
+        };
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let Ok(sessions) = repository.list_presentation_sessions() else {
+            return;
+        };
+        let _ = run_due_full_repair_passes(
+            &state,
+            &db,
+            &repository,
+            &sessions,
+            "presentation-subscribe",
+        );
+    });
 }

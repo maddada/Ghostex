@@ -39,6 +39,10 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "openAutopilotSettings" {
             #[cfg(not(ghostex_web))]
             self.open_gpui_settings_tab("autopilot", Some(window), cx);
+        } else if action.command["type"] == "openNoProjectSettings" {
+            // No project's Configure row (gx-core sidebar_menu/project.rs).
+            #[cfg(not(ghostex_web))]
+            self.open_gpui_settings_no_project(cx);
         } else if action.command["type"] == "openNotifications" {
             // The sidebar menu carries Notifications only while the bell is out of the row, so the
             // dropdown hangs from the menu button instead of the bell's last painted spot. The
@@ -111,6 +115,14 @@ impl GhostexGpuiApp {
         command: Value,
         cx: &mut gpui::Context<Self>,
     ) {
+        if command["type"] == "command"
+            && matches!(
+                command["message"]["type"].as_str(),
+                Some("createSession" | "selectProject" | "selectMachine")
+            )
+        {
+            self.close_device_checks(cx);
+        }
         // CDXC:Sidebar 2026-09-21 WHY:
         // The list is not ready yet (the launch window: the sidebar's own state has not been read
         // back; until 2026-09-25 also while the runtime had not posted the HUD), so the renderer is drawing the loading
@@ -201,10 +213,33 @@ impl GhostexGpuiApp {
             self.clone_project_on_machine(&command, cx);
             return;
         }
-        // A machine tab's Open Screen item (app/remote_screen_state.rs).
+        // A computer tile's Open screen, and its card's Turn on Remote screen
+        // (app/remote_screen_state.rs).
         if command["type"] == "openRemoteScreen" {
             if let Some(machine_id) = command["machineId"].as_str() {
                 self.remote_screen_open(machine_id.to_string(), cx);
+            }
+            return;
+        }
+        // The rail's Remote screen menu: Settings › Devices on its Remote screen tab.
+        #[cfg(not(ghostex_web))]
+        if command["type"] == "connectForScreen" {
+            self.connect_for_full_access(cx);
+            return;
+        }
+        if command["type"] == "remoteScreenSettings" {
+            self.route_remote(
+                crate::app::window::settings_modal::SettingsOpenRequest {
+                    initial_remote_section: Some("remoteScreen".into()),
+                    ..Default::default()
+                },
+                cx,
+            );
+            return;
+        }
+        if command["type"] == "turnOnRemoteScreen" {
+            if let Some(machine_id) = command["machineId"].as_str() {
+                self.remote_screen_turn_on(machine_id.to_string(), cx);
             }
             return;
         }
@@ -246,6 +281,10 @@ impl GhostexGpuiApp {
             return;
         }
         // A project's Advanced > Autopilot row (gx_store/autopilot.rs).
+        // A project's Folders › rows and folder rows (gx_store/project_folders.rs).
+        if self.gx_store_run_project_folders(&command, cx) {
+            return;
+        }
         if self.gx_store_run_autopilot(&command, cx) {
             return;
         }
@@ -392,6 +431,7 @@ impl GhostexGpuiApp {
         // open's own tab selection moves the remote focus marks, so the command goes no further
         // (gx_store/sidebar_remote_focus.rs), for a machine this run has not streamed too.
         if let Some(plan) = self.gx_store_plan_remote_row_focus(&command) {
+            self.close_device_checks(cx);
             self.gx_store_focus_remote_row(&command, &plan, cx);
             return;
         }
@@ -400,6 +440,7 @@ impl GhostexGpuiApp {
         // performed by the store, so the five senders that post this command share ONE route with
         // no page in it (gx_store/sidebar_focus_route.rs).
         if self.gx_store_focus_local_row(&command, cx) {
+            self.close_device_checks(cx);
             return;
         }
         if self.gx_store_run_sidebar_create(&command, cx) {

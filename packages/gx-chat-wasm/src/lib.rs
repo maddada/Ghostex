@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 
 mod math;
+mod screen_mask;
 
 use ghostex_gx_chat_json::JsonChatCore;
 
@@ -241,6 +242,26 @@ pub unsafe extern "C" fn gx_limits_cards(
     finish(ghostex_gx_chat_json::limits_cards(rows, now_ms))
 }
 
+/// The Limits view's cards in the user's saved order (a JSON array of card keys).
+///
+/// # Safety
+/// The rows and order ranges must come from [`gx_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn gx_limits_cards_in_order(
+    now_ms: f64,
+    rows_ptr: *const u8,
+    rows_len: usize,
+    order_ptr: *const u8,
+    order_len: usize,
+) -> *const u8 {
+    let (Some(rows), Some(order)) = (text(rows_ptr, rows_len), text(order_ptr, order_len)) else {
+        return finish(BAD_TEXT.to_string());
+    };
+    finish(ghostex_gx_chat_json::limits_cards_in_order(
+        rows, order, now_ms,
+    ))
+}
+
 /// One Cloud Boxes provider call (`ghostex_gx_cloud::json_api::call`): a request built or an answer
 /// read, for the phone's computer-off path (apps/mobile/app/src/cloudBoxes/providerOps.ts).
 ///
@@ -316,4 +337,57 @@ pub unsafe extern "C" fn gx_typeset_math(
 #[no_mangle]
 pub extern "C" fn gx_session_menu_layout() -> *const u8 {
     finish(ghostex_gx_core::session_menu_layout::layout_json().to_string())
+}
+
+/// Broadcast mode's screen mask for the phone's own screens (`screen_mask::mask`): `{"texts":
+/// [..], "style"?: "fixed"|"cells", "chat"?: true}` in (`chat` for chat Markdown, whose command
+/// links and fence `run` values stay real), `{"ok": {"texts": [..], "spans": [[{"start", "end",
+/// "keep", "kind"}]]}}` out, offsets in UTF-16 code units.
+///
+/// # Safety
+/// The arguments range must come from [`gx_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn gx_screen_mask(
+    arguments_ptr: *const u8,
+    arguments_len: usize,
+) -> *const u8 {
+    let Some(arguments) = text(arguments_ptr, arguments_len) else {
+        return finish(BAD_TEXT.to_string());
+    };
+    finish(screen_mask::mask(arguments))
+}
+
+/// The private values the phone knows (account emails and names, hosts, user names, pairing
+/// codes), which the mask hides wherever they show, the chat included (`screen_mask::known`):
+/// `{"values": [{"text", "kind"?: "value"|"homeFolder"}]}` in, `{"ok": {"generation"}}` out.
+///
+/// # Safety
+/// The arguments range must come from [`gx_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn gx_set_known_values(
+    arguments_ptr: *const u8,
+    arguments_len: usize,
+) -> *const u8 {
+    let Some(arguments) = text(arguments_ptr, arguments_len) else {
+        return finish(BAD_TEXT.to_string());
+    };
+    finish(screen_mask::known(arguments))
+}
+
+/// The real text behind a selection the phone made in one message or card, for Copy, Reply and
+/// Add to chat (`screen_mask::real`): `{"scope", "selected"}` (or one field's `{"shown", "real",
+/// "selected"}`) in, `{"ok": {"text", "mapped"}}` out; the selection as drawn unless it maps
+/// exactly.
+///
+/// # Safety
+/// The arguments range must come from [`gx_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn gx_real_selection(
+    arguments_ptr: *const u8,
+    arguments_len: usize,
+) -> *const u8 {
+    let Some(arguments) = text(arguments_ptr, arguments_len) else {
+        return finish(BAD_TEXT.to_string());
+    };
+    finish(screen_mask::real(arguments))
 }

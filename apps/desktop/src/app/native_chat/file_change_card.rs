@@ -13,7 +13,7 @@ use super::chat_text_look::PROSE_SIZE;
 use super::disclosure_body::{DisclosureRail, disclosure_body};
 use super::quiet_work::{QuietEdit, file_names};
 use super::tool_run::{
-    DESCRIBED_LABEL_OPACITY, ROW_PAD_X, TILE, boxed_card_body, boxed_header_corners,
+    DESCRIBED_LABEL_OPACITY, ROW_PAD_X, TILE, boxed_card_rows, boxed_header_corners,
 };
 use super::{
     appearance::{ChatAppearance, ChatFilledButton as _},
@@ -25,8 +25,9 @@ use ghostex_gx_chat_core::TranscriptItem;
 use ghostex_gx_chat_core::transcript::file_change_rows::{TurnFilesFold, turn_files_fold};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
+    AnyElement, Context, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    div, px, rgb,
 };
 use serde_json::{Value, json};
 
@@ -450,9 +451,10 @@ impl NativeChatView {
         } else {
             Some(("titlebar/check.svg", p.success()))
         };
+        let disclosure_row = self.current_disclosure_row();
         let trigger = trigger
             .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), expanded, cx);
+                view.toggle_marker_disclosure(toggle_key.clone(), expanded, disclosure_row, cx);
             }))
             .when(added + removed > 0, |this| {
                 this.child(counts(added, removed, &palette, s))
@@ -460,7 +462,8 @@ impl NativeChatView {
             .when_some(status_mark, |this, (path, color)| {
                 this.child(icon(path, 13.0 * s, color))
             });
-        let review_paths: Vec<String> = summary["paths"]
+        // Review all opens the files at their real paths; Broadcast mode masks only what is drawn.
+        let review_paths: Vec<String> = real_paths(summary)
             .as_array()
             .into_iter()
             .flatten()
@@ -485,7 +488,8 @@ impl NativeChatView {
                         )
                     })
                     .collect();
-                let body = boxed_card_body(entry_rows, p);
+                let body = boxed_card_rows(entry_rows, p).into_any_element();
+                let body = self.card_fold_body(key, body, p, cx);
                 parts.push(self.disclosure_body_motion(key, motion, 0.0, body));
             }
             let column = div()
@@ -519,6 +523,7 @@ impl NativeChatView {
                 2.0,
                 key.to_string(),
                 "Collapse edited files",
+                disclosure_row,
                 entry_rows,
                 cx,
             );
@@ -619,9 +624,12 @@ impl NativeChatView {
             .when(failed, |this| this.bg(p.error().opacity(0.06)))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.03)))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), open, cx);
-            }))
+            .on_click({
+                let disclosure_row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(toggle_key.clone(), open, disclosure_row, cx);
+                })
+            })
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
@@ -703,6 +711,7 @@ impl NativeChatView {
             4.0,
             key.clone(),
             format!("Collapse {filename}"),
+            self.current_disclosure_row(),
             [framed],
             cx,
         );
@@ -757,7 +766,7 @@ impl NativeChatView {
         let share = summary["addShare"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
         let changed =
             summary["added"].as_u64().unwrap_or(0) + summary["removed"].as_u64().unwrap_or(0);
-        let paths = summary["paths"].clone();
+        let paths = real_paths(summary).clone();
         let ratio_width = 90.0 * s;
         div()
             .flex()
@@ -876,9 +885,12 @@ impl NativeChatView {
             .border_color(palette.hairline)
             .chat_cursor_pointer()
             .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), open, cx);
-            }))
+            .on_click({
+                let disclosure_row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(toggle_key.clone(), open, disclosure_row, cx);
+                })
+            })
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
@@ -962,17 +974,37 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let diff =
+            self.file_change_diff_unscoped(key, file, detail, review, palette, border_top, p, cx);
+        self.detail_scope_row(key, diff, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn file_change_diff_unscoped(
+        &mut self,
+        key: &str,
+        file: &Value,
+        detail: &Value,
+        review: Option<Vec<String>>,
+        palette: &Palette,
+        border_top: bool,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let s = p.scale;
         let all_key = format!("file-all:{key}");
         let show_all = self.expanded.contains(&all_key);
         let has_more = file["hasMore"] == true;
         let failed = file["failed"] == true;
-        let lines = detail["lines"].as_array().cloned().unwrap_or_default();
+        let lines = detail["lines"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let preview = detail["preview"]
             .as_u64()
             .map_or(lines.len(), |end| end as usize);
         let shown = if show_all || !has_more {
-            &lines[..]
+            lines
         } else {
             &lines[..preview.min(lines.len())]
         };
@@ -980,6 +1012,11 @@ impl NativeChatView {
             .iter()
             .any(|line| line.get("old").is_some() || line.get("new").is_some());
         let number_width = 38.0 * s;
+        let gutter_width = number_width * 2.0 + 16.0 * s;
+        let num_highlight = HighlightStyle {
+            color: Some(palette.line_number),
+            ..Default::default()
+        };
         let mut well = div()
             .flex()
             .flex_col()
@@ -1003,20 +1040,9 @@ impl NativeChatView {
                 },
             ));
         }
-        let number = |value: &Value| -> AnyElement {
-            div()
-                .w(px(number_width))
-                .flex_shrink_0()
-                .flex()
-                .justify_end()
-                .pr(px(8.0 * s))
-                .text_color(palette.line_number)
-                .child(value.as_u64().map(|n| n.to_string()).unwrap_or_default())
-                .into_any_element()
-        };
         for line in shown {
             let kind = line["kind"].as_str().unwrap_or("context");
-            let body = text(line, "text");
+            let body = line["text"].as_str().unwrap_or_default();
             if kind == "meta" {
                 let hunk = body.starts_with("@@");
                 well = well.child(
@@ -1026,7 +1052,7 @@ impl NativeChatView {
                         .when(hunk, |this| this.bg(palette.hunk_row))
                         .text_size(px(11.5 * s))
                         .text_color(if hunk { palette.hunk } else { p.muted })
-                        .child(body),
+                        .child(SharedString::from(body.to_owned())),
                 );
                 continue;
             }
@@ -1045,6 +1071,46 @@ impl NativeChatView {
                 ),
                 _ => (p.prose, p.muted, None, " "),
             };
+            // Combine old line number, new line number and +/- sign into a single gutter element
+            // (3 GPUI elements per diff line instead of 5) while keeping the body in its own
+            // flex_1 column so wrapped continuation lines stay indented under the code.
+            let gutter = if numbered {
+                use std::fmt::Write as _;
+                let mut text = String::with_capacity(14);
+                match line["old"].as_u64() {
+                    Some(n) => {
+                        let _ = write!(text, "{n:>4} ");
+                    }
+                    None => text.push_str("     "),
+                }
+                match line["new"].as_u64() {
+                    Some(n) => {
+                        let _ = write!(text, "{n:>4} ");
+                    }
+                    None => text.push_str("     "),
+                }
+                let sign_start = text.len();
+                text.push_str(sign);
+                let sign_end = text.len();
+                let sign_highlight = HighlightStyle {
+                    color: Some(sign_color),
+                    ..Default::default()
+                };
+                div()
+                    .w(px(gutter_width))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .child(StyledText::new(text).with_highlights([
+                        (0..sign_start, num_highlight),
+                        (sign_start..sign_end, sign_highlight),
+                    ]))
+            } else {
+                div()
+                    .w(px(16.0 * s))
+                    .flex_shrink_0()
+                    .text_color(sign_color)
+                    .child(sign)
+            };
             well = well.child(
                 div()
                     .flex()
@@ -1054,17 +1120,13 @@ impl NativeChatView {
                     .pr(px(14.0 * s))
                     .when_some(background, |this, background| this.bg(background))
                     .text_color(color)
-                    .when(numbered, |this| {
-                        this.child(number(&line["old"])).child(number(&line["new"]))
-                    })
+                    .child(gutter)
                     .child(
                         div()
-                            .w(px(16.0 * s))
-                            .flex_shrink_0()
-                            .text_color(sign_color)
-                            .child(sign),
-                    )
-                    .child(div().flex_1().min_w_0().child(body)),
+                            .flex_1()
+                            .min_w_0()
+                            .child(SharedString::from(body.to_owned())),
+                    ),
             );
         }
         if failed && (show_all || !has_more) {
@@ -1122,9 +1184,12 @@ impl NativeChatView {
                             text(file, "showAllLabel")
                         },
                     )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_disclosure(&toggle_all, cx);
-                    })),
+                    .on_click({
+                        let disclosure_row = self.current_disclosure_row();
+                        cx.listener(move |view, _, _, cx| {
+                            view.toggle_disclosure(&toggle_all, disclosure_row, cx);
+                        })
+                    }),
                 )
             })
             .child(div().flex_1())
@@ -1182,4 +1247,13 @@ impl NativeChatView {
             });
         well.child(footer).into_any_element()
     }
+}
+
+/// A file card's `paths` as they are on disk: the real twin Broadcast mode keeps beside the masked
+/// list while it is on.
+fn real_paths(summary: &serde_json::Value) -> &serde_json::Value {
+    summary
+        .get("realPaths")
+        .filter(|_| crate::app::screenshot_mode::screenshot_mode_on())
+        .unwrap_or(&summary["paths"])
 }

@@ -13,7 +13,7 @@ mod macos;
 mod on_screen;
 mod voices;
 
-pub(crate) use voices::voice_options;
+pub(crate) use voices::{voice_options, voice_options_if_ready, warm_voice_options};
 
 /// Whether this computer has a voice to read with.
 ///

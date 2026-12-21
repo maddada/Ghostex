@@ -7,17 +7,20 @@
 
 mod account;
 mod connections;
-mod http;
+mod disconnect;
+pub(super) mod http;
 pub(super) mod mcp_client;
 mod names;
-mod oauth;
-mod oauth_route;
+pub(super) mod oauth;
+pub(super) mod oauth_route;
 mod read_rule;
 mod signin;
 mod tools;
 
 pub(crate) use account::{set_changed_listener, NOT_CONNECTED, UNREADABLE};
-pub(crate) use connections::start_connect;
+pub(crate) use connections::{recheck_connected, recheck_connected_soon, start_connect};
+pub(crate) use disconnect::disconnect;
+pub(crate) use names::pretty_name;
 pub(crate) use oauth_route::{serve_oauth_redirect, OAUTH_REDIRECT_PATH};
 pub(crate) use read_rule::{call_decision, call_label, rule_tools, ComposioDecision};
 pub(crate) use signin::{sign_in, sign_in_unreadable, sign_out, signed_in};

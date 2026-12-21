@@ -245,7 +245,7 @@ pub(super) fn read_key(
         Ok(sealed) => match vault::unseal(paths, sealed.trim()) {
             Ok(key) => Ok(Some(key)),
             Err(UnsealError::Unreadable) => Err(format!(
-                "The saved {} API key can't be read anymore. Paste it again in Settings > Voice.",
+                "The saved {} API key can't be read anymore. Paste it again in Settings > Voice Agent (Settings > Voice on the phone).",
                 provider.label()
             )),
             Err(UnsealError::Vault(message)) => Err(message),

@@ -1,10 +1,10 @@
-//! The machine picker at the top of Settings > Agents, Integrations, Dictation and Updates: this
-//! computer first, then the saved remote machines connected right now, with "Only connected machines shown"
-//! under the list. Picking one makes those pages read and install through that machine's gxserver
+//! The computer picker at the top of Settings > Coordinators, Agents, Integrations, Dictation and
+//! Updates: this computer first, then the saved remote computers connected right now, with "Only
+//! connected computers shown" under the list. Picking one makes those pages read and install through that machine's gxserver
 //! (`store_machine_gxserver_rpc`); a picked machine that disconnects goes back to this computer.
 //!
 //! CDXC:RemoteMachines 2026-11-10 DECISION:
-//! User (Q2108, then Q2112 "Yes, connected only everywhere"): "for machine picker, please don't show disconneted machines. just show text at the bottom saying 'Only connected shown'", later worded "Only connected machines shown". Every page's picker lists only connected machines, and a picked machine that is no longer connected falls back to this computer. Supersedes the 2026-10-26 picker that listed every saved machine with why it couldn't be picked. A connected machine that can't do a page's work (an older Ghostex, no agent there) is still listed, and the page says why.
+//! User (Q2108, then Q2112 "Yes, connected only everywhere"): "for machine picker, please don't show disconneted machines. just show text at the bottom saying 'Only connected shown'", later worded "Only connected machines shown". Every page's picker lists only connected machines, and a picked machine that is no longer connected falls back to this computer. Supersedes the 2026-10-26 picker that listed every saved machine with why it couldn't be picked. Since 2026-12-18 (issue #1814) the words say "computer", never "machine": the card is headed Computer and the footer reads "Only connected computers shown". A connected machine that can't do a page's work (an older Ghostex, no agent there) is still listed, and the page says why.
 //!
 //! CDXC:RemoteMachines 2026-10-26 DECISION:
 //! User: "we need to show a dropdown at the top on agents page showing all the machines in settings and allowing us to update different remote machines. also same for integrations page (all should go through gxserver on that remote machine basically)". One pick serves both pages and lasts until Settings closes; the picker shows only once a remote machine is saved.
@@ -42,7 +42,7 @@ fn unavailable_reason(disabled: bool, state: Option<&str>) -> Option<String> {
     match state {
         Some("connected") => None,
         Some("connecting" | "downloadingRemoteServerPackage") => Some("Connecting…".to_string()),
-        Some("installApprovalRequired") => Some("Needs setup in Settings > Remote".to_string()),
+        Some("installApprovalRequired") => Some("Needs setup in Settings > Devices".to_string()),
         Some(
             "authFailed"
             | "sshFailed"
@@ -96,7 +96,7 @@ pub(crate) fn machine_choices(machines: &Value, states: Option<&Value>) -> Vec<M
     choices
 }
 
-fn store_choices(store: &SettingsStore) -> Vec<MachineChoice> {
+pub(crate) fn store_choices(store: &SettingsStore) -> Vec<MachineChoice> {
     machine_choices(
         &store.value("remoteMachines"),
         store.host_payload("remoteMachineConnectStates"),
@@ -173,7 +173,7 @@ pub(crate) fn render_machine_picker<V: SettingsPage>(
             Some(name) => format!(
                 "Showing the {what} on {name}. Installs and updates run there, through its Ghostex."
             ),
-            None => format!("Pick a connected remote machine to see and update its {what}."),
+            None => format!("Pick a connected computer to see and update its {what}."),
         },
         window,
         cx,
@@ -193,7 +193,7 @@ pub(crate) fn render_machine_picker_described<V: SettingsPage>(
     render_machine_picker_with(page, p, store, describe, None, Vec::new(), window, cx)
 }
 
-/// [`render_machine_picker_described`] with `actions` beside the "Machine" heading and `rows`
+/// [`render_machine_picker_described`] with `actions` beside the "Computer" heading and `rows`
 /// under the picker in its card (Settings > Updates: Update all machines and how each went).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_machine_picker_with<V: SettingsPage>(
@@ -269,7 +269,7 @@ fn picker_card<V: SettingsPage>(
         p,
         PICKER_ID,
         &options,
-        "Only connected machines shown".into(),
+        "Only connected computers shown".into(),
         &value,
         Some(PICKER_WIDTH),
         on_change,
@@ -296,7 +296,7 @@ fn picker_card<V: SettingsPage>(
     );
     let mut all_rows = vec![row];
     all_rows.extend(rows);
-    settings_section(p, "Machine", None, actions, all_rows).map(IntoElement::into_any_element)
+    settings_section(p, "Computer", None, actions, all_rows).map(IntoElement::into_any_element)
 }
 
 #[cfg(test)]

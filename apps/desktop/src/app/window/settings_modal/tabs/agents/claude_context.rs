@@ -55,6 +55,16 @@ pub(super) fn search_opens_claude(search: &TabSearch) -> bool {
 }
 
 impl AgentsTab {
+    /// A Power User Flag drawn in an agent's panel that the page's flags hide now (Experience is
+    /// not Advanced and it is unchanged).
+    pub(super) fn panel_flag_hidden(&self, key: &str, cx: &Context<Self>) -> bool {
+        self.store
+            .read(cx)
+            .general_search()
+            .hidden_keys
+            .contains(&key)
+    }
+
     /// The Chat group's rows: Suggested prompts, and (with Power User Flags and Chat Status Line
     /// on) Run a status line command with its Status line command while it is on.
     pub(super) fn claude_chat_rows(
@@ -73,7 +83,12 @@ impl AgentsTab {
                     .contains(&STATUS_LINE_COMMAND_RUN),
             )
         };
-        let mut rows = vec![toggle_field(
+        let mut rows = Vec::new();
+        // Power User Flags since CDXC:Settings 2026-12-10 (packages/settings-catalog/src/power_user_flags.rs):
+        // Suggested prompts, Offer to compact and Compact workers stay in this panel and show only
+        // with the page's flags, as the 1-hour cache does.
+        if !self.panel_flag_hidden(PROMPT_SUGGESTIONS, cx) {
+            rows.push(toggle_field(
             self,
             p,
             PROMPT_SUGGESTIONS,
@@ -84,7 +99,8 @@ impl AgentsTab {
                 .keyed(&values, PROMPT_SUGGESTIONS),
             values.bool(PROMPT_SUGGESTIONS),
             cx,
-        )];
+        ));
+        }
         if !status_command_hidden {
             let run = values.bool(STATUS_LINE_COMMAND_RUN);
             rows.push(toggle_field(
@@ -156,7 +172,8 @@ impl AgentsTab {
                 cx,
             ));
         }
-        rows.push(toggle_field(
+        if !self.panel_flag_hidden(OFFER_COMPACT_BEFORE_SENDING, cx) {
+            rows.push(toggle_field(
             self,
             p,
             OFFER_COMPACT_BEFORE_SENDING,
@@ -168,7 +185,9 @@ impl AgentsTab {
             values.bool(OFFER_COMPACT_BEFORE_SENDING),
             cx,
         ));
-        rows.push(toggle_field(
+        }
+        if !self.panel_flag_hidden(COMPACT_WORKERS, cx) {
+            rows.push(toggle_field(
             self,
             p,
             COMPACT_WORKERS,
@@ -178,6 +197,7 @@ impl AgentsTab {
             values.bool(COMPACT_WORKERS),
             cx,
         ));
+        }
         // A Power User Flag that stays in Claude Code's panel and shows only with the page's flags
         // (CDXC:Settings 2026-11-27 in packages/settings-catalog/src/pages/agents.rs).
         let one_hour_hidden = self

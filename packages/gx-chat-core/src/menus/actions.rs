@@ -76,8 +76,12 @@ fn accounts(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     if request.is_null() {
         return Vec::new();
     }
+    if let Some(effects) = crate::menus::busy_switch::intercept(state, &request) {
+        return effects;
+    }
     state.menus.accounts_generation += 1;
     state.menus.accounts_busy = true;
+    state.menus.accounts_skipped_polls = 0;
     state.menus.account_error = None;
     // The panel's own request is NOT a poll: `setInterval` keeps its own 30 second schedule and
     // only skips a tick while one read is pending. Clearing the stamp here made the poll due the
@@ -130,19 +134,18 @@ pub fn switch_draft_agent_with(
     }
     // `await composer('flush')` comes first: the draft outbox is on disk before the agent changes
     // under it. The call itself goes out when the flush answers (`switch_after_flush`), and the
-    // arm's `finally { chat.refresh() }` runs when the call answers (`switch_settled`); the
-    // closing publish waits for all three, as the TypeScript's does.
+    // arm's `finally { chat.refresh() }` runs when the call answers (`switch_settled`). Publish
+    // right away so the composer pill shows the newly picked agent/model without waiting on the
+    // flush + RPC + resync round trip.
     state.menus.draft_agent_switch = Some(crate::state::DraftAgentSwitch {
         agent_id: agent_id.to_string(),
         model,
         effort,
         request_id: None,
     });
-    let effects = vec![Effect::FlushStorage {
+    vec![Effect::FlushStorage {
         store: crate::composer::storage::DRAFTS_STORE.to_string(),
-    }];
-    state.core.publish_after(&effects);
-    effects
+    }]
 }
 
 /// The flush answered: the `switchDraftAgent` call goes out now.
@@ -267,12 +270,17 @@ fn select_option(state: &mut ChatState, action: &UserAction, context: &ChatConte
             .model_provider
             .is_some_and(picker_supports_session_scope);
     // Where the agent tells the two scopes apart, picking the running model again still moves it
-    // between them. While a failed change holds messages, picking the running model or level again
-    // is the pick that releases them (`messages_held` in menus/picker/hold_card.rs).
+    // between them. While a change has failed, picking the running model or level again is the
+    // pick that clears it (`model_change_failed` in menus/picker/hold_card.rs).
     let releases_hold = (Some(descriptor.id.as_str()) == model_id.as_deref()
         || descriptor.id == "effort")
-        && crate::menus::picker::hold_card::messages_held(state);
-    if !scoped && !releases_hold {
+        && crate::menus::picker::hold_card::model_change_failed(state);
+    let force = action
+        .params
+        .get("force")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !force && !scoped && !releases_hold {
         if let Some(value) = &value {
             if options
                 .state
@@ -306,7 +314,10 @@ fn select_option(state: &mut ChatState, action: &UserAction, context: &ChatConte
         &options.state,
         options.queued_controls,
         options.model_provider.is_some(),
-        Some(model_pick_scope(options.model_provider, secondary)),
+        Some(model_pick_scope(
+            options.model_provider,
+            crate::menus::picker::model_picker::pick_is_secondary(state, secondary),
+        )),
     );
     if let Some(queued) = queued {
         return queue_effects(state, context, queued);
@@ -402,9 +413,5 @@ fn queue_effects(
         scope,
         context.random_id(0),
     );
-    vec![Effect::WriteStorage {
-        key: crate::menus::picker::selection::scoped_model_outbox_key(state),
-        value: Some(serde_json::to_string(&intent).unwrap_or_else(|_| "null".to_string())),
-        durable: true,
-    }]
+    crate::menus::picker::settle::store_pick(state, intent)
 }

@@ -67,7 +67,7 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
             return Err("Could not prepare the remote computer's Code editor over SSH.".into());
         }
     } else {
-        let store = on_demand_component_store()?.ok_or_else(|| {
+        let store = source_code_server_component_store(Some(target))?.ok_or_else(|| {
             "The sealed code-server component manifest is unavailable.".to_string()
         })?;
         let store_platform = source_code_server_component_store_platform(target)

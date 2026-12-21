@@ -165,7 +165,9 @@ impl Render for GpuiCloseSessionsConfirmModalWindow {
                         .text_size(px(13.0))
                         .line_height(px(18.0))
                         .text_color(hsla(p.foreground))
-                        .child(label),
+                        .child(crate::app::screenshot_mode::masked_string(
+                            label.to_string(),
+                        )),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.checkbox_checked = !this.checkbox_checked;

@@ -114,21 +114,6 @@ const HERMES_SPEC: AcpAgentSpec = AcpAgentSpec {
     supports_mid_turn_prompt: true,
 };
 
-const CURSOR_SPEC: AcpAgentSpec = AcpAgentSpec {
-    family: "cursor",
-    display_name: "Cursor CLI",
-    // Native Cursor Agent CLI ACP JSON-RPC over stdio (`cursor-agent acp`), driven by
-    // `driver_cursor/` for Cursor's custom RPCs (`cursor/ask_question`, `cursor/create_plan`),
-    // parameterized model picker, isolated approval config, and store/transcript bridging.
-    acp_argv: &["cursor-agent", "acp"],
-    default_cli_bin: "cursor-agent",
-    cli_resume_flag: "--resume",
-    cli_accept_all_flag: Some("--yolo"),
-    // `cursor-agent acp` cancels an in-flight prompt if a second `session/prompt` arrives, so
-    // Ghostex queues mid-turn prompts and delivers them after the active turn finishes.
-    supports_mid_turn_prompt: false,
-};
-
 const PI_SPEC: AcpAgentSpec = AcpAgentSpec {
     family: "pi",
     display_name: "Pi Agent",
@@ -201,7 +186,6 @@ pub fn spec_for_family(family: &str) -> Option<&'static AcpAgentSpec> {
         "opencode" | "opencode-cli" => Some(&OPENCODE_SPEC),
         "grok" | "grok-build" => Some(&GROK_SPEC),
         "hermes" | "hermes-agent" => Some(&HERMES_SPEC),
-        "cursor" | "cursor-cli" | "cursor-agent" => Some(&CURSOR_SPEC),
         "pi" | "pi-agent" => Some(&PI_SPEC),
         "omp" | "oh-my-pi" => Some(&OMP_SPEC),
         "muse" | "muse-code" => Some(&MUSE_SPEC),
@@ -261,7 +245,7 @@ pub fn transcript_path_for_session(family: &str, native_session_id: &str) -> Opt
             None,
         ),
         "hermes" => super::hermes::expected_transcript_mirror_path(native_session_id),
-        "cursor" => super::driver_cursor::cursor_native_transcript_path(native_session_id)
+        "cursor" => super::cursor_history::cursor_native_transcript_path(native_session_id)
             .filter(|p| p.is_file())
             .or_else(|| {
                 crate::session_chat_paths::resolve_session_chat_transcript_path(
@@ -270,7 +254,7 @@ pub fn transcript_path_for_session(family: &str, native_session_id: &str) -> Opt
                     None,
                 )
             })
-            .or_else(|| super::driver_cursor::cursor_native_transcript_path(native_session_id)),
+            .or_else(|| super::cursor_history::cursor_native_transcript_path(native_session_id)),
         "pi" | "omp" => crate::session_chat_paths::resolve_session_chat_transcript_path(
             crate::session_chat::SessionChatTranscriptAgent::Pi,
             Some(native_session_id),
@@ -314,9 +298,10 @@ pub struct AcpAccountWrapper {
 /// Server-generated structured launch profile for `ghostex acp-host`. Native launches of the
 /// built-in agents build the agent subprocess argv from these Ghostex-owned fields and Ghostex's
 /// own settings, not from flags or leading env vars in a user- or agent-supplied command string.
-/// Three things are read out of the owner's saved command, by name and nothing else: a bypass
+/// Four things are read out of the owner's saved command, by name and nothing else: a bypass
 /// flag as the Full permissions choice (`owner_command_requests_full_access`), Claude's
-/// `--add-dir` folders (`claude_add_dirs`, acp/claude_add_dirs.rs) and Kiro's `--agent`
+/// `--add-dir` folders (`claude_add_dirs`, acp/claude_add_dirs.rs), Claude's leading
+/// `CLAUDE_CONFIG_DIR=` (`claude_config_dir`, acp/claude_config_dir.rs) and Kiro's `--agent`
 /// (`kiro_agent`). A saved local ACP agent (`acp-<id>`) is the exception: its whole command,
 /// variables included, is the agent, run from the ACP store (acp/local_command.rs). Only the
 /// user's own devices can save any of these (`approval::command_widens_agent_reach`,
@@ -329,6 +314,8 @@ pub struct AcpLaunchProfile {
     pub append_system_prompt_file: Option<String>,
     pub developer_instructions: Option<String>,
     pub gbot_chat: bool,
+    /// The source session qualifies for the bundled gateway on a switch to Terminal.
+    pub full_gbot_connectors: bool,
     pub gbot_api_chat: bool,
     pub gbot_computer_use_off: bool,
     pub lean_worker: bool,
@@ -340,6 +327,12 @@ pub struct AcpLaunchProfile {
     pub kiro_agent: Option<String>,
     /// The folders `--add-dir` names in the owner's Claude command, as typed (claude_add_dirs.rs).
     pub claude_add_dirs: Vec<String>,
+    /// The project's extra folders (server/src/agents/extra_folders.rs): writable roots for every
+    /// agent, and Claude's own `--add-dir` as well.
+    pub project_extra_folders: Vec<String>,
+    /// The `CLAUDE_CONFIG_DIR` in front of the owner's Claude command, as typed
+    /// (claude_config_dir.rs).
+    pub claude_config_dir: Option<String>,
     /// The custom agent whose own saved Command the host runs (acp/custom_command.rs).
     pub custom_agent: Option<String>,
 }
@@ -423,12 +416,18 @@ fn build_acp_host_launch_command_for_platform(
         parts.push("--approval-level".to_string());
         parts.push(quote_acp_launch_arg(level.as_str(), windows));
     }
-    for root in writable_roots
+    let mut roots: Vec<&str> = writable_roots
         .iter()
         .map(String::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-    {
+        .collect();
+    for folder in profile.project_extra_folders.iter().map(|f| f.trim()) {
+        if !folder.is_empty() && !roots.contains(&folder) {
+            roots.push(folder);
+        }
+    }
+    for root in roots {
         parts.push("--writable-root".to_string());
         parts.push(quote_acp_launch_arg(root, windows));
     }
@@ -492,6 +491,9 @@ fn build_acp_host_launch_command_for_platform(
     if profile.gbot_chat {
         parts.push("--gbot-chat".to_string());
     }
+    if profile.full_gbot_connectors {
+        parts.push("--full-gbot-connectors".to_string());
+    }
     if profile.gbot_api_chat {
         parts.push("--gbot-api-chat".to_string());
     }
@@ -525,8 +527,23 @@ fn build_acp_host_launch_command_for_platform(
         parts.push(quote_acp_launch_arg(agent, windows));
     }
     if family == "claude" {
-        for folder in &profile.claude_add_dirs {
+        let mut add_dirs: Vec<&String> = profile.claude_add_dirs.iter().collect();
+        for folder in &profile.project_extra_folders {
+            if !add_dirs.contains(&folder) {
+                add_dirs.push(folder);
+            }
+        }
+        for folder in add_dirs {
             parts.push("--add-dir".to_string());
+            parts.push(quote_acp_launch_arg(folder, windows));
+        }
+        if let Some(folder) = profile
+            .claude_config_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            parts.push("--claude-config-dir".to_string());
             parts.push(quote_acp_launch_arg(folder, windows));
         }
     }
@@ -810,6 +827,41 @@ pub(crate) fn resolve_account_wrapper_executable(family: &str) -> Option<String>
     Some(resolved)
 }
 
+/// How many leading words of a command are Ghostex's own account wrapper for the family
+/// (`<path/>cswap|xswap run <slot> [--share-history] --`, as accounts/launch.rs writes an
+/// account's command); 0 when the command does not start with one.
+///
+/// CDXC:NativeApprovals 2026-12-10 WHY:
+/// A Native Claude chat ("Maestro PM") showed "Custom flags ignored" naming `cswap run 3 --share-history --`: its saved command was an account's command Ghostex itself wrote, and the card read the wrapper as a custom binary and flags. Native runs a chat on its own account (`account_wrapper_from_ghostex_account`), so the wrapper is never a user's flag; only the CLI words after `--` are checked.
+pub(crate) fn account_wrapper_width<S: AsRef<str>>(family: &str, words: &[S]) -> usize {
+    let Some(helper) = account_wrapper_helper_name(family) else {
+        return 0;
+    };
+    let word = |at: usize| words.get(at).map(|w| w.as_ref());
+    let Some(first) = word(0) else {
+        return 0;
+    };
+    let base = first
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(first)
+        .to_ascii_lowercase();
+    if base != helper && base != format!("{helper}.exe") {
+        return 0;
+    }
+    if word(1) != Some("run") || !word(2).is_some_and(is_valid_account_wrapper_slot) {
+        return 0;
+    }
+    let mut at = 3;
+    if word(at) == Some("--share-history") {
+        at += 1;
+    }
+    if word(at) != Some("--") {
+        return 0;
+    }
+    at + 1
+}
+
 pub(crate) fn is_valid_account_wrapper(family: &str, wrapper: &AcpAccountWrapper) -> bool {
     matches!(family, "claude" | "codex") && is_valid_account_wrapper_slot(&wrapper.slot)
 }
@@ -885,7 +937,6 @@ pub(crate) fn extract_safe_model_and_effort_from_command(
             | "opencode"
             | "grok"
             | "hermes"
-            | "cursor"
             | "pi"
             | "omp"
             | "kiro"
@@ -968,7 +1019,6 @@ pub(crate) fn ignored_owner_command_tokens(
         "opencode" => "opencode",
         "grok" => "grok",
         "hermes" => "hermes",
-        "cursor" => "cursor-agent",
         "pi" => "pi",
         "omp" => "omp",
         "kiro" => "kiro-cli",
@@ -981,24 +1031,36 @@ pub(crate) fn ignored_owner_command_tokens(
     };
     let tokens = tokenize_cli_command(raw);
     let (envs, base_tokens) = split_leading_env_assignments(tokens);
-    let mut ignored: Vec<String> = envs.into_iter().map(|(k, _)| format!("{k}=...")).collect();
+    // Claude's `CLAUDE_CONFIG_DIR` is honored as the chat's profile folder (claude_config_dir.rs).
+    let mut ignored: Vec<String> = envs
+        .into_iter()
+        .filter(|(k, _)| !super::claude_config_dir::is_honored_variable(family, k))
+        .map(|(k, _)| format!("{k}=..."))
+        .collect();
     let Some(first) = base_tokens.first() else {
         return ignored;
     };
+    // Ghostex's own account wrapper is the CLI itself, followed by the CLI's own words.
+    let wrapper_width = account_wrapper_width(family, &base_tokens);
     // Plain bare CLI binary (or `command claude`) is normal; a path-qualified or custom wrapper
     // binary is ignored in Non-CLI mode.
-    let (cmd_tok, rest_start) = if first == "command" && base_tokens.len() > 1 {
-        (base_tokens[1].as_str(), 2usize)
+    let rest_start = if wrapper_width > 0 {
+        wrapper_width
     } else {
-        (first.as_str(), 1usize)
+        let (cmd_tok, rest_start) = if first == "command" && base_tokens.len() > 1 {
+            (base_tokens[1].as_str(), 2usize)
+        } else {
+            (first.as_str(), 1usize)
+        };
+        let lower_cmd = cmd_tok.to_ascii_lowercase();
+        let is_plain_default = !cmd_tok.contains('/')
+            && !cmd_tok.contains('\\')
+            && (lower_cmd == default_cli_bin || lower_cmd == format!("{default_cli_bin}.exe"));
+        if !is_plain_default {
+            ignored.push(cmd_tok.to_string());
+        }
+        rest_start
     };
-    let lower_cmd = cmd_tok.to_ascii_lowercase();
-    let is_plain_default = !cmd_tok.contains('/')
-        && !cmd_tok.contains('\\')
-        && (lower_cmd == default_cli_bin || lower_cmd == format!("{default_cli_bin}.exe"));
-    if !is_plain_default {
-        ignored.push(cmd_tok.to_string());
-    }
     let mut i = rest_start;
     // Terminal Kiro's saved command is `kiro-cli chat --agent <name>`; Native honors the agent.
     if family == "kiro" && base_tokens.get(i).map(String::as_str) == Some("chat") {
@@ -1110,10 +1172,6 @@ pub(crate) fn full_access_flag_width(family: &str, tok: &str, next: Option<&str>
             "--yolo" => 1,
             _ => 0,
         },
-        "cursor" => match tok {
-            "--yolo" | "--force" | "-f" => 1,
-            _ => 0,
-        },
         "kiro" => match tok {
             "--trust-all-tools" => 1,
             _ => 0,
@@ -1196,8 +1254,17 @@ pub fn build_acp_server_argv(
     let (default_prog, acp_args) = spec.acp_argv.split_first()?;
     // A custom agent's own Command, then the agent's Native arguments (acp/custom_command.rs).
     if let Some(id) = profile.custom_agent.as_deref() {
-        let (envs, program, mut args) = super::custom_command::command_argv(id)?;
+        let (mut envs, program, mut args) = super::custom_command::command_argv(id)?;
         args.extend(acp_args.iter().map(|s| (*s).to_string()));
+        // A wrapper's Claude is still a Native Claude (agent_hooks/nested_agent.rs), whatever
+        // entrypoint the Command sets.
+        if spec.family == "claude" {
+            envs.retain(|(key, _)| key != "CLAUDE_CODE_ENTRYPOINT");
+            envs.push((
+                "CLAUDE_CODE_ENTRYPOINT".to_string(),
+                GHOSTEX_CLAUDE_ENTRYPOINT.to_string(),
+            ));
+        }
         return Some((envs, program, args));
     }
 
@@ -1233,6 +1300,11 @@ pub fn build_acp_server_argv(
                 }
             }
         }
+        envs.extend(super::claude_config_dir::launch_env(
+            spec.family,
+            profile,
+            &envs,
+        ));
     }
 
     if let Some(wrapper) = wrapper {
@@ -1250,8 +1322,9 @@ pub fn build_acp_server_argv(
         return Some((envs, wrapper.bin, args));
     }
 
-    let program =
-        windows_batch_program(default_prog).unwrap_or_else(|| (*default_prog).to_string());
+    let program = windows_batch_program(default_prog)
+        .or_else(|| installed_off_process_path(default_prog))
+        .unwrap_or_else(|| (*default_prog).to_string());
     let mut args: Vec<String> = Vec::with_capacity(acp_args.len() + 2);
     if spec.family == "hermes" {
         if let Some(hermes_profile) = profile
@@ -1335,10 +1408,47 @@ fn xswap_real_codex_bin() -> Option<String> {
     crate::zmx::find_real_codex_on_path().map(|path| path.to_string_lossy().into_owned())
 }
 
+/// The `codex` a saved account's `xswap run` starts for a Native session: the one the user chose
+/// for xswap, else the real one on PATH.
+pub(super) fn account_codex_bin() -> Option<String> {
+    xswap_real_codex_bin().or_else(|| {
+        std::env::var("XSWAP_CODEX_BIN")
+            .ok()
+            .filter(|chosen| !chosen.trim().is_empty())
+            .or_else(|| {
+                let home = crate::accounts::launch::home().ok()?;
+                let registry = crate::accounts::launch::xswap_root(&home).join("accounts.json");
+                read_xswap_codex_bin_from_registry(&registry)
+            })
+    })
+}
+
 /// The full path of `name`'s `.cmd` or `.bat` launcher on Windows, when that is what the PATH has.
 ///
 /// CDXC:PlatformSupport 2026-11-24 WHY:
 /// GitHub #737: Rust's `Command::new("claude")` on Windows looks only for `claude.exe`, so on a PC where Claude Code came from npm (only `claude.cmd` on PATH) every Native session failed with "program not found". A batch file found this way is run by its path; Rust escapes its arguments for `cmd`, which carried Ghostex's `--settings` JSON through npm's `%*` intact (checked with Claude Code 2.1.331 on 2026-11-24).
+/// The full path of an agent CLI that gxserver's own PATH can't find but the install state does
+/// (the user's login PATH, then the folders its installer uses: `~/.local/bin`, mise and asdf
+/// shims, Homebrew), or `None` when a bare name already starts it.
+///
+/// CDXC:AgentProviders 2026-12-09 WHY:
+/// The 12.14.0 smoke: setup installed and signed in Claude Code, then its first Native chat failed with "Failed to start `claude --output-format stream-json …`" instead of the sign-in card. Setup, Settings > Agents and the sign-in find a CLI through those folders (`accounts::helpers::executable`), but a Native chat spawned the bare name from gxserver's own PATH, which a launchd or freshly installed setup does not extend with them. The chat now starts the same CLI the install state found.
+fn installed_off_process_path(name: &str) -> Option<String> {
+    if cfg!(test) || std::path::Path::new(name).components().count() != 1 {
+        return None;
+    }
+    let process_path: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    if crate::platform::live_path::find_in(name, &process_path).is_some() {
+        return None;
+    }
+    let home = crate::accounts::launch::home().ok()?;
+    crate::accounts::helpers::executable(&home, name)
+        .filter(|path| !crate::zmx::is_codex_wrapper(path))
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
 pub(super) fn windows_batch_program(name: &str) -> Option<String> {
     if !cfg!(windows) || cfg!(test) {
         return None;
@@ -1406,7 +1516,25 @@ pub(crate) fn build_ghostex_claude_settings_json(
             serde_json::Value::Bool(true),
         );
     }
-    crate::agent_skills_session::write_ghostex_skills_into_settings(&mut settings);
+    if crate::coordinators::launched_as_v2_coordinator() {
+        let excludes = crate::coordinators::claude_v2_coordinator_md_excludes(cwd);
+        if !excludes.is_empty() {
+            settings.insert(
+                "claudeMdExcludes".to_string(),
+                serde_json::Value::Array(excludes),
+            );
+        }
+        let home = crate::resume_lookup::home_dir();
+        let overrides = crate::coordinators::claude_v2_coordinator_skill_overrides(&home);
+        if !overrides.is_empty() {
+            settings.insert(
+                "skillOverrides".to_string(),
+                serde_json::Value::Object(overrides),
+            );
+        }
+    } else {
+        crate::agent_skills_session::write_ghostex_skills_into_settings(&mut settings);
+    }
 
     let mut deny_rules = crate::agents::claude_deny_rules_for_session(cwd, profile.gbot_api_chat);
     if profile.gbot_computer_use_off {
@@ -1525,6 +1653,11 @@ pub fn build_cli_switch_argv_with_options(
                 }
             }
         }
+        envs.extend(super::claude_config_dir::launch_env(
+            spec.family,
+            profile,
+            &envs,
+        ));
     }
 
     let mut inner_args: Vec<String> = Vec::new();
@@ -1604,11 +1737,27 @@ pub fn build_cli_switch_argv_with_options(
         if let Some(flag) = super::claude_chrome::cli_switch_flag(profile) {
             inner_args.push(flag.to_string());
         }
-        // A coordinator switched to its terminal stays without its question tool
-        // (coordinators/question_ping.rs).
-        if crate::coordinators::launched_as_coordinator() {
+        // A coordinator switched to its terminal stays without its question tool and built-in
+        // subagent/workflow tools (coordinators/question_ping.rs). Coordinator v2 also keeps its
+        // slim built-in tool whitelist, user-only setting sources, and strict MCP config (Q1094).
+        if crate::coordinators::launched_as_v2_coordinator() {
+            if super::claude_chrome::claude_cli_supports_setting_sources(None) {
+                inner_args.push("--setting-sources".to_string());
+                inner_args.push("user".to_string());
+            }
+            if super::claude_chrome::claude_cli_supports_strict_mcp_config(None) {
+                inner_args.push("--strict-mcp-config".to_string());
+            }
+            if super::claude_chrome::claude_cli_supports_tools(None) {
+                inner_args.push("--tools".to_string());
+                inner_args.push(crate::coordinators::CLAUDE_V2_COORDINATOR_TOOLS.to_string());
+            }
             inner_args.push("--disallowedTools".to_string());
-            inner_args.push(crate::coordinators::CLAUDE_QUESTION_TOOL.to_string());
+            inner_args
+                .push(crate::coordinators::CLAUDE_V2_COORDINATOR_DISALLOWED_TOOLS.to_string());
+        } else if crate::coordinators::launched_as_coordinator() {
+            inner_args.push("--disallowedTools".to_string());
+            inner_args.push(crate::coordinators::CLAUDE_COORDINATOR_DISALLOWED_TOOLS.to_string());
         }
     } else if spec.family == "codex" {
         if let Some(m) = model {
@@ -1645,6 +1794,25 @@ pub fn build_cli_switch_argv_with_options(
             for feat in crate::agents::lean_codex_disabled_features_if_enabled() {
                 inner_args.push("--disable".to_string());
                 inner_args.push(feat);
+            }
+        }
+        // A Codex coordinator switched to its terminal stays without native subagents
+        // (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs), and v2 coordinators
+        // also drop unused lean Codex features (Q1094).
+        if crate::coordinators::launched_as_coordinator() {
+            let disabled = if crate::coordinators::launched_as_v2_coordinator() {
+                crate::agents::coordinator_v2_codex_disabled_features()
+            } else {
+                crate::agents::coordinator_codex_disabled_features()
+            };
+            for feat in disabled {
+                if !inner_args
+                    .windows(2)
+                    .any(|pair| pair[0] == "--disable" && pair[1] == feat)
+                {
+                    inner_args.push("--disable".to_string());
+                    inner_args.push(feat);
+                }
             }
         }
         if let Some(instr) = profile
@@ -1702,7 +1870,7 @@ pub fn build_cli_switch_argv_with_options(
                 inner_args.push(e.to_string());
             }
         }
-    } else if spec.family == "cursor" || spec.family == "kiro" {
+    } else if spec.family == "kiro" {
         if let Some(m) = model {
             inner_args.push("--model".to_string());
             inner_args.push(m.to_string());
@@ -1733,9 +1901,6 @@ pub fn build_cli_switch_argv_with_options(
             inner_args.push("read-only".to_string());
             inner_args.push("--ask-for-approval".to_string());
             inner_args.push("on-request".to_string());
-        } else if spec.family == "cursor" {
-            inner_args.push("--mode".to_string());
-            inner_args.push("plan".to_string());
         } else if spec.family == "muse" {
             inner_args.push("--approval-mode".to_string());
             inner_args.push("untrusted".to_string());
@@ -1754,6 +1919,16 @@ pub fn build_cli_switch_argv_with_options(
         );
     }
 
+    let full_gbot_terminal = profile.full_gbot_connectors
+        && profile.gbot_chat
+        && !profile.gbot_api_chat
+        && accept_all
+        && !read_only
+        && codex_deny.is_some()
+        && !profile
+            .custom_agent
+            .as_deref()
+            .is_some_and(|cmd| cmd.contains(crate::connectors::CONNECTORS_MCP_SERVER_NAME));
     if let Some((is_api, deny_paths)) = codex_deny {
         // The same profiles a Terminal-based launch gets (server/src/agents/home_secret_folders.rs),
         // with the roots each one lists on Linux (server/src/agents/codex_profile_roots.rs).
@@ -1818,7 +1993,10 @@ pub fn build_cli_switch_argv_with_options(
         }
     }
     // Last, as on a Terminal-based launch: Claude's `--mcp-config` takes several values.
-    inner_args.extend(crate::connectors::native_connector_tool_args(spec.family));
+    inner_args.extend(crate::connectors::cli_connector_tool_args(
+        spec.family,
+        full_gbot_terminal,
+    ));
 
     // A custom agent's terminal runs its own Command, as its Terminal-based launch does.
     if let Some((custom_envs, program, mut args)) = profile

@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_sidebar/device_checks.rs

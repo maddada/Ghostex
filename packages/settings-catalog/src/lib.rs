@@ -16,6 +16,8 @@ pub mod availability;
 pub mod built_in_extensions;
 pub mod dark_chrome;
 mod data;
+pub mod default_agent;
+pub mod download_proxy;
 pub mod experience;
 pub mod file_opening;
 pub mod folder_trust;
@@ -36,6 +38,7 @@ pub mod permission_level;
 pub mod platform_text;
 pub mod power_user_flags;
 pub mod rows;
+pub mod search;
 mod search_keywords;
 pub mod setups;
 pub mod spaces;
@@ -47,8 +50,9 @@ pub use search_keywords::{search_keywords, section_search_keywords};
 pub use data::{
     art_background_defaults, art_id_paints, artwork_by_id, artwork_file_name, clean_theme_fill,
     theme_gallery, your_image_key, Artwork, ARTWORKS, ARTWORK_RELEASE, BACKGROUNDS,
-    BACKGROUND_KEYS, DEFAULT_LOOK_ID, DEFAULT_LOOK_NAME, MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM,
-    YOUR_IMAGE_ART_ID,
+    BACKGROUND_KEYS, DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX, DEFAULT_LOOK_ID, DEFAULT_LOOK_NAME,
+    MAX_CHAT_STATUS_LINE_FONT_SIZE_PX, MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM,
+    MIN_CHAT_STATUS_LINE_FONT_SIZE_PX, NOTIFICATION_SOUND_VOLUME_KEY, YOUR_IMAGE_ART_ID,
 };
 pub use hotkey_chords::{
     customized_normal_hotkey, hotkey_keystroke, platform_hotkey, terminal_hotkey,
@@ -122,6 +126,15 @@ pub fn default_value(key: &str) -> Option<&'static J> {
         .map(|(_, value)| value)
 }
 
+/// What resetting `key` saves: its default, except the Spaces switch, which resets to what a new
+/// install saves (`spaces::NEW_PROFILE_ENABLED`) while its default stays on for older profiles.
+pub fn reset_value(key: &str) -> Option<J> {
+    if key == spaces::SWITCH_KEY {
+        return Some(J::Bool(spaces::NEW_PROFILE_ENABLED));
+    }
+    default_value(key).copied()
+}
+
 /// Fills in Default to Detailed view (`sessionChatDetailedView`) from the default keys it replaced,
 /// for a settings file that never saved it: a saved `sessionChatVerboseMode` true or
 /// `sessionChatSimpleMode` false opened new chats in more detail than Simple, which is Detailed now.
@@ -140,6 +153,15 @@ pub fn migrate_chat_view_default(settings: &mut serde_json::Map<String, serde_js
             serde_json::Value::Bool(true),
         );
     }
+}
+
+/// Drops the retired Faster rendering setting (`fasterRendering`). Returns whether it was saved.
+///
+/// CDXC:Settings 2026-12-11 DECISION: User, after Faster rendering was removed (GitHub #1564): "make sure ppl that had fast rendering on we switch it off for them". The desktop deletes the key from the settings file once at start (shared_settings/experimental_switches.rs), so going back to an older version finds no saved value and starts with it at that version's default, off.
+pub fn drop_retired_faster_rendering(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    settings.remove("fasterRendering").is_some()
 }
 
 /// Drops the retired Agent work (`chatAgentWorkStyle`) and Tool call cards (`chatToolCallCards`)
@@ -259,7 +281,6 @@ const EXPERIMENTAL_FEATURE_SWITCHES: &[(&str, bool, bool)] = &[
     ("readAloudHidden", false, false),
     ("connectorsHidden", false, true),
     ("osIntegrationHidden", false, true),
-    ("keepAwakeEnabled", true, true),
     ("allAutomationsEnabled", true, true),
 ];
 
@@ -364,14 +385,13 @@ pub fn keep_old_heavy_views_for_existing_settings(
 }
 
 /// Agent families that currently support Native mode (`agentSessionMode = "non-cli"`).
-pub const NATIVE_MODE_FAMILIES: [&str; 11] = [
+pub const NATIVE_MODE_FAMILIES: [&str; 10] = [
     "antigravity",
     "claude",
     "codex",
     "opencode",
     "grok",
     "hermes",
-    "cursor",
     "pi",
     "omp",
     "kiro",
@@ -562,6 +582,66 @@ pub fn pin_usage_on_saved_rail_pins(
     true
 }
 
+/// Pins Docs (the book at the rail's foot, above Usage) on saved rail pins that lack it. Returns
+/// whether it changed anything; a file without saved pins already gets it from the defaults. The
+/// button is CDXC:GhostexDocs 2026-12-18 in gx-core `sidebar_rail.rs` ("one of the default
+/// sidebar rail icons"); the desktop runs this once, behind its own marker file
+/// (`migrate_sidebar_rail_docs_once`), so unpinning it afterwards sticks.
+pub fn pin_docs_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("docs")) {
+        return false;
+    }
+    pins.push(serde_json::Value::String("docs".to_string()));
+    true
+}
+
+/// Pins Storage on the rail's saved pins (`sidebarRailPins`), once: at the end of the top group.
+/// Returns whether it changed anything. The button is CDXC:Storage 2026-12-16 in gx-core
+/// `sidebar_rail.rs`; it is drawn only while the Storage scanner is installed, and unpinning it
+/// afterwards sticks (the desktop runs this behind its own marker file,
+/// `migrate_sidebar_rail_storage_once`).
+pub fn pin_storage_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("storage")) {
+        return false;
+    }
+    pins.push(serde_json::Value::String("storage".to_string()));
+    true
+}
+
+/// Pins Media Gen on the rail's saved pins (`sidebarRailPins`), once, right after Storage (or at
+/// the end of the top group). Unpinning afterwards sticks.
+pub fn pin_media_gen_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("mediaGen")) {
+        return false;
+    }
+    let at = pins
+        .iter()
+        .position(|pin| pin.as_str() == Some("storage"))
+        .map(|index| index + 1)
+        .or_else(|| {
+            pins.iter()
+                .position(|pin| pin.as_str() == Some("slot:bottom"))
+        })
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::String("mediaGen".to_string()));
+    true
+}
+
 /// Pins Autopilot on the rail's saved pins (`sidebarRailPins`), once: right after Hermes, else
 /// after Ask Ghostex AI, else at the end of the top group. Returns whether it changed anything.
 ///
@@ -584,6 +664,89 @@ pub fn pin_autopilot_on_saved_rail_pins(
         .unwrap_or(pins.len());
     pins.insert(at, serde_json::Value::String("autopilot".to_string()));
     true
+}
+
+/// Pins GBots on the rail's saved pins (`sidebarRailPins`), once: right after Ask Ghostex AI, else
+/// at the end of the top group. Returns whether it changed anything.
+///
+/// CDXC:GBots 2026-12-10 DECISION:
+/// User (Q1210 "Own space on the rail"): GBots leave Ghostex AI for a GBots button on the rail that fills the sidebar with the bots only, so everyone gets the button once (the desktop runs this behind its own marker file, `migrate_sidebar_rail_gbots_once`); unpinning it afterwards sticks. The button shows only while GBots are on.
+pub fn pin_gbots_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("gbots")) {
+        return false;
+    }
+    let after = |key: &str| pins.iter().position(|pin| pin.as_str() == Some(key));
+    let at = after("mainHub")
+        .map(|index| index + 1)
+        .or_else(|| after("slot:bottom"))
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::String("gbots".to_string()));
+    true
+}
+
+/// Pins Remote screen on the rail's saved pins (`sidebarRailPins`), once: right after All
+/// Automations, else after Ask Ghostex AI, else at the end of the top group. Returns whether it
+/// changed anything. The button is CDXC:RemoteScreen 2026-12-14 in gx-core `sidebar_rail.rs`;
+/// unpinning it afterwards sticks.
+pub fn pin_remote_screen_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("remoteScreen")) {
+        return false;
+    }
+    let after = |key: &str| pins.iter().position(|pin| pin.as_str() == Some(key));
+    let at = after("allAutomations")
+        .or_else(|| after("mainHub"))
+        .map(|index| index + 1)
+        .or_else(|| after("slot:bottom"))
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::String("remoteScreen".to_string()));
+    true
+}
+
+/// Pins Freefall on the rail's saved pins (`sidebarRailPins`), once: right after Voice Call when
+/// it is pinned, else at the end of the top group. Returns whether it changed anything. The button
+/// is CDXC:Freefall 2026-12-15 in gx-core `sidebar_rail.rs`; it is drawn only while Freefall is on,
+/// and unpinning it afterwards sticks.
+pub fn pin_freefall_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("freefall")) {
+        return false;
+    }
+    let after = |key: &str| pins.iter().position(|pin| pin.as_str() == Some(key));
+    let at = after("voiceCall")
+        .map(|index| index + 1)
+        .or_else(|| after("slot:bottom"))
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::String("freefall".to_string()));
+    true
+}
+
+/// Takes Devices (the rail key `remote`) off saved rail pins once.
+///
+/// CDXC:RemoteMachines 2026-12-14 DECISION:
+/// User picked one home for computers and phones, Settings › Devices (Live page option A): Remote leaves the rail but stays in the rail's ⋯ list, where anyone can pin it again, and it opens that Settings page. Supersedes the 2026-12-13 step that pinned it on every saved rail.
+pub fn unpin_remote_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    let before = pins.len();
+    pins.retain(|pin| pin != "remote");
+    pins.len() != before
 }
 
 /// The look settings whose default changed on 2026-11-20 (the user's own dark look became the

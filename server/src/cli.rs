@@ -220,7 +220,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 23] = [
+const ENDPOINT_CAPABILITIES: [&str; 26] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -260,7 +260,7 @@ const ENDPOINT_CAPABILITIES: [&str; 23] = [
     crate::live_activity::LIVE_ACTIVITY_PUSH_CAPABILITY,
     // `/api/registerPushToken` takes the phone's Sound, Silent or Off for each kind (`alerts`): a kind
     // that is Off is not sent, a Silent one goes without its sound, a thread's finished turn goes to a
-    // phone that chose Thread reports (CDXC:Notifications 2026-11-11 in push/message.rs); an older
+    // phone that chose Thread reports (CDXC:Notifications 2026-11-27 in push/message.rs); an older
     // daemon refuses the field, so the phone sends it only here.
     "pushAlertChoices",
     // Permission levels (packages/settings-catalog/src/permission_level.rs): the phone shows its
@@ -270,6 +270,11 @@ const ENDPOINT_CAPABILITIES: [&str; 23] = [
     // `/api/registerPushToken` takes the sound file the phone chose for each kind (`sounds`), and an
     // alert plays it (push/sounds.rs); an older daemon refuses the field, so the phone sends it only here.
     "pushSounds",
+    // `/api/registerPushToken` takes separate `approvals`, `questions`, `waiting` and
+    // `workerQuestions` choices inside `alerts` (CDXC:Notifications 2026-11-27 in
+    // push/message.rs); an older daemon refuses the extra fields, so the phone sends them only
+    // here and falls back to `needsYou` on older computers.
+    "pushSeparateNeedsYou",
     // `/api/switchSessionCliToAcp` supports mid-reply queueing (`activity == "working"` guard) and
     // cancellation (`cancel: true`); gates the phone's one-time Native announcement sheet and remote
     // Switch to Native offers (CDXC:AgentProviders 2026-11-24).
@@ -284,6 +289,12 @@ const ENDPOINT_CAPABILITIES: [&str; 23] = [
     // The remote screen calls (CDXC:RemoteScreen 2026-11-26 in remote_screen/); `/api/remoteScreenStatus`
     // says whether this computer has it switched on.
     "remoteScreen",
+    // `/api/remoteScreenSwitch`: Remote screen turned on or off from another of your computers
+    // (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs); older daemons have no such route.
+    "remoteScreenSwitch",
+    // The `noProjectChatsFolder` setting (CDXC:Projects 2026-12-15 in no_project/project.rs): the
+    // phone shows No project chats start in only for a computer that starts those chats there.
+    "noProjectChatsFolder",
 ];
 
 /// `gxserver endpoint` (`ghostex server endpoint`): the running daemon's local port and bearer token
@@ -293,6 +304,10 @@ const ENDPOINT_CAPABILITIES: [&str; 23] = [
 /// `--no-token` leaves the main token out: a paired phone that holds its own token asks this way, so
 /// the main token never reaches it (CDXC:RemotePairing 2026-10-25 in `auth.rs`).
 fn print_endpoint(without_token: bool) -> Result<()> {
+    // Said here, every phone shows it: a failed `endpoint` reaches the phone with its words.
+    if let Some(copy) = ghostex_paths::port_conflict::other_copy(read_selected_local_api_port()?) {
+        return Err(anyhow!(copy.to_string()));
+    }
     let paths = get_gxserver_paths(None);
     let metadata =
         read_runtime_metadata(&paths)?.ok_or_else(|| anyhow!("gxserver is not running."))?;
@@ -327,6 +342,9 @@ fn endpoint_capabilities() -> Vec<&'static str> {
     capabilities
 }
 
+/// `StatusResponse::state` while another copy of Ghostex has the port; its message names it.
+const PORT_TAKEN_STATE: &str = "portTaken";
+
 pub async fn get_gxserver_status(_build_identity: &str, _version: &str) -> Result<StatusResponse> {
     let paths = get_gxserver_paths(None);
     let metadata = read_runtime_metadata(&paths)?;
@@ -350,6 +368,17 @@ pub async fn get_gxserver_status(_build_identity: &str, _version: &str) -> Resul
             ok: true,
             product: GXSERVER_PRODUCT.to_string(),
             state: "starting".to_string(),
+        });
+    }
+    // Another copy of Ghostex refuses this one's token, so it reads as no answer above.
+    if let Some(copy) = ghostex_paths::port_conflict::other_copy(read_selected_local_api_port()?) {
+        return Ok(StatusResponse {
+            health: None,
+            message: copy.to_string(),
+            metadata: None,
+            ok: false,
+            product: GXSERVER_PRODUCT.to_string(),
+            state: PORT_TAKEN_STATE.to_string(),
         });
     }
     if let Some(metadata) = metadata.clone() {
@@ -404,6 +433,9 @@ pub(crate) async fn start_gxserver_background(
         }
     }
     let before = get_gxserver_status(build_identity, version).await?;
+    if before.state == PORT_TAKEN_STATE {
+        return Ok(before);
+    }
     if before.state == "running" {
         if reusable(&before) {
             return Ok(before);
@@ -467,16 +499,22 @@ pub(crate) async fn start_gxserver_background(
         return Ok(StatusResponse {
             health: None,
             metadata: None,
-            message: format!(
+            message: start_failed_message(format!(
                 "gxserver start launched {launched} but health did not become ready on {GXSERVER_LOCAL_API_HOST}:{}.",
                 read_selected_local_api_port()?
-            ),
+            ))?,
             ok: false,
             product: GXSERVER_PRODUCT.to_string(),
             state: "starting".to_string(),
         });
     }
     Ok(status)
+}
+
+/// Who has the port, when that is why a gxserver just launched does not answer; else `otherwise`.
+fn start_failed_message(otherwise: String) -> Result<String> {
+    let conflict = ghostex_paths::port_conflict::port_conflict(read_selected_local_api_port()?);
+    Ok(conflict.map_or(otherwise, |conflict| conflict.to_string()))
 }
 
 /// What `gxserver start` does on a Mac whose Ghostex app has its own gxserver job running another program.
@@ -515,6 +553,9 @@ async fn start_through_app_job(
     version: &str,
 ) -> Result<StatusResponse> {
     let mut before = get_gxserver_status(build_identity, version).await?;
+    if before.state == PORT_TAKEN_STATE {
+        return Ok(before);
+    }
     if before.state == "starting" {
         before = wait_for_status(build_identity, version, APP_JOB_START_PATIENCE, |status| {
             status.state != "starting"
@@ -573,11 +614,11 @@ async fn start_through_app_job(
         return Ok(StatusResponse {
             health: None,
             metadata: None,
-            message: format!(
+            message: start_failed_message(format!(
                 "gxserver start launched the Ghostex app's launchd job {} but health did not become ready on {GXSERVER_LOCAL_API_HOST}:{}.",
                 job.label,
                 read_selected_local_api_port()?
-            ),
+            ))?,
             ok: false,
             product: GXSERVER_PRODUCT.to_string(),
             state: "starting".to_string(),
@@ -1373,11 +1414,15 @@ mod tests {
                 Value::from("pushSessionNames"),
                 Value::from("liveActivityPush"),
                 Value::from("pushAlertChoices"),
+                Value::from("permissionLevels"),
                 Value::from("pushSounds"),
+                Value::from("pushSeparateNeedsYou"),
                 Value::from("nativeModeSwitch"),
                 Value::from("shareLinks"),
                 Value::from("browserLinks"),
                 Value::from("remoteScreen"),
+                Value::from("remoteScreenSwitch"),
+                Value::from("noProjectChatsFolder"),
                 #[cfg(unix)]
                 Value::from("terminalPause"),
             ]

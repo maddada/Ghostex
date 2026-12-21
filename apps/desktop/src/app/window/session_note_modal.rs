@@ -175,11 +175,11 @@ impl GpuiSessionNoteModalWindow {
         cx.stop_propagation();
     }
 
-    /// `[data-slot='field-description']`: 14px muted copy at line-height 1.5.
+    /// `[data-slot='field-description']`: the dialogs' body size, muted.
     fn render_field_description(&self, text: String) -> AnyElement {
         div()
-            .text_size(px(14.0))
-            .line_height(px(21.0))
+            .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_BODY))
+            .line_height(px(20.0))
             .text_color(hsla(self.palette.muted))
             .child(text)
             .into_any_element()

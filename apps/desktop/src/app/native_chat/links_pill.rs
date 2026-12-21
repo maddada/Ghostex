@@ -55,12 +55,16 @@ impl NativeChatView {
                 .presentation()
                 .session(&key)
                 .and_then(|session| {
+                    let coordinator = session.coordinator_role.as_deref() == Some("coordinator");
+                    if !crate::app::native_sidebar::link_chips::session_links_visible(coordinator) {
+                        return None;
+                    }
                     // CDXC:SessionLinks 2026-11-24 DECISION: hide the automatic "{count} suggested"
                     // pill in the chat bar for coordinators, Chief of Staff and coordinator threads,
                     // matching the sidebar row (`native_sidebar/link_chips.rs`). Linked items still
                     // show their pill.
                     let show_suggested = !session.is_chief
-                        && session.coordinator_role.as_deref() != Some("coordinator")
+                        && !coordinator
                         && session.coordinator_role.as_deref() != Some("thread")
                         && session
                             .coordinator_session_id
@@ -127,6 +131,17 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .text_color(color),
             )
+            // A watched link here: the list's small eye (issue #1736), before the number so the
+            // right-aligned pill's number stays where it was.
+            .when(pill.watched, |row| {
+                row.child(
+                    svg()
+                        .path("titlebar/eye-filled.svg")
+                        .size(px(12.0 * s))
+                        .flex_shrink_0()
+                        .text_color(color.opacity(0.8)),
+                )
+            })
             .child(
                 div()
                     .when(!pill.suggested, |id| {

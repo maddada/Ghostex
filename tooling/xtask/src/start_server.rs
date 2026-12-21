@@ -19,8 +19,8 @@ const LAUNCHD_LABEL: &str = "com.madda.ghostex.gxserver";
 /// zmx (its bundle and its link) is left as installed: a changed zmx needs the full start.
 /// The bundled skills are left as installed too: build-macos-app.sh stages them into the package
 /// (`Web/gxserver/skills`, which `CLI/skills` links to), and the gxserver-only build has none.
-/// The tray helper's bundle is left as installed too: only GhostexServer.app is signed here.
-const INSTALL_RSYNC_ARGS: [&str; 10] = [
+/// The tray and screen helpers' bundles are left as installed too: only GhostexServer.app is signed here.
+const INSTALL_RSYNC_ARGS: [&str; 12] = [
     "-a",
     "--delete",
     "--exclude",
@@ -29,6 +29,8 @@ const INSTALL_RSYNC_ARGS: [&str; 10] = [
     "/GhostexSessions.app",
     "--exclude",
     "/GhostexTray.app",
+    "--exclude",
+    "/GhostexScreen.app",
     "--exclude",
     "/skills",
 ];
@@ -82,8 +84,9 @@ pub fn run(args: &[String]) -> Res<i32> {
         .env("GHOSTEX_APP_VARIANT", "prod")
         .env("GHOSTEX_LOCAL_START", "1")
         .env("GHOSTEX_MACOS_GXSERVER_ONLY", "1");
-    let (kache_name, kache_crates) = util::kache_incremental_crates_environment();
-    build.env(kache_name, kache_crates);
+    for (kache_name, kache_value) in util::kache_incremental_crates_environment() {
+        build.env(kache_name, kache_value);
+    }
     if optimized {
         build.env("GHOSTEX_START_OPTIMIZED", "1");
     }

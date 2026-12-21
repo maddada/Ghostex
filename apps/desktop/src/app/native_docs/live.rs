@@ -39,6 +39,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         super::fonts::register(cx);
+        crate::terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
         bind_editor_keys(cx);
         let p = self
             .native_docs
@@ -157,6 +158,9 @@ impl GhostexGpuiApp {
                 self.native_docs_notify(cx);
             }
             EditorEvent::OpenLink(target) => self.native_docs_open_link(&path, target, window, cx),
+            EditorEvent::LinkMenu { url, position } => {
+                crate::app::link_menu::show_link_menu(url, *position, window, cx);
+            }
             EditorEvent::OpenWikiLink(target) => {
                 let wanted = target
                     .split(['#', '|'])

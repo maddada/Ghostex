@@ -22,6 +22,8 @@ pub const EXTENSION_PANEL_SCHEMA: u64 = 1;
 pub const WEB_BLOCK_HEIGHT: u32 = 120;
 pub const WEB_BLOCK_HEIGHT_MIN: u32 = 40;
 pub const WEB_BLOCK_HEIGHT_MAX: u32 = 480;
+/// What a mode button's badge may say: blue (the default) or red, like the Inbox bell's.
+pub const PANEL_BADGE_TONES: &[&str] = &["attention", "urgent"];
 /// The frame gxserver broadcasts with the whole `extensionPanels` map whenever a panel changes.
 pub const EXTENSION_PANELS_CHANGED_EVENT_TYPE: &str = "extensionPanelsChanged";
 
@@ -35,7 +37,54 @@ pub struct PanelDocument {
     /// Tabs across the top of a sidebar mode or side panel; a block names its tab with `tab`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tabs: Option<Vec<PanelTab>>,
+    /// The mark on the extension's mode button; only in a sidebar panel. One this client cannot
+    /// read is dropped, so it never costs the panel it came with.
+    #[serde(
+        default,
+        deserialize_with = "lenient_badge",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub badge: Option<PanelBadge>,
     pub blocks: Vec<PanelBlock>,
+}
+
+/// A count, or a dot when there is no `count`. A count of 0 draws nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelBadge {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
+    /// One of [`PANEL_BADGE_TONES`]; `attention` when absent or unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+}
+
+impl PanelBadge {
+    /// What the button shows, or `None` for a count of 0.
+    pub fn mark(&self) -> Option<PanelBadgeMark> {
+        match self.count {
+            Some(0) => None,
+            Some(count) if count > 99 => Some(PanelBadgeMark::Count("99+".to_string())),
+            Some(count) => Some(PanelBadgeMark::Count(count.to_string())),
+            None => Some(PanelBadgeMark::Dot),
+        }
+    }
+
+    pub fn urgent(&self) -> bool {
+        self.tone.as_deref() == Some("urgent")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PanelBadgeMark {
+    Count(String),
+    Dot,
+}
+
+fn lenient_badge<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<PanelBadge>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).unwrap_or_default())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -245,6 +294,9 @@ pub enum PanelAction {
     /// A session ref (`<projectId>:<sessionId>`).
     FocusSession(String),
     NewAgent(NewAgentAction),
+    /// Opens a draft by default. With explicit send permission a click can submit it. A client
+    /// older than this action cannot read it and leaves the panel out (see [`ExtensionPanels`]).
+    MessageCoordinator(MessageCoordinatorAction),
     /// An `https://` (or loopback `http://`) address, opened in the browser.
     OpenUrl(String),
     /// A Ghostex view id.
@@ -253,10 +305,23 @@ pub enum PanelAction {
 }
 
 impl PanelAction {
+    /// Direct sends get a Ghostex-owned preview and button, even if placed in a menu.
+    pub fn coordinator_submit(&self) -> Option<&MessageCoordinatorAction> {
+        match self {
+            Self::MessageCoordinator(message) if message.submit == Some(true) => Some(message),
+            _ => None,
+        }
+    }
+
     /// The scoped permission a client checks before it runs this action.
     pub fn required_permission(&self) -> Option<&'static str> {
         match self {
-            Self::OpenProject(_) | Self::FocusSession(_) => Some("sessions.open"),
+            Self::MessageCoordinator(message) if message.submit == Some(true) => {
+                Some("coordinators.message")
+            }
+            Self::OpenProject(_) | Self::FocusSession(_) | Self::MessageCoordinator(_) => {
+                Some("sessions.open")
+            }
             Self::NewAgent(_) => Some("agents.start"),
             Self::OpenUrl(_) | Self::OpenView(_) | Self::Extension(_) => None,
         }
@@ -273,6 +338,19 @@ pub struct NewAgentAction {
     /// An agent id (`claude`, `codex`, …); the user's default when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+}
+
+/// CDXC:Extensions 2026-12-21 DECISION:
+/// #2009, user on “One click to send a review”: show the destination and message, ask for permission at install, then send on the click without a confirmation or changing the user's draft. #1812 stays the default: sessions.open alone opens a draft. Older clients ignore submit and still need sessions.open.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageCoordinatorAction {
+    /// A project path or id.
+    pub project: String,
+    /// Text appended to a draft, or the entire message for a direct send.
+    pub draft: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submit: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

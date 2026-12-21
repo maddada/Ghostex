@@ -137,6 +137,11 @@ impl GhostexGpuiApp {
             .clone()
     }
 
+    /// The desktop's accessor of the same name (gx_store/sidebar_ui.rs), over the page's store.
+    pub(crate) fn gx_store_extension_dock(&self) -> &ghostex_gx_core::ExtensionDock {
+        &self.gx_store.sidebar_ui.state().collapse.extension_dock
+    }
+
     /// Reads `/api/agentbox` status once the daemon is known; a gxserver without the endpoint
     /// leaves the launcher without its Run in a Box page.
     fn web_read_agentbox_locations(&mut self, cx: &mut gpui::Context<Self>) {
@@ -446,7 +451,7 @@ impl GhostexGpuiApp {
         self.web_sync_git_active_project(cx);
         // A draft whose first message started its agentbox box leaves Chat View (gx-core's
         // `session_chat_view_unavailable`), so its terminal is attached as the rule flips.
-        if let Some(session) = self.open_session.clone()
+        if let Some(session) = self.web_visible_session().cloned()
             && self.web_shows_terminal(&session)
             && !self.terminals.contains_key(&session)
         {
@@ -466,6 +471,8 @@ impl GhostexGpuiApp {
         // The chats name the other session on a message between agents from this list.
         // The page has no machine tabs: it streams only its own computer.
         crate::app::gx_chat::session_directory::publish(self.gx_store.core.presentation(), &[]);
+        // Script extensions' chat actions (chat_extensions.rs; the page draws no slots).
+        crate::app::gx_chat::chat_extensions::publish(self.gx_store.core.presentation());
         let now_ms = now_ms();
         let store = &mut self.gx_store;
         let ui = store.sidebar_ui.state().clone();
@@ -474,11 +481,14 @@ impl GhostexGpuiApp {
         store.menu_host = MenuHost {
             agents: super::menu_host_lifted::launcher_agents(&hud["agents"]),
             default_agent_id: hud["defaultAgentId"].as_str().map(str::to_string),
+            // A page draws only this computer's projects (README "Remote machines are not drawn").
+            remote_launchers: Default::default(),
             agent_choices: super::read_agent_choices(),
             global_commands: super::menu_host_lifted::header_commands(&hud["globalCommands"]),
             project_commands: super::menu_host_lifted::header_commands_by_project(
                 &hud["commandsByProject"],
             ),
+            keep_awake_supported: false,
             keep_awake_minutes: None,
             machine_connected: true,
             // A page cannot launch an app, so a bot's menu offers no Open in.

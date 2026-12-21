@@ -104,7 +104,7 @@ impl GhostexGpuiApp {
                     .flex_1()
                     .min_w_0()
                     .font_weight(gpui::FontWeight(650.0))
-                    .child(label),
+                    .child(crate::app::screenshot_mode::masked_string(label)),
             )
             .child(
                 div()
@@ -117,12 +117,7 @@ impl GhostexGpuiApp {
             .pt(px(8.0 * scale))
             .pb(px(4.0 * scale))
             .child(header)
-            .children(
-                group
-                    .cards
-                    .iter()
-                    .map(|card| self.render_native_unified_card(card, hud, appearance, cx)),
-            )
+            .child(self.render_native_unified_card_list(&group.cards, None, hud, appearance, cx))
             .children(group.projects.iter().map(|project| {
                 self.render_native_unified_status_project(project, &key, hud, appearance, cx)
             }))
@@ -171,13 +166,9 @@ impl GhostexGpuiApp {
                     .first()
                     .map(|card| repo_tile(card, appearance, show_project_icons(hud), false)),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(project.label.clone()),
-            )
+            .child(div().flex_1().min_w_0().truncate().child(
+                crate::app::screenshot_mode::masked_string(project.label.clone()),
+            ))
             .child(
                 self.render_native_unified_project_new_control(
                     &project.repo_key,
@@ -226,12 +217,7 @@ impl GhostexGpuiApp {
         v_flex()
             .w_full()
             .child(heading)
-            .children(
-                project
-                    .cards
-                    .iter()
-                    .map(|card| self.render_native_unified_card(card, hud, appearance, cx)),
-            )
+            .child(self.render_native_unified_card_list(&project.cards, None, hud, appearance, cx))
             .into_any_element()
     }
 }

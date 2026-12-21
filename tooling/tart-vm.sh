@@ -2,7 +2,10 @@
 set -euo pipefail
 
 tart=""
-for candidate in "$HOME/.local/share/ghostex/vm-tools/tart" "$HOME"/.local/share/ghostex/*/tart-tools/tart.app/Contents/MacOS/tart "$(command -v tart || true)"; do
+data="$HOME/.local/share/ghostex"
+if [[ ${XDG_DATA_HOME:-} == /* ]]; then data="$XDG_DATA_HOME/ghostex"; fi
+if [[ ${GHOSTEX_HOME:-} == /* ]]; then data="$GHOSTEX_HOME"; fi
+for candidate in "$data/vm-tools/tart" "$data"/*/tart-tools/tart.app/Contents/MacOS/tart "$(command -v tart || true)"; do
   if [[ -x "$candidate" ]]; then
     # AppKit locates the VM window through the executable's real .app bundle.
     tart="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$candidate")"

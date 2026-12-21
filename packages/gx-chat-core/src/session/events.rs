@@ -177,6 +177,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(wait) = settings.answers_wait_for_idle {
                 state.core.answers_wait_for_idle = wait;
             }
+            if let Some(wait) = settings.queue_while_working {
+                state.core.queue_while_working = wait;
+            }
             if let Some(all_efforts) = settings.all_orchestrator_efforts {
                 state.core.all_orchestrator_efforts_enabled = all_efforts;
             }
@@ -185,6 +188,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             }
             if let Some(in_chat) = settings.inbox_reply_in_chat {
                 state.core.inbox_reply_in_chat = in_chat;
+            }
+            if let Some(session_only) = settings.model_picks_session_only {
+                state.core.model_picks_session_only = session_only;
             }
             if let Some(strength) = settings.marked_heading_strength {
                 state.core.marked_heading_strength =
@@ -271,7 +277,15 @@ fn start(state: &mut ChatState, config: &StartConfig, context: &ChatContext) -> 
     }
     let request_id = state.core.allocate_request_id();
     state.session.boot_read_request = Some(request_id);
+    // Overlap `Effect::Subscribe` with `ReadComposerBoot` and `ReadRetainedSnapshot` so the
+    // WebSocket subscription frame leaves immediately instead of waiting on local storage.
+    let limit = state.messages.limit;
+    state.session.boot_subscribed_limit = Some(limit);
     vec![
+        Effect::Subscribe {
+            limit,
+            catalog: true,
+        },
         Effect::ReadComposerBoot { request_id },
         crate::session::persistence::read_at_boot(),
     ]
@@ -285,7 +299,17 @@ pub fn restart_boot(state: &mut ChatState) -> Vec<Effect> {
     }
     let request_id = state.core.allocate_request_id();
     state.session.boot_read_request = Some(request_id);
-    vec![Effect::ReadComposerBoot { request_id }]
+    let mut effects = Vec::with_capacity(2);
+    if state.session.boot_subscribed_limit.is_none() {
+        let limit = state.messages.limit;
+        state.session.boot_subscribed_limit = Some(limit);
+        effects.push(Effect::Subscribe {
+            limit,
+            catalog: true,
+        });
+    }
+    effects.push(Effect::ReadComposerBoot { request_id });
+    effects
 }
 
 /// `start`'s own `.catch`: the transcript is emptied and the document becomes the error state.
@@ -297,7 +321,11 @@ pub fn restart_boot(state: &mut ChatState) -> Vec<Effect> {
 fn boot_failed(state: &mut ChatState, error: &str) -> Vec<Effect> {
     state.session.boot_read_request = None;
     state.core.boot_error = Some(error.to_string());
-    Vec::new()
+    if state.session.boot_subscribed_limit.take().is_some() {
+        vec![Effect::Unsubscribe]
+    } else {
+        Vec::new()
+    }
 }
 
 /// The boot read answered: adopt the client id and the cached transcript, then subscribe and seed.
@@ -338,6 +366,9 @@ pub fn boot_read(
         if let Some(wait) = settings.answers_wait_for_idle {
             state.core.answers_wait_for_idle = wait;
         }
+        if let Some(wait) = settings.queue_while_working {
+            state.core.queue_while_working = wait;
+        }
         if let Some(all_efforts) = settings.all_orchestrator_efforts {
             state.core.all_orchestrator_efforts_enabled = all_efforts;
         }
@@ -346,6 +377,9 @@ pub fn boot_read(
         }
         if let Some(in_chat) = settings.inbox_reply_in_chat {
             state.core.inbox_reply_in_chat = in_chat;
+        }
+        if let Some(session_only) = settings.model_picks_session_only {
+            state.core.model_picks_session_only = session_only;
         }
         if let Some(strength) = settings.marked_heading_strength {
             state.core.marked_heading_strength =
@@ -451,18 +485,26 @@ pub fn boot_read(
         .timers
         .arm_interval(TIMER_STALL, context.now_ms, STALL_CHECK_INTERVAL_MS as f64);
 
+    let already_subscribed = state.session.boot_subscribed_limit.take();
     let seed = if config.light_seed {
         crate::session::reads::issue_light_seed(state, context)
     } else {
         issue_read(state, context, ReadKind::Seed, None)
     };
-    vec![
-        Effect::Subscribe {
+    let mut effects = Vec::with_capacity(2);
+    match already_subscribed {
+        Some(subscribed_limit) if state.messages.limit <= subscribed_limit => {}
+        Some(_) => effects.push(Effect::Subscribe {
+            limit: state.messages.limit,
+            catalog: false,
+        }),
+        None => effects.push(Effect::Subscribe {
             limit: state.messages.limit,
             catalog: true,
-        },
-        seed,
-    ]
+        }),
+    }
+    effects.push(seed);
+    effects
 }
 
 /// One accepted frame.
@@ -528,7 +570,12 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
             let folded = fold_state(carried, StateCarrier::Snapshot(snapshot));
             // The view takes the frame's own fields (`applyAuthoritative(event, …)`); the fold
             // below is what is retained.
-            let own = crate::session::fold::snapshot_frame_result(snapshot);
+            let mut own = crate::session::fold::snapshot_frame_result(snapshot);
+            if own.state.resource_index.is_some() {
+                if let Some(folded_index) = folded.result.state.resource_index.as_ref() {
+                    own.state.resource_index = Some(folded_index.clone());
+                }
+            }
             accept_authoritative_frame(
                 &mut state.messages.position,
                 &snapshot.base.server_id,
@@ -540,8 +587,13 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
             // a frame that carries any of them carries all three (`controller.ts`, the
             // `'sessionAgentId' in event` test).
             let before = FrameIdentity::capture(state);
-            let mut moved =
-                side_state_moves(state, snapshot.lifecycle.as_ref(), true, &snapshot.state);
+            let mut moved = crate::session::frame_publish::side_state_moves_with_folded(
+                state,
+                snapshot.lifecycle.as_ref(),
+                true,
+                &snapshot.state,
+                folded.result.state.resource_index.as_ref(),
+            );
             if crate::session::fold::snapshot_owns_draft_agents(snapshot) {
                 // The read path's `carries_new_agents`, plus the clear an owned `null` makes: the
                 // switcher leaving is a change the document must publish too.
@@ -643,8 +695,18 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
                     };
                     state.messages.snapshot = Some(folded);
                     let before = FrameIdentity::capture(state);
-                    let moved =
-                        side_state_moves(state, frame.lifecycle.as_ref(), false, &frame.state);
+                    let folded_resource_index = state
+                        .messages
+                        .snapshot
+                        .as_ref()
+                        .and_then(|f| f.result.state.resource_index.as_ref());
+                    let moved = crate::session::frame_publish::side_state_moves_with_folded(
+                        state,
+                        frame.lifecycle.as_ref(),
+                        false,
+                        &frame.state,
+                        folded_resource_index,
+                    );
                     crate::session::apply::apply_state_frame(state, frame, context);
                     crate::session::apply::share_side_with_fold(state);
                     if moved || before != FrameIdentity::capture(state) {
@@ -853,6 +915,35 @@ fn light_seed_settled(
     apply_selected_options(state, read.state.selected_options.as_ref());
     if read.state.screen_probed == Some(true) {
         state.session.screen_probed = true;
+    }
+    // CDXC:SessionChat 2026-12-11 WHY: a chat with no live stream (a sleeping Native chat has no
+    // follower, so its subscribe sends no snapshot) is never told what its Mode menu's restart
+    // switches became, and its saved copy kept "Chrome on when idle" across every reload while
+    // gxserver held nothing waiting (server/src/session_chat_chrome_switch.rs `answer`). Until a
+    // snapshot arrives, the read's switches are the newest word on them.
+    let mut switches_moved = false;
+    if !state.messages.position.frame_arrived {
+        if let Some(switch) = read
+            .state
+            .claude_chrome
+            .as_ref()
+            .filter(|switch| state.session.claude_chrome != **switch)
+        {
+            state.session.claude_chrome = switch.clone();
+            switches_moved = true;
+        }
+        if let Some(modes) = read
+            .state
+            .unavailable_modes
+            .as_ref()
+            .filter(|modes| state.session.unavailable_modes != **modes)
+        {
+            state.session.unavailable_modes = modes.clone();
+            switches_moved = true;
+        }
+    }
+    if switches_moved {
+        state.core.request_publish();
     }
     if moved || before != FrameIdentity::capture(state) {
         state.core.request_render();
@@ -1114,4 +1205,66 @@ fn loading_hold(state: &ChatState) -> bool {
         state.session.error.as_deref(),
     );
     view.kind == "loading" || view.kind == "starting"
+}
+
+#[cfg(test)]
+mod restart_switch_tests {
+    use super::*;
+    use ghostex_gx_protocol::{ClaudeChromeSwitch, ReadSessionChatResult};
+
+    fn read_with(switch: ClaudeChromeSwitch) -> ReadSessionChatResult {
+        serde_json::from_value(serde_json::json!({
+            "messages": [],
+            "status": "ready",
+            "claudeChrome": switch,
+        }))
+        .expect("a read result")
+    }
+
+    /// The user's ShortPoint chat: its saved copy said "Chrome on when idle", it slept, so no
+    /// snapshot came, and the reopen's light read said Chrome is on with nothing waiting.
+    #[test]
+    fn a_reopened_chat_without_a_live_stream_takes_the_switch_from_its_read() {
+        let mut state = ChatState::default();
+        state.session.claude_chrome = ClaudeChromeSwitch {
+            offered: true,
+            on: true,
+            pending: true,
+            ..Default::default()
+        };
+        let settled = ClaudeChromeSwitch {
+            offered: true,
+            on: true,
+            ..Default::default()
+        };
+        light_seed_settled(
+            &mut state,
+            &read_with(settled.clone()),
+            &ChatContext::default(),
+        );
+        assert_eq!(state.session.claude_chrome, settled);
+    }
+
+    /// A live stream's snapshot is newer than a read that lands after it.
+    #[test]
+    fn a_light_read_after_a_snapshot_leaves_the_switch_alone() {
+        let mut state = ChatState::default();
+        state.messages.position.frame_arrived = true;
+        let live = ClaudeChromeSwitch {
+            offered: true,
+            on: true,
+            pending: true,
+            ..Default::default()
+        };
+        state.session.claude_chrome = live.clone();
+        light_seed_settled(
+            &mut state,
+            &read_with(ClaudeChromeSwitch {
+                offered: true,
+                ..Default::default()
+            }),
+            &ChatContext::default(),
+        );
+        assert_eq!(state.session.claude_chrome, live);
+    }
 }

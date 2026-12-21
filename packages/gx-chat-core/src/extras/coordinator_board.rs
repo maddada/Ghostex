@@ -159,7 +159,7 @@ pub struct BoardRow {
     /// it up ("iPhone push · Holds it up", work_panel.rs); "" elsewhere.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lead: String,
-    /// A work item ask's item pills (work_cards.rs `item_pills`): the opened card leads its answers
+    /// A work item ask's item pills (work_cards/actions.rs `item_pills`): the opened card leads its answers
     /// with them; `null` for anything else.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub item_pills: Value,
@@ -180,7 +180,7 @@ pub struct BoardRow {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub replied: String,
     /// How much a Ghostex page still asks, drawn after its title in the quieter colour
-    /// ("0/14", "10/16" answered; work_cards.rs `page_count`); ""
+    /// ("0/14", "10/16" answered; work_cards/questions.rs `page_count`); ""
     /// for anything else.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub count: String,
@@ -281,6 +281,9 @@ pub struct BoardAnswer {
     /// What a click sends (`coordinatorBoardAnswer`), `null` once the card is answered.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub command: Value,
+    /// Its short description (`--answer-detail`), behind an "i" on the button; "" for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 /// One group.
@@ -342,17 +345,6 @@ pub struct CoordinatorBoard {
     /// the renderers offer it; a gxserver from before Topics sends none and gets no Topic line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub topic_editable: bool,
-    /// Q637 Option A: count of finished items since the user last marked them seen (top summary
-    /// bar; omitted when 0).
-    #[serde(default, skip_serializing_if = "is_zero_usize")]
-    pub unseen_finished_count: usize,
-    /// Command sent by the top bar's Mark seen button (`coordinatorBoardChange`, op `markSeen`).
-    #[serde(default, skip_serializing_if = "Value::is_null")]
-    pub mark_seen_command: Value,
-}
-
-fn is_zero_usize(value: &usize) -> bool {
-    *value == 0
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -651,6 +643,7 @@ fn board_row(row: &Value, now_ms: i64, picked: Option<&str>) -> BoardRow {
             let label = text(answer, "label");
             BoardAnswer {
                 label: label.to_string(),
+                description: text(answer, "detail").trim().to_string(),
                 recommended: answer["recommended"] == true,
                 picked: given == Some(label),
                 locked: given.is_some(),
@@ -904,10 +897,7 @@ pub fn change(
         ("move", "removed") => "drop",
         (op, _) => op,
     };
-    if !matches!(
-        op,
-        "drop" | "restore" | "done" | "move" | "tag" | "markSeen"
-    ) {
+    if !matches!(op, "drop" | "restore" | "done" | "move" | "tag") {
         return None;
     }
     let thread = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -945,7 +935,11 @@ pub fn change(
             body[key] = value.clone();
         }
     }
-    state.extras.panels.board_change_requests.insert(request_id);
+    state
+        .extras
+        .panels
+        .board_change_requests
+        .insert(request_id, crate::state::PendingBoardChange::Generic);
     Some(crate::effect::Effect::SendRpc {
         request_id,
         method: crate::wire::ChatRpcMethod::CoordinatorBoard,
@@ -953,27 +947,254 @@ pub fn change(
     })
 }
 
-/// Takes the answer to [`change`]: nothing to do when it worked, a toast when gxserver refused.
-/// `None` when `request_id` is not a board change.
+/// Takes the answer to [`change`] (and other `CoordinatorBoard` optimistic mutations): on `Ok`,
+/// marks in-flight snooze/unsnooze entries settled (holding until server agrees); on `Err`, rolls
+/// back the exact optimistic mutation, restores typed suggestion reply text via `workReplyFailed`,
+/// and toasts a short clear error. `None` when `request_id` is not a board change.
+///
+/// CDXC:SessionChat 2026-12-08 WHY: a refused board change (a status's Seen, a row's Done) showed twice, as this toast and as the chat box's Failed card, because the action awaited the call and its refusal also landed on the chat box's error. The toast owns it, so the refusal is claimed (AGENTS.md "Show each thing once").
 pub fn settle_change(
-    panels: &mut crate::state::PanelsState,
+    state: &mut ChatState,
     request_id: u64,
     answer: Result<&Value, String>,
 ) -> Option<Vec<crate::effect::Effect>> {
-    if !panels.board_change_requests.remove(&request_id) {
-        return None;
+    let pending = state
+        .extras
+        .panels
+        .board_change_requests
+        .remove(&request_id)?;
+    if answer.is_ok() {
+        match pending {
+            crate::state::PendingBoardChange::SnoozeWorkAsk { key, .. }
+            | crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, .. } => {
+                let updated_owner =
+                    if let Some(entry) = state.extras.panels.work_snoozed.get_mut(&key) {
+                        if entry.op_id == request_id {
+                            entry.in_flight = false;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                if !updated_owner {
+                    // Superseded by a newer overlapping Snooze/Unsnooze on the same key: mark the
+                    // captured `previous` entry completed so if the newer op fails and rolls back
+                    // to us, we don't restore a stale `in_flight = true`.
+                    for pending_other in state.extras.panels.board_change_requests.values_mut() {
+                        match pending_other {
+                            crate::state::PendingBoardChange::SnoozeWorkAsk {
+                                key: other_key,
+                                previous: Some(prev),
+                            }
+                            | crate::state::PendingBoardChange::UnsnoozeWorkAsk {
+                                key: other_key,
+                                previous: Some(prev),
+                            } if other_key == &key && prev.op_id == request_id => {
+                                prev.in_flight = false;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        return Some(Vec::new());
     }
-    Some(match answer {
-        Ok(_) => Vec::new(),
-        Err(message) => vec![crate::effect::Effect::Toast {
-            level: "error".to_string(),
-            message: if message.is_empty() {
-                "Couldn't change the board.".to_string()
+    let err_msg = answer.err().unwrap_or_default();
+    state.core.claim_refusal();
+    let mut effects = Vec::new();
+    let prefix = match pending {
+        crate::state::PendingBoardChange::Generic => "Board not changed",
+        crate::state::PendingBoardChange::MarkNoteSeen {
+            key,
+            id_lower,
+            seen,
+            previous_answer,
+            previous_version,
+            was_reopening,
+        } => {
+            let panels = &mut state.extras.panels;
+            match previous_answer {
+                Some(prev) => {
+                    panels.board_answers.insert(key.clone(), prev);
+                }
+                None => {
+                    panels.board_answers.remove(&key);
+                }
+            }
+            match previous_version {
+                Some(ver) => {
+                    panels.board_answer_versions.insert(key, ver);
+                }
+                None => {
+                    panels.board_answer_versions.remove(&key);
+                }
+            }
+            if was_reopening {
+                panels.status_note_reopening.insert(id_lower);
             } else {
-                message
-            },
-        }],
-    })
+                panels.status_note_reopening.remove(&id_lower);
+            }
+            state.core.request_publish();
+            if seen {
+                "Not marked seen"
+            } else {
+                "Not marked unread"
+            }
+        }
+        crate::state::PendingBoardChange::AnswerSuggestion {
+            key,
+            previous_answer,
+            previous_version,
+            reply_text,
+        } => {
+            let panels = &mut state.extras.panels;
+            match previous_answer {
+                Some(prev) => {
+                    panels.board_answers.insert(key.clone(), prev);
+                }
+                None => {
+                    panels.board_answers.remove(&key);
+                }
+            }
+            match previous_version {
+                Some(ver) => {
+                    panels.board_answer_versions.insert(key.clone(), ver);
+                }
+                None => {
+                    panels.board_answer_versions.remove(&key);
+                }
+            }
+            state.core.request_publish();
+            let toast_msg =
+                crate::session::error_card::failure_toast_message("Reply not sent", &err_msg);
+            effects.push(crate::effect::Effect::Toast {
+                level: "error".to_string(),
+                message: toast_msg.clone(),
+            });
+            if let Some(words) = reply_text {
+                effects.push(reply_failed(&key, &words, &toast_msg));
+            }
+            return Some(effects);
+        }
+        crate::state::PendingBoardChange::ReopenTodo {
+            key,
+            previous_answer,
+            previous_version,
+        } => {
+            let panels = &mut state.extras.panels;
+            match previous_answer {
+                Some(prev) => {
+                    panels.board_answers.insert(key.clone(), prev);
+                }
+                None => {
+                    panels.board_answers.remove(&key);
+                }
+            }
+            match previous_version {
+                Some(ver) => {
+                    panels.board_answer_versions.insert(key, ver);
+                }
+                None => {
+                    panels.board_answer_versions.remove(&key);
+                }
+            }
+            state.core.request_publish();
+            "Not reopened"
+        }
+        crate::state::PendingBoardChange::SnoozeWorkAsk { key, previous } => {
+            let panels = &mut state.extras.panels;
+            if panels
+                .work_snoozed
+                .get(&key)
+                .is_some_and(|entry| entry.op_id == request_id)
+            {
+                match previous {
+                    Some(prev) => {
+                        panels.work_snoozed.insert(key, prev);
+                    }
+                    None => {
+                        panels.work_snoozed.remove(&key);
+                    }
+                }
+                state.core.request_publish();
+                "Not snoozed"
+            } else {
+                // Superseded by a newer overlapping op on the same key: chain our `previous` into
+                // whichever pending op captured us so rolling that newer op back never restores
+                // our failed entry.
+                for pending_other in panels.board_change_requests.values_mut() {
+                    match pending_other {
+                        crate::state::PendingBoardChange::SnoozeWorkAsk {
+                            key: other_key,
+                            previous: slot,
+                        }
+                        | crate::state::PendingBoardChange::UnsnoozeWorkAsk {
+                            key: other_key,
+                            previous: slot,
+                        } if other_key == &key
+                            && slot.as_ref().is_some_and(|prev| prev.op_id == request_id) =>
+                        {
+                            *slot = previous.clone();
+                        }
+                        _ => {}
+                    }
+                }
+                return Some(Vec::new());
+            }
+        }
+        crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, previous } => {
+            let panels = &mut state.extras.panels;
+            if panels
+                .work_snoozed
+                .get(&key)
+                .is_some_and(|entry| entry.op_id == request_id)
+            {
+                match previous {
+                    Some(prev) => {
+                        panels.work_snoozed.insert(key, prev);
+                    }
+                    None => {
+                        panels.work_snoozed.remove(&key);
+                    }
+                }
+                state.core.request_publish();
+                "Not unsnoozed"
+            } else {
+                for pending_other in panels.board_change_requests.values_mut() {
+                    match pending_other {
+                        crate::state::PendingBoardChange::SnoozeWorkAsk {
+                            key: other_key,
+                            previous: slot,
+                        }
+                        | crate::state::PendingBoardChange::UnsnoozeWorkAsk {
+                            key: other_key,
+                            previous: slot,
+                        } if other_key == &key
+                            && slot.as_ref().is_some_and(|prev| prev.op_id == request_id) =>
+                        {
+                            *slot = previous.clone();
+                        }
+                        _ => {}
+                    }
+                }
+                return Some(Vec::new());
+            }
+        }
+        crate::state::PendingBoardChange::BeingBuiltDrop { id } => {
+            state.extras.panels.being_built.dropped.remove(&id);
+            state.core.request_publish();
+            "Not dropped"
+        }
+    };
+    effects.push(crate::effect::Effect::Toast {
+        level: "error".to_string(),
+        message: crate::session::error_card::failure_toast_message(prefix, &err_msg),
+    });
+    Some(effects)
 }
 
 /// A chip for each question this chat asked that an item names in its title or note (`Q12`),
@@ -1030,7 +1251,7 @@ fn question_rows(state: &ChatState, now_ms: i64) -> Vec<BoardRow> {
                 let questions = asker.tags.len().max(1);
                 let title = crate::questions::form_links::plain_words(&asker.title);
                 // Copy reference and Reference in chat name a page itself, or a form's questions
-                // still waiting, as the dock's row does (work_cards.rs `question_rows`).
+                // still waiting, as the dock's row does (work_cards/questions.rs `question_rows`).
                 let shown = if title.is_empty() { "Questions for you" } else { title.as_str() };
                 let (reference, copied_reference) = if matches!(
                     asker.kind,
@@ -1192,12 +1413,28 @@ pub fn coordinator_board_with(
     context: &ChatContext,
     turns: &[crate::extras::work_cards::Turn],
 ) -> Option<CoordinatorBoard> {
+    coordinator_board_with_dock(state, context, turns, None)
+}
+
+/// [`coordinator_board_with`], reusing an already-built `workDock` (`document::assemble`) so
+/// building the board never builds the whole dock a second time or runs `question_rows` per
+/// open question.
+pub fn coordinator_board_with_dock(
+    state: &ChatState,
+    context: &ChatContext,
+    turns: &[crate::extras::work_cards::Turn],
+    dock: Option<&Value>,
+) -> Option<CoordinatorBoard> {
     let threads = crate::extras::work_source::work_holder(state)?;
     // The work items, when gxserver sends them, laid out as the board was (work_panel.rs).
     let work_mode = threads.get("work").is_some_and(Value::is_object);
     let built;
     let board = if work_mode {
-        built = crate::extras::work_panel::work_board_at(&threads["work"], context.now_millis());
+        built = crate::extras::work_panel::work_board_for_chat(
+            &threads["work"],
+            state,
+            context.now_millis(),
+        );
         &built
     } else {
         threads.get("board")?
@@ -1267,14 +1504,21 @@ pub fn coordinator_board_with(
             .and_then(Value::as_u64)
             .map_or(rows.len(), |total| total as usize);
         // The dock row each Needs you card is drawn as (`BoardRow::dock`), matched by the raw row's
-        // item before the question rows join.
-        let dock_rows = (id == "needs").then(|| {
-            crate::extras::work_cards::dock_with(state, context, turns)["rows"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-        });
-        if let Some(dock_rows) = &dock_rows {
+        // item before the question rows join. Reuse the document's already-built dock when given.
+        let owned_dock;
+        let dock_rows: Option<&[Value]> = if id == "needs" {
+            let source = match dock {
+                Some(existing) => existing,
+                None => {
+                    owned_dock = crate::extras::work_cards::dock_with(state, context, turns);
+                    &owned_dock
+                }
+            };
+            Some(source["rows"].as_array().map_or(&[][..], Vec::as_slice))
+        } else {
+            None
+        };
+        if let Some(dock_rows) = dock_rows {
             let raw: Vec<&Value> = sent
                 .and_then(|group| group.get("rows"))
                 .and_then(Value::as_array)
@@ -1288,10 +1532,7 @@ pub fn coordinator_board_with(
         // What the Inbox folded into another row as one of its sources (a page posted twice, an
         // ask a page also asks: `work_cards::group_duplicate_rows`) is neither a row nor a count
         // here, so the header, the pills and the Inbox say the same number.
-        let merged = dock_rows
-            .as_deref()
-            .map(merged_dock_keys)
-            .unwrap_or_default();
+        let merged = dock_rows.map(merged_dock_keys).unwrap_or_default();
         let before = rows.len();
         rows.retain(|row| !merged.contains(&row.key));
         total = total.saturating_sub(before - rows.len());
@@ -1303,18 +1544,6 @@ pub fn coordinator_board_with(
                     .strip_prefix("question:")
                     .is_some_and(|id| merged.contains(&format!("dock-questions:{id}")))
             });
-            // Each with the dock's actions for its form or page (Reply, Open, Dismiss, Snooze).
-            for question in &mut questions {
-                if let Some(id) = question.key.strip_prefix("question:") {
-                    question.actions =
-                        crate::extras::work_cards::question_actions(state, context, id);
-                }
-            }
-            if let Some(dock_rows) = &dock_rows {
-                for question in &mut questions {
-                    question.dock = dock_row_of(question, &Value::Null, dock_rows);
-                }
-            }
             // A page that asks nothing is a status: it waits under the Inbox's Statuses
             // (`inbox_statuses`, the user's Q645 to Q648), never among the pings.
             //
@@ -1336,6 +1565,32 @@ pub fn coordinator_board_with(
                     .strip_prefix("question:")
                     .is_some_and(|id| statuses.contains(&id.to_ascii_lowercase()))
             });
+            if let Some(dock_rows) = dock_rows {
+                for question in &mut questions {
+                    question.dock = dock_row_of(question, &Value::Null, dock_rows);
+                }
+            }
+            // Each with the dock's actions for its form or page (Reply, Open, Dismiss, Snooze).
+            // Read straight from `question.dock` (already matched from `dock_rows`) instead of
+            // calling `work_cards::question_actions` per question (which rebuilt all question rows
+            // O(N^2) times on sessions with dozens of pings).
+            for question in &mut questions {
+                if question.dock.is_object() {
+                    let row = &question.dock;
+                    question.actions = json!({
+                        "reply": row["reply"],
+                        "open": row["open"],
+                        "dismiss": row["dismiss"],
+                        "dismissLabel": row["dismissLabel"],
+                        "markAnswered": row["markAnswered"],
+                        "snooze": row["snooze"],
+                        "showInChat": row["showInChat"],
+                    });
+                } else if let Some(id) = question.key.strip_prefix("question:") {
+                    question.actions =
+                        crate::extras::work_cards::question_actions(state, context, id);
+                }
+            }
             asked = questions.len();
             total += questions.len();
             rows.splice(0..0, questions);
@@ -1445,6 +1700,24 @@ pub fn coordinator_board_with(
     // count, the same number the panel's header and groups show (the user's "the counts
     // disagree").
     let _ = asked;
+    // A Needs you card whose Inbox ping was marked read leaves the pill's count, as it leaves the
+    // Inbox's pink number (the user's Q779 "Clear the count", `inbox_pings`); it stays listed.
+    let read = crate::extras::inbox_pings::read_keys(state);
+    let read_needs = if read.is_empty() {
+        0
+    } else {
+        out.iter()
+            .filter(|group| group.id == "needs")
+            .flat_map(|group| group.column_rows.iter())
+            .filter(|row| {
+                row.dock
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .is_some_and(|key| read.contains(key))
+            })
+            .count()
+    };
+    let needs = needs.saturating_sub(read_needs);
     let pill_counts = [("needs", needs), ("blocked", blocked), ("moving", moving)]
         .into_iter()
         .filter(|(_, count)| *count > 0)
@@ -1454,22 +1727,7 @@ pub fn coordinator_board_with(
         .iter()
         .filter(|group| !matches!(group.id.as_str(), "ideas" | "removed"))
         .all(|group| group.count == 0 && group.column_rows.is_empty());
-    let unseen_finished_count = if work_mode {
-        board
-            .get("unseenFinishedCount")
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize
-    } else {
-        0
-    };
-    let mark_seen_command = if unseen_finished_count > 0 {
-        json!({ "type": "coordinatorBoardChange", "op": "markSeen" })
-    } else {
-        Value::Null
-    };
     Some(CoordinatorBoard {
-        unseen_finished_count,
-        mark_seen_command,
         topic: if work_mode {
             crate::extras::work_source::topic(state)
         } else {
@@ -1525,7 +1783,30 @@ pub struct BoardInputs {
     threads: Stamped<Option<crate::document::SharedValue>>,
     /// An ordinary session's own work (`work_source::own_work`), by its stamp.
     own_work: Stamped<Option<Value>>,
-    panels: Stamped<crate::state::PanelsState>,
+    needs_you: Option<Value>,
+    read_ping_keys: Vec<String>,
+    /// Panels stamp + only the fields `coordinator_board` reads, so unrelated panel state
+    /// (`page_count_requests`, `work_dock_hidden`, `inbox_statuses`, `being_built`, etc.) never
+    /// invalidates the kept board.
+    panels_stamp: u64,
+    board_card_toggled: std::collections::BTreeSet<String>,
+    board_group_toggled: std::collections::BTreeSet<String>,
+    board_expanded: std::collections::BTreeSet<String>,
+    work_snoozed: std::collections::BTreeMap<String, crate::state::WorkSnoozeEntry>,
+    work_topic_pending: Option<crate::extras::work_source::PendingTopic>,
+    board_answers: std::collections::BTreeMap<String, String>,
+    board_answer_versions: std::collections::BTreeMap<String, String>,
+    board_answer_unsent: std::collections::BTreeSet<String>,
+    page_question_counts: std::collections::BTreeMap<String, (u64, u64)>,
+    answered_page_ids: std::collections::BTreeSet<String>,
+    pending_page_submits: std::collections::BTreeMap<String, crate::state::PendingPageSubmit>,
+    board_focus: Option<(String, u64)>,
+    board_focus_group: Option<String>,
+    inbox_pings_read: (
+        std::collections::BTreeSet<String>,
+        std::collections::BTreeSet<String>,
+    ),
+    command_runs: std::collections::BTreeMap<String, Value>,
     askers: Stamped<Vec<crate::transcript::open_questions::Asker>>,
     questions: crate::questions::forms::QuestionsInputs,
     resource_index: Stamped<crate::questions::resource_index::ResourceIndex>,
@@ -1539,15 +1820,61 @@ pub struct BoardInputs {
     reminded_question_ids: Vec<String>,
     /// Where the rows' Show in chat point (`work_cards::turns_mark`).
     turns: (usize, String, String, Option<String>),
+    work_mode: bool,
+}
+
+enum BoardMatch {
+    Same,
+    OnlyGroupToggles,
+    Changed,
+}
+
+fn split_board_toggled(
+    set: &std::collections::BTreeSet<String>,
+) -> (
+    std::collections::BTreeSet<String>,
+    std::collections::BTreeSet<String>,
+) {
+    let mut cards = std::collections::BTreeSet::new();
+    let mut groups = std::collections::BTreeSet::new();
+    for entry in set {
+        if entry.starts_with(CARD_KEY_PREFIX) {
+            cards.insert(entry.clone());
+        } else {
+            groups.insert(entry.clone());
+        }
+    }
+    (cards, groups)
 }
 
 impl BoardInputs {
     fn of(state: &ChatState, turns: &[crate::extras::work_cards::Turn]) -> Self {
+        let p = &state.extras.panels;
+        let (board_card_toggled, board_group_toggled) = split_board_toggled(&p.board_toggled);
+        let work_mode = crate::extras::work_source::work_holder(state)
+            .is_some_and(|threads| threads.get("work").is_some_and(Value::is_object));
         Self {
             turns: crate::extras::work_cards::turns_mark(turns),
             threads: state.session.coordinator_threads.clone(),
             own_work: state.session.session_work.clone(),
-            panels: state.extras.panels.clone(),
+            needs_you: state.session.needs_you.clone(),
+            read_ping_keys: state.session.read_ping_keys.clone(),
+            panels_stamp: p.stamp(),
+            board_card_toggled,
+            board_group_toggled,
+            board_expanded: p.board_expanded.clone(),
+            work_snoozed: p.work_snoozed.clone(),
+            work_topic_pending: p.work_topic_pending.clone(),
+            board_answers: p.board_answers.clone(),
+            board_answer_versions: p.board_answer_versions.clone(),
+            board_answer_unsent: p.board_answer_unsent.clone(),
+            page_question_counts: p.page_question_counts.clone(),
+            answered_page_ids: p.answered_page_ids.clone(),
+            pending_page_submits: p.pending_page_submits.clone(),
+            board_focus: p.board_focus.clone(),
+            board_focus_group: p.board_focus_group.clone(),
+            inbox_pings_read: (p.inbox_pings.read.clone(), p.inbox_pings.unread.clone()),
+            command_runs: p.command_runs.clone(),
             askers: state.transcript_view.askers.clone(),
             questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
             resource_index: state.session.resource_index.clone(),
@@ -1557,18 +1884,40 @@ impl BoardInputs {
             removed_question_ids: state.session.removed_question_ids.clone(),
             opened_page_ids: state.session.opened_page_ids.clone(),
             reminded_question_ids: state.session.reminded_question_ids.clone(),
+            work_mode,
         }
     }
 
     /// By stamp where it can, by value where a stamp moved ([`Stamped::same_as`]).
-    fn matches(&mut self, state: &ChatState, turns: &[crate::extras::work_cards::Turn]) -> bool {
+    fn compare(
+        &mut self,
+        state: &ChatState,
+        turns: &[crate::extras::work_cards::Turn],
+    ) -> BoardMatch {
         // CDXC:Coordinators 2026-11-11 WHY: every input is named (no `..`), so one added to this
         // struct fails the build here until it is compared below too: a kept part checked on fewer
         // inputs than it was built from would serve a stale value.
         let Self {
             threads,
             own_work,
-            panels,
+            needs_you,
+            read_ping_keys,
+            panels_stamp,
+            board_card_toggled,
+            board_group_toggled,
+            board_expanded,
+            work_snoozed,
+            work_topic_pending,
+            board_answers,
+            board_answer_versions,
+            board_answer_unsent,
+            page_question_counts,
+            answered_page_ids,
+            pending_page_submits,
+            board_focus,
+            board_focus_group,
+            inbox_pings_read,
+            command_runs,
             askers,
             questions,
             resource_index,
@@ -1579,11 +1928,14 @@ impl BoardInputs {
             opened_page_ids,
             reminded_question_ids,
             turns: mark,
+            work_mode,
         } = self;
-        *mark == crate::extras::work_cards::turns_mark(turns)
+        let _ = work_mode;
+        let base_same = *mark == crate::extras::work_cards::turns_mark(turns)
             && threads.same_as(&state.session.coordinator_threads)
             && own_work.same_as(&state.session.session_work)
-            && panels.same_as(&state.extras.panels)
+            && *needs_you == state.session.needs_you
+            && *read_ping_keys == state.session.read_ping_keys
             && askers.same_as(&state.transcript_view.askers)
             && questions.matches(&state.questions)
             && resource_index.same_as(&state.session.resource_index)
@@ -1592,8 +1944,92 @@ impl BoardInputs {
             && *later_question_until == state.session.later_question_until
             && removed_question_ids.same_as(&state.session.removed_question_ids)
             && *opened_page_ids == state.session.opened_page_ids
-            && *reminded_question_ids == state.session.reminded_question_ids
+            && *reminded_question_ids == state.session.reminded_question_ids;
+        if !base_same {
+            return BoardMatch::Changed;
+        }
+        let p = &state.extras.panels;
+        let p_now = p.stamp();
+        if *panels_stamp == p_now {
+            return BoardMatch::Same;
+        }
+        if *work_snoozed != p.work_snoozed
+            || *work_topic_pending != p.work_topic_pending
+            || *board_answers != p.board_answers
+            || *board_answer_versions != p.board_answer_versions
+            || *board_answer_unsent != p.board_answer_unsent
+            || *page_question_counts != p.page_question_counts
+            || *answered_page_ids != p.answered_page_ids
+            || *pending_page_submits != p.pending_page_submits
+            || *board_focus != p.board_focus
+            || *board_focus_group != p.board_focus_group
+            || inbox_pings_read.0 != p.inbox_pings.read
+            || inbox_pings_read.1 != p.inbox_pings.unread
+            || *command_runs != p.command_runs
+        {
+            return BoardMatch::Changed;
+        }
+        let (cards_now, groups_now) = split_board_toggled(&p.board_toggled);
+        if *board_card_toggled != cards_now {
+            return BoardMatch::Changed;
+        }
+        let group_toggles_moved =
+            *board_group_toggled != groups_now || *board_expanded != p.board_expanded;
+        *panels_stamp = p_now;
+        if group_toggles_moved {
+            *board_group_toggled = groups_now;
+            *board_expanded = p.board_expanded.clone();
+            BoardMatch::OnlyGroupToggles
+        } else {
+            BoardMatch::Same
+        }
     }
+}
+
+/// Applies only group fold/expand toggles (`board_toggled`, `board_expanded`) directly to an
+/// already-built board JSON value using each group's `columnRows`.
+fn patch_board_group_toggles(board: &Value, state: &ChatState, work_mode: bool) -> Value {
+    if !board.is_object() {
+        return board.clone();
+    }
+    let mut next = board.clone();
+    let panels = &state.extras.panels;
+    if let Some(groups) = next["groups"].as_array_mut() {
+        for group in groups {
+            let id = text(group, "id").to_string();
+            let folded = if work_mode {
+                crate::extras::work_panel::folded_by_default(&id)
+            } else {
+                folded_by_default(&id)
+            };
+            let open = folded == panels.board_toggled.contains(&id);
+            let expanded = panels.board_expanded.contains(&id);
+            let total = group["count"].as_u64().unwrap_or(0) as usize;
+            let all_rows = group["columnRows"].as_array().cloned().unwrap_or_default();
+            let not_shown = total.saturating_sub(all_rows.len());
+            let more_label = if all_rows.len() <= GROUP_ROWS {
+                String::new()
+            } else if expanded {
+                "Show fewer".to_string()
+            } else {
+                format!("{} more", all_rows.len() - GROUP_ROWS)
+            };
+            let rows = if open {
+                if expanded {
+                    all_rows
+                } else {
+                    all_rows.into_iter().take(GROUP_ROWS).collect()
+                }
+            } else {
+                Vec::new()
+            };
+            group["open"] = json!(open);
+            group["rows"] = Value::Array(rows);
+            group["moreLabel"] = json!(if open { more_label } else { String::new() });
+            group["notShown"] = json!(if open && expanded { not_shown } else { 0 });
+        }
+    }
+    next
 }
 
 /// A kept board: its inputs, the clock it was built at, the moment its first age label changes,
@@ -1607,7 +2043,7 @@ pub type KeptBoard = (BoardInputs, i64, Option<i64>, crate::document::SharedValu
 /// CDXC:SessionChat 2026-11-11 WHY:
 /// It was the next whole minute since ANY item's time. A coordinator with 231 items has one of
 /// those about every quarter of a second, so the kept board never stood and every event of the
-/// chat built the whole panel again (`work_cards.rs` `turns`). An age reads in minutes for an
+/// chat built the whole panel again (`work_cards/turns.rs` `turns`). An age reads in minutes for an
 /// hour, then in hours, then in days, so most rows change hourly or daily.
 fn ages_change_at(state: &ChatState, now_ms: i64) -> Option<i64> {
     let next = |at: i64| crate::transcript::message_time::age_label_changes_at(now_ms, at);
@@ -1659,17 +2095,37 @@ pub fn project_kept(
     kept: &mut Option<KeptBoard>,
     turns: &[crate::extras::work_cards::Turn],
 ) -> crate::document::SharedValue {
+    project_kept_with_dock(state, context, kept, turns, None)
+}
+
+/// [`project_kept`], reusing an already-built `workDock` (`document::assemble`).
+pub fn project_kept_with_dock(
+    state: &ChatState,
+    context: &ChatContext,
+    kept: &mut Option<KeptBoard>,
+    turns: &[crate::extras::work_cards::Turn],
+    dock: Option<&Value>,
+) -> crate::document::SharedValue {
     let now_ms = context.now_millis();
     if let Some((inputs, built_at, changes_at, board)) = kept.as_mut() {
-        if now_ms >= *built_at
-            && changes_at.is_none_or(|at| now_ms < at)
-            && inputs.matches(state, turns)
-        {
-            return board.clone();
+        if now_ms >= *built_at && changes_at.is_none_or(|at| now_ms < at) {
+            match inputs.compare(state, turns) {
+                BoardMatch::Same => return board.clone(),
+                BoardMatch::OnlyGroupToggles => {
+                    let patched = crate::document::SharedValue::from(patch_board_group_toggles(
+                        board,
+                        state,
+                        inputs.work_mode,
+                    ));
+                    *board = patched.clone();
+                    return patched;
+                }
+                BoardMatch::Changed => {}
+            }
         }
     }
     let board = crate::document::SharedValue::from(
-        coordinator_board_with(state, context, turns)
+        coordinator_board_with_dock(state, context, turns, dock)
             .and_then(|board| serde_json::to_value(board).ok())
             .unwrap_or(Value::Null),
     );
@@ -1738,6 +2194,8 @@ pub fn pill(board: &Value) -> Option<ChatPill> {
     let label = words.join(" \u{b7} ");
     Some(ChatPill {
         supervisor_row: None,
+        collapsed: None,
+        hint: String::new(),
         switch: None,
         menu: Vec::new(),
         id: BOARD_PILL.to_string(),
@@ -1800,6 +2258,8 @@ pub fn blocked_pill(board: &Value) -> Option<ChatPill> {
         .filter(|count| *count > 0)?;
     Some(ChatPill {
         supervisor_row: None,
+        collapsed: None,
+        hint: String::new(),
         switch: None,
         menu: Vec::new(),
         id: BLOCKED_PILL.to_string(),
@@ -2036,7 +2496,7 @@ pub fn show_item(state: &mut ChatState, item: u64) -> Vec<crate::effect::Effect>
     let Some((group, key)) = group else {
         return vec![crate::effect::Effect::Toast {
             level: "info".to_string(),
-            message: format!("{reference} is not on this chat's board."),
+            message: "That item isn't on this board any more.".to_string(),
         }];
     };
     let panels = &mut state.extras.panels;
@@ -2096,19 +2556,55 @@ pub fn answer(
     // A Dismiss (`cancel`) is recorded and sends the agent nothing: gxserver tells it with the next
     // message it gets anyway (server/src/session_chat_dismissed.rs, where the decision lives).
     let cancel = field("op") == "cancel";
+    let version = crate::extras::work_cards::item_version_for_key(state, key);
     if (text.is_empty() && !cancel)
         || item.is_empty()
-        || state.extras.panels.board_answers.contains_key(key)
+        || state
+            .extras
+            .panels
+            .board_answer_for(key, &version)
+            .is_some()
     {
         return None;
     }
     let reply = field("op") == "reply";
+    let retrying_unsent = state.extras.panels.board_answer_unsent.contains(key);
+    let delivery_id = if retrying_unsent {
+        state
+            .extras
+            .panels
+            .board_answer_delivery_ids
+            .get(key)
+            .cloned()
+    } else {
+        None
+    }
+    .unwrap_or_else(|| {
+        let salt = if key.starts_with("work-done:") {
+            let generation = state.extras.panels.board_answer_generation.wrapping_add(1);
+            state.extras.panels.board_answer_generation = generation;
+            crate::extras::work_cards::done_delivery_salt(state, key, generation)
+        } else {
+            String::new()
+        };
+        answer_send_id(&state.identity.session_id, key, label, &salt)
+    });
     let panels = &mut state.extras.panels;
     panels
         .board_answers
         .insert(key.to_string(), label.to_string());
+    if version.is_empty() {
+        panels.board_answer_versions.remove(key);
+    } else {
+        panels
+            .board_answer_versions
+            .insert(key.to_string(), version);
+    }
+    panels
+        .board_answer_delivery_ids
+        .insert(key.to_string(), delivery_id);
     // Recorded already and only its message failed: this try sends the message alone.
-    if panels.board_answer_unsent.contains(key) {
+    if retrying_unsent {
         return Some(answer_message(state, request_id, key, label, text, reply));
     }
     panels.board_answer_requests.insert(
@@ -2153,9 +2649,16 @@ fn answer_message(
     text: &str,
     reply: bool,
 ) -> crate::effect::Effect {
+    let send_id = state
+        .extras
+        .panels
+        .board_answer_delivery_ids
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| answer_send_id(&state.identity.session_id, key, label, ""));
     let params = json!({
         "text": text,
-        "sendRequestId": answer_send_id(&state.identity.session_id, key, label),
+        "sendRequestId": send_id,
     });
     let panels = &mut state.extras.panels;
     panels
@@ -2262,8 +2765,12 @@ pub fn resend_waiting_answers(
 /// CDXC:Coordinators 2026-11-10 WHY:
 /// The user's typed Reply on a Work panel item failed with "sendRequestId must be a string of 1
 /// to 128 characters." and his text was gone: the id held the whole reply.
-fn answer_send_id(session: &str, key: &str, label: &str) -> String {
-    let plain = format!("board-answer-{session}-{key}-{label}");
+fn answer_send_id(session: &str, key: &str, label: &str, salt: &str) -> String {
+    let plain = if salt.is_empty() {
+        format!("board-answer-{session}-{key}-{label}")
+    } else {
+        format!("board-answer-{session}-{key}-{salt}-{label}")
+    };
     if plain.chars().count() <= 128 {
         return plain;
     }
@@ -2306,7 +2813,10 @@ pub fn settle_answer(
     Some(match answer {
         // A Dismiss has no message; an answer already routed directly to an open worker thread
         // does not wake the coordinator either (Coordinators v2).
-        Ok(value) if text.is_empty() || value["forwardedToThread"] == true => Vec::new(),
+        Ok(value) if text.is_empty() || value["forwardedToThread"] == true => {
+            state.extras.panels.board_answer_delivery_ids.remove(&key);
+            Vec::new()
+        }
         Ok(_) => vec![answer_message(
             state,
             next_request_id,
@@ -2315,15 +2825,17 @@ pub fn settle_answer(
             &text,
             reply,
         )],
-        Err(message) if message.contains("already answered") && !reply => Vec::new(),
+        Err(message) if message.contains("already answered") && !reply => {
+            state.extras.panels.board_answer_delivery_ids.remove(&key);
+            Vec::new()
+        }
         Err(message) => {
-            let message = if message.is_empty() {
-                "Couldn't send that answer.".to_string()
-            } else {
-                message
-            };
+            let message =
+                crate::session::error_card::failure_toast_message("Answer not sent", &message);
             if !message.contains("already answered") {
                 state.extras.panels.board_answers.remove(&key);
+                state.extras.panels.board_answer_versions.remove(&key);
+                state.extras.panels.board_answer_delivery_ids.remove(&key);
             }
             let mut effects = vec![crate::effect::Effect::Toast {
                 level: "error".to_string(),
@@ -2350,16 +2862,15 @@ fn settle_answer_message(
     match answer {
         Ok(_) => {
             panels.board_answer_unsent.remove(key);
+            panels.board_answer_delivery_ids.remove(key);
             Vec::new()
         }
         Err(message) => {
             panels.board_answers.remove(key);
+            panels.board_answer_versions.remove(key);
             panels.board_answer_unsent.insert(key.to_string());
-            let message = if message.is_empty() {
-                "Couldn't send that answer.".to_string()
-            } else {
-                message
-            };
+            let message =
+                crate::session::error_card::failure_toast_message("Answer not sent", &message);
             let mut effects = vec![crate::effect::Effect::Toast {
                 level: "error".to_string(),
                 message: message.clone(),
@@ -2968,7 +3479,7 @@ mod tests {
 
         let missing = show_item(&mut state, 99);
         assert!(
-            matches!(&missing[..], [crate::effect::Effect::Toast { message, .. }] if message.contains("B99"))
+            matches!(&missing[..], [crate::effect::Effect::Toast { message, .. }] if message.contains("isn't on this board"))
         );
         assert_eq!(
             coordinator_board(&state, &context()).unwrap().focus["seq"],

@@ -1124,9 +1124,11 @@ impl Places<'_, '_> {
                 false,
                 MenuCommand::command(message::export_session_transcript(id)),
             )],
-            "linkTo" => super::link_menu::link_submenu(id, row, group)
-                .into_iter()
-                .collect(),
+            "linkTo" if !row.is_coordinator || input.settings.show_coordinator_links => {
+                super::link_menu::link_submenu(id, row, group)
+                    .into_iter()
+                    .collect()
+            }
             "makeCoordinator" => make_coordinator_rows(id, row, group, caps, in_box),
             "postponeBy" => postpone_rows(id, row, caps, input.settings.delayed_send_enabled),
             "moveToProject" => move_to_project_item(id, row, input.group_moves, group.is_stale)

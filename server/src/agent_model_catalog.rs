@@ -119,6 +119,10 @@ pub fn current() -> Arc<Value> {
 /// document, adopt a changed lineup.
 fn rebuild_effective(state: &mut CatalogState) {
     let mut effective = (*state.catalog).clone();
+    // A cached or published catalog can predate Cursor retirement.
+    if let Some(agents) = effective.get_mut("agents").and_then(Value::as_object_mut) {
+        agents.remove(crate::agents::retired::CURSOR_AGENT_ID);
+    }
     if state.lineups.is_empty() {
         order_claude_models(&mut effective);
         state.effective = Arc::new(effective);
@@ -329,12 +333,18 @@ pub(crate) fn refresh_lineup_now(
 }
 
 /// Makes sure `agent`'s lineup was read from its CLI (this boot's read, or the cached copy adopted
-/// at boot), reading it now when it was not, after any read already under way.
+/// at boot): when it was not, waits for a read already under way, or starts one in the background
+/// and goes on with the lineup it has.
 ///
 /// WHY: Chief of Staff starts on the newest model of the user's default agent, read from this
 /// lineup (server/src/chief/model.rs). A new install has no cached copy, and a Chief of Staff opened
 /// before the boot read ends would otherwise pick from the bundled list (seen on a fresh test
-/// server: GPT 6.1 Sol while the CLI offered 6.2).
+/// server: GPT 6.1 Sol while the CLI offered 6.2), so a boot read under way is waited for.
+///
+/// CDXC:Chief 2026-12-10 WHY: it no longer starts a CLI read of its own on the caller's thread.
+/// Where the CLI cannot print its lineup (not signed in, a slow `/model` picker) that read ran on
+/// every New Chat and held the chat back about 13 seconds each time (measured on a test server);
+/// the user wants New Chat "instant". The missed read is retried in the background instead.
 pub(crate) fn ensure_lineup(
     agent: &str,
     paths: &GxserverPaths,
@@ -350,8 +360,30 @@ pub(crate) fn ensure_lineup(
         .read()
         .map(|state| state.lineups.contains_key(agent))
         .unwrap_or(true);
-    if !known {
-        let _ = read_and_adopt_lineup(agent, false, paths, event_hub, server_id);
+    if known {
+        return;
+    }
+    let Some(gate) = lineup_read_gate(agent) else {
+        return;
+    };
+    match gate.try_lock() {
+        // A lineup read is already running in the background: never block the new-chat click path
+        // on a slow CLI `/model` read (can take 5-13s right after a rebuild/restart); proceed with
+        // the lineup already loaded and adopt the refreshed one as soon as the read finishes.
+        Err(std::sync::TryLockError::WouldBlock) => {}
+        _ => {
+            let (agent, paths, event_hub, server_id) = (
+                agent.to_string(),
+                paths.clone(),
+                event_hub.clone(),
+                server_id.to_string(),
+            );
+            let _ = std::thread::Builder::new()
+                .name("lineup-ensure".to_string())
+                .spawn(move || {
+                    let _ = read_and_adopt_lineup(&agent, false, &paths, &event_hub, &server_id);
+                });
+        }
     }
 }
 
@@ -539,7 +571,7 @@ pub fn catalog_model(agent: &str, value: &str) -> Option<Value> {
 }
 
 /// Concrete default `(value, label, effort)` for `family` from the live model catalog:
-/// Claude Code -> newest Opus (today Opus 5.5), Codex -> newest Sol (today GPT 6.2 Sol),
+/// Claude Code -> newest Opus (today Opus 5.6), Codex -> newest Sol (today GPT 6.2 Sol),
 /// Antigravity -> newest Neon (today Gemini 4 Neon), other agents -> default/first concrete row.
 /// Falls back to a hard-coded current model only when no catalog list exists.
 pub fn preferred_default_model(family: &str) -> Option<(String, String, Option<String>)> {
@@ -1125,6 +1157,54 @@ pub fn adopt_cached_copy(paths: &GxserverPaths) {
     }
     rebuild_effective(&mut state);
     state.published = true;
+}
+
+/// Keeps a long-running process (a chat's `ghostex acp-host`) on the lineup gxserver serves:
+/// re-reads gxserver's cached catalog and lineups whenever either file changes.
+///
+/// CDXC:AgentModelCatalog 2026-12-22 WHY: a chat's host read the cache once when it started, so a
+/// host started before Opus 5.6 reached the cache never learned the model, and after
+/// `/model claude-opus-5-6` the chat box kept naming the old model. gxserver writes both files, so
+/// the host follows their changes instead of fetching anything itself.
+pub fn follow_cached_copy(paths: &GxserverPaths) {
+    let files = [cache_path(paths), lineups_path(paths)];
+    let paths = paths.clone();
+    let stamp = move || {
+        files
+            .iter()
+            .map(|file| fs::metadata(file).and_then(|meta| meta.modified()).ok())
+            .collect::<Vec<_>>()
+    };
+    let _ = std::thread::Builder::new()
+        .name("agent-model-catalog-follow".to_string())
+        .spawn(move || {
+            let mut seen = stamp();
+            loop {
+                std::thread::sleep(Duration::from_secs(30));
+                let now = stamp();
+                if now == seen {
+                    continue;
+                }
+                seen = now;
+                let cached = fs::read_to_string(cache_path(&paths))
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                    .filter(is_valid_catalog);
+                let lineups = read_cached_lineups(&paths);
+                let Ok(mut state) = state().write() else {
+                    return;
+                };
+                if let Some(cached) = cached {
+                    if updated_at(&cached) >= updated_at(&state.catalog) {
+                        state.catalog = Arc::new(cached);
+                    }
+                }
+                if !lineups.is_empty() {
+                    state.lineups = lineups;
+                }
+                rebuild_effective(&mut state);
+            }
+        });
 }
 
 enum Fetched {

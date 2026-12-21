@@ -17,21 +17,25 @@ use serde_json::{Map, Value};
 
 use crate::domain::DomainStateError;
 
+use super::autopilot_bridge::{AUTOPILOT_CATEGORY, AUTOPILOT_KEY};
+use super::boosts_bridge::BOOSTS_CATEGORY;
 use super::engine::Engine;
 use super::lists_bridge::LIST_CATEGORIES;
 use super::sidebar_tags::is_session_tag_key;
 use super::spaces_bridge::{project_repo_keys, KeyBy};
 
 /// Every category but Spaces, in Settings > Sync order.
-const VALUE_CATEGORIES: [&str; 8] = [
+const VALUE_CATEGORIES: [&str; 10] = [
     "appearance",
     "agents",
     "agentRoster",
     "skills",
     "accounts",
+    BOOSTS_CATEGORY,
     "sounds",
     "keybindings",
     "coordinator",
+    AUTOPILOT_CATEGORY,
 ];
 
 /// Sidebar organization (`spaces`): its Spaces and groups are documents (spaces_bridge.rs), and
@@ -81,7 +85,9 @@ type PlaybookKeys = (&'static str, Vec<(String, String)>);
 /// Keys that carry what agents are told or run: coordinator playbooks, the user's own skills and
 /// the agents' commands.
 fn carries_agent_instructions(key: &str) -> bool {
-    key.starts_with("coordinator/playbook/")
+    key.starts_with(crate::boosts::SYNC_CUSTOM_PREFIX)
+        || key.starts_with(crate::boosts::SYNC_PROMPT_PREFIX)
+        || key.starts_with("coordinator/playbook/")
         || key == SETUP_DEFAULTS
         || key.starts_with(ghostex_gx_core::settings_sync::OWN_SKILL_KEY_PREFIX)
         || key.starts_with(ghostex_gx_core::settings_sync::AGENT_KEY_PREFIX)
@@ -93,7 +99,9 @@ fn log_incoming_instructions(wanted: &[(String, Option<Value>, String)]) {
         if !carries_agent_instructions(key) {
             continue;
         }
-        let what = if key.starts_with("coordinator/playbook/") {
+        let what = if key.starts_with("boosts/") {
+            "A Boost"
+        } else if key.starts_with("coordinator/playbook/") {
             "A coordinator playbook"
         } else if key == SETUP_DEFAULTS {
             "The coordinator setup"
@@ -125,9 +133,37 @@ fn single_setting_key(key: &str, playbook_prefix: &str, repos: &[(String, String
         Some(repo) => repos.iter().any(|(_, known)| known == repo),
         None => {
             key.starts_with(MODEL_PIN_PREFIX)
-                || [PLAYBOOK_ALL, PLAYBOOK_OVERRIDES, SETUP_DEFAULTS, FLOW_SEEN].contains(&key)
+                || [
+                    PLAYBOOK_ALL,
+                    PLAYBOOK_OVERRIDES,
+                    SETUP_DEFAULTS,
+                    FLOW_SEEN,
+                    AUTOPILOT_KEY,
+                ]
+                .contains(&key)
         }
     }
+}
+
+/// CDXC:Permissions 2026-12-12 WHY:
+/// A paired phone sets a single computer's level, even when that computer is a headless WSL server next to a Windows host. Older Agent defaults entries carry the Full permissions switch, which can change the level on another computer. Ignore the entire preset in stored and incoming sync data, including entries relayed by a phone.
+pub(super) fn is_permission_setting(key: &str) -> bool {
+    use ghostex_settings_catalog::{
+        folder_trust::{TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING, TRUST_PROJECT_FOLDERS_SETTING},
+        never_stop::{NEVER_STOP_CONFIRMED_SETTING, NEVER_STOP_SETTING},
+        permission_level::{ACCEPT_ALL_SETTING, LEVEL_KEYS},
+    };
+    setting_of_sync_key(key).is_some_and(|setting| {
+        LEVEL_KEYS.contains(&setting)
+            || matches!(
+                setting,
+                ACCEPT_ALL_SETTING
+                    | NEVER_STOP_SETTING
+                    | NEVER_STOP_CONFIRMED_SETTING
+                    | TRUST_PROJECT_FOLDERS_SETTING
+                    | TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING
+            )
+    })
 }
 
 /// "No choice" on the Claude and Codex sign-ins (`{}`, the default), which never replaces a saved
@@ -146,7 +182,7 @@ impl Engine<'_> {
         &self,
         prefix: &str,
     ) -> Result<(BTreeMap<String, Value>, BTreeSet<String>), DomainStateError> {
-        let (mut values, defaults) = category_setting_values(prefix, self.settings());
+        let (mut values, mut defaults) = category_setting_values(prefix, self.settings());
         match prefix {
             "agents" => {
                 for (family, pin) in crate::agent_model_pins::default_pins() {
@@ -176,6 +212,14 @@ impl Engine<'_> {
             }
             prefix if LIST_CATEGORIES.contains(&prefix) => values.extend(self.list_values(prefix)?),
             SIDEBAR_ORGANIZATION => values.extend(self.session_tag_values()?),
+            BOOSTS_CATEGORY => values.extend(self.boost_values()?),
+            AUTOPILOT_CATEGORY => {
+                let (value, default) = super::autopilot_bridge::autopilot_value(self.state);
+                values.insert(AUTOPILOT_KEY.to_string(), value);
+                if default {
+                    defaults.push(AUTOPILOT_KEY.to_string());
+                }
+            }
             _ => {}
         }
         Ok((values, defaults.into_iter().collect()))
@@ -191,7 +235,7 @@ impl Engine<'_> {
         prefix: &str,
         current: &BTreeMap<String, Value>,
     ) -> Result<Vec<String>, DomainStateError> {
-        if !matches!(prefix, "agents" | "coordinator") {
+        if !matches!(prefix, "agents" | "coordinator" | AUTOPILOT_CATEGORY) {
             return Ok(Vec::new());
         }
         let (playbook_prefix, repos) = self.playbook_keys()?;
@@ -368,7 +412,28 @@ impl Engine<'_> {
             if !self.category_ready(prefix)? {
                 continue;
             }
-            let (current, defaults) = self.category_values(prefix)?;
+            let (current, mut defaults) = self.category_values(prefix)?;
+            // CDXC:Spaces 2026-12-12 WHY: the catalog keeps true for older profiles. A new
+            // computer's initial false must not turn Spaces off on those computers when it
+            // joins sync. Once a baseline exists, changes in either direction are real edits.
+            if prefix == SIDEBAR_ORGANIZATION
+                && !self.store.value_baselines.contains_key(prefix)
+                && crate::native_mode_default::spaces_started_off(&self.state.paths)
+            {
+                let key = ghostex_gx_core::settings_sync::setting_sync_key(
+                    prefix,
+                    ghostex_settings_catalog::spaces::SWITCH_KEY,
+                );
+                if current.get(&key) == Some(&Value::Bool(false)) {
+                    defaults.insert(key);
+                } else if self
+                    .settings()
+                    .and_then(|s| s.get(ghostex_settings_catalog::spaces::SWITCH_KEY))
+                    == Some(&Value::Bool(true))
+                {
+                    defaults.remove(&key);
+                }
+            }
             // The Session Tags list an older app saved without the status entries went in with
             // them put back; the baseline still takes the list as saved here (sidebar_tags.rs).
             let repaired_key = (prefix == SIDEBAR_ORGANIZATION
@@ -476,6 +541,9 @@ impl Engine<'_> {
             if prefix == SIDEBAR_ORGANIZATION {
                 self.write_session_tags(&wanted)?;
             }
+            if prefix == BOOSTS_CATEGORY {
+                self.write_boosts(&wanted)?;
+            }
             let mut playbook_all: Option<Option<&Value>> = None;
             let mut playbook_projects: Vec<(String, Option<&Value>)> = Vec::new();
             let (playbook_prefix, repos) = self.playbook_keys()?;
@@ -497,6 +565,8 @@ impl Engine<'_> {
                     crate::coordinators::write_synced_playbook_overrides(self.db, value.as_ref())?;
                 } else if key == SETUP_DEFAULTS {
                     crate::coordinators::write_synced_setup_default(self.db, value.as_ref())?;
+                } else if key == AUTOPILOT_KEY {
+                    super::autopilot_bridge::write_autopilot(self.state, value.as_ref());
                 } else if key == FLOW_SEEN {
                     crate::coordinators::write_synced_flow_page_seen(self.db, value.as_ref())?;
                 } else if key == PLAYBOOK_ALL {

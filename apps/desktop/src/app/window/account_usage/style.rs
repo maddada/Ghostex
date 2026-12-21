@@ -136,6 +136,7 @@ pub(super) fn usage_font_weight(css_weight: f32) -> FontWeight {
 }
 
 pub(super) fn label(text: impl Into<SharedString>, size: f32, color: Hsla) -> gpui::Div {
+    let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
     div()
         .text_size(px(size))
         .line_height(px(size * 1.45))
@@ -147,9 +148,10 @@ pub(super) fn tabular_numbers() -> gpui::FontFeatures {
     gpui::FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
-/// The keyboard focus ring, in ink rather than the provider colour.
+/// The keyboard focus ring, in ink rather than the provider colour: the app's one ring
+/// (CDXC:DesignSystem 2026-12-09 on `UI_HOVER_WASH_ALPHA`).
 pub(super) fn focus_ring() -> Vec<BoxShadow> {
-    vec![shadow(0.0, 0.0, 0.0, chrome_ink().opacity(0.45).into()).spread_radius(px(2.0))]
+    crate::app::window::native_modal_kit::ui_focus_ring(chrome_ink().into())
 }
 
 pub(super) fn chevron(down: bool, up: bool, color: Hsla) -> AnyElement {

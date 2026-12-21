@@ -48,15 +48,20 @@ pub struct ChatState {
 /// place for all of them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CoreState {
+    /// Host constraint, independent of the server's cached capabilities.
+    pub private_attachments_blocked: bool,
     /// The last action refusal, shown above the composer.
     pub operation_error: Option<String>,
     /// The refusal's own code, so the composer can draw `composerNotReady` instead of an error
     /// line.
     pub operation_error_code: Option<String>,
+    /// The current run of calls nobody answered, which holds back an `unreachable` refusal
+    /// (`session/unreachable_grace.rs`).
+    pub unreachable_run: Option<crate::session::unreachable_grace::UnreachableRun>,
     /// Masks account text everywhere the chat shows it.
     pub hide_account_emails: bool,
     /// Screenshot mode: no account mark on the model pill and no account named
-    /// (CDXC:ScreenshotMode 2026-11-20 in apps/desktop/src/app/screenshot_mode.rs).
+    /// (CDXC:ScreenshotMode 2026-12-16 in apps/desktop/src/app/screenshot_mode.rs).
     pub screenshot_mode: bool,
     /// The Catch me up setting (`chatCatchMeUp`), from the chat settings or the latest read.
     pub catch_up_enabled: bool,
@@ -73,6 +78,8 @@ pub struct CoreState {
     pub branch_changed_card_enabled: bool,
     /// Form and page answers use the old queue-until-idle path when enabled.
     pub answers_wait_for_idle: bool,
+    /// Ordinary sends use the queue during a running turn.
+    pub queue_while_working: bool,
     /// The Show all effort levels setting (`orchestratorAllEfforts`), from the chat settings or the
     /// latest read; off by default, which narrows an orchestrator's effort pickers.
     pub all_orchestrator_efforts_enabled: bool,
@@ -82,6 +89,10 @@ pub struct CoreState {
     /// The Inbox reply arrow setting (`chatInboxReplyArrow` set to `chat`), from the chat settings or the latest
     /// read; off by default, which keeps the small reply form.
     pub inbox_reply_in_chat: bool,
+    /// The Picking a model setting (`chatModelPickScope` set to `session`), from the chat settings
+    /// or the latest read; off by default, which makes a pick the agent's default for new chats
+    /// (`model_pick_scope` in menus/picker/model_picker.rs).
+    pub model_picks_session_only: bool,
     /// The Handover heading color strength setting (`markedHandoversHeadingStrength`), from the
     /// chat settings or the latest read; `None` is the default, 60%.
     pub marked_heading_strength: Option<u8>,
@@ -220,6 +231,10 @@ pub struct CoreState {
     /// the dispatcher knows about on its own. Set by the handler, read and cleared by
     /// `crate::dispatch::actions::dispatch`.
     pub skip_closing_publish: bool,
+    /// Set by plain typing / plain caret moves that proved no Document field could have changed,
+    /// so `publish_if_moved` can skip assembling a full throwaway probe Document when nothing else
+    /// requested a publish or rebuilt the projection.
+    pub skip_probe_if_unrequested: bool,
     /// A gxserver call an in-flight action was awaiting refused during this dispatch.
     ///
     /// `action` wrapped its whole switch in one `try`/`catch` (`native-host.ts:1630`), so a refused

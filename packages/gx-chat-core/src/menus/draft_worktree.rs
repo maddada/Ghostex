@@ -625,6 +625,11 @@ pub fn preview_tray(
         "projectName".to_string(),
         answer.get("projectName").cloned().unwrap_or(Value::Null),
     );
+    // A worktree project's own name (gxserver's `worktreeName`): the where part names it.
+    value.insert(
+        "worktreeName".to_string(),
+        answer.get("worktreeName").cloned().unwrap_or(Value::Null),
+    );
     value.insert(
         "currentBranch".to_string(),
         answer.get("currentBranch").cloned().unwrap_or(Value::Null),
@@ -749,6 +754,11 @@ pub fn tray(state: &ChatState) -> Option<Value> {
         "projectName".to_string(),
         answer.get("projectName").cloned().unwrap_or(Value::Null),
     );
+    // A worktree project's own name (gxserver's `worktreeName`): the where part names it.
+    value.insert(
+        "worktreeName".to_string(),
+        answer.get("worktreeName").cloned().unwrap_or(Value::Null),
+    );
     value.insert(
         "currentBranch".to_string(),
         answer.get("currentBranch").cloned().unwrap_or(Value::Null),
@@ -854,15 +864,47 @@ fn choice_words(mode: &str, tray: &Value) -> (&'static str, &'static str, &'stat
             crate::menus::cloud_box::ICON,
             "A box in the cloud that clones the project".to_string(),
         ),
-        _ => (
-            "This folder",
-            "This folder",
-            "folder-open",
-            match text(tray, "currentBranch") {
-                Some(branch) => format!("The project's own checkout, on {branch}"),
-                None => "The project's own checkout".to_string(),
-            },
-        ),
+        _ => match text(tray, "worktreeName") {
+            // The chat's project is a worktree: This folder is that worktree.
+            Some(name) => (
+                "This folder",
+                "This worktree",
+                "stack",
+                match text(tray, "currentBranch") {
+                    Some(branch) => format!("{name}, on {branch}"),
+                    None => name,
+                },
+            ),
+            None => (
+                "This folder",
+                "This folder",
+                "folder-open",
+                match text(tray, "currentBranch") {
+                    Some(branch) => format!("The project's own checkout, on {branch}"),
+                    None => "The project's own checkout".to_string(),
+                },
+            ),
+        },
+    }
+}
+
+/*
+CDXC:Worktrees 2026-12-08 DECISION:
+User (decision page "Worktrees: hard to find", picked "List worktrees under each project in the
+picker", mockup "shortpoint › shortpoint-2 › releases/features/lm-connect"): a chat in a worktree
+reads project › worktree › branch. The project part keeps the project's name (gxserver answers a
+worktree project with its parent's name), the where part names the worktree in place of "This
+folder" or "Existing", and the detail part shows that worktree's branch. Before, the project part
+said the worktree's folder name, which the project picker did not list.
+SEE-ALSO: server/src/server/worktree_ops/draft_worktree.rs (`worktreeName`),
+packages/gx-core/src/unified_sidebar/choices.rs (`project_picker_rows`, the picker's worktree rows).
+*/
+/// What the where part says in the breadcrumb: the worktree the chat runs in, when it runs in one.
+fn where_label(mode: &str, tray: &Value) -> Option<String> {
+    match mode {
+        MODE_EXISTING => text(tray, "worktreeLabel"),
+        MODE_NEW | MODE_CLOUD_BOX => None,
+        _ => text(tray, "worktreeName"),
     }
 }
 
@@ -897,6 +939,7 @@ pub fn where_part(tray: &Value) -> Value {
         })
         .collect();
     let (label, _, glyph, _) = choice_words(&mode, tray);
+    let label = where_label(&mode, tray).unwrap_or_else(|| label.to_string());
     json!({ "label": label, "glyph": glyph, "menu": menu })
 }
 
@@ -1008,12 +1051,14 @@ pub fn detail_part(tray: &Value) -> Value {
                     }))
                 })
                 .collect();
-            let label =
-                text(tray, "worktreeLabel").unwrap_or_else(|| "Pick a worktree".to_string());
-            let tooltip = match picked.and_then(|worktree| text(worktree, "branch")) {
-                Some(branch) => format!("Worktree: {label}, on {branch}"),
-                None => format!("Worktree: {label}"),
+            let name = text(tray, "worktreeLabel").unwrap_or_else(|| "Pick a worktree".to_string());
+            let branch = picked.and_then(|worktree| text(worktree, "branch"));
+            let tooltip = match &branch {
+                Some(branch) => format!("Worktree: {name}, on {branch}"),
+                None => format!("Worktree: {name}"),
             };
+            // The where part names the picked worktree, so this part shows its branch.
+            let label = branch.unwrap_or(name);
             json!({
                 "kind": "worktree",
                 "label": label,
@@ -1457,7 +1502,8 @@ mod tests {
         assert_eq!(shown["detail"]["placeholder"], true);
         let _ = pick(&mut state, &action(json!({ "worktreeKey": "k-old" })));
         let shown = tray(&state).expect("tray");
-        assert_eq!(shown["detail"]["label"], "Ghostex-old");
+        assert_eq!(shown["where"]["label"], "Ghostex-old");
+        assert_eq!(shown["detail"]["label"], "old");
         assert_eq!(shown["detail"]["placeholder"], false);
         assert_eq!(shown["detail"]["tooltip"], "Worktree: Ghostex-old, on old");
     }

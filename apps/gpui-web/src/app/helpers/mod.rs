@@ -10,7 +10,9 @@ pub(crate) mod drag_ghost;
 pub(crate) mod floating_glass;
 pub(crate) mod indicator_animation;
 pub(crate) mod markdown_table_csv;
+pub(crate) mod settings_backdrop;
 pub(crate) mod space_tint;
+pub(crate) mod theme_role_defaults;
 pub(crate) mod theme_roles;
 #[allow(dead_code, unused_imports)]
 pub(crate) mod titlebar {
@@ -41,8 +43,22 @@ pub(crate) mod ids {
     include!(concat!(env!("OUT_DIR"), "/ids.rs"));
 }
 pub(crate) mod web;
+/// Settings counts a built-in extension turned on or off (desktop `helpers/telemetry.rs`); the page sends no client telemetry.
+pub(crate) mod telemetry {
+    pub(crate) fn record_gpui_built_in_extension_toggled_telemetry(_id: &str, _enabled: bool) {}
+}
+/// Settings > General's web runtime row (desktop `helpers/web_runtime_removed.rs`): the mark lives on the desktop's disk, which a page cannot read, so the row shows the runtime as installed.
+pub(crate) mod web_runtime_removed {
+    pub(crate) fn web_runtime_removed() -> bool {
+        false
+    }
+}
 pub(crate) mod window_art;
 pub(crate) mod window_art_style;
+/// The work area frame's sizes and colours (the desktop's file): the page draws the same card.
+/// The macOS lights' positions in it have no caller in a page.
+#[allow(dead_code)]
+pub(crate) mod work_area_frame;
 
 /// The data URL decoders the desktop's `helpers/browser.rs` re-exports (data_url_image.rs).
 #[allow(unused_imports)]
@@ -58,9 +74,11 @@ pub(crate) use floating_glass::*;
 pub(crate) use ids::*;
 pub(crate) use indicator_animation::*;
 pub(crate) use project::*;
+pub(crate) use settings_backdrop::*;
 pub(crate) use sidebar::*;
 pub(crate) use space_tint::*;
 pub(crate) use theme_roles::*;
 pub(crate) use titlebar::*;
 pub(crate) use web::*;
 pub(crate) use window_art::*;
+pub(crate) use work_area_frame::*;

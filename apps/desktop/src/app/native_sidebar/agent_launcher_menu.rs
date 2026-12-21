@@ -158,7 +158,9 @@ impl GhostexGpuiApp {
             .occlude()
             .p(scaled(PANEL_PADDING))
             .gap(scaled(ROW_GAP))
-            .rounded(scaled(8.0))
+            .rounded(scaled(
+                crate::app::window::native_modal_kit::UI_RADIUS_PANEL,
+            ))
             .border_1()
             .border_color(titlebar_popup_menu_border_color())
             .bg(if frosted {
@@ -196,7 +198,9 @@ impl GhostexGpuiApp {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
         for (item_index, item) in panel.items.iter().enumerate() {
-            let label = item["label"].as_str().unwrap_or_default().to_owned();
+            let label = crate::app::screenshot_mode::masked_string(
+                item["label"].as_str().unwrap_or_default(),
+            );
             let row = match LauncherRow::of(item) {
                 LauncherRow::Separator => div()
                     .w_full()
@@ -309,7 +313,7 @@ impl GhostexGpuiApp {
                                 .flex_shrink_0()
                                 .text_size(scaled(11.0))
                                 .text_color(palette.muted)
-                                .child(suffix.to_owned()),
+                                .child(crate::app::screenshot_mode::masked_string(suffix)),
                         )
                     },
                 ))
@@ -320,10 +324,10 @@ impl GhostexGpuiApp {
                             div()
                                 .truncate()
                                 .font_family(MODAL_MONO_FONT)
-                                .text_size(scaled(10.5))
+                                .text_size(scaled(11.0))
                                 .line_height(scaled(USAGE_LINE_HEIGHT))
                                 .text_color(palette.muted)
-                                .child(usage.to_owned()),
+                                .child(crate::app::screenshot_mode::masked_string(usage)),
                         )
                     },
                 )
@@ -502,6 +506,7 @@ impl GhostexGpuiApp {
             }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
+            .tooltip_stays_on_press()
             .tooltip_show_delay(tooltip_delay)
             .tooltip(move |window, cx| {
                 super::tooltips::sidebar_style_card_tooltip(info.clone(), 20.0, 0.0, window, cx)

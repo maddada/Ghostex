@@ -12,8 +12,8 @@ use crate::{
 use super::{
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{
-        clip_chars, note_awaits_seen, note_thread_origin, read_page, read_record, write_page,
-        VISUAL_PAGE_MAX_BYTES, VISUAL_PAGE_TITLE_MAX_CHARS,
+        clip_chars, is_requested_page, note_awaits_seen, note_requested_page, note_thread_origin,
+        page_source_path, write_page, VISUAL_PAGE_MAX_BYTES, VISUAL_PAGE_TITLE_MAX_CHARS,
     },
 };
 
@@ -29,9 +29,10 @@ pub(crate) const PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES: usize =
 /// seen.
 ///
 /// CDXC:SessionChat 2026-11-11 DECISION:
-/// User, of the dock above the chat box that lists what needs him: "and if it's just a page that i can look at (doesn't have questions) then still show it but i need to scroll to bottom and reply with Mark as read and should have area to reply on the document of course". `ghostex show` sends `awaitsSeen: true` for a page with no `<gx-questions>` and no `ghostex.submit` of its own, and prints `"awaitsSeen": true` in its block. The kit then ends the page with a reply box and Mark as read (kit.rs `SEEN_FOOTER`), which posts `{"seen": true, "reply": …}` through the page's answers route, so gxserver stores it and tells the publishing agent as it does a page's answers. Until then the chat counts the page as waiting (packages/gx-chat-core/src/transcript/open_questions.rs) and the page window's hidden tab shows its dot (`page_questions_left`). Only pages published from now on carry the mark: a page published before it has no `awaitsSeen` on its record or its block, so it neither shows the footer nor waits in the dock. Older apps and phones read neither field and treat the page as before.
+/// User, of the dock above the chat box that lists what needs him: "and if it's just a page that i can look at (doesn't have questions) then still show it but i need to scroll to bottom and reply with Mark as read and should have area to reply on the document of course". `ghostex show` sends `awaitsSeen: true` for a page with no `<gx-questions>` and no `ghostex.submit` of its own, and prints `"awaitsSeen": true` in its block. The kit then ends the page with a reply box and Mark as read (kit.rs `SEEN_FOOTER`), which posts `{"seen": true, "reply": …}` through the page's answers route, so gxserver stores it and tells the publishing agent as it does a page's answers. Until then the chat counts the page as waiting (packages/gx-chat-core/src/transcript/open_questions.rs) and the page window's hidden tab shows its dot (questions.rs `questions_left_in`). Only pages published from now on carry the mark: a page published before it has no `awaitsSeen` on its record or its block, so it neither shows the footer nor waits in the dock. Older apps and phones read neither field and treat the page as before.
 pub(crate) fn handle_publish_visual_page_http(
     state: &Arc<AppState>,
+    caller: &crate::security::Principal,
     endpoint_path: String,
     request_id: String,
     body: &Value,
@@ -83,14 +84,30 @@ pub(crate) fn handle_publish_visual_page_http(
     let awaits_seen = params.get("awaitsSeen").and_then(Value::as_bool) == Some(true);
     let session_ref = text("sessionRef");
     let keep_local = params.get("keepLocal").and_then(Value::as_bool) == Some(true);
+    let replaces: Vec<String> = params
+        .get("replaces")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .take(50)
+                .collect()
+        })
+        .unwrap_or_default();
     let outcome = match publish_page_detailed(
         state,
+        Some(caller),
         &title,
         html,
         session_ref,
         source,
         awaits_seen,
         !keep_local,
+        &replaces,
     ) {
         Ok(outcome) => outcome,
         Err(PublishError::Refused(refusal)) => {
@@ -108,6 +125,11 @@ pub(crate) fn handle_publish_visual_page_http(
         }
     };
     let id = outcome.id;
+    // `ghostex show --purpose <word>`: what the page is for, read by a Finished card linking it
+    // (coordinators/link_purpose.rs). An unknown word is refused by the CLI and ignored here.
+    if let Some(purpose) = text("purpose").and_then(crate::coordinators::LinkPurpose::parse) {
+        super::store::note_page_purpose(&state.paths.root_dir, &id, purpose);
+    }
     if source.is_none() {
         if let (Some(remote_source), Some((project_id, session_id))) = (
             remote_source_buf.as_deref(),
@@ -143,8 +165,26 @@ pub(crate) fn handle_publish_visual_page_http(
             payload["coordinatorRef"] = json!(coord_ref);
         }
     }
+    if outcome.forwarded_to_lead {
+        payload["forwardedToLead"] = json!(true);
+        if let Some(lead_ref) = outcome.lead_ref {
+            payload["leadRef"] = json!(lead_ref);
+        }
+    }
+    if outcome.auto_surfaced_in_inbox {
+        payload["autoSurfacedInInbox"] = json!(true);
+    }
     if !outcome.assigned_tags.is_empty() {
         payload["assignedTags"] = json!(outcome.assigned_tags);
+    }
+    if !outcome.retired.is_empty() {
+        payload["retired"] = Value::Array(outcome.retired);
+    }
+    if !outcome.retire_not_found.is_empty() {
+        payload["retireNotFound"] = Value::Array(outcome.retire_not_found);
+    }
+    if !outcome.retire_forbidden.is_empty() {
+        payload["retireForbidden"] = Value::Array(outcome.retire_forbidden);
     }
     routed_json(
         Some(endpoint_path),
@@ -154,6 +194,7 @@ pub(crate) fn handle_publish_visual_page_http(
 }
 
 /// Why [`publish_page`] did not store the page.
+#[derive(Debug)]
 pub(crate) enum PublishError {
     /// One of its question tags already belongs to another question in that chat.
     Refused(String),
@@ -164,8 +205,23 @@ pub(crate) enum PublishError {
 pub(crate) struct PublishOutcome {
     pub(crate) id: String,
     pub(crate) forwarded_to_coordinator: bool,
+    pub(crate) forwarded_to_lead: bool,
+    pub(crate) auto_surfaced_in_inbox: bool,
     pub(crate) coordinator_ref: Option<String>,
+    pub(crate) lead_ref: Option<String>,
     pub(crate) assigned_tags: Vec<String>,
+    pub(crate) retired: Vec<Value>,
+    pub(crate) retire_not_found: Vec<Value>,
+    pub(crate) retire_forbidden: Vec<Value>,
+}
+
+struct WorkerOrigin {
+    worker_key: (String, String),
+    worker_ref: String,
+    thread_title: String,
+    target_key: (String, String),
+    target_ref: String,
+    is_lead: bool,
 }
 
 /// Stores an internal gxserver-generated page (e.g. Coordinators v2 "Look at the numbers" or the
@@ -191,18 +247,31 @@ pub(crate) fn publish_page(
     source: Option<&std::path::Path>,
     awaits_seen: bool,
 ) -> Result<String, PublishError> {
-    publish_page_detailed(state, title, html, session_ref, source, awaits_seen, true)
-        .map(|outcome| outcome.id)
+    publish_page_detailed(
+        state,
+        None,
+        title,
+        html,
+        session_ref,
+        source,
+        awaits_seen,
+        true,
+        &[],
+    )
+    .map(|outcome| outcome.id)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn publish_page_detailed(
     state: &Arc<AppState>,
+    caller: Option<&crate::security::Principal>,
     title: &str,
     html: &str,
     session_ref: Option<&str>,
     source: Option<&std::path::Path>,
     awaits_seen: bool,
     route_worker_to_coordinator: bool,
+    replaces: &[String],
 ) -> Result<PublishOutcome, PublishError> {
     let raw_publisher = session_ref
         .map(crate::agent_hooks::probing::parse_global_session_ref)
@@ -210,73 +279,109 @@ fn publish_page_detailed(
             (Some(project_id), Some(session_id)) => Some((project_id, session_id)),
             _ => None,
         });
-    // Coordinators v2: when an unresolved local worker thread publishes a validated page via
-    // `ghostex show` (or turn-end fallback), publish it directly onto its parent coordinator's
-    // Inbox (`sessionRef = coordinator_ref`) with `fromThread` and `replyToSessionRef` metadata so
-    // the coordinator never wakes up just to re-publish or paste a ```visual block.
-    let worker_origin: Option<((String, String), String, String, (String, String), String)> =
-        if route_worker_to_coordinator {
-            raw_publisher.as_ref().and_then(|caller_key| {
-                let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-                let thread = crate::coordinators::read_thread(&db, &caller_key.0, &caller_key.1)
+    // Coordinators v2 and Leads: when an unresolved local worker thread or linked lead worker
+    // publishes a validated page via `ghostex show`, publish it directly onto its parent
+    // coordinator's Inbox or lead's chat (`sessionRef = target_ref`) with `fromThread` and
+    // `replyToSessionRef` metadata so user answers route straight back to the worker.
+    let worker_origin: Option<WorkerOrigin> = if route_worker_to_coordinator {
+        raw_publisher.as_ref().and_then(|caller_key| {
+            let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+            let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+            let (target_key, thread_title, is_lead) = if let Some(thread) =
+                crate::coordinators::read_thread(&db, &caller_key.0, &caller_key.1)
                     .ok()
                     .flatten()
-                    .filter(|t| !t.is_resolved())?;
+                    .filter(|t| !t.is_resolved())
+            {
                 let coord_key = thread.coordinator_key();
                 if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
                     return None;
                 }
-                let repo =
-                    crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-                let thread_title = repo
+                let title = repo
                     .get_session(&caller_key.0, &caller_key.1)
                     .ok()
                     .flatten()
                     .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
                     .filter(|t| !t.trim().is_empty())
                     .unwrap_or_else(|| caller_key.1.clone());
-                let worker_ref = crate::ids::create_global_session_ref(
-                    state.metadata.server_id.as_str(),
-                    &caller_key.0,
-                    &caller_key.1,
-                );
-                let coord_ref = crate::ids::create_global_session_ref(
-                    state.metadata.server_id.as_str(),
-                    &coord_key.0,
-                    &coord_key.1,
-                );
-                Some((
-                    caller_key.clone(),
-                    worker_ref,
-                    thread_title,
+                (coord_key, title, false)
+            } else if let Some(link) =
+                crate::agents::lead_links::read_lead_link(&db, &caller_key.0, &caller_key.1)
+                    .ok()
+                    .flatten()
+            {
+                let lead_key = link.lead_key();
+                repo.get_session(&lead_key.0, &lead_key.1).ok()??;
+                let title = repo
+                    .get_session(&caller_key.0, &caller_key.1)
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| caller_key.1.clone());
+                (lead_key, title, true)
+            } else {
+                // Automation runs configured with `reportTo` pointing at a live v2 coordinator
+                // forward `ghostex show` pages straight onto that coordinator's Inbox (#1459).
+                let session = repo.get_session(&caller_key.0, &caller_key.1).ok()??;
+                let target = crate::automations::automation_reports_to_of(&session)?;
+                if target.project_id == caller_key.0 && target.session_id == caller_key.1 {
+                    return None;
+                }
+                let coord_key = (target.project_id, target.session_id);
+                if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
+                    return None;
+                }
+                crate::automations::live_session_title(&repo, &coord_key.0, &coord_key.1)?;
+                (
                     coord_key,
-                    coord_ref,
-                ))
+                    format!("Automation: {}", target.automation_name),
+                    false,
+                )
+            };
+            let worker_ref = crate::ids::create_global_session_ref(
+                state.metadata.server_id.as_str(),
+                &caller_key.0,
+                &caller_key.1,
+            );
+            let target_ref = crate::ids::create_global_session_ref(
+                state.metadata.server_id.as_str(),
+                &target_key.0,
+                &target_key.1,
+            );
+            Some(WorkerOrigin {
+                worker_key: caller_key.clone(),
+                worker_ref,
+                thread_title,
+                target_key,
+                target_ref,
+                is_lead,
             })
-        } else {
-            None
-        };
+        })
+    } else {
+        None
+    };
     let effective_ref_owned: Option<String> = worker_origin
         .as_ref()
-        .map(|(_, _, _, _, coord_ref)| coord_ref.clone())
+        .map(|origin| origin.target_ref.clone())
         .or_else(|| session_ref.map(str::to_string));
     let effective_ref = effective_ref_owned.as_deref();
     let publisher = worker_origin
         .as_ref()
-        .map(|(_, _, _, coord_key, _)| coord_key.clone())
+        .map(|origin| origin.target_key.clone())
         .or(raw_publisher);
 
     // Coordinators v2: auto-assign fresh monotonic `Q<n>` tags for `tag="auto"` / `tag="Q?"` /
     // empty tags, AND automatically re-tag colliding question tags on worker-published pages so
     // parallel worker threads never collide or need `ghostex coordinator next-tag`.
     let (final_html, assigned_tags) = if let Some(key) = &publisher {
-        rewrite_question_tags_if_needed(state, key, html, source, worker_origin.is_some())
+        rewrite_question_tags_if_needed(state, key, html, source, worker_origin.is_some(), replaces)
     } else {
         (html.to_string(), Vec::new())
     };
     let tags = super::questions::page_tags(&final_html);
     if let (Some(key), false) = (&publisher, tags.is_empty()) {
-        if let Some(refusal) = taken_tag_refusal(state, key, &tags, source) {
+        if let Some(refusal) = taken_tag_refusal(state, key, &tags, source, replaces) {
             return Err(PublishError::Refused(refusal));
         }
     }
@@ -291,37 +396,38 @@ fn publish_page_detailed(
     if awaits_seen {
         let _ = note_awaits_seen(&state.paths.root_dir, &id);
     }
-    if let Some((worker_key, worker_ref, thread_title, coord_key, _)) = &worker_origin {
+    if let Some(origin) = &worker_origin {
         let from_thread = json!({
-            "projectId": worker_key.0,
-            "sessionId": worker_key.1,
-            "globalRef": worker_ref,
-            "title": thread_title,
+            "projectId": origin.worker_key.0,
+            "sessionId": origin.worker_key.1,
+            "globalRef": origin.worker_ref,
+            "title": origin.thread_title,
         });
-        let reply_ref = (!awaits_seen && !tags.is_empty()).then_some(worker_ref.as_str());
+        let reply_ref = (!awaits_seen && !tags.is_empty()).then_some(origin.worker_ref.as_str());
         let _ = note_thread_origin(&state.paths.root_dir, &id, from_thread, reply_ref);
-        crate::coordinators::note_thread_page_published(worker_key, &id, title, awaits_seen, &tags);
-        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-            let bucket = if awaits_seen || tags.is_empty() {
-                "Statuses".to_string()
-            } else {
-                format!("Pings ({})", tags.join(", "))
-            };
-            crate::coordinators::record_coordinator_digest(
-                &db,
-                coord_key,
-                &format!(
-                    "Thread \"{thread_title}\" published Live page \"{title}\" directly to {bucket} (id {})",
-                    &id[..id.len().min(8)]
-                ),
+        if !origin.is_lead {
+            crate::coordinators::note_thread_page_published(
+                &origin.worker_key,
+                &id,
+                title,
+                awaits_seen,
+                &tags,
             );
         }
     }
-    if let Some(source) = source {
-        super::retire::retire_earlier_from_same_file(state, &id, &source.to_string_lossy());
-    }
+    let mut auto_surfaced_in_inbox = false;
+    let mut replaced_ids: Vec<String> = Vec::new();
     if let Some(key) = &publisher {
+        let mut prior_published = Vec::new();
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            if worker_origin.is_none() && crate::coordinators::is_coordinator_v2(&db, key) {
+                auto_surfaced_in_inbox = true;
+            }
+            if source.is_some() {
+                prior_published = crate::session_chat_open_questions::read_published_page_ids(
+                    &db, &key.0, &key.1,
+                );
+            }
             // Remember that `key` published this page so gxserver can still put it in Needs you
             // if the agent ends its turn without pasting the ```visual block (Card 2).
             crate::session_chat_open_questions::note_published_page(state, &db, key, &id);
@@ -331,9 +437,170 @@ fn publish_page_detailed(
                 let _ = crate::session_needs_you::hold_tags(&db, key, highest);
             }
         }
-        // Trigger an immediate refresh when directly forwarded from a worker, plus the delayed
-        // refresh past idle grace so unpasted pages land in Inbox promptly.
-        if worker_origin.is_some() {
+        if source.is_some() {
+            replaced_ids.extend(
+                prior_published
+                    .iter()
+                    .filter(|old_id| {
+                        old_id.as_str() != id.as_str()
+                            && same_source_file(
+                                source,
+                                page_source_path(&state.paths.root_dir, old_id).as_deref(),
+                            )
+                    })
+                    .cloned(),
+            );
+        }
+        // Synchronously retire any earlier copy from the same file in this session's published
+        // list before announcing `id`, so republishing replaces the old Ping and card cleanly
+        // without a duplicate flash.
+        if let (Some(source), false) = (source, prior_published.is_empty()) {
+            super::retire::retire_earlier_in_candidates(
+                state,
+                &prior_published,
+                &id,
+                &source.to_string_lossy(),
+            );
+        }
+    }
+    let mut retired: Vec<Value> = Vec::new();
+    let mut retire_not_found: Vec<Value> = Vec::new();
+    let mut retire_forbidden: Vec<Value> = Vec::new();
+    if !replaces.is_empty() {
+        let filtered: Vec<String> = replaces
+            .iter()
+            .filter(|text| super::retire::page_id_of(text).as_deref() != Some(id.as_str()))
+            .cloned()
+            .collect();
+        if !filtered.is_empty() {
+            let report = match caller {
+                Some(principal) => super::retire::retire_for_caller(
+                    state,
+                    principal,
+                    &filtered,
+                    Some((&id, title)),
+                    false,
+                ),
+                None => {
+                    let ids: Vec<String> = filtered
+                        .iter()
+                        .filter_map(|text| super::retire::page_id_of(text))
+                        .collect();
+                    super::draft_carry::carry_to_replacement(&state.paths.root_dir, &ids, &id);
+                    super::retire::retire(state, &filtered)
+                }
+            };
+            retired = report["retired"].as_array().cloned().unwrap_or_default();
+            retire_not_found = report["notFound"].as_array().cloned().unwrap_or_default();
+            retire_forbidden = report["forbidden"].as_array().cloned().unwrap_or_default();
+            for item in &retired {
+                if let Some(old_id) = item.get("id").and_then(Value::as_str) {
+                    if !replaced_ids
+                        .iter()
+                        .any(|seen| seen.eq_ignore_ascii_case(old_id))
+                    {
+                        replaced_ids.push(old_id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    // Questions this page shares (same tag or issue number) with another unsent page of the chat
+    // open with the reader's answers to them (draft_carry.rs).
+    if let Some(key) = &publisher {
+        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            let mut candidates =
+                crate::session_chat_open_questions::read_published_page_ids(&db, &key.0, &key.1);
+            candidates.retain(|old_id| !replaced_ids.iter().any(|gone| gone == old_id));
+            super::draft_carry::carry_overlapping(&state.paths.root_dir, &candidates, &id);
+        }
+    }
+    // A page the user was waiting for leaves In progress now that it is shown
+    // (coordinators/coming_pages.rs). Run before `session_chat_open_questions::refresh` so
+    // `requested: true` is persisted onto the page record before the frame's `ResourceEntry` is
+    // built, and preserve `requested` across same-file and `--replaces` republishes (W151 Q1059).
+    let mut requested = replaced_ids
+        .iter()
+        .any(|old_id| is_requested_page(&state.paths.root_dir, old_id));
+    if let Some(key) = &publisher {
+        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            let is_lead_origin = worker_origin.as_ref().is_some_and(|origin| origin.is_lead);
+            if !is_lead_origin {
+                let settled_by_worker = worker_origin.as_ref().is_some_and(|origin| {
+                    crate::coordinators::note_page_shown(
+                        &db,
+                        &origin.worker_key,
+                        title,
+                        source,
+                        &id,
+                    )
+                });
+                let settled_by_owner = if !settled_by_worker {
+                    crate::coordinators::note_page_shown(&db, key, title, source, &id)
+                } else {
+                    false
+                };
+                if settled_by_worker || settled_by_owner {
+                    requested = true;
+                }
+                if requested {
+                    let _ = note_requested_page(&state.paths.root_dir, &id);
+                }
+            }
+            if let Some(origin) = worker_origin.as_ref().filter(|origin| !origin.is_lead) {
+                let bucket = if awaits_seen || tags.is_empty() {
+                    "Statuses".to_string()
+                } else {
+                    let tag_summary = match tags.as_slice() {
+                        [only] => only.clone(),
+                        [first, .., last] if tags.len() > 3 => {
+                            format!("{first} to {last}, {} questions", tags.len())
+                        }
+                        _ => tags.join(", "),
+                    };
+                    format!("Pings ({tag_summary})")
+                };
+                let url = format!("http://127.0.0.1:{}/visual/{id}", state.metadata.port);
+                let _ = crate::coordinators::attach_page_link_to_thread_item(
+                    &state.paths.root_dir,
+                    &db,
+                    &origin.target_key,
+                    &origin.worker_key,
+                    &url,
+                    &replaced_ids,
+                    &tags,
+                    awaits_seen,
+                );
+                if !replaced_ids.is_empty() {
+                    crate::coordinators::forget_unlinked_coordinator_pages(
+                        &db,
+                        &origin.target_key,
+                        &replaced_ids,
+                    );
+                }
+                let source_key = source.map(|path| super::source_key_of(&path.to_string_lossy()));
+                crate::coordinators::record_unlinked_coordinator_page(
+                    &db,
+                    &origin.target_key,
+                    crate::coordinators::PendingPageLink {
+                        id: id.clone(),
+                        title: title.to_string(),
+                        thread_title: origin.thread_title.clone(),
+                        bucket,
+                        url,
+                        source: source_key,
+                        requested,
+                        recorded_at: chrono::Utc::now()
+                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    },
+                );
+            }
+        }
+    }
+    if let Some(key) = &publisher {
+        // Trigger an immediate refresh when directly forwarded from a worker or published by a v2
+        // coordinator, plus the delayed refresh past idle grace so unpasted pages land promptly.
+        if worker_origin.is_some() || auto_surfaced_in_inbox {
             crate::session_chat_open_questions::refresh(state, &key.0, &key.1, None);
         }
         let refresh_state = Arc::clone(state);
@@ -350,20 +617,32 @@ fn publish_page_detailed(
             );
         });
     }
-    // A page the user was waiting for leaves their Being built list now that it is shown
-    // (coordinators/coming_pages.rs).
-    if let Some(key) = &publisher {
-        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-            crate::coordinators::note_page_shown(&db, key, title, source, &id);
-        }
+    // Cross-chat retirement: also retire earlier copies from the same file published by other
+    // sessions on a background thread (ordered by `createdAt` so retries never retire newer ones).
+    if let Some(source) = source {
+        super::retire::retire_earlier_from_same_file(state, &id, &source.to_string_lossy());
     }
-    let forwarded_to_coordinator = worker_origin.is_some();
-    let coordinator_ref = worker_origin.map(|(_, _, _, _, c)| c);
+    let forwarded_to_coordinator = worker_origin.as_ref().is_some_and(|o| !o.is_lead);
+    let forwarded_to_lead = worker_origin.as_ref().is_some_and(|o| o.is_lead);
+    let coordinator_ref = worker_origin
+        .as_ref()
+        .filter(|o| !o.is_lead)
+        .map(|o| o.target_ref.clone());
+    let lead_ref = worker_origin
+        .as_ref()
+        .filter(|o| o.is_lead)
+        .map(|o| o.target_ref.clone());
     Ok(PublishOutcome {
         id,
         forwarded_to_coordinator,
+        forwarded_to_lead,
+        auto_surfaced_in_inbox,
         coordinator_ref,
+        lead_ref,
         assigned_tags,
+        retired,
+        retire_not_found,
+        retire_forbidden,
     })
 }
 
@@ -376,6 +655,7 @@ fn rewrite_question_tags_if_needed(
     html: &str,
     source: Option<&std::path::Path>,
     retag_collisions: bool,
+    replaces: &[String],
 ) -> (String, Vec<String>) {
     if !html.contains("<gx-question") {
         return (html.to_string(), Vec::new());
@@ -386,7 +666,7 @@ fn rewrite_question_tags_if_needed(
     let existing = super::questions::page_tags(html);
     let has_collision = retag_collisions
         && !existing.is_empty()
-        && taken_tag_refusal(state, owner, &existing, source).is_some();
+        && taken_tag_refusal(state, owner, &existing, source, replaces).is_some();
     let has_placeholder = html.contains("tag=\"auto\"")
         || html.contains("tag='auto'")
         || html.contains("tag=\"AUTO\"")
@@ -433,7 +713,8 @@ fn rewrite_question_tags_if_needed(
                 || trimmed.eq_ignore_ascii_case("q?");
             let collides = retag_collisions
                 && !trimmed.is_empty()
-                && taken_tag_refusal(state, owner, &[trimmed.to_string()], source).is_some();
+                && taken_tag_refusal(state, owner, &[trimmed.to_string()], source, replaces)
+                    .is_some();
             if is_placeholder || collides {
                 if let Ok(num) = crate::session_needs_you::reserve_tag(&db, owner, floor) {
                     floor = floor.max(num);
@@ -479,6 +760,86 @@ fn rewrite_question_tags_if_needed(
             );
     }
     (out, assigned)
+}
+
+/// Rewrites colliding `<gx-question tag="Q<old>">` attributes (and matching `data-question`) on a
+/// stored page using `remap` (`UPPER_OLD -> UPPER_NEW`), saving atomically via `replace_page_html`
+/// so the question parser's `(len, mtime)` cache invalidates immediately.
+pub(crate) fn rewrite_stored_page_tags(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    remap: &std::collections::HashMap<String, String>,
+) -> Result<bool, String> {
+    if remap.is_empty() {
+        return Ok(false);
+    }
+    let Some(bytes) = super::store::read_page(gxserver_state_dir, id) else {
+        return Ok(false);
+    };
+    let html = String::from_utf8(bytes).map_err(|err| err.to_string())?;
+    let mut out = String::with_capacity(html.len() + 32);
+    let mut cursor = 0;
+    let mut applied: Vec<(String, String)> = Vec::new();
+    while let Some(rel) = html[cursor..].find("<gx-question") {
+        let start = cursor + rel;
+        let after = html.as_bytes().get(start + "<gx-question".len()).copied();
+        if !matches!(after, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')) {
+            out.push_str(&html[cursor..start + "<gx-question".len()]);
+            cursor = start + "<gx-question".len();
+            continue;
+        }
+        let Some(gt_rel) = html[start..].find('>') else {
+            break;
+        };
+        let end = start + gt_rel + 1;
+        out.push_str(&html[cursor..start]);
+        let tag_str = &html[start..end];
+        let mut replaced = tag_str.to_string();
+        if let Some((old_val, val_start, val_end)) = find_tag_attr_value(tag_str) {
+            let trimmed = old_val.trim();
+            let upper = trimmed.to_ascii_uppercase();
+            if let Some(new_tag) = remap.get(&upper) {
+                if !new_tag.eq_ignore_ascii_case(trimmed) {
+                    replaced = format!(
+                        "{}{}{}",
+                        &tag_str[..val_start],
+                        new_tag,
+                        &tag_str[val_end..]
+                    );
+                    applied.push((trimmed.to_string(), new_tag.clone()));
+                }
+            }
+        }
+        out.push_str(&replaced);
+        cursor = end;
+    }
+    if applied.is_empty() {
+        return Ok(false);
+    }
+    out.push_str(&html[cursor..]);
+    for (old_tag, new_tag) in applied {
+        out = out
+            .replace(
+                &format!("data-question=\"{old_tag}\""),
+                &format!("data-question=\"{new_tag}\""),
+            )
+            .replace(
+                &format!("data-question='{old_tag}'"),
+                &format!("data-question='{new_tag}'"),
+            );
+    }
+    let mtime = super::store::read_record(gxserver_state_dir, id)
+        .and_then(|rec| rec.get("sourceModifiedMs").and_then(Value::as_u64));
+    super::store::replace_page_html(gxserver_state_dir, id, &out, mtime).map_err(
+        |err| match err {
+            super::store::StoreAnswersError::NotFound => "page not found".to_string(),
+            super::store::StoreAnswersError::AlreadyAnswered(at) => {
+                format!("already answered at {at}")
+            }
+            super::store::StoreAnswersError::Io(io) => io.to_string(),
+        },
+    )?;
+    Ok(true)
 }
 
 fn has_question_without_tag(html: &str) -> bool {
@@ -558,7 +919,9 @@ pub(crate) struct PublishedPageSummary {
     pub(crate) title: String,
     pub(crate) tags: Vec<String>,
     pub(crate) awaits_seen: bool,
+    pub(crate) requested: bool,
     pub(crate) created_ms: Option<i64>,
+    pub(crate) imported_ms: Option<i64>,
     pub(crate) answered: bool,
     pub(crate) retired: bool,
     pub(crate) source_path: Option<String>,
@@ -566,30 +929,67 @@ pub(crate) struct PublishedPageSummary {
     pub(crate) immediate_surface: bool,
 }
 
-/// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
-/// created from a cover's link).
-pub(crate) fn published_page_summary(
+pub(crate) enum PublishedPageSummaryRead {
+    Found(PublishedPageSummary),
+    NotApplicable,
+    ReadFailed,
+}
+
+#[derive(Clone, Copy)]
+enum TagsReadMode {
+    /// Require `<id>.html` to be readable; return `ReadFailed` if HTML stat/read fails.
+    Checked,
+    /// Compatibility mode for existing `Option` callers: fall back to empty tags on HTML read
+    /// failure while still returning readable JSON metadata.
+    BestEffort,
+    /// Metadata-only: do not read `<id>.html` and leave `tags` empty.
+    Skip,
+}
+
+fn read_published_page_summary_with_mode(
     gxserver_state_dir: &std::path::Path,
     id: &str,
     project_id: &str,
     session_id: &str,
-) -> Option<PublishedPageSummary> {
-    let record = read_record(gxserver_state_dir, id)?;
+    tags_mode: TagsReadMode,
+) -> PublishedPageSummaryRead {
+    let record = match super::store::read_record_shared_checked(gxserver_state_dir, id) {
+        super::store::RecordRead::Found(record) => record,
+        super::store::RecordRead::Missing => return PublishedPageSummaryRead::NotApplicable,
+        super::store::RecordRead::ReadFailed => return PublishedPageSummaryRead::ReadFailed,
+    };
     if record.get("openedFromFile") == Some(&Value::Bool(true))
         || super::file_page::linked_from(&record).is_some()
     {
-        return None;
+        return PublishedPageSummaryRead::NotApplicable;
     }
-    let (project, session) = crate::agent_hooks::probing::parse_global_session_ref(
-        record.get("sessionRef").and_then(Value::as_str)?,
-    );
+    let Some(session_ref) = record.get("sessionRef").and_then(Value::as_str) else {
+        return PublishedPageSummaryRead::NotApplicable;
+    };
+    let (project, session) = crate::agent_hooks::probing::parse_global_session_ref(session_ref);
     if project.as_deref() != Some(project_id) || session.as_deref() != Some(session_id) {
-        return None;
+        return PublishedPageSummaryRead::NotApplicable;
     }
-    let html = read_page(gxserver_state_dir, id)
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .unwrap_or_default();
-    let tags = super::questions::page_tags(&html);
+    let tags = match tags_mode {
+        TagsReadMode::Checked => {
+            if let Some(indexed) =
+                super::store::indexed_question_tags(gxserver_state_dir, id, &record)
+            {
+                indexed
+            } else {
+                let Some(tags) = super::questions::stored_page_tags_checked(gxserver_state_dir, id)
+                else {
+                    return PublishedPageSummaryRead::ReadFailed;
+                };
+                tags
+            }
+        }
+        TagsReadMode::BestEffort => {
+            super::store::indexed_question_tags(gxserver_state_dir, id, &record)
+                .unwrap_or_else(|| super::questions::stored_page_tags(gxserver_state_dir, id))
+        }
+        TagsReadMode::Skip => Vec::new(),
+    };
     let title = record
         .get("title")
         .and_then(Value::as_str)
@@ -598,6 +998,11 @@ pub(crate) fn published_page_summary(
         .to_string();
     let created_ms = record
         .get("createdAt")
+        .and_then(Value::as_str)
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.timestamp_millis());
+    let imported_ms = record
+        .get("importedAt")
         .and_then(Value::as_str)
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp_millis());
@@ -610,22 +1015,80 @@ pub(crate) fn published_page_summary(
         .get("fromThread")
         .filter(|value| value.is_object())
         .cloned();
-    let immediate_surface = from_thread.is_some()
-        || record
-            .get(crate::coordinators::IMPORT_PAGE_MARK)
-            .is_some_and(Value::is_object);
-    Some(PublishedPageSummary {
+    let immediate_surface = from_thread.is_some();
+    PublishedPageSummaryRead::Found(PublishedPageSummary {
         id: id.to_string(),
         title,
         tags,
         awaits_seen: record.get("awaitsSeen") == Some(&Value::Bool(true)),
+        requested: record.get("requested") == Some(&Value::Bool(true)),
         created_ms,
+        imported_ms,
         answered: record.get("answeredAt").is_some_and(|at| !at.is_null()),
         retired: record.get("retiredAt").is_some_and(|at| !at.is_null()),
         source_path,
         from_thread,
         immediate_surface,
     })
+}
+
+/// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
+/// created from a cover's link), distinguishing transient record/HTML read failures from absent or
+/// non-applicable pages.
+pub(crate) fn read_published_page_summary(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    project_id: &str,
+    session_id: &str,
+) -> PublishedPageSummaryRead {
+    read_published_page_summary_with_mode(
+        gxserver_state_dir,
+        id,
+        project_id,
+        session_id,
+        TagsReadMode::Checked,
+    )
+}
+
+/// JSON-only metadata summary of `id` if it was published by `(project_id, session_id)` without
+/// reading `<id>.html` (`tags` is left empty). Used by metadata-only flows such as scope-bump
+/// review retirement so transient HTML failures cannot skip retiring a stale review.
+pub(crate) fn published_page_metadata(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    project_id: &str,
+    session_id: &str,
+) -> Option<PublishedPageSummary> {
+    match read_published_page_summary_with_mode(
+        gxserver_state_dir,
+        id,
+        project_id,
+        session_id,
+        TagsReadMode::Skip,
+    ) {
+        PublishedPageSummaryRead::Found(summary) => Some(summary),
+        PublishedPageSummaryRead::NotApplicable | PublishedPageSummaryRead::ReadFailed => None,
+    }
+}
+
+/// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or
+/// created from a cover's link).
+pub(crate) fn published_page_summary(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    project_id: &str,
+    session_id: &str,
+) -> Option<PublishedPageSummary> {
+    match read_published_page_summary_with_mode(
+        gxserver_state_dir,
+        id,
+        project_id,
+        session_id,
+        TagsReadMode::BestEffort,
+    ) {
+        PublishedPageSummaryRead::Found(summary) => Some(summary),
+        PublishedPageSummaryRead::NotApplicable | PublishedPageSummaryRead::ReadFailed => None,
+    }
 }
 
 fn same_source_file(source: Option<&std::path::Path>, other: Option<&str>) -> bool {
@@ -666,6 +1129,7 @@ fn taken_tag_refusal(
     key: &(String, String),
     tags: &[String],
     source: Option<&std::path::Path>,
+    replaces: &[String],
 ) -> Option<String> {
     let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
     let todos = crate::session_needs_you::todo_tags(&db, key);
@@ -687,6 +1151,24 @@ fn taken_tag_refusal(
     // Also allow republishing an earlier unanswered page in the transcript from the exact same
     // file when it was published before `sessionChatPublishedPages` existed.
     let mut same_file_open_tags = same_file_open_tags;
+    // A page named by `--replaces` is retired right after this one is stored, so its open tags
+    // pass to the new page instead of making it take new numbers (the reader's answers follow
+    // them, draft_carry.rs).
+    //
+    // CDXC:SessionChat 2026-12-10 WHY:
+    // The tag check ran before the replaced page was retired, so a worker's updated Triage page always took brand-new Q numbers for the same issues; the replaced page's tags are its own.
+    let replaced_open: Vec<String> = replaces
+        .iter()
+        .filter_map(|text| super::retire::page_id_of(text))
+        .filter(|old_id| !super::questions::page_answered(&state.paths.root_dir, old_id))
+        .collect();
+    for old_id in &replaced_open {
+        same_file_open_tags.extend(
+            super::questions::stored_page_tags(&state.paths.root_dir, old_id)
+                .into_iter()
+                .map(|tag| tag.to_ascii_uppercase()),
+        );
+    }
     if let Some(src) = source {
         let entries = crate::session_chat_resources::read_entries(&db, &key.0, &key.1);
         for entry in entries {
@@ -718,6 +1200,7 @@ fn taken_tag_refusal(
             }
             if let Some(other) = published.iter().find(|page| {
                 !page.retired
+                    && !replaced_open.iter().any(|old_id| old_id == &page.id)
                     && (page.answered || !same_source_file(source, page.source_path.as_deref()))
                     && page.tags.iter().any(|t| t.eq_ignore_ascii_case(&upper))
             }) {

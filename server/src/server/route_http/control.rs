@@ -7,7 +7,7 @@ use crate::{
     extensions::handle_extensions_http,
     feedback::{
         handle_feedback_brief_http, handle_feedback_http, handle_start_feedback_agent_http,
-        FEEDBACK_BRIEF_ENDPOINT,
+        FEEDBACK_BRIEF_ENDPOINT, FEEDBACK_COMMENT_ENDPOINT,
     },
     protocol::rpc_success,
     remote_access::handle_remote_access_http,
@@ -33,6 +33,65 @@ pub(super) async fn route_control_http(
             StatusCode::OK,
             create_authenticated_health(&state),
         ),
+        crate::connected_computers::probe::ENDPOINT => {
+            crate::connected_computers::probe::answer(&caller, &state, request_id, &body_json).await
+        }
+        crate::connected_computers::agent_trial::ENDPOINT => {
+            // Only a fresh confirmation from the same direct user principal may start a turn.
+            if body_json["params"]["confirmedAgentTrial"].as_str()
+                != Some(state.metadata.server_id.as_str())
+                || !crate::connected_computers::agent_trial::consume(
+                    &caller,
+                    &body_json["params"]["confirmation"],
+                )
+            {
+                return Ok(crate::connected_computers::peer_refusal(
+                    "forbidden",
+                    "Confirm on the connected owner device.".into(),
+                    request_id,
+                ));
+            }
+            let result = crate::connected_computers::agent_trial::once().await;
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, json!({"trialResult":result})),
+            )
+        }
+        crate::connected_computers::checks::ENDPOINT => {
+            if !caller.is_users_own_caller() {
+                return Ok(crate::connected_computers::peer_refusal(
+                    "forbidden",
+                    "Only your own devices can check connections.".into(),
+                    request_id,
+                ));
+            }
+            match crate::connected_computers::checks::report(
+                state.clone(),
+                body_json["params"]["check"] == true,
+            )
+            .await
+            {
+                Ok(mut report) => {
+                    if report["checked"] == true && body_json["params"]["offerTrial"] == true {
+                        if let Some(key) = crate::connected_computers::agent_trial::offer(&caller) {
+                            report["agentTrial"] = json!(true);
+                            report["confirmation"] = json!(key);
+                        }
+                    }
+                    routed_json(
+                        Some(endpoint.path),
+                        StatusCode::OK,
+                        rpc_success(request_id, report),
+                    )
+                }
+                Err(message) => domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::bad_request(message),
+                ),
+            }
+        }
         crate::tray::TRAY_STATUS_ENDPOINT => {
             if !caller.is_owner_device() {
                 return Ok(domain_error_response(
@@ -96,9 +155,21 @@ pub(super) async fn route_control_http(
         super::telemetry_http::TELEMETRY_PREVIEW_ENDPOINT => {
             handle_telemetry_preview_http(&state, &caller, endpoint.path, request_id).await
         }
-        "/api/queryLogs" => handle_query_logs_http(&state, endpoint.path, request_id, &body_json),
-        "/api/draftFeedback" | "/api/sendFeedback" => {
-            handle_feedback_http(endpoint.path, request_id, &body_json).await
+        // Reads and filters the support log file: off the async workers.
+        "/api/queryLogs" => {
+            crate::server::blocking_section(|| {
+                handle_query_logs_http(&state, endpoint.path, request_id, &body_json)
+            })
+            .await
+        }
+        "/api/draftFeedback" | "/api/sendFeedback" | FEEDBACK_COMMENT_ENDPOINT => {
+            handle_feedback_http(
+                state.paths.app_state_dir.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
         }
         crate::agent_memory::AGENT_MEMORY_ENDPOINT => {
             match crate::domain::read_domain_rpc_params(&body_json) {
@@ -118,6 +189,37 @@ pub(super) async fn route_control_http(
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
                 Ok(params) => {
                     match crate::machine_extensions::dispatch(&state, &caller, &params).await {
+                        Ok(result) => routed_json(
+                            Some(endpoint.path),
+                            StatusCode::OK,
+                            rpc_success(request_id, result),
+                        ),
+                        Err(error) => domain_error_response(endpoint.path, request_id, error),
+                    }
+                }
+            }
+        }
+        crate::accounts::hub::setup::ENDPOINT => {
+            match crate::domain::read_domain_rpc_params(&body_json) {
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+                Ok(params) => {
+                    match crate::accounts::hub::setup::dispatch(&state, &caller, &params).await {
+                        Ok(result) => routed_json(
+                            Some(endpoint.path),
+                            StatusCode::OK,
+                            rpc_success(request_id, result),
+                        ),
+                        Err(error) => domain_error_response(endpoint.path, request_id, error),
+                    }
+                }
+            }
+        }
+        crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT => {
+            match crate::domain::read_domain_rpc_params(&body_json) {
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+                Ok(params) => {
+                    match crate::remote_screen::remote_screen_switch(&state, &caller, &params).await
+                    {
                         Ok(result) => routed_json(
                             Some(endpoint.path),
                             StatusCode::OK,
@@ -149,6 +251,10 @@ pub(super) async fn route_control_http(
         }
         "/api/startFeedbackAgent" => {
             handle_start_feedback_agent_http(&state, endpoint.path, request_id, &body_json).await
+        }
+        crate::feedback::FEEDBACK_AGENT_OPTIONS_ENDPOINT => {
+            crate::feedback::handle_feedback_agent_options_http(&state, endpoint.path, request_id)
+                .await
         }
         FEEDBACK_BRIEF_ENDPOINT => {
             handle_feedback_brief_http(&state, endpoint.path, request_id, &body_json)
@@ -192,7 +298,9 @@ pub(super) async fn route_control_http(
         | "/api/computerPairingStatus"
         | "/api/cancelComputerPairing"
         | crate::remote_access::connect_back::SIGN_CONNECT_BACK_ENDPOINT
+        | "/api/signManagerEnroll"
         | crate::remote_access::connect_back::CONNECT_BACK_ENDPOINT
+        | crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT
         | "/api/pairedDeviceSeen"
         | "/api/easyConnectAddresses"
         | crate::remote_access::EASY_CONNECT_CLIENT_KEY_ENDPOINT
@@ -202,6 +310,16 @@ pub(super) async fn route_control_http(
         | crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT
         | crate::remote_access::computer_link_keys::EASY_CONNECT_LINK_KEY_ENDPOINT => {
             handle_remote_access_http(&state, &caller, endpoint.path, request_id, &body_json).await
+        }
+        path if crate::storage_extension::STORAGE_ENDPOINTS.contains(&path) => {
+            crate::storage_extension::handle_storage_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
         }
         path if super::COLLAB_ENDPOINTS.contains(&path) => {
             super::handle_collab_http(&state, &caller, endpoint.path, request_id, &body_json).await
@@ -220,6 +338,12 @@ pub(super) async fn route_control_http(
             super::handle_autopilot_http(&state, &caller, endpoint.path, request_id, &body_json)
                 .await
         }
+        super::AGENT_DEFAULT_MODEL_MENU_ENDPOINT => {
+            super::handle_agent_default_model_menu_http(endpoint.path, request_id, &body_json).await
+        }
+        super::TITLE_AGENT_MENU_ENDPOINT => {
+            super::handle_title_agent_menu_http(&state, endpoint.path, request_id, &body_json).await
+        }
         crate::languages::LANGUAGES_ENDPOINT => {
             crate::languages::handle_http(endpoint.path, request_id, &body_json).await
         }
@@ -232,6 +356,9 @@ pub(super) async fn route_control_http(
                 &body_json,
             )
             .await
+        }
+        crate::docs_site::DOCS_ENDPOINT => {
+            crate::docs_site::handle_http(&state.paths, endpoint.path, request_id, &body_json).await
         }
         crate::boosts::BOOSTS_ENDPOINT => {
             super::handle_boosts_http(&state, endpoint.path, request_id, &body_json).await
@@ -320,6 +447,29 @@ pub(super) async fn route_control_http(
         }
         crate::extensions::ext_api::PAGE_TOKEN_RPC_ENDPOINT => {
             crate::extensions::ext_api::handle_page_token_rpc(
+                state.clone(),
+                &caller,
+                endpoint.path,
+                request_id,
+                body_json,
+            )
+            .await
+        }
+        crate::extensions::script::routes::ACTION_RPC_ENDPOINT
+        | crate::extensions::script::routes::SLOT_MESSAGE_RPC_ENDPOINT
+        | crate::extensions::script::routes::SLOT_PAGE_RPC_ENDPOINT => {
+            crate::extensions::script::routes::handle_chat_extension_rpc(
+                state.clone(),
+                &caller,
+                endpoint.path,
+                request_id,
+                body_json,
+            )
+            .await
+        }
+        crate::extensions::script::LOGS_RPC_ENDPOINT
+        | crate::extensions::script::DEV_RPC_ENDPOINT => {
+            crate::extensions::script::handle_script_cli_rpc(
                 state.clone(),
                 &caller,
                 endpoint.path,

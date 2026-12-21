@@ -268,18 +268,18 @@ pub(super) struct SnapshotInput<'a> {
     pub(super) now_ms: u64,
 }
 
-/// Builds the list the renderer draws from the view model and the menus.
-pub(super) fn snapshot_from_view(
+/// Builds only the `groups` (and their rows) from a view and cache, skipping collections,
+/// more-menu, spaces, machines and chiefs. Used by Unified sidebar lanes, which discard everything
+/// outside `groups`.
+pub(super) fn snapshot_groups_from_view(
     view: &SidebarView,
     input: &SnapshotInput<'_>,
     cache: &mut SnapshotCache,
-) -> NativeSidebarSnapshot {
+) -> Vec<NativeSidebarGroup> {
     let SnapshotInput { menus, now_ms, .. } = *input;
 
     let started = web_time::Instant::now();
     cache.phases = InstallPhases::default();
-    // Compared before it is built, so a hit does not clone the settings, the hidden items and the
-    // host's agent and command lists on every install just to throw them away.
     let context = menus.context_fingerprint();
     let same_key = cache.key.as_ref().is_some_and(|key| {
         key.context == context
@@ -337,6 +337,17 @@ pub(super) fn snapshot_from_view(
         .retain(|group_id, _| drawn.contains(group_id.as_str()));
     cache.phases.groups_us =
         (phase.elapsed().as_micros() as u64).saturating_sub(cache.phases.rows_us);
+    groups
+}
+
+/// Builds the list the renderer draws from the view model and the menus.
+pub(super) fn snapshot_from_view(
+    view: &SidebarView,
+    input: &SnapshotInput<'_>,
+    cache: &mut SnapshotCache,
+) -> NativeSidebarSnapshot {
+    let groups = snapshot_groups_from_view(view, input, cache);
+    let menus = input.menus;
     let phase = web_time::Instant::now();
     let collections: Vec<NativeSidebarCollection> = view
         .collections
@@ -423,6 +434,8 @@ pub(super) fn snapshot_from_view(
         bots_mode: view.bots_mode,
         autopilot_available: view.autopilot_available,
         autopilot_mode: view.autopilot_mode,
+        gbots_available: view.gbots_available,
+        gbots_mode: view.gbots_mode,
         autopilot_needs_you: view.autopilot_counts.approval_count
             + view.autopilot_counts.question_count
             + view.autopilot_counts.failed_count
@@ -587,6 +600,13 @@ fn native_group(
             .project_context
             .as_ref()
             .and_then(|project| project.folder_problem.clone()),
+        folders: core.project_context.as_ref().and_then(|project| {
+            crate::app::native_sidebar::project_folders::NativeProjectFolders::from_project(
+                &core.group_id,
+                project,
+            )
+        }),
+        folders_expanded: core.folders_expanded,
         project_context: project_context(group),
         remote_machine_context: core.remote_machine.as_ref().map(|remote| {
             let mut context = json!({
@@ -698,7 +718,7 @@ fn project_context(group: &GroupView) -> Option<Value> {
         // New bot's "A copy of" names this bot's profile (new_bot_modal_lifecycle.rs).
         object.insert("botProfile".to_string(), Value::String(profile.clone()));
     }
-    // A GBot's look, which Main Hub's GBots section draws its row from (native_sidebar/gbots_rows.rs).
+    // A GBot's look, which the GBots space draws its row from (native_sidebar/gbots_rows.rs).
     if let Some(gbot) = &context.gbot {
         object.insert(
             "gbot".to_string(),
@@ -970,6 +990,19 @@ fn build_session(
     if row.opened_by_chief {
         details.insert("openedByChief".to_string(), Value::Bool(true));
     }
+    // Its GBot's main chat and what the bot said last (native_sidebar/gbots_rows.rs).
+    if row.gbots_main {
+        details.insert("gbotsMain".to_string(), Value::Bool(true));
+    }
+    if let Some((text, at)) = &row.gbots_last_message {
+        details.insert("gbotsLastMessage".to_string(), Value::String(text.clone()));
+        if let Some(at) = at {
+            details.insert("gbotsLastMessageAt".to_string(), Value::from(*at));
+        }
+    }
+    if let Some(at) = row.timing.last_interaction_ms {
+        details.insert("lastInteractionMs".to_string(), Value::from(at));
+    }
     // The coordinator tree (gx-core `RowNesting`), drawn by native_sidebar/threads.rs.
     if row.is_coordinator {
         details.insert("isCoordinator".to_string(), Value::Bool(true));
@@ -1023,6 +1056,9 @@ fn build_session(
         "machineShortName",
         row.machine_short_name.clone(),
     );
+    // The project of a thread drawn under a coordinator of another project (gx-core
+    // `sidebar_view/thread_fold.rs`), drawn by native_sidebar/threads.rs.
+    insert_optional(&mut details, "threadProject", row.thread_project.clone());
     // The worktree of a session its parent project lists (gx-core `sidebar_view/worktree_fold.rs`),
     // drawn by native_sidebar/threads.rs.
     if let Some(worktree) = &row.worktree {

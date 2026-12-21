@@ -301,17 +301,16 @@ impl GhostexGpuiApp {
             }
         }
         refresh_gpui_visual_settings(settings_snapshot);
-        crate::app::view_retention::apply_view_retention_after_settings_change(
-            settings_snapshot,
-            cx,
-        );
         apply_gpui_component_theme(cx);
         crate::ui_fonts::apply_fonts(settings_snapshot.object(), cx);
         self.native_kanban_notify_appearance(cx);
         self.native_automate_notify_appearance(cx);
         self.native_bot_feed_notify_appearance(cx);
         self.native_docs_notify_appearance(cx);
-        self.refresh_sidebar_runtime_settings_from_shared_settings(settings_snapshot, cx);
+        if !self.refresh_sidebar_runtime_settings_from_shared_settings(settings_snapshot, cx) {
+            self.gx_store_sync_remote_clients(true, cx);
+            self.gx_store_poll_menu_host(true, cx);
+        }
         self.coerce_active_mode_to_available_project_context(cx);
         self.prune_project_workarea_runtime_cef_surfaces_for_current_gates(cx);
         self.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);

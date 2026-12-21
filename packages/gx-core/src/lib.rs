@@ -68,6 +68,7 @@ mod sidebar_ui;
 mod sidebar_view;
 pub mod test_files;
 pub mod unified_sidebar;
+pub mod user_presence;
 mod workspace_groups;
 
 pub use crate::active_project_context::{
@@ -121,7 +122,10 @@ pub use crate::notification_feeds::{
     merged_notification_feed_jump_target, merged_notification_feed_message,
     notification_feed_item_machine, MachineNotificationFeed, NotificationFeedTab,
 };
-pub use crate::overlay::{SessionPatch, RENAME_PATCH_TTL_MS};
+pub use crate::overlay::{
+    build_pending_presentation_session, is_pending_session_id, PendingSession, SessionPatch,
+    PENDING_SESSION_ID_PREFIX, RENAME_PATCH_TTL_MS,
+};
 pub use crate::presentation_store::{
     json_stringify, snapshot_storage_json, LoadedPresentation, MachinePresentation,
     PresentationState, PresentationStore, SideState, SideStateUpdate, SnapshotOrigin,
@@ -226,24 +230,26 @@ pub use crate::sidebar_drag::{
     plan_merged_project_order_write, plan_new_project_placement, plan_new_project_space_membership,
     plan_order_write, plan_pinned_reorder, plan_project_move, plan_project_order_write,
     plan_section_move, plan_session_drop, plan_session_move, project_body_drop_command,
-    project_drop_command, project_drop_landing, sidebar_group_membership,
-    sidebar_project_group_order, AddedProjectPlacement, NewProjectPlaceChoice, NewProjectPlacement,
-    OrderWrite, OrderWritePlan, PinnedReorder, ProjectMovePlan, ProjectWrite, SessionDrop,
-    SessionHandoffCheck, SessionHandoffDrop, SessionMovePlan, ORDER_WRITE_MESSAGE_TYPES,
-    PROJECT_MOVE_COMMAND_TYPES, PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_LIST_END,
+    project_drop_command, project_drop_landing, project_list_end_drop_command,
+    sidebar_group_membership, sidebar_project_group_order, AddedProjectPlacement,
+    NewProjectPlaceChoice, NewProjectPlacement, OrderWrite, OrderWritePlan, PinnedReorder,
+    ProjectMovePlan, ProjectWrite, SessionDrop, SessionHandoffCheck, SessionHandoffDrop,
+    SessionMovePlan, ORDER_WRITE_MESSAGE_TYPES, PROJECT_MOVE_COMMAND_TYPES,
+    PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_LIST_END,
 };
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,
-    agent_logo_svg, colored_agent_logo, hover_slots, hover_strip, machine_workspace_menu,
-    menu_to_json, more_menu_row_rail_key, project_header_actions, unified_default_hover_buttons,
-    unified_delete_worktree_menu, unified_hover_buttons, without_project_rename, workspace_menu,
-    workspace_switch_target, FocusedSessionMenuAction, HeaderCommand, HoverAction, HoverSlot,
-    HoverStrip, LauncherAgent, MenuCommand, MenuGroup, MenuHost, MenuItem, MenuOpenTarget,
-    MenuSecondary, MenuSplit, SessionActions, SidebarMenus, ADD_PROJECT_ACTION,
-    CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON, COMMANDS_ACTION, EXPAND_ALL_ICON,
-    MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE,
-    MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS,
-    SHOW_ONLY_TAGGED_LABEL, SNOOZE_PICK_TIME_ACTION, UNIFIED_TOGGLE_GROUPS_ACTION,
+    agent_logo_svg, colored_agent_logo, folder_display_name, hover_slots, hover_strip,
+    machine_workspace_menu, menu_to_json, more_menu_row_rail_key, project_folder_menu,
+    project_header_actions, unified_default_hover_buttons, unified_delete_worktree_menu,
+    unified_hover_buttons, without_project_rename, workspace_menu, workspace_switch_target,
+    FocusedSessionMenuAction, HeaderCommand, HoverAction, HoverSlot, HoverStrip, LauncherAgent,
+    MachineLauncher, MenuCommand, MenuGroup, MenuHost, MenuItem, MenuOpenTarget, MenuSecondary,
+    MenuSplit, SessionActions, SidebarMenus, ADD_PROJECT_ACTION, CLONE_PROJECT_ON_MACHINE,
+    COLLAPSE_ALL_ICON, COMMANDS_ACTION, EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS,
+    MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES,
+    NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS, SHOW_ONLY_TAGGED_LABEL,
+    SNOOZE_PICK_TIME_ACTION, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).
@@ -258,8 +264,8 @@ pub mod session_menu_layout {
 /// A menu's quick row on a menu too narrow for all its tiles (sidebar_menu/quick_fit.rs).
 pub mod quick_tiles {
     pub use crate::sidebar_menu::{
-        fit_quick_rows, is_quick_overflow, quick_tiles_that_fit, QUICK_TILE_GAP,
-        QUICK_TILE_MIN_WIDTH,
+        fit_quick_rows, is_quick_overflow, quick_tiles_that_fit, quick_tiles_that_fit_at,
+        QUICK_TILE_GAP, QUICK_TILE_MIN_WIDTH,
     };
 }
 pub use crate::sidebar_menu::{
@@ -279,33 +285,34 @@ pub use crate::sidebar_view::project_sidebar_icon_data_url;
 pub use crate::sidebar_view::MergedProjectRow;
 pub use crate::sidebar_view::{
     armed_actions_by_session, close_project_group_is_active, close_project_successor_candidates,
-    close_project_successor_group_order, first_awake_successor_session_id, is_awake_successor_row,
-    link_chips_that_fit, machine_state_copy, machine_state_is_busy, machine_state_is_failure,
-    machine_state_short_word, machine_tab_layout, machine_tab_reveal_offset,
-    machine_tabs_out_of_view, plan_space_sleep, plan_space_switch_restore, project_machine_key,
-    project_slot_plan, rename_shake_key, rendered_session_ids, reveal_plan, session_is_snoozed,
-    session_slot_plan, space_for_focused_row, space_landing_project_ids, ArmedAction, CleanupKept,
+    close_project_successor_group_order, first_awake_successor_session_id, has_armed_actions,
+    is_awake_successor_row, link_chips_that_fit, machine_state_copy, machine_state_is_busy,
+    machine_state_is_failure, machine_state_short_word, machine_tab_layout,
+    machine_tab_reveal_offset, machine_tabs_out_of_view, plan_space_sleep,
+    plan_space_switch_restore, project_machine_key, project_slot_plan, rename_shake_key,
+    rendered_session_ids, reveal_plan, session_is_snoozed, session_slot_plan,
+    space_for_focused_row, space_landing_project_ids, ArmedAction, CleanupKept,
     CloseAfterDoneInput, Collection, CollectionView, CollectionsState, CoordinatorBadge,
     CoordinatorBadgeTone, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, DelayedSendInput,
-    DelayedSendView, DropLanding, DropWrites, EmptyState, FocusedRowSpace, FoldedStatus,
-    FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, GroupView, LabelDeadline,
-    MachineChip, MachineFold, MachineNotice, MachineSummary, MachineTabInput, MachineTabLayout,
-    MachineTabView, NeedsYou, OrderItem, OrderKind, PinnedSessionOrder, ProjectContextView,
-    ProjectCopy, ProjectDiffStats, ProjectDropLanding, ProjectDropRow, ProjectSlotPlan,
-    ProjectTooltip, ProjectTooltipPart, ProjectTooltipRow, ProjectTooltipTone, RemoteMachineView,
-    RowNesting, RowWorktree, SectionCollapse, SectionId, SectionView, SessionLink,
-    SessionLinkGlyph, SessionLinkKind, SessionLinkTone, SessionLinks, SessionLinksBadge,
-    SessionLinksChatPill, SessionLinksDisplay, SessionLinksRow, SessionMenuFacts, SessionRow,
-    SessionSlotPlan, SessionSortMode, SessionTiming, SessionView, SessionWork, ShowAllProjectsRow,
-    SidebarCollapseState, SidebarHiddenItems, SidebarHostInputs, SidebarInputs, SidebarMode,
-    SidebarRevealPlan, SidebarSettings, SidebarUiState, SidebarUpdateWork, SidebarView,
-    SidebarViewModel, Space, SpaceSleepPlan, SpaceSleepPlans, SpaceSleepScope, SpaceSwitchFocus,
-    SpaceView, SpacesState, SuggestedSessionLink, TagListItem, TagListItemKind, TagPresentation,
-    ThreadTally, TreeDropTarget, UnavailableState, WorkGithubIssue, WorkLinearIssue,
-    WorkLinearProject, WorkPullRequest, WorktreeView, ACTIVE_RECENT_MS, ACTIVE_SPACE_ID,
-    ACTIVE_SPACE_LABEL, ARMED_ACTION_CLOSE_AFTER_DONE, ARMED_ACTION_DELAYED_SEND,
-    DAEMON_RETRY_INTERVAL_MS, LOCAL_MACHINE_ID, MACHINE_STATE_CONNECTED, OTHER_SPACE_ID,
-    RENAME_SHAKE_FRESH_MS, SERVICE_START_FAILED_TITLE, SESSIONS_LOADING_DETAIL,
+    DelayedSendView, DropLanding, DropWrites, EmptyState, ExtensionDock, FocusedRowSpace,
+    FoldedStatus, FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, GroupView,
+    LabelDeadline, MachineChip, MachineFold, MachineNotice, MachineSummary, MachineTabInput,
+    MachineTabLayout, MachineTabView, NeedsYou, OrderItem, OrderKind, PinnedSessionOrder,
+    ProjectContextView, ProjectCopy, ProjectDiffStats, ProjectDropLanding, ProjectDropRow,
+    ProjectSlotPlan, ProjectTooltip, ProjectTooltipPart, ProjectTooltipRow, ProjectTooltipTone,
+    RemoteMachineView, RowNesting, RowWorktree, SectionCollapse, SectionId, SectionView,
+    SessionLink, SessionLinkGlyph, SessionLinkKind, SessionLinkTone, SessionLinks,
+    SessionLinksBadge, SessionLinksChatPill, SessionLinksDisplay, SessionLinksRow,
+    SessionMenuFacts, SessionRow, SessionSlotPlan, SessionSortMode, SessionTiming, SessionView,
+    SessionWork, ShowAllProjectsRow, SidebarCollapseState, SidebarHiddenItems, SidebarHostInputs,
+    SidebarInputs, SidebarMode, SidebarRevealPlan, SidebarSettings, SidebarUiState,
+    SidebarUpdateWork, SidebarView, SidebarViewModel, Space, SpaceSleepPlan, SpaceSleepPlans,
+    SpaceSleepScope, SpaceSwitchFocus, SpaceView, SpacesState, SuggestedSessionLink, TagListItem,
+    TagListItemKind, TagPresentation, ThreadTally, TreeDropTarget, UnavailableState,
+    WorkGithubIssue, WorkLinearIssue, WorkLinearProject, WorkPullRequest, WorktreeView,
+    ACTIVE_RECENT_MS, ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL, ARMED_ACTION_CLOSE_AFTER_DONE,
+    ARMED_ACTION_DELAYED_SEND, DAEMON_RETRY_INTERVAL_MS, LOCAL_MACHINE_ID, MACHINE_STATE_CONNECTED,
+    OTHER_SPACE_ID, RENAME_SHAKE_FRESH_MS, SERVICE_START_FAILED_TITLE, SESSIONS_LOADING_DETAIL,
     SESSIONS_LOADING_TITLE, SUGGESTED_SHOWN_FIRST, THIS_COMPUTER_NOTICE_STATE, UNTAGGED_TAG_FILTER,
 };
 pub use crate::sidebar_view::{

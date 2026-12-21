@@ -1,8 +1,9 @@
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
-    time::UNIX_EPOCH,
+    sync::{Arc, Mutex, OnceLock},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use rand::TryRng;
@@ -26,14 +27,71 @@ pub(super) fn visual_pages_dir(gxserver_state_dir: &Path) -> PathBuf {
 /// User chose: a published page is deleted 90 days after it was published, with its record and its card picture; its card in an old chat then no longer opens.
 const PAGE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(90 * crate::storage_cleanup::DAY.as_secs());
+/// CDXC:ServerDaemon 2026-12-16 DECISION (Q1711):
+/// Retired/superseded pages (`retiredAt` present in `<id>.json`) are deleted 7 days after
+/// retirement, and card preview thumbnails expire after 14 days (regenerated if the page is
+/// reopened).
+const RETIRED_PAGE_MAX_AGE: std::time::Duration =
+    std::time::Duration::from_secs(7 * crate::storage_cleanup::DAY.as_secs());
+const THUMBNAIL_MAX_AGE: std::time::Duration =
+    std::time::Duration::from_secs(14 * crate::storage_cleanup::DAY.as_secs());
+const THUMBNAIL_EXTENSIONS: [&str; 6] = [
+    "png",
+    "dark.png",
+    "light.png",
+    "webp",
+    "dark.webp",
+    "light.webp",
+];
+const ALL_PAGE_EXTENSIONS: [&str; 8] = [
+    "html",
+    "json",
+    "png",
+    "dark.png",
+    "light.png",
+    "webp",
+    "dark.webp",
+    "light.webp",
+];
 
-/// Deletes every page published more than [`PAGE_MAX_AGE`] ago (`<id>.html`, `<id>.json`,
-/// `<id>.png`), measured from the page file, which is written once when the page is published.
+fn retired_past_limit(record_path: &Path, now: SystemTime) -> bool {
+    let Ok(bytes) = fs::read(record_path) else {
+        return false;
+    };
+    let Ok(record) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    let Some(raw) = record.get("retiredAt").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(raw) else {
+        return false;
+    };
+    let Ok(millis) = u64::try_from(parsed.timestamp_millis()) else {
+        return false;
+    };
+    let retired_at = UNIX_EPOCH + std::time::Duration::from_millis(millis);
+    now.duration_since(retired_at)
+        .is_ok_and(|age| age > RETIRED_PAGE_MAX_AGE)
+}
+
+fn thumbnail_page_id(file_name: &str) -> Option<&str> {
+    THUMBNAIL_EXTENSIONS.iter().find_map(|ext| {
+        file_name
+            .strip_suffix(ext)
+            .and_then(|rest| rest.strip_suffix('.'))
+            .filter(|id| is_page_id(id))
+    })
+}
+
+/// Deletes pages published more than [`PAGE_MAX_AGE`] ago (90 days), retired pages more than
+/// [`RETIRED_PAGE_MAX_AGE`] after retirement (7 days), and preview thumbnails older than
+/// [`THUMBNAIL_MAX_AGE`] (14 days) on surviving pages, plus orphaned thumbnails.
 pub(crate) fn prune_old_pages(
     gxserver_state_dir: &Path,
     now: std::time::SystemTime,
 ) -> crate::storage_cleanup::Tally {
-    use crate::storage_cleanup::{is_older, remove_file, Since, Tally};
+    use crate::storage_cleanup::{is_older, remove_file, Since, Tally, DAY};
     let dir = visual_pages_dir(gxserver_state_dir);
     let mut tally = Tally::default();
     let Ok(entries) = fs::read_dir(&dir) else {
@@ -42,20 +100,51 @@ pub(crate) fn prune_old_pages(
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut html_pages: Vec<(String, PathBuf)> = Vec::new();
+    let mut stray_thumbnails: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(id) = name.strip_suffix(".html").filter(|id| is_page_id(id)) else {
-            continue;
-        };
-        let page = entry.path();
+        if let Some(id) = name.strip_suffix(".html").filter(|id| is_page_id(id)) {
+            html_pages.push((id.to_string(), entry.path()));
+        } else if let Some(id) = thumbnail_page_id(&name) {
+            stray_thumbnails.push((id.to_string(), entry.path()));
+        }
+    }
+    let mut surviving_ids = std::collections::HashSet::new();
+    for (id, page) in html_pages {
         let old = fs::metadata(&page)
             .is_ok_and(|metadata| is_older(&metadata, Since::Modified, PAGE_MAX_AGE, now));
-        if !old {
+        let retired = !old && retired_past_limit(&dir.join(format!("{id}.json")), now);
+        if old || retired {
+            for extension in ALL_PAGE_EXTENSIONS {
+                let path = dir.join(format!("{id}.{extension}"));
+                if let Ok(metadata) = fs::metadata(&path) {
+                    remove_file(&path, &metadata, &mut tally);
+                    if extension == "json" {
+                        invalidate_record_cache(&path);
+                    }
+                }
+            }
             continue;
         }
-        for extension in ["html", "json", "png", "dark.png", "light.png"] {
+        surviving_ids.insert(id.clone());
+        for extension in THUMBNAIL_EXTENSIONS {
             let path = dir.join(format!("{id}.{extension}"));
-            if let Ok(metadata) = fs::metadata(&path) {
+            if let Ok(metadata) = fs::symlink_metadata(&path) {
+                if metadata.is_file()
+                    && is_older(&metadata, Since::Modified, THUMBNAIL_MAX_AGE, now)
+                {
+                    remove_file(&path, &metadata, &mut tally);
+                }
+            }
+        }
+    }
+    for (id, path) in stray_thumbnails {
+        if surviving_ids.contains(&id) {
+            continue;
+        }
+        if let Ok(metadata) = fs::symlink_metadata(&path) {
+            if metadata.is_file() && is_older(&metadata, Since::Modified, DAY, now) {
                 remove_file(&path, &metadata, &mut tally);
             }
         }
@@ -110,6 +199,8 @@ pub(super) fn write_page_marked(
     let id = new_page_id();
     // A page published from now on may be pictured for its card before anyone opens it; pages
     // published before had no such mark and never are (`thumbnail.rs`).
+    let html_path = dir.join(format!("{id}.html"));
+    fs::write(&html_path, html)?;
     let mut record = json!({
         "title": title,
         "createdAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -117,6 +208,13 @@ pub(super) fn write_page_marked(
         "sessionRef": session_ref
             .map(|value| clip_chars(value, VISUAL_PAGE_SESSION_REF_MAX_CHARS)),
     });
+    if let Some((len, secs, nanos)) = html_fingerprint(&html_path) {
+        let parsed_questions = super::questions::parse_questions(html);
+        record["indexedQuestionTags"] = json!(super::questions::tags_of(&parsed_questions));
+        record["indexedHtmlLen"] = json!(len);
+        record["indexedHtmlMtimeSecs"] = json!(secs);
+        record["indexedHtmlMtimeNanos"] = json!(nanos);
+    }
     if let Some(source) = source {
         record["sourcePath"] = json!(source.to_string_lossy());
         record["sourceModifiedMs"] = json!(source_modified_ms(source));
@@ -124,12 +222,21 @@ pub(super) fn write_page_marked(
     for (key, value) in marks {
         record[*key] = value.clone();
     }
-    fs::write(dir.join(format!("{id}.html")), html)?;
+    let record_file = dir.join(format!("{id}.json"));
     fs::write(
-        dir.join(format!("{id}.json")),
+        &record_file,
         serde_json::to_vec_pretty(&record).unwrap_or_default(),
     )?;
+    store_record_cache(&record_file, Arc::new(record));
     Ok(id)
+}
+
+/// Exact file fingerprint (`len`, modification time seconds + subsec nanos) tying
+/// `indexedQuestionTags` in `<id>.json` to the exact `<id>.html` version on disk.
+fn html_fingerprint(path: &Path) -> Option<(u64, u64, u32)> {
+    let metadata = fs::metadata(path).ok()?;
+    let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some((metadata.len(), modified.as_secs(), modified.subsec_nanos()))
 }
 
 /// When the file at `path` was last changed, in milliseconds since the epoch.
@@ -157,11 +264,64 @@ pub(super) fn replace_page_html(
     fs::write(&temporary, html)
         .and_then(|()| fs::rename(&temporary, &path))
         .map_err(StoreAnswersError::Io)?;
+    if let Some((len, secs, nanos)) = html_fingerprint(&path) {
+        let parsed_questions = super::questions::parse_questions(html);
+        record["indexedQuestionTags"] = json!(super::questions::tags_of(&parsed_questions));
+        record["indexedHtmlLen"] = json!(len);
+        record["indexedHtmlMtimeSecs"] = json!(secs);
+        record["indexedHtmlMtimeNanos"] = json!(nanos);
+    } else if let Some(obj) = record.as_object_mut() {
+        obj.remove("indexedQuestionTags");
+        obj.remove("indexedHtmlLen");
+        obj.remove("indexedHtmlMtimeSecs");
+        obj.remove("indexedHtmlMtimeNanos");
+    }
     record["sourceModifiedMs"] = json!(source_modified_ms);
     record["refreshedAt"] =
         json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
     record["thumbnailOutdated"] = json!(true);
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
+/// Question tags indexed onto `<id>.json` at publish/refresh time (`W748 P1`).
+/// Only trusted when `<id>.html` exists and matches the exact recorded `(len, mtime)` fingerprint
+/// and every array entry is a valid non-empty string; otherwise returns `None` so callers fall
+/// back to reading `<id>.html` (including returning `ReadFailed` when `<id>.html` is missing).
+pub(super) fn indexed_question_tags(
+    gxserver_state_dir: &Path,
+    id: &str,
+    record: &serde_json::Value,
+) -> Option<Vec<String>> {
+    if !is_page_id(id) {
+        return None;
+    }
+    let html_path = visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"));
+    let (len, secs, nanos) = html_fingerprint(&html_path)?;
+    if record
+        .get("indexedHtmlLen")
+        .and_then(serde_json::Value::as_u64)
+        != Some(len)
+        || record
+            .get("indexedHtmlMtimeSecs")
+            .and_then(serde_json::Value::as_u64)
+            != Some(secs)
+        || record
+            .get("indexedHtmlMtimeNanos")
+            .and_then(serde_json::Value::as_u64)
+            != Some(u64::from(nanos))
+    {
+        return None;
+    }
+    let array = record.get("indexedQuestionTags")?.as_array()?;
+    let mut tags = Vec::with_capacity(array.len());
+    for entry in array {
+        let tag = entry.as_str()?.trim();
+        if tag.is_empty() {
+            return None;
+        }
+        tags.push(tag.to_string());
+    }
+    Some(tags)
 }
 
 pub(super) fn read_page(gxserver_state_dir: &Path, id: &str) -> Option<Vec<u8>> {
@@ -182,12 +342,147 @@ pub(crate) fn page_exists(gxserver_state_dir: &Path, id: &str) -> bool {
     is_page_id(id) && record_path(gxserver_state_dir, id).is_file()
 }
 
-pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {
-    if !is_page_id(id) {
-        return None;
+struct CachedRecord {
+    len: u64,
+    modified: Option<SystemTime>,
+    used: u64,
+    record: Arc<serde_json::Value>,
+}
+
+#[derive(Default)]
+struct RecordCache {
+    entries: HashMap<PathBuf, CachedRecord>,
+    clock: u64,
+}
+
+const RECORD_CACHE_LIMIT: usize = 1024;
+
+fn record_cache() -> &'static Mutex<RecordCache> {
+    static CACHE: OnceLock<Mutex<RecordCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn invalidate_record_cache(path: &Path) {
+    if let Ok(mut cache) = record_cache().lock() {
+        cache.entries.remove(path);
     }
-    let bytes = fs::read(record_path(gxserver_state_dir, id)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+}
+
+fn store_record_cache(path: &Path, record: Arc<serde_json::Value>) {
+    let Ok(metadata) = fs::metadata(path) else {
+        invalidate_record_cache(path);
+        return;
+    };
+    let (len, modified) = (metadata.len(), metadata.modified().ok());
+    if let Ok(mut cache) = record_cache().lock() {
+        cache.clock += 1;
+        let used = cache.clock;
+        if cache.entries.len() >= RECORD_CACHE_LIMIT && !cache.entries.contains_key(path) {
+            if let Some(oldest) = cache
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone())
+            {
+                cache.entries.remove(&oldest);
+            }
+        }
+        cache.entries.insert(
+            path.to_path_buf(),
+            CachedRecord {
+                len,
+                modified,
+                used,
+                record,
+            },
+        );
+    }
+}
+
+pub(super) enum RecordRead {
+    Found(Arc<serde_json::Value>),
+    Missing,
+    ReadFailed,
+}
+
+/// Cached read of `<id>.json`, validated against the file's length and modification time so
+/// unchanged polls (such as `/api/readVisualPageSource`) avoid re-reading and re-parsing JSON,
+/// while distinguishing absent records from transient read/parse failures.
+pub(super) fn read_record_shared_checked(gxserver_state_dir: &Path, id: &str) -> RecordRead {
+    if !is_page_id(id) {
+        return RecordRead::Missing;
+    }
+    let path = record_path(gxserver_state_dir, id);
+    let metadata = match fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            invalidate_record_cache(&path);
+            return RecordRead::Missing;
+        }
+        Err(_) => return RecordRead::ReadFailed,
+    };
+    let (len, modified) = (metadata.len(), metadata.modified().ok());
+    if let Ok(mut cache) = record_cache().lock() {
+        cache.clock += 1;
+        let clock = cache.clock;
+        if let Some(entry) = cache.entries.get_mut(&path) {
+            if entry.len == len && entry.modified == modified {
+                entry.used = clock;
+                return RecordRead::Found(Arc::clone(&entry.record));
+            }
+        }
+    }
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            invalidate_record_cache(&path);
+            return RecordRead::Missing;
+        }
+        Err(_) => return RecordRead::ReadFailed,
+    };
+    let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return RecordRead::ReadFailed;
+    };
+    let record = Arc::new(parsed);
+    if let Ok(mut cache) = record_cache().lock() {
+        if cache.entries.len() >= RECORD_CACHE_LIMIT && !cache.entries.contains_key(&path) {
+            if let Some(oldest) = cache
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone())
+            {
+                cache.entries.remove(&oldest);
+            }
+        }
+        let used = cache.clock;
+        cache.entries.insert(
+            path,
+            CachedRecord {
+                len,
+                modified,
+                used,
+                record: Arc::clone(&record),
+            },
+        );
+    }
+    RecordRead::Found(record)
+}
+
+/// Cached read of `<id>.json`, validated against the file's length and modification time so
+/// unchanged polls (such as `/api/readVisualPageSource`) avoid re-reading and re-parsing JSON.
+pub(super) fn read_record_shared(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<Arc<serde_json::Value>> {
+    match read_record_shared_checked(gxserver_state_dir, id) {
+        RecordRead::Found(record) => Some(record),
+        RecordRead::Missing | RecordRead::ReadFailed => None,
+    }
+}
+
+pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {
+    read_record_shared(gxserver_state_dir, id).map(|record| (*record).clone())
 }
 
 /// The file the page was published from, as `ghostex show` named it (`sourcePath` on its
@@ -195,11 +490,91 @@ pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_j
 /// the same one are versions of the same file (the starred pages,
 /// server/src/session_chat_open_questions.rs `set_starred`).
 pub(crate) fn page_source_path(gxserver_state_dir: &Path, id: &str) -> Option<String> {
-    read_record(gxserver_state_dir, id)?
+    read_record_shared(gxserver_state_dir, id)?
         .get("sourcePath")
         .and_then(serde_json::Value::as_str)
         .filter(|path| !path.is_empty())
         .map(str::to_string)
+}
+
+/// The global session ref stored on `<id>.json` (`sessionRef`), when set.
+pub(crate) fn page_session_ref(gxserver_state_dir: &Path, id: &str) -> Option<String> {
+    read_record_shared(gxserver_state_dir, id)?
+        .get("sessionRef")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// Metadata snapshot of one stored Live page for coordinator import (`coordinators/import.rs`).
+#[derive(Clone, Debug)]
+pub(crate) struct ImportPageRecord {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) created_at: String,
+    pub(crate) session_ref: String,
+    pub(crate) source_path: Option<String>,
+    pub(crate) awaits_seen: bool,
+    pub(crate) answered: bool,
+    pub(crate) retired: bool,
+    pub(crate) linked_from: Option<String>,
+    pub(crate) reply_to_session_ref: Option<String>,
+}
+
+pub(crate) fn read_import_page_record(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<ImportPageRecord> {
+    let record = read_record(gxserver_state_dir, id)?;
+    let str_field = |key: &str| {
+        record
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    Some(ImportPageRecord {
+        id: id.to_string(),
+        title: str_field("title").unwrap_or_else(|| "Untitled page".to_string()),
+        created_at: str_field("createdAt").unwrap_or_default(),
+        session_ref: str_field("sessionRef").unwrap_or_default(),
+        source_path: str_field("sourcePath"),
+        awaits_seen: record
+            .get("awaitsSeen")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        answered: str_field("answeredAt").is_some(),
+        retired: str_field("retiredAt").is_some(),
+        linked_from: str_field("linkedFrom"),
+        reply_to_session_ref: str_field("replyToSessionRef"),
+    })
+}
+
+/// Repoints an active page's `<id>.json` `sessionRef` in place from `from_session_ref` to
+/// `new_session_ref` (under `RECORD_WRITE_LOCK`) so `/visual/<id>`, drafts, scroll position, and
+/// thumbnails stay intact while future answers/refreshes/digests route to the new coordinator.
+pub(crate) fn repoint_page_session(
+    gxserver_state_dir: &Path,
+    id: &str,
+    new_session_ref: &str,
+    from_session_ref: &str,
+) -> std::io::Result<bool> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(mut record) = read_record(gxserver_state_dir, id) else {
+        return Ok(false);
+    };
+    record["sessionRef"] = json!(new_session_ref);
+    if !from_session_ref.is_empty() {
+        record["importedFromSessionRef"] = json!(from_session_ref);
+    }
+    record["importedAt"] =
+        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    write_record(gxserver_state_dir, id, &record)?;
+    Ok(true)
 }
 
 pub(super) enum StoreAnswersError {
@@ -448,6 +823,66 @@ pub(super) fn note_awaits_seen(
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
+/// Marks a page as fulfilling an explicit coming-page request (`start-thread --page`), preserved
+/// across same-file and `--replaces` republishes so Inbox `Statuses` prioritizes it above auto
+/// proof pages (CDXC:Coordinators 2026-12-09, W151 Q1059).
+pub(super) fn note_requested_page(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Result<(), StoreAnswersError> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
+    record["requested"] = json!(true);
+    write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
+/// Records what stored page `id` is for (`purpose`: request, approved-design, preview or report),
+/// as its publishing agent declared it, so a Finished card linking it can say so
+/// (coordinators/link_purpose.rs); `false` when the page is not stored. Older gxservers and clients
+/// ignore the key.
+pub(crate) fn note_page_purpose(
+    gxserver_state_dir: &Path,
+    id: &str,
+    purpose: crate::coordinators::LinkPurpose,
+) -> bool {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(mut record) = read_record(gxserver_state_dir, id) else {
+        return false;
+    };
+    record["purpose"] = json!(purpose.as_str());
+    write_record(gxserver_state_dir, id, &record).is_ok()
+}
+
+/// The declared purpose of stored page `id`, or `None` when none was declared.
+pub(crate) fn page_purpose(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<crate::coordinators::LinkPurpose> {
+    read_record_shared(gxserver_state_dir, id)?
+        .get("purpose")
+        .and_then(serde_json::Value::as_str)
+        .and_then(crate::coordinators::LinkPurpose::parse)
+}
+
+/// Whether stored page `id` was marked as fulfilling an explicit coming-page request.
+pub(super) fn is_requested_page(gxserver_state_dir: &Path, id: &str) -> bool {
+    read_record(gxserver_state_dir, id)
+        .is_some_and(|record| record.get("requested") == Some(&serde_json::Value::Bool(true)))
+}
+
+/// When stored page `id` was answered or marked read via its own footer (`answeredAt`, epoch ms).
+pub(crate) fn page_answered_at_ms(gxserver_state_dir: &Path, id: &str) -> Option<i64> {
+    let record = read_record(gxserver_state_dir, id)?;
+    let raw = record.get("answeredAt")?.as_str()?;
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|at| at.timestamp_millis())
+}
+
 /// Records additive worker-thread origin metadata on a page published directly into its parent
 /// coordinator's Inbox (Coordinators v2). Older clients ignore both keys.
 pub(super) fn note_thread_origin(
@@ -481,6 +916,13 @@ pub(crate) fn page_from_thread(gxserver_state_dir: &Path, id: &str) -> Option<se
 }
 
 /// Replaces the record whole (written beside it, then renamed), so a reader never sees half.
+static PAGE_RECORDS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Monotonic generation bumped whenever any visual page record or answer record is written.
+pub(crate) fn page_records_generation() -> u64 {
+    PAGE_RECORDS_GENERATION.load(std::sync::atomic::Ordering::Acquire)
+}
+
 fn write_record(
     gxserver_state_dir: &Path,
     id: &str,
@@ -492,7 +934,10 @@ fn write_record(
         &temporary,
         serde_json::to_vec_pretty(record).unwrap_or_default(),
     )
-    .and_then(|()| fs::rename(&temporary, &path))
+    .and_then(|()| fs::rename(&temporary, &path))?;
+    store_record_cache(&path, Arc::new(record.clone()));
+    PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
+    Ok(())
 }
 
 /// A successful submission acknowledges that the answers and delivery job reached disk together.
@@ -511,6 +956,8 @@ fn write_answers_record(
     fs::rename(&temporary, &path)?;
     #[cfg(unix)]
     fs::File::open(visual_pages_dir(gxserver_state_dir))?.sync_all()?;
+    store_record_cache(&path, Arc::new(record.clone()));
+    PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(())
 }
 
@@ -563,6 +1010,23 @@ pub(super) fn note_delivery(gxserver_state_dir: &Path, id: &str, error: Option<&
     let _ = write_record(gxserver_state_dir, id, &record);
 }
 
+/// Changes one record under the write lock: `change` gets the record as it is on disk now and
+/// returns whether it changed anything, in which case it is written back. `None` when the page has
+/// no record or `change` left it as it was.
+pub(super) fn update_record<R>(
+    gxserver_state_dir: &Path,
+    id: &str,
+    change: impl FnOnce(&mut serde_json::Value) -> Option<R>,
+) -> Option<R> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(gxserver_state_dir, id)?;
+    let result = change(&mut record)?;
+    write_record(gxserver_state_dir, id, &record).ok()?;
+    Some(result)
+}
+
 /// Notes on the record that its agent retired the page (`retire.rs`). Retiring it again keeps the
 /// first time.
 pub(super) fn note_retired(gxserver_state_dir: &Path, id: &str) {
@@ -580,14 +1044,66 @@ pub(super) fn note_retired(gxserver_state_dir: &Path, id: &str) {
     let _ = write_record(gxserver_state_dir, id, &record);
 }
 
+/// Stable 64-bit FNV-1a key for a published page's `sourcePath` so pasted ` ```visual ` blocks
+/// (`ghostex_cli/show.rs`) and unpasted resource-index entries agree on the same file.
+pub(crate) fn source_key_of(source_path: &str) -> String {
+    let hash = source_path
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("{hash:016x}")
+}
+
+pub(super) fn record_created_at(
+    record: &serde_json::Value,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    record
+        .get("createdAt")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+}
+
+/// Whether `candidate_id`'s stored record is an unretired page published from `source` no later
+/// than `newest` (with id tie-break on identical millisecond timestamps so overlapping publishes
+/// from the same file never retire the newer page or both pages).
+pub(super) fn is_earlier_from_source(
+    gxserver_state_dir: &Path,
+    candidate_id: &str,
+    source: &str,
+    newest: &str,
+    newest_created: Option<chrono::DateTime<chrono::Utc>>,
+) -> bool {
+    if candidate_id == newest {
+        return false;
+    }
+    read_record(gxserver_state_dir, candidate_id).is_some_and(|record| {
+        if record.get("sourcePath").and_then(serde_json::Value::as_str) != Some(source)
+            || record.get("retiredAt").is_some()
+            || super::file_page::opened_from_file(&record)
+            || super::file_page::linked_from(&record).is_some()
+        {
+            return false;
+        }
+        match (record_created_at(&record), newest_created) {
+            (Some(cand), Some(new)) => cand < new || (cand == new && candidate_id < newest),
+            _ => true,
+        }
+    })
+}
+
 /// The pages `ghostex show` published earlier from the file at `source` that are not retired yet,
-/// leaving out `newest` (the page just published from it) and pages made by opening the file or
-/// for a cover's link (`file_page.rs`), which no chat shows as cards.
+/// leaving out `newest` (the page just published from it), any page created after `newest`, and
+/// pages made by opening the file or for a cover's link (`file_page.rs`), which no chat shows as
+/// cards.
 pub(super) fn earlier_pages_from(
     gxserver_state_dir: &Path,
     source: &str,
     newest: &str,
 ) -> Vec<String> {
+    let newest_created =
+        read_record(gxserver_state_dir, newest).and_then(|r| record_created_at(&r));
     let Ok(entries) = fs::read_dir(visual_pages_dir(gxserver_state_dir)) else {
         return Vec::new();
     };
@@ -599,14 +1115,26 @@ pub(super) fn earlier_pages_from(
                 .filter(|id| is_page_id(id) && *id != newest)
                 .map(str::to_string)
         })
-        .filter(|id| {
-            read_record(gxserver_state_dir, id).is_some_and(|record| {
-                record.get("sourcePath").and_then(serde_json::Value::as_str) == Some(source)
-                    && record.get("retiredAt").is_none()
-                    && !super::file_page::opened_from_file(&record)
-                    && super::file_page::linked_from(&record).is_none()
-            })
-        })
+        .filter(|id| is_earlier_from_source(gxserver_state_dir, id, source, newest, newest_created))
+        .collect()
+}
+
+/// Like [`earlier_pages_from`], scoped to a known candidate list (e.g. one session's published
+/// page ids) so a same-session republish can retire earlier copies synchronously without scanning
+/// the whole `visual-pages/` directory.
+pub(super) fn earlier_pages_among(
+    gxserver_state_dir: &Path,
+    candidates: &[String],
+    source: &str,
+    newest: &str,
+) -> Vec<String> {
+    let newest_created =
+        read_record(gxserver_state_dir, newest).and_then(|r| record_created_at(&r));
+    candidates
+        .iter()
+        .filter(|id| is_page_id(id))
+        .filter(|id| is_earlier_from_source(gxserver_state_dir, id, source, newest, newest_created))
+        .cloned()
         .collect()
 }
 
@@ -701,5 +1229,33 @@ mod tests {
             store_draft(dir.path(), ID, &json!({"notes": "late"}), Some(9_000)),
             Err(StoreAnswersError::AlreadyAnswered(_))
         ));
+    }
+
+    #[test]
+    fn indexed_question_tags_require_matching_html_fingerprint_and_valid_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let html = r#"<gx-questions><gx-question tag="Q1" title="Pick"><gx-choice value="a">A</gx-choice></gx-question></gx-questions>"#;
+        let id = write_page(dir.path(), "Title", html, None, None).unwrap();
+        let record = read_record(dir.path(), &id).unwrap();
+        assert_eq!(
+            indexed_question_tags(dir.path(), &id, &record),
+            Some(vec!["Q1".to_string()])
+        );
+
+        // Malformed entry invalidates index and forces checked fallback.
+        let mut malformed = record.clone();
+        malformed["indexedQuestionTags"] = json!(["Q1", 42]);
+        assert_eq!(indexed_question_tags(dir.path(), &id, &malformed), None);
+        malformed["indexedQuestionTags"] = json!(["Q1", "  "]);
+        assert_eq!(indexed_question_tags(dir.path(), &id, &malformed), None);
+
+        // HTML modified out of band invalidates the stale index.
+        let html_path = visual_pages_dir(dir.path()).join(format!("{id}.html"));
+        fs::write(&html_path, format!("{html}<!-- changed -->")).unwrap();
+        assert_eq!(indexed_question_tags(dir.path(), &id, &record), None);
+
+        // Missing HTML returns None so checked readers surface ReadFailed.
+        fs::remove_file(&html_path).unwrap();
+        assert_eq!(indexed_question_tags(dir.path(), &id, &record), None);
     }
 }

@@ -22,7 +22,6 @@ use gpui::Pixels;
 use gpui::StatefulInteractiveElement as _;
 use gpui::Styled as _;
 use gpui::Window;
-use gpui::px;
 use gpui_component::ElementExt as _;
 use gpui_component::Side;
 use gpui_component::menu::PopupMenu;
@@ -112,6 +111,9 @@ pub(crate) struct HeaderPinsState {
     pub(crate) unpin_row_in: Cell<Option<GpuiTitlebarPopupKind>>,
     /// The Voice arrow's menu was opened by right-clicking the headset: it ends with the pin row.
     pub(crate) voice_unpin_row: Cell<bool>,
+    /// Cached GPUI view hosting the header band so child chat frames replay it instead of rebuilding.
+    pub(super) host: Option<gpui::Entity<super::host::WorkareaHeaderHost>>,
+    pub(super) host_key: Cell<Option<super::host::WorkareaHeaderKey>>,
 }
 
 impl HeaderPinsState {
@@ -421,21 +423,16 @@ impl GhostexGpuiApp {
             self.close_gpui_titlebar_popup(Some(GpuiTitlebarPopupKind::HeaderMore), window, cx);
             return;
         }
-        let Some(popup) = self.titlebar_popup_window else {
-            return;
-        };
         let content_height = self.header_more_popup_content_height();
-        let _ = popup.update(cx, |popup, window, cx| {
-            let bounds = window.bounds();
-            let height = px(content_height.min(TITLEBAR_POPUP_MENU_MAX_HEIGHT));
-            let width = (bounds.size.width.as_f32() - TITLEBAR_POPUP_MENU_BORDER_CHROME).max(0.0);
-            let max_height = (height.as_f32() - TITLEBAR_POPUP_MENU_BORDER_CHROME).max(0.0);
-            let menu = PopupMenu::build(window, cx, |menu, _, _| {
-                self.build_gpui_header_more_popup_menu(menu, width, max_height, false)
-            });
-            window.resize(gpui::size(bounds.size.width, height));
-            popup.replace_menu(menu, window, cx);
-        });
+        self.rebuild_open_titlebar_menu(
+            content_height,
+            false,
+            |app, menu, width, max_height, _| {
+                app.build_gpui_header_more_popup_menu(menu, width, max_height, false)
+            },
+            window,
+            cx,
+        );
     }
 
     /// A pin or unpin from a menu window: saved now, the ⋯ menu re-read once the menu's own event

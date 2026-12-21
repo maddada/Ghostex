@@ -61,6 +61,8 @@ pub(crate) struct GbotMemoryView {
     pub(crate) changes: Vec<GbotMemoryChange>,
     pub(crate) log: Vec<GbotMemoryDay>,
     pub(crate) today: String,
+    /// Memory reflection and recall on (`bot.autoMemory`); `None` from a gxserver without them.
+    pub(crate) auto_memory: Option<bool>,
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -149,6 +151,7 @@ impl GbotMemoryView {
                 })
                 .collect(),
             today: text(answer, "today"),
+            auto_memory: answer["bot"]["autoMemory"].as_bool(),
         })
     }
 

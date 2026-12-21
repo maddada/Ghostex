@@ -12,7 +12,7 @@ use crate::app::gx_store::gx_rpc;
 mod projects_lifted {
     use std::collections::HashMap;
 
-    use crate::app::helpers::gpui_remote_sidebar_project_id_allowed;
+    use crate::app::helpers::{gpui_remote_sidebar_project_id_allowed, gpui_sidebar_agent_icon};
     include!(concat!(env!("OUT_DIR"), "/projects_lifted.rs"));
 }
 
@@ -35,6 +35,19 @@ impl GhostexGpuiApp {
         };
         let text = |key: &str| command.get(key).and_then(Value::as_str).map(str::to_string);
         match command_type.as_str() {
+            "reviewRemoteRemoval" => {
+                if let Some(id) = command.get("machineId").and_then(serde_json::Value::as_str) {
+                    self.review_remote_removal(id, cx);
+                }
+            }
+            "openRemoteGraph" => {
+                let request =
+                    crate::app::window::settings_modal::SettingsOpenRequest::from_open_message(
+                        "settings",
+                        &serde_json::Value::Object(command.clone()),
+                    );
+                self.route_remote(request, cx);
+            }
             "focusSession" => {
                 let Some(session_id) = text("sessionId") else {
                     return;
@@ -126,6 +139,10 @@ impl GhostexGpuiApp {
             }
             "openBrowserChat" => {
                 self.gx_store_run_app_modal_create_command(&command_type, cx);
+            }
+            // Settings › Accounts' Start chatting, as the desktop runs it.
+            "runSidebarAgent" => {
+                self.gx_store_run_sidebar_agent_message(&Value::Object(command.clone()), cx);
             }
             "requestRecentProjects" if command.get("machineId").is_none_or(Value::is_null) => {
                 self.web_answer_recent_projects(cx);
@@ -237,7 +254,9 @@ impl GhostexGpuiApp {
             "sessionId": session_id,
         });
         cx.spawn(async move |this, cx| {
-            let restored = gx_rpc(None, "/api/restorePreviousSession", params).await.ok();
+            let restored = gx_rpc(None, "/api/restorePreviousSession", params)
+                .await
+                .ok();
             let ids = restored.as_ref().and_then(|result| {
                 let new_session_id = result.get("sessionId").and_then(Value::as_str)?;
                 let new_project_id = result

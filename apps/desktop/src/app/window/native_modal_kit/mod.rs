@@ -1,7 +1,8 @@
 //! The shared look and controls of the native GPUI app modals: the
 //! `.gx-app-modal` design language from packages/core-ui/styles/modals.css (deleted 2026-11-06)
-//! (window surface, section panels, raised controls, hairlines, 12px sections,
-//! 8px controls, one 32px control height, full-width paired footer buttons)
+//! (window surface, section panels, raised controls, hairlines, 10px sections,
+//! 6px controls from the UI scale in `scale.rs`, one 32px control height, full-width paired
+//! footer buttons)
 //! plus the shadcn switch, select and input skins the React modals use.
 //!
 //! CDXC:AppModal 2026-09-15 DECISION:
@@ -11,29 +12,35 @@
 //! This module depends only on gpui and gpui-component so the preview binaries can include it with `#[path]`.
 
 pub(crate) mod app_scrollbar;
+pub(crate) mod button_tooltip;
 pub(crate) mod controls;
 pub(crate) mod legacy;
 pub(crate) mod notice_card;
 pub(crate) mod palette;
 pub(crate) mod path_link;
 pub(crate) mod popover_host;
+pub(crate) mod scale;
 pub(crate) mod segmented_and_rail;
 pub(crate) mod select;
 pub(crate) mod shell;
+pub(crate) mod side_list;
 pub(crate) mod skinned;
 pub(crate) mod strip_wheel;
 pub(crate) mod words;
 
 pub(crate) use app_scrollbar::*;
+pub(crate) use button_tooltip::*;
 pub(crate) use controls::*;
 pub(crate) use legacy::*;
 pub(crate) use notice_card::*;
 pub(crate) use palette::*;
 pub(crate) use path_link::*;
 pub(crate) use popover_host::*;
+pub(crate) use scale::*;
 pub(crate) use segmented_and_rail::*;
 pub(crate) use select::*;
 pub(crate) use shell::*;
+pub(crate) use side_list::*;
 pub(crate) use skinned::*;
 pub(crate) use strip_wheel::*;
 pub(crate) use words::*;

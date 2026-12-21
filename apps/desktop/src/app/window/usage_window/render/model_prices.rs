@@ -224,10 +224,10 @@ impl UsageWindowRoot {
             .border_b_1()
             .border_color(p.line)
             .text_color(p.muted)
-            .child(div().flex_1().text_size(px(10.5)).child("Model"))
-            .child(table_cell("Input".into(), 70.0).text_size(px(10.5)))
-            .child(table_cell("Output".into(), 70.0).text_size(px(10.5)))
-            .child(table_cell("Cache read".into(), 74.0).text_size(px(10.5)));
+            .child(div().flex_1().text_size(px(11.0)).child("Model"))
+            .child(table_cell("Input".into(), 70.0).text_size(px(11.0)))
+            .child(table_cell("Output".into(), 70.0).text_size(px(11.0)))
+            .child(table_cell("Cache read".into(), 74.0).text_size(px(11.0)));
         let rows: Vec<AnyElement> = models
             .into_iter()
             .enumerate()
@@ -344,7 +344,7 @@ impl UsageWindowRoot {
                         .mt(px(6.0))
                         .text_size(px(11.5))
                         .text_color(gpui::Hsla::from(chrome_color(0xf07171, 0xc0392b)))
-                        .child(error),
+                        .child(crate::app::screenshot_mode::masked_string(error)),
                 )
             })
             .child(

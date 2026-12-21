@@ -969,7 +969,8 @@ fn write_mirror(
 }
 
 fn read_native_seeded_raw_len(session_id: &str) -> u64 {
-    let Some(meta_path) = crate::acp::driver_cursor::cursor_native_transcript_meta_path(session_id)
+    let Some(meta_path) =
+        crate::acp::cursor_history::cursor_native_transcript_meta_path(session_id)
     else {
         return 0;
     };
@@ -997,13 +998,13 @@ fn sync_cursor_transcript_mirror(session_id: &str, raw_hint: Option<&Path>) -> O
         return None;
     }
     let mirror_path = cursor_mirror_dir().join(format!("{session_id}.jsonl"));
-    let native_path = crate::acp::driver_cursor::cursor_native_transcript_path(session_id)
+    let native_path = crate::acp::cursor_history::cursor_native_transcript_path(session_id)
         .filter(|path| path.is_file());
 
     let mut states_guard = MIRROR_STATES.lock().ok()?;
     let states = states_guard.get_or_insert_with(HashMap::new);
     let state = states.entry(session_id.to_string()).or_default();
-    let native_dir = crate::acp::driver_cursor::cursor_native_transcript_dir();
+    let native_dir = crate::acp::cursor_history::cursor_native_transcript_dir();
     let mirror_dir = cursor_mirror_dir();
     // Never treat our own native transcript or mirror file as the raw Cursor CLI transcript.
     let filtered_hint = raw_hint.filter(|path| {
@@ -1030,8 +1031,7 @@ fn sync_cursor_transcript_mirror(session_id: &str, raw_hint: Option<&Path>) -> O
     };
 
     let Some(raw_path) = raw_path else {
-        // Native-only Cursor session: `cursor-agent acp` writes to `acp-sessions/<id>/store.db`
-        // and `driver_cursor` writes the live transcript directly to `native_path`.
+        // The retired Native driver wrote its transcript directly to `native_path`.
         return native_path;
     };
 

@@ -59,6 +59,12 @@ impl MenuMetrics {
 
 /// The narrowest width from the sidebar menu's 178px floor, up to `max`, that shows every row of a pointer menu unclipped.
 pub(super) fn fit_width(rows: &[Value], max: f32, appearance: &ChatAppearance, cx: &App) -> f32 {
+    if rows
+        .iter()
+        .any(|row| row["switchModesCard"].is_object() || row["rowHint"].is_object())
+    {
+        return max;
+    }
     natural_width(rows, appearance, cx).clamp(178.0_f32.min(max), max)
 }
 
@@ -200,6 +206,19 @@ pub(super) fn measure_rows(
             if row["pillMenu"].is_object() {
                 return Ok(row["pillMenu"]["height"].as_f64().unwrap_or(0.0) as f32);
             }
+            if row["switchModesCard"].is_object() {
+                return Ok(row["switchModesCard"]["height"].as_f64().unwrap_or(0.0) as f32);
+            }
+            if let Some(hint) = row["rowHint"]["text"].as_str() {
+                return super::row_hints::row_hint_height(
+                    hint,
+                    width,
+                    m,
+                    &font,
+                    &text_system,
+                    scale,
+                );
+            }
             if row["modelMenuFlyout"].is_object() {
                 return Ok(super::model_menu::flyout_height(&row["modelMenuFlyout"]));
             }
@@ -280,6 +299,46 @@ pub(super) fn measure_rows(
             })
         })
         .collect()
+}
+
+/// The narrowest a quick row's tile may get, before the zoom: its padding plus the longest word of
+/// any tile label at the tile's text size, so a label wraps only between words ("Files & Links")
+/// and never mid-word ("Ren ame") when the font is wider than the one the fixed floor assumed (the
+/// web build's).
+pub(super) fn quick_tile_min_width(rows: &[Value], appearance: &ChatAppearance, cx: &App) -> f32 {
+    let scale = appearance.scale;
+    let text_system = WindowTextSystem::new(cx.text_system().clone());
+    let font = gpui::font(appearance.font.clone());
+    let longest_word = rows
+        .iter()
+        .flat_map(|row| match row["quick"].as_array() {
+            Some(tiles) => tiles.iter().collect::<Vec<_>>(),
+            // A tile an earlier fit moved out of its row counts too, so a refit can put it back.
+            None if ghostex_gx_core::quick_tiles::is_quick_overflow(row) => vec![row],
+            None => Vec::new(),
+        })
+        .filter_map(|tile| tile["label"].as_str())
+        .flat_map(str::split_whitespace)
+        .map(|word| {
+            let run = TextRun {
+                len: word.len(),
+                font: font.clone(),
+                ..Default::default()
+            };
+            f32::from(
+                text_system
+                    .shape_line(
+                        word.to_owned().into(),
+                        px(QUICK_TILE_TEXT * scale),
+                        &[run],
+                        None,
+                    )
+                    .width,
+            ) / scale
+        })
+        .fold(0.0_f32, f32::max);
+    // The tile's 4px side padding, plus a pixel so a word exactly as wide as the room still fits.
+    (longest_word + 8.0 + 1.0).ceil()
 }
 
 /// A session menu's quick row (gx-core sidebar_menu/layout.rs): tiles side by side, an icon over a

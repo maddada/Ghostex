@@ -10,14 +10,16 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::toggle_from_row;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, SettingsPage, local_tool_install_id,
+    ButtonVariant, FieldStates, ListItemStatus, RowCardTone, SettingsPage, local_tool_install_id,
+    row_card, row_card_dismiss, row_card_folded, row_card_reopen, row_issue_icon,
     run_in_terminal_button, settings_button, settings_icon, settings_section, switch_control,
-    tooltip_text,
+    tooltip_text, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
+use super::super::search::TabSearch;
 use super::super::store::{
     SettingsStore, SettingsStoreEvent, post_store_message, store_copy_to_clipboard,
 };
@@ -28,16 +30,22 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Rgba, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, px, rgb,
 };
+use gpui::{Bounds, Pixels};
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 mod gemini_api;
+mod open_code_browse;
 mod permissions;
 mod remote_machine;
+mod skill_agents;
 mod spaceo;
 mod tool_sections;
 mod tools;
+mod trycua_info;
 mod updates;
 
 const SKILLS_MODULE: &str = super::super::catalog::module::AGENT_SKILLS;
@@ -291,7 +299,7 @@ fn trycua_repository() -> (String, String) {
 fn trycua_name() -> String {
     let name = settings_catalog().text(SKILLS_MODULE, "GHOSTEX_TRYCUA_PRODUCT_NAME");
     if name.is_empty() {
-        "Fast Computer & Browser Use".to_string()
+        "Fast Computer Use".to_string()
     } else {
         name
     }
@@ -339,12 +347,22 @@ const AMBER_200: u32 = 0xfde68a;
 const AMBER_LIGHT_TEXT: u32 = 0x92400e;
 const SKY_400: u32 = 0x38bdf8;
 
-pub(crate) fn integrations_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
-    cx.new(|cx| IntegrationsTab::new(store.clone(), cx)).into()
+/// Integrations, Browser Use or Computer Use (`tab`): one page type, since the two use pages were
+/// split out of Integrations and share its status, install jobs and rows (CDXC:Settings 2026-12-09
+/// at `SettingsTabId::RAIL_ORDER`).
+pub(crate) fn integrations_tab_view(
+    store: &Entity<SettingsStore>,
+    tab: SettingsTabId,
+    cx: &mut App,
+) -> AnyView {
+    cx.new(|cx| IntegrationsTab::new(store.clone(), tab, cx))
+        .into()
 }
 
 pub(crate) struct IntegrationsTab {
     store: Entity<SettingsStore>,
+    /// Which page this is: Integrations, Browser Use or Computer Use.
+    tab: SettingsTabId,
     fields: FieldStates,
     /// `ghostexCliStatusLoading`: set when a request or action is posted, cleared by the answer.
     loading: bool,
@@ -360,10 +378,13 @@ pub(crate) struct IntegrationsTab {
     shown_machine_name: Option<String>,
     /// That machine's integrations (integrations/remote_machine.rs).
     remote: remote_machine::RemoteIntegrations,
+    /// Fast Computer Use's how-to popup (trycua_info.rs) and where its info icon sits.
+    trycua_info_open: bool,
+    trycua_info_trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl IntegrationsTab {
-    fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
+    fn new(store: Entity<SettingsStore>, tab: SettingsTabId, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |page: &mut Self, _, cx| {
             page.follow_machine(cx);
             cx.notify();
@@ -375,6 +396,10 @@ impl IntegrationsTab {
                 let SettingsStoreEvent::HostPayload(kind) = event;
                 if kind == "ghostexCliStatus" {
                     page.loading = false;
+                    // An install, uninstall or Refresh here changes which agents see each skill.
+                    if page.shown_machine.is_none() && !page.remote.loading {
+                        page.load_remote_integrations(cx);
+                    }
                     cx.notify();
                 }
             },
@@ -392,6 +417,9 @@ impl IntegrationsTab {
         cx.spawn(async move |page, cx| {
             let _ = page.update(cx, |page, cx| {
                 // A Settings opened on a remote machine reads its Tools as it follows it.
+                if page.tab != SettingsTabId::Integrations {
+                    return;
+                }
                 if !page.follow_machine(cx) {
                     page.load_managed_tools(cx);
                     page.load_remote_integrations(cx);
@@ -402,6 +430,7 @@ impl IntegrationsTab {
         .detach();
         let mut page = Self {
             store,
+            tab,
             fields: FieldStates::default(),
             loading: missing,
             copied: None,
@@ -411,6 +440,8 @@ impl IntegrationsTab {
             shown_machine: None,
             shown_machine_name: None,
             remote: remote_machine::RemoteIntegrations::default(),
+            trycua_info_open: false,
+            trycua_info_trigger: Rc::new(Cell::new(None)),
         };
         page.start_permission_polling(cx);
         page
@@ -419,6 +450,7 @@ impl IntegrationsTab {
     /// Follows the machine picker: another machine drops the last one's answers and reads the new
     /// machine's integrations and Tools. Says whether the machine changed.
     fn follow_machine(&mut self, cx: &mut Context<Self>) -> bool {
+        // Integrations, Browser Use and Computer Use all have the computer picker (issue #1814).
         let choice = machine_picker::picked_machine_choice(&self.store, cx);
         let machine = choice.as_ref().and_then(|choice| choice.machine_id.clone());
         self.shown_machine_name = choice.map(|choice| choice.name);
@@ -505,6 +537,20 @@ fn integration_row(
     title: RowTitle,
     controls: Vec<AnyElement>,
 ) -> AnyElement {
+    integration_row_with_info(p, id, status, icon, title, None, controls)
+}
+
+/// [`integration_row`] whose title ends in `info` (an always-visible info button that opens a
+/// popup) instead of the hover-only info icon with the description's tooltip.
+fn integration_row_with_info(
+    p: &SettingsPalette,
+    id: &str,
+    status: Option<ListItemStatus>,
+    icon: Option<&'static str>,
+    title: RowTitle,
+    info: Option<AnyElement>,
+    controls: Vec<AnyElement>,
+) -> AnyElement {
     let group: SharedString = format!("integration-row-{id}").into();
     let label_line = h_flex()
         .min_w_0()
@@ -546,7 +592,7 @@ fn integration_row(
                 &pill,
             ))
         }))
-        .child(
+        .child(info.unwrap_or_else(|| {
             div()
                 .id(ElementId::Name(format!("integration-row-{id}-info").into()))
                 .flex_shrink_0()
@@ -557,9 +603,11 @@ fn integration_row(
                 .rounded(px(6.0))
                 .opacity(0.0)
                 .group_hover(group.clone(), |this| this.opacity(1.0))
+                .tooltip_stays_on_press()
                 .tooltip(tooltip_text(title.description))
-                .child(settings_icon(ICON_INFO_CIRCLE, 15.0, p.muted)),
-        );
+                .child(settings_icon(ICON_INFO_CIRCLE, 15.0, p.muted))
+                .into_any_element()
+        }));
     h_flex()
         .id(ElementId::Name(group.clone()))
         .group(group)
@@ -591,7 +639,7 @@ fn integration_row(
                 .justify_center()
                 .child(settings_icon(icon, 18.0, p.muted))
         }))
-        .child(div().flex_1().min_w_0().child(label_line))
+        .child(v_flex().flex_1().min_w_0().gap(px(4.0)).child(label_line))
         .when(!controls.is_empty(), |this| {
             this.child(
                 h_flex()
@@ -697,6 +745,20 @@ impl IntegrationsTab {
             .then(|| text(status, "cliProblem"))
             .flatten()
             .map(str::to_string);
+        const CARD_KEY: &str = "integrations-cli-problem";
+        let folded = problem.is_some() && row_card_folded(&self.store, CARD_KEY, cx);
+        let mut controls = controls;
+        if folded && let Some(problem) = &problem {
+            controls.insert(
+                0,
+                row_issue_icon(
+                    p,
+                    "ghostex-cli",
+                    problem.clone().into(),
+                    Some(row_card_reopen(&self.store, CARD_KEY)),
+                ),
+            );
+        }
         let row = integration_row(
             p,
             "ghostex-cli",
@@ -705,46 +767,60 @@ impl IntegrationsTab {
             RowTitle {
                 link: None,
                 label: "Command line tool".to_string(),
-                description: match &problem {
-                    Some(problem) => format!("{label}. {problem}"),
-                    None => format!(
-                        "{label}. Ghostex keeps the app-bundled ghostex command linked automatically for mobile apps and CLI-backed integration setup. gx is linked when that alias is available and not taken by another command."
-                    ),
-                },
+                description: format!(
+                    "{label}. Ghostex keeps the app-bundled ghostex command linked automatically for mobile apps and CLI-backed integration setup. gx is linked when that alias is available and not taken by another command."
+                ),
                 badge: None,
                 pill: None,
             },
             controls,
         );
-        let mut rows = vec![row];
-        if let Some(problem) = problem {
-            rows.push(self.cli_problem_row(
+        let card = match problem {
+            Some(problem) if !folded => Some(self.cli_problem_card(
                 p,
                 problem,
                 text(status, "cliFixCommand").map(str::to_string),
+                CARD_KEY,
                 cx,
-            ));
-        }
+            )),
+            _ => None,
+        };
+        let rows = vec![with_row_card(row, card)];
         settings_section(p, "Ghostex CLI", None, None, rows).map(IntoElement::into_any_element)
     }
 
     /// CDXC:Cli 2026-10-28 WHY:
     /// The Command line tool row only turned amber when `ghostex` could not be found, and its
-    /// tooltip kept the fixed description, so nothing said why or what to do. This row says it in
-    /// plain words and, when the fix is a PATH line, shows it with a copy button.
-    fn cli_problem_row(
+    /// tooltip kept the fixed description, so nothing said why or what to do. This card says it in
+    /// plain words and, when the fix is a PATH line, shows it under the card with a copy button.
+    fn cli_problem_card(
         &mut self,
         p: &SettingsPalette,
         problem: String,
         fix_command: Option<String>,
+        key: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         const COPY_BUTTON: &str = "integrations-cli-copy-path-fix";
-        let mut controls = Vec::new();
-        if let Some(command) = fix_command {
-            let copied = self.copied == Some(COPY_BUTTON);
-            let command_for_copy = command.clone();
-            controls.push(
+        let card = row_card(
+            "ghostex-cli-problem",
+            RowCardTone::Warning,
+            "Command line tool needs a fix",
+        )
+        .body(problem)
+        .action(row_card_dismiss(&self.store, key, cx))
+        .render(p);
+        let Some(command) = fix_command else {
+            return card;
+        };
+        let copied = self.copied == Some(COPY_BUTTON);
+        let command_for_copy = command.clone();
+        let fix = h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(px(8.0))
+            .child(
                 div()
                     .flex_shrink_1()
                     .min_w_0()
@@ -762,10 +838,9 @@ impl IntegrationsTab {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(command)
-                    .into_any_element(),
-            );
-            controls.push(ghost_icon_button(
+                    .child(command),
+            )
+            .child(ghost_icon_button(
                 p,
                 COPY_BUTTON,
                 if copied {
@@ -782,21 +857,12 @@ impl IntegrationsTab {
                 },
                 cx,
             ));
-        }
-        integration_row(
-            p,
-            "ghostex-cli-problem",
-            None,
-            None,
-            RowTitle {
-                link: None,
-                label: problem.clone(),
-                description: problem,
-                badge: None,
-                pill: None,
-            },
-            controls,
-        )
+        v_flex()
+            .w_full()
+            .gap(px(8.0))
+            .child(card)
+            .child(fix)
+            .into_any_element()
     }
 
     /// `TrycuaInstalledActions`.
@@ -921,7 +987,7 @@ impl IntegrationsTab {
             Some(ICON_DOWNLOAD),
             ButtonVariant::Outline,
             disabled,
-            Some("Fast Computer & Browser Use is busy.".into()),
+            Some("Fast Computer Use is busy.".into()),
             |page: &mut Self, _window, cx| page.post("installCuaDriverSkill", cx),
             cx,
         );
@@ -1005,7 +1071,15 @@ impl IntegrationsTab {
         } else {
             String::new()
         };
-        rows.push(integration_row(
+        // CDXC:ManagedTools 2026-12-08 DECISION: Q845 "plus wording": before Install, the row says
+        // that Cua Driver's own setup window comes next on a Mac, so it is no surprise.
+        let next_step = if !installed && cfg!(target_os = "macos") {
+            " Installing it opens Cua Driver's own setup window, where you allow Accessibility and Screen Recording."
+        } else {
+            ""
+        };
+        let info = self.trycua_info_button(p, next_step.trim(), cx);
+        rows.push(integration_row_with_info(
             p,
             "trycua",
             Some(if checking {
@@ -1020,11 +1094,12 @@ impl IntegrationsTab {
                 link: Some(self.trycua_repository_link(p, cx)),
                 label: name.clone(),
                 description: format!(
-                    "{installed_prefix}{name} is Trycua's open-source driver that lets any agent control your machine and browsers: clicking, typing, and seeing what is on screen. Its Cua Driver skill teaches agents the driver's commands, and Ghostex Computer Use and Ghostex Browser Use add Ghostex's own guidance on top."
+                    "{installed_prefix}{name} is Trycua's open-source driver that lets any agent control your machine and browsers: clicking, typing, and seeing what is on screen. Its cua-driver skill teaches agents the driver's commands.{next_step}"
                 ),
                 badge: None,
                 pill: None,
             },
+            Some(info),
             controls,
         ));
         if let Some(detail) = job.detail.clone() {
@@ -1318,7 +1393,8 @@ impl IntegrationsTab {
             ));
         }
         controls.push(install);
-        integration_row(
+        let agent_lines = self.skill_agent_lines(p, skill, installed, cx);
+        let row = integration_row(
             p,
             &format!("skill-{}", skill.id),
             Some(if installed {
@@ -1342,7 +1418,12 @@ impl IntegrationsTab {
                 },
             },
             controls,
-        )
+        );
+        v_flex()
+            .w_full()
+            .child(row)
+            .children(agent_lines)
+            .into_any_element()
     }
 }
 
@@ -1409,7 +1490,7 @@ impl IntegrationsTab {
             "Floating Capture",
             Some(
                 format!(
-                    "A button over every app: screenshot, mark up and send a prompt to any session without switching to Ghostex. {hotkey} opens the button's panel. With the same keys, A captures an area, Space the current app, F the full screen, and T writes a prompt, straight away. Turn it off in Settings > Extensions > Experimental."
+                    "A button over every app: screenshot, mark up and send a prompt to any session without switching to Ghostex. {hotkey} opens the button's panel. With the same keys, A captures an area, Space the current app, F the full screen, and T writes a prompt, straight away. Turn it off in Settings > Extensions > Beta."
                 )
                 .into(),
             ),
@@ -1433,6 +1514,7 @@ fn save(
 impl Render for IntegrationsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.observe_permission_window(window, cx);
+        let tab = self.tab;
         let (p, search, matching, status) = {
             let store = self.store.read(cx);
             let matching: Vec<SettingsTabId> = if store.is_searching() {
@@ -1442,7 +1524,7 @@ impl Render for IntegrationsTab {
             };
             (
                 store.palette(),
-                store.tab_search(SettingsTabId::Integrations),
+                store.tab_search(tab),
                 matching,
                 store.host_payload("ghostexCliStatus").cloned(),
             )
@@ -1454,14 +1536,188 @@ impl Render for IntegrationsTab {
             let store = self.store.clone();
             blocks.push(PageBlock::plain(render_no_matches(
                 &p,
-                SettingsTabId::Integrations,
+                tab,
                 &matching,
                 move |tab, _window, cx| store.update(cx, |store, cx| store.set_active_tab(tab, cx)),
             )));
         }
+        match tab {
+            SettingsTabId::ComputerUse | SettingsTabId::BrowserUse
+                if self.picked_machine_blocks(&p, &search, tab, &mut blocks, window, cx) => {}
+            SettingsTabId::ComputerUse => {
+                self.computer_use_blocks(&p, &search, status, checking, &mut blocks, cx)
+            }
+            SettingsTabId::BrowserUse => {
+                self.browser_use_blocks(&p, &search, status, checking, &mut blocks, cx)
+            }
+            _ => self.integrations_blocks(&p, &search, status, checking, &mut blocks, window, cx),
+        }
+        // The Gemini API CLI explainer its row's (i) opens, over the whole Settings window.
+        if let Some(explainer) = self.gemini_api_explainer(&p, window, cx) {
+            blocks.push(PageBlock::plain(explainer));
+        }
+        settings_page(&self.store, tab, &p, blocks, cx)
+    }
+}
+
+impl IntegrationsTab {
+    /// The computer picker at the top of Browser Use and Computer Use, and, with another computer
+    /// picked, that computer's sections of this page from its integrations answer
+    /// (remote_machine.rs). Says whether another computer is shown.
+    fn picked_machine_blocks(
+        &mut self,
+        p: &SettingsPalette,
+        search: &TabSearch,
+        tab: SettingsTabId,
+        blocks: &mut Vec<PageBlock>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !search.tab.is_searching
+            && let Some(picker) = machine_picker::render_machine_picker(
+                self,
+                p,
+                &self.store.clone(),
+                if tab == SettingsTabId::BrowserUse {
+                    "browser tools"
+                } else {
+                    "computer use tools"
+                },
+                window,
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("machinePicker", picker));
+        }
+        if self.shown_machine.is_none() {
+            return false;
+        }
+        let wanted: &[&str] = if tab == SettingsTabId::BrowserUse {
+            &["embeddedBrowser"]
+        } else {
+            &["computerBrowserUse", "hiddenScreen"]
+        };
+        for (anchor, element) in self.remote_sections(p, cx) {
+            if wanted.contains(&anchor)
+                || matches!(anchor, "remoteError" | "remoteLoading" | "remoteGhostexOld")
+            {
+                blocks.push(PageBlock::section(anchor, element));
+            }
+        }
+        if tab == SettingsTabId::BrowserUse {
+            let name = self.shown_machine_label();
+            blocks.push(PageBlock::plain(super::super::fields::static_note(
+                p,
+                format!("OpenCode Browse uses the Chrome on the computer it runs on, so it is set up in Settings on {name}."),
+                false,
+            )));
+        }
+        true
+    }
+
+    /// Settings > Computer Use: Fast Computer Use and SpaceO, each with its install rows
+    /// and its macOS permissions (tool_sections.rs).
+    fn computer_use_blocks(
+        &mut self,
+        p: &SettingsPalette,
+        search: &TabSearch,
+        status: Option<&Value>,
+        checking: bool,
+        blocks: &mut Vec<PageBlock>,
+        cx: &mut Context<Self>,
+    ) {
+        let section = "computerUse";
+        if !search.section(section).has_visible() {
+            return;
+        }
+        let show_driver = search.row_visible(section, "cuaDriver");
+        // Accessibility and Screen Recording are macOS grants; Fast Computer Use needs none on Windows or Linux.
+        let show_permissions =
+            cfg!(target_os = "macos") && search.row_visible(section, "cuaPermissions");
+        // SpaceO runs only on Apple Silicon Macs with macOS 14 or later; the status says when this one can't.
+        let spaceo_possible =
+            cfg!(target_os = "macos") && flag(status, "spaceoSupported") != Some(false);
+        let show_spaceo = spaceo_possible && search.row_visible(section, "spaceo");
+        let show_spaceo_permissions =
+            spaceo_possible && search.row_visible(section, "spaceoPermissions");
+        blocks.extend(
+            self.computer_browser_use_section(
+                p,
+                status,
+                checking,
+                show_driver,
+                show_permissions,
+                cx,
+            )
+            .map(|element| PageBlock::section("computerBrowserUse", element)),
+        );
+        blocks.extend(
+            self.hidden_screen_section(
+                p,
+                status,
+                checking,
+                show_spaceo,
+                show_driver,
+                show_spaceo_permissions,
+                cx,
+            )
+            .map(|element| PageBlock::section("hiddenScreen", element)),
+        );
+    }
+
+    /// Settings > Browser Use: OpenCode Browse (your own Chrome, open_code_browse.rs) and the
+    /// Embedded browser section (tool_sections.rs).
+    fn browser_use_blocks(
+        &mut self,
+        p: &SettingsPalette,
+        search: &TabSearch,
+        status: Option<&Value>,
+        checking: bool,
+        blocks: &mut Vec<PageBlock>,
+        cx: &mut Context<Self>,
+    ) {
+        let section = "browserUse";
+        if !search.section(section).has_visible() {
+            return;
+        }
+        if search.row_visible(section, "openCodeBrowse") {
+            blocks.extend(
+                self.open_code_browse_section(p, status, checking, cx)
+                    .map(|element| PageBlock::section("openCodeBrowse", element)),
+            );
+        }
+        let show_embedded = search.row_visible(section, "embeddedBrowser");
+        blocks.extend(
+            self.embedded_browser_section(
+                p,
+                status,
+                checking,
+                // The Chromium runtime (CEF) row is on Settings > Browser; this section keeps a
+                // line pointing there (tool_sections.rs).
+                show_embedded,
+                show_embedded,
+                cx,
+            )
+            .map(|element| PageBlock::section("embeddedBrowser", element)),
+        );
+    }
+
+    /// Settings > Integrations: Floating Capture, the Ghostex CLI, Agent skills and Tools, or a
+    /// picked remote machine's integrations.
+    #[allow(clippy::too_many_arguments)]
+    fn integrations_blocks(
+        &mut self,
+        p: &SettingsPalette,
+        search: &TabSearch,
+        status: Option<&Value>,
+        checking: bool,
+        blocks: &mut Vec<PageBlock>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(picker) = machine_picker::render_machine_picker(
             self,
-            &p,
+            p,
             &self.store.clone(),
             "integrations",
             window,
@@ -1484,7 +1740,7 @@ impl Render for IntegrationsTab {
                 .map(|_| self.shown_machine_label());
             let machine = self.shown_machine.clone();
             if let Some(notice) = windows_link_notice::render_windows_link_notice(
-                &p,
+                p,
                 &self.store.clone(),
                 machine.as_deref(),
                 remote_name.as_deref(),
@@ -1495,11 +1751,11 @@ impl Render for IntegrationsTab {
         }
         let section = "integrations";
         if self.shown_machine.is_some() {
-            for (anchor, element) in self.remote_sections(&p, cx) {
+            for (anchor, element) in self.remote_sections(p, cx) {
                 blocks.push(PageBlock::section(anchor, element));
             }
             blocks.extend(
-                self.managed_tools_section(&p, cx)
+                self.managed_tools_section(p, cx)
                     .map(|element| PageBlock::section("managedTools", element)),
             );
         } else if search.section(section).has_visible() {
@@ -1510,80 +1766,29 @@ impl Render for IntegrationsTab {
             );
             if capture_on && search.row_visible(section, "ghostexCapture") {
                 blocks.extend(
-                    self.ghostex_capture_section(&p, cx)
+                    self.ghostex_capture_section(p, cx)
                         .map(|element| PageBlock::section("ghostexCapture", element)),
                 );
             }
             if search.row_visible(section, "ghostexCli") {
                 blocks.extend(
-                    self.cli_section(&p, status, checking, cx)
+                    self.cli_section(p, status, checking, cx)
                         .map(|element| PageBlock::section("ghostexCli", element)),
                 );
             }
-            let show_skills = search.row_visible(section, "bundledAgentSkills");
-            if show_skills {
+            if search.row_visible(section, "bundledAgentSkills") {
                 blocks.extend(
-                    self.skills_section(&p, status, checking, cx)
+                    self.skills_section(p, status, checking, cx)
                         .map(|element| PageBlock::section("agentSkills", element)),
                 );
             }
-            // Accessibility and Screen Recording are macOS grants; Fast Computer & Browser Use needs none on Windows or Linux.
-            let show_permissions =
-                cfg!(target_os = "macos") && search.row_visible(section, "cuaPermissions");
-            // SpaceO runs only on Apple Silicon Macs with macOS 14 or later; the status says when this one can't.
-            let spaceo_possible =
-                cfg!(target_os = "macos") && flag(status, "spaceoSupported") != Some(false);
-            let show_spaceo = spaceo_possible && search.row_visible(section, "spaceo");
-            let show_spaceo_permissions =
-                spaceo_possible && search.row_visible(section, "spaceoPermissions");
-            blocks.extend(
-                self.computer_browser_use_section(
-                    &p,
-                    status,
-                    checking,
-                    show_skills,
-                    show_permissions,
-                    cx,
-                )
-                .map(|element| PageBlock::section("computerBrowserUse", element)),
-            );
-            blocks.extend(
-                self.hidden_screen_section(
-                    &p,
-                    status,
-                    checking,
-                    show_spaceo,
-                    show_skills,
-                    show_spaceo_permissions,
-                    cx,
-                )
-                .map(|element| PageBlock::section("hiddenScreen", element)),
-            );
-            blocks.extend(
-                self.embedded_browser_section(
-                    &p,
-                    status,
-                    checking,
-                    // The Chromium runtime (CEF) row is on Settings > Browser; while browsing,
-                    // this section keeps a line pointing there (tool_sections.rs).
-                    !search.tab.is_searching,
-                    show_skills,
-                    cx,
-                )
-                .map(|element| PageBlock::section("embeddedBrowser", element)),
-            );
             // CDXC:Settings 2026-09-30 DECISION: User: "please move the tools list to the bottom of the integrations".
             if search.row_visible(section, "managedTools") {
                 blocks.extend(
-                    self.managed_tools_section(&p, cx)
+                    self.managed_tools_section(p, cx)
                         .map(|element| PageBlock::section("managedTools", element)),
                 );
             }
         }
-        // The Gemini API CLI explainer its row's (i) opens, over the whole Settings window.
-        if let Some(explainer) = self.gemini_api_explainer(&p, window, cx) {
-            blocks.push(PageBlock::plain(explainer));
-        }
-        settings_page(&self.store, SettingsTabId::Integrations, &p, blocks, cx)
     }
 }

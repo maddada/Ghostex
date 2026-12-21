@@ -101,7 +101,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Rename unavailable",
-                "Generate Name is not available for local GPUI command tabs yet.",
+                "This tab can't be named automatically. Rename it yourself.",
                 cx,
             );
             return;
@@ -468,7 +468,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Delayed Send skipped",
-                "The command terminal was no longer mounted.",
+                "That terminal was closed.",
                 cx,
             );
         }

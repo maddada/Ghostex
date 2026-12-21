@@ -9,7 +9,6 @@ use gpui::{
     AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, WindowHandle, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Root, h_flex};
 
 use crate::GhostexGpuiApp;
@@ -107,6 +106,45 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             pairing: None,
         };
     }
+    // Windowless web views' cards (app/windowless_switch_back.rs): their own word on Close.
+    if let Some(GpuiAppToastAction::WindowlessRestart {
+        label, close_label, ..
+    }) = &toast.action
+    {
+        return NoticeModalItem {
+            id: toast.id.clone(),
+            tone: match toast.level {
+                GpuiAppToastLevel::Warning => NoticeModalTone::Warning,
+                _ => NoticeModalTone::Info,
+            },
+            title: toast.title.clone(),
+            message: toast.description.clone(),
+            source: Vec::new(),
+            action_label: Some(label.to_string()),
+            deny_label: Some(close_label.to_string()),
+            copy_text: None,
+            hint: None,
+            middle_label: None,
+            pairing: None,
+        };
+    }
+    // "Codex isn't installed": Pick another agent (Settings > Agents) and Install Codex, which
+    // installs it and starts the chat (CDXC:AgentLauncher 2026-12-09 in gx_store/create/agent.rs).
+    if let Some(GpuiAppToastAction::InstallAgent { name, .. }) = &toast.action {
+        return NoticeModalItem {
+            id: toast.id.clone(),
+            tone: NoticeModalTone::Warning,
+            title: toast.title.clone(),
+            message: toast.description.clone(),
+            source: Vec::new(),
+            action_label: Some(format!("Install {name}")),
+            deny_label: None,
+            copy_text: None,
+            hint: None,
+            middle_label: Some("Pick another agent".to_string()),
+            pairing: None,
+        };
+    }
     // "Allow screen control?" (app/remote_screen_state.rs): Decline, Allow once, Always allow,
     // the words and choices the user approved (Q666).
     if let Some(GpuiAppToastAction::RemoteScreenApproval { .. }) = &toast.action {
@@ -165,10 +203,11 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 copy_text: None,
                 hint: None,
                 middle_label: None,
-                pairing: (!ask.words.is_empty()).then(|| NoticeModalPairing {
+                pairing: (ask.pin.is_some() || !ask.words.is_empty()).then(|| NoticeModalPairing {
                     name: String::new(),
                     kind_label: String::new(),
                     phone,
+                    pin: ask.pin,
                     words: ask.words,
                     check: ask.check.unwrap_or_default(),
                 }),
@@ -189,7 +228,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             message.push(' ');
             message.push_str(&sentence(detail));
         }
-        // Only when it will (Settings > Security, or an older gxserver): a plain Approve is one click.
+        // Only when it will (Settings > Permissions, or an older gxserver): a plain Approve is one click.
         let hint = require_presence.then(|| approve_presence_hint().to_string());
         return NoticeModalItem {
             id: toast.id.clone(),
@@ -270,6 +309,7 @@ impl GhostexGpuiApp {
                 toast.action,
                 Some(
                     GpuiAppToastAction::OpenAgentSettings
+                        | GpuiAppToastAction::InstallAgent { .. }
                         | GpuiAppToastAction::ProjectFileTrust { .. }
                 )
             );
@@ -417,6 +457,9 @@ impl GhostexGpuiApp {
             } else {
                 RemoteScreenDecision::Always
             };
+        } else if middle && matches!(action, GpuiAppToastAction::InstallAgent { .. }) {
+            // The missing agent's other button, Pick another agent.
+            action = GpuiAppToastAction::OpenAgentSettings;
         } else if deny || middle {
             return;
         }
@@ -488,8 +531,10 @@ impl GhostexGpuiApp {
                 .child(titlebar_svg_icon("titlebar/shield-check.svg", 14.0, amber))
                 .child(label)
                 .tooltip(|window, cx| {
-                    Tooltip::new("Approvals you closed are still waiting. Click to answer them.")
-                        .build(window, cx)
+                    crate::app::screenshot_mode::tooltip(
+                        "Approvals you closed are still waiting. Click to answer them.",
+                    )
+                    .build(window, cx)
                 })
                 .on_click(cx.listener(|app, _, _, cx| app.app_notices_reopen(cx)))
                 .into_any_element(),

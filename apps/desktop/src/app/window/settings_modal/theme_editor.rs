@@ -36,8 +36,9 @@ use super::tabs::theme::colours::{
     preview_scheme_dark, strength_from_settings, strength_gaps, strength_patch, swatch_paint,
 };
 use super::tabs::theme::gallery::poster as live_poster;
+use super::tabs::theme::mini_window::{gallery_theme_values, theme_preview};
 use super::tabs::theme::prompt_gallery::{
-    GalleryTheme, applied_theme, artwork_thumbnail_bytes, gallery_themes, preview_bytes,
+    GalleryTheme, applied_theme, artwork_thumbnail_bytes, gallery_themes,
 };
 use super::tabs::theme::role_defaults::role_default;
 use super::tabs::theme::roles::{
@@ -867,7 +868,7 @@ impl GpuiThemeEditorWindow {
             .mb(px(6.0))
             .child(
                 div()
-                    .text_size(px(10.5))
+                    .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(hsla(p.muted))
                     .child(title.to_uppercase()),
@@ -1170,11 +1171,15 @@ impl GpuiThemeEditorWindow {
                 ),
             )
             .child(
-                icon_btn("theme-editor-close", ICON_CLOSE, "Close theme editor", true).on_click(
-                    cx.listener(|editor, _: &ClickEvent, window, cx| {
-                        editor.close_window(window, cx);
-                    }),
-                ),
+                icon_btn(
+                    "theme-editor-close",
+                    ICON_CLOSE,
+                    "Close floating editor",
+                    true,
+                )
+                .on_click(cx.listener(|editor, _: &ClickEvent, window, cx| {
+                    editor.close_window(window, cx);
+                })),
             )
             .into_any_element()
     }
@@ -1258,7 +1263,13 @@ impl GpuiThemeEditorWindow {
                     .to_string()
             });
             let selected = active_id.as_deref() == Some(id.as_str());
-            let picture = self.cached_picture("theme-preview", &id, preview_bytes);
+            let preview = theme_preview(
+                &gallery_theme_values(theme),
+                theme.dark,
+                &mut |art| self.cached_picture("theme-art", art, artwork_thumbnail_bytes),
+                40.0,
+                0.0,
+            );
             let ring_color = if selected {
                 hsla(p.foreground)
             } else {
@@ -1285,9 +1296,7 @@ impl GpuiThemeEditorWindow {
                             .border_color(ring_color)
                             .when(selected, |this| this.border_2())
                             .when(!selected, |this| this.border_1())
-                            .when_some(picture, |this, pic| {
-                                this.child(img(pic).size_full().object_fit(ObjectFit::Cover))
-                            }),
+                            .child(preview),
                     )
                     .child(
                         div()
@@ -1295,7 +1304,7 @@ impl GpuiThemeEditorWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(10.5))
+                            .text_size(px(11.0))
                             .text_color(if selected {
                                 hsla(p.foreground)
                             } else {
@@ -1396,7 +1405,7 @@ impl GpuiThemeEditorWindow {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(if selected {
                         hsla(p.foreground)
                     } else {
@@ -1765,7 +1774,7 @@ impl GpuiThemeEditorWindow {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .text_color(if selected {
                                         hsla(p.foreground)
                                     } else {
@@ -2255,7 +2264,7 @@ impl GpuiThemeEditorWindow {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(10.5))
+                                .text_size(px(11.0))
                                 .text_color(muted)
                                 .child(display_text),
                         )
@@ -2629,7 +2638,7 @@ impl GpuiThemeEditorWindow {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(9.5))
+                                        .text_size(px(11.0))
                                         .line_height(px(12.5))
                                         .text_color(hsla(p.muted))
                                         .child(sub_text),

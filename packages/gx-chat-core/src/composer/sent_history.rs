@@ -771,7 +771,8 @@ pub fn advance_jump(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
     if found.is_none() {
         return vec![Effect::Toast {
             level: "info".to_string(),
-            message: "Could not reach that message in the loaded history.".to_string(),
+            message: "Message not loaded. Scroll up to load older messages, then try again."
+                .to_string(),
         }];
     }
     Vec::new()
@@ -831,7 +832,7 @@ fn draft(card: &SentCard, words: &str) -> String {
     content
 }
 
-fn item(card: &SentCard, context: &ChatContext) -> SentItem {
+pub fn item(card: &SentCard, context: &ChatContext) -> SentItem {
     let (answers, words) = split_all_page_answers(&card.text);
     let answered: Vec<SentAnswered> = answers
         .iter()
@@ -983,9 +984,10 @@ fn with_answered_kinds(state: &ChatState, mut items: Vec<SentItem>) -> Vec<SentI
     if items.iter().all(|item| item.answered.is_empty()) {
         return items;
     }
-    let index = crate::questions::open_questions::indexed(state);
+    let view = state.session.resource_index.view();
+    let index = view.records();
     for answered in items.iter_mut().flat_map(|item| item.answered.iter_mut()) {
-        let kind = answered_kind(state, &index, &answered.id);
+        let kind = answered_kind(state, index, &answered.id);
         answered.kind = kind.to_string();
         answered.label =
             answered_label(&answered.title, answered.visitor.as_deref(), kind == "form");

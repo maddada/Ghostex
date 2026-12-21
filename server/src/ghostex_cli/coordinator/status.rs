@@ -99,6 +99,9 @@ fn thread_line(thread: &Value) -> String {
         "" => "(untitled)",
         title => title,
     };
+    if let Some(detail) = thread["taskWait"].as_str() {
+        return format!("  {:<6} {title}  {detail}", short_ref(thread));
+    }
     let mut line = format!("  {state:<8} {:<6} {}", short_ref(thread), title);
     match state {
         "working" => {
@@ -256,6 +259,81 @@ fn print_unpasted_pages(work: &Value) {
             println!("{line}");
         }
     }
+    let unlinked: Vec<String> = work["unlinkedPages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|page| {
+            let url = agents::text(page, "url").trim();
+            if url.is_empty() {
+                return None;
+            }
+            let title = agents::text(page, "title");
+            let title = if title.is_empty() { "Live page" } else { title };
+            let bucket = agents::text(page, "bucket");
+            let thread = agents::text(page, "threadTitle");
+            let mut meta = Vec::new();
+            if !bucket.is_empty() {
+                meta.push(bucket.to_string());
+            }
+            if page["requested"] == true {
+                meta.push("requested".to_string());
+            }
+            if !thread.is_empty() {
+                meta.push(format!("from {thread}"));
+            }
+            let suffix = if meta.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", meta.join(", "))
+            };
+            Some(format!("  - [{title}]({url}){suffix}"))
+        })
+        .collect();
+    if !unlinked.is_empty() {
+        println!("Unlinked Live pages (link in your next reply):");
+        for line in unlinked {
+            println!("{line}");
+        }
+    }
+    let recent: Vec<String> = work["recentPages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(5)
+        .filter_map(|page| {
+            let url = agents::text(page, "url").trim();
+            if url.is_empty() {
+                return None;
+            }
+            let title = agents::text(page, "title");
+            let title = if title.is_empty() { "Live page" } else { title };
+            let status = agents::text(page, "status");
+            let thread = agents::text(page, "fromThread");
+            let mut meta = Vec::new();
+            if !status.is_empty() {
+                meta.push(status.to_string());
+            }
+            if page["requested"] == true {
+                meta.push("requested".to_string());
+            }
+            if !thread.is_empty() {
+                meta.push(format!("from {thread}"));
+            }
+            let suffix = if meta.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", meta.join(", "))
+            };
+            Some(format!("  - [{title}]({url}){suffix}"))
+        })
+        .collect();
+    if !recent.is_empty() {
+        println!("Recent Live pages:");
+        for line in recent {
+            println!("{line}");
+        }
+    }
 }
 
 /// The plain `coordinator status`: the compact snapshot (about 0.7 KB).
@@ -269,10 +347,17 @@ pub(super) fn print_compact(view: &Value, flags: &Flags) {
     let coordinator = &view["coordinator"];
     let goal = agents::text(coordinator, "goal");
     let instructions = agents::text(coordinator, "instructions");
+    // The version is answered by gxserver from 2026-12-07 on (coordinators/versions.rs).
+    let version = agents::text(coordinator, "version");
     println!(
-        "Coordinator: {} ({}) · {} · {}",
+        "Coordinator: {} ({}){} · {} · {}",
         agents::text(coordinator, "title"),
         agents::text(coordinator, "sessionId"),
+        if version.is_empty() {
+            String::new()
+        } else {
+            format!(" · Coordinator {version}")
+        },
         if goal.is_empty() {
             "goal not set".to_string()
         } else {
@@ -339,6 +424,24 @@ pub(super) fn print_compact(view: &Value, flags: &Flags) {
             }
         }
     }
+    let rules = coordinator["standingRules"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if !rules.is_empty() {
+        println!("Standing rules ({}):", rules.len());
+        for rule in &rules {
+            let id = agents::text(rule, "id");
+            let when = agents::text(rule, "when");
+            let text = agents::text(rule, "text");
+            let state = if rule["confirmed"] == true {
+                "active"
+            } else {
+                "pending confirm"
+            };
+            println!("  {id} [{when}, {state}]: {text}");
+        }
+    }
     let memory = coordinator["memory"]
         .as_array()
         .cloned()
@@ -374,6 +477,26 @@ pub(super) fn print_memory(view: &Value) {
         println!("Standing instructions:");
         for line in instructions.lines() {
             println!("  {line}");
+        }
+    }
+    let rules = coordinator["standingRules"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if rules.is_empty() {
+        println!("Standing rules: (none)");
+    } else {
+        println!("Standing rules ({}):", rules.len());
+        for rule in &rules {
+            let id = agents::text(rule, "id");
+            let when = agents::text(rule, "when");
+            let text = agents::text(rule, "text");
+            let state = if rule["confirmed"] == true {
+                "active"
+            } else {
+                "pending confirm"
+            };
+            println!("  {id} [{when}, {state}]: {text}");
         }
     }
     let memory = coordinator["memory"]

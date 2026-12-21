@@ -227,7 +227,9 @@ impl NativeChatView {
             cx.background_executor().timer(SPINNER_AFTER).await;
             let _ = chat.update(cx, |chat, cx| {
                 if chat.sent_rows_listed > 0 {
-                    chat.list.remeasure();
+                    let rows = chat.items.len();
+                    chat.list
+                        .remeasure_items(rows..rows + chat.sent_rows_listed);
                     cx.notify();
                 }
             });
@@ -238,27 +240,31 @@ impl NativeChatView {
     /// The transcript rows for a message that just left as `action`: the core's own projection of
     /// it, plain and with the spinner. Only a send has one.
     fn sent_rows_for(&self, id: &str, action: &serde_json::Value) -> Option<[TranscriptItem; 2]> {
-        use ghostex_gx_chat_core::composer::delivery::{SentRow, sent_row, sent_row_state};
-        if action["type"] != "send" {
+        use ghostex_gx_chat_core::composer::delivery::{
+            SentRow, sent_row, sent_row_on_its_way, sent_row_state,
+        };
+        if action["type"] != "send"
+            || (self.snapshot["sendWillQueue"] == true
+                && action["sendNow"] != true
+                && action["interrupt"] != true)
+        {
             return None;
         }
         let text = action["text"]
             .as_str()
             .filter(|text| !text.trim().is_empty())?;
-        let sessions = crate::app::gx_chat::known_sessions();
-        let project = |on_its_way: bool| {
-            let row = SentRow {
-                id,
-                text,
-                agent: self.snapshot["agent"].as_str(),
-                working: self.snapshot["working"] == true,
-                on_its_way,
-                sessions: &sessions,
-            };
-            let state = sent_row_state(&row, crate::app::gx_chat::now_millis());
-            sent_row(&state, &crate::app::gx_chat::chat_context(&state))
+        let row = SentRow {
+            id,
+            text,
+            agent: self.snapshot["agent"].as_str(),
+            working: self.snapshot["working"] == true,
+            on_its_way: false,
+            sessions: crate::app::gx_chat::known_sessions(),
         };
-        Some([project(false)?, project(true)?])
+        let state = sent_row_state(&row, crate::app::gx_chat::now_millis());
+        let plain = sent_row(&state, &crate::app::gx_chat::chat_context(&state))?;
+        let on_its_way = sent_row_on_its_way(&plain, id);
+        Some([plain, on_its_way])
     }
 
     /// The rows the view draws for messages the core has not drawn yet: this session's, oldest
@@ -313,7 +319,7 @@ impl NativeChatView {
         );
         let rows = self.transcript_list_rows();
         self.in_subagent = false;
-        self.detail_rows.start_row(true, index, rows);
+        self.detail_rows.borrow_mut().start_row(true, index, rows);
         let item = self.sent_rows().nth(at).and_then(|send| {
             let [plain, on_its_way] = send.rows.as_ref()?;
             Some(if send.left.elapsed() >= SPINNER_AFTER {
@@ -324,7 +330,7 @@ impl NativeChatView {
         });
         // A row the list still holds for a moment after the core's took its place draws nothing.
         let content = item.map(|item| self.item_content(&item, None, true, &p, window, cx));
-        self.detail_rows.end_row();
+        self.detail_rows.borrow_mut().end_row();
         div()
             .w_full()
             .flex()

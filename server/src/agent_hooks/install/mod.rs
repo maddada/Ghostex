@@ -8,6 +8,7 @@ mod json_merge;
 mod marked_yaml;
 mod notify_hook;
 mod opencode;
+mod rovodev;
 mod uninstall;
 
 use hermes::*;
@@ -17,6 +18,7 @@ use json_merge::*;
 use marked_yaml::*;
 pub(crate) use notify_hook::*;
 pub(crate) use opencode::*;
+use rovodev::*;
 pub(crate) use uninstall::*;
 
 // The moved bodies reach sibling agent_hooks modules through `super::<module>::…`

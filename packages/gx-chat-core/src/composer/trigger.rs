@@ -64,6 +64,9 @@ pub struct Skill {
     /// How the agent's own input runs a Ghostex skill (`/name` or `$name`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invocation: Option<String>,
+    /// The skill runs only when typed (`disable-model-invocation: true`); gxserver marks it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual_only: bool,
 }
 
 /// The token under the caret, or `None` when it is not a mention.
@@ -197,7 +200,8 @@ fn is_pull_request_token(token: &str) -> bool {
 /// space right after it closes it.
 fn is_boost_token(token: &str) -> bool {
     let mut chars = token.chars();
-    chars.next() == Some('*') && chars.all(|character| character.is_alphanumeric() || character == '-')
+    chars.next() == Some('*')
+        && chars.all(|character| character.is_alphanumeric() || character == '-')
 }
 
 /// A `+` token that is a mention being typed: `+`, `+fix`, but not `+1`, `++` or `+-`.
@@ -238,11 +242,18 @@ pub fn display_skill_directory_path(path: &str) -> String {
 
 /// Secondary text of a `$` row; a same-name variation leads with its source so truncation keeps
 /// rows distinguishable.
+///
+/// CDXC:AgentSkills 2026-12-11 WHY: GitHub #1491 asked to tell apart skills the agent never picks up by itself (`disable-model-invocation: true`), so their row leads with "manual only".
 pub fn skill_detail(skill: &Skill) -> String {
     let path = display_skill_directory_path(&skill.directory_path);
-    match skill.variant_label.as_deref() {
+    let detail = match skill.variant_label.as_deref() {
         Some(label) if !label.is_empty() => format!("{label} \u{b7} {path}"),
         _ => path,
+    };
+    if skill.manual_only {
+        format!("manual only \u{b7} {detail}")
+    } else {
+        detail
     }
 }
 
@@ -261,8 +272,16 @@ pub fn is_command_entry(skill: &Skill) -> bool {
 }
 
 /// The `@` picker completes to a named file link using the draft's next reference number.
+/// A folder entry (`src/hooks/`) is labelled by its own name and keeps its trailing separator in
+/// the link, which makes it a folder pill (`reference_kind`).
 pub fn file_mention(path: &str, index: u32) -> String {
-    file_reference(path, &format!("{} #{index}", file_basename(path)))
+    let name = path_entry_name(path);
+    let name = if is_folder_path(path) {
+        &name[..name.len() - 1]
+    } else {
+        name
+    };
+    file_reference(path, &format!("{name} #{index}"))
 }
 
 /// CDXC:SessionChat 2026-09-06 DECISION:
@@ -326,34 +345,111 @@ pub fn file_directory(path: &str) -> &str {
     }
 }
 
+/// The `@` picker's folder entries end with their separator (`src/hooks/`), which is how a row,
+/// and the link a pick writes, tells a folder from a file.
+pub fn is_folder_path(path: &str) -> bool {
+    path.ends_with(['/', '\\'])
+}
+
+/// A folder entry's own name with its separator (`hooks/`), or a file's basename.
+pub fn path_entry_name(path: &str) -> &str {
+    if is_folder_path(path) {
+        let trimmed = &path[..path.len() - 1];
+        let start = trimmed.rfind(['/', '\\']).map_or(0, |index| index + 1);
+        &path[start..]
+    } else {
+        file_basename(path)
+    }
+}
+
+/// The folder that holds a picker entry, file or folder, without its trailing separator.
+pub fn path_entry_directory(path: &str) -> &str {
+    if is_folder_path(path) {
+        file_directory(&path[..path.len() - 1])
+    } else {
+        file_directory(path)
+    }
+}
+
+/// Every folder the project's file list passes through, each ending in its separator, in the
+/// order the list first reaches them.
+///
+/// CDXC:SessionChat 2026-12-08 DECISION:
+/// The user picked "Folder rows in the same list" for mentioning a whole folder with `@`: a folder
+/// shows as a row of the file list, worked out from the files gxserver already sends, so nothing
+/// changes on the server or the wire. A folder with no listed file in it (empty, or holding only
+/// ignored files) does not show.
+pub fn project_folders(files: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut folders = Vec::new();
+    for path in files {
+        for (index, character) in path.char_indices() {
+            if matches!(character, '/' | '\\') && index > 0 {
+                let folder = &path[..=index];
+                if seen.insert(folder) {
+                    folders.push(folder.to_string());
+                }
+            }
+        }
+    }
+    folders
+}
+
 const FILE_MATCH_LIMIT: usize = 60;
 
 /// Ranks project-relative paths for the `@` picker: basename prefix first, then basename
 /// substring, then anywhere in the path. Ties break on the shortest path so top-level files
 /// outrank deeply nested namesakes.
 pub fn filter_files<'a>(files: &'a [String], query: &str) -> Vec<&'a str> {
+    filter_files_and_folders(files, &[], query)
+}
+
+/// [`filter_files`] over the files and the folders ([`project_folders`]) together. A folder ranks
+/// on its own name; the folder a query ending in a separator names (`OrganizationChart/`, or the
+/// end of its path) comes first, above the files inside it.
+pub fn filter_files_and_folders<'a>(
+    files: &'a [String],
+    folders: &'a [String],
+    query: &str,
+) -> Vec<&'a str> {
     let normalized = query.trim().to_lowercase();
     if normalized.is_empty() {
         return files
             .iter()
+            .chain(folders)
             .take(FILE_MATCH_LIMIT)
             .map(String::as_str)
             .collect();
     }
+    let names_folder = is_folder_path(&normalized);
     let mut scored: Vec<(u8, &str)> = Vec::new();
-    for path in files {
+    for path in files.iter().chain(folders) {
         let lowered = path.to_lowercase();
-        let basename = file_basename(&lowered).to_string();
-        let score = if basename.starts_with(&normalized) {
-            0
-        } else if basename.contains(&normalized) {
-            1
-        } else if lowered.contains(&normalized) {
-            2
+        let folder = is_folder_path(&lowered);
+        let name = path_entry_name(&lowered);
+        let name = if folder {
+            &name[..name.len() - 1]
         } else {
-            3
+            name
         };
-        if score < 3 {
+        let score = if names_folder
+            && folder
+            && (lowered == normalized
+                || lowered
+                    .strip_suffix(normalized.as_str())
+                    .is_some_and(|before| before.ends_with(['/', '\\'])))
+        {
+            0
+        } else if name.starts_with(&normalized) {
+            1
+        } else if name.contains(&normalized) {
+            2
+        } else if lowered.contains(&normalized) {
+            3
+        } else {
+            4
+        };
+        if score < 4 {
             scored.push((score, path.as_str()));
         }
     }

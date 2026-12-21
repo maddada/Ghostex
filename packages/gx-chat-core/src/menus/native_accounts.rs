@@ -287,6 +287,7 @@ fn panel_recovery(
                 hide_account_emails,
                 chat_context.now_ms,
                 chat_context.utc_offset_minutes,
+                chat_context.clock_format,
             )
         });
     match words {
@@ -676,6 +677,21 @@ fn locale_date_time(value: &str, context: &crate::ChatContext) -> String {
     // The host's own locale rendering when it supplied one for this stamp.
     if let Some(text) = context.formatted_time(crate::FormattedTimeStyle::AccountDateTime, millis) {
         return text.to_string();
+    }
+    // A host that passed the user's date order and clock gets them, in local time.
+    if context.clock_format != crate::ClockFormat::default() {
+        let at = crate::transcript::message_time::civil(millis, context.utc_offset_minutes);
+        let second =
+            (millis + i64::from(context.utc_offset_minutes) * 60_000).rem_euclid(60_000) / 1_000;
+        return crate::menus::context::time::locale_date_time(
+            at.year,
+            at.month,
+            at.day,
+            at.hour,
+            at.minute,
+            second as u32,
+            &context.clock_format,
+        );
     }
     let iso = crate::menus::time::iso_from_millis(millis);
     // `M/D/YYYY, h:mm:ss AM` from the ISO parts, which are UTC; the host's offset is not applied

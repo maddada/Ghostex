@@ -344,6 +344,21 @@ impl GhostexGpuiApp {
     }
 
     fn last_used_agent_for_group(&self, group_id: Option<&str>) -> Option<LaunchableAgent> {
+        // A project on another computer starts one of that computer's agents (GitHub #1839,
+        // `MenuHost::for_group` in gx-core).
+        let remote_machine_id = group_id
+            .and_then(ghostex_gx_core::ProjectKey::parse_sidebar_group_id)
+            .and_then(|project| project.machine.remote_id().map(str::to_string));
+        if let Some(machine_id) = remote_machine_id {
+            let hud = self.gx_store_remote_sidebar_hud(&machine_id)?;
+            let hud_agents = hud["agents"].as_array()?;
+            let primary = self
+                .project_agent_id_for_group(hud_agents, group_id)
+                .or_else(|| fallback_launcher_agent_id(hud_agents, hud["defaultAgentId"].as_str()));
+            return order_launcher_agents(hud_agents, primary.as_deref())
+                .into_iter()
+                .next();
+        }
         let hud_agents = self
             .new_thread_picker_agents
             .clone()

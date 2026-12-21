@@ -217,6 +217,18 @@ impl GhostexGpuiApp {
         let Some(pane_id) = self.agents_workspace.pane_id_for_session(shell_session_id) else {
             return false;
         };
+        self.stage_mapped_local_session_tab(&key, pane_id, shell_session_id, keep_view, cx);
+        true
+    }
+
+    pub(crate) fn stage_mapped_local_session_tab(
+        &mut self,
+        key: &GpuiLocalWorkspaceSessionKey,
+        pane_id: WorkspacePaneId,
+        shell_session_id: TerminalSessionId,
+        keep_view: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         // An already mapped tab (a sleeping one) opens in Chat the same way.
         self.adopt_preferred_chat_view_on_selection(shell_session_id, cx);
         // A kept view selects in the background; otherwise the session comes to the focused pane
@@ -228,7 +240,7 @@ impl GhostexGpuiApp {
         };
         self.agents_workspace.select_tab(pane_id, shell_session_id);
         // The sidebar highlight reads the store, so the staged tab is a selection like any other.
-        self.gx_store_select_local_session(&key, false, false, cx);
+        self.gx_store_select_local_session(key, false, false, cx);
         // CDXC:Workarea 2026-09-20 WHY:
         // Staging a tab in the Agents column is enough now: the column is on screen whatever the
         // view panel shows, so there is no companion to retarget and no view to leave. What a
@@ -242,7 +254,6 @@ impl GhostexGpuiApp {
         self.update_active_mode_cef_child_visibility(cx);
         self.persist_shell_layout_state();
         cx.notify();
-        true
     }
 
     pub(crate) fn native_sidebar_session_row(

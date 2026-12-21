@@ -1,13 +1,14 @@
 //! The pages the General page split into (CDXC:Settings 2026-10-29 in model.rs), one `GeneralTab`
-//! per page: Chat; Sidebar (sidebar_look/: the sidebar's look beside a preview); Sidebar & Sessions (Sidebar, Session Cards, Sidebar Tags, Sleeping Sessions);
+//! per page: Chat; Chat Box and Chat Transcript (chat_look/: each beside a preview); Sidebar (sidebar_look/: the sidebar's look beside a preview); Sidebar & Sessions (Sidebar, Session Cards, Sidebar Tags, Sleeping Sessions);
 //! Terminal (Terminal, Terminal Behavior, Terminal Scrolling); Notifications (Sounds); Files &
-//! Links (File opening, Grok Bot, Editor, Dev Servers); Browser (Agents, Links, Pages, Web runtime,
+//! Links (File opening, Editor, Dev Servers); Grok Bot Embed (the Grok Bot view's rows); Browser (Agents, Links, Pages, Web runtime,
 //! Sign-ins: browser.rs); Power & Sleep (When your computer starts, Memory, Auto Sleep, Power). They
 //! share the General search (`GeneralSearch`). Each page's Power User Flags render in a second pass
 //! into a collapsed Power User Flags fold at its bottom, shown on Experience > Advanced or while one
 //! of them is changed (CDXC:Settings 2026-11-27 in search.rs).
 //! Experimental and Reset to defaults moved to About.
 mod browser;
+mod chat_look;
 mod chat_tools;
 mod commands_pane;
 mod computer_startup;
@@ -20,16 +21,16 @@ mod sidebar_look;
 mod system;
 mod terminal;
 pub(super) mod terminal_font;
-pub(super) mod web_runtime;
+pub(crate) mod web_runtime;
 
 use super::super::catalog::{SettingOption, module, settings_catalog};
+use super::super::fields::power_user_flags_fold_header;
 use super::super::fields::{
     BoolChoices, FieldStates, PageAction, RowSpec, SettingsPage, SliderBinding, bool_segmented_key,
     reset_key, segmented_field, select_field, slider_number_field, toggle_field,
 };
-use super::super::fields::{advanced_fold_header, power_user_flags_fold_header};
 use super::super::model::SettingsTabId;
-use super::super::page::{PageBlock, settings_page};
+use super::super::page::{PageBlock, PinnedPreview, settings_page_pinned};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::{GeneralSearch, RowTier};
@@ -48,11 +49,19 @@ pub(crate) struct GeneralTab {
     powershell: powershell::PowerShellState,
     /// The Marked sections style Preview dialog, while it is open (its focus, for Escape).
     marked_preview: Option<gpui::FocusHandle>,
+    /// The Browser page's Uninstall confirm dialog for the Chromium runtime, while it is open
+    /// (web_runtime.rs).
+    web_runtime_uninstall_confirm: Option<gpui::FocusHandle>,
     /// The playbook overrides and their editor.
     /// What the Experience page is trying before Apply.
     experience: experience::ExperienceDraft,
     /// How the Sidebar page's preview is moving (sidebar_look/motion.rs).
     sidebar_look: sidebar_look::SidebarLookMotion,
+    /// How the Chat Box or Chat Transcript page's preview is moving (chat_look/motion.rs).
+    chat_look: chat_look::ChatLookMotion,
+    /// The preview the Experience, Sidebar, Chat Box or Chat Transcript page drew this frame, kept
+    /// in view while only the rows scroll (`PinnedPreview`, page.rs).
+    pinned: Option<PinnedPreview>,
 }
 
 impl GeneralTab {
@@ -74,8 +83,14 @@ impl GeneralTab {
             // The preview binary's `marked-preview` state opens the Marked sections Preview.
             marked_preview: (chat && preview_state.as_deref() == Some("marked-preview"))
                 .then(|| cx.focus_handle()),
+            // The preview binary's `browser-runtime-uninstall` state opens the Uninstall dialog.
+            web_runtime_uninstall_confirm: (tab == SettingsTabId::Browser
+                && preview_state.as_deref() == Some("browser-runtime-uninstall"))
+            .then(|| cx.focus_handle()),
             experience: Default::default(),
             sidebar_look: Default::default(),
+            chat_look: Default::default(),
+            pinned: None,
         };
         if tab == SettingsTabId::Terminal
             && settings_catalog().flag(module::SEARCH_CATALOG, "IS_WINDOWS_HOST")
@@ -106,8 +121,6 @@ pub(super) struct GeneralCx {
     pub(super) p: SettingsPalette,
     pub(super) values: SettingsValues,
     pub(super) search: GeneralSearch,
-    /// Power shows only while Keep Awake is on (Settings > Extensions > Experimental).
-    pub(super) power_visible: bool,
     /// The Sidebar Tags deep link asked for the New tag form.
     pub(super) create_tag: bool,
     /// The anchors of the sections the page already shows above the Power User Flags fold.
@@ -399,7 +412,6 @@ impl Render for GeneralTab {
                 p: store.palette(),
                 values: store.values(),
                 search: store.general_search().clone(),
-                power_visible: store.keep_awake_on(),
                 create_tag: store.request().initial_sidebar_tags_action.as_deref()
                     == Some("createTag"),
                 shown_above_fold: Vec::new(),
@@ -412,43 +424,41 @@ impl Render for GeneralTab {
             (g, matching)
         };
         let tab = self.page;
-        let sections =
-            |page: &mut Self, g: &GeneralCx, window: &mut Window, cx: &mut Context<Self>| match tab
-            {
-                SettingsTabId::Experience => experience::sections(page, g, window, cx),
-                SettingsTabId::Chat => chat_tools::chat_sections(page, g, window, cx),
-                SettingsTabId::SidebarLook => sidebar_look::sections(page, g, window, cx),
-                SettingsTabId::Sidebar => sidebar::sections(page, g, window, cx),
-                SettingsTabId::Terminal => terminal::sections(page, g, window, cx),
-                SettingsTabId::Notifications => system::notifications_sections(page, g, window, cx),
-                SettingsTabId::FilesLinks => chat_tools::files_links_sections(page, g, window, cx),
-                SettingsTabId::Browser => browser::sections(page, g, window, cx),
-                SettingsTabId::PowerSleep => system::power_sleep_sections(page, g, window, cx),
-                _ => Vec::new(),
-            };
+        let sections = |page: &mut Self,
+                        g: &GeneralCx,
+                        window: &mut Window,
+                        cx: &mut Context<Self>| match tab {
+            SettingsTabId::Experience => experience::sections(page, g, window, cx),
+            SettingsTabId::Chat => chat_tools::chat_sections(page, g, window, cx),
+            SettingsTabId::ChatBox => chat_look::chat_box::sections(page, g, window, cx),
+            SettingsTabId::ChatTranscript => chat_look::transcript::sections(page, g, window, cx),
+            SettingsTabId::SidebarLook => sidebar_look::sections(page, g, window, cx),
+            SettingsTabId::Sidebar => sidebar::sections(page, g, window, cx),
+            SettingsTabId::Terminal => terminal::sections(page, g, window, cx),
+            SettingsTabId::Notifications => system::notifications_sections(page, g, window, cx),
+            SettingsTabId::FilesLinks => chat_tools::files_links_sections(page, g, window, cx),
+            SettingsTabId::GrokWeb => chat_tools::grok_web_sections(page, g, window, cx),
+            SettingsTabId::Browser => browser::sections(page, g, window, cx),
+            SettingsTabId::PowerSleep => system::power_sleep_sections(page, g, window, cx),
+            _ => Vec::new(),
+        };
         let has_visible = tab
             .general_group()
             .is_some_and(|group| g.search.group_visible(group));
-        // The everyday rows, then the Advanced rows for their fold, then the Power User Flags for
-        // theirs (CDXC:Settings 2026-11-27 in search.rs). A search renders every match in the first
-        // pass and nothing in the others. While the page's flags are hidden the store leaves them
-        // out (`hidden_keys`), so their pass draws nothing and their fold row stays out too; the
-        // Advanced fold always shows.
+        // The everyday rows, then the Power User Flags for their fold (CDXC:Settings 2026-11-27 in
+        // search.rs). A search renders every match in the first pass and nothing in the second.
+        // While the page's flags are hidden the store leaves them out (`hidden_keys`), so their
+        // pass draws nothing and their fold row stays out too.
         let everyday = GeneralCx {
             search: g.search.clone().with_tier(RowTier::Everyday),
             ..g.clone()
         };
+        self.pinned = None;
         let mut blocks: Vec<PageBlock> = sections(self, &everyday, window, cx);
         let above_folds: Vec<String> = blocks
             .iter()
             .filter_map(|block| block.anchor.clone())
             .collect();
-        let advanced = GeneralCx {
-            search: g.search.clone().with_tier(RowTier::Advanced),
-            shown_above_fold: above_folds.clone(),
-            ..g.clone()
-        };
-        let advanced_blocks = sections(self, &advanced, window, cx);
         let flags = GeneralCx {
             search: g.search.clone().with_tier(RowTier::PowerUserFlags),
             shown_above_fold: above_folds,
@@ -468,29 +478,6 @@ impl Render for GeneralTab {
                         .any(|block| block.anchor.as_deref() == Some(anchor))
             })
         };
-        if !advanced_blocks.is_empty() {
-            // A deep link to a section that only has advanced rows opens the fold.
-            if opens(&advanced_blocks, &blocks) {
-                self.store
-                    .update(cx, |store, _| store.open_advanced_fold(tab));
-            }
-            let open = self.store.read(cx).advanced_fold_open(tab);
-            blocks.push(PageBlock::section(
-                "advancedFold",
-                advanced_fold_header(
-                    &g.p,
-                    open,
-                    move |page: &mut Self, _window, cx| {
-                        let store = page.store.clone();
-                        store.update(cx, |store, cx| store.toggle_advanced_fold(tab, cx));
-                    },
-                    cx,
-                ),
-            ));
-            if open {
-                blocks.extend(advanced_blocks);
-            }
-        }
         if !flag_blocks.is_empty() {
             // A deep link to a section that only has Power User Flags opens the fold.
             if opens(&flag_blocks, &blocks) {
@@ -543,9 +530,20 @@ impl Render for GeneralTab {
             }
         });
         let preview = self.marked_sections_preview(&g, window, cx);
+        let uninstall_dialog = (tab == SettingsTabId::Browser)
+            .then(|| self.web_runtime_uninstall_dialog(&g.p, window, cx))
+            .flatten();
         div()
             .size_full()
-            .child(settings_page(&self.store, tab, &g.p, blocks, cx))
+            .child(settings_page_pinned(
+                &self.store,
+                tab,
+                &g.p,
+                self.pinned.take(),
+                blocks,
+                cx,
+            ))
             .children(preview)
+            .children(uninstall_dialog)
     }
 }

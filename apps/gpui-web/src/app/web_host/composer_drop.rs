@@ -80,3 +80,29 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 }
+
+impl GhostexGpuiApp {
+    /// A sidebar row released on `chat`'s chat box band (`native_chat/composer_drop.rs`), which
+    /// hides the surface under it from GPUI's drop dispatch.
+    pub(crate) fn drop_sidebar_rows_on_chat_box(
+        &mut self,
+        chat: &gpui::Entity<crate::app::native_chat::state::NativeChatView>,
+        drag: &SidebarDrag,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self
+            .native_chats
+            .iter()
+            .find(|(_, (_, view))| view == chat)
+            .map(|(session, _)| session.clone());
+        match session {
+            Some(session) => self.web_composer_drop(&session, drag, window, cx),
+            None => {
+                chat.update(cx, |chat, cx| {
+                    chat.set_composer_drop_hover(false, cx);
+                });
+            }
+        }
+    }
+}

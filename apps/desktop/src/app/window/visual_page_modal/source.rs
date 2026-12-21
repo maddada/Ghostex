@@ -15,8 +15,19 @@ use gpui::Context;
 use serde_json::json;
 use std::time::Duration;
 
-/// How often the open window asks whether the page's file changed.
+/// How often the open window asks whether the page's file changed while Ghostex is active.
 const SOURCE_CHECK_EVERY: Duration = Duration::from_secs(2);
+/// How often an open window asks while Ghostex is in the background.
+const INACTIVE_SOURCE_CHECK_EVERY: Duration = Duration::from_secs(5);
+/// How often a hidden page (a pill in the chat's pills bar) asks, only to learn whether it was
+/// answered elsewhere and how many of its questions are; shown again, `set_hidden(false)` restarts
+/// the watch so it asks at once.
+///
+/// CDXC:SessionChat 2026-12-08 WHY:
+/// Every hidden page asked every 2 s, so a few pills kept gxserver reading page records, question
+/// counts and the database all day for a refresh button nobody could see. The phone's hidden pages
+/// ask as often (apps/mobile/app/src/chat/native/cards/hiddenPages.ts `STATUS_AGAIN_MS`).
+const HIDDEN_SOURCE_CHECK_EVERY: Duration = Duration::from_secs(10);
 
 /// The page saves its draft synchronously (the page API's `__flush`), then reloads. The page
 /// dropped the `gx-floating=1` it was opened with from its address (the page bootstrap in
@@ -61,9 +72,23 @@ impl GpuiVisualPageModalWindow {
             let mut first = true;
             loop {
                 // The first ask goes out at once, so the ⋯ menu knows the page's session (Snooze)
-                // as soon as the window is open.
+                // as soon as the window is open, and unhiding refreshes immediately.
                 if !std::mem::replace(&mut first, false) {
-                    cx.background_executor().timer(SOURCE_CHECK_EVERY).await;
+                    let Ok(wait) = this.read_with(cx, |this, cx| {
+                        if this.hidden {
+                            HIDDEN_SOURCE_CHECK_EVERY
+                        } else if cx.active_window().is_none() {
+                            INACTIVE_SOURCE_CHECK_EVERY
+                        } else {
+                            SOURCE_CHECK_EVERY
+                        }
+                    }) else {
+                        return;
+                    };
+                    cx.background_executor().timer(wait).await;
+                }
+                if this.read_with(cx, |_, _| ()).is_err() {
+                    return;
                 }
                 let status = gx_rpc(
                     remote.clone(),

@@ -31,8 +31,17 @@ pub(super) async fn handle_peer_http_request(
     let refuse = |status: StatusCode, error: &str, message: String| {
         json_response(status, rpc_error(error, message, Some(request_id.clone())))
     };
-    if !is_peer_allowed(&path)
-        || !(method == Method::POST || (method == Method::GET && path == "/api/health/server"))
+    use crate::visual_pages::computer;
+    let page = path
+        .strip_prefix(computer::PEER)
+        .and_then(computer::split)
+        .is_some_and(|(_, path)| computer::allowed(&method, path).is_some());
+    let board = method == Method::POST
+        && crate::connected_computers::marked_board_request(&path, request.headers());
+    if !page
+        && !board
+        && (!is_peer_allowed(&path)
+            || !(method == Method::POST || (method == Method::GET && path == "/api/health/server")))
     {
         return Ok(refuse(
             StatusCode::NOT_FOUND,
@@ -49,7 +58,7 @@ pub(super) async fn handle_peer_http_request(
             return Ok(refuse(
                 StatusCode::FORBIDDEN,
                 "agentAccessOff",
-                format!("{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Remote > Remote machines."),
+                format!("{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Devices > Saved computers."),
             ));
         }
         None => {

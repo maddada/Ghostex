@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use ghostex_paths::codex_workers::CodexWorkerDirs;
+
 use crate::agent::Agent;
 use crate::favorites::{self, FavoriteSet};
 use crate::fuzzy::{Match, Matcher};
@@ -46,10 +48,10 @@ pub fn cache_root(home: &str, ghostex_home: Option<&str>, xdg_cache: Option<&str
 }
 
 /// Resolve the cache root from the process environment.
-pub fn cache_root_from_env(home: &str) -> PathBuf {
-    let ghostex_home = std::env::var("GHOSTEX_HOME").ok();
-    let xdg_cache = std::env::var("XDG_CACHE_HOME").ok();
-    cache_root(home, ghostex_home.as_deref(), xdg_cache.as_deref())
+pub fn cache_root_from_env(_home: &str) -> PathBuf {
+    ghostex_paths::GhostexPaths::resolve()
+        .cache_dir
+        .join("zehn")
 }
 
 #[derive(Clone, Debug, Default)]
@@ -123,6 +125,11 @@ impl SearchIndex {
     ) -> Self {
         let mut scanner = Scanner::new(home, cache_root);
         scanner.scope = scope;
+        // Both are this computer's own stores, so they come together.
+        scanner.codex_worker_history = muse_chat_copy_dir
+            .is_some()
+            .then(|| CodexWorkerDirs::current().history())
+            .filter(|history| history.is_dir());
         scanner.muse_chat_copy_dir = muse_chat_copy_dir;
         scanner.scan_all();
         let mut favorites = FavoriteSet::new();
@@ -157,10 +164,10 @@ impl SearchIndex {
 
     /// [`Self::build_from_env`] reading only the conversations `scope` allows.
     pub fn build_from_env_scoped(scope: SessionScope) -> Option<Self> {
-        let home = std::env::var("HOME").ok()?;
-        let cache = cache_root_from_env(&home);
-        let xdg_config = std::env::var("XDG_CONFIG_HOME").ok();
-        let fav_path = favorites::path_for(&home, xdg_config.as_deref());
+        let paths = ghostex_paths::GhostexPaths::resolve();
+        let home = paths.home_dir.to_str()?.to_owned();
+        let cache = paths.cache_dir.join("zehn");
+        let fav_path = paths.stars();
         Some(Self::build_scoped(
             &home,
             &cache,
@@ -333,7 +340,8 @@ fn collect_hits_slice(
     kinds: u8,
     project: Option<&str>,
 ) -> Vec<RankedHit> {
-    let workers = query_worker_count(records.len());
+    let total_bytes: usize = records.iter().map(|r| r.text.len()).sum();
+    let workers = query_worker_count(records.len(), total_bytes);
     if workers <= 1 {
         let mut matcher = Matcher::new();
         return match_range(
@@ -349,15 +357,28 @@ fn collect_hits_slice(
         );
     }
 
-    let chunk = records.len().div_ceil(workers);
+    // Partition contiguous slices by approximate text byte weight so a few large
+    // agent_answer records do not bottleneck one worker thread.
+    let total_weight: usize = total_bytes + records.len() * 64;
+    let target = (total_weight / workers).max(1);
+    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(workers);
+    let mut start = 0usize;
+    let mut acc = 0usize;
+    for (idx, rec) in records.iter().enumerate() {
+        acc += rec.text.len() + 64;
+        if acc >= target && ranges.len() + 1 < workers {
+            ranges.push((start, idx + 1));
+            start = idx + 1;
+            acc = 0;
+        }
+    }
+    if start < records.len() {
+        ranges.push((start, records.len()));
+    }
+
     let mut collected: Vec<Vec<RankedHit>> = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(workers);
-        for worker in 0..workers {
-            let start = worker * chunk;
-            if start >= records.len() {
-                break;
-            }
-            let end = (start + chunk).min(records.len());
+        let mut handles = Vec::with_capacity(ranges.len());
+        for (start, end) in ranges {
             handles.push(scope.spawn(move || {
                 let mut matcher = Matcher::new();
                 match_range(
@@ -386,12 +407,16 @@ fn collect_hits_slice(
     hits
 }
 
-/// Records below this count are cheap enough that thread setup would dominate.
+/// Records below both thresholds are cheap enough that thread setup would dominate.
 const PARALLEL_QUERY_MIN_RECORDS: usize = 2_000;
+const PARALLEL_QUERY_MIN_BYTE_RECORDS: usize = 64;
+const PARALLEL_QUERY_MIN_BYTES: usize = 256 * 1024;
 const PARALLEL_QUERY_MAX_WORKERS: usize = 12;
 
-fn query_worker_count(records: usize) -> usize {
-    if records < PARALLEL_QUERY_MIN_RECORDS {
+fn query_worker_count(records: usize, total_bytes: usize) -> usize {
+    if records < PARALLEL_QUERY_MIN_RECORDS
+        && (records < PARALLEL_QUERY_MIN_BYTE_RECORDS || total_bytes < PARALLEL_QUERY_MIN_BYTES)
+    {
         return 1;
     }
     std::thread::available_parallelism()

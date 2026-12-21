@@ -19,10 +19,22 @@
 //! (limit_wait.rs). "No other account can take over" means no other automatic account
 //! (`auto_switchable`, in the workspace's pool) is ready with a trusted reading under 100%.
 //! Each account window (keyed by account and window, resetting only when the window actually
-//! resets) warns once per threshold: one bell row and push per account, one Needs you item per
-//! coordinator (updated in place while open, and remembered on Done, Dismiss, an answer or Not now
-//! until the next threshold), and the card until put away. Everything ends when the account is no
-//! longer close to out, another account can take over, or the coordinator moves.
+//! resets) warns once: one bell row and push per account, one Needs you item per coordinator and
+//! one card per coordinator, each updated in place as the percentage climbs. Put away anywhere
+//! (Not now on any card, or Done, Dismiss or an answer on any to-do), it is gone from every
+//! coordinator using that account until the window resets. Everything ends when the account is
+//! no longer close to out, another account can take over, or the coordinator moves.
+//!
+//! CDXC:AgentProviders 2026-12-09 DECISION:
+//! GitHub #1520 (the card came at 85% and again at 95% and kept coming back after Not now; the
+//! reporter asked for an off switch). User: "Show it once per usage window instead. Also, make
+//! sure we show it once. If it's dismissed, we don't show it on any of the chats. That's using
+//! that account, so it's just dismissed for that usage window, for all of the chats, not just the
+//! chat he dismissed it in. It has to be like this." Supersedes the 2026-11-27 warning at each of
+//! 70%, 85% and 95% (Q5295): 70% still starts it, and the later thresholds no longer warn again.
+//! A dismissal covers every window of the account that is at least half used at that moment, so
+//! the card cannot come back by switching to the account's other window; a window that resets
+//! starts fresh. Limits are enforced as before.
 //! SEE-ALSO: packages/gx-chat-core/src/questions/account_wait.rs (`decorate_usage_warning`, the
 //! card's dropdown), server/src/session_chat_notice/watchdog_store.rs (where the card joins the
 //! chat), server/src/ghostex_cli/coordinator/usage_room.rs (the coordinator's own LOW line).
@@ -81,12 +93,13 @@ const RESET_USED_PERCENT: f64 = 50.0;
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 struct Episode {
-    /// The highest threshold the bell and the phone heard about.
+    /// Above 0 once the bell and the phone heard about this window (they hear once per window).
     announced: f64,
-    /// The threshold the card was put away at (Not now): it shows again past the next one.
+    /// Above 0 once the warning was put away for this window, in every chat
+    /// ([`WHOLE_WINDOW`]).
     dismissed: f64,
-    /// Per-coordinator (`<project>/<session>`) highest threshold put away (Done, Dismiss, an
-    /// answer on its to-do, or Not now on its card), kept until the window resets.
+    /// Per-coordinator dismissals written before 2026-12-09; any entry now counts as put away for
+    /// every chat on the account. Read only.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     coordinator_dismissed: BTreeMap<String, f64>,
     /// When the window resets (RFC3339), anchored when the episode starts so drift between
@@ -175,32 +188,74 @@ fn episode_expired(episode: &Episode, now: DateTime<Utc>) -> bool {
         .is_some_and(|at| at + chrono::Duration::minutes(SAME_WINDOW_DRIFT_MINUTES) <= now)
 }
 
-fn previous_threshold(threshold: f64) -> f64 {
-    THRESHOLDS
-        .iter()
-        .copied()
-        .filter(|t| *t < threshold)
-        .fold(0.0, f64::max)
+/// What `dismissed` and `announced` hold once the warning was put away or announced for a window:
+/// the top threshold, so a gxserver from before 2026-12-09 (which warned once per threshold) keeps
+/// it quiet too after someone goes back to it.
+const WHOLE_WINDOW: f64 = THRESHOLDS[2];
+
+fn episode_dismissed(episode: &Episode) -> bool {
+    episode.dismissed > 0.0 || episode.coordinator_dismissed.values().any(|t| *t > 0.0)
 }
 
-fn mark_coordinator_dismissed(saved: &mut Saved, ep_key: &str, item_key: &str, threshold: f64) {
-    let account_prefix = ep_key.split('|').next().map(|id| format!("{id}|"));
-    let episode = saved.episodes.entry(ep_key.to_string()).or_default();
-    let entry = episode
-        .coordinator_dismissed
-        .entry(item_key.to_string())
-        .or_insert(0.0);
-    *entry = entry.max(threshold);
-    if let Some(prefix) = account_prefix {
-        for (key, episode) in saved.episodes.iter_mut() {
-            if key != ep_key && key.starts_with(&prefix) {
-                let entry = episode
-                    .coordinator_dismissed
-                    .entry(item_key.to_string())
-                    .or_insert(0.0);
-                *entry = entry.max(threshold);
+fn window_dismissed(saved: &Saved, ep_key: &str) -> bool {
+    saved.episodes.get(ep_key).is_some_and(episode_dismissed)
+}
+
+fn episode_account(ep_key: &str) -> &str {
+    ep_key.split('|').next().unwrap_or_default()
+}
+
+/// Puts the warning for `ep_key`'s account away in every chat until the window resets: that
+/// episode, every other tracked window of the account, and every window its live reading has at
+/// least half used (anchored at that window's own reset), so the card can't come back by moving
+/// to the account's other window.
+fn dismiss_account(saved: &mut Saved, ep_key: &str, snapshot: Option<&Snapshot>) {
+    let account_id = episode_account(ep_key).to_string();
+    saved.episodes.entry(ep_key.to_string()).or_default();
+    if let Some(reading) = snapshot.and_then(|snapshot| {
+        snapshot.accounts.iter().find(|d| {
+            endpoint::account_id(d) == account_id && d.status == "ready" && d.usage_error.is_none()
+        })
+    }) {
+        for window in reading.usage.iter().filter(|w| {
+            w.model.is_none() && w.id != "spend" && w.used_percent >= RESET_USED_PERCENT
+        }) {
+            let episode = saved
+                .episodes
+                .entry(episode_key(&account_id, &window.id))
+                .or_default();
+            if episode.resets_at.is_none() {
+                episode.resets_at = window.resets_at.clone();
             }
         }
+    }
+    let prefix = format!("{account_id}|");
+    for (key, episode) in saved.episodes.iter_mut() {
+        if key.starts_with(&prefix) {
+            episode.dismissed = WHOLE_WINDOW;
+        }
+    }
+}
+
+/// Takes every coordinator's card about `account_id` down at once and republishes those chats.
+fn remove_account_cards(state: &AppState, account_id: &str) {
+    let removed: Vec<(String, String)> = cards()
+        .lock()
+        .ok()
+        .map(|mut cards| {
+            let keys: Vec<(String, String)> = cards
+                .iter()
+                .filter(|(_, card)| episode_account(&card.episode) == account_id)
+                .map(|(key, _)| key.clone())
+                .collect();
+            for key in &keys {
+                cards.remove(key);
+            }
+            keys
+        })
+        .unwrap_or_default();
+    for (project_id, session_id) in removed {
+        crate::server::republish_session_chat(state, &project_id, &session_id);
     }
 }
 
@@ -309,8 +364,9 @@ fn detect_resets(saved: &mut Saved, snapshot: &Snapshot, now: DateTime<Utc>) -> 
     reset
 }
 
-/// Records that the user settled (Done, Dismiss or answered) a usage-warning to-do, so neither
-/// the to-do nor the chat card comes back until the account crosses the next threshold.
+/// Records that the user settled (Done, Dismiss or answered) a usage-warning to-do: like Not now,
+/// it puts the warning away for that account in every chat until the window resets, and the other
+/// coordinators' to-dos about it go with the next pass, run at once.
 pub(crate) fn note_todo_settled(
     state: &AppState,
     db: &Connection,
@@ -319,7 +375,7 @@ pub(crate) fn note_todo_settled(
     tag: &str,
 ) {
     let item_key = format!("{project_id}/{session_id}");
-    let settled = {
+    let account_id = {
         let _guard = state_lock();
         let mut saved = read_saved(db);
         migrate_saved(&mut saved, Utc::now());
@@ -332,53 +388,47 @@ pub(crate) fn note_todo_settled(
         let Some(ep_key) = item.about.strip_prefix("low:") else {
             return;
         };
-        let threshold = item.threshold.max(THRESHOLDS[0]);
-        mark_coordinator_dismissed(&mut saved, ep_key, &item_key, threshold);
+        dismiss_account(&mut saved, ep_key, Some(&runtime::current_snapshot()));
         write_saved(db, &saved);
-        (ep_key.to_string(), threshold)
+        episode_account(ep_key).to_string()
     };
-    let removed_card = cards().lock().ok().is_some_and(|mut cards| {
-        let key = (project_id.to_string(), session_id.to_string());
-        if cards
-            .get(&key)
-            .is_some_and(|card| card.episode == settled.0 && card.threshold <= settled.1)
-        {
-            cards.remove(&key).is_some()
-        } else {
-            false
-        }
-    });
-    if removed_card {
-        crate::server::republish_session_chat(state, project_id, session_id);
-    }
+    remove_account_cards(state, &account_id);
+    refresh_now(state);
 }
 
 /// Undoes a dismissal recorded by [`note_todo_settled`] when the user presses Undo on a dismissed
-/// to-do, so the restored to-do stays tracked for its current threshold.
-pub(crate) fn note_todo_restored(db: &Connection, project_id: &str, session_id: &str, tag: &str) {
+/// to-do: the warning about that account shows again (in every chat, as the dismissal hid it).
+pub(crate) fn note_todo_restored(
+    state: &AppState,
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    tag: &str,
+) {
     let item_key = format!("{project_id}/{session_id}");
-    let _guard = state_lock();
-    let mut saved = read_saved(db);
-    migrate_saved(&mut saved, Utc::now());
-    let Some(item) = saved.items.get(&item_key).cloned() else {
-        return;
-    };
-    if !item.tag.eq_ignore_ascii_case(tag) {
-        return;
+    {
+        let _guard = state_lock();
+        let mut saved = read_saved(db);
+        migrate_saved(&mut saved, Utc::now());
+        let Some(item) = saved.items.get(&item_key).cloned() else {
+            return;
+        };
+        if !item.tag.eq_ignore_ascii_case(tag) {
+            return;
+        }
+        let Some(ep_key) = item.about.strip_prefix("low:") else {
+            return;
+        };
+        let prefix = format!("{}|", episode_account(ep_key));
+        for (key, episode) in saved.episodes.iter_mut() {
+            if key.starts_with(&prefix) {
+                episode.dismissed = 0.0;
+                episode.coordinator_dismissed.clear();
+            }
+        }
+        write_saved(db, &saved);
     }
-    let Some(ep_key) = item.about.strip_prefix("low:") else {
-        return;
-    };
-    let Some(episode) = saved.episodes.get_mut(ep_key) else {
-        return;
-    };
-    let lower = previous_threshold(item.threshold.max(THRESHOLDS[0]));
-    if lower <= 0.0 {
-        episode.coordinator_dismissed.remove(&item_key);
-    } else {
-        episode.coordinator_dismissed.insert(item_key, lower);
-    }
-    write_saved(db, &saved);
+    refresh_now(state);
 }
 
 fn read_saved(db: &Connection) -> Saved {
@@ -665,7 +715,7 @@ pub(crate) fn simulate(
                 .accounts
                 .first()
                 .ok_or_else(|| DomainStateError::bad_request("No made-up account was built."))?;
-            let low = low(reading, now)
+            let low = low(reading, now, |_| false)
                 .ok_or_else(|| DomainStateError::bad_request("usedPercent is under 70."))?;
             // Whether the real pass would warn at all: it doesn't while another account can take over.
             can_take_over = Some(another_can_take_over(
@@ -732,8 +782,8 @@ pub(crate) fn simulate(
     Ok(shown)
 }
 
-/// The card's Not now: hidden (along with this coordinator's open to-do for the same warning)
-/// until the account passes its next threshold.
+/// The card's Not now: the warning about that account is put away in every chat (cards and
+/// to-dos) until its window resets.
 pub(crate) async fn answer_dismiss(
     state: &AppState,
     params: &serde_json::Map<String, Value>,
@@ -756,50 +806,27 @@ pub(crate) async fn answer_dismiss(
         crate::server::republish_session_chat(state, &project_id, &session_id);
         return Ok(());
     }
-    let item_key = format!("{project_id}/{session_id}");
-    {
+    let account_id = {
         // `state_lock` before `cards()`, the order `pass_with_snapshot` takes them in.
         let _guard = state_lock();
-        let Some(card) = cards()
-            .lock()
-            .ok()
-            .and_then(|mut cards| cards.remove(&(project_id.clone(), session_id.clone())))
-        else {
+        let Some(card) = cards().lock().ok().and_then(|cards| {
+            cards
+                .get(&(project_id.clone(), session_id.clone()))
+                .cloned()
+        }) else {
             return Ok(());
         };
         let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
         let mut saved = read_saved(&db);
         migrate_saved(&mut saved, Utc::now());
         let episode_id = canonical_episode_key(&card.episode);
-        let episode = saved.episodes.entry(episode_id.clone()).or_default();
-        episode.dismissed = episode.dismissed.max(card.threshold);
-        mark_coordinator_dismissed(&mut saved, &episode_id, &item_key, card.threshold);
-        if let Some(item) = saved.items.get(&item_key).cloned() {
-            if item.about == format!("low:{episode_id}") {
-                let repository = DomainRepository::new(&db, &state.metadata.server_id);
-                if repository
-                    .get_session(&project_id, &session_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|session| {
-                        crate::session_needs_you::ghostex_item_open(&session, &item.tag)
-                    })
-                {
-                    let _ = crate::session_needs_you::drop_ghostex_item(
-                        state,
-                        &db,
-                        &repository,
-                        &project_id,
-                        &session_id,
-                        &item.tag,
-                    );
-                }
-                saved.items.remove(&item_key);
-            }
-        }
+        dismiss_account(&mut saved, &episode_id, Some(&runtime::current_snapshot()));
         write_saved(&db, &saved);
-    }
-    crate::server::republish_session_chat(state, &project_id, &session_id);
+        episode_account(&episode_id).to_string()
+    };
+    remove_account_cards(state, &account_id);
+    // The to-dos about it (this coordinator's and every other's) go with this pass.
+    refresh_now(state);
     Ok(())
 }
 
@@ -875,8 +902,13 @@ fn parse_time(text: Option<&str>) -> Option<DateTime<Utc>> {
         .map(|at| at.with_timezone(&Utc))
 }
 
-/// The fullest window of `account` that counts, at or past the first threshold and under 100%.
-fn low(account: &DiscoveredAccount, now: DateTime<Utc>) -> Option<Low> {
+/// The fullest window of `account` that counts, at or past the first threshold and under 100%,
+/// leaving out the windows `skip` names (put away until they reset).
+fn low(
+    account: &DiscoveredAccount,
+    now: DateTime<Utc>,
+    skip: impl Fn(&str) -> bool,
+) -> Option<Low> {
     if account.status != "ready" || account.usage_error.is_some() {
         return None;
     }
@@ -885,6 +917,7 @@ fn low(account: &DiscoveredAccount, now: DateTime<Utc>) -> Option<Low> {
         .iter()
         .filter(|w| w.model.is_none() && w.id != "spend")
         .filter(|w| w.used_percent < 100.0)
+        .filter(|w| !skip(&w.id))
         .filter_map(|w| {
             let resets_at = parse_time(w.resets_at.as_deref());
             if w.label == "5h"
@@ -1199,18 +1232,6 @@ fn same_low_account(a: &str, b: &str) -> bool {
     matches!((account(a), account(b)), (Some(x), Some(y)) if x == y)
 }
 
-fn coordinator_dismissed_threshold(saved: &Saved, episode_key: &str, item_key: &str) -> f64 {
-    saved.episodes.get(episode_key).map_or(0.0, |episode| {
-        episode.dismissed.max(
-            episode
-                .coordinator_dismissed
-                .get(item_key)
-                .copied()
-                .unwrap_or(0.0),
-        )
-    })
-}
-
 fn pass(state: &AppState) -> Result<(), DomainStateError> {
     let snapshot = runtime::current_snapshot();
     if snapshot.fetched_at.is_none() {
@@ -1256,7 +1277,7 @@ fn pass_with_snapshot(
                 continue;
             }
             // Safety net: if a tracked `low:` to-do was settled while this pass wasn't looking
-            // (or before a 12.5.1 upgrade), record its dismissal on the episode before deciding
+            // (or before a 12.5.1 upgrade), put the warning away for its account before deciding
             // cards and to-dos for this pass.
             if let Some(item) = saved.items.get(&item_key).cloned() {
                 if let Some(ep_key) = item.about.strip_prefix("low:") {
@@ -1264,8 +1285,7 @@ fn pass_with_snapshot(
                         && saved.episodes.contains_key(ep_key)
                         && !crate::session_needs_you::ghostex_item_open(&session, &item.tag)
                     {
-                        let threshold = item.threshold.max(THRESHOLDS[0]);
-                        mark_coordinator_dismissed(&mut saved, ep_key, &item_key, threshold);
+                        dismiss_account(&mut saved, ep_key, Some(snapshot));
                     }
                 }
             }
@@ -1371,7 +1391,9 @@ fn pass_with_snapshot(
                         .accounts
                         .iter()
                         .find(|d| endpoint::account_id(d) == *id)?;
-                    let low = low(reading, now)?;
+                    let low = low(reading, now, |window_id| {
+                        window_dismissed(&saved, &episode_key(id, window_id))
+                    })?;
                     let model = model_of(key);
                     if another_can_take_over(
                         &registry,
@@ -1416,7 +1438,7 @@ fn pass_with_snapshot(
                 if episode.resets_at.is_none() {
                     episode.resets_at = low.resets_at.map(|at| at.to_rfc3339());
                 }
-                if low.threshold > episode.announced {
+                if episode.announced <= 0.0 {
                     announce.entry(ep_key.clone()).or_insert((
                         key.0.clone(),
                         key.1.clone(),
@@ -1425,16 +1447,9 @@ fn pass_with_snapshot(
                         low.threshold,
                     ));
                 }
-                let dismissed = episode.dismissed.max(
-                    episode
-                        .coordinator_dismissed
-                        .get(&item_key)
-                        .copied()
-                        .unwrap_or(0.0),
-                );
-                if low.threshold > dismissed {
-                    next_cards.insert(key.clone(), card);
-                }
+                // One card per window, updated in place as it climbs (a put-away window was
+                // left out above).
+                next_cards.insert(key.clone(), card);
                 if wanted.is_none() {
                     wanted = Some(WantedItem {
                         about: format!("low:{ep_key}"),
@@ -1513,7 +1528,7 @@ fn pass_with_snapshot(
                 crate::push::announce_usage_low(state, &project_id, &session_id, id, &title);
             }
             let episode = saved.episodes.entry(ep_key.clone()).or_default();
-            episode.announced = episode.announced.max(threshold);
+            episode.announced = WHOLE_WINDOW.max(threshold);
             log(
                 state,
                 LogLevel::Warn,
@@ -1524,8 +1539,8 @@ fn pass_with_snapshot(
         }
 
         // One Needs you line per coordinator: kept in place while open (updated when the wording
-        // changes), dropped once the warning ends, and remembered across Done, Dismiss, an answer
-        // or Not now until the account crosses the next threshold (or the window resets).
+        // changes), dropped once the warning ends or is put away anywhere, and remembered across
+        // Done, Dismiss, an answer or Not now until the window resets.
         for (item_key, action) in wanted_items {
             let WantedAction::Set(wanted) = action else {
                 continue;
@@ -1565,13 +1580,23 @@ fn pass_with_snapshot(
             match (current, wanted) {
                 (None, None) => {}
                 (Some(item), None) => {
-                    if repository
+                    let open = repository
                         .get_session(project_id, session_id)?
                         .as_ref()
                         .is_some_and(|session| {
                             crate::session_needs_you::ghostex_item_open(session, &item.tag)
-                        })
+                        });
+                    // A to-do the user settled stays tracked while its window is put away, so
+                    // Undo on it brings the warning back (`note_todo_restored`).
+                    if !open
+                        && item
+                            .about
+                            .strip_prefix("low:")
+                            .is_some_and(|ep| window_dismissed(&saved, ep))
                     {
+                        continue;
+                    }
+                    if open {
                         let _ = crate::session_needs_you::drop_ghostex_item(
                             state,
                             &db,
@@ -1616,16 +1641,9 @@ fn pass_with_snapshot(
                         }
                         Ok(false) => {
                             if item.about == wanted.about {
-                                if let Some((ep_key, threshold)) = wanted.low.as_ref() {
-                                    let shown = item.threshold.max(THRESHOLDS[0]);
-                                    mark_coordinator_dismissed(
-                                        &mut saved, ep_key, &item_key, shown,
-                                    );
-                                    let dismissed =
-                                        coordinator_dismissed_threshold(&saved, ep_key, &item_key);
-                                    if *threshold > dismissed {
-                                        needs_add = Some(wanted);
-                                    }
+                                // Settled while this pass wasn't looking: put away everywhere.
+                                if let Some((ep_key, _)) = wanted.low.as_ref() {
+                                    dismiss_account(&mut saved, ep_key, Some(snapshot));
                                 }
                             } else {
                                 saved.items.remove(&item_key);
@@ -1667,9 +1685,10 @@ fn pass_with_snapshot(
             }
 
             if let Some(wanted) = needs_add {
-                let suppressed = wanted.low.as_ref().is_some_and(|(ep_key, threshold)| {
-                    *threshold <= coordinator_dismissed_threshold(&saved, ep_key, &item_key)
-                });
+                let suppressed = wanted
+                    .low
+                    .as_ref()
+                    .is_some_and(|(ep_key, _)| window_dismissed(&saved, ep_key));
                 if !suppressed {
                     let threshold = wanted.low.as_ref().map_or(0.0, |(_, threshold)| *threshold);
                     match crate::session_needs_you::add_ghostex_item(
@@ -1703,6 +1722,8 @@ fn pass_with_snapshot(
             }
         }
 
+        // A window put away during this pass takes the cards already built for it down too.
+        next_cards.retain(|_, card| !window_dismissed(&saved, &card.episode));
         if serde_json::to_value(&saved).ok() != serde_json::to_value(&before).ok() {
             write_saved(&db, &saved);
         }

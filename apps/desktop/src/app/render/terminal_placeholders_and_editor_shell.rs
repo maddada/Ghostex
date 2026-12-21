@@ -90,6 +90,29 @@ impl GhostexGpuiApp {
         presentation_state: TerminalSessionPresentationState,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        if self
+            .agents_workspace
+            .session(session_id)
+            .is_some_and(|session| session.local_viewer_disconnected)
+        {
+            let card = NoticeCard::new(
+                format!("terminal-disconnected-{}", session_id.0),
+                "titlebar/terminal-2.svg",
+                "Terminal disconnected",
+            )
+            .body("Select Retry to reconnect to this terminal.")
+            .action(NoticeAction::primary(
+                "Retry",
+                bind_press(cx, move |this: &mut Self, _window, cx| {
+                    this.activate_agents_terminal_placeholder(pane_id, session_id, cx);
+                }),
+            ))
+            .render(&workspace_pane_notice_colors());
+            return workspace_pane_notice(
+                format!("terminal-disconnected-notice-{}", session_id.0),
+                card,
+            );
+        }
         v_flex()
             .id(format!(
                 "ghostex-gpui-terminal-state-placeholder-{}-{}",
@@ -128,7 +151,7 @@ impl GhostexGpuiApp {
                             ))
                             .px(px(8.0))
                             .py(px(3.0))
-                            .text_size(px(10.5))
+                            .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(workspace_terminal_placeholder_badge_text_color(
                                 presentation_state,
@@ -172,7 +195,7 @@ impl GhostexGpuiApp {
                             .text_ellipsis()
                             .text_size(px(12.0))
                             .text_color(workspace_terminal_placeholder_session_color())
-                            .child(title),
+                            .child(crate::app::screenshot_mode::masked_string(title)),
                     )
                     .child(
                         div()

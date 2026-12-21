@@ -9,8 +9,6 @@ mod chat_message_actions;
 pub(crate) mod chat_references;
 #[path = "assets/chat_working.rs"]
 pub(crate) mod chat_working;
-#[path = "assets/onboarding.rs"]
-mod onboarding;
 
 #[derive(RustEmbed)]
 #[folder = "assets"]
@@ -19,6 +17,8 @@ mod onboarding;
 // CDXC:Docs 2026-09-28 WHY: the Files view's icons live in files-view/ (they were in docs/), because the root .gitignore ignores every folder named docs/ and the old assets/docs/ icons never reached git (a fresh checkout drew Files without icons).
 #[include = "files-view/**/*.svg"]
 #[include = "capture/**/*.svg"]
+#[include = "gbots/**/*.svg"]
+#[include = "onboarding/*.webp"]
 struct GhostexEmbeddedAssets;
 
 /// The 256px app icon, embedded once for every reader: Settings > About, the Linux window icon and
@@ -27,9 +27,9 @@ pub(crate) static APP_ICON_PNG: &[u8] =
     include_bytes!("../resources/AppIcon.appiconset/icon_256x256.png");
 
 /// DM Sans's static 400, 500, 600 and 700 faces, embedded once for the chat (`native_chat/fonts.rs`)
-/// and the onboarding (`window/onboarding/fonts.rs`), which both register them. They live here
-/// because every build that compiles either file (the app, apps/gpui-web and the modal demo) has
-/// this module.
+/// and the Theme page's chat preview (`settings_modal/tabs/theme/chat_preview.rs`), which both
+/// register them. They live here because every build that compiles either file (the app,
+/// apps/gpui-web and the modal demo) has this module.
 pub(crate) static DM_SANS_UPRIGHT_FACES: [&[u8]; 4] = [
     include_bytes!("../../../.dependencies/app-fonts/dm-sans/static/400.ttf"),
     include_bytes!("../../../.dependencies/app-fonts/dm-sans/static/500.ttf"),
@@ -63,15 +63,12 @@ impl AssetSource for GhostexAssets {
         if path == "app-icon.png" {
             return Ok(Some(Cow::Borrowed(APP_ICON_PNG)));
         }
-        if let Some(key) = path.strip_prefix("onboarding/") {
-            return onboarding::asset(key)
-                .map(Some)
-                .ok_or_else(|| anyhow!("unknown onboarding asset {key:?}"));
-        }
         if path.starts_with("titlebar/")
             || path.starts_with("modals/")
             || path.starts_with("files-view/")
             || path.starts_with("capture/")
+            || path.starts_with("gbots/")
+            || path.starts_with("onboarding/")
         {
             return GhostexEmbeddedAssets::get(path)
                 .map(|asset| Some(asset.data))

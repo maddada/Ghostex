@@ -108,7 +108,7 @@ pub(super) fn theme_tile(
             div()
                 .h(px(CAPTION_HEIGHT))
                 .whitespace_nowrap()
-                .text_size(px(10.0))
+                .text_size(px(11.0))
                 .line_height(px(CAPTION_HEIGHT))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(hsla(css_fade(p.muted, 0.8)))

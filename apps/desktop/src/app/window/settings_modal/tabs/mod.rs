@@ -6,6 +6,7 @@ pub(crate) mod actions;
 pub(crate) mod agents;
 pub(crate) mod autopilot;
 mod autopilot_log;
+pub(crate) mod background_model;
 pub(crate) mod beads;
 mod boosts;
 pub(crate) mod browser_profiles;
@@ -13,16 +14,19 @@ pub(crate) mod cloud_boxes;
 pub(crate) mod collab;
 pub(crate) mod connectors;
 pub(crate) mod coordinators;
+pub(crate) mod customize_coordinator_modal;
 pub(crate) mod debugging;
 pub(crate) mod extensions;
+pub(crate) mod follow_main;
+pub(crate) mod freefall;
 pub(crate) mod general;
 pub(crate) mod grok_bot;
 pub(crate) mod hotkeys;
 pub(crate) mod integrations;
 pub(crate) mod machine_picker;
+pub(crate) mod media_gen;
 pub(crate) mod open_forms;
 pub(crate) mod open_targets;
-pub(crate) mod orchestrator_playbook;
 pub(crate) mod os_integration;
 pub(crate) mod permissions;
 pub(crate) mod projects;
@@ -30,11 +34,13 @@ pub(crate) mod remote;
 pub(crate) mod secrets;
 pub(crate) mod security;
 pub(crate) mod sharing;
+pub(crate) mod storage;
 pub(crate) mod sync;
 pub(crate) mod theme;
 pub(crate) mod updates;
 pub(crate) mod voice_agent;
 pub(crate) mod voice_agent_history;
+mod voice_agent_player;
 pub(crate) mod voice_dictate;
 pub(crate) mod windows_link_notice;
 pub(crate) mod workspaces;
@@ -54,6 +60,9 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Experience
         | SettingsTabId::Chat
         | SettingsTabId::SidebarLook
+        | SettingsTabId::ChatBox
+        | SettingsTabId::GrokWeb
+        | SettingsTabId::ChatTranscript
         | SettingsTabId::Sidebar
         | SettingsTabId::Terminal
         | SettingsTabId::Notifications
@@ -70,10 +79,16 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Sync => sync::sync_tab_view(store, cx),
         SettingsTabId::Projects => projects::projects_tab_view(store, window, cx),
         SettingsTabId::Agents => agents::agents_tab_view(store, window, cx),
+        SettingsTabId::BackgroundModel => {
+            background_model::background_model_tab_view(store, window, cx)
+        }
+        SettingsTabId::MediaGen => media_gen::media_gen_tab_view(store, window, cx),
         SettingsTabId::Actions => actions::actions_tab_view(store, window, cx),
         SettingsTabId::About => about::about_tab_view(store, cx),
         SettingsTabId::Debugging => debugging::debugging_tab_view(store, cx),
-        SettingsTabId::Integrations => integrations::integrations_tab_view(store, cx),
+        SettingsTabId::Integrations | SettingsTabId::BrowserUse | SettingsTabId::ComputerUse => {
+            integrations::integrations_tab_view(store, tab, cx)
+        }
         SettingsTabId::GrokBot => grok_bot::grok_bot_tab_view(store, window, cx),
         SettingsTabId::CloudBoxes => cloud_boxes::cloud_boxes_tab_view(store, cx),
         SettingsTabId::Hotkeys => hotkeys::hotkeys_tab_view(store, cx),
@@ -83,6 +98,7 @@ pub(crate) fn settings_tab_view(
         | SettingsTabId::WindowLayout => theme::theme_tab_view(store, tab, window, cx),
         SettingsTabId::OpenTargets => open_targets::open_targets_tab_view(store, window, cx),
         SettingsTabId::Beads => beads::beads_tab_view(store, cx),
+        SettingsTabId::Storage => storage::storage_tab_view(store, cx),
         SettingsTabId::OsIntegration => os_integration::os_integration_tab_view(store, cx),
         SettingsTabId::Extensions => extensions::extensions_tab_view(store, window, cx),
         SettingsTabId::Accounts => accounts::accounts_tab_view(store, window, cx),
@@ -93,11 +109,11 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Collab => collab::collab_tab_view(store, cx),
         SettingsTabId::Sharing => sharing::sharing_tab_view(store, cx),
         SettingsTabId::Secrets => secrets::secrets_tab_view(store, window, cx),
-        SettingsTabId::Security => security::security_tab_view(store, cx),
         SettingsTabId::Workspaces => workspaces::workspaces_tab_view(store, cx),
         SettingsTabId::Connectors => connectors::connectors_tab_view(store, cx),
         SettingsTabId::Dictation => voice_agent::dictation_tab_view(store, window, cx),
         SettingsTabId::VoiceAgent => voice_agent::voice_agent_tab_view(store, window, cx),
+        SettingsTabId::Freefall => freefall::freefall_tab_view(store, window, cx),
         // TAB-ARMS: one arm per page.
     }
 }
@@ -134,6 +150,7 @@ pub(crate) fn settings_tab_holds_unsaved_input(view: &AnyView, cx: &App) -> bool
         || holds::<actions::ActionsTab>(view, cx)
         || holds::<agents::AgentsTab>(view, cx)
         || holds::<cloud_boxes::CloudBoxesTab>(view, cx)
+        || holds::<coordinators::CoordinatorsTab>(view, cx)
         || holds::<extensions::ExtensionsTab>(view, cx)
         || holds::<hotkeys::HotkeysTab>(view, cx)
         || holds::<integrations::IntegrationsTab>(view, cx)

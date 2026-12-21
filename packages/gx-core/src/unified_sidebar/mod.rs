@@ -33,11 +33,12 @@ pub use build::{
     UnifiedSidebarView, UnifiedStatus, UnifiedTreeLine,
 };
 pub use choices::{
-    default_machine, filter_project_choices, move_project_choice_machine, new_thread_start_heading,
-    new_thread_start_rows, project_query_match, session_activity_ms, unified_new_session_target,
-    unified_project_choices, widen_filter_for_new_session, ActiveProject, NewThreadStartRow,
-    ProjectChoiceInput, UnifiedChoiceMachine, UnifiedChoiceMachineInput, UnifiedNewSessionTarget,
-    UnifiedProjectChoice, NEW_THREAD_START_ROWS_MAX,
+    add_listed_worktrees, default_machine, filter_project_choices, move_project_choice_machine,
+    new_thread_start_heading, new_thread_start_rows, project_picker_row_of, project_picker_rows,
+    project_query_match, session_activity_ms, unified_new_session_target, unified_project_choices,
+    widen_filter_for_new_session, ActiveProject, NewThreadStartRow, ProjectChoiceInput,
+    ProjectPickerRow, UnifiedChoiceMachine, UnifiedChoiceMachineInput, UnifiedChoiceWorktree,
+    UnifiedNewSessionTarget, UnifiedProjectChoice, NEW_THREAD_START_ROWS_MAX,
 };
 pub use grouping::{group_unified_sidebar, move_unified_project, ordered_repo_keys, UnifiedGroup};
 pub use lanes::{unified_lane_inputs, unified_lane_menu_inputs};

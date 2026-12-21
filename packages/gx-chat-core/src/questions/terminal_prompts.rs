@@ -344,6 +344,7 @@ pub fn terminal_notice_action_shortcut_eligible(action: &TerminalNoticeAction) -
                 | "reconnectAccount"
                 | "agentSignIn"
                 | "agentSignInCancel"
+                | "agentSignInOtherWay"
                 | "signInTerminal"
                 | "neverShowIgnoredFlags"
                 | "updateCodexToStart"

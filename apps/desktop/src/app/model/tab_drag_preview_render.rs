@@ -32,7 +32,9 @@ impl Render for CommandTabDragPreview {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .pr(px(title_trailing_reserved_width))
-                    .child(self.title.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        self.title.clone(),
+                    )),
             )
             .when(show_status_indicator, |this| {
                 this.child(command_pane_tab_status_indicator_element(
@@ -71,7 +73,9 @@ impl Render for BrowserTabDragPreview {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .ml(px(5.0))
-                    .child(self.title.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        self.title.clone(),
+                    )),
             )
     }
 }

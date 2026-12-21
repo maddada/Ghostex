@@ -39,13 +39,13 @@ The coordinator, for the user: `slowRequests` names only real trouble. These rou
 by design, so they never count as slow (each with the client limit or wait that says so):
 - the owner at another device or prompt: `/api/pairComputer` and `/api/computerPairingStatus` (the
   other computer's approval, 190 s), `/api/removePairedDevice` and `/api/enableSshAccess` (a
-  Windows administrator prompt, 300 s), `/api/callConnectorAgentTool` (a connector's approval card,
-  up to 30 min);
+  Windows administrator prompt, 300 s), `/api/callConnectorAgentTool` and `/api/callGhostexTool` (an
+  approval card, up to 30 min);
 - long polls: `/api/waitConnectorAgentTools` (4 min);
 - installs and downloads: `/api/installTailcat` (900 s), `/api/installExtension` and
   `/api/uninstallExtension` (600 s), `/api/updates` (90 s);
 - other services doing the work: `/api/agentbox`, `/api/cloudBoxes`, `/api/claudeCloud`,
-  `/api/startCloudWork`, `/api/startWorkOnTicket`, `/api/sendFeedback`, `/api/draftFeedback`,
+  `/api/startCloudWork`, `/api/startWorkOnTicket`, `/api/sendFeedback`, `/api/feedbackComment`, `/api/draftFeedback`,
   `/api/startFeedbackAgent`, `/api/transcribeDictation`, `/api/setVoiceAgentKey`,
   `/api/agentAccounts`, and the connectors' sign-ins and catalog (Composio, Executor, connector CLIs);
 - a call relayed to another computer (`/api/computers/<id>/relay/...`), which lasts as long as that
@@ -60,6 +60,7 @@ const LONG_BY_DESIGN: &[&str] = &[
     "/api/removePairedDevice",
     "/api/enableSshAccess",
     "/api/callConnectorAgentTool",
+    "/api/callGhostexTool",
     "/api/waitConnectorAgentTools",
     "/api/installTailcat",
     "/api/installExtension",
@@ -71,17 +72,25 @@ const LONG_BY_DESIGN: &[&str] = &[
     "/api/startCloudWork",
     "/api/startWorkOnTicket",
     "/api/sendFeedback",
+    "/api/feedbackComment",
     "/api/draftFeedback",
     "/api/startFeedbackAgent",
     "/api/transcribeDictation",
     "/api/setVoiceAgentKey",
+    "/api/setMediaGenKey",
+    "/api/generateMedia",
+    "/api/mediaRemote",
     "/api/agentAccounts",
     "/api/connectComposioApp",
+    "/api/disconnectComposioApp",
     "/api/signInComposio",
     "/api/refreshComposio",
     "/api/signInConnectorCli",
     "/api/signInExecutorCli",
     "/api/signOutExecutorCli",
+    "/api/addConnectorServer",
+    "/api/signInConnectorServer",
+    "/api/refreshConnectorServer",
     "/api/computers/",
 ];
 

@@ -13,6 +13,9 @@ const LOG_FILE: &str = "autopilot-log.jsonl";
 const KEEP_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// The log is trimmed of old lines when it grows past this many bytes.
 const TRIM_OVER_BYTES: u64 = 4 * 1024 * 1024;
+/// Hard cap kept after a trim (leaving 1 MiB headroom below `TRIM_OVER_BYTES` so busy 30-day
+/// windows never rewrite the log on every append; Q1709, 2026-12-16).
+const MAX_KEPT_BYTES: usize = 3 * 1024 * 1024;
 
 /// What happened after a decision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +30,11 @@ pub enum Outcome {
     /// It held everything while this computer was offline, or carried on once it was back (a
     /// line about the computer, not a session: CDXC:OfflineHold in network_status).
     Waited,
+    /// Its answer was for a card that was already answered, closed or replaced when it arrived,
+    /// so the answer path sent nothing. Not a failure: the work went on without it.
+    ///
+    /// CDXC:Autopilot 2026-12-16 WHY: These were logged as failures, 286 in two days in one project (GitHub #1701), mostly approvals a permission rule or the user had answered in the same moment. The answer is bound to its card (`toolUseId`, `promptTool`, `noticeDetectedAt`) and refused for any other, so nothing reaches a newer card; only the log was wrong. An older gxserver reading the log skips these lines.
+    Stale,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,12 +85,34 @@ pub fn append(paths: &GxserverPaths, entry: &LogEntry) {
     super::card::note_action(paths, entry);
     if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > TRIM_OVER_BYTES) {
         let cutoff = chrono::Utc::now().timestamp_millis() - KEEP_MS;
-        let kept: Vec<String> = read_all_unlocked(paths)
+        let recent: Vec<String> = read_all_unlocked(paths)
             .into_iter()
             .filter(|entry| at_ms(entry) >= cutoff)
             .map(|entry| serde_json::to_string(&entry).unwrap_or_default())
             .collect();
-        let _ = std::fs::write(&path, kept.join("\n") + "\n");
+        let mut kept = Vec::new();
+        let mut kept_bytes = 0usize;
+        for line in recent.into_iter().rev() {
+            let line_bytes = line.len() + 1;
+            if !kept.is_empty() && kept_bytes + line_bytes > MAX_KEPT_BYTES {
+                break;
+            }
+            kept_bytes += line_bytes;
+            kept.push(line);
+        }
+        kept.reverse();
+        let body = if kept.is_empty() {
+            String::new()
+        } else {
+            kept.join("\n") + "\n"
+        };
+        let temp = path.with_extension("jsonl.tmp");
+        if std::fs::write(&temp, &body).is_ok() {
+            let _ = std::fs::rename(&temp, &path);
+        } else {
+            let _ = std::fs::remove_file(&temp);
+            let _ = std::fs::write(&path, &body);
+        }
     }
 }
 
@@ -132,6 +162,7 @@ pub fn summary(paths: &GxserverPaths, since_ms: i64) -> Value {
     json!({
         "actions": count(Outcome::Done),
         "failed": count(Outcome::Failed),
+        "stale": count(Outcome::Stale),
         "parkedCount": count(Outcome::Parked),
         "keptMoving": moved.len(),
         "parked": parked,

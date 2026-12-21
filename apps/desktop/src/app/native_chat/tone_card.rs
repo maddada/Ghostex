@@ -116,6 +116,9 @@ pub(super) fn tone_look(tone: &str, p: &ChatAppearance) -> ToneLook {
 pub(super) enum ToneButton {
     Primary,
     Secondary,
+    /// A destructive action: the neutral fill with its label in the Danger colour
+    /// (CDXC:AppModal 2026-12-06 on `destructive_button_fills`).
+    Danger,
 }
 
 /// The card's parts, laid out by [`NativeChatView::tone_card`].
@@ -368,6 +371,20 @@ impl NativeChatView {
         disabled: bool,
         p: &ChatAppearance,
     ) -> Stateful<Div> {
+        self.tone_square_icon_button_with_key(id, label, icon, disabled, None, p)
+    }
+
+    /// The same icon button whose tooltip also shows a Settings > Hotkeys key after its name
+    /// (an element takes one tooltip, so the key can't be added afterwards).
+    pub(super) fn tone_square_icon_button_with_key(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        label: &str,
+        icon: &'static str,
+        disabled: bool,
+        hotkey: Option<&'static str>,
+        p: &ChatAppearance,
+    ) -> Stateful<Div> {
         let s = p.scale;
         let v = &VISUAL.shell;
         let tip = label.to_owned();
@@ -387,7 +404,9 @@ impl NativeChatView {
             .when(disabled, |button| button.opacity(0.5))
             .when(!disabled, |button| button.chat_cursor_pointer())
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tip.clone())
+                    .keys(super::composer::hotkey_chord(hotkey))
+                    .build(window, cx)
             })
             .child(
                 gpui::svg()
@@ -426,6 +445,7 @@ impl NativeChatView {
                 p.background,
             ),
             ToneButton::Secondary => (p.neutral_button_fills(), p.foreground),
+            ToneButton::Danger => (p.neutral_button_fills(), p.error()),
         };
         div()
             .id(id)
@@ -558,7 +578,7 @@ pub(super) fn command_box(command: String, shell: bool, p: &ChatAppearance) -> A
         .min_w_0()
         .px(px(12.0 * s))
         .py(px(10.0 * s))
-        .rounded(px(9.0 * s))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
         .border_1()
         .border_color(p.control_border.opacity(0.65))
         // CDXC:Theming 2026-11-20 (helpers/chrome_palette.rs): under window glass the dark box is
@@ -670,7 +690,7 @@ impl NativeChatView {
                         ))
                         .max_h(px(240.0 * s))
                         .overflow_y_scroll()
-                        .rounded(px(8.0 * s))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
                         .border_1()
                         .border_color(p.control_border)
                         .bg(p.card_row)

@@ -3,17 +3,1015 @@
 ## Unreleased
 
 - **Waiting for you on every phone:** approvals, questions and short replies of waiting sessions now sit above the Sessions list on every iPhone and Android phone and on the iPhone Duo laid flat open or half folded, not only on its outer display. The cards stand in one row, as many side by side as fit: two on the open Duo (half folded as a book, one on each side of the fold) and on most phones turned sideways, one with the edge of the next on phones held upright; swipe sideways for more. When nothing waits, "Nothing is waiting for you" stays on top. On the phone.
-- **Window buttons back in the corner (Mac):** the red, yellow and green buttons sit in the window's top-left corner again, on the rail's top row, with Toggle sidebar and the rail's icons one row lower; they stay there with the sidebar hidden, on a small tab of the rail's colour that the work area steps around, and stay visible and clickable over the sidebar or chat that slides out when you hover the rail. Full screen, Windows and Linux are unchanged.
-- **Snooze all and Mark all read for Inbox pings:** the pings now sit under a Pings header that folds away, and while it is open it offers Snooze all (1 hour, 6 hours, 24 hours or 1 week, each ping coming back with its own Unsnooze) and Mark all read, which dims the pings you have looked at without answering or dismissing anything. On the computer, the web and the phone.
-- **Usage counts five more agents:** Cost and Tokens now also read local usage records from Amp (`ledger.jsonl`), Cursor (`state.vscdb`), GitHub Copilot in VS Code (chat session snapshots and operation logs), Goose (`sessions.db`), and Mux / Xum (`session-usage.json`), on both desktop and phone.
-- **More accurate Antigravity usage:** Antigravity's live quota now respects disabled buckets from `agy usage --json`, keeps exhausted (100% used) buckets whose `remaining_fraction` is omitted, reads `-7d` windows and fresh plan/email fields when reported, and refreshes once a window's reset time passes; Cost and Tokens also read Antigravity IDE and migrated conversation stores (`~/.gemini/antigravity` and `~/.gemini/antigravity-ide` `conversations/*.db`) without double-counting.
-- **Design a theme names every way to draw the artwork:** the line beside the button on Settings > Themes now says the artwork is drawn with what you already have (a Codex account, Gemini through Antigravity, or code) instead of naming only Codex.
-- **Inbox reminders show a clock:** a ping that only reminds you of something you were already asked (back from a snooze, waiting over 24 hours, or moved from an older coordinator) now has a clock instead of a page or question icon, on the computer and the phone.
-- **Suggested messages skip one- and two-word guesses,** so the chat box no longer offers a faint "ok" after a reply, on the computer and the phone.
-- **Coordinators v2 (programmatic routing, worker ownership and section overrides):** threads started by a coordinator now auto-attach a live work item with GitHub issue/PR URLs, appear automatically in **Being built** alongside pending Live pages, update and close their own item (`item now/step/wait/done`) with automatic `Done:` statuses (clearing `unseenFinished` to prevent duplicate reminders) and quiet auto-resolve, keep `coordinator note` and round-1 stall/idle nudges silent (piggybacked in a passive `<ghostex-system>` digest), support `--holds` on `needs-you add` for **Blocked** asks with direct worker answer routing and legacy 11.2.1+ phone echo suppression, and publish validated v2 Live pages directly to the coordinator's Inbox (strict dark + light + look gates, automatic monotonic `Q<n>` tags, and `fromThread` attribution). Added per-section playbook replace overrides (`ghostex coordinator playbook --sections` / `--set-section` / `--reset-section` / `--clear-sections`, global or per-project with worktree inheritance, Settings > Coordinators UI on desktop and phone, and worker-thread refusal), `ghostex coordinator suggest` (and auto-extracted `Suggestion:` statuses with monochrome bulb icon), and `ghostex coordinator inbox`, closed a cross-session `--coordinator` security gate gap on `/api/coordinatorWork` and `/api/coordinatorBoard`, aligned desktop, web and phone Inbox surfaces, and cut the coordinator playbook by 76%.
-- **"Chrome on when idle" and "Full permissions when idle" finish on coordinators:** a coordinator restarts once it is idle instead of waiting forever for its threads, which run on their own. When background tasks hold the restart, the Mode pill says how many ("Chrome on when idle · 2 background tasks running") and the Mode menu offers Restart now, which ends them and restarts at once. A restart that can't happen now always says why, instead of leaving the pill waiting. On the computer, the web and the phone.
-- **A message that couldn't be sent shows its latest reason,** not the first one, and the Mode menu greys out every mode the agent turned down, not just the first. Restart now lines up with the Claude in Chrome switch above it.
-- **Inbox:** a status's Seen check and a row's ⋯ now line up with the group chevrons above and below them.
+
+## 14.0.0 - 2026-12-21
+
+**Ghostex 14.0.0 is out.** Connect two computers through a backup link, queue follow-ups while an agent works and jump between items in Catch up.
+
+### 🖥️ Connected computers
+
+- **Let two computers connect directly.** On your main computer, open Settings > Devices > Overview, select the two computers and choose Allow both ways. If they can’t reach each other directly, they can use an encrypted connection through the main computer. Agent access starts off on both.
+- **Check the link in Devices.** See which route the pair is using and which computer needs attention. If a computer is offline when you remove a pair, Ghostex retries the removal when it reconnects.
+- **Phone pairing points you to a computer that can approve the request.** If the approval card doesn’t appear on Linux the first time, Ghostex tries again.
+
+### 💬 Chat and Inbox
+
+- **Queue follow-ups by default while an agent works.** In Advanced experience, turn on Queue while working under Settings > Chat > Power User Flags, or Settings > Advanced > Chat on your phone. Send becomes a clock. Right-click it or hold it on your phone to choose Send now.
+- **Answer a thread’s question in the coordinator’s Inbox.** The coordinator sees it straight away. If the thread is still waiting a minute later, you’ll find the question and its choices under Pings.
+- **Catch up starts with Pings, then moves to Finished.** On a wide screen, click any item in the list beside the card to jump to it. Expand Done to revisit items you’ve handled.
+- **See how long ago work finished** beside each title in Finished. On the phone, long Inbox titles leave room for the time and count.
+- **Open custom ACP agents in Chat.** When two models share a name, their descriptions help you tell them apart.
+- **Move an Any ACP draft to another project with its model and effort.** If the move fails, your draft stays in the original project.
+- **Send a review from an extension panel.** If you allow Send to a coordinator on click, choose Send review to send the exact text shown to the project’s coordinator. Your draft stays untouched.
+- **Grok keeps what you’ve typed in the terminal** when a report arrives before you’ve sent your message.
+
+### 📱 On the phone
+
+- **Scroll slowly through a chat on Android** without opening the message menu. Hold still on a word to select it.
+- **Edit image pills in a multiline draft on Android** without the chat box losing lines or crashing.
+
+### 🛠️ Everyday fixes
+
+- **Pasting with Cmd+V in the Code view’s terminal on macOS** no longer inserts the text twice.
+- **Shared agent settings save faster** and keep your changes when you pin a project at the same time.
+- **Find updates under the download icon in the top bar.** A dot marks a Ghostex update. The number beside it counts agent and tool updates.
+- **Click a rail or sidebar menu button again** to close its menu.
+- **Close an empty popped-out side panel** with the × in its title bar.
+- **Adding Antigravity on Ubuntu waits for the keyring** before telling you that you’re signed out.
+- **A long stream of notifications can no longer keep the Rovo Dev hook waiting indefinitely**, thanks to @sraizada42.
+
+## 13.10.1 - 2026-12-21
+
+**Ghostex 13.10.1 is out.** Open Live pages from linked computers, manage skills in one library and search the guide offline.
+
+### 🖥️ Linked computers
+
+- **Open and answer Live pages from a linked computer.** Your answers and queued replies go back to the computer that shared the page.
+- **Reply to a coordinator or choose an answer on its card** even when the coordinator runs on another computer.
+- **See the project and computer in chat.** The monitor button opens setup, and the sidebar no longer shows a warning just because you’re using a link.
+- **Drag a linked chat into another chat** to mention it, or choose Copy Reference from its menu.
+- **Mac builds you run from source can install VS Code for Linux projects** on a linked computer.
+- **Keep Remote screen available with the Mac lid closed.** Enable Prevent lid-close sleep under Settings > Power & Sleep > Power User Flags and start Keep Awake before closing the lid. Keeping the display awake uses more battery and can delay automatic locking.
+
+### 📚 Skills and apps
+
+- **Find instructions and skills in one Agents Hub library.** Project skills come first. Open a skill to see which agents use it, compare copies or edit its files.
+- **Choose Manage skills from chat or the terminal.** Search skills.sh, paste a GitHub link or write a skill of your own. On your phone, open Settings > Agents Hub.
+- **Settings > Connectors shows what needs attention first.** Open an app to see which agents can use it, or open an agent to see its built-in and shared apps. Choose Connect app to add one from your computer or phone.
+- **Read and search Docs offline** after the first download. The guide opens inside Ghostex and checks for updates in the background.
+
+### 💬 Chat and Inbox
+
+- **Open Claude usage to refresh your limits** across linked computers. The popup shows how much you have left, just like the meter.
+- **GPT model names are shorter** in chat and the model picker.
+- **Native Codex workers wait for the final answer before reporting back.** A pause after a progress message no longer makes the lead miss a marked report.
+- **Ghostex can resume Rovo Dev chats** after you close them, thanks to @sraizada42.
+- **Inbox titles have more room.** Status labels stay clear of the title on desktop and web. On the phone, Inbox titles and Connections descriptions use the full card width.
+- **Undo stays clear of the chat controls** when you close a session, even with the chat box expanded.
+
+### 📱 On the phone
+
+- **Routine phone updates can install automatically** when you return after at least 30 minutes away. It waits if you have a draft, an open form or a reply in progress. Urgent updates still show an Update button.
+- **The bottom bar stays in place** while your phone connects to a computer.
+- **Type + to find agents in the current project.** Tap the project name beside Agents to switch projects, or choose All projects to see agents grouped by project.
+- **Switch computers in Choose a project** with a compact menu. You can still search projects while a computer is offline.
+- **Headers and buttons stay clear of camera cutouts and gesture bars** when you open a panel, preview or dialog.
+- **Find settings by section in the Control panel.** Open Thread rules to add, edit or remove a rule.
+- **Android keeps Changes visible when you retry a large branch comparison.** Browse large changes in smaller pieces without losing the navigation buttons.
+
+### 📁 Local files
+
+- **Ghostex uses your computer’s standard app folders** for new files such as drawings and saved searches. Existing files stay available without moving an open profile.
+
+## 13.10.0 - 2026-12-21
+
+**Ghostex 13.10.0 is out.** Attach a secret without typing it into a message, start chats on linked computers, and see your latest Claude limits across devices.
+
+### 💬 Chat
+
+- **Attach a secret from the chat box.** On your computer or phone, a private file appears beside your message. Its contents stay out of the draft and chat export.
+- **New chats show the model that actually started.** If Ghostex is still checking, the picker waits to show a model name.
+- **Answered requests take up less space.** Approvals turn into short rows like other reports, and extra gaps around thoughts are gone.
+- **Expanding the chat box keeps older messages above it.** You won’t see or accidentally click a message through the box.
+- **Skip permissions now covers Codex tool requests.** You won’t have to approve those calls again when this mode is on.
+- **Find Codex startup warnings in Settings > Connectors.** If an MCP server fails to start, you can check it there without a warning interrupting your chat.
+- **Screenshot approvals can cover one project folder.** Allow new PNG files there when an agent checks a Live page. Replacing an existing file still needs separate permission.
+
+### 📥 Inbox
+
+- **Long text and code wrap in cards by default.** Your chat wrap setting stays the same.
+- **Replies and Live page answers show up right away.** The bell and unread counts update with them. If sending fails, you can recover your draft.
+
+### 🖥️ Linked computers
+
+- **Choose a linked computer in New Session.** Linked computers also appear in the sidebar, and sending a message to a busy computer gives it more time to answer.
+- **Set Agent access for each computer.** Open its menu in Devices. If you choose Off, Ghostex remembers it.
+- **Claude Swap shows the latest limits from your connected computers.** Check them on your computer or phone without moving your sign-in.
+- **Remote screen accepts your answer on the sharing computer.** Requests from an earlier round of sharing expire, thanks to @suatkocar.
+- **One window guides you through Mac screen permissions.** Approved viewers can reconnect when the permissions are ready.
+
+### 🎨 Settings and appearance
+
+- **The Experience preview stays beside the controls** and shrinks to fit smaller windows.
+- **Settings search puts available options first.** Matches from extensions you don’t have are grouped below them.
+- **New Session tips use the same background as the chat box.**
+
+### 📱 On the phone
+
+- **Recent Projects opens with up to 30 entries.** Open the full list to load older projects without slowing down the initial connection.
+- **iPhone keeps the connection open longer** while chat finishes reconnecting. We also fixed a crash when the chat layout kept resizing.
+- **Open screen points you to the right settings** on your phone or computer and gives you a shortcut back to Connection, thanks to @suatkocar.
+
+### 🛠️ Desktop fixes
+
+- **Mac page previews pause while you’re idle** so the display can sleep.
+- **Windows fixes a crash while typing** when Ghostex puts a hidden page to sleep.
+- **Antigravity usage works on Linux computers without a desktop.** Switching accounts also clears readings that can’t be matched to the current account.
+- **Codex Swap checks that Linux terminals are restored**, thanks to @Yuanpeng-Li.
+- **Rovo Dev finds shared skills again.** Agents Hub also lists skills from the older Rovo Dev CLI, thanks to @sraizada42.
+
+## 13.9.0 - 2026-12-20
+
+**Ghostex 13.9.0 is out.** Ghostex tools work again in Native Codex chats on Linux. You can also set how loud notifications sound on your computer.
+
+### 🐧 Codex on Linux
+
+- **Codex can use Ghostex tools again.** If a chat you started before updating still says “Unknown gxserver command”, start a new Native Codex chat.
+
+### 🔊 Notification sounds
+
+- **Set the volume in Settings > Notifications.** Sounds start at 30% on Mac, Windows and Linux. Press Play to hear how loud they’ll be.
+
+### 📂 Project groups
+
+- **Removing a project from a group now syncs correctly when both computers have a copy.** The project stays out of the group after the next sync.
+
+### 👤 Codex accounts and models
+
+- **The Codex Swap dashboard updates when your main login changes.** Separate labels show which account is signed in and which one new chats use by default.
+- **Coordinator thread rules list all available Codex models.** You can choose GPT 6.2 Sol even when a newer model is the default.
+
+### 💬 Chat
+
+- **Choose a default agent in Settings > Agents.** New chats on your computer and phone use it unless you picked another agent for that project. Leave it unset to keep using the last agent you picked.
+- **The sidebar badge counts only messages you queued.** Automatic messages no longer inflate the count, and the 99+ badge stays clear of the chat icon and title.
+- **The model picker opens right away in New Session.** You can choose a model on your computer or phone while the chat loads.
+- **The model picker stays in place when you choose reasoning effort.** The list opens on the right by default and switches to the left if opening on the right would move the picker.
+- **Interrupting Antigravity clears “Thinking” again.** You can send a follow-up while Antigravity works, stop it, and start a new message without getting stuck.
+- **Antigravity on Linux explains when usage is unavailable.** Ghostex tells you when it can’t read usage because Antigravity keeps your login in a file.
+
+### 🖥️ Tray menu
+
+- **The tray menu is shorter on Mac, Linux and Windows.** Chats that need you come first. Open a computer to see its projects, or use the “more” rows to find the rest.
+- **Long names end in “…” so the menu stays narrow.** On Omarchy, point at a name to see it in full and scroll to reach the bottom of long menus.
+
+### 🧩 Extensions
+
+- **Right-clicking a row in the right panel opens its menu there.** The menu stays beside the row, even near the edge of the window.
+
+### 🍎 Remote screen on Mac
+
+- **macOS asks to let GhostexScreen record your screen.** When you set up Remote screen, the permission request now names the helper that shares your screen.
+
+### 📱 Android
+
+- **Show only chats that need you in the ongoing notification.** In Settings > Notifications, set Ongoing notification to Needs you only. Your other alerts keep their own settings.
+
+## 13.8.0 - 2026-12-19
+
+**Ghostex 13.8.0 is out.** The new Media Gen makes images and video from one place with the models you choose, the Ghostex docs open in a window with search and Ask Ghostex AI, settings can be set once on your main computer, Native Codex chats use Ghostex through tools, coordinator chats are much quieter, your computer stays awake while Ghostex is open, and Windows no longer freezes every few minutes.
+
+### 🎨 Media Gen
+
+- **Make images, edit them and make video from one place.** Open Media Gen on the left rail to see everything you or your agents made and to make something new, or ask any agent for a picture or a clip in its chat. On the computer and the phone.
+- **Use the plans you already pay for, or your own API keys.** Antigravity and Codex make images as part of your plan. OpenRouter, Google AI Studio and fal.ai work with a key you add in Settings > Media Gen, and agents never see your keys.
+- **Pick a main model and a second one to fall back on** for images, edits and video. If you haven't picked one yet, Ghostex asks in the chat and remembers your answer. For video it shows the models with their prices each time.
+- **Nothing expensive runs by surprise.** Ghostex asks first when one paid call is estimated above $0.25 or the day's total would pass $5. Change both in Settings > Media Gen.
+- **One setup and one gallery for all your computers.** Keys, models, spending and the gallery live on your main computer, and your other computers and phone use them.
+- **Two new Boosts, Image Gen and Video Gen:** type `*` in the message box and pick one.
+
+### 📖 Docs
+
+- **The Ghostex docs open in a window of their own** from the new Docs button (the book) at the foot of the rail. One box searches them as you type, and Ask Ghostex AI answers your question from the docs and opens the part that explains it.
+- **Agents and terminals can read them too** with `ghostex docs`.
+
+### 🖥️ Your computers and settings
+
+- **Set things once on your main computer.** A new install starts with every Sync switch on. On an existing one, Settings > Sync offers Set things once, one time. Autopilot's settings can follow your main computer too.
+- **A setting that follows your main computer shows a small computer icon**, with one line at the top of the page naming that computer. While it is offline those settings are read-only. Settings > Sync > Backup > Restore brings back what a computer had before it started following.
+- **Change another computer's settings from here:** the Editing settings for picker is now on Coordinators, Background model, Permissions, Secrets, Autopilot, Browser Use and Computer Use as well. You can lower another computer's permission level from here; raising it still happens on that computer or its paired phone.
+- **Copy from your main computer** in Settings > Coordinators shows what would change first, then offers Undo. On the computer and the phone.
+- **New chats on a project of another computer offer that computer's own agents**, and when one isn't installed there, Install puts it on that computer.
+
+### 🧭 Coordinators and Leads
+
+- **Coordinator chats are much quieter.** Ghostex's own messages to a coordinator and its "ok" replies no longer show in the chat or mark it unread. Decisions, results and questions stay in your Inbox.
+- **Type `/skill-name` in a version 2 coordinator's chat** and it starts a thread that runs that skill.
+- **The new Lead Boost turns a chat into a hands-on lead:** you keep talking in that chat while it starts other agents with `ghostex lead`, and their results, questions and pages come back to it. Its workers sit folded under it in the sidebar, on the computer and the phone.
+- **Codex threads started by a coordinator or a lead stay out of the Codex app's sidebar.** Ghostex still finds them everywhere.
+- **Every standing rule gets its confirmation card**, long ones too. A rule stuck on Pending confirm gets its card when you open the Control panel.
+- **OpenCode threads run on the model the coordinator picked.**
+- **A lead gets a marked report** even when a background task starts another reply right after it.
+
+### 💬 Chat and agents
+
+- **Native Codex chats use Ghostex through tools.** Showing you a page, asking you something or asking for a key runs at once. Messaging or starting another agent shows a card with Approve, Always allow in this project and Deny. A chat on Skip permissions doesn't ask.
+- **Codex in a terminal runs a short list of everyday Ghostex commands without asking**, such as showing a page, adding a to-do or reading another agent's chat, and asks before the others.
+- **Rovo Dev runs through Atlassian's new Rovo CLI** unless you set your own command, and Ghostex keeps your own Rovo hooks when it adds its own, thanks to @sraizada42.
+- **The Codex skills list shows only the skills Codex loads.**
+- **Native chats you never picked a permission level for follow the project's or computer's level**, so Skip permissions also covers older Native Antigravity chats from their next start.
+- **After an agent update, only chats whose agent is running restart, two at a time.** Before, an update could wake hundreds of old chats at once.
+- **A background task that ends while Claude is replying shows as finished** instead of running.
+- **`#123` next to another repository's name opens that repository's issue**, not your project's.
+- **Dropping a session from the sidebar on a chat box adds it to your message again.**
+
+### 🔑 Accounts and updates
+
+- **A Claude account you reconnect works again right away.** An old refusal in the chat no longer turns it off, and an account Claude does refuse now says so.
+- **Threads start on your new Claude login** even while another Claude on the computer still holds the old one.
+- **Claude Swap updates again** when the tool that installed it is gone, and Settings > Updates says what to do when Ghostex can't update it.
+
+### 📥 Inbox
+
+- **Keys for Catch up and the Inbox:** O opens the link, R replies, D shows details and S snoozes. Hover a button to see its key, and change them in Settings > Hotkeys.
+- **The Inbox stays open until you fold it**, and says All caught up when nothing is left.
+- **Each item in an Inbox row's menu says what it does when you point at it.**
+
+### 🧩 Sidebar, rail and extensions
+
+- **Keep an extension's panel below your projects:** right-click its button at the top of the sidebar and choose Show Below Projects. Drag the line to resize it, or click its title to fold it.
+- **The rail's ⋯ menu is sorted into sections.** Theme comes first, and Extensions, Dev servers, Resources and Storage are now in it.
+- **Experimental is called Beta now**, and Staff picks in Settings > Extensions lists 17 more features that are off until you turn them on. Nothing you turned on or off changes.
+- **The Browser's Profile button shows whose sign-ins a tab uses** when the project is on another computer or in another workspace.
+- **For extension makers:** a panel can put a badge on its button and hand a task to the project's coordinator, and sessions say how many questions or approvals they wait on.
+
+### 🎥 Broadcast mode
+
+- **More is hidden while you stream:** secrets in commands such as `--password` and `--api-key`, values split by text formatting, and what you type in the chat box, thanks to @TheOrcDev.
+- **Choose whether Broadcast mode turns on by itself** in Settings > Accounts > Privacy. Click the red Broadcasting pill to turn it off for now, or to also stop it from turning on by itself.
+
+### 📡 Remote screen
+
+- **Sharper text while you scroll.** Pick Sharp, Balanced or Smooth under Picture while things move, in the screen window's top bar or in Settings > Devices > Remote screen.
+- **Mac: the notice about control goes away by itself** a few seconds after you allow Accessibility, on the computer and the phone, and the Keys and Displays menus open at their button.
+- **Mac: a permission you just allowed shows right away** in Settings and on your other devices, and the screen then opens without restarting Ghostex.
+- **Linux: opening the screen from another device no longer closes other apps' windows** on Hyprland and Sway.
+
+### 🔋 Staying awake
+
+- **Your computer stays awake while Ghostex is open,** even with nothing running, so your phone and other computers can always reach it. The screen still turns off and locks as usual, and closing a laptop's lid still puts it to sleep. A laptop on battery stays awake too. Turn it off in Settings > Power & Sleep > Always keep this computer awake.
+- **Keep the screen from locking** is a new switch next to it, off until you turn it on. Both work on macOS, Windows and Linux.
+
+### 🪟 Windows and Linux
+
+- **Windows with WSL: the window no longer freezes for several seconds every 5 minutes.**
+- **Windows: menus, lists and hover cards show all their text** on a second monitor with a different scale.
+- **Windows: Resources and `ghostex resources` show real CPU use** from the first look.
+- **Dictation opens Hex by itself on Windows and Linux**, as it did on the Mac. If Hex isn't ready, the recording waits and is typed in once it is, and Play works in Past recordings.
+
+### 🩹 Fixes and polish
+
+- **Next Session and Previous Session keep moving** when the open chat is hidden under a folded coordinator.
+- **Many texts in Settings, menus and Help now name the right place**, after a full check against the docs.
+- **Ghostex's anonymous usage statistics now count which built-in Boosts are used.** Boosts you made yourself are never counted.
+
+## 13.7.0 - 2026-12-18
+
+**Ghostex 13.7.0 is out.** Remote screen now works on Linux and Windows and plays the other computer's sound, Settings > Devices is redesigned with 4-character PINs, Resources shows what really uses your memory, long Native chats can compact in the background, and Ghostex AI can move to another agent from its chat.
+
+### 🖥️ Remote screen
+
+- **Linux and Windows computers can share their screen.** The part that shares the screen was missing from every Linux and Windows download, so viewing those computers always failed. It is now in all of them: deb, rpm, AppImage, the tarball, the AUR package and both Windows installers.
+- **Hear the computer you view.** Click the speaker in the screen window's top bar and set the volume beside it; on the phone it is at the bottom right. Sound starts off, your choice is remembered on each device, and nothing is captured while nobody listens. To never share sound, turn off Settings > Devices > Remote screen > Sound on that computer.
+- **The screen window has a top bar for everything:** how fast the computer answers, copy a screenshot, view only, send keys, actual size, displays, files, sound and full screen. Displays, files and full screen are new on Linux, and files open in a column beside the screen.
+- **Sending files over 1 MB to the other computer works.**
+- **A screen that can't open says why and what to do on that computer**, and so does one you can see but not control. Copy fix steps copies the steps and details for an agent on that computer or for Send Bug / Feedback.
+- **Mac: turning Remote screen on asks for the two permissions it needs.** While one is off, Settings > Devices > Remote screen has a button that opens the right System Settings page, and your other devices show what that Mac still needs.
+- **Open a computer's screen from a chat that runs on it:** the monitor button above the chat box, right after the project and branch, on the computer and the phone.
+
+### 🌐 Devices
+
+- **Settings > Devices is redesigned in plain words.** Pick a computer to see its connections with your other computers, each with an On/Off switch and Connect both ways. The technical checks show only when a connection fails.
+- **Three ways to connect two computers:** drag one onto the other in the picture, use the switches on a computer's card, or press Connect devices and pick both.
+- **Linking two computers you already manage needs no approval on either of them**, and works while the Ghostex app is closed there. Only a computer with an older Ghostex, or a Windows PC added over SSH, asks once first.
+- **Pairing uses a 4-character PIN** instead of matching words, when both devices run this version. A code lasts 3 minutes, and after three tries in 15 minutes or three refusals pairing stops for 15 minutes. Older phones and computers keep using words.
+- **This computer, Remote screen, Tailscale and Advanced are always open** in Settings > Devices, so there is nothing to unfold.
+
+### 📊 Resources and memory
+
+- **Resources shows real memory use.** Shared memory is counted once, builds are listed apart from the agent that started them, and you can sort by heaviest or by project, for this computer or a connected one.
+- **Free memory from the list:** Sleep idle, Sleep one session, Restart a bloated agent, or Ask an agent… in the ⋯ menu. On the Mac and Linux you can also stop a build, and on Linux clean safe files out of /tmp when it lives in memory.
+- **Memory warnings are calmer.** With Low memory and disk warnings on (Settings > Extensions > Experimental), short spikes are ignored, the notice stays in the sidebar at first, and the bell and your phone ring only when memory is critical or has been tight for 5 minutes. Click Memory low to open Resources, or snooze it for 2 hours.
+
+### 💬 Chat
+
+- **Background compaction (experimental):** long Native Claude and Codex chats write their summary in the background, so compacting takes seconds instead of a minute or more. Turn it on in Settings > Extensions > Experimental > Background compaction. Each summary counts toward your plan's usage, even one that is never needed.
+- **Move Ghostex AI to another agent** from its Change Agent menu, by picking another agent's model in its chat, or with `ghostex chief` in a terminal outside Ghostex. Its memory and threads come along, and when it can't move it says why. On the computer and the phone.
+- **When an agent closes again within ten minutes of being restarted, the chat says so and shows Restart.** Your message waits and goes out after the restart.
+- **An expired Claude login shows as Sign-in needed**, and a chat that can't start because of it says Claude Code is signed out. Signing in again restarts the chats it had stopped.
+
+### 🧭 Coordinators
+
+- **A worker thread that needs a password or key asks in the coordinator's chat**, so you answer there instead of opening the thread. The thread shows a lock while it waits.
+- **Coordinators can read a screenshot you send at a size that costs fewer tokens** to pick the right thread, and the thread still gets your original (`ghostex image peek`).
+- **Coordinators still on version 1 are no longer woken** just to read updated instructions.
+
+### 🐧 Linux and Windows
+
+- **Linux: Ghostex no longer crashes when the display server stops** during a keyboard layout change, and it says why when it can't open because the display doesn't answer.
+- **Linux: web pages that use WebAssembly no longer crash** when they hit a memory error.
+- **Windows: the window no longer skips repaints** while a web page closes or a menu opens.
+
+### 📱 On the phone
+
+- **The app no longer closes by itself on a chat** when the chat box and the messages kept resizing each other (seen on Android since 13.6.0).
+- **Computers are no longer marked slow to respond** just because the phone was asleep or had only now reconnected, and the mark goes away once they answer well again.
+- **Memory low opens that computer's Resources**, with the same actions and a 2-hour snooze.
+- **Remote screen:** the reason and fix steps when a screen doesn't open, what a Mac still has to allow, and the monitor button in the chat.
+- **Pairing with a 4-character PIN**, and device checks in plain words.
+- **A worker thread waiting for a password or key shows a lock** and opens its card.
+
+### 🩹 Fixes and polish
+
+- **A notification stays unread while nobody is at the computer**, even when its chat is open there, so your phone still shows it.
+- **With Draw web pages in the window on, menus and panels open above an open dialog** instead of hidden behind it.
+- **With Draw web pages in the window on, sites see your real screen size**, so Cloudflare's "verify you are human" check no longer fails because of it.
+- **Restart Now under Draw web pages in the window restarts Ghostex.**
+- **The collapsed sidebar stays shut while you use a menu from the rail.**
+- **A popped-out side panel or browser tab has the same background as the docked one** instead of a much brighter one.
+- **Canvas says why it is off**: it is only for projects on this computer.
+- **The card that asks for a GitHub star** shows once, from the second time you open Ghostex, instead of after a few messages.
+- **Mac: no more "Google Chrome quit unexpectedly" popups** when a Codex agent makes a page for you, and the page reaches the chat.
+- **When two copies of Ghostex use the same port**, the message names the other copy, its version and its process number, so you know what to close.
+
+## 13.6.0 - 2026-12-17
+
+**Ghostex 13.6.0 is out.** Broadcast mode hides what is private on screen while you stream, any two of your computers can be linked from a third, PR Watch can pick the right chat by itself, menus open inside the window with Draw web pages in the window on, the new Storage and Freefall extensions, and a lighter Ghostex again.
+
+### 🎥 Broadcast mode
+
+- **Broadcast mode hides what is private on screen while you stream, record or take screenshots** (it was Screenshot mode). Emails, keys and tokens, IP addresses, hosts, pairing codes, account names and your home folder are masked in chats, terminals, Files, Changes, Settings, Inbox, menus, tooltips and Live pages, and web pages stay covered until you press Show this tab. Agents still get the real text and Copy copies it. Turn it on in Settings > Accounts > Privacy > Broadcast privacy, with Toggle Broadcast Mode in the command palette, the tray, or `ghostex broadcast on`; a red Broadcasting pill in the header turns it off, thanks to @TheOrcDev.
+- **It turns on by itself while you share this computer's screen** or your phone records or mirrors its screen, and syncs to your other computers, thanks to @TheOrcDev.
+- **Allowed Browser tabs are masked too**: once you show a tab, private text on the page is drawn as dots, and it comes back exactly when Broadcast mode is off, thanks to @TheOrcDev.
+
+### 🌐 Devices and remote computers
+
+- **Link any two of your computers from a third.** In Settings > Devices, Connect to… on one computer and pick another: Link these computers (or Connect both ways) now works for any two computers this app reaches, including computers it reaches over SSH. A computer that has not let this app manage it says where to approve that once.
+- **Browser tabs in a remote project stay signed in** across app restarts and dropped connections, and two windows share one connection to that computer.
+- **Pick the computer in Settings > Voice Agent**, as in Dictation: its provider, key, voice, speed, language and call settings are read and saved on that computer, so a computer without the app can use the voice agent too. Polish joins the call languages.
+- **Remote screen works on Macs installed from the download, Homebrew or an update.** The screen helper was missing from those installs.
+- **A chat says Can't reach and the computer's name instead of calling it offline** when this computer can't get there, with Retry and what to check: both computers on and online, and Tailscale or your VPN running on both. A computer whose sign-in or pairing failed says Can't connect instead. On the computer, the web and the phone.
+- **Connections over Easy Connect no longer drop every few seconds** when a second Ghostex started by mistake kept its own connection.
+
+### 🔔 Notices and notifications
+
+- **Low memory and disk warnings, off by default:** turn them on for a computer in Settings > Extensions > Experimental > Low memory and disk warnings, and when it runs low it gets a notice at the bottom of the sidebar and a notification on the computer and the phone. Click the notice to start a chat in that computer's No project with a fix message ready to send; × hides it until there is room again.
+- **Notification cards drop their Show full text row.** Hover a card that is cut off to read all of it.
+- **The Inbox bar no longer shows a count of unread statuses.**
+
+### 🧩 Extensions
+
+- **Storage shows what fills each computer's disk.** Install it in Settings > Extensions > Storage; the Storage button on the rail opens a map of the disk, a list of what Ghostex left behind (old worktrees, build output, test copies, agent temp folders) and a Review step before anything is removed. Its automatic cleanups stay off until you turn them on. Built on disktree by Tobi Lütke.
+- **Freefall drives your computer for you**: say or type what you want done, and it looks at the screen, clicks and types, and tells you what it did. Turn it on in Settings > Extensions > Freefall (off by default) for a parachute button on the rail. On the Mac, Linux (Hyprland and sway) and Windows. Freefall is an open-source project by Walid Boulanouar and contributors.
+
+### 🔗 Pull requests
+
+- **Watch pull requests automatically** (Settings > Browser > Links, off by default) picks one chat per open pull request to watch it: the one whose agent opened it, else one on its branch, else one that linked it to review it. With Coordinator, a thread's watch goes to its coordinator. A pull request you switched Watch off for is never watched again by itself.
+- **Watch also tells the agent** when a pull request goes from Draft to Ready, someone is asked to review it, or it is assigned.
+- **A watched pull request shows an eye** on the Links pill and the sidebar badge, and its row says Watching, when it last told the agent, or why checking fails.
+- **A chat is parked for a merged pull request only when it saw that pull request open**, so a new chat on an old branch is no longer parked at its first quiet minute.
+
+### 💬 Chat
+
+- **The first message to a fresh Claude chat sends again.** Claude's grey "Try …" example in an empty input box was read as typed text, so the message failed and the chat restarted.
+- **Native Claude chats compact themselves after about 52 minutes idle**, when Claude's auto-compact is on, so the next message after a break starts sooner. `ghostex compact-command <session>` compacts a chat now.
+- **Chats you slept stay asleep**: a chat listed asleep that was still running stops when you choose Sleep.
+- **Import Chats brings chats in asleep**, so they start only when you open them instead of all at once.
+- **A Command Code model change during a reply waits for the reply to end** instead of saying your plan may not offer the model.
+- **Codex model changes find models further down a long model list.**
+- **File paths with accents, Chinese or other non-English letters, or &, are links in the chat.**
+- **Send Bug / Feedback starts your Default Prompt Agent** and shows the agent and model on the card, with a pill to pick another, on the computer and the phone.
+- **The chat box hint mentions + for agents.**
+
+### 🧭 Coordinators and Live pages
+
+- **The stopped worker threads card names each thread**, has Continue, and an Automatically continue next time box that keeps threads going after a restart (Settings > Coordinators).
+- **A thread working in another project shows that project's name** under its title.
+- **ZCode is in Settings > Coordinators > Thread models.**
+- **Autopilot no longer interrupts an idle coordinator** that is waiting on threads or answers.
+- **Live pages have one floating send bar**, every question page uses the same buttons (Submit, Send to agent once you typed, Answered after), and a card's Pick button sits at the right of its label.
+- **A replaced Live page no longer sticks as Kept** after its answers moved to the new page.
+- **A Live page's right-click menu closes on Escape and when you scroll,** and Inspect element shows only with Show debug UI controls on.
+
+### ⚡ Faster and lighter
+
+- **Ghostex does less while idle**: it checks git, chats, the tray, chat search and connected computers less often when nothing changes.
+- **Chats use less memory**: fewer hidden chats stay loaded and their caches are trimmed while they wait.
+- **Linux: gxserver uses less memory.**
+- **Ghostex keeps less on disk**: old logs, crash reports, retired Live pages and their pictures, and dictation recordings older than 60 days are cleaned up by themselves.
+- **macOS 26.3: agent hooks no longer leak system memory** each time they start.
+
+### 🐧 Linux and Windows
+
+- **Linux: Ghostex follows your display scale while it runs**, when Display scale is Automatic: a new primary screen or a changed scale in GNOME, KDE, COSMIC, Xfce or Hyprland applies at once.
+- **Windows: one click on the chat box takes the keyboard back from a web page.**
+- **Windows: menus open on Ghostex's own display** when your displays use different scales, and the Changes commit bar's menus are no longer cut off.
+- **Windows: a Live page no longer hides itself right after it opens.**
+
+### 📱 On the phone
+
+- **The low disk or memory notice**, when it is turned on for that computer, with dismiss and one fix chat.
+- **Watch marks** on the Links pill, the session badge and each link's row.
+- **Settings › Voice: provider and API key for the picked computer.**
+- **Touch and hold a notification card for its full text.**
+- **The stopped worker threads card** and its Continue worker threads switch, and the project name under a thread working in another project.
+- **The phone cleans up its old logs, crash reports and caches** by itself.
+- **The phone reconnects after it comes back from the background**, a stuck Reconnecting offers Retry, and a chat you scrolled up in keeps your place.
+
+### 🩹 Fixes and polish
+
+- **Draw web pages in the window moved to Settings > Browser > Pages**, with ways back: Page looks wrong? in the Browser's ⋯ menu turns it off, and Ghostex switches back by itself on a computer without graphics acceleration or when pages stop drawing.
+- **With Draw web pages in the window on, menus and panels open inside the window**: the header's menus, the Browser's menus, right-click menus, Notifications, Resources, Dev servers, Jobs, Share, an account's usage and a chat's Links list. With it off, nothing changes.
+- **macOS: renaming a project, project group or session group in the sidebar takes your typing** instead of beeping.
+- **Dragging a project onto a group moves it whenever the drop line shows**, also for a project on another computer.
+- **Menus and Catch up stay over web pages** when a view is redrawn from its cache.
+- **A new chat in a project the selected Space hides** selects that project's Space so the chat shows in the sidebar.
+- **Switch to Terminal-based says why it is refused** by a chat that can't switch, instead of saying the chat is starting.
+- **Searching Settings for a Devices setting finds it every time**, also after Escape or clearing the search.
+- **Searching chats no longer crashes** on some whitespace characters.
+- **Session details and the Settings rail panels look even**: matched card fill, inset and corners, and the Inbox row's ⋯ matches the row's buttons.
+- **The sidebar's empty-list notes match the rest of the sidebar text.**
+
+## 13.5.0 - 2026-12-15
+
+**Ghostex 13.5.0 is out.** A faster and lighter Ghostex, projects with several folders, your computers and phones in one Settings > Devices page, Manual accounts that keep their chats, a Background model you pick yourself, and a Catch up that goes through your whole Inbox.
+
+### ⚡ Faster and lighter
+
+- **Ghostex uses less CPU and memory**, starts sooner and does less in the background while idle, most of all with many projects and chats.
+- **Chats on connected computers open faster.** They show what you saw last straight away, and links to other computers send less data and answer sooner.
+- **Windows: Ghostex starts faster**, and the prompt editor starts only when you use it and stops when idle.
+- **Linux: Ghostex uses less memory.**
+- **Several Ghostex windows no longer trip over each other's remote connections.**
+
+### 🌐 Devices and remote computers
+
+- **Your computers and phones live in Settings > Devices.** It opens on the map of every connection, with pairing, saved computers, Tailscale and screen sharing in tabs beside it. The rail item is now called Devices and sits in the rail's ⋯ list.
+- **A Remote screen button on the sidebar rail** lists the computers whose screen you can open, turns it on for the ones that are off, and has a Configure row. It shows while another computer is saved.
+- **Click the computer tile you're on in Remote screen** for its card, with Open screen first.
+- **Searching Settings for a Devices setting opens its tab and flashes the row.**
+- **A connection's details read as one sentence** with what to do, and Show the 4 checks lists each step only when you want it. Devices checks quietly and shows Check all and the evidence only when a connection fails.
+- **Boosts and the `*` picker work in chats on connected computers**, also when the chat opened before the computer answered.
+
+### 👤 Accounts
+
+- **Manual (flexible) and Manual (rigid)** replace Only when I pick it in Settings > Accounts > Use this account. Flexible is never picked by itself and its chats move on at a limit. Rigid keeps its chats: they wait for the reset or show a card, and a coordinator on it starts its threads on it too.
+- **Turning an account off stays on that computer.** Settings sync no longer turns it off, or moves chats off it, on your other computers.
+- **The usage pop-up's computers area is one dropdown bar** that says where the account is signed out and lists each computer with Sign in and its settings.
+- **Claude limit resets that only cover Fable say so**, in Settings > Accounts, the usage pop-up, Usage > Limits and `ghostex accounts`.
+
+### 💬 Chat
+
+- **Pick the Background model on its own page**, Settings > Background model, on the computer and the phone. Choose Automatic, Off, or any agent, model and effort. It names chats and writes commit messages, Catch Me Up and the other small background jobs.
+- **A signed-out Claude chat says why your messages wait** ("Not signed in. Sends once you're signed in.") and sends them after you sign in.
+- **A failed Codex model change no longer holds your next messages.** They go to the model the agent runs now, and the red dot stays until you pick a model again.
+- **A chat you are using is never parked**, and typing to an agent without prompt hooks (like Antigravity) unparks it.
+- **No project chats start in a folder you pick.** Set it in Settings > Projects > Global settings > No project, or Settings > Chat on the phone; No project's menu has Configure to get there.
+- **Coordinator updates and internal notes stay out of the chat.**
+- **The Ghostex AI menu is shorter**, and its New Chat and Change Agent always ask first. New users get one-click setup chips in its first reply.
+- **The model picker shows effort and reasoning as one labelled row** that fits whether an agent has one control or two, on the computer and the phone.
+- **A Hermes chat waits while Hermes updates itself** and sends your message when it is back, instead of marking it Not sent.
+- **Long replies that arrive in one piece show up again** instead of drawing as an empty line.
+- **Stopping an agent no longer pauses Autopilot** on that chat.
+
+### 🗂️ Projects and look
+
+- **A project can have several folders.** Add them from Folders in the project's menu or with `ghostex project-folder add`. Agents can work in all of them, Changes and Commit cover each folder's repository, Quick Access searches them, and the project header shows a folder count that unfolds the list.
+- **Make new worktrees on another disk** with Settings > Projects > Global Defaults > Worktrees folder. Worktrees you already have keep working.
+- **Orchid Dusk is the second theme**, right after Default, with its own artwork and dithered look.
+- **Work area panels and the Changes commit bar use the Settings window's backdrop.**
+- **The More (⋯) menu shows each Space's own logo.**
+
+### 🧭 Coordinators and Inbox
+
+- **Catch up goes through your whole Inbox**: every ping, question, to-do and Finished status, not only Live pages, with each card's own buttons. On the computer and the phone.
+- **An opened Inbox card matches its row**, with the same icon and colour. Its status chip sits by the title, Reply and Details are icons, and its link opens in Ghostex's browser (right-click for your default browser).
+- **Live pages look calmer**: smaller titles, outlined chips, Recommended inside its card and a clear Picked state.
+- **No more duplicate ping cards or raw page IDs in the Inbox**, and coordinator updates stay short.
+- **Your coordinator overrides reach the new coordinators**, from the playbook, the Coordinator details box, the phone and settings sync.
+
+### 📱 On the phone
+
+- **The computers list is called Devices** and points at Settings > Devices.
+- **Tap the computer tab you're on for its menu**, with Open screen first.
+- **Settings > Background model and the No project folder** are on the phone too.
+- **Devices on the phone checks quietly** and shows Check all and the evidence only when a connection fails.
+
+### 🩹 Fixes and polish
+
+- **Scrolling a diff in Changes no longer crashes the app.**
+- **Send on a Live page works again** on pages with pick rows, and finished Live page rows keep Open on the right edge with ⋯ after the title.
+- **Setting up a fresh install says when you're offline** and lets you set up agents later. A failed setup always offers Continue without it, and the permissions tip names only what is still missing.
+- **Updating an agent that needs your password** shows a notice with Go to terminal, and the terminal says the password stays hidden while you type.
+
+## 13.4.0 - 2026-12-14
+
+**Ghostex 13.4.0 is out.** Set up an account hub in a few steps, see every connection in the new Remote view, read a reply preview in notifications and send Live page answers with one press.
+
+### 🔑 Accounts, usage and connectors
+
+- **Set up a hub with a wizard.** Settings > Accounts > Hubs explains what a hub is with a picture. Choose Set up, then create a new hub on this or a connected computer, or add one you already run. From a terminal, run `ghostex accounts hub setup` and `ghostex accounts hub sign-in claude|codex`.
+- **Add account is a short wizard.** In Settings > Accounts, pick an agent from six tiles, then sign in. Grok Build, Copilot and Antigravity use their own CLI's sign-in, one account per computer.
+- **The usage pop-up shows a Computers card** when an account is signed out on another computer. Each row has a settings button that opens the account in Settings > Accounts on that computer, where Don't use there and Use here again live. Accounts that run through a hub show no Computers card.
+- **The usage pop-up fits its content** and resizes as it changes, on Linux too.
+- **Paused accounts stay out of usage meters and widgets**, on the computer and the phone.
+- **Connectors (Beta): set up Executor on your main computer from Settings**, or let an agent ask for it. You approve each install or switch to Local Executor on your computer.
+- **Grok Build usage works with the new unified Grok login**, and keeps its last reading when a check fails.
+
+### 🌐 Remote computers
+
+- **Remote has a view of its own.** Click Remote on the sidebar rail (or Settings > Remote, or Settings > Connection > Remote on the phone) to see every computer on one map. Pairing, saved computers, Tailscale and screen sharing are in tabs beside it.
+- **Connect both ways** when you pair with a code, and add the missing direction later from Remote. Check all tests every connection without starting a model.
+- **A computer's details dialog is easier to scan.** Its settings are grouped, and you pick the computer's icon from a dropdown.
+- **Turn on Remote screen for another of your computers** from its card in Remote or its dialog in Settings > Remote, or with `ghostex screen enable --computer <name>`.
+- **Remove a saved computer from Remote**, even while it is offline. Ghostex asks first and leaves the other direction alone.
+- **Permission levels for a server without the app (WSL) can be changed from a paired phone**, and same-name Windows and WSL computers are told apart.
+
+### 🧭 Coordinators and Inbox
+
+- **Inbox section headers are cleaner.** The icons are gone and the Pings and Finished counts are coloured. In progress rows open their thread, and Finished shows Mark all as read when you point at it.
+- **Copy reference and Reference in chat are on the Live page card menu**, so you can point an agent at a page.
+- **Send Live page answers with one press**, Recommended picks included. Picks you never touched still don't send.
+- **Click anywhere on a Live page choice card**, its heading or background, to pick it. Tooltips name both shortcuts.
+- **Side chats run with their main chat's permissions**, so a coordinator's side chat no longer asks before every `git log`. A coordinator's side chat also knows it is not the coordinator.
+- **Standing rules live in a coordinator's Control panel > Memory**, on the computer and the phone. A rule can apply always, after a merge, after a task is done, after you approve something, before a task is done, or when nobody owns a task. A rule an agent suggests waits until you confirm it.
+- **Threads and GBots can wait on a long task quietly.** `ghostex wait --for 2h "<what>" -- <command>` pauses idle reminders while the command runs.
+- **Hand a coordinator's work to a successor** with `ghostex coordinator handoff`, and review what moved.
+- **The Compact first boxes on the "threads stopped when Ghostex closed" card can be clicked again**, thanks to @gvastethecreator for reporting it.
+
+### 💬 Chats and notifications
+
+- **ChatGPT and Codex threads can be archived again while Ghostex has them open.** Ghostex lets go of an idle Codex chat after a minute and no longer brings an archived thread back just to show its history. Thanks to @robinebers for reporting that ChatGPT/Codex threads couldn't be archived.
+- **Notifications show a preview of the agent's reply** when it finishes. Point at a clipped field to read it all, or expand a card without opening it, on the phone too.
+- **Codex file citations open as file links** instead of raw text.
+- **The model picker keeps its controls on one row** and hides Context when an agent can't change it. Codex Plan mode is confirmed directly under the model.
+- **Add to prompt and Send reply have their own shortcuts in inline Reply.** Change them in Settings > Hotkeys.
+- **Pasted pictures in the Reply card work on the first try**, and holding Enter in Reply no longer sends your quote a second time.
+- **Drop files on the chat box** when a chat already has messages.
+- **Claude Code 2.1.346 question cards show up without hooks**, thanks to @roypadina. ([#1595](https://github.com/maddada/Ghostex/pull/1595))
+- **A custom Claude agent whose command starts your own wrapper script runs that script in Native mode too**, so account switchers work there, thanks to @roypadina. ([#1598](https://github.com/maddada/Ghostex/pull/1598))
+- **Hermes Web opens your local Hermes workspace in the sidebar.** Turn it on in Settings > Extensions > Built-in, thanks to @konton-developers. ([#1616](https://github.com/maddada/Ghostex/pull/1616))
+
+### 🩹 Fixes and polish
+
+- **Ghostex uses less memory, CPU and disk while idle.** Its database files stay small and background checks wake less often.
+- **A chat that only has background work left shows the grey dot**, not the yellow working dot, in the sidebar, on the phone and in `ghostex sessions`.
+- **Sign-ins in the side panel browser are kept after you quit** on Mac, Windows and Linux.
+- **Mac: Command-W closes the dialog in front.**
+- **Keep Awake's open-ended choice is now called Indefinitely**, and Don't Keep Awake shows a moon.
+- **Sort menus show pinned order first** and their values are easier to read.
+- **Full Codex GBots can use connector apps** that ask for approval.
+- **Dictation in a Live page no longer crashes the app.**
+
+## 13.3.0 - 2026-12-12
+
+**Ghostex 13.3.0 is out.** Manage accounts across computers, check why a computer is unreachable and change how a coordinator works from its chat.
+
+### 🔑 Accounts and connections
+
+- **Codex keeps messages queued when your sign-in expires.** The sign-in prompt stays visible while Ghostex tries to reconnect.
+- **Accounts has its own page in Settings.** Add a login, check usage and queue an account switch for when a busy chat is free. Cancel a queued switch from the chat. On your computer, Edit name & badge opens both fields directly below the account name.
+- **Finish sign-in from the device you’re using** when the agent runs on another computer. On your phone, open the sign-in page from the code card or choose Sign in another way.
+- **Device checks shows when Ghostex last reached each computer** and what to try next. Open it from the sidebar.
+- **Connectors groups apps by workspace or agent account.** Check which apps an account can reach and open Add app for setup instructions.
+- **Codex Web opens in the sidebar with an account switcher.** Turn it on in Settings > Extensions > Built-in, thanks to @konton-developers. ([#1568](https://github.com/maddada/Ghostex/pull/1568))
+
+### 🧭 Coordinators and Inbox
+
+- **Coordinator chats are quieter.** You see fewer routine acknowledgments and repeated links to Live pages. Use Control panel to customize your coordinator. Older global instructions no longer apply to v2 coordinators.
+- **Control panel sits beside Boost in coordinator chats.** Choose how a coordinator starts threads and review changes to its instructions while it works.
+- **Inbox keeps a task’s result together with its Live page.** Finished cards say whether a button opens a preview, report, approved design or original request.
+- **Mark all as read works by section, with Undo.** On your phone, touch and hold a Work or Inbox title for more actions. Expand the card for requests and child tasks.
+- **See what each answer means** by opening the info button beside it. A read-only page explains why you can’t submit answers.
+
+### 💬 Chats and Live pages
+
+- **Disconnecting from a terminal on Mac or Linux no longer runs a command you were still typing.** On desktop, a disconnected local terminal stays selected so you can choose Retry to reconnect.
+- **Codex progress updates no longer appear as duplicate replies** when a thread reports back mid-answer.
+- **Pause a queued message** to hold it while other messages go through. Resume it when you’re ready.
+- **Your saved Boosts follow you across computers.** Type `*` in the message box to use one.
+- **Claude Code question cards accept answers from chat again**, thanks to @roypadina. ([#1579](https://github.com/maddada/Ghostex/pull/1579))
+- **Answered Live pages collapse into compact previews.** Use Find to search a page, or open its link in your default browser. On a phone, touch and hold the link.
+- **Play videos inside Live pages** or choose Open in video player when a clip needs another player.
+- **Web terminals open as terminals, including from a link.** Opening one leaves your next agent’s chat view alone.
+
+### 🖥️ Setup and everyday use
+
+- **The Quick tasks model picker explains what to do when no agents are available.** Sign in from the terminal or turn on another agent in Settings > Agents.
+- **Setup resumes after a restart.** Your Quick tasks preferences stay intact. When Ghostex can’t check sign-in, setup explains when the agent may ask you to sign in. On Mac, a floating window guides you through permissions. Spaces starts off on fresh installs. Existing profiles keep their choices.
+- **Use Grok Build for new chats in place of Cursor CLI.** An open Cursor session keeps running until you close it. Its history stays searchable and exportable.
+- **Settings labels have more room.** Choose Customize from the Work header menu to change its buttons. Shortcuts stay visible in tooltips without repeating button text.
+- **Look for Update Ghostex in the header.** Agent updates that need a password open in a terminal on the computer running that agent.
+- **Find shows saved results while it refreshes.** Large chats and file changes scroll more smoothly. On phones, you can move between chats more quickly, and the message box opens more reliably.
+
+## 13.2.0 - 2026-12-11
+
+**Ghostex 13.2.0 is out.** Side chats with `/side` and for Grok Build and Antigravity, an optional name line on each chat message, file links in chat that open, Antigravity plugin skills in the skill menus, connectors through your main computer, and a faster app all round.
+
+### 💬 Chat
+
+- **Enter sends right after you pick from a `*`, `/`, `@` or `$` list,** instead of needing a second press.
+- **`/side` starts a side chat like `/btw`,** and Native Grok Build and Antigravity chats get side chats too. ([#1501](https://github.com/maddada/Ghostex/issues/1501))
+- **Show who sent each message:** an optional switch in Settings > Chat Transcript puts the agent's logo, name and model above each reply and "You" above your own messages. On the computer and the phone.
+- **File links in chat open the file:** relative links, `../` and `.../` links, links to another drive, and `X:\` paths written in `<>`. On the computer and the phone. ([#1562](https://github.com/maddada/Ghostex/issues/1562))
+- **Antigravity's plugin skills show in the chat's skill menus** and in Agents Hub > Skills, which marks skills you can only start by name as Manual only. ([#1491](https://github.com/maddada/Ghostex/issues/1491))
+
+### 🔌 Connectors
+
+- **Connectors run through your main computer:** your other computers send their agents' connector calls there, so you sign in to each app once. Pick it under Settings > Connectors > Sources > Main computer.
+- **Apps' own connector servers can be added** in Settings > Connectors > Services (Linear, a custom server by its address, and more), with a browser sign-in, and two connections to one app can sit side by side.
+- **Claude logins helper:** Settings > Connectors shows which apps each saved Claude login is missing on claude.ai and opens claude.ai's page in that login's browser to add them; a running Claude chat picks up connector changes on its own.
+- **Agents can set up a connection for you** and show any sign-in they need as a to-do above the chat. Connectors is marked Beta, and the phone gets a Connectors page.
+
+### ⚡ Faster
+
+- **Settings, Quick Access, Live pages, Usage, Kanban and Automate open faster,** the sidebar reacts at once when you open or close a session, and closing an unsent new chat is instant.
+- **Reconnecting after Ghostex's background service restarts takes about half a second** instead of several seconds, and macOS launches skip a slow shell check.
+
+### 🩹 Fixes and polish
+
+- **MP4 and other video files open in your system's player** instead of a player that never starts. ([#1563](https://github.com/maddada/Ghostex/issues/1563))
+- **Autopilot judges a folder access card by its folder,** not as if it were a command. ([#1560](https://github.com/maddada/Ghostex/issues/1560))
+- **Faster rendering is removed,** and it is switched off for anyone who had it on; Windows: Live page videos and GIFs keep playing. ([#1564](https://github.com/maddada/Ghostex/issues/1564))
+- **Titlebar dropdowns no longer crash the app** when you pick a row or press Escape. ([#1561](https://github.com/maddada/Ghostex/issues/1561))
+- **Crash reports name the code lines involved,** so crashes are quicker to fix. ([#1559](https://github.com/maddada/Ghostex/issues/1559))
+- **GBot Settings > Computer works from your own app again,** moving GBots to a main computer you just picked works the first time, and computer use is shown only on a Mac.
+- **Text fields in dialogs and Settings show a plain outline when focused,** with no blue glow.
+- **The feedback switch is now called "Collect details with AI to help the developer".**
+- **macOS: the DMG has a new light background.**
+
+## 13.1.0 - 2026-12-11
+
+**Ghostex 13.1.0 is out.** GBots get a main computer, a desk above their chats and memory they keep on their own; automations can start when something happens; GitLab merge requests join pull requests; Catch up gets Reply; Settings gets a Connectors Hub; the Unified sidebar gets one-line cards; and chat scrolls and redraws more smoothly.
+
+### 🤖 GBots
+
+- **One main computer where GBots live:** Settings > Sync's Primary computer is now Main computer, and GBots live and run there. With several computers, the GBots space asks once which one, and GBots on another computer get a Move card that carries their memory, files, routines and keys over.
+- **A GBot's desk above each of its chats:** a strip with its face, what it is doing and its next routine run, which opens into its role, open work, routines, recent results, a memory peek and its newest files. On the computer and the phone.
+- **GBots remember on their own:** after a piece of work, a GBot saves up to three lasting notes (preferences, decisions, open loops) as undoable auto notes, and recalls the matching ones when new work arrives. Turn it off per bot in its Memory tab, on the computer or the phone.
+- **GBots reply in short plain text** instead of long marked handovers.
+
+### ⏰ Automations
+
+- **Automations can start when something happens,** not only on a clock: when a session finishes, when one needs your input, when a pull request changes, or on a signal from `ghostex automation-fire`. Pick Event in the Automate dialog; waiting events fold into one run, with a wait between runs you choose.
+
+### 🔗 Pull requests and merge requests
+
+- **GitLab merge requests work like pull requests:** link a session to one by its URL or `!123`, and its chip, checks, review state, Fix, Resolve, Watch, Merge, Ready and Close work through the `glab` CLI, on gitlab.com or your own GitLab. The phone shows the merge request badge too.
+
+### 📥 Catch up and Inbox
+
+- **Reply next to Done on an ask in Catch up,** opening the same reply box as the Inbox, or the chat box when Reply in the chat is on. The phone matches.
+- **Catch up stays open when you come back from another app,** and its header gets a ⋯ menu with Pop out, a Keep open pin and ×.
+- **The card you are reading stays in Catch up** when an agent retires or replaces its page, marked Retired or Replaced, until you move on; an agent's task pages no longer land in Needs you.
+
+### 🧭 Coordinators
+
+- **Per-project coordinator checks:** Settings > Coordinators > Power User Flags > Checks per project turns the reply-length check (with its own limits) and coordinator reminders on or off for one project.
+- **Resolving a coordinator no longer stops its running threads without a word:** `ghostex coordinator resolve` and Mark Thread Done name the threads still working and ask you to use `--force` to close them anyway.
+
+### 🗂️ Sidebar and Settings
+
+- **One-line cards for the Unified sidebar:** an optional setting under Settings > Sidebar shows each card's agent, title, computer, pull request and status on a single line.
+- **Settings dropdowns and menus match the sidebar's menu,** the Projects picker groups worktrees under their project, and Ghostex's own scratch folders no longer turn into projects.
+- **Settings search finds every built-in extension,** Experimental switches included.
+- **Setup's Look step gets an Artwork switch:** hide the artwork and an art theme applies with its own glass or solid background instead.
+
+### 💬 Chat
+
+- **New session and Ghostex AI's New Chat open at once and take typing straight away,** instead of pausing while the agent starts.
+- **Chat scrolls, opens and folds more smoothly,** with less redrawing while you scroll, type or collapse the chat box, and less work while the window sits idle; the Notifications list scrolls smoothly however long it gets.
+
+### 🔌 Connectors
+
+- **Settings > Connectors becomes the Connectors Hub:** a Map shows which apps each agent account reaches and how, and flags apps connected two ways with a Move to hub button; Services, Sources and Rules hold your apps, sign-ins and Ask/Allow/Never rules. The Executor can run on This computer, and claude.ai connector links open the right page.
+- **Native Antigravity, Grok Build and OpenCode chats reach your connected apps** while Connectors is on, as Claude and Codex chats already do.
+
+### 🩹 Fixes and polish
+
+- **"Claude in Chrome" and "Full permissions when idle" no longer wait forever on a sleeping chat:** turning either on for a Native chat Ghostex had put to sleep now says it is on at once, and the chat takes it at its next start.
+- **`ghostex terminal` starts the terminal and runs its command** again, instead of only adding a row.
+- **A queued message with a quote no longer shows three times** under the agent's turn.
+- **A one-turn chat's reply no longer sits under a "Previous turn" heading.**
+- **Setup repaints in the theme you pick** (Light included), and the Look step highlights the current theme.
+- **A Live page's link to another page opens from any computer,** not only the one that made it.
+- **Unified sidebar cards follow the Last active time setting.**
+- **Native chats on a saved Claude or Codex account no longer show a Custom flags ignored card** for Ghostex's own account command.
+- **Antigravity chats on Full permissions stop with an Allow / Deny card when one of your Antigravity hooks asks,** as Claude's do, showing the hook's reason.
+- **Linux: the AUR `ghostex-bin` package installs on ARM64 computers** from the ARM64 build.
+
+## 13.0.0 - 2026-12-10
+
+**Ghostex 13.0.0 is out.** A new first-run setup, GBots in a space of their own, extensions in the chat box, a tidier Settings with live previews, an Inbox split into Suggestions and Finished, Coordinator 2.16 to 2.21, and DevTools no longer quits the app.
+
+### 👋 First run
+
+- **A new setup:** a welcome video, then Look (scheme, glass, layout and theme, changing live), Integrations (Ghostex for agents, Full Disk Access, Screen Recording and Notifications, from a sheet docked beside System Settings), Bring your chats, Phone (store QR codes and pairing) and Done with three keys from your keymap. The star on an agent card picks the default agent used for titles, Ghostex AI and your first chats.
+- **Bring your chats to Ghostex:** setup imports your Claude Code, Claude desktop app, T3 Code, ChatGPT and Codex chats from every account, with a switch and a count per app and a date range.
+- **Setup opens by itself on a fresh install,** and on macOS the permissions window fits beside System Settings on a 14-inch screen, keeping its drag icon in view.
+
+### 🤖 GBots
+
+- **GBots get their own space on the rail:** each bot is one row with its face, last message, time and unread marks; clicking it opens the bot's main chat, its other chats fold under it, and pinned bots stay on top. The phone gets the same GBots list.
+- **New GBots say hello:** New GBot asks only for a name, then opens the bot's greeting. GBot Settings > Profile picks its face (a ghost in its colour, an emoji or your own picture), and Memory has a Shared by all GBots section you can edit.
+- **New `ghostex gbots` verbs:** face, pin, pause and main, for agents and scripts.
+
+### 🧩 Extensions
+
+- **Extensions in the chat box:** script extensions add actions to a new Extensions pill in the chat box (rewrite or insert into your draft, with Undo) and small panels above it. The old chat-bar placement is retired; older chat-bar extensions open as popups.
+- **Each extension says where it belongs:** project extensions (Mobile Emulators, Storybook, Lazygit and the like) launch from the work area header, and app-wide ones can sit on the rail. A view extension you turn on is pinned to the header.
+- **Community picks lead the Store:** Staff picks opens with featured community extensions, new ones carry a New pill, and an extension's tab shows its own icon instead of the puzzle piece.
+- **Extension views reconnect** after an extension is updated or turned off and on, instead of saying "refused to connect" until a restart.
+
+### ⚙️ Settings
+
+- **Chat Box and Chat Transcript pages,** each beside a live preview: pointing at a row outlines what it changes. The Experience, Chat Box and Chat Transcript previews stay pinned on top while only the rows scroll.
+- **Power User Flags replace the Advanced folds:** the rarely changed rows on each page move into its Power User Flags, and rows that only matter while another one is on carry a ↳ arrow.
+- **Theme previews drawn from the theme's own colours,** with the same little Ghostex window everywhere; the Theme page's editor is now called the Floating Editor.
+- **Grok Bot's start page and logins** move to Settings > Grok Bot Embed.
+- **Experimental: Windowless web views** (Settings > Extensions > Experimental, off by default, applies after a restart) draws every web page inside Ghostex's own window, at your display's refresh rate.
+- **Connectors:** disconnect one app without signing the whole workspace out, in Settings > Connectors or with `ghostex connectors disconnect <app>`. ([#1509](https://github.com/maddada/Ghostex/issues/1509))
+
+### 🧭 Coordinators and the Inbox
+
+- **Suggestions and Finished:** the Inbox's Statuses split into a Suggestions section and one Finished section, each with its own fold and Mark all read, on the computer and the phone.
+- **Done cards you can read:** a finished item's card says what changed in plain words, with a pill saying where it is (ready after the next rebuild, live in your app, shipped in a release, live on your phone), one action and the details folded away. Quiet results go straight to Recent.
+- **Coordinator 2.16 to 2.21:** coordinators delegate only to Ghostex threads you can see, questions always come with clickable choices, upgrades reach running coordinators reliably, and a thread's mid-work updates move its In progress line instead of asking for a page.
+- **Every report arrives:** a turn followed seconds later by another no longer loses its report, and a lead's report quotes the turn's real last message. ([#1525](https://github.com/maddada/Ghostex/issues/1525), [#1529](https://github.com/maddada/Ghostex/issues/1529))
+- **Usage limit cards offer a way out:** switch to Claude or Codex, another account, wait or stop, then Continue. The early usage warning shows once per account window, and putting it away hides it in every chat. ([#1520](https://github.com/maddada/Ghostex/issues/1520))
+- **Catch up** is a ▶ button with its count in the Inbox bar, lists items as quiet rows grouped by thread with Done at the bottom, and hides web pages it covers. ([#1518](https://github.com/maddada/Ghostex/issues/1518))
+- **Sends wait for open questions:** reports, notes and queued messages hold while a permission prompt or question is open, so they no longer cancel it. ([#1535](https://github.com/maddada/Ghostex/issues/1535))
+- **Steadier Inbox headers:** sticky headers stay put, never turn white under window glass, never draw blank after scrolling, and keep Snooze all and Mark all read under a ⋯; Pings shows its count like the others.
+
+### 💬 Chat
+
+- **Your Claude Code commands in the / list:** user and project commands show alongside skills, and plugins are found when an account moves Claude's plugin folder. ([#1516](https://github.com/maddada/Ghostex/issues/1516), [#1515](https://github.com/maddada/Ghostex/pull/1515)), thanks to @roypadina.
+- **The status line keeps its colours and styles,** and Chat Status Line text size sets its size, thanks to @roypadina.
+- **Forms open as a card:** a Ghostex form in the chat is one line that opens it floating above the chat, so the Inbox no longer squeezes it. ([#1526](https://github.com/maddada/Ghostex/issues/1526))
+- **Live pages:** every page opens at the zoom you left the last one at, pinch and Cmd+= / Cmd+- / Cmd+0 zoom them on macOS (Ctrl on Linux), a newer page keeps the answers you typed on the old one, and Reply in chat box names the page. ([#1531](https://github.com/maddada/Ghostex/issues/1531))
+- **Ghostex AI New Chat answers at once** instead of after about 13 seconds.
+- **Sign in again** on another computer's chat opens that computer's sign-in here, and a signed-out Claude no longer gets your first message twice.
+- **A custom Claude agent keeps its own CLAUDE_CONFIG_DIR in Native mode.** ([#1514](https://github.com/maddada/Ghostex/issues/1514))
+- **Agent replies in a bubble take the same fill as your messages.**
+
+### 🌿 Git and the work area
+
+- **Self-hosted GitLab says MR:** any GitLab host glab is signed in to is recognized, so the header button, the Git menu and the phone say Merge request and open the right links.
+- **Spaces:** the More dropdown keeps the Space you are in, ticked and tinted, thanks to @TheOrcDev.
+- **A narrow window** hides the docked sidebar beside an open view instead of cutting the view off, and a single click on the command pane's empty header folds it.
+- **Idle parking no longer parks chats you are using** after an update. ([#1544](https://github.com/maddada/Ghostex/issues/1544))
+
+### 📱 On the phone
+
+- **The phone matches the computer:** the Inbox's Suggestions and Finished sections, Pings' count badge, the GBots list and self-hosted GitLab merge request links.
+- **The Language card says why a download failed** (offline, blocked, a server error) with Try again, on the phone and in Settings and Extensions on the computer. ([#1538](https://github.com/maddada/Ghostex/issues/1538))
+
+### 🩹 Fixes and polish
+
+- **DevTools opens in its own window on every platform:** Toggle DevTools and Inspect element no longer quit the app on macOS. ([#1540](https://github.com/maddada/Ghostex/issues/1540), [#1507](https://github.com/maddada/Ghostex/issues/1507))
+- **Linux:** a second launch hands off to the running Ghostex, thread-start failures no longer crash it, and Hyprland no longer stalls the window. ([#1513](https://github.com/maddada/Ghostex/issues/1513)), thanks to @konton-developers.
+- **A Live page stays parked** while AeroSpace or another tiling manager parks Ghostex off screen, instead of flashing. ([#1517](https://github.com/maddada/Ghostex/issues/1517))
+- **Settings > Updates** shows a headless server's gxserver version instead of "can't tell its version". ([#1519](https://github.com/maddada/Ghostex/issues/1519))
+- **The sidebar usage pill** shows 5h and 7d (or Fable 7d and 7d) instead of swapping between them. ([#1523](https://github.com/maddada/Ghostex/issues/1523))
+- **Grok stays on the release channel it was installed from.** ([#1524](https://github.com/maddada/Ghostex/issues/1524))
+- **An expired login on a shared-history Claude account** marks the account and moves its chats to a ready one.
+- **The Agents Hub** drops its doubled frame and takes the chat's panels.
+- **A chat link to a file outside the project** opens in Files.
+
+## 12.15.0 - 2026-12-09
+
+**Ghostex 12.15.0 is out.** Pick several agents in first-run setup, agents set reminders for themselves, automations report where you choose, a steadier Inbox beside the Work panel, Coordinator 2.15 and faster long lists.
+
+### 👋 First run
+
+- **Pick several agents in setup:** the first setup screen keeps Claude Code, Codex, Antigravity and Grok Build up front and adds a More agents card that lists every other agent Ghostex supports (Pi, OpenCode, Copilot, Factory Droid and the rest), each saying whether it is installed. Pick as many as you like: Next installs each one that is missing, turns them all on, makes the first one you picked your default and helps you sign in to each. A line under the title says you can install more in Settings > Agents at any time.
+- **More agents knows what's installed:** fx, Muse Code, Freebuff and DeepSeek Harness now say Installed when they are, so Next doesn't install them again, and an agent Ghostex can't install for you yet shows only once it is installed.
+- **A livelier How Ghostex works page:** the page that opens after setup shows six real ways to use Ghostex, each with what you'd type ("live page: where is everything?", "show me options") and a picture of what you get back.
+- **The first chat starts right after setup:** a Native chat with an agent setup just installed starts it, instead of showing a raw command line; setup and Settings > Agents now agree on whether Codex is installed.
+
+### ⏰ Reminders and automations
+
+- **Agents set reminders for themselves:** an agent runs `ghostex reminder add "<message>" --in 2h` (or `--at "<time>"`) and the message arrives in its own chat at that time: after its reply if it is busy, waking it if it is asleep, reopening it if it was closed. The Automate page has a Reminders tab with who set each one, when it fires and Cancel.
+- **Automations report where you choose:** Report to on an automation picks Just me (sidebar), Ghostex AI, the project's coordinator or a specific chat. New automations start on your last pick, an agent's automations report back to the chat or coordinator that made them, and when the chosen chat is gone the report goes one step up with a note. A run with nothing to report stays quiet. ([#1459](https://github.com/maddada/Ghostex/issues/1459))
+- **Run now leaves a disabled automation disabled:** it runs once and stays off. ([#1460](https://github.com/maddada/Ghostex/issues/1460))
+
+### 🧭 Coordinators and the Inbox
+
+- **Coordinator 2.14 keeps Live page links in view:** every Live page a thread publishes shows as a card in the coordinator's chat and stays linked to the thread's work item, so its link is never lost.
+- **Coordinator 2.15:** a coordinator that puts an item on Later also sets a reminder for when to look again.
+- **Answers reach finished threads:** answering a question from a thread that already finished reopens it with your answer. ([#1499](https://github.com/maddada/Ghostex/issues/1499))
+- **Coordinator v2 is out!:** a chip above a v1 coordinator's chat box opens Meet Coordinators v2, which now has Migrate to Coordinator v2; the notice no longer opens on its own at start.
+- **The Inbox stays beside the docked Work panel:** Catch up, to-dos, Statuses, coming Live pages, Snoozed and Recent stay on the chat box, and Catch up and the Inbox keys skip what the panel already lists.
+- **The Inbox holds still under the pointer:** new rows wait behind an "N new" pill while the pointer (or a finger on the phone) is over the list, so a click never lands on a row that just moved. ([#1479](https://github.com/maddada/Ghostex/issues/1479))
+- **Dismiss can be undone:** a dismissed question waits in Recent, and Mark as unread brings it back and tells the agent it is open again.
+- **Recent follows what you handled:** Seen Live pages sit in Recent by when you marked them, not when they were published.
+- **Tidier Inbox rows:** In progress rows keep their title and description to one line each, with the full text on hover, and Catch up's buttons say what they do on hover.
+- **Pages stay in Pings:** a thread that pastes its own Live page no longer makes it look withdrawn in the coordinator's Inbox.
+- **Messages between agents read like a conversation:** in a coordinator's thread, a message from another agent is a bubble on the left with the sender's icon and name, the thread's own messages sit on the right, and a long one shows five lines with Show more, on the computer and the phone.
+
+### 💬 Chat
+
+- **Live page cards say Answered wherever you answered:** a page answered from the Inbox or another chat shows Answered too, and Star, Share and Export move to a ⋯ menu on the card's window bar, on the computer and the phone.
+- **Mention the agent you're talking to:** + in the chat box also lists this chat's own agent, last and marked This chat.
+- **Native or Terminal-based, explained:** the (i) beside Switch to Native or Terminal-based says who each one is for, and Settings > Agents > Session mode uses the same words.
+- **Questions don't fold away:** a question the agent is still waiting on stays open instead of hiding until you click. ([#1418](https://github.com/maddada/Ghostex/issues/1418))
+- **Message to cards find their thread:** a coordinator's message to a thread shows that thread's agent logo and a name that opens it.
+- **Boosts show as pills in Live page replies:** a Boost in a page's reply box looks like it does in the chat box.
+- **Local pictures show:** a picture linked as a plain `file:///` address now shows in the chat.
+
+### ⚙️ Settings and the app
+
+- **Settings logs open in a popup:** Security's activity log, Shared Chats' guest messages log and Autopilot's log keep one row with a summary and Open log, on the computer and the phone.
+- **A Space can be just its colour:** pick Color only at the top of a Space's icon list (Edit Space) to fill its tile with the Space's colour instead of an icon, on the computer and the phone. ([#1351](https://github.com/maddada/Ghostex/issues/1351))
+- **Long lists scroll faster:** the Unified sidebar, Quick Access, Browser History, Hotkeys, the Settings logs, Chat Resources and Files & Links draw only the rows on screen.
+- **Quieter search boxes:** a focused search box shows a neutral outline instead of a blue glow.
+- **Clearer feedback note:** the note under "Collect more data with an agent" shows only while that switch is off.
+- **The jobs popover no longer crashes the app:** Retry, Cancel and Dismiss work again. ([#1465](https://github.com/maddada/Ghostex/issues/1465))
+- **`ghostex computers` names this computer:** it marks which computer you are on and its server id. ([#1494](https://github.com/maddada/Ghostex/issues/1494))
+
+### 🔗 Connections
+
+- **Windows with WSL connects again:** the Windows app trusts and uses its own WSL server again. ([#1475](https://github.com/maddada/Ghostex/issues/1475), [#1488](https://github.com/maddada/Ghostex/issues/1488))
+- **Server links settle faster:** a working server link counts as seen, and each computer says where to approve the link back. ([#1477](https://github.com/maddada/Ghostex/issues/1477))
+- **Easy Connect recovers sooner:** when its relay check can't reach the relay it checks again a minute later and restarts itself, instead of staying down for up to 82 minutes. ([#1403](https://github.com/maddada/Ghostex/issues/1403))
+
+## 12.14.0 - 2026-12-09
+
+**Ghostex 12.14.0 is out.** A calmer four-screen first-run setup, a bug and feedback bar in the sidebar, agent replies in a bubble, a new Catch up, Autopilot's own setting for Live pages, Browser Use and Computer Use pages in Settings, faster Live pages and one look for corners, hover and focus across the app.
+
+### 👋 First run
+
+- **A calmer first-run setup:** setup is now four short screens with big buttons: pick Claude Code, Codex, Antigravity or Grok Build (formerly Cursor CLI), sign in, choose how agents should ask, and you're all set. A missing agent is installed for you, the one you pick becomes your default, and Start chatting opens a chat with it.
+- **After setup:** Ghostex offers to change how it looks in the Theme Editor, then opens a short "How Ghostex works" page.
+- **A missing agent is one click away:** the "<agent> isn't installed" notice has Install <agent>, which installs it and opens the chat, and Pick another agent.
+- **Setup explains the macOS background notice:** on a Mac, the first screen says macOS will show that Ghostex can run in the background, that this is Ghostex's server keeping agents running, and that it can be turned off in Login Items.
+
+### 🤖 Autopilot and Live pages
+
+- **Autopilot has its own setting for Live pages:** Settings > Autopilot > When it shows a Live page is separate from normal questions: Wait for me (the default), Right away, or after 5, 10 or 15 minutes it picks each Live page question's recommended choice, and the answer carries an Autopilot badge.
+- **Live pages open much faster:** a page opens in one pass without waiting on the sidebar or saved notes, its large pictures load as their own cached files, and while the computer is busy the page shows a spinner and retries on its own.
+- **Questions keep what you picked:** Skip all is gone, Ghostex asks before dropping answers you already picked, and typed notes on a page are never cleared.
+- **Catch up keeps one size:** Catch up opens in the middle of the window with a list of everything it goes through on the left and the current card on the right, on the Live page's own background. Every question shows inside the card, and a bar at the bottom holds Later, Snooze, Not needed, Pop out and the next step, on the computer, the web and the phone.
+- **Catch up works across computers:** it loads Live pages from the computer that holds them, instead of showing a not-found screen.
+- **Statuses say Seen:** a Live page's footer in Statuses says Seen instead of Archive.
+- **Inbox headers stay in view:** each Inbox section's header sticks to the top while you scroll its cards, on the computer, the web and the phone.
+- **Mark as unread from Recent:** a Recent row in the Inbox can go back to Statuses, Pings or Blocked as unread, from its ⋯ menu on the computer or a long press on the phone. Marking one card Seen or Not needed no longer shows a toast.
+
+### 🌐 Browser and computer use
+
+- **Browser Use and Computer Use pages in Settings:** Computer Use holds Fast Computer Use and SpaceO with their install, update and permissions; Browser Use sets up agents in your own Chrome (OpenCode Browse) and Ghostex's Browser.
+- **Fast Computer & Browser Use is now Fast Computer Use:** every screen, message and language uses the shorter name, and an info icon beside it explains how to start it with the Computer use Boost and that it uses many more tokens than reading a page.
+- **Cua Driver no longer pops up on its own:** installing Fast Computer Use no longer adds Cua Driver to Claude Code, Codex and Cursor as a tool server, so a new chat doesn't open its setup window.
+- **Agents' pages open in the background:** a page an agent opens in Ghostex's Browser never switches your view; a toast names the site with Show. Agents can take screenshots at a set size without resizing the page you see.
+- **Lend a Browser tab to an agent:** the robot button in the Browser toolbar hands the tab you're looking at to one of the project's agents, which works in it with your logins. A row under the toolbar says who is using it, and Take back ends it.
+- **Pages match Ghostex's theme:** a Browser page's Appearance is Match theme (the new default), Light or Dark.
+- **DevTools opens beside the page:** Toggle DevTools and Inspect element open DevTools on the right of the page in the same pane; drag the line between them to resize.
+- **Browser settings hide while the browser is uninstalled:** with the built-in browser removed, its views and settings stay out of the way until you install it again.
+
+### ⚙️ Settings and agents
+
+- **Warnings sit inside their setting:** a warning or error about one setting shows as a card inside that setting's row instead of a separate row, on the computer and the phone. Dismiss folds it into a yellow i beside the setting.
+- **Quick tasks model:** Title Generation Agent is now called Quick tasks model and sits at the top of Settings > Agents. It opens the same picker as a new chat (agent, model and effort), has an Off choice, and reads Unavailable when its agent is switched off.
+- **Pick models like a chat model:** an agent's Default model and Settings > Coordinators > Thread models open the same picker as a new chat, with model and effort together, on the computer, the web and the phone.
+- **Skills per agent:** each agent in Settings > Agents has a Skills button in its open panel that shows every skill it has and fixes what's missing, and Settings > Integrations shows which agents can see each installed skill. Install CLI and Update CLI are now just Install and Update.
+- **Memory notice says why:** the Claude memory and Codex memories warning explains in one line why Ghostex suggests turning memory off, with a Turn off button next to Dismiss.
+- **Use VS Code settings says what it linked:** a line under the switch lists what the code view takes from VS Code and that no sign-in is needed; when VS Code isn't found, a yellow i says so. Linux now finds VS Code.
+- **Keep Awake is out of Experimental:** Mac users see Keep Awake in Settings > Power & Sleep and the sidebar's menu by default.
+- **Settings search finds pages of extensions that are off:** a match shows the extension with a Turn on button, as Settings > Extensions has.
+- **Clearer Connectors:** GitHub CLI sign-in says what it is waiting for, with Cancel and Try again, and the Executor and Composio sections say plainly what they are for.
+- **Failed installs say why:** a failed setup step or Settings install gives the reason in plain words, with Retry and Copy details, also in first-run setup.
+
+### 💬 Chat
+
+- **Agent replies in a bubble:** turn on Settings > Chat > Agent replies in a bubble to show each finished reply in a grey bubble shaped like yours, while thinking, tool calls and cards stay outside it, on the computer, the web and the phone.
+- **Sign in from the chat:** a new Claude Code only asks you to sign in, and every Native agent shows a sign-in card when it needs one (Grok Build signs in right from the card; the others say what to run, with Try again).
+- **Auto List:** turn on Settings > Chat > Auto List (a Power User Flag) and Shift+Enter on a numbered or bulleted line starts the next item; on an empty item it ends the list, on the computer, the web and the phone.
+- **Mention a whole folder with @:** the @ list offers folders as well as files, on the computer, the web and the phone.
+- **Worktrees in the project picker:** the project picker above a new chat lists each project's worktrees under it with their branch, so one click runs the chat in a worktree, on the computer and the phone.
+- **Retry on the missing-folder card:** when a project's folder comes back, Retry takes the card off and starts the chat.
+- **Fewer false "Couldn't reach" cards:** the card waits until calls have failed for 20 seconds and 3 tries, so a short restart no longer flashes it.
+- **Hover explains the chat box:** pointing at Autopilot, Boost, Workers, Resources, Subagents or Background says what each does.
+- **Shell startup warnings stay out of titles:** lines like `[oh-my-zsh]` warnings no longer replace a chat's title, on the computer, the web and the phone.
+
+### 🧭 Coordinators
+
+- **One-step upgrade to v2:** Upgrade to v2 (or `ghostex coordinator upgrade`) starts a v2 coordinator in the same project and moves the open work, threads and Live pages over in one go; `ghostex coordinator import` takes over another coordinator's open work.
+- **Work item topics are a Power User Flag:** the Topic button and field in the Work items panel show only with Settings > Chat > Work item topics on, on the computer and the phone.
+- **Steadier coordinators:** imported page questions are withdrawn when their page is replaced, finished items ignore threads that moved on, and very long coordinator chats no longer slow the computer down.
+
+### 🎨 Look and feel
+
+- **One look across the app:** corners, the hover wash, the focus ring, dialog text sizes and picked or filled cards now match everywhere: the sidebar, tabs, menus, tooltips, Settings, dialogs, the Board, Quick Access and the chat, on the computer, the web and the phone.
+- **Calmer colours:** the Boosts hint, the voice panel and Settings > Agents warnings use the app's greys, so red and amber mean something again.
+- **One colour for the window's frame lines:** the line round the work area, the floating sidebar and the rail are one solid grey, and on a Mac the window's top, left, right and bottom edges match it.
+- **Plain words in toasts:** chat, Git, remote and terminal toasts say what happened and what to do, without internal names, on the computer and the phone. On Linux, toasts sit at the bottom centre of the window.
+
+### ⚡ Speed
+
+- **A lighter, quicker server:** Ghostex's server answers more calls at once, keeps connections open, runs slow requests off its main workers, caches smarter and uses less memory on Linux.
+
+### 🌍 Web
+
+- **The web build looks like the desktop:** it draws the desktop's window layout and opens Settings, and draws the title mark and Pop out label properly.
+
+### 🐞 Bugs and feedback
+
+- **Report a bug from the sidebar:** a slim "Report a bug or send feedback" bar at the bottom of the sidebar opens Send Bug / Feedback; its × hides it for good and points at the same row in the sidebar's menu.
+- **Reports with agent details get fixed faster:** Send Bug / Feedback now has "Collect more data with an agent" on from the start, with a note that reports with details an agent gathered get fixed within a day, on the computer and the phone.
+
+### 🩹 Fixes and polish
+
+- **The Ghostex in one minute tour is gone:** the hover hints on the chat box's pills stay.
+- **Cursor CLI leaves Settings > Agents:** Cursor CLI is now part of Grok Build, so its row and the one-time note about it are gone. Your old Cursor chats stay where they are.
+- **Settings stays still on hover:** nothing in Settings grows or shifts when you point at it.
+- **Rail menus open above the hover sidebar,** and a project dragged below the last one shows its drop line.
+- **Linear and Jira home page buttons fit:** Cancel and Save share the row in equal halves.
+
+## 12.13.0 - 2026-12-08
+
+**Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.
+
+### 🧭 Coordinators
+
+- **Coordinators v2:** threads a coordinator starts now track their own work: each gets a work item (with its GitHub issue or PR), shows under In progress, posts its own progress and a short Done status when it finishes, and asks you directly, with Blocked asks routed straight back to it. Their Live pages land in your Inbox at once after a dark and light check. Coordinators can also suggest ideas, and you can replace whole sections of their playbook in Settings > Coordinators, on the computer and the phone.
+- **Use Coordinator v2 and versions:** Settings > Coordinators has a **Use Coordinator v2** switch (off by default, on the computer and the phone) that picks whether new coordinators start on v1 or v2; coordinators you have keep theirs. Each coordinator shows its version in `ghostex coordinator status`, and gets a short "What changed" message once it is idle when an update brings a newer one. A one-time notice and a numbers page introduce v2.
+- **Upgrade to v2 starts blank:** a coordinator moved to v2 no longer asks what to import; its first message says you can ask it to bring back anything from the old coordinator, which stays open as a backup.
+- **Coordinator 2.6 keeps replies short:** coordinators answer in a few short lines and leave out what In progress, Statuses and Pings already show, and remember whether an instruction is for this project or all of them.
+- **Thread pages take answers everywhere:** Live pages a v2 thread sends (and section pages linked from them) take answers wherever you open them, and the answers go straight back to the thread.
+- **Answer a coordinator's suggestion from its card:** a suggestion in the Inbox now has **Not now**, **Reply** and **Do it**, one card per idea with its steps listed inside. Do it tells the coordinator to go ahead, Reply opens the usual reply box, and Not now clears it. On the computer, the web and the phone.
+- **Read message opens in a floating panel:** Read message on an In progress row opens the whole message you asked in, pictures included, in the Inbox's floating panel (a sheet on the phone), with **Mention**, **Jump to message** and the History card's ⋯ rows.
+- **A one-line Coordinator start card:** a new coordinator's start card takes one line with an info button, and the First message card no longer shows the setup line.
+- **A saved Topic shows at once** when you press Enter, instead of after a moment.
+- **Coordinators show pictures on a Live page:** coordinators and their threads no longer paste screenshot file paths you can't open; pictures go on a Live page, and `ghostex needs-you` warns when a to-do or status names a picture by its path.
+- **"Chrome on when idle" and "Full permissions when idle" finish on coordinators:** a coordinator restarts once it is idle instead of waiting for its threads. When background tasks hold the restart, the Mode pill says how many and the Mode menu offers Restart now. On the computer, the web and the phone.
+- **The Low effort warning shows only at Low effort,** whatever the model, and its X folds it to a small "i".
+- **Fewer coordinator settings:** "Finished since you looked", the Your coordinators list and the Answers as Live pages switch are gone; finished work already shows under Done in the Inbox, and long reports always go on a Live page.
+
+### 📥 Inbox and Live pages
+
+- **In progress, at a glance:** the Inbox's Being built fold is now called **In progress**. Each row starts with a dot (green while working, pink while it waits on you, grey once stopped), shows a short age and the thread's latest progress, and opens its message when clicked; a Live page on its way carries a Page tag. On the computer, the web and the phone.
+- **Snooze all and Mark all read for pings:** pings sit under a Pings header that folds away, with Snooze all (1 hour to 1 week, each with its own Unsnooze) and Mark all read, which also clears the pink ping number and the sidebar dot while the pings stay in the list, dimmed. On the computer, the web and the phone.
+- **Answered pings show a check:** an answer you picked shows as a small check (its words when you point at it), and pressing Done on work that needs you takes it out of the Inbox right away.
+- **The Inbox bar never runs off the edge:** its counts show only while the Inbox is folded, Catch up moves to the top of the open Inbox and its ⋯ menu, and a narrow chat drops the less important counts first.
+- **Reply on status cards:** every unread status has Reply beside Seen, sending your words to the coordinator about that status, and a Done status's ⋯ can copy or insert a reference to its work.
+- **Inbox reminders show a clock** instead of a page or question icon, on the computer and the phone.
+- **A thread's status stays read** once you open it, on every computer and the phone.
+- **At most two options side by side** on a Live page, so option cards stay readable.
+- **Old Live pages show the old-layout notice again** until you dismiss it.
+
+### 🍎 On the Mac
+
+- **Window buttons back in the corner:** the red, yellow and green buttons sit in the window's top-left corner on the rail's top row, with Toggle sidebar one row lower. With the sidebar hidden they sit on a small tab of the rail's colour with even room around them, and the sidebar or chat that slides out from the rail steps around it. Full screen, Windows and Linux are unchanged.
+- **Cleaner lines at the window's top:** the divider beside the view panel runs in one straight line, no outline is drawn around the window buttons, and the window's top edge line runs on over a floating panel.
+- **The pinned sidebar keeps the same room after the window buttons** as the header and the floating sidebar.
+- **Chat box keys work like other Mac text fields:** Cmd+Left/Right, Home/End, Shift-selection and Cmd+Backspace stop at the line you see in a wrapped message, and your text replacements from System Settings (such as -- to a dash) apply as you type.
+
+### 🎨 Settings and sidebar
+
+- **Clearer Settings page names:** Sidebar & Sessions is now **Sessions**, Collab is **Shared Chats**, Sharing is **Share Links** and OS Integration is **Default Apps**, on the computer and the phone. Session tooltips and the two dimming switches moved to **Sidebar**. Security is now part of **Permissions**, with the **Activity log** at its bottom, and alerts about sensitive actions say **Check this was you**. Old links to the pages keep working.
+- **Uninstall the built-in browser:** Settings > Browser > Web runtime has an Uninstall button that removes the browser and its cache. Links and pages then open in your default browser, and Ghostex stops downloading it until you press Install.
+- **Dialogs inside Settings look like Settings,** with its own surface and a plain dim behind them.
+- **An empty project's New Session row starts your last agent** instead of a terminal, on the computer and the phone.
+- **Design a theme** now says the artwork can be drawn with a Codex account, Gemini through Antigravity, or code.
+
+### 💬 Chat
+
+- **Pasted pictures appear at once:** pasting a picture puts its placeholder at the caret right away (grey while it uploads, red if it fails); keep typing around it, and you can send before it finishes. On the computer and the phone.
+- **The answer stays in view:** when a short closing line follows an agent's real answer, the answer is no longer folded into "Worked for".
+- **Folds behave better:** fold headers round every corner, the line beside an open fold closes it, and reopening a fold closes the ones inside it. On the computer and the phone.
+- **Chat times follow your region and 24-hour clock setting,** on the computer and the phone.
+- **Suggested messages skip one- and two-word guesses** such as "ok".
+- **A message that couldn't be sent shows its latest reason,** and the Mode menu greys out every mode the agent turned down.
+
+### 📱 On the phone
+
+- **Separate sounds for approvals, questions and waits:** Settings > Notifications picks Sound, Silent or Off for Approvals, Questions and Waiting on their own, with an optional switch for worker questions, and the test notification plays the chosen sound. On iPhone, the system's notification settings for Ghostex open its own Notifications page (needs the new iPhone app), thanks to @cagatay-io.
+- **Arrange your Limits cards:** in Usage > Limits, drag a card onto another to move it (hold, then drag on the phone); the order is kept on the computer, so every device shows the same order.
+
+### 📊 Usage
+
+- **Usage counts five more agents:** Cost and Tokens now read local usage from Amp, Cursor, GitHub Copilot in VS Code, Goose and Mux, on the computer and the phone.
+- **More accurate Antigravity usage:** its live limits skip turned-off buckets, keep used-up ones, read weekly windows and refresh when a window resets, and Cost and Tokens read the Antigravity IDE's conversations too.
+- **Limits opens without a jump,** with the right columns from the first frame.
+
+### 🩹 Fixes and polish
+
+- **Settings no longer crashes** when a settings change arrives from another device while it is open.
+- **Generated session titles no longer show terminal codes** from some shells' startup files.
+- **Chat no longer crashes on some links with non-English characters,** thanks to @birnayt.
+- **The `ghostex` command waits out a busy computer:** commands print "gxserver is busy, retrying" and keep trying for up to five minutes instead of failing after 15 seconds; a change is still applied only once.
+- **A to-do snoozed before its first alert never alerts** while snoozed.
+- **Inbox row icons line up** with the group chevrons.
 
 ## 12.12.0 - 2026-12-07
 

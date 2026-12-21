@@ -144,8 +144,16 @@ pub(crate) struct SidebarList {
     /// client-storage values its menus read. A change to either is installed; an update that moved
     /// neither and did not move the list itself is not.
     installed_carry: Option<(SidebarCarryKey, u64)>,
-    /// Whether the once-a-second tick is running (started once, at the store's bootstrap).
+    /// Whether the adaptive sidebar clock is running (started once, at the store's bootstrap).
     pub(super) clock_started: bool,
+    /// Generation token of the currently armed sidebar clock timer, bumped to reschedule early
+    /// when transitioning from idle housekeeping to the 1s armed-countdown cadence.
+    pub(super) clock_generation: u64,
+    /// Whether the currently armed sidebar clock timer is on the 1s fast cadence (vs idle).
+    pub(super) clock_fast_mode: bool,
+    /// Whether any session across any machine currently has an armed Delayed Send or Close After
+    /// Done timer, updated on store snapshots/deltas and delayed-send mutations.
+    pub(super) has_armed_actions: bool,
     /// Which of the two legs the list waits for were given up on, and when the wait started
     /// (gx_store/sidebar_ready.rs).
     ready_recovery: super::sidebar_ready::SidebarReadyRecovery,
@@ -184,6 +192,9 @@ impl Default for SidebarList {
             deadline_kind: "none",
             installed_carry: None,
             clock_started: false,
+            clock_generation: 0,
+            clock_fast_mode: false,
+            has_armed_actions: false,
             ready_recovery: super::sidebar_ready::SidebarReadyRecovery::default(),
             loading_installed: false,
             snapshot_cache: SnapshotCache::default(),
@@ -245,10 +256,22 @@ impl SidebarList {
         self.settings_read_at = None;
     }
 
+    /// The settings the list and its menus read: the saved ones, with the Browser rows off while
+    /// the built-in browser is uninstalled (CDXC:CefRuntime 2026-12-08 in
+    /// app/workarea/view_visibility.rs).
+    fn settings(&mut self) -> SidebarSettings {
+        let mut settings = self.saved_settings();
+        #[cfg(not(ghostex_web))]
+        if crate::app::helpers::web_runtime_removed::web_runtime_removed() {
+            settings.browser_view_tab_hidden = true;
+        }
+        settings
+    }
+
     /// The settings the list depends on, re-read at most once a second. The two hotkey labels the
     /// list carries are formatted in the same place, so they cost a settings read only when the
     /// file's content hash really moved.
-    fn settings(&mut self) -> SidebarSettings {
+    fn saved_settings(&mut self) -> SidebarSettings {
         if let Some((_, settings)) = &self.settings
             && self
                 .settings_read_at
@@ -433,6 +456,8 @@ impl GhostexGpuiApp {
             self.gx_store.core.presentation(),
             self.gx_store.remote.tabs(),
         );
+        // Script extensions' chat actions and slots, for each chat's own machine.
+        crate::app::gx_chat::chat_extensions::publish(self.gx_store.core.presentation());
         let now_ms = now_ms();
         let machine = self.gx_store.core.presentation().machine(&MachineId::Local);
         let loaded = machine.is_some_and(|machine| machine.loaded().is_some());
@@ -463,6 +488,7 @@ impl GhostexGpuiApp {
         let ui_generation = self.gx_store.sidebar_ui.generation();
         let changes = std::mem::take(&mut self.gx_store.sidebar_list.changes);
         let dirty = std::mem::take(&mut self.gx_store.sidebar_list.dirty);
+        self.gx_store.remote.note_sidebar_flushed();
         self.gx_store_hud_store_changed(&changes, cx);
         self.gx_store_notification_feeds_store_changed(cx);
         self.gx_store_quick_access_store_changed(true, cx);
@@ -544,6 +570,9 @@ impl GhostexGpuiApp {
             list.last_built_at_ms = now_ms;
             list.built = true;
         }
+        // Keep the adaptive sidebar clock in sync with armed Delayed Send / Close After Done
+        // timers across snapshots, deltas and local delayed-send mutations.
+        self.gx_store_sync_armed_actions_clock(cx);
         // The Unified sidebar reads the same changes, and nothing at all while it is not selected
         // (gx_store/unified_sidebar.rs).
         self.gx_store_unified_sidebar_changed(&changes, cx);
@@ -669,6 +698,8 @@ impl GhostexGpuiApp {
             autopilot_available: false,
             autopilot_mode: false,
             autopilot_needs_you: false,
+            gbots_available: false,
+            gbots_mode: false,
             automations_row: false,
             automations_today: 0,
             collections: Vec::new(),
@@ -812,6 +843,16 @@ impl GhostexGpuiApp {
     /// options) applies to it. The measured cost of servicing a wake through the full build was
     /// two milliseconds, ninety-three times in four minutes, on a sidebar nobody was touching.
     fn gx_store_relabel_sidebar_rows(&mut self, cx: &mut gpui::Context<Self>) -> usize {
+        // Unified sidebar draws its own cards and ticks its own timers scoped to NativeSidebarHost.
+        if self
+            .gx_store
+            .sidebar_list
+            .last_inputs
+            .settings
+            .unified_sidebar
+        {
+            return 0;
+        }
         let started = Instant::now();
         let now = now_ms();
         let moved = {
@@ -839,7 +880,7 @@ impl GhostexGpuiApp {
                 }
             }
         }
-        cx.notify();
+        self.notify_native_sidebar(cx);
         let relabel_us = started.elapsed().as_micros() as u64;
         let list = &mut self.gx_store.sidebar_list;
         list.counters.last_relabel_us = relabel_us;
@@ -854,9 +895,14 @@ impl GhostexGpuiApp {
         // Only the drawn list's labels are formatted here; the old projection refreshes its own
         // from the clock rows it publishes. The view model's own deadline is booked either way,
         // because the order and the sections it moves are the list's, not the labels'.
+        let unified_sidebar = self
+            .gx_store
+            .sidebar_list
+            .last_inputs
+            .settings
+            .unified_sidebar;
         let show_relative_time = self.gx_store.sidebar_list.show_relative_time();
-        let label_deadline = self
-            .gx_store_sidebar_list_ready()
+        let label_deadline = (!unified_sidebar && self.gx_store_sidebar_list_ready())
             .then(|| {
                 self.gx_store
                     .sidebar_list

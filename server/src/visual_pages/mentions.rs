@@ -160,6 +160,7 @@ fn build_mentions(
                 agent_name,
                 coordinator,
                 main_coordinator,
+                coordinator_worker: false,
                 activity: field(&session, "activity"),
                 lifecycle_state: field(&session, "lifecycleState"),
                 active_at,
@@ -172,6 +173,8 @@ fn build_mentions(
 
     let sessions_out: Vec<Value> = session_choices(&known, &page_project_id, &page_session_id)
         .into_iter()
+        // A page's answers already go to the session that showed it.
+        .filter(|choice| !choice.own)
         .map(|choice| {
             json!({
                 "title": choice.title,

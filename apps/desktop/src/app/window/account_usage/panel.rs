@@ -22,6 +22,8 @@ pub(crate) struct AccountUsagePanel {
     pub(super) palette: Palette,
     pub(super) models_open: bool,
     pub(super) resets_open: bool,
+    /// The Computers dropdown's menu is open (`computers.rs`).
+    pub(super) computers_open: bool,
     /// The reset awaiting the inline "Use this reset?" confirmation, by `credit_keys` key.
     pub(super) confirming: Option<String>,
     pub(super) claiming: Option<String>,
@@ -45,6 +47,10 @@ pub(crate) struct AccountUsagePanel {
     reveal: Option<gpui::Task<()>>,
     /// The Available resets list's fold, on the sidebar's Collapse animation clock.
     pub(super) resets_fold: crate::fold_motion::FoldMotion,
+    /// The sidebar's Collapse animation time when the popup opened. Kept here so opening or
+    /// closing the list never reads the app, which may be the one updating this panel (Escape
+    /// from the main window, CDXC:Titlebar 2026-12-11 on `forward_account_usage_key`).
+    fold_duration: Duration,
     /// The list's own height, the height the fold shows now, and the body's laid-out height,
     /// each from the last prepaint.
     fold_natural: Rc<Cell<f32>>,
@@ -62,6 +68,7 @@ impl AccountUsagePanel {
         main_app: gpui::WeakEntity<GhostexGpuiApp>,
         id: ExtensionId,
         account: Value,
+        fold_duration: Duration,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
         let provider = super::provider::UsageProvider::of(&account);
@@ -73,9 +80,11 @@ impl AccountUsagePanel {
             palette: Palette::new(provider),
             models_open: false,
             resets_open: false,
+            computers_open: false,
             revealed: false,
             reveal: None,
             resets_fold: crate::fold_motion::FoldMotion::settled(true),
+            fold_duration,
             fold_natural: Rc::new(Cell::new(0.0)),
             fold_shown: Rc::new(Cell::new(0.0)),
             body_height: Rc::new(Cell::new(0.0)),
@@ -152,6 +161,10 @@ impl AccountUsagePanel {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if self.computers_open {
+            self.set_computers_open(false, cx);
+            return true;
+        }
         if !self.resets_open {
             return false;
         }
@@ -173,6 +186,17 @@ impl AccountUsagePanel {
         cx.notify();
     }
 
+    pub(super) fn toggle_computers(&mut self, cx: &mut gpui::Context<Self>) {
+        self.set_computers_open(!self.computers_open, cx);
+    }
+
+    pub(super) fn set_computers_open(&mut self, open: bool, cx: &mut gpui::Context<Self>) {
+        if self.computers_open != open {
+            self.computers_open = open;
+            cx.notify();
+        }
+    }
+
     pub(super) fn toggle_resets(&mut self, cx: &mut gpui::Context<Self>) {
         self.set_resets_open(!self.resets_open, cx);
     }
@@ -184,12 +208,7 @@ impl AccountUsagePanel {
             return;
         }
         self.resets_open = open;
-        let duration = self
-            .main_app
-            .upgrade()
-            .map(|app| app.read(cx).native_sidebar_fold_duration())
-            .unwrap_or_default();
-        self.resets_fold.fold_to(!open, duration);
+        self.resets_fold.fold_to(!open, self.fold_duration);
         cx.notify();
     }
 
@@ -350,10 +369,10 @@ impl AccountUsagePanel {
                                 .flex_shrink_0()
                                 .h(px(16.0))
                                 .px(px(5.0))
-                                .rounded(px(RESOURCE_CONTROL_RADIUS - 1.0))
+                                .rounded(px(RESOURCE_CONTROL_RADIUS))
                                 .border_1()
                                 .border_color(chrome_ink().opacity(0.18))
-                                .text_size(px(10.5))
+                                .text_size(px(11.0))
                                 .line_height(px(14.0))
                                 .text_color(chrome_ink().opacity(0.80))
                                 .child(indicator),
@@ -455,15 +474,35 @@ impl AccountUsagePanel {
         let p = self.palette;
         // CDXC:AgentProviders 2026-10-31 DECISION:
         // User: "please dont say live limits here, isntead just show updated how long ago (15 seconds ago etc). keep it short tho (not full actual time etc)". The row names the reading's age, so the clock-time tooltip goes. This keeps the 2026-10-11 rule that the card must not contradict itself: when gxserver marks the reading stale (refreshing has failed since it was taken) the same words show in amber.
-        let color = if self.account["usageStale"] == true {
-            amber()
-        } else {
-            p.accent_text
-        };
+        let stamp = text(&self.account, "usageUpdatedAt");
+        let old = crate::app::titlebar::account_readings::overdue(&self.account, self.now);
+        let stale = self.account["usageStale"] == true;
+        let color = if stale || old { amber() } else { p.accent_text };
         let age = if self.refreshing {
             "Refreshing…".to_string()
         } else {
-            updated_age(text(&self.account, "usageUpdatedAt"), self.now)
+            let age = updated_age(stamp, self.now);
+            let source = text(&self.account, "readingFrom");
+            let reason = if self.account["readingOffline"] == true {
+                "Offline"
+            } else if self.account["signedOutHere"] == true && !old && !stale {
+                "Signed out here"
+            } else if stale && self.account["provider"] == "claude" {
+                "Refresh failed"
+            } else if old {
+                "No newer reading"
+            } else {
+                ""
+            };
+            if reason.is_empty() && source.is_empty() {
+                age
+            } else {
+                [reason, source, age.trim_start_matches("Updated ")]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            }
         };
         let reading = h_flex()
             .id("account-usage-refresh")
@@ -474,7 +513,14 @@ impl AccountUsagePanel {
             .font_weight(FontWeight::MEDIUM)
             .text_color(color)
             .child(div().size(px(6.0)).rounded_full().bg(color))
-            .child(age);
+            .child(
+                div()
+                    .max_w(px(220.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(age),
+            );
         // Refresh now (CDXC:AgentProviders 2026-11-13 in server/src/accounts/usage_screen.rs): a
         // Claude account's limits are read off Claude Code's own usage screen, a Codex account's
         // from its usage service.
@@ -488,10 +534,12 @@ impl AccountUsagePanel {
             && self.account["status"] != "disabled";
         let reading = if refreshable && !self.refreshing {
             reading
-                .rounded(px(4.0))
+                .rounded(px(RESOURCE_CONTROL_RADIUS))
                 .cursor_pointer()
                 .hover(move |this| this.text_color(p.ink))
-                .tooltip(|window, cx| Tooltip::new("Refresh now").build(window, cx))
+                .tooltip(|window, cx| {
+                    crate::app::screenshot_mode::tooltip("Refresh now").build(window, cx)
+                })
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.refresh_now(cx);
@@ -517,10 +565,14 @@ impl AccountUsagePanel {
         }
         self.refreshing = true;
         cx.notify();
-        let (id, app, panel) = (self.id, self.main_app.clone(), cx.entity().downgrade());
+        let key = self.account["readingKey"]
+            .as_str()
+            .unwrap_or(self.id.as_str())
+            .to_owned();
+        let (app, panel) = (self.main_app.clone(), cx.entity().downgrade());
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
-                app.refresh_account_usage_now(id.as_str(), cx, move |cx| {
+                app.refresh_account_usage_now(&key, cx, move |cx| {
                     let _ = panel.update(cx, |panel, cx| panel.finish_refresh(cx));
                 });
             });
@@ -554,7 +606,7 @@ impl AccountUsagePanel {
                     .min_w_0()
                     .flex_1()
                     .text_color(color.opacity(0.85))
-                    .child(notice.message),
+                    .child(crate::app::screenshot_mode::masked_string(notice.message)),
             )
             .when_some(notice.button, |this, button| {
                 let run = {
@@ -586,155 +638,6 @@ impl AccountUsagePanel {
                         })
                         .child(button.label),
                 )
-            })
-            .into_any_element()
-    }
-
-    /// The sign-in banner at the top: a row per computer the account is signed out on, each with
-    /// its Sign in again, then where it is fine.
-    fn render_sign_in_banner(&self, banner: SignInBanner) -> AnyElement {
-        let color = amber();
-        let p = self.palette;
-        let warning = !banner.signed_out.is_empty();
-        // "Don't use <place>" and Undo: the flag on the account's own computer.
-        let ignore = |row: &SignedOutRow, ignored: bool| {
-            let app = self.main_app.clone();
-            let account = row.account.clone().unwrap_or_default();
-            let machine = row.machine.clone().unwrap_or_else(|| "local".into());
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
-                let (app, account, machine) = (app.clone(), account.clone(), machine.clone());
-                cx.defer(move |cx| {
-                    let _ = app.update(cx, |app, cx| {
-                        app.set_account_sign_in_ignored(account, machine, ignored, cx);
-                    });
-                });
-            }
-        };
-        let ignored_rows = banner
-            .ignored
-            .iter()
-            .map(|row| {
-                h_flex()
-                    .w_full()
-                    .gap(px(6.0))
-                    .items_center()
-                    .text_color(chrome_ink().opacity(0.70))
-                    .child(div().min_w_0().child(row.message.clone()))
-                    .child("·")
-                    .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "account-usage-sign-in-undo-{}",
-                                row.key
-                            )))
-                            .flex_shrink_0()
-                            .cursor_pointer()
-                            .text_color(chrome_ink().opacity(0.90))
-                            .hover(|this| this.underline())
-                            .on_click(ignore(row, false))
-                            .child(ghostex_i18n::tr("Undo")),
-                    )
-            })
-            .collect::<Vec<_>>();
-        let rows = banner.signed_out.into_iter().map(|row| {
-            let dismiss = ignore(&row, true);
-            let dismiss_words: SharedString = format!(
-                "Don't use {}: hides this until it signs in there",
-                row.place
-            )
-            .into();
-            let run = {
-                let (id, app) = (self.id, self.main_app.clone());
-                let (account, machine) = (row.account, row.machine);
-                std::rc::Rc::new(move |cx: &mut App| {
-                    let (app, account, machine) = (app.clone(), account.clone(), machine.clone());
-                    cx.defer(move |cx| {
-                        let _ = app.update(cx, |app, cx| {
-                            app.open_accounts_from_usage_popup(id, account, machine, cx);
-                        });
-                    });
-                })
-            };
-            let key_run = run.clone();
-            h_flex()
-                .w_full()
-                .gap(px(8.0))
-                .items_center()
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(color)
-                        .child(row.message),
-                )
-                .child(
-                    p.control(SharedString::from(format!(
-                        "account-usage-sign-in-{}",
-                        row.key
-                    )))
-                    .tab_index(0)
-                    .focus_visible(|this| this.shadow(focus_ring()))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        run(cx);
-                    })
-                    .on_key_down(move |event, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            cx.stop_propagation();
-                            key_run(cx);
-                        }
-                    })
-                    .child(ghostex_i18n::tr("Sign in again")),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "account-usage-sign-in-ignore-{}",
-                            row.key
-                        )))
-                        .flex_shrink_0()
-                        .size(px(CONTROL_HEIGHT))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(RESOURCE_CONTROL_RADIUS))
-                        .cursor_pointer()
-                        .hover(|this| this.bg(chrome_ink().opacity(0.12)))
-                        .tooltip(move |window, cx| {
-                            Tooltip::new(dismiss_words.clone()).build(window, cx)
-                        })
-                        .on_click(dismiss)
-                        .child(titlebar_svg_icon(
-                            "titlebar/x.svg",
-                            12.0,
-                            chrome_ink().opacity(0.70).into(),
-                        )),
-                )
-        });
-        v_flex()
-            .w_full()
-            .mb(px(NOTICE_GAP))
-            .px(px(9.0))
-            .py(px(7.0))
-            .gap(px(5.0))
-            .rounded(px(RESOURCE_CONTROL_RADIUS))
-            .border_1()
-            .map(|this| {
-                if warning {
-                    this.border_color(color.opacity(0.30))
-                        .bg(color.opacity(0.10))
-                } else {
-                    this.border_color(chrome_ink().opacity(0.12))
-                }
-            })
-            .text_size(px(12.0))
-            .line_height(px(NOTICE_LINE))
-            .children(rows)
-            .children(ignored_rows)
-            .when_some(banner.fine, |this, fine| {
-                this.child(div().text_color(chrome_ink().opacity(0.70)).child(fine))
             })
             .into_any_element()
     }
@@ -826,7 +729,9 @@ impl Render for AccountUsagePanel {
         // The theme and window glass can change while the panel is open.
         self.palette = Palette::new(self.palette.provider);
         self.viewport =
-            window.viewport_size().height.as_f32() - TITLEBAR_POPUP_READING_HEADER_HEIGHT - 2.0;
+            crate::app::titlebar::in_window_popup::titlebar_popup_viewport_height(window).as_f32()
+                - TITLEBAR_POPUP_READING_HEADER_HEIGHT
+                - 2.0;
         // While the resets list folds, its clock sets the window's height each frame. A closed
         // list has no height on screen, so its next open measures from nothing.
         if !self.resets_fold.present() {
@@ -849,17 +754,18 @@ impl Render for AccountUsagePanel {
             window.request_animation_frame();
         }
         let notice = shown_notice(&self.account, self.now).map(|notice| self.render_notice(notice));
-        let sign_in =
-            sign_in_banner(&self.account).map(|banner| self.render_sign_in_banner(banner));
+        let computers = super::computers::computers_card(&self.account)
+            .map(|card| self.render_computers(card, cx));
         let panel = cx.entity().downgrade();
         let reported = self.reported_height.clone();
         let body_height = self.body_height.clone();
+        let scroll = self.scroll.clone();
         let body = v_flex()
             .relative()
             .w_full()
             .p(px(BODY_PADDING))
             .pt(px(BODY_PADDING_TOP))
-            .children(sign_in)
+            .children(computers)
             .child(self.render_account_label(cx))
             .child(self.render_limits(cx))
             .children(notice)
@@ -879,10 +785,29 @@ impl Render for AccountUsagePanel {
                         if folding {
                             return;
                         }
-                        let height = TITLEBAR_POPUP_READING_HEADER_HEIGHT
-                            + bounds.size.height.as_f32()
-                            + 2.0;
-                        if (reported.get() - height).abs() > 0.5 {
+                        // CDXC:AgentProviders 2026-12-13 WHY:
+                        // User: the popup stopped short of the room the window had and scrolled,
+                        // cutting off the history chart. The body's own bounds could read the
+                        // scroll area's height instead of the content's, so the popup stayed at its
+                        // first estimate; the scroll area's overflow tells the content's real height.
+                        let viewport = scroll.bounds().size.height.as_f32();
+                        let overflow = scroll.max_offset().y.as_f32().max(0.0);
+                        // Only while it overflows: otherwise the body's own height, so the popup
+                        // can also shrink (collapsing a list, an empty history).
+                        let content = if overflow > 0.5 {
+                            bounds.size.height.as_f32().max(viewport + overflow)
+                        } else {
+                            bounds.size.height.as_f32()
+                        };
+                        let height = TITLEBAR_POPUP_READING_HEADER_HEIGHT + content + 2.0;
+                        // CDXC:AgentProviders 2026-12-13 WHY:
+                        // Expanding "More model limits" or history loading left the popup at its
+                        // old size: a resize request could be lost while the measured height stayed
+                        // "reported", so nothing asked again. The popup's real height is compared
+                        // too; fitting to an unchanged frame is a no-op, so a popup capped by the
+                        // window settles instead of looping.
+                        let actual = window.viewport_size().height.as_f32();
+                        if (reported.get() - height).abs() > 0.5 || (actual - height).abs() > 0.5 {
                             reported.set(height);
                             let panel = panel.clone();
                             window.defer(cx, move |window, cx| {
@@ -1018,165 +943,13 @@ fn account_notice(account: &Value, now: i64) -> Option<AccountNotice> {
     })
 }
 
-/// The banner at the top of the popup while the account is signed out on some computer.
-#[derive(Debug, PartialEq)]
-pub(super) struct SignInBanner {
-    signed_out: Vec<SignedOutRow>,
-    /// The computers the user said the account isn't used on (`ignored`), each with its Undo.
-    ignored: Vec<SignedOutRow>,
-    /// Where the account is fine, and any computer that can't be reached.
-    fine: Option<String>,
-    /// The card's own copy is one of the signed-out (or not used) ones, so the notice under the
-    /// card would only say it again.
-    covers_shown: bool,
-}
-
-#[derive(Debug, PartialEq)]
-struct SignedOutRow {
-    /// "Signed out here", "Signed out on Mac Studio", "Not used on m7-arch".
-    message: String,
-    /// "here", "on Mac Studio": its Don't use button's words.
-    place: String,
-    /// The account to sign in again, and the remote computer it is on (`None` here).
-    account: Option<String>,
-    machine: Option<String>,
-    /// Unique per row, for the button's element id.
-    key: String,
-}
-
-/// CDXC:AgentProviders 2026-11-20 DECISION:
-/// User, of an amber card whose popup said nothing about it: "I see it's yellow so it's not
-/// connected, but when I open it it doesn't say anything about this so I can fix it with 1 click".
-/// While the account is signed out on any computer the popup opens with a banner: one line per
-/// computer it is signed out on ("Signed out here", "Signed out on Mac Studio") with Sign in
-/// again, which opens Settings > Accounts on that account with its sign-in started, on that
-/// computer through the page's machine picker for another computer (the chat's Reconnect does the
-/// same), then where it is still signed in and any computer that can't be reached. The computers
-/// come from `signInComputers` (`usage_popup_account`).
-///
-/// CDXC:AgentProviders 2026-11-20 DECISION:
-/// User: "I want this account to actually not be signed in on arch, but I still see the warning.
-/// Can we have a button to dismiss the warning?". Each signed-out line has an x, "Don't use on
-/// m7-arch", which tells that computer (`SavedAccount::sign_in_ignored`): its line becomes "Not
-/// used on m7-arch · Undo" and the card stops turning amber for it, until the account signs in
-/// there again or the user presses Undo. With nothing else to say the banner is a plain line.
-fn sign_in_banner(account: &Value) -> Option<SignInBanner> {
-    let computers = array(account, "signInComputers");
-    let state = |computer: &Value| text(computer, "state").to_string();
-    if !computers
-        .iter()
-        .any(|computer| matches!(state(computer).as_str(), "signedOut" | "ignored"))
-    {
-        return None;
-    }
-    let here = |computer: &Value| computer["here"] == true;
-    let place = |computer: &&Value| {
-        if here(computer) {
-            "here".to_string()
-        } else {
-            format!("on {}", text(computer, "name"))
-        }
-    };
-    let id = text(account, "id");
-    let row = |computer: &Value, message: String| SignedOutRow {
-        message,
-        place: place(&computer),
-        account: (!id.is_empty()).then(|| id.to_string()),
-        machine: (!here(computer)).then(|| text(computer, "machine").to_string()),
-        key: text(computer, "machine").to_string(),
-    };
-    let signed_out = computers
-        .iter()
-        .filter(|computer| state(computer) == "signedOut")
-        .map(|computer| {
-            let words = match here(computer) {
-                true => "Signed out here".to_string(),
-                false => format!("Signed out on {}", text(computer, "name")),
-            };
-            row(computer, words)
-        })
-        .collect();
-    let ignored = computers
-        .iter()
-        .filter(|computer| state(computer) == "ignored")
-        .map(|computer| row(computer, format!("Not used {}", place(&computer))))
-        .collect();
-    let list = |state_name: &str| -> Vec<String> {
-        computers
-            .iter()
-            .filter(|computer| state(computer) == state_name)
-            .map(|computer| place(&computer))
-            .collect()
-    };
-    let mut fine = Vec::new();
-    let signed_in = list("signedIn");
-    if !signed_in.is_empty() {
-        fine.push(format!("Signed in {}.", spoken_list(&signed_in)));
-    }
-    let unreachable = list("unreachable");
-    if !unreachable.is_empty() {
-        let names: Vec<String> = unreachable
-            .iter()
-            .map(|place| place.trim_start_matches("on ").to_string())
-            .map(|name| {
-                if name == "here" {
-                    "this computer".into()
-                } else {
-                    name
-                }
-            })
-            .collect();
-        fine.push(format!("Can't reach {} right now.", spoken_list(&names)));
-    }
-    let fine = (!fine.is_empty()).then(|| fine.join(" "));
-    Some(SignInBanner {
-        // Where it is fine matters only next to a computer it is signed out on.
-        fine: fine.filter(|_| !Vec::is_empty(&signed_out)),
-        signed_out,
-        ignored,
-        covers_shown: computers.iter().any(|computer| {
-            computer["shown"] == true && matches!(state(computer).as_str(), "signedOut" | "ignored")
-        }),
-    })
-}
-
-/// The notice under the card, unless the sign-in banner already says the card's copy is signed
-/// out and offers its sign-in.
+/// The notice under the card, unless the Computers card already says the card's copy is signed
+/// out and offers its sign-in (or the user said the account isn't used here).
 fn shown_notice(account: &Value, now: i64) -> Option<AccountNotice> {
-    if sign_in_banner(account).is_some_and(|banner| banner.covers_shown) {
+    if super::computers::covers_shown(account) {
         return None;
     }
     account_notice(account, now)
-}
-
-/// The sign-in banner's height with the gap under it, 0 without one.
-fn sign_in_banner_height(account: &Value) -> f32 {
-    let Some(banner) = sign_in_banner(account) else {
-        return 0.0;
-    };
-    let rows = banner.signed_out.len() as f32;
-    let lines = banner.ignored.len() as f32;
-    let fine = if banner.fine.is_some() {
-        NOTICE_LINE + 5.0
-    } else {
-        0.0
-    };
-    NOTICE_GAP
-        + 14.0
-        + 2.0
-        + rows * CONTROL_HEIGHT
-        + lines * NOTICE_LINE
-        + (rows + lines - 1.0) * 5.0
-        + fine
-}
-
-/// "a", "a and b", "a, b and c".
-fn spoken_list(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
 }
 
 const NOTICE_GAP: f32 = 8.0;
@@ -1192,8 +965,7 @@ pub(crate) fn estimated_height(account: &Value) -> f32 {
     let codex = text(&account, "provider") == "codex";
     let provider = super::provider::UsageProvider::of(&account);
     let windows = array(&account, "usage");
-    let scoped = windows.iter().any(|w| !text(w, "model").is_empty());
-    let bars = 2 + usize::from(!codex && scoped);
+    let bars = crate::app::titlebar::account_readings::limit_rows(windows, codex).len();
     let shown_others = windows
         .iter()
         .filter(|w| w["id"] != "spend")
@@ -1213,7 +985,7 @@ pub(crate) fn estimated_height(account: &Value) -> f32 {
         let notice = shown_notice(&account, now()).is_some();
         return TITLEBAR_POPUP_READING_HEADER_HEIGHT
             + 2.0
-            + sign_in_banner_height(&account)
+            + super::computers::computers_card_height(&account)
             + BODY_PADDING_TOP
             + BODY_PADDING
             + SECTION_LABEL_HEIGHT
@@ -1251,7 +1023,7 @@ pub(crate) fn estimated_height(account: &Value) -> f32 {
         + history_notice.map_or(0.0, history_notice_height);
     TITLEBAR_POPUP_READING_HEADER_HEIGHT
         + 2.0
-        + sign_in_banner_height(&account)
+        + super::computers::computers_card_height(&account)
         + BODY_PADDING_TOP
         + BODY_PADDING
         + SECTION_LABEL_HEIGHT
@@ -1369,63 +1141,6 @@ mod tests {
         let notice = account_notice(&account("loading", None, "local"), 0).unwrap();
         assert_eq!(notice.button, None);
         assert_eq!(account_notice(&account("ready", None, "local"), 0), None);
-    }
-
-    #[test]
-    fn the_popup_says_where_the_account_is_signed_out_and_offers_the_sign_in_there() {
-        let computer = |machine: &str, name: &str, state: &str, shown: bool| json!({"machine": machine, "name": name, "here": machine == "local", "shown": shown, "state": state});
-        let account = |computers: Vec<Value>| {
-            json!({
-                "id": "claude-sp", "status": "ready", "titlebarMachine": "local",
-                "signInComputers": computers,
-            })
-        };
-        // Signed out on another computer only: its row signs in there, and here is fine.
-        let elsewhere = account(vec![
-            computer("local", "MacBook", "signedIn", true),
-            computer("remote-1", "Mac Studio", "signedOut", false),
-        ]);
-        let banner = sign_in_banner(&elsewhere).unwrap();
-        assert_eq!(
-            banner.signed_out,
-            vec![SignedOutRow {
-                message: "Signed out on Mac Studio".into(),
-                place: "on Mac Studio".into(),
-                account: Some("claude-sp".into()),
-                machine: Some("remote-1".into()),
-                key: "remote-1".into(),
-            }]
-        );
-        assert_eq!(banner.fine.as_deref(), Some("Signed in here."));
-        assert!(!banner.covers_shown);
-        // Signed out here: the banner replaces the notice under the card.
-        let mut here = account(vec![
-            computer("local", "MacBook", "signedOut", true),
-            computer("remote-1", "Mac Studio", "signedIn", false),
-            computer("remote-2", "Work PC", "unreachable", false),
-        ]);
-        here["status"] = json!("loginRequired");
-        let banner = sign_in_banner(&here).unwrap();
-        assert_eq!(banner.signed_out[0].message, "Signed out here");
-        assert_eq!(banner.signed_out[0].machine, None);
-        assert_eq!(
-            banner.fine.as_deref(),
-            Some("Signed in on Mac Studio. Can't reach Work PC right now.")
-        );
-        assert!(banner.covers_shown);
-        assert_eq!(shown_notice(&here, 0), None);
-        assert!(account_notice(&here, 0).is_some());
-        assert!(estimated_height(&here) > estimated_height(&elsewhere) - 1.0);
-        // Signed in everywhere: no banner.
-        let fine = account(vec![
-            computer("local", "MacBook", "signedIn", true),
-            computer("remote-1", "Mac Studio", "unreachable", false),
-        ]);
-        assert_eq!(sign_in_banner(&fine), None);
-        assert_eq!(
-            spoken_list(&["a".into(), "b".into(), "c".into()]),
-            "a, b and c"
-        );
     }
 
     /// Codex has two limits and no Extra usage row, so it opens shorter than Claude instead of

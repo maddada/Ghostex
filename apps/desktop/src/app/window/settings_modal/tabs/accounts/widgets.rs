@@ -32,6 +32,12 @@ pub(crate) fn sync_masked(
 
 /// `AccountText`: the text as shown, masked while Hide emails is on.
 pub(crate) fn account_text(text: &str, hide: bool) -> String {
+    // Broadcast mode also masks account names, hosts and keys an account line can hold (personal
+    // account names are registered values, app/broadcast_known_values.rs), CDXC:ScreenshotMode
+    // 2026-12-16 in app/screenshot_mode.rs.
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        return crate::app::screenshot_mode::masked_string(mask_account_text(text));
+    }
     if hide {
         mask_account_text(text)
     } else {
@@ -233,7 +239,7 @@ pub(crate) fn account_mark(
             div()
                 .font_family(MODAL_MONO_FONT)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_size(px(9.9 * scale))
+                .text_size(px(11.0 * scale))
                 .line_height(px(9.9 * scale))
                 .text_color(hsla(if provider == "codex" {
                     gpui::rgb(0x7db8fb)

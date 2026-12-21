@@ -145,7 +145,8 @@ impl GhostexGpuiApp {
                 .into_any_element();
         };
         let now = Instant::now();
-        let title = document.display_path.clone();
+        // The path and the agent reply's title are drawn masked; the click copies the real path.
+        let title = crate::app::screenshot_mode::masked_string(document.display_path.clone());
         let dirty = document.dirty;
         let copied = document.title_copied_until.is_some_and(|until| until > now);
         let saved = document.saved_flash_until.is_some_and(|until| until > now);
@@ -314,7 +315,12 @@ impl GhostexGpuiApp {
                     .text_color(p.subtle)
                     .when(review.is_some(), |this| this.child("Agent reply"))
                     .when(published_page, |this| this.child("Live page"))
-                    .children(review.clone().filter(|title| !title.is_empty()))
+                    .children(
+                        review
+                            .clone()
+                            .filter(|title| !title.is_empty())
+                            .map(crate::app::screenshot_mode::masked_string),
+                    )
                     .when(deleted, |this| this.child("Deleted"))
                     .when(dirty, |this| this.child("Edited"))
                     .when(!dirty && saved, |this| this.child("Saved")),
@@ -589,6 +595,10 @@ impl GhostexGpuiApp {
                 .child(text)
                 .into_any_element()
         };
+        // Broadcast mode covers a secret file and masks a file with values in it (broadcast.rs).
+        if let Some(body) = self.render_native_docs_broadcast_body(p, cx) {
+            return body;
+        }
         let format_bar = self.render_native_docs_format_bar(p, cx);
         // CSV's table and JSON's tree stand in for the text while their switch is on.
         if let Some(view) = self.render_native_docs_data_view(p, cx) {
@@ -605,7 +615,7 @@ impl GhostexGpuiApp {
                 .gap(px(6.0))
                 .h(px(28.0))
                 .px(px(12.0))
-                .rounded(px(7.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .border_1()
                 .border_color(p.border_strong)
                 .cursor_pointer()
@@ -704,6 +714,9 @@ impl GhostexGpuiApp {
                 // The web runtime card (app/render/web_runtime_prompt.rs) with this file's Open in
                 // system app (a published page has no file to open).
                 let published_page = document.kind == DocsFileKind::Page;
+                if let Some(cover) = self.render_native_docs_embed_cover(cx) {
+                    return cover;
+                }
                 if let Some(prompt) = crate::app::helpers::web_runtime::web_runtime_install_prompt()
                 {
                     let path = (!published_page).then(|| document.path.to_string());

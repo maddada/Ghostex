@@ -33,6 +33,12 @@ pub(crate) struct NativeSidebarSnapshot {
     /// The list shows only Autopilot's rows (gx-core `SidebarMode::Autopilot`).
     #[serde(default)]
     pub(crate) autopilot_mode: bool,
+    /// GBots are on, so the rail draws the GBots button.
+    #[serde(default)]
+    pub(crate) gbots_available: bool,
+    /// The list shows only the GBots (gx-core `SidebarMode::Gbots`).
+    #[serde(default)]
+    pub(crate) gbots_mode: bool,
     /// One of Autopilot's rows needs the user (a question, an approval, a failure or an unseen
     /// finish): the rail button's dot.
     #[serde(default)]
@@ -55,7 +61,7 @@ pub(crate) struct NativeSidebarSnapshot {
     /// The machines whose Chief is a home header; the others keep the row under the Spaces bar.
     #[serde(skip)]
     pub(crate) machines_with_home: Vec<String>,
-    /// Main Hub's GBots section (gx-core `SidebarView::gbots`), drawn inside the home group
+    /// The GBots space's list (gx-core `SidebarView::gbots`), drawn alone in GBots mode
     /// (native_sidebar/gbots_rows.rs).
     #[serde(skip)]
     pub(crate) gbots: Vec<ghostex_gx_core::GbotsSectionView>,
@@ -107,6 +113,13 @@ pub(crate) struct NativeSidebarGroup {
     /// opens (gx-core `FolderProblemView`, native_sidebar/folder_mark.rs).
     #[serde(skip)]
     pub(crate) folder_problem: Option<ghostex_gx_core::FolderProblemView>,
+    /// The project's folders while it has extra folders: the header's folder count chip and the
+    /// rows it unfolds (native_sidebar/project_folders.rs).
+    #[serde(skip)]
+    pub(crate) folders: Option<std::sync::Arc<super::project_folders::NativeProjectFolders>>,
+    /// The folder rows are unfolded (gx-core `GroupCore::folders_expanded`).
+    #[serde(default)]
+    pub(crate) folders_expanded: bool,
     pub(crate) project_context: Option<Value>,
     pub(crate) remote_machine_context: Option<Value>,
     #[serde(deserialize_with = "deserialize_sessions")]

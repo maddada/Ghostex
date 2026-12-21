@@ -334,7 +334,7 @@ impl GhostexGpuiApp {
             if !saved.is_empty() {
                 let mut choices = v_flex().gap(px(8.)).child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(12.0))
                         .text_color(muted)
                         .child("Use a saved URL, or paste another"),
                 );
@@ -357,7 +357,7 @@ impl GhostexGpuiApp {
                 .child(
                     v_flex()
                         .gap(px(7.))
-                        .child(div().text_size(px(12.)).child("Home URL"))
+                        .child(div().text_size(px(12.0)).child("Home URL"))
                         .child(
                             div()
                                 .h(px(34.))
@@ -380,7 +380,7 @@ impl GhostexGpuiApp {
                         ),
                 )
                 .child(
-                    div().text_size(px(12.)).text_color(muted).child(
+                    div().text_size(px(12.0)).text_color(muted).child(
                         provider
                             .workspace(&value)
                             .map(|(_, label)| format!("Workspace: {label}"))
@@ -391,35 +391,50 @@ impl GhostexGpuiApp {
         // User: the "Worktrees start with this home" note is not needed; a worktree's own card keeps
         // the line that says whether it follows its parent.
         if parent.is_some() {
-            body = body.child(div().text_size(px(12.)).text_color(muted).child(if following {
+            body = body.child(div().text_size(px(12.0)).text_color(muted).child(if following {
                 format!("This worktree will follow {parent_name}, including future home changes.")
             } else {
                 "Only this worktree changes. Other worktrees keep their homes.".into()
             }));
         }
         if let Some(error) = error {
-            body = body.child(div().text_size(px(12.)).text_color(p.danger).child(error));
+            body = body.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(p.danger)
+                    .child(crate::app::screenshot_mode::masked_string(error)),
+            );
         }
-        let mut actions = h_flex().gap(px(8.));
+        // CDXC:Workarea 2026-12-08 DECISION: the user picked "Equal halves" for this page's footer:
+        // Cancel and Save share the row half each and may shrink. Both were full width and
+        // unshrinkable, so Cancel filled the row and pushed Save past the card's right edge.
+        let footer_button = |button: gpui::Stateful<gpui::Div>| {
+            button
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+        };
+        let mut actions = h_flex().w_full().gap(px(8.));
         if can_cancel {
             actions = actions.child(
-                control("website-cancel".into(), "Cancel".into(), cx).on_click(cx.listener(
-                    |this, _, _, cx| {
+                footer_button(control("website-cancel".into(), "Cancel".into(), cx)).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.project_views.website_editor = None;
                         this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
                         this.update_project_workarea_runtime_cef_surface_visibility(cx);
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             );
         }
         body = body.child(
             actions.child(
-                control(
+                footer_button(control(
                     "website-save".into(),
                     format!("Save and open {}", provider.title),
                     cx,
-                )
+                ))
                 .bg(p.selected)
                 .on_click(cx.listener(|this, _, window, cx| this.save_website_home(window, cx))),
             ),

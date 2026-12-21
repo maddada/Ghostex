@@ -11,6 +11,7 @@
 //! - [`project`]: the bot's project (`launchSettings.gbotsBotId`).
 //! - [`session`]: its chats (create, list, close), the Chief of Staff way.
 //! - [`presentation`]: `gbotsBot` on the project row, `gbotsChat` on each chat.
+//! - [`look`]: the GBots space's faces, pins, main chats, last replies and a new GBot's hello.
 //! - [`feature`]: on only while Main Hub and the GBots switch are both on; [`sweep`] keeps that
 //!   current and puts bot chats to sleep when GBots go off.
 //! - [`assign`]: `ghostex gbots ask`, work handed to a bot or a question asked of it, reported back
@@ -18,6 +19,8 @@
 //! - [`departments`]: GBots grouped under a name with shared instructions and a lead;
 //!   [`department_ops`] is their `/api/gbots` ops and the lead's right to change its members'
 //!   instructions.
+//! - [`desk`]: a GBot's desk (`/api/gbots` `desk`, `ghostex gbots desk`, `coordinatorThreads.gbotDesk`):
+//!   what it is doing, its next run, routines, open work, recent results, memory peek and files.
 //! - [`changes`]: the change journal read back, Undo, Chief of Staff's caps; [`card`]: the "GBot
 //!   added" card.
 //! - [`endpoint`]: `/api/gbots`.
@@ -35,6 +38,7 @@
 //!   the call's line in its daily log.
 //! - [`computer`]: where a GBot's chats run (this computer, a connected computer or a Cloud Box)
 //!   and computer use there.
+//! - [`main_computer`]: the one computer every GBot lives on, and moving GBots there.
 //! - [`retire`]: the one-time removal of the previous GBots; [`trash`]: folders to the Trash.
 //!
 //! CDXC:GBots 2026-11-08 DECISION:
@@ -52,9 +56,12 @@ mod computer;
 mod day_watch;
 mod department_ops;
 mod departments;
+mod desk;
 mod endpoint;
 mod feature;
 mod folder;
+pub(crate) mod look;
+mod main_computer;
 mod markers;
 mod memory;
 mod presentation;
@@ -74,7 +81,7 @@ mod user_start;
 /// The GBot playbook, which `ghostex gbots guide` prints.
 ///
 /// CDXC:AgentSkills 2026-11-20 DECISION:
-/// User (Q4262 "B", on the skills-vs-CLI page): Ghostex's own skills are retired for CLI help, keeping one tiny `ghostex` skill that points at the CLI. The GBot playbook was the `ghostex-gbots` skill's body; it now lives here, built into the CLI with the verbs it names, so a GBot always reads the playbook of the Ghostex it runs on. Every GBot chat's first message tells it to run `ghostex gbots guide` (session.rs `first_message`).
+/// User (Q4262 "B", on the skills-vs-CLI page): Ghostex's own skills are retired for CLI help, keeping one tiny `ghostex` skill that points at the CLI. The GBot playbook was the `ghostex-gbots` skill's body; it now lives here, built into the CLI with the verbs it names, so a GBot always reads the playbook of the Ghostex it runs on. Local Claude gets the same playbook in CLAUDE.md (folder.rs).
 pub(crate) const GBOT_PLAYBOOK_MD: &str = include_str!("playbook.md");
 
 pub(crate) use api::{is_api_chat_session, serve_bot_api, BOT_API_ROUTE_PREFIX};
@@ -86,14 +93,21 @@ pub(crate) use call::{
     call_chat as gbot_call_chat, call_refusal as gbot_call_refusal, log_call as log_gbot_call,
     CallBot, CallRefusal,
 };
-pub(crate) use computer::{call_computer, handle_gbots_remote_http, GBOTS_REMOTE_ENDPOINT};
+pub(crate) use computer::{
+    app_state as computer_app_state, call_computer, handle_gbots_remote_http, GBOTS_REMOTE_ENDPOINT,
+};
 pub(crate) use day_watch::brief_turn_alerts as day_brief_turn_alerts;
+pub(crate) use desk::{
+    chat_desk_cached as gbot_chat_desk_cached, chat_desk_for_read as gbot_chat_desk_for_read,
+    desk_text as gbot_desk_text,
+};
 pub(crate) use endpoint::{handle_gbots_http, GBOTS_ENDPOINT};
 pub(crate) use feature::{gbots_off_message, gbots_on, gbots_shown};
 pub(crate) use folder::gbots_dir as gbots_folder;
 pub(crate) use markers::keep_gbot_marks;
 pub(crate) use memory::{
     coordinator_remember as gbot_coordinator_remember, observe_activity as observe_gbot_activity,
+    observe_reflection as observe_gbot_reflection,
 };
 pub(crate) use presentation::{
     insert_gbots_project_presentation, insert_gbots_session_presentation,
@@ -103,14 +117,15 @@ pub(crate) use project::{
     add_create_project_path, gbots_bot_id as gbots_project_bot_id, refuse_bot_project_create,
     BOT_PROJECT_KEY,
 };
-pub(crate) use record::read_bot;
+pub(crate) use record::{find_bot, read_bot};
 pub(crate) use retire::retire_previous_gbots;
 pub(crate) use routine_runs::{
     routine_folder, routine_gate, routine_run_settled, start_routine_run, RoutineGate,
     SettledRoutineRun,
 };
 pub(crate) use session::{
-    bot_agent_family, bot_agent_rows_from_projects, rewrite_queued_gbots_first_lines, CHAT_KEY,
+    bot_agent_family, bot_agent_rows_from_projects, chat_of, rewrite_queued_gbots_first_lines,
+    CHAT_KEY,
 };
 pub(crate) use skill::install_for_visiting_chat as install_gbots_skill_for_visiting_chat;
 pub(crate) use skill::{is_gbots_skill_openai_yaml, is_unedited_gbots_skill_md};

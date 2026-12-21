@@ -90,12 +90,13 @@ async fn preview_session_title(state: &AppState, body: &Value) -> Result<String,
             );
         }
     }
-    generate_first_prompt_session_title(
+    generate_first_prompt_session_title_for_job(
         state,
         Some(&project_path),
         &source_text,
         source_max_length,
         &generator_session,
+        "Generate name",
     )
     .await
     .map_err(|message| preview_failure("internalError", message))

@@ -1,7 +1,7 @@
 {
   "_readme": "Do not edit blind. docs/important/agent-model-catalog.md explains the schema, how every Ghostex client loads this file from GitHub (with the bundled copy as the offline source), how to publish a change, and how to re-collect models, efforts and fast mode from the agent CLIs' own /model pickers.",
   "schemaVersion": 1,
-  "updatedAt": "2026-11-26T02:55:58Z",
+  "updatedAt": "2026-12-21T20:24:43Z",
   "effortLabels": {
     "none": "None",
     "off": "Off",
@@ -17,7 +17,7 @@
   "agents": {
     "claude": {
       "name": "Claude Code",
-      "cliVersion": "2.1.323",
+      "cliVersion": "2.1.354",
       "modelCommand": "/model <value>",
       "effortCommand": "/effort <value>",
       "efforts": ["low", "medium", "high", "xhigh", "max", "ultracode"],
@@ -26,7 +26,7 @@
         "available": true,
         "command": "/fast",
         "scope": "model",
-        "notes": "Opus 5.5 only; needs usage credits (research preview)."
+        "notes": "Opus 5.5 only; needs usage credits (research preview). Opus 5.6 runs at standard speed on the Claude API, so Claude Code keeps a session with fast mode on on Opus 5.5."
       },
       "groups": [
         {
@@ -37,10 +37,11 @@
       "models": [
         {
           "value": "opus[1m]",
-          "label": "Opus 5.5",
+          "label": "Opus 5.6",
           "description": "For complex work and everyday tasks",
           "default": true,
-          "fastMode": true
+          "fastMode": false,
+          "notes": "Claude Code 2.1.354 moved the `opus` alias onto claude-opus-5-6 (1M context natively). Opus 5.5 is its own row by full id, under Legacy models."
         },
         {
           "value": "claude-fable-5-2",
@@ -52,9 +53,10 @@
         },
         {
           "value": "sonnet",
-          "label": "Sonnet 5.5",
+          "label": "Sonnet 5.6",
           "description": "Most efficient for simpler tasks",
-          "fastMode": false
+          "fastMode": false,
+          "notes": "Claude Code 2.1.354 moved the `sonnet` alias onto claude-sonnet-5-6. Sonnet 5.5 is its own row by full id, under Legacy models."
         },
         {
           "value": "haiku",
@@ -64,6 +66,22 @@
           "defaultEffort": "medium",
           "fastMode": false,
           "notes": "The `haiku` alias runs claude-haiku-5-5. Its effort rail stops at Max (no Ultracode) and defaults to Medium; Haiku 4.5 had no effort tiers."
+        },
+        {
+          "value": "claude-opus-5-5",
+          "label": "Opus 5.5",
+          "description": "For complex work and everyday tasks",
+          "fastMode": true,
+          "group": "legacy",
+          "notes": "Under Legacy models since Opus 5.6 (2026-12-21). Fast mode stays here: the Claude API runs fast mode on Opus 5.5 only."
+        },
+        {
+          "value": "claude-sonnet-5-5",
+          "label": "Sonnet 5.5",
+          "description": "Most efficient for simpler tasks",
+          "fastMode": false,
+          "group": "legacy",
+          "notes": "Under Legacy models since Sonnet 5.6 (2026-12-21)."
         },
         {
           "value": "fable",
@@ -131,7 +149,7 @@
           "group": "legacy"
         }
       ],
-      "notes": "On 2026-11-11 the user asked for Claude's models in the order Fable, Opus, Sonnet, Haiku (\"fable is always top then opus then sonnet then haiku\"); the chat core and gxserver now sort Claude's rows by family, then newest version first, and the rows here are in that order for apps built before the sort. On 2026-11-10 the user moved Fable 5.1 under Legacy models now that Fable 5.2 is offered (\"let's please remove fable 5.1 from the picker for claude code and move it to a 'legacy models' dropdown\"); the same was done for Cursor. Re-read from the 2.1.319 /model picker on 2026-11-09: Default (recommended) Fable 5.1, Opus 5.5, Fable 5.2 (new, claude-fable-5-2, \"For your toughest challenges\", Low to Max, default Medium, no fast mode), Sonnet 5.5, Haiku 5.5, then More models: Fable 5.1 (now \"Most capable for your hardest and longest-running tasks\"), Haiku 4.5, Sonnet 5, Opus 5 and older. The `fable` alias still runs claude-fable-5-1, so Fable 5.2 is its own row with its full id as the value; Opus, Sonnet and Haiku rows are unchanged. Re-read from the 2.1.311 /model picker on 2026-10-28: unchanged (Opus 5.5, Fable 5.1, Sonnet 5.5, Haiku 5.5, then Haiku 4.5, Sonnet 5, Opus 5, Fable 5, Opus 4.8, 4.7, 4.6 and Sonnet 4.6, none of them listed here). Re-read from the 2.1.293 /model picker on 2026-10-07: Opus 5.5, Fable 5.1, Sonnet 5.5, Haiku 5.5 (the `haiku` alias now runs claude-haiku-5-5, with a Low to Max effort rail, default Medium, which replaces Haiku 4.5 at the user's request), then older models (Sonnet 5, Opus 5, Fable 5, Opus 4.8, 4.7, ...). The `sonnet` alias runs claude-sonnet-5-5, so Sonnet 5.5 replaces Sonnet 5, and Opus 5 is not listed: the user asked that Sonnet 5.5 and Opus 5.5 fully replace Sonnet 5 and Opus 5 wherever both are offered. Opus 5.5 is one `opus[1m]` row: the picker has no 200K Opus and `claude -p --model opus` reports a 1,000,000-token window, so the 200K `opus` twin was removed at the user's request and the model menu shows no Context Window choice for it. The older models are not listed, and neither are sonnet[1m] and fable[1m], which `claude --model` accepts but the picker never offers."
+      "notes": "Claude Code 2.1.354 (2026-12-21) moved the `opus` and `sonnet` aliases onto Opus 5.6 and Sonnet 5.6, so those rows are relabelled and Opus 5.5 and Sonnet 5.5 are rows of their own by full id under Legacy models; a computer on an older Claude Code reads 5.6 from its own picker as \"Not supported in this version\" rows, which run by full id. On 2026-11-11 the user asked for Claude's models in the order Fable, Opus, Sonnet, Haiku (\"fable is always top then opus then sonnet then haiku\"); the chat core and gxserver now sort Claude's rows by family, then newest version first, and the rows here are in that order for apps built before the sort. On 2026-11-10 the user moved Fable 5.1 under Legacy models now that Fable 5.2 is offered (\"let's please remove fable 5.1 from the picker for claude code and move it to a 'legacy models' dropdown\"); the same was done for Cursor. Re-read from the 2.1.319 /model picker on 2026-11-09: Default (recommended) Fable 5.1, Opus 5.5, Fable 5.2 (new, claude-fable-5-2, \"For your toughest challenges\", Low to Max, default Medium, no fast mode), Sonnet 5.5, Haiku 5.5, then More models: Fable 5.1 (now \"Most capable for your hardest and longest-running tasks\"), Haiku 4.5, Sonnet 5, Opus 5 and older. The `fable` alias still runs claude-fable-5-1, so Fable 5.2 is its own row with its full id as the value; Opus, Sonnet and Haiku rows are unchanged. Re-read from the 2.1.311 /model picker on 2026-10-28: unchanged (Opus 5.5, Fable 5.1, Sonnet 5.5, Haiku 5.5, then Haiku 4.5, Sonnet 5, Opus 5, Fable 5, Opus 4.8, 4.7, 4.6 and Sonnet 4.6, none of them listed here). Re-read from the 2.1.293 /model picker on 2026-10-07: Opus 5.5, Fable 5.1, Sonnet 5.5, Haiku 5.5 (the `haiku` alias now runs claude-haiku-5-5, with a Low to Max effort rail, default Medium, which replaces Haiku 4.5 at the user's request), then older models (Sonnet 5, Opus 5, Fable 5, Opus 4.8, 4.7, ...). The `sonnet` alias runs claude-sonnet-5-5, so Sonnet 5.5 replaces Sonnet 5, and Opus 5 is not listed: the user asked that Sonnet 5.5 and Opus 5.5 fully replace Sonnet 5 and Opus 5 wherever both are offered. Opus 5.5 is one `opus[1m]` row: the picker has no 200K Opus and `claude -p --model opus` reports a 1,000,000-token window, so the 200K `opus` twin was removed at the user's request and the model menu shows no Context Window choice for it. The older models are not listed, and neither are sonnet[1m] and fable[1m], which `claude --model` accepts but the picker never offers."
     },
     "codex": {
       "name": "Codex CLI",
@@ -241,452 +259,6 @@
         }
       ],
       "notes": "gxserver reads this lineup from `codex debug models` since 2026-10-17; these rows serve released apps and a computer whose Codex never answered. Re-read on 0.165.0 (2026-10-28) from `codex debug models` and the /model picker: GPT-6.1-Sol, GPT-6.1 Terra (new, `gpt-6.1-terra`, Low to Ultra, default Low, Fast), GPT-6-Astra, GPT-6-Sol, GPT-6-Luna, GPT-5.6-Sol, GPT-5.6-Terra, GPT-5.6-Luna. The user asked to add the new Terra, reversing the 2026-09-23 decision that kept Terra out; that decision still applies to GPT 5.6 Terra, which stays out. Codex starts new sessions on GPT 6.1 Sol, the first model it lists. The top level follows the user's Astra, Sol, Terra, Luna order with the newest of each; GPT 6 Sol, GPT 5.6 Sol and GPT 5.6 Luna sit under Legacy."
-    },
-    "cursor": {
-      "name": "Cursor CLI",
-      "cliVersion": "2026.11.05-86047df",
-      "modelCommand": "/model <pickerLabel>",
-      "effortCommand": null,
-      "efforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
-      "fastMode": {
-        "available": true,
-        "command": null,
-        "scope": "model",
-        "notes": "A 'Fast' checkbox in the model's Tab panel inside /model."
-      },
-      "groups": [
-        {
-          "id": "legacy",
-          "label": "Legacy models"
-        }
-      ],
-      "models": [
-        {
-          "value": "auto",
-          "label": "Auto",
-          "pickerLabel": "Auto",
-          "efforts": [],
-          "fastMode": false
-        },
-        {
-          "value": "grok-4.7",
-          "label": "Grok 4.7",
-          "pickerLabel": "Grok 4.7",
-          "contextWindows": ["256K"],
-          "efforts": ["low", "medium", "high", "xhigh"],
-          "defaultEffort": "medium",
-          "fastMode": true
-        },
-        {
-          "value": "composer-2.5",
-          "label": "Composer 2.5",
-          "pickerLabel": "Composer 2.5",
-          "efforts": [],
-          "fastMode": true
-        },
-        {
-          "value": "claude-opus-5-5",
-          "label": "Opus 5.5",
-          "pickerLabel": "Claude Opus 5.5",
-          "contextWindows": ["300K", "1M"],
-          "efforts": ["low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "medium",
-          "fastMode": true
-        },
-        {
-          "value": "gemini-4-neon",
-          "label": "Gemini 4 Neon",
-          "pickerLabel": "Gemini 4 Neon",
-          "efforts": ["low", "medium", "high", "xhigh"],
-          "defaultEffort": "medium",
-          "fastMode": false
-        },
-        {
-          "value": "gemini-4-carbon",
-          "label": "Gemini 4 Carbon",
-          "pickerLabel": "Gemini 4 Carbon",
-          "efforts": ["low", "medium", "high"],
-          "defaultEffort": "medium",
-          "fastMode": false
-        },
-        {
-          "value": "gemini-4-hydrogen",
-          "label": "Gemini 4 Hydrogen",
-          "pickerLabel": "Gemini 4 Hydrogen",
-          "efforts": ["low", "medium", "high", "xhigh"],
-          "defaultEffort": "high",
-          "fastMode": false
-        },
-        {
-          "value": "gemini-4-argon",
-          "label": "Gemini 4 Argon",
-          "pickerLabel": "Gemini 4 Argon",
-          "efforts": ["low", "medium", "high"],
-          "defaultEffort": "medium",
-          "fastMode": false
-        },
-        {
-          "value": "muse-wonder-1.0",
-          "label": "Muse Wonder",
-          "pickerLabel": "Muse Wonder",
-          "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "high",
-          "fastMode": false
-        },
-        {
-          "value": "gpt-5.6-sol",
-          "label": "GPT-5.6 Sol",
-          "pickerLabel": "GPT-5.6 Sol",
-          "contextWindows": ["272K", "1M"],
-          "efforts": ["none", "low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "medium",
-          "fastMode": true
-        },
-        {
-          "value": "gpt-5.5",
-          "label": "GPT-5.5",
-          "pickerLabel": "GPT-5.5",
-          "contextWindows": ["272K", "1M"],
-          "efforts": ["none", "low", "medium", "high", "xhigh"],
-          "defaultEffort": "medium",
-          "fastMode": true
-        },
-        {
-          "value": "claude-fable-5-2",
-          "label": "Fable 5.2",
-          "pickerLabel": "Claude Fable 5.2",
-          "contextWindows": ["1M"],
-          "efforts": ["low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "high",
-          "fastMode": true
-        },
-        {
-          "value": "gemini-3.8-flash",
-          "label": "Gemini 3.8 Flash",
-          "pickerLabel": "Gemini 3.8 Flash",
-          "efforts": ["low", "medium", "high"],
-          "defaultEffort": "high",
-          "fastMode": false
-        },
-        {
-          "value": "muse-spark-1.3",
-          "label": "Muse Spark 1.3",
-          "pickerLabel": "Muse Spark 1.3",
-          "contextWindows": ["300K", "1M"],
-          "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "high",
-          "fastMode": false
-        },
-        {
-          "value": "gpt-5.6-terra",
-          "label": "GPT-5.6 Terra",
-          "pickerLabel": "GPT-5.6 Terra",
-          "contextWindows": ["272K", "1M"],
-          "efforts": ["none", "low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "medium",
-          "fastMode": true
-        },
-        {
-          "value": "claude-sonnet-5-5",
-          "label": "Sonnet 5.5",
-          "pickerLabel": "Claude Sonnet 5.5",
-          "contextWindows": ["300K", "1M"],
-          "efforts": ["low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "high",
-          "fastMode": false
-        },
-        {
-          "value": "gpt-5.3-codex",
-          "label": "Codex 5.3",
-          "pickerLabel": "Codex 5.3",
-          "efforts": ["low", "medium", "high", "xhigh"],
-          "defaultEffort": "medium",
-          "fastMode": true
-        },
-        {
-          "value": "gpt-5.6-luna",
-          "label": "GPT-5.6 Luna",
-          "pickerLabel": "GPT-5.6 Luna",
-          "contextWindows": ["272K", "1M"],
-          "efforts": ["none", "low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "medium",
-          "fastMode": true
-        },
-        {
-          "value": "gemini-3.1-pro",
-          "label": "Gemini 3.1 Pro",
-          "pickerLabel": "Gemini 3.1 Pro",
-          "efforts": [],
-          "fastMode": false
-        },
-        {
-          "value": "gpt-5.4-mini",
-          "label": "GPT-5.4 Mini",
-          "pickerLabel": "GPT-5.4 Mini",
-          "efforts": ["none", "low", "medium", "high", "xhigh"],
-          "defaultEffort": "medium",
-          "fastMode": false
-        },
-        {
-          "value": "gpt-5.4-nano",
-          "label": "GPT-5.4 Nano",
-          "pickerLabel": "GPT-5.4 Nano",
-          "efforts": ["none", "low", "medium", "high", "xhigh"],
-          "defaultEffort": "medium",
-          "fastMode": false
-        },
-        {
-          "value": "claude-haiku-5-5",
-          "label": "Haiku 5.5",
-          "pickerLabel": "Claude Haiku 5.5",
-          "contextWindows": ["300K", "1M"],
-          "efforts": ["low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "high",
-          "thinking": true,
-          "fastMode": false
-        },
-        {
-          "value": "kimi-k3",
-          "label": "Kimi K3",
-          "pickerLabel": "Kimi K3",
-          "efforts": ["low", "high", "max"],
-          "defaultEffort": "max",
-          "fastMode": false
-        },
-        {
-          "value": "kimi-k2.7-code",
-          "label": "Kimi K2.7 Code",
-          "pickerLabel": "Kimi K2.7 Code",
-          "efforts": [],
-          "fastMode": false
-        },
-        {
-          "value": "glm-5p3",
-          "label": "GLM 5.3",
-          "pickerLabel": "GLM 5.3",
-          "efforts": ["low", "high", "max"],
-          "defaultEffort": "high",
-          "fastMode": false
-        },
-        {
-          "value": "glm-5p3-flash",
-          "label": "GLM 5.3 Flash",
-          "pickerLabel": "GLM 5.3 Flash",
-          "efforts": ["low", "high", "max"],
-          "defaultEffort": "high",
-          "fastMode": false
-        },
-        {
-          "value": "deepseek-v41-flash-1017",
-          "label": "DeepSeek V4.1 Flash 1017",
-          "pickerLabel": "DeepSeek V4.1 Flash 1017",
-          "efforts": ["none", "low", "medium", "high", "max"],
-          "defaultEffort": "high",
-          "fastMode": false
-        },
-        {
-          "value": "cursor-grok-4.6",
-          "label": "Grok 4.6",
-          "pickerLabel": "Grok 4.6",
-          "efforts": ["low", "medium", "high", "xhigh"],
-          "defaultEffort": "high",
-          "fastMode": true,
-          "terminalLabels": ["Cursor Grok 4.6"],
-          "group": "legacy"
-        },
-        {
-          "value": "claude-opus-5",
-          "label": "Opus 5",
-          "pickerLabel": "Claude Opus 5",
-          "efforts": ["low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "high",
-          "fastMode": true,
-          "group": "legacy"
-        },
-        {
-          "value": "claude-opus-4-8",
-          "label": "Opus 4.8",
-          "pickerLabel": "Claude Opus 4.8",
-          "contextWindows": ["300K", "1M"],
-          "efforts": ["low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "high",
-          "thinking": true,
-          "fastMode": true,
-          "group": "legacy"
-        },
-        {
-          "value": "claude-fable-5-1",
-          "label": "Fable 5.1",
-          "pickerLabel": "Claude Fable 5.1",
-          "contextWindows": ["300K", "1M"],
-          "efforts": ["low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "high",
-          "thinking": true,
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "claude-fable-5",
-          "label": "Fable 5",
-          "pickerLabel": "Claude Fable 5",
-          "contextWindows": ["300K", "1M"],
-          "efforts": ["low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "high",
-          "thinking": true,
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "cursor-grok-4.5",
-          "label": "Grok 4.5",
-          "pickerLabel": "Grok 4.5",
-          "efforts": ["low", "medium", "high"],
-          "defaultEffort": "high",
-          "fastMode": true,
-          "group": "legacy",
-          "terminalLabels": ["Cursor Grok 4.5"]
-        },
-        {
-          "value": "claude-sonnet-5",
-          "label": "Sonnet 5",
-          "pickerLabel": "Claude Sonnet 5",
-          "efforts": ["low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "high",
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "claude-4.6-sonnet",
-          "label": "Sonnet 4.6",
-          "pickerLabel": "Claude Sonnet 4.6",
-          "contextWindows": ["200K", "1M"],
-          "efforts": ["medium"],
-          "defaultEffort": "medium",
-          "thinking": true,
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "claude-opus-4-7",
-          "label": "Opus 4.7",
-          "pickerLabel": "Claude Opus 4.7",
-          "contextWindows": ["300K", "1M"],
-          "efforts": ["low", "medium", "high", "xhigh", "max"],
-          "defaultEffort": "xhigh",
-          "thinking": true,
-          "fastMode": true,
-          "group": "legacy"
-        },
-        {
-          "value": "gpt-5.4",
-          "label": "GPT-5.4",
-          "pickerLabel": "GPT-5.4",
-          "contextWindows": ["272K", "1M"],
-          "efforts": ["low", "medium", "high", "xhigh"],
-          "defaultEffort": "medium",
-          "fastMode": true,
-          "group": "legacy"
-        },
-        {
-          "value": "claude-4.6-opus",
-          "label": "Opus 4.6",
-          "pickerLabel": "Claude Opus 4.6",
-          "contextWindows": ["200K", "1M"],
-          "efforts": ["high", "max"],
-          "defaultEffort": "high",
-          "thinking": true,
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "claude-4.5-opus",
-          "label": "Opus 4.5",
-          "pickerLabel": "Claude Opus 4.5",
-          "efforts": ["high"],
-          "defaultEffort": "high",
-          "thinking": true,
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "gpt-5.2",
-          "label": "GPT-5.2",
-          "pickerLabel": "GPT-5.2",
-          "efforts": ["low", "medium", "high", "xhigh"],
-          "defaultEffort": "medium",
-          "fastMode": true,
-          "group": "legacy"
-        },
-        {
-          "value": "claude-haiku-4-5",
-          "label": "Haiku 4.5",
-          "pickerLabel": "Claude Haiku 4.5",
-          "efforts": [],
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "claude-4.5-sonnet",
-          "label": "Sonnet 4.5",
-          "pickerLabel": "Claude Sonnet 4.5",
-          "efforts": [],
-          "thinking": true,
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "gpt-5.1",
-          "label": "GPT-5.1",
-          "pickerLabel": "GPT-5.1",
-          "efforts": ["low", "medium", "high"],
-          "defaultEffort": "medium",
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "gemini-3-flash",
-          "label": "Gemini 3 Flash",
-          "pickerLabel": "Gemini 3 Flash",
-          "efforts": [],
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "gemini-3.5-flash",
-          "label": "Gemini 3.5 Flash",
-          "pickerLabel": "Gemini 3.5 Flash",
-          "efforts": [],
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "claude-4-sonnet",
-          "label": "Sonnet 4",
-          "pickerLabel": "Claude Sonnet 4",
-          "efforts": [],
-          "thinking": true,
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "gpt-5-mini",
-          "label": "GPT-5 Mini",
-          "pickerLabel": "GPT-5 Mini",
-          "efforts": [],
-          "fastMode": false,
-          "group": "legacy"
-        },
-        {
-          "value": "glm-5.2",
-          "label": "GLM 5.2",
-          "pickerLabel": "GLM 5.2",
-          "efforts": ["high", "max"],
-          "defaultEffort": "high",
-          "fastMode": false,
-          "group": "legacy"
-        }
-      ],
-      "notes": "Re-read on 2026.10.22-27dcf5f (2026-10-28) from `cursor-agent --list-models` and the /model picker's Tab panels: DeepSeek V4.1 Flash 1017 (`deepseek-v41-flash-1017`, None to Max without Extra High, default High) is new; Grok 4.7's 500K is a Context choice inside Grok 4.7 (256K or 500K), not a model. The picker also offers GLM 5.3 and GLM 5.3 Flash (Low, High, Max; default High), but `--list-models` omits them and the headless CLI rejects every id tried for them, so they are not listed. The older Claude rows now carry Cursor's current ids (`claude-4.6-sonnet`, `claude-4.6-opus`, `claude-4.5-opus`, `claude-4.5-sonnet`, `claude-4-sonnet`), and every default effort follows the picker. gxserver reads this lineup from `cursor-agent --list-models` since 2026-10-17; these rows serve released apps and a computer whose Cursor never answered. Labels drop the 'Claude' word the TUI shows (Cursor dropped its own 'Cursor Grok' prefix in 2026.09.18); pickerLabel is the exact row text the /model filter needs. Row count re-read on 2026-09-03 (36 rows; Gemini 3.8 Flash added between Cursor Grok 4.5 and Gemini 3.7 Flash). Re-read on 2026.09.26-dd393fe (2026-09-29): Claude Opus 5.5 (300K/1M, Low to Max, default Medium, Fast) and Claude Sonnet 5.5 (300K/1M, Low to Max, default High, no Fast) replace Opus 5 and Sonnet 5 at the user's request, and no longer share a /model filter with them. Re-read on 2026.10.01-e373342 (2026-10-07): Claude Haiku 5.5 (300K/1M, Low to Max, default High, Thinking toggle) replaces Haiku 4.5 at the user's request and sits at the top level beside Sonnet 5.5; Haiku 4.5 is dropped from the catalog even though the picker still lists it. Checked against `cursor-agent --list-models` on 2026.10.16-e3cb207 (2026-10-17, on the Windows test machine, the only logged-in Cursor): Gemini 4 Argon (Low to High) and Muse Wonder (Minimal to Max, no Fast) added; their picker rows and default efforts were not read from the TUI. Opus 5 and Sonnet 5 stay out at the user's earlier request. Checked against `cursor-agent --list-models` on 2026.11.05-86047df (2026-11-10, this Mac): Gemini 4 Carbon (`gemini-4-carbon-low`, `-medium`, `-high`) added directly above Gemini 4 Argon at the user's request; its picker row and default effort were not read from the TUI, so it mirrors Argon (default Medium)."
     },
     "grok": {
       "name": "Grok Build",

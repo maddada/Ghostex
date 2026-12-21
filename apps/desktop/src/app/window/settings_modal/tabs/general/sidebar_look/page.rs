@@ -11,9 +11,9 @@ use super::super::super::super::super::native_modal_kit::*;
 use super::super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::super::fields::{
     Chip, PageAction, RowSpec, SettingsPage as _, chips_field, reset_key, segmented_field,
-    settings_note_row, settings_section, toggle_field_with,
+    select_field, settings_note_row, settings_section, toggle_field_with,
 };
-use super::super::super::super::page::PageBlock;
+use super::super::super::super::page::{PageBlock, PinnedPreview};
 use super::super::super::super::palette::SettingsPalette;
 use super::super::super::super::store::SettingsStore;
 use super::super::{GeneralCx, GeneralTab, save};
@@ -253,6 +253,17 @@ fn rows(
     ) {
         rows.push(("sessionsBoldCoordinatorTitle", row));
     }
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "showCoordinatorLinks",
+        "Show links on coordinator sessions",
+        "Show pull request badges, issues, the Links popover, chat pill and Link to menu on coordinators. Their worker threads keep their own links either way.",
+        false,
+        cx,
+    ) {
+        rows.push(("showCoordinatorLinks", row));
+    }
     if let Some(row) = page.select(
         g,
         s,
@@ -288,7 +299,7 @@ fn rows(
         s,
         "markComputerYouAreOn",
         "Mark the computer you're on",
-        "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Remote), while another computer is connected. Turn off to show none.",
+        "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
         false,
         cx,
     ) {
@@ -307,9 +318,126 @@ fn rows(
     ) {
         rows.push(("allowSubprojectSessionGroups", row));
     }
+    // CDXC:Settings 2026-12-08 DECISION: the user picked the Settings page names review's move (thread G44xk): Session tooltips (with its delay), Dim sleeping sessions and Dim inactive projects only change how the sidebar looks, so they left Sessions (formerly Sidebar & Sessions) for this page. Keys, defaults and their Power User Flag level are unchanged.
+    if let Some(row) = session_tooltips_row(page, g, window, cx) {
+        rows.push(("showSidebarSessionTooltips", row));
+    }
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "dimSleepingSessions",
+        "Dim sleeping sessions",
+        "Fade sleeping sessions in the sidebar so they stand apart from awake ones.",
+        false,
+        cx,
+    ) {
+        rows.push(("dimSleepingSessions", row));
+    }
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "dimInactiveProjects",
+        "Dim inactive projects",
+        "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.",
+        false,
+        cx,
+    ) {
+        rows.push(("dimInactiveProjects", row));
+    }
     rows.into_iter()
         .map(|(key, row)| lit_row(key, row, cx))
         .collect()
+}
+
+/// Session tooltips and their delay, one select (Off or the delay before a tooltip shows).
+fn session_tooltips_row(
+    page: &mut GeneralTab,
+    g: &GeneralCx,
+    window: &mut Window,
+    cx: &mut Context<GeneralTab>,
+) -> Option<AnyElement> {
+    // CDXC:Settings 2026-10-29 DECISION (cleanup Q13): Session tooltips and Tooltip Delay are one
+    // select: Off, or the delay before the tooltip shows.
+    if !g.any_visible(
+        SECTION,
+        &["showSidebarSessionTooltips", "sidebarTooltipDelayMs"],
+    ) {
+        return None;
+    }
+    let delay = g.values.f64("sidebarTooltipDelayMs").round().max(0.0) as i64;
+    let mut options: Vec<SettingOption> = [
+        ("Off", "off"),
+        ("Instant", "0"),
+        ("After 300 ms", "300"),
+        ("After 600 ms", "600"),
+        ("After 1 second", "1000"),
+        ("After 2 seconds", "2000"),
+    ]
+    .into_iter()
+    .map(|(label, value)| SettingOption {
+        label: label.to_string(),
+        value: value.to_string(),
+    })
+    .collect();
+    if !options
+        .iter()
+        .any(|option| option.value == delay.to_string())
+    {
+        options.insert(
+            2,
+            SettingOption {
+                label: format!("After {delay} ms"),
+                value: delay.to_string(),
+            },
+        );
+    }
+    let value = if g.values.bool("showSidebarSessionTooltips") {
+        delay.to_string()
+    } else {
+        "off".to_string()
+    };
+    let spec = g
+        .spec(
+            "showSidebarSessionTooltips",
+            "Session tooltips",
+            "Show a tooltip with the full session name when you hover a session in the sidebar, after this delay. Off shows none; the other sidebar tooltips stay and wait the same delay.",
+        )
+        .modified(
+            g.values.is_modified("showSidebarSessionTooltips")
+                || g.values.is_modified("sidebarTooltipDelayMs"),
+        );
+    let reset: PageAction<GeneralTab> = Rc::new(|page: &mut GeneralTab, _window, cx| {
+        let store = page.store.clone();
+        store.update(cx, |store, cx| {
+            store.reset_setting("showSidebarSessionTooltips", cx);
+            store.reset_setting("sidebarTooltipDelayMs", cx);
+        });
+    });
+    Some(select_field(
+        page,
+        &g.p,
+        "showSidebarSessionTooltips",
+        spec,
+        Some(reset),
+        &options,
+        &value,
+        None,
+        |page: &mut GeneralTab, next, _window, cx| {
+            let mut patch = Map::new();
+            if next == "off" {
+                patch.insert("showSidebarSessionTooltips".to_string(), json!(false));
+            } else if let Ok(delay) = next.parse::<i64>() {
+                patch.insert("showSidebarSessionTooltips".to_string(), json!(true));
+                patch.insert("sidebarTooltipDelayMs".to_string(), json!(delay));
+            }
+            let store = page.store.clone();
+            store.update(cx, |store, cx| {
+                store.apply_patch(patch, "settings:control", cx)
+            });
+        },
+        window,
+        cx,
+    ))
 }
 
 /// Which sidebar, how it groups and orders its sessions, and the computers: the rows that arrange
@@ -386,7 +514,7 @@ fn layout_rows(
             "unifiedGroupByProject",
             "Group by project",
             "Put every machine's sessions of one repository under one header, with its Moving, Snoozed and Parked sections inside it. Drag the headers to arrange them. Drafts stay above the groups. While Group sessions by tags is on, each group lists its sessions under their projects' headings instead, and Pinned, Snoozed and Parked stay above and below the groups. Also in the sidebar's Sort & Filter menu. Shown while the Unified sidebar is selected.",
-            false,
+            true,
             cx,
         ) {
             rows.push(("unifiedGroupByProject", row));
@@ -397,7 +525,8 @@ fn layout_rows(
             "unifiedWorkingSection",
             "Group busy sessions in a Moving section",
             "In the Unified sidebar, move sessions whose agent is currently working (or running background tasks) into a collapsible Moving section at the bottom, so the top stays focused on sessions that need you. They jump back up when done or waiting for you. Shown while the Unified sidebar is selected.",
-            true,
+            // A ↳ of Sidebar in the page body, not in the Power User Flags fold.
+            !g.search.is_fold_pass(),
             cx,
         ) {
             rows.push(("unifiedWorkingSection", row));
@@ -422,14 +551,58 @@ fn layout_rows(
             "Order sessions by recent activity (a session moves to the top when you send it a message and when it finishes or needs you), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works or finishes; turn off the Moving section too for a list that never moves. Pinned sessions follow Pinned order. Also in the sidebar's Sort & Filter menu.",
             g.options("UNIFIED_SESSION_ORDER_OPTIONS"),
             Some(256.0),
-            false,
+            true,
             window,
             cx,
         ) {
             rows.push(("unifiedSessionOrder", row));
         }
+        // CDXC:Sidebar 2026-12-10 DECISION in native_sidebar/unified/cards.rs `one_line_cards` (#1548).
+        if let Some(row) = page.toggle(
+            g,
+            s,
+            "unifiedOneLineCards",
+            "One-line cards",
+            "Show each session on one line: its agent icon, title and status or last active time. Off: cards also show the project above the title and the branch below it. Pointing at a card still shows its project and branch.",
+            true,
+            cx,
+        ) {
+            rows.push(("unifiedOneLineCards", row));
+        }
     }
-    // After the Unified sidebar's own rows, so their ↳ sits under Sidebar. One list for every
+    // The Project sidebar's own rows, right under the switch that selects it so their ↳ sits
+    // under Sidebar, as the Unified sidebar's do; the Unified sidebar lists sessions, so it has no
+    // empty projects.
+    if !unified {
+        if let Some(row) = page.toggle(
+            g,
+            s,
+            "sidebarHideProjectsWithoutSessions",
+            "Hide projects without sessions",
+            "Leave projects with no sessions out of the Project sidebar, whatever state a session is in; the open project always stays, and a Show all projects row at the end of the list brings them back. Also in the sidebar's Sort & Filter menu.",
+            true,
+            cx,
+        ) {
+            rows.push(("sidebarHideProjectsWithoutSessions", row));
+        }
+        // CDXC:Sidebar 2026-12-03 SEE-ALSO: gx-core sidebar_view/ordering.rs (Recent activity by
+        // default); the Unified sidebar's own row is `unifiedSessionOrder`.
+        if let Some(row) = page.select(
+            g,
+            s,
+            "projectSessionOrder",
+            "Session order",
+            "Order the Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu.",
+            g.options("PROJECT_SESSION_ORDER_OPTIONS"),
+            Some(256.0),
+            true,
+            window,
+            cx,
+        ) {
+            rows.push(("projectSessionOrder", row));
+        }
+    }
+    // After the Sidebar switch's own rows (Unified's and Project's), so their ↳ sits under it. One list for every
     // computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core
     // sidebar_view/merged.rs).
     if let Some(row) = page.bool_choice(
@@ -453,10 +626,27 @@ fn layout_rows(
             "sidebarMergeRepositoryCopies",
             "Merge copies of the same repository",
             "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this.",
-            false,
+            true,
             cx,
         ) {
             rows.push(("sidebarMergeRepositoryCopies", row));
+        }
+    }
+    if !unified {
+        // CDXC:RemoteMachines 2026-11-15 DECISION in gx-core sidebar_view/merged.rs (an advanced
+        // row, off by default); Separate by machine gives each computer its own tab instead.
+        if !g.values.bool("sidebarSeparateByMachine") {
+            if let Some(row) = page.toggle(
+                g,
+                s,
+                "sidebarHideDisconnectedMachines",
+                "Hide sessions and projects from computers that aren't connected",
+                "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this.",
+                true,
+                cx,
+            ) {
+                rows.push(("sidebarHideDisconnectedMachines", row));
+            }
         }
     }
     // The sidebar's Sort & Filter menu writes the same setting (CDXC:Sidebar 2026-10-05 in gx-core
@@ -472,60 +662,14 @@ fn layout_rows(
     ) {
         rows.push(("groupWorkingSessions", row));
     }
-    // The Project sidebar's own; the Unified sidebar lists sessions, so it has no empty projects.
-    if !unified {
-        if let Some(row) = page.toggle(
-            g,
-            s,
-            "sidebarHideProjectsWithoutSessions",
-            "Hide projects without sessions",
-            "Leave projects with no sessions out of the Project sidebar, whatever state a session is in; the open project always stays, and a Show all projects row at the end of the list brings them back. Also in the sidebar's Sort & Filter menu.",
-            false,
-            cx,
-        ) {
-            rows.push(("sidebarHideProjectsWithoutSessions", row));
-        }
-        // CDXC:Sidebar 2026-12-03 SEE-ALSO: gx-core sidebar_view/ordering.rs (Recent activity by
-        // default); the Unified sidebar's own row is `unifiedSessionOrder`.
-        if let Some(row) = page.select(
-            g,
-            s,
-            "projectSessionOrder",
-            "Session order",
-            "Order the Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu.",
-            g.options("PROJECT_SESSION_ORDER_OPTIONS"),
-            Some(256.0),
-            false,
-            window,
-            cx,
-        ) {
-            rows.push(("projectSessionOrder", row));
-        }
-        // CDXC:RemoteMachines 2026-11-15 DECISION in gx-core sidebar_view/merged.rs (an advanced
-        // row, off by default); Separate by machine gives each computer its own tab instead.
-        if !g.values.bool("sidebarSeparateByMachine") {
-            if let Some(row) = page.toggle(
-                g,
-                s,
-                "sidebarHideDisconnectedMachines",
-                "Hide sessions and projects from computers that aren't connected",
-                "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this.",
-                false,
-                cx,
-            ) {
-                rows.push(("sidebarHideDisconnectedMachines", row));
-            }
-        }
-    }
     // The Spaces switch, then its look rows while it is on (CDXC:Spaces 2026-12-07 DECISION in
-    // packages/settings-catalog/src/spaces.rs). What switching Spaces does stays on Sidebar &
-    // Sessions.
+    // packages/settings-catalog/src/spaces.rs). What switching Spaces does stays on Sessions.
     if let Some(row) = page.toggle(
         g,
         s,
         ghostex_settings_catalog::spaces::SWITCH_KEY,
         "Spaces",
-        "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. On by default; your saved Spaces are kept while it is off.",
+        "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. Spaces starts off on new installs. Turning it off keeps your saved Spaces.",
         false,
         cx,
     ) {
@@ -539,7 +683,8 @@ fn layout_rows(
             ghostex_settings_catalog::spaces::ACTIVE_PROJECTS_KEY,
             "Show the Active projects star in the Spaces bar",
             "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
-            true,
+            // A ↳ of Spaces in the page body; in the Power User Flags fold Spaces is not above it.
+            !g.search.is_fold_pass(),
             cx,
         ) {
             rows.push(("sidebarActiveProjects", row));
@@ -550,7 +695,8 @@ fn layout_rows(
             ghostex_settings_catalog::spaces::TINT_KEY,
             "Tint the app with the Space's colour",
             "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.",
-            true,
+            // A ↳ of Spaces in the page body; in the Power User Flags fold Spaces is not above it.
+            !g.search.is_fold_pass(),
             cx,
         ) {
             rows.push(("sidebarSpaceTint", row));
@@ -597,6 +743,7 @@ fn preview_column(
     page: &GeneralTab,
     g: &GeneralCx,
     shown: std::collections::HashMap<Part, bool>,
+    cx: &mut gpui::App,
 ) -> AnyElement {
     let motion = &page.sidebar_look;
     let state = PreviewState {
@@ -630,7 +777,7 @@ fn preview_column(
         .flex_shrink_0()
         .w(px(WIDTH))
         .gap(px(10.0))
-        .child(preview(&g.p, &state))
+        .child(preview(&g.p, &state, cx))
         .child(div().px(px(4.0)).child(caption))
         .into_any_element()
 }
@@ -641,7 +788,7 @@ pub(in super::super) fn sections(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Vec<PageBlock> {
-    if !g.search.subsection_visible(SECTION, g.power_visible) {
+    if !g.search.subsection_visible(SECTION) {
         return Vec::new();
     }
     let rows = rows(page, g, window, cx);
@@ -661,15 +808,9 @@ pub(in super::super) fn sections(
     if page.sidebar_look.animating() {
         window.request_animation_frame();
     }
-    let preview = preview_column(page, g, shown);
-    let settings = settings_section(&g.p, "", None, None, rows);
-    vec![PageBlock::section(
-        SECTION,
-        h_flex()
-            .w_full()
-            .items_start()
-            .gap(px(16.0))
-            .child(preview)
-            .child(div().flex_1().min_w_0().children(settings)),
-    )]
+    // The preview stays on the left while only the rows and their fold scroll (page.rs).
+    page.pinned = Some(PinnedPreview::Left(preview_column(page, g, shown, cx)));
+    settings_section(&g.p, "", None, None, rows)
+        .map(|section| vec![PageBlock::section(SECTION, section)])
+        .unwrap_or_default()
 }

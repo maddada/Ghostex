@@ -104,6 +104,18 @@ export function crateEdition(file) {
   return null;
 }
 
+/** rustfmt from PATH, else rustup's own (`$CARGO_HOME/bin`, default `~/.cargo/bin`), which agent shells often leave off PATH. */
+function rustfmtCommand() {
+  const onPath = spawnSync('rustfmt', ['--version'], { stdio: 'ignore' });
+  if (!onPath.error) return 'rustfmt';
+  const home = process.env.HOME ?? process.env.USERPROFILE ?? '';
+  const cargoHome = process.env.CARGO_HOME || path.join(home, '.cargo');
+  const candidate = path.join(cargoHome, 'bin', process.platform === 'win32' ? 'rustfmt.exe' : 'rustfmt');
+  return existsSync(candidate) ? candidate : 'rustfmt';
+}
+
+let rustfmt;
+
 function writeIfChanged(file, before, after) {
   if (after !== before) writeFileSync(file, after);
 }
@@ -114,7 +126,8 @@ function formatRust(file) {
   const edition = crateEdition(file);
   if (!edition) return;
   const before = readFileSync(file, 'utf8');
-  const result = spawnSync('rustfmt', ['--edition', edition, '--emit', 'stdout'], {
+  rustfmt ??= rustfmtCommand();
+  const result = spawnSync(rustfmt, ['--edition', edition, '--emit', 'stdout'], {
     cwd: path.dirname(file),
     input: before,
     encoding: 'utf8',

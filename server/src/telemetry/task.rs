@@ -55,8 +55,8 @@ static OPT_OUT_WIPED: AtomicU8 = AtomicU8::new(gate::TelemetryMode::Full as u8);
 static ACTIVITY_NOTIFY: OnceLock<Notify> = OnceLock::new();
 
 /// How long the caller may wait for the shutdown flush before giving up.
-/// Bounded, because a hung network must not delay quitting the app.
-pub const SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bounded, because a hung network must not delay quitting or restarting the daemon.
+pub const SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_millis(800);
 
 fn activity_notify() -> &'static Notify {
     ACTIVITY_NOTIFY.get_or_init(Notify::new)
@@ -535,6 +535,9 @@ where
         return HeartbeatRunOutcome::WaitingForActivity;
     }
     heartbeat::emit(&snapshot);
+    for coordinator in &snapshot.coordinators {
+        super::capture::coordinator_daily(coordinator);
+    }
     let settings = crate::shared_settings_file::read_shared_settings(paths);
     let install_modes = super::capture::resolve_install_session_modes(settings.as_ref());
     let live_modes = collect_live_modes();

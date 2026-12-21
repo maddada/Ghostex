@@ -39,12 +39,22 @@ const ANTIGRAVITY_SIGN_IN_OPS: [&str; 3] = [
 /// Settings > Accounts on the computer and the paired phone.
 const ANTIGRAVITY_SIGN_IN_READS: [&str; 2] = ["antigravitySignInStatus", "cancelAntigravitySignIn"];
 
-/// The security log's title for an Antigravity sign-in operation.
-fn antigravity_summary(operation: &str) -> &'static str {
+const CLI_SIGN_IN_ONLY_HERE: &str =
+    "Only the user can sign an agent CLI in, in Settings > Accounts on the computer it runs on.";
+
+/// Add account's start and Cancel of an agent CLI's own login (accounts/usage_only/cli_login.rs):
+/// the user on this computer only, and each one let through goes to the security log.
+const CLI_SIGN_IN_OPS: [&str; 2] = ["cliLoginStart", "cliLoginCancel"];
+
+/// The security log's title for an agent CLI sign-in operation.
+fn sign_in_summary(operation: &str) -> &'static str {
     match operation {
         "switchAntigravityAccount" => "Switch the Antigravity CLI's Google account",
         "antigravitySignInStatus" => "Read the Antigravity CLI's sign-in",
         "cancelAntigravitySignIn" => "Cancel the Antigravity CLI's sign-in",
+        "cliLoginStatus" => "Read an agent CLI's sign-in",
+        "cliLoginStart" => "Sign in an agent CLI",
+        "cliLoginCancel" => "Cancel an agent CLI's sign-in",
         _ => "Sign in the Antigravity CLI",
     }
 }
@@ -53,10 +63,13 @@ fn antigravity_summary(operation: &str) -> &'static str {
 /// paired phone, or the token file from a terminal outside a Ghostex session).
 fn user_only_gate(operation: &str) -> Option<(&'static str, &'static str)> {
     if operation == "switchAntigravityAccount" {
-        return Some((antigravity_summary(operation), SWITCH_ONLY_HERE));
+        return Some((sign_in_summary(operation), SWITCH_ONLY_HERE));
     }
     if operation == "signInAntigravity" || ANTIGRAVITY_SIGN_IN_READS.contains(&operation) {
-        return Some((antigravity_summary(operation), ANTIGRAVITY_SIGN_IN_ONLY_YOU));
+        return Some((sign_in_summary(operation), ANTIGRAVITY_SIGN_IN_ONLY_YOU));
+    }
+    if operation.starts_with("cliLogin") {
+        return Some((sign_in_summary(operation), CLI_SIGN_IN_ONLY_HERE));
     }
     if operation == "usageSetPrice" {
         return Some(("Set a model's price", PRICES_ONLY_YOU));
@@ -75,6 +88,7 @@ fn user_only_gate(operation: &str) -> Option<(&'static str, &'static str)> {
                 | "setEnabled"
                 | "setTitlebar"
                 | "setSignInIgnored"
+                | "setLimitsOrder"
                 | "swapSlots"
                 | "defaultAccount"
                 | "defaults"
@@ -141,7 +155,8 @@ pub(crate) fn refuse_non_user_account_op(
     }
     let (summary, message) = user_only_gate(operation)?;
     // CDXC:AgentProviders 2026-12-01 DECISION: Q230 ("Allow it, Switch Google account stays on the computer"): the owner's paired phone may start, read and cancel Antigravity's Sign in from its Accounts screen, with the code box, as its chat card already can (Q216). Switch Google account stays on this computer: it changes the account every Antigravity on it uses. Replaces the 2026-11-29 rule that only this computer could start the Sign in (`refuse_unless_user_here`). Q326 ("Computer only"): Switch Google account stays on the computer from start to finish: while one runs, a paired phone gets no sign-in page or code id for it, and its Cancel, Sign in and code are refused (`ON_PHONE`, agent_sign_in.rs `hide_switch_from_phone`); the phone only says the switch is happening on the computer.
-    if operation == "switchAntigravityAccount" {
+    // CDXC:AgentProviders 2026-12-14 WHY: an agent CLI's own login (cli_login.rs) decides which account that agent's sessions on this computer use, like Switch Google account, so only the user on this computer starts or cancels one; reading where it stands is open to the paired phone too.
+    if operation == "switchAntigravityAccount" || CLI_SIGN_IN_OPS.contains(&operation) {
         return refuse_unless_user_here(
             caller,
             &format!("accounts.{operation}"),
@@ -239,15 +254,15 @@ pub(crate) async fn handle_accounts_http(
     if let Some(error) = refuse_non_user_account_op(caller, operation, &params) {
         return domain_error_response(endpoint_path, request_id, error);
     }
-    let switch = ANTIGRAVITY_SIGN_IN_OPS
-        .contains(&operation)
-        .then(|| (operation.to_string(), audit_target(&params)));
+    let switch = (ANTIGRAVITY_SIGN_IN_OPS.contains(&operation)
+        || CLI_SIGN_IN_OPS.contains(&operation))
+    .then(|| (operation.to_string(), audit_target(&params)));
     let redeem_target = (operation == "redeemReset").then(|| audit_target(&params));
     let owned = state.clone();
     let answer =
         tokio::task::spawn_blocking(move || crate::accounts::endpoint::dispatch(&owned, &params))
             .await;
-    // Every Antigravity sign-in the gate let through goes to the security log with how it ended.
+    // Every agent CLI sign-in the gate let through goes to the security log with how it ended.
     if let Some((operation, target)) = switch {
         let outcome = match &answer {
             Ok(Ok(_)) => crate::audit::Outcome::Done,
@@ -255,11 +270,8 @@ pub(crate) async fn handle_accounts_http(
             Err(error) => crate::audit::Outcome::Failed(error.to_string()),
         };
         crate::audit::record(
-            crate::audit::Action::new(
-                format!("accounts.{operation}"),
-                antigravity_summary(&operation),
-            )
-            .target(target),
+            crate::audit::Action::new(format!("accounts.{operation}"), sign_in_summary(&operation))
+                .target(target),
             crate::audit::Actor::current(),
             outcome,
             None,

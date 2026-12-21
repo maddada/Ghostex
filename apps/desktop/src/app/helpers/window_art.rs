@@ -31,9 +31,16 @@ use super::window_art_style::{
 /// How long an artwork that appears over the solid window takes to fade in.
 const ART_FADE_IN: Duration = Duration::from_millis(450);
 
-/// How many finished artworks are kept (about 19 MB each for a 2560 by 1440 artwork), so going back
-/// to a blur, style or artwork just shown is instant.
-const ART_KEEP: usize = 3;
+/// How many finished artworks are kept (about 17.6 MB CPU + 17.6 MB GPU atlas each for a 2560 by
+/// 1440 artwork plus its half-size frosted copy). Keeping 2 (active + previous) preserves instant
+/// switching between the current artwork and the previous appearance/blur/artwork while cutting
+/// worst-case decoded artwork memory by one full slot (~35 MB combined CPU+GPU).
+const ART_KEEP: usize = 2;
+
+/// How long the decoded unblurred source bitmap (`ART_SOURCE`, ~14 MB at 2560x1440) stays warm
+/// after a decode completes so blur/style slider dragging remains instant, before being released
+/// when idle (compressed bytes stay in `ART_FILES` so re-decoding needs no gxserver RPC).
+const ART_SOURCE_IDLE_TTL: Duration = Duration::from_secs(30);
 
 /// How many artwork files are kept in memory (100 to 400 KB each), so going back to an artwork asks
 /// gxserver for nothing.
@@ -43,7 +50,7 @@ const ART_FILES_KEEP: usize = 6;
 /// floating Live page window to soften further (`visual_page_modal/glass.rs`).
 #[cfg(not(ghostex_web))]
 pub(crate) struct WindowArtSnapshot {
-    pub(crate) jpeg: Vec<u8>,
+    pub(crate) jpeg: Arc<Vec<u8>>,
     pub(crate) size: gpui::Size<gpui::Pixels>,
     pub(crate) dim: f32,
     pub(crate) light: bool,
@@ -56,7 +63,7 @@ const ART_PREVIEW_MAX_WIDTH: u32 = 640;
 /// last one made (its artwork, JPEG and the artwork's size) and the artwork one is being made for.
 #[cfg(not(ghostex_web))]
 struct ArtPreview {
-    made: Option<(ArtKey, Vec<u8>, (u32, u32))>,
+    made: Option<(ArtKey, Arc<Vec<u8>>, (u32, u32))>,
     making: Option<ArtKey>,
 }
 
@@ -122,8 +129,12 @@ fn art_source_key((id, picture, _, _, light): ArtKey) -> SourceKey {
 }
 
 /// The artwork in use decoded and unblurred, so a change of blur, style or colour skips fetching
-/// and decoding it.
+/// and decoding it. Released after [`ART_SOURCE_IDLE_TTL`] of inactivity once the finished artwork
+/// is cached.
 static ART_SOURCE: Mutex<Option<(SourceKey, Arc<image::RgbaImage>)>> = Mutex::new(None);
+/// Generation counter bumped whenever `ART_SOURCE` is touched so idle release only drops it after
+/// no decode has used it for [`ART_SOURCE_IDLE_TTL`].
+static ART_SOURCE_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// Recent artwork files, least recently used first.
 static ART_FILES: Mutex<Vec<(SourceKey, Arc<Vec<u8>>)>> = Mutex::new(Vec::new());
@@ -367,31 +378,14 @@ pub(crate) fn window_art_floating_frost() -> Option<(FrostedArt, gpui::Hsla)> {
     ))
 }
 
-/// A dark, blurred glass backdrop for a surface over the artwork, rounded by `radius`: the frosted
-/// artwork lined up with the original, its dimming, black smoke (dark mode) and the work area
-/// colour over it. `None` without an ASCII or Dither artwork. Put it first in the surface
-/// (`relative`). The floating sidebar card uses it (Settings takes [`art_window_glass_backdrop`]);
-/// the chat box no longer does (CDXC:SessionChat 2026-11-25 below).
-///
-/// CDXC:SessionChat 2026-11-25 DECISION:
-/// User, after PR 757: "pls revert the chat box to look similar to the inbox above it: 1- wider pills bar that doesn't end before end of the chat box itself 2- bg color. also please make the scrolling in the chat transcript not bring the chat transcript behind my inbox and chat box (like we used to have before i merged this from jay)". The chat box's frosted glass, its pills tray and its floating over the transcript are gone (native_chat/composer.rs, render.rs); the box has its own solid fill with the pills along its top again, and the transcript ends above the Inbox and the box. This backdrop stays for the sidebar card and Settings.
-///
-/// CDXC:Workarea 2026-11-25 DECISION:
-/// User, of the floating sidebar card showing the artwork straight through it: "add a bg to the sidebar man why transparent", "a drak tint blured", then "keep the same amount of transperancy for both". Over an artwork the card is dark frosted glass exactly like the chat box (the sidebar and the rail paint no tint of their own over it); otherwise it takes the sidebar's own solid colour (`render_sidebar_card` in native_sidebar/host.rs).
-pub(crate) fn frosted_glass_backdrop(
-    radii: gpui::Corners<gpui::Pixels>,
-    light: bool,
-) -> Option<AnyElement> {
-    let frost = window_art_frosted()?;
-    let base = crate::app::helpers::workspace_background_color().opacity(1.0);
-    Some(dark_frost(frost, base, radii, light))
-}
-
-/// [`frosted_glass_backdrop`] for a window of its own laid over the artwork (Settings, GBot
-/// Settings, the theme editor), in every artwork style, Picture included: the frosted artwork, the
+/// A dark, blurred glass backdrop for a window of its own laid over the artwork (Settings, GBot
+/// Settings, the theme editor), rounded by `radii`, in every artwork style, Picture included: the frosted artwork, the
 /// dimming the main window lays over the artwork itself (black or white for a Picture, the theme's
 /// colour for ASCII and Dither), black smoke (dark mode) and the work area colour. `None` without
 /// an artwork or while it loads.
+///
+/// CDXC:SessionChat 2026-11-25 DECISION:
+/// User, after PR 757: "pls revert the chat box to look similar to the inbox above it: 1- wider pills bar that doesn't end before end of the chat box itself 2- bg color. also please make the scrolling in the chat transcript not bring the chat transcript behind my inbox and chat box (like we used to have before i merged this from jay)". The chat box's frosted glass, its pills tray and its floating over the transcript are gone (native_chat/composer.rs, render.rs); the box has its own solid fill with the pills along its top again, and the transcript ends above the Inbox and the box. This backdrop stays for Settings (the floating sidebar card it also drew went with the Floating sidebar layout, CDXC:Workarea 2026-12-12).
 pub(crate) fn art_window_glass_backdrop(
     radii: gpui::Corners<gpui::Pixels>,
     light: bool,
@@ -441,6 +435,14 @@ fn dark_frost(
 /// on the desktop the file it keeps, in the browser the bytes in its answer. Your image is the
 /// picture gxserver keeps for the appearance `light` names.
 async fn fetch_artwork(id: &'static str, light: bool) -> Option<Vec<u8>> {
+    fetch_artwork_with(id, light, None).await
+}
+
+pub(crate) async fn fetch_artwork_with(
+    id: &'static str,
+    light: bool,
+    background: Option<&gpui::BackgroundExecutor>,
+) -> Option<Vec<u8>> {
     let inline = cfg!(ghostex_web);
     let answer = crate::app::gx_store::gx_rpc(
         None,
@@ -450,6 +452,7 @@ async fn fetch_artwork(id: &'static str, light: bool) -> Option<Vec<u8>> {
     .await
     .ok()?;
     if inline {
+        let _ = background;
         use base64::Engine as _;
         return base64::engine::general_purpose::STANDARD
             .decode(answer.get("bytesBase64")?.as_str()?)
@@ -457,7 +460,13 @@ async fn fetch_artwork(id: &'static str, light: bool) -> Option<Vec<u8>> {
     }
     #[cfg(not(ghostex_web))]
     {
-        return std::fs::read(answer.get("path")?.as_str()?).ok();
+        let path = answer.get("path")?.as_str()?.to_string();
+        if let Some(background) = background {
+            return background
+                .spawn(async move { std::fs::read(path).ok() })
+                .await;
+        }
+        return std::fs::read(path).ok();
     }
     #[allow(unreachable_code)]
     None
@@ -522,8 +531,11 @@ fn artwork_image(choice: ArtChoice, cx: &mut App) -> Option<Arc<RenderImage>> {
     showing
 }
 
-/// The artwork file for `choice`: kept in memory, else from gxserver (`fetch_artwork`).
-async fn artwork_file(choice: ArtChoice) -> Option<Arc<Vec<u8>>> {
+/// The artwork file for `choice`: kept in memory, else from gxserver (`fetch_artwork_with`).
+async fn artwork_file(
+    choice: ArtChoice,
+    background: &gpui::BackgroundExecutor,
+) -> Option<Arc<Vec<u8>>> {
     let key = source_key(choice);
     if let Ok(mut files) = ART_FILES.lock()
         && let Some(at) = files.iter().position(|(kept, _)| *kept == key)
@@ -533,7 +545,7 @@ async fn artwork_file(choice: ArtChoice) -> Option<Arc<Vec<u8>>> {
         files.push(file);
         return Some(bytes);
     }
-    let bytes = Arc::new(fetch_artwork(choice.id, choice.light).await?);
+    let bytes = Arc::new(fetch_artwork_with(choice.id, choice.light, Some(background)).await?);
     if let Ok(mut files) = ART_FILES.lock() {
         files.retain(|(kept, _)| *kept != key);
         files.push((key, bytes.clone()));
@@ -555,16 +567,20 @@ fn make_artwork(choice: ArtChoice, cx: &mut App) {
             source
                 .as_ref()
                 .filter(|(kept, _)| *kept == file_key)
-                .map(|(_, source)| source.clone())
+                .map(|(_, source)| {
+                    ART_SOURCE_GEN.fetch_add(1, Ordering::Relaxed);
+                    source.clone()
+                })
         });
         let source = match kept {
             Some(source) => Some(source),
-            None => match artwork_file(choice).await {
+            None => match artwork_file(choice, &background).await {
                 Some(bytes) => {
                     let source = background
                         .spawn(async move { decode_artwork_rgba(&bytes, yours).map(Arc::new) })
                         .await;
                     if let (Some(source), Ok(mut kept)) = (&source, ART_SOURCE.lock()) {
+                        ART_SOURCE_GEN.fetch_add(1, Ordering::Relaxed);
                         *kept = Some((file_key, source.clone()));
                     }
                     source
@@ -595,7 +611,8 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
         .lock()
         .ok()
         .and_then(|art| art.map(|art| art.key()));
-    let (evicted, fade) = {
+    let had_result = result.is_some();
+    let (evicted, fade, preview_image) = {
         let Ok(mut decoded) = DECODED.lock() else {
             return;
         };
@@ -604,9 +621,10 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
             None => {
                 // Offline or refused: the window stays solid in the theme's colour.
                 decoded.failed = Some(key);
-                (Vec::new(), false)
+                (Vec::new(), false, None)
             }
             Some((image, frosted)) => {
+                let preview_image = (current == Some(key)).then(|| image.clone());
                 let entry = ReadyArt {
                     key,
                     image,
@@ -625,15 +643,34 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
                     };
                     evicted.push(decoded.ready.remove(at));
                 }
-                (evicted, fade)
+                (evicted, fade, preview_image)
             }
         }
     };
+    #[cfg(not(ghostex_web))]
+    if let Some(image) = preview_image {
+        warm_art_preview(key, image, cx);
+    }
+    #[cfg(ghostex_web)]
+    let _ = preview_image;
     for old in evicted {
         cx.drop_image(old.image, None);
         if let Some(frosted) = old.frosted {
             cx.drop_image(frosted, None);
         }
+    }
+    if had_result {
+        let source_gen = ART_SOURCE_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+        let timer = cx.background_executor().timer(ART_SOURCE_IDLE_TTL);
+        cx.spawn(async move |_| {
+            timer.await;
+            if ART_SOURCE_GEN.load(Ordering::Relaxed) == source_gen
+                && let Ok(mut source) = ART_SOURCE.lock()
+            {
+                *source = None;
+            }
+        })
+        .detach();
     }
     if fade && !crate::app::helpers::gpui_macos_reduce_motion_enabled() {
         let number = ART_FADE_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
@@ -650,11 +687,61 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Encodes the Live page preview JPEG off the UI thread and immediately pre-warms its softened
+/// copy so opening a Live page never encodes, blurs or decodes the artwork on the UI thread.
+#[cfg(not(ghostex_web))]
+fn warm_art_preview(key: ArtKey, image: Arc<RenderImage>, cx: &mut App) {
+    let Ok(mut previews) = ART_PREVIEW.lock() else {
+        return;
+    };
+    if previews.made.as_ref().is_some_and(|made| made.0 == key) || previews.making == Some(key) {
+        return;
+    }
+    previews.making = Some(key);
+    drop(previews);
+    let base = key.3.base;
+    let display_width = cx
+        .displays()
+        .first()
+        .map(|display| f32::from(display.bounds().size.width))
+        .unwrap_or(1512.0);
+    let job = cx
+        .background_executor()
+        .spawn(async move { encode_art_preview(&image, base) });
+    cx.spawn(async move |cx| {
+        let made = job.await;
+        let warmed_jpeg = if let Ok(mut previews) = ART_PREVIEW.lock() {
+            if previews.making == Some(key) {
+                previews.making = None;
+            }
+            if let Some((jpeg, size)) = made {
+                let jpeg = Arc::new(jpeg);
+                let copy = Arc::clone(&jpeg);
+                previews.made = Some((key, jpeg, size));
+                Some(copy)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(jpeg) = warmed_jpeg {
+            let _ = cx.update(|cx| {
+                crate::app::window::visual_page_modal::warm_page_glass_picture(
+                    jpeg,
+                    display_width,
+                    cx,
+                );
+            });
+        }
+    })
+    .detach();
+}
+
 /// The active artwork's JPEG preview, aspect size, dimming and appearance, for the floating Live
 /// page window (`visual_page_modal/glass.rs`, which asks every second while it is open). Starts
-/// making the artwork if it is not made yet, and returns `None` when no artwork is active or while
-/// the window is solid. The preview is made from the artwork on screen when first asked (at once
-/// the first time, off the main thread after a change, showing the previous one meanwhile).
+/// making the artwork and its preview off the main thread if not ready yet, never blocking the UI
+/// thread with JPEG encoding.
 #[cfg(not(ghostex_web))]
 pub(crate) fn window_art_snapshot(cx: &mut App) -> Option<WindowArtSnapshot> {
     if !window_art_active() {
@@ -667,33 +754,17 @@ pub(crate) fn window_art_snapshot(cx: &mut App) -> Option<WindowArtSnapshot> {
         let ready = on_screen(&decoded, choice.key())?;
         (ready.key, ready.image.clone())
     };
-    let base = key.3.base;
-    let mut previews = ART_PREVIEW.lock().ok()?;
-    let current = previews.made.as_ref().is_some_and(|made| made.0 == key);
-    if !current && previews.making.is_none() {
-        if previews.made.is_none() {
-            let (jpeg, size) = encode_art_preview(&image, base)?;
-            previews.made = Some((key, jpeg, size));
-        } else {
-            previews.making = Some(key);
-            let job = cx
-                .background_executor()
-                .spawn(async move { encode_art_preview(&image, base) });
-            cx.spawn(async move |_| {
-                let made = job.await;
-                if let Ok(mut previews) = ART_PREVIEW.lock() {
-                    previews.making = None;
-                    if let Some((jpeg, size)) = made {
-                        previews.made = Some((key, jpeg, size));
-                    }
-                }
-            })
-            .detach();
-        }
+    let needs_warm = {
+        let previews = ART_PREVIEW.lock().ok()?;
+        !previews.made.as_ref().is_some_and(|made| made.0 == key) && previews.making != Some(key)
+    };
+    if needs_warm {
+        warm_art_preview(key, image, cx);
     }
+    let previews = ART_PREVIEW.lock().ok()?;
     let (_, jpeg, (width, height)) = previews.made.as_ref()?;
     Some(WindowArtSnapshot {
-        jpeg: jpeg.clone(),
+        jpeg: Arc::clone(jpeg),
         size: gpui::size(gpui::px(*width as f32), gpui::px(*height as f32)),
         dim: f32::from(choice.dim) / 100.0,
         light: choice.light,
@@ -720,6 +791,58 @@ fn forget_artworks(cx: &mut App) {
     if let Ok(mut previews) = ART_PREVIEW.lock() {
         previews.made = None;
     }
+}
+
+/// The crisp (unblurred) artwork aligned to the main window's coordinates, under the same dimming
+/// wash and work-area glass tint `root.rs` paints behind a workspace pane. Used as a seamless
+/// opaque backdrop behind overlaid pane chrome (such as the chat composer band) so the transcript
+/// underneath keeps fixed layout bounds while the composer animates without showing through.
+pub(crate) fn window_art_exact_backdrop(cx: &mut App) -> Option<AnyElement> {
+    if !window_art_active() {
+        return None;
+    }
+    let choice = (*WINDOW_ART.lock().ok()?)?;
+    let image = artwork_image(choice, cx)?;
+    let base = crate::app::helpers::workspace_background_color().opacity(1.0);
+    let wash = match choice.tone.style {
+        ArtStyle::Picture if choice.light => gpui::white(),
+        ArtStyle::Picture => gpui::black(),
+        ArtStyle::Ascii | ArtStyle::Dither => base,
+    };
+    let dim = f32::from(choice.dim) / 100.0;
+    let work_tint = crate::app::helpers::workspace_column_background();
+    Some(
+        gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                window.paint_quad(gpui::fill(bounds, base));
+                let whole = gpui::Bounds {
+                    origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
+                    size: window.viewport_size(),
+                };
+                let placed = ObjectFit::Cover.get_bounds(whole, image.size(0));
+                let _ = window.paint_image(
+                    bounds,
+                    placed,
+                    gpui::Corners::default(),
+                    image.clone(),
+                    0,
+                    false,
+                );
+                if dim > 0.0 {
+                    window.paint_quad(gpui::fill(bounds, wash.opacity(dim)));
+                }
+                if work_tint.a > 0.0 {
+                    window.paint_quad(gpui::fill(bounds, work_tint));
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element(),
+    )
 }
 
 /// The window's bottom layer while an artwork shows: the theme's own colour, the artwork covering

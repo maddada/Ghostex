@@ -14,23 +14,18 @@ the 2.1, 2.2, 3.1, 3.2 and 4.1 sessions, sends their messages, waits for the
 replies, takes the crash baseline, publishes the 5.3 page, puts Claude's and
 Codex's defaults back after 6.1 and 6.2, and cleans up, with every ref in one
 `$W/refs.json`. The agent does only the GUI presses. `smoke.sh help` lists its
-commands; each step below says which one to run.
+commands; each step below says which one to run. On a test server,
+`scripts/cswap-bridge.sh` lets its Claude chats run on one of the user's
+saved cswap accounts (see "Claude on a saved cswap account").
 
 ## The rules (the user's decisions, 2026-11-17)
 
 - **An agent runs every step**, including the one that only needs eyes (5.3),
   driving the GUI with the `cua-driver` skill. The user does none of them
   ("no man i won't do 1.4 5.3, you do those too using /cua-driver").
-- **The agent may restart the app itself** ("u can restart fam"). Sessions live
-  in zmx, so they survive an app restart. This overrides AGENTS.md's "never run
-  `cargo xtask start`" for this run only; say so in the report.
-- **Background first, foreground only where needed** (user, 2026-11-17: "go
-  with bg tools first, use foreground for what needs foreground tools").
-  Drive every step with background tools. Only a part that background input
-  can't reach (a field it can't focus, like 5.3's text box) may use
-  foreground input: bring Ghostex to the front, act, then put the frontmost
-  app, the pointer and the open chat back as they were. Say in the report
-  which steps used foreground input.
+- **Keep the run private.** Restart only the test copy. Use background input
+  first. If a field needs foreground input, use it only on a dedicated test
+  desktop. Record which steps needed it. Never take focus from the user.
 - **Stop or warn (Q3736).** Only a crash or a failure of typing stops the
   release. Every other failed step is a warning in the report (see the "On
   failure" column below). A step that is marked Stop stops the release only for
@@ -65,9 +60,9 @@ commands; each step below says which one to run.
   "Windows pass" and "8. Linux GUI pass" below), and the phone gets its own
   step (7), on the Android emulator on m7-arch.
 
-### When the brief says "on your own test copy" (12.2.0)
+### Prepare a private test copy
 
-Then nothing runs in the user's Ghostex: a test server (`cargo xtask
+Use an isolated display or dedicated test computer. Start a test server (`cargo xtask
 test-server start --name smoke-<ver>`, as in step 7; `cargo xtask test-server
 remove` at clean-up) and an app bundle built from the release worktree, driven
 only by its own pid and window ids. What 12.2.0's run learned:
@@ -113,11 +108,15 @@ only by its own pid and window ids. What 12.2.0's run learned:
   `GHOSTEX_GXSERVER_BASE_URL` from that agent's process (`ps eww`, matched by
   its ref) into the command's environment, printing none of them. Test
   servers only.
-- **Without a working Claude login on the test server**, 2.1, 3.1 and 6.1's
-  reply are Warn, and 5.3 runs on the 2.2 Codex chat (`$S page 2.2`). Since
-  2026-11-27 every test server has its own HOME, so no agent there has a
-  login: never start one with `--real-home` to get one (user rule: test
-  servers never touch the user's real agent logins).
+- **Claude runs on one of the user's saved cswap accounts** (user decision
+  2026-12-08, Q916: "for smoke i think u can use the logins i have in cswap
+  already"; replaces, for the smoke only, the 2026-11-27 rule that left
+  every smoke Claude chat without a login). Install the bridge right after
+  the test server starts and before `$S run`: see "Claude on a saved cswap
+  account" below. Every other test server keeps the 2026-11-27 rule, and
+  `--real-home` stays off for the smoke too. Only when the bridge can't
+  install (no ready account, macOS: untried there) are 2.1, 3.1 and 6.1's
+  replies Warn and 5.3 runs on the 2.2 Codex chat (`$S page 2.2`).
 - **Agent browser tools** (`ghostex browser mcp`) are checked against a local
   fixture page served by `python3 -m http.server` from the scratch folder: a
   button, a link, a text field, a file input, a button under an overlay and a
@@ -157,6 +156,77 @@ What 12.3.0's run added:
   the test agent: `needs-you done Q<n>` puts one under Recent, and the row's
   ⋯ > Snooze > 1 hour puts one under Snoozed.
 
+### Claude on a saved cswap account (test servers, from 2026-12-08)
+
+The user's decision (Q916, above) lets the smoke's Claude chats on a test
+server use one of the logins saved in Claude Swap (cswap). The test server
+keeps its own HOME; `scripts/cswap-bridge.sh` (beside `smoke.sh`) lets it
+start that one account through cswap's own store. Linux only so far (proven
+on Arch, 2026-12-08); on macOS the script refuses and the old Warn rule
+above applies.
+
+1. In a shell that sourced the test server's `env.sh`:
+   `B=.claude/skills/ghostex-release/scripts/cswap-bridge.sh; $B install auto`.
+   It puts a `cswap` in front of the real one in the test server's
+   `gxserver/bin`, lets the test server read the accounts (`ghostex accounts
+   --refresh --json` there), and picks the account the way Ghostex would:
+   the test server's own default Claude account when it is ready, else the
+   ready one with the most room left; never one at a limit, signed out,
+   turned off, or cswap's default login. It prints `picked account <N>
+   <email>`; write the number in the report ("Claude account: #N, cswap
+   bridge"). `$S run` then starts 2.1 with `--account <N>` by itself.
+2. Run `$S` (and every send) from a terminal session on the test server, as
+   before: an agent's shell can't send there ("its session can't be
+   identified").
+3. At clean-up, `$S cleanup` removes the smoke's Claude transcripts from the
+   real `~/.claude/projects/<the scratch folder's name>` (by the conversation
+   id of each Claude session the run recorded; anything else there is
+   listed, not deleted), removes the bridge (`$B remove`) and prints `cswap
+   list`'s line for the account: it must still say `usageStatus ok`. Then
+   `cargo xtask test-server remove`.
+
+Why it is safe for the user's logins (read before changing the script):
+- **No copy of the login.** A copied OAuth login in the test HOME would fork
+  it: Claude rotates the refresh token, so the first refresh on either side
+  spends the grant the other copy still holds, and the user's saved account
+  stops at "Login expired". The bridge runs the real cswap with the real
+  HOME and XDG folders, so `cswap run <N> --share-history` sets up the
+  account's own profile (`~/.local/share/claude-swap/sessions/<N>-<email>`,
+  its `CLAUDE_CONFIG_DIR`) exactly as the user's Ghostex does, and a refresh
+  lands back in that profile under Claude's and cswap's own locks: the same
+  as two of the user's own sessions on one account.
+- **One account, read-only otherwise.** The bridge passes only `list`,
+  `status`, `--version`, `help`, `run --help` and `run <N>` for the picked
+  account; every other verb (switch, add, remove, disable, import, auto,
+  config set, upgrade, run on another account) is refused and logged in
+  `$GHOSTEX_HOME/cswap-bridge.log`. cswap's default login is never picked:
+  `cswap run` on it starts plain `claude` on `~/.claude`, and the bridge's
+  `claude` refuses to start without an account profile.
+- **Claude keeps the test HOME.** A `claude` shim gives Claude the test
+  server's HOME and XDG folders back, so only `CLAUDE_CONFIG_DIR` leads into
+  the real store; the real `~/.claude.json` and default login stay unread.
+- **gxserver sees one account.** gxserver reads cswap's folder itself (the
+  account's identity before a start, its profile for the transcript and the
+  live record). The bridge gives the test HOME a `claude-swap` folder with
+  only that account: `sequence.json` cut down to it (names and ids, no
+  login) and a link to its profile. Not the whole store, because gxserver
+  also writes folder trust and skill settings into every profile it finds
+  there.
+
+On the 2026-12-08 trial (Arch, `$S run --start-coordinators`), 2.1 passed
+on account #2 in 6 seconds. 3.1's coordinator started on the same account
+but stopped after announcing its first Bash call (`ghostex coordinator
+guide`) and never replied (Warn); the cause wasn't looked into.
+
+What still reaches the real `~/.claude` (what `--share-history` intends,
+checked on 2026-12-08): the chat's transcript, in
+`~/.claude/projects/<scratch folder name>/`, which `$S cleanup` removes, and
+cswap's shared `settings.json` link (read, not written: `skillOverrides`
+unchanged). Not touched in that run: `history.jsonl` (the chat mode writes
+no prompt history), the real `~/.claude.json`, the account's `.credentials.json`
+and cswap's saved copy (same size and time before and after) and the
+profile's links.
+
 ## Before the first step
 
 1. `git rev-parse HEAD` is the release point. Write it in the report.
@@ -164,11 +234,7 @@ What 12.3.0's run added:
    (`~/.local/share/agent-work/Ghostex/release-<X>/ghostex`, see `git worktree
    list`) while the main checkout's `main` has drifted from `origin/main`
    (11.11.1 run: ahead 73, behind 79). Then the release point is that
-   worktree's HEAD, not the main checkout's. To prove the installed app is
-   that build, find a string literal that only one of the two trees has
-   (`git diff --stat <main-HEAD> <release>`, then grep a removed or added
-   file) and `LC_ALL=C grep -c -a '<string>'
-   /Applications/Ghostex.app/Contents/MacOS/Ghostex`.
+   worktree's HEAD. Verify the build against the binary in your private bundle.
 2. **Typecheck first, then rebuild.** In the release point's tree (the release
    worktree when it builds from there), run `cargo xtask typecheck` before the
    rebuild. It also fails on unformatted app-owned files and stale generated
@@ -182,19 +248,11 @@ What 12.3.0's run added:
    typecheck passed, found by CI, about 50 minutes lost). If either fails,
    don't rebuild: report it to the coordinator, who commits the fix (`cargo
    xtask format` for formatting) and pushes; that commit is the new release
-   point, and the smoke starts again from step 1. Then rebuild and relaunch the app from it, in the
-   background:
-   `cargo xtask rebuild` (committed code only, log under
-   `~/.local/share/agent-work/Ghostex/rebuilds/`). It is a fast dev build
-   (opt-level 0), not the signed release build; say so in the report. Add
-   `--optimized` (check `cargo xtask help` for how `rebuild` passes it) only
-   when the user asks for a build closer to what ships. If it exits 3 (can't
-   sign), run it from a shell started since the last login, or ask the user.
-   The dev build carries no commit stamp and still reports the previous version
-   (the version bump is the prepare commit), so match the release point by the
-   rebuild log's start time against the commit time.
+   point, and the smoke starts again from step 1. Build the private bundle
+   from that commit. Use the launch environment above and source `env.sh`
+   in every shell and verify the CLI and app both use the test home.
 3. **Start the script:** `S=.claude/skills/ghostex-release/scripts/smoke.sh;
-   SMOKE_RELEASE=<release point> $S run` (from the main checkout; leave
+   SMOKE_RELEASE=<release point> $S run` (from the release worktree, leave
    `SMOKE_RELEASE` out when the release point is this checkout's HEAD). It
    picks `$W` (`~/.local/share/agent-work/Ghostex/smoke/<release-short>-run<N>/`,
    the next free N, remembered for the later commands), resolves your project
@@ -220,57 +278,13 @@ What 12.3.0's run added:
    the end.
 5. Name every session you create by hand `smoke-<step>-run<N>` and record it
    with `$S add session <ref>`.
-6. Look at what the cua-driver skill says first (`list_windows({app:"Ghostex"})`
-   gives the `pid` and `window_id`; read narrowly with `get_window_state` and a
-   `query`; act with `run_steps`; check with `verify_state`). Work in the
-   background. Save a screenshot per area into `$W`.
-   - GPUI stops painting a window that isn't on screen (another Space, Stage
-     Manager), and background clicks then do nothing. Put Ghostex on a SpaceO
-     display: make another app frontmost (SpaceO refuses while Ghostex owns the
-     menu bar), `spaceo_session_create` (preset `exclusive`), quit Ghostex with
-     `spaceo_menu ["Ghostex","Quit Ghostex"]`, start it with cua-driver
-     `launch_app({name:"/Applications/Ghostex.app"})` (`spaceo_open_app` fails
-     with "browser did not publish its private DevTools endpoint" and kills the
-     launch), then `spaceo_adopt_app(pid)`. Drive it with `spaceo_*` tools.
-   - Background clicks press buttons and rows but never move keyboard focus
-     into a text input (chat box, Settings fields, the browser address bar, web
-     content). Put focus where you type with `ghostex focus <ref>` (chat box or
-     terminal) or by opening a surface that focuses its own box (Settings
-     search, the Search palette, a page with autofocus). Foreground input
-     doesn't help on a SpaceO display: SpaceO hands activation straight back,
-     and it keeps doing so while any SpaceO session still holds Ghostex, so
-     end the SpaceO session (`spaceo_session_destroy`) before using foreground
-     input on the main display. cua-driver's per-action `delivery_mode:
-     "foreground"` gives focus back to the previous app after every action;
-     use `bring_to_front` first, then foreground actions.
-   - A cua-driver pixel click can leave the real pointer on the SpaceO display;
-     SpaceO then pauses ("cursor is currently on an agent screen"). Move it back
-     with `move_cursor` (scope desktop) and `spaceo_session_resume`.
-   - `read-session-chat --json` is huge; read replies with
-     `ghostex read-session-chat $ref --all --last 3 --format text`.
-   - Popovers and menus (where pill, model list, session menu, page window)
-     are their own windows; `spaceo_screenshot` of such a window returns a
-     scaled copy of the whole display. Read them with `spaceo_read_screen`
-     on that window id and picture them with `spaceo_screenshot full=true`.
-     A SpaceO pixel right-click on a sidebar row does nothing (unconfirmed);
-     cua-driver `right_click` with x,y from a `get_window_state` screenshot
-     opens the session menu.
-   - If SpaceO reports `input: PAUSED (operator has Control)`, a person took
-     the session: stop driving it. If Ghostex then shows a new pid, tell a
-     quit from a crash with `log show --predicate 'process == "Ghostex"'`
-     around that time ("Handling Quit AppleEvent" and launchd's
-     `termination reported by launchd (0, 0, 0)` mean a clean quit) plus the
-     crash baseline, and finish the remaining GUI steps on the main display
-     with background accessibility presses, checking `HIDIdleTime` first.
-   - **Without SpaceO** (11.11.0 run: not installed, `ghostex spaceo status`
-     says so): drive the main display with background cua-driver only; it
-     covers every step except the Search palette half of 5.2 (see there).
-     cua-driver's foreground and desktop-scope input (`delivery_mode:
-     "foreground"`, `scope: "desktop"`) does not reach Ghostex at all: with
-     Ghostex frontmost, desktop keys and Escape left the open palette
-     untouched and foreground pixel clicks pressed nothing. Don't spend time
-     on it. If the user is active (`HIDIdleTime` resets while you are idle),
-     stay in the background.
+6. Read the `cua-driver` skill. Match the private app's PID to the process
+   you launched and use `list_windows({pid})` to identify its windows. Check
+   the window ID again after opening a dialog or restarting the copy.
+   Read with `get_window_state` and a narrow `query`, act with `run_steps`
+   and check with `verify_state`. Save a screenshot of each step in `$W`.
+   If the operator takes control or the target is ambiguous, stop input.
+   Verify chat text with `read-session-chat` when the window lacks a text node.
    - **What reaches Ghostex from cua-driver, and why (2026-11-19 study).**
      GPUI publishes accessibility through AccessKit
      (`.dependencies/zed/crates/gpui/src/_accessibility.rs`): an element is
@@ -400,6 +414,7 @@ say them in the report. `$ref` is a step's `globalRef` (`$S show`).
 | 3.1, 3.2 | Warn |
 | 4.1, 4.2 | Stop if keys don't land; otherwise Warn |
 | 5.1 to 5.4 | Stop |
+| 5.5 Settings pages an extension hides | Warn; its Collab half is an expected NOT RUN when Install asks for approval (not a Stop) |
 | 6.1, 6.2 | Stop if stray text is left in the input box; otherwise Warn |
 | 7.1 Phone launch | Stop on a crash |
 | 7.2 Phone connect and chat | Warn; NOT RUN only if the pairing itself fails |
@@ -425,6 +440,10 @@ PASS with the seconds since the send, or WARN.
 otherwise (say if it is the account: `ghostex accounts`). A message that could
 not be sent at all (the agent didn't start) shows as WARN with the send's
 error.
+**Ghostex's tools in Codex chats** (needs no Codex login; the Linux pass runs
+it too). In a terminal session, `(echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"visual_guide","arguments":{"topic":"pages"}}}'; sleep 20) | "$GHOSTEX_CLI_EXECUTABLE" tools mcp`.
+**Pass:** `"isError":false` and the visuals guide. **Stop** otherwise: every
+Ghostex tool is broken (13.8.0 shipped "Unknown gxserver command" on Linux).
 
 ### 3. Coordinators
 
@@ -448,9 +467,8 @@ coordinator list`) and the reply comes within 120 seconds. **Warn** otherwise.
    that folder) and sent `echo smoke-ok-4.1` with `send-text` and
    `send-enter`.
 2. `ghostex focus $ref` (keyboard focus to the pane), then type a second
-   command with real keys: `echo smoke-keys-4.1` (`spaceo_type` with submit, or
-   cua-driver `type_text` and `press_key` Return), so real keys are tested, not
-   only the CLI. Without SpaceO, `type_text` with only pid/window is refused
+   command with real keys, `echo smoke-keys-4.1`, using cua-driver
+   `type_text` and `press_key` Return. If pid/window alone is refused
    (`no_focused_text_input`); pass the token of the `AXTextArea "Terminal"`
    row (`get_window_state` query `Terminal`). Press Return with `press_key`
    on pid and window_id, not on that token (refused: "the addressed element
@@ -477,13 +495,13 @@ coordinator list`) and the reply comes within 120 seconds. **Warn** otherwise.
    stays blank after it is a **Warn**.
 2. Type `ghostex terminal` and press Return. A background click can't focus the
    address bar, but DuckDuckGo focuses its own search box, so the keys land
-   there; say which box you typed in. Without SpaceO the box isn't focused
-   by itself: `type_text` with x,y on DuckDuckGo's box (no element_token)
+   there. Say which box you typed in. If the box lacks focus,
+   `type_text` with x,y on DuckDuckGo's box (no element_token)
    pixel-focuses it in the background and types; check with `zoom`.
 3. **Pass:** every letter shows in the box (screenshot) and a results page loads
    with links (read its title or text). **Stop** if keys don't land; **Warn** if
    the page doesn't load (network). The native window title stays "Ghostex",
-   so `spaceo_wait_for window_title_contains` never fires; read the results
+   so read the results
    from a screenshot (the tab title and address bar change).
    When the network fails (an error page, or a screenshot that can't show
    whether results came), read the page through DevTools instead of guessing:
@@ -495,31 +513,29 @@ coordinator list`) and the reply comes within 120 seconds. **Warn** otherwise.
    `document.body.innerText` (results or the error). Report what it read:
    letters there and an error page is a **Warn** (network), not a Stop.
 
-### 5. Typing in fields (all Stop)
+### 5. Typing in fields (5.1 to 5.4 Stop) and Settings' hidden pages (5.5 Warn)
 
 Use `type_text` through cua-driver, then read the value back with
 `get_window_state` (`query`) or `verify_state`. If the field's value can't be
 read from the accessibility tree, compare a zoomed screenshot (`zoom`).
 
-**5.1 A Settings field.** Open Settings (`spaceo_menu ["Ghostex","Settings…"]`;
-if Ghostex takes activation and SpaceO pauses, `spaceo_session_resume` and open
-it again; on the 11.10.0 run it opened as window `[focused]` with no pause, so
-check `spaceo_list_windows` first). Without SpaceO: `invoke_menu
+**5.1 A Settings field.** Open Settings with `invoke_menu
 ["Ghostex","Settings…"]`; Settings is its own window (about 1188 by 876,
 `list_windows({pid})`), with a 24 by 24 companion window whose `Close`
 button closes it (Escape only clears the search). There is no General name box. The field that takes background
 focus is Settings' own search box (others, like Accounts > Name, need a real
-click). Type `smoke-field-5.1`.
-**Pass:** the same text reads back (`spaceo_find` TextField shows its value).
+click). Type `smoke-field-5.1`; when typing by token is refused ("focus
+unconfirmed", 13.8.0), `type_text` with x,y of the field works, here and in the
+terminal.
+**Pass:** the same text reads back in the TextField.
 Press Escape and check the old value is back.
 
 **5.2 A search box.** Type `term` into the sidebar search and `font` into
 Settings' search. **Pass:** each shows every letter and the list narrows. Clear
 both. The sidebar has no filter box of its own: its search is the Search
-palette, the sidebar's `Search (⌘P)` button (`spaceo_find "search"`), which
-opens on its Sessions tab with the box focused (a TextField labelled
-`Search sessions...`); Escape closes it. Without SpaceO (Ghostex not
-the active app, 11.11.0 run) this half can't be driven: pressing the button
+palette, opened with the sidebar's `Search (⌘P)` button. Its Sessions tab
+focuses `Search sessions...`. Escape closes it. When the app is inactive,
+the palette may close immediately. On the 11.11.0 run, pressing the button
 by accessibility opens the palette and it closes again at once; Cmd+P
 (`hotkey` on the main window) keeps it open, but cua-driver refuses to type
 into it (`window_not_key`: macOS still reports the main window as key), and
@@ -529,17 +545,17 @@ as stray text (clear them and check `read-session-chat-queue` `.draft`).
 although the field offers SetValue and a SetValue fires the same change
 event typing does (gpui-component `handle_accessibility_set_value`; the web
 build's mirror lists `Focus SetValue` on its text boxes); the cause wasn't
-found. **What works (11.11.1 run):** `hotkey` cmd+p on the main window,
-`list_windows({pid})` for the palette (about 692 by 510), then straight
-away `get_window_state({pid, window_id:<palette>, query:"Search sessions",
-tree_format:"elements"})`, `set_value({element_token, value:"term"})`: the
-box read back `term` and the list narrowed to matching sessions. Clear it
-with `set_value` `""` and close the palette with the `Close` button of its
-24 by 24 companion window. Don't try `type_text` first: it is still refused
-(`window_not_key`, also after a zero-length `drag` on the box) and the
-palette closes after the refusal. Report this half as PASS (AX SetValue,
-not keystrokes); Settings' search, the chat box (5.4) and the terminal
-(4.1) cover native typing.
+found. **What works (13.8.0 run, cua-driver 0.76.8):** on a dedicated test
+desktop, `bring_to_front` the test copy, `hotkey` cmd+p on its main window,
+`list_windows({pid})` for the palette's id (about 692 by 510; listing never
+closed it), then `press_key` one letter at a time with `delivery_mode:
+"foreground"` and `window_id` set to the palette's id. Capture the private
+display. The box shows the letters and the list narrows.
+`press_key escape` to the palette's id closes it. Foreground mode fronts the
+window you name before every key, so naming the main window closes the palette
+and the letters land in the terminal or chat. `get_window_state`, `type_text`
+and `set_value` on the palette all close it or are refused (the 11.11.1
+`set_value` route is gone).
 
 **5.3 An inline HTML page with inputs.**
 1. `$S page`: it writes the throwaway fixture `$W/smoke-page.html` (the
@@ -555,9 +571,8 @@ not keystrokes); Settings' search, the chat box (5.4) and the terminal
    window's web view (clicks, keys, Tab and the a/b shortcuts all do nothing),
    and neither does a DevTools click (`ghostex browser mcp`
    `ghostex_click`): it focuses the field in the page, not the native view.
-   This step needs foreground input on the main display (see the rules):
-   end any SpaceO session, `bring_to_front` the page window, click into the
-   box, type, click a choice, then give focus back. On the 11.9.0 run even
+   On a dedicated test desktop, focus the private page window, click into the
+   box, type and click a choice. On the 11.9.0 run even
    that delivered nothing to Ghostex (cua-driver's foreground clicks and
    keys didn't reach the chat box either, so the tool route, not the page,
    was at fault). OS-level input from the agent's own shell is no way out
@@ -596,6 +611,50 @@ not keystrokes); Settings' search, the chat box (5.4) and the terminal
 3. **Pass:** each time the box empties and the message shows in the transcript
    (`read-session-chat $ref --limit 6 --json`), and never stays on "sending".
 
+**5.5 Settings pages an extension hides** (Warn; user decision 2026-12-08,
+Q917 option C, after 12.13.0's smoke warned "Shared Chats and Default Apps
+aren't in Settings on a fresh home"). Two pages show only while their
+extension is on: **Shared Chats** while Collab is installed (CDXC:Collab
+2026-11-08 in `settings_modal/store.rs`) and **Default Apps** while the
+Experimental built-in extension `osIntegration` is on (setting
+`osIntegrationHidden`, true by default). Hidden on a fresh home is the
+design, so it is a **Pass**, never a warning, and a release's smoke brief
+must not list either page among the ones Settings shows.
+1. **The state first.** `ghostex settings get osIntegrationHidden --json`
+   (`current`, `currentSource`), and Collab's card in Settings > Extensions >
+   Built-in (it says Install, or Update/Uninstall when installed). On a fresh
+   home (a test copy) both are off; the user's real app may have either on.
+2. **Hidden while off.** Open Settings from the rail's gear and read the page
+   list (`get_window_state` with `query:"Shared Chats|Default Apps"`, plus the
+   screenshot). **Pass:** a page whose extension is off is not listed, and
+   one whose extension is on is. **Warn** otherwise.
+3. **Default Apps appears.** `$S add setting osIntegrationHidden` (saves the
+   value for the clean-up), then turn it on as a user does: Settings >
+   Extensions, Default Apps' switch (Experimental), pressed by its `query`
+   token. If no background press reaches the switch, `ghostex settings set
+   osIntegrationHidden false` and say so. **Pass:** Default Apps is in the
+   page list and opens.
+4. **Shared Chats appears** (a fresh home only: never install or uninstall
+   Collab in the user's real app, where Uninstall ends every share). Press
+   the Collab card's `Install` by its token. Install waits for the owner's
+   approval ("Approve on this computer or your phone to install Collab"),
+   and the smoke agent never answers an approval (the one exception is
+   7.2's pairing): leave it unanswered (it lapses, and the test server's
+   removal deletes it) and report this half `NOT RUN: Collab's install needs
+   the owner's approval`. That NOT RUN is expected and counts as neither a
+   Stop nor a Warn. If Collab installs without asking, `$S add collab`, and
+   **Pass:** Shared Chats is in the page list and opens.
+5. **The search row** (from the first release that ships
+   `apps/desktop/src/app/window/settings_modal/search_hits.rs`: `git log
+   --oneline <release point> -- <that file>` prints a commit; skip it
+   before). With Collab not installed, type `shared chats` into Settings'
+   search. **Pass:** a row with `Install Collab` shows under the search
+   field (don't press it).
+6. **Put back.** `$S cleanup` restores `osIntegrationHidden` (reset when it
+   was the default) and prints a by-hand line for Collab if it was
+   installed: Settings > Extensions > Collab > Uninstall (it never asks).
+   Check the page list once more: both back as in step 1.
+
 ### 6. Change the model in the chat view (picker, by cua-driver)
 
 Fixes `5b865f3db` (Claude) and `73f6975d9` (Codex), both in the next release.
@@ -613,7 +672,7 @@ change or the next message gets no answer.
 "Set model" line into the transcript; check the picker label and the reply
 model the check prints.
 
-The picker is a button `Model: <name>` (`spaceo_find "Model:"`); its list is a
+The picker is a button `Model: <name>`. Its list is a
 separate window with the models as MenuItems. Read that window with a query
 naming the models (`Fable|Opus|Sonnet|Haiku`, `GPT`): a query of
 `AXMenuItem` also returns the whole menu bar. Picking a model also changes the
@@ -795,8 +854,10 @@ Steps 2, 4.1 and 5 against a throwaway gxserver and the GPUI web build in headle
    longer than usual to load"): restart `ghostex web` for a new tab.
 2. Create Claude threads in a project folder Claude already trusts (the repo): in a new
    folder Claude stops at its own "trust this folder" prompt, which agents don't answer.
-   Since 2026-11-27 the test server has its own HOME and so no Claude login: a thread there
-   shows Claude's sign-in, so the reply checks are Warn (never `--real-home` for a login).
+   The test server has its own HOME and so no Claude login of its own; since 2026-12-08 its
+   Claude threads run on one of the user's saved cswap accounts through `cswap-bridge.sh
+   install auto` (see "Claude on a saved cswap account"; never `--real-home`). Without a ready
+   account a thread shows Claude's sign-in and the reply checks are Warn.
 3. Send messages by typing in the page's chat box: from an agent's shell the CLI refuses
    `agents send` and `send-session-chat-message` on the test server ("its session can't be
    identified", the 2026-11-19 guard).
@@ -808,14 +869,14 @@ Steps 2, 4.1 and 5 against a throwaway gxserver and the GPUI web build in headle
    the page's main thread pins at 100% after "Failed to poll device during resize: Timeout"
    (SwiftShader WebGL2; the real GPU path renders blank), so read replies with `ghostex
    read-session-chat` and screenshot only empty chats, the sidebar and terminals. The web build
-   has no Settings window and no Browser pane (5.1 and 4.2 NOT RUN there), and Ctrl+P goes to
-   a focused terminal.
+   has no Settings window and no Browser pane (5.1, 5.5 and 4.2 NOT RUN there), and Ctrl+P
+   goes to a focused terminal.
 
 **Stop rule for the Linux pass** (Main Coordinator's decision, 2026-11-20; the
 user can override it): the Mac's rule. A crash, or typing that doesn't land
 (4.1's typed or pasted line, 5.4's typing), stops the release, and every other
 Linux failure is a warning. The steps the web build doesn't have (4.2 Browser,
-5.1 Settings, 5.2 Search palette) are reported as `NOT RUN (web build)` and
+5.1 and 5.5 Settings, 5.2 Search palette) are reported as `NOT RUN (web build)` and
 don't count as a Stop; any other `NOT RUN` on a Linux Stop step counts as a
 Stop, as on the Mac. Report the Linux lines under the Mac's, each marked
 `Linux`.
@@ -826,8 +887,8 @@ Stop, as on the Mac. Report the Linux lines under the Mac's, each marked
 repo's.*
 
 Tried once for real on 2026-11-20 on M7-Desktop against the installed 11.12.0.
-SpaceO is macOS only, so the GUI parts run on a **throwaway portable copy** of
-the app on the main display, driven with background cua-driver (0.34) only. The
+Run the GUI parts on a **throwaway portable copy** on a dedicated test
+desktop, driven with background cua-driver (0.34) only. The
 user's own Ghostex window and sessions are never clicked, focused or typed into.
 Scripts: `.claude\skills\ghostex-release\scripts\windows\win-*.ps1` in the
 Ghostex checkout on that machine (run them from there or by full path; the
@@ -871,14 +932,24 @@ names below are those files).
   so read the result back) and `press_key` return/escape/backspace. What doesn't:
   key combinations (`hotkey ctrl+v` arrives as a plain `v`) and the sidebar's
   `Sidebar menu` button (its menu never opens from a press).
+- **The Search palette, menus and popups such as the Notifications bell need a
+  real mouse press** (13.7.0 run): a click tool that posts the press and then
+  hands the foreground back closes them again at once. Press them with a real
+  (foreground) mouse click while the user is idle, inside `win-keep-fg`, and
+  keep the burst short.
+- **The Notifications bell is off by default** (since 13.7.0). A step that
+  uses the bell first turns on Settings > Extensions > Notifications in the
+  test copy (and turns it back off before the clean up).
 
 **4.1 Terminal.** `create-session smoke-4.1-runN --start --project-id $P`,
 `send-text` and `send-enter`; the pane opens in the test window. Background
 `click` inside the pane (focuses it), `type_text "echo smoke-keys-4.1"`,
 `press_key return`. **Paste:** `win-clipboard.ps1 save <run>\clip`, then
 `win-clipboard.ps1 set "echo smoke-paste-4.1"`. `right_click` in the pane opens
-a "Ghostex Menu" window (Copy, Paste: empty-labelled MenuItems, Paste is the
-second). Press it by token, then `win-clipboard.ps1 restore <run>\clip`. Check
+the terminal menu with three rows, Copy, Paste and Select All (empty-labelled
+MenuItems; Paste is the second; a fourth, Add to Chat, shows only while text is
+selected). Press Paste by token (a real mouse press when the menu closes
+first, see above), then `win-clipboard.ps1 restore <run>\clip`. Check
 the restore by saving again and comparing (the PNG matched byte for byte), then
 `press_key return`. **Pass:** `read-text <id> --lines 20` shows
 `smoke-ok-4.1`, `smoke-keys-4.1` and `smoke-paste-4.1`.
@@ -897,8 +968,9 @@ Settings with its `Close` button (UIA).
 
 **5.2 Search boxes.** In Settings, `type_text "font"`. **Pass:** the value
 reads `font` and the page list narrows (four pages). Escape. **Search
-palette:** a background pixel `click` on the sidebar's search icon (about
-x 30, y 84) opens "Ghostex Quick Access". It takes the foreground, and it
+palette:** a real mouse press on the sidebar's search icon (about x 30, y 84;
+a background pixel `click` no longer keeps it open, 13.7.0) opens "Ghostex
+Quick Access". It takes the foreground, and it
 **closes as soon as it loses it**, so do it in one burst while the user is
 idle: click, `type_text "term"` on the palette's window, `get_window_state`
 (the `Search sessions...` Edit reads `term`), `press_key escape`, then give the
@@ -963,14 +1035,17 @@ retires the 5.3 page and any you added, closes the browser tabs you recorded
 (`$S add tab <port> <id>` with the DevTools target from `/json/list`: closing
 the target drops the tab and the split cleanly, since the tab's x isn't in the
 accessibility tree and File > Close Pane stays disabled), removes recorded
-projects, puts back any Claude or Codex default not already restored by
-`$S check 6.x`, and then checks none of those sessions still runs. It prints
+projects, puts back recorded settings (`$S add setting <key>`, 5.5), prints a
+by-hand line for a recorded Collab install (`$S add collab`), puts back any
+Claude or Codex default not already restored by `$S check 6.x`, on a test
+server with the cswap bridge removes the smoke's Claude transcripts from the
+real `~/.claude/projects` and the bridge itself (see "Claude on a saved cswap
+account"), and then checks none of those sessions still runs. It prints
 what it removed (keep the list for the report) and exits 1 if anything was
 left. Then, by hand: close the page window (its `Close` button is in the
 tree), restore the clipboard, put the window frame back from
-`$W/window-frame-before.txt`, and end the SpaceO session if you used one
-(`spaceo_session_destroy` with `keep_apps`; a hover tooltip left on its
-display blocks that until Ghostex next restarts). List what you removed in
+`$W/window-frame-before.txt`, close the test copy and remove only the
+test server and display you created. List what you removed in
 the report (AGENTS.md: "Clean up what you create to test").
 
 ## The report
@@ -982,9 +1057,11 @@ release report (step 10 of SKILL.md). One line per step, and a verdict first.
 Smoke test for X.Y.Z: PASS | PASS WITH WARNINGS | STOP
 Release point: <commit>   App: rebuilt <time>, dev build / optimized   Run: N   Took: NN min
 Typecheck: PASS, all-targets check: PASS (before the rebuild)   Models: Claude <model>, Codex <model>
+Claude account: real accounts | #N <email> (cswap bridge on the test server)
 2.1 PASS  smoke-ok-2.1 9 s after the send
 2.2 WARN  no smoke-ok-2.2 120 s after the send (account #2 at its limit)
 ...
+5.5 PASS  hidden on a fresh home; Default Apps appears when on; Collab half NOT RUN (needs the owner's approval)
 6.2 PASS
 7 (phone), Windows, Linux: <their lines, or NOT RUN: why>
 Crashes: none | <step, file or panic line>

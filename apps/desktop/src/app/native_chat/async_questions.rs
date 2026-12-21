@@ -20,6 +20,8 @@ pub(super) struct AsyncAnswerEcho {
     seen: String,
     pub(super) references: Vec<super::composer_references::ComposerReference>,
     pub(super) reference_draft: Option<String>,
+    /// The Broadcast mode mask the references were parsed under (`composer_references::mask_key`).
+    pub(super) reference_mask: Option<u64>,
     pub(super) pending: usize,
     pub(super) error: Option<String>,
     pub(super) hovered_image: Option<String>,
@@ -35,9 +37,11 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let key = self.snapshot["asyncQuestions"]["question"]["key"]
+            .as_str()?
+            .to_owned();
         let state = self.snapshot["asyncQuestions"].clone();
         let question = &state["question"];
-        let key = question["key"].as_str()?.to_owned();
         let s = p.scale;
         let collapsed = state["collapsed"] == true;
         let count = state["count"].as_u64().unwrap_or(1);
@@ -126,7 +130,7 @@ impl NativeChatView {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .rounded(px(16.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
             .border_1()
             .border_color(p.input_border)
             .bg(p.card_background)
@@ -341,7 +345,7 @@ impl NativeChatView {
                             ])
                         })
                         // CDXC:SessionChat 2026-09-12 DECISION: User: the async question answer textarea must be rounded too.
-                        .rounded(px(12.0 * s))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
                         .bg(p.background)
                         .px(px(10.0 * s))
                         .py(px(8.0 * s))
@@ -351,7 +355,12 @@ impl NativeChatView {
                 ),
         );
         if let Some(error) = self.async_answer_echo.error.clone() {
-            body = body.child(div().flex_shrink_0().text_color(rgb(0xef4444)).child(error));
+            body = body.child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(rgb(0xef4444))
+                    .child(crate::app::screenshot_mode::masked_string(error)),
+            );
         }
         if let Some(error) = state["error"].as_str().filter(|value| !value.is_empty()) {
             body = body.child(
@@ -398,7 +407,7 @@ impl NativeChatView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(8.0 * s))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
                         .when(disabled, |button| button.opacity(0.5))
                         .when(!disabled, |button| {
                             button

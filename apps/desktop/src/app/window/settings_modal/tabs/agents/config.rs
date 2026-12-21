@@ -1,22 +1,24 @@
-//! The Defaults card of Settings > Agents: Remember the agent you pick, Default Prompt Agent, Title Generation Agent (the exact
-//! command in its info tooltip) and Custom Title Command. Agent approvals, Never stop for approvals
+//! Settings > Agents' Agent roles card at the top of the page (Default agent in default_agent.rs,
+//! the agent for Ghostex's own prompts, Quick tasks
+//! model with the exact command in its info tooltip, Custom Title Command, Remember the agent you
+//! pick; CDXC:Settings 2026-12-09 in packages/settings-catalog/src/pages/agents.rs) and the
+//! Defaults card below the agents (Lean Codex workers, Compact chats above). Agent approvals, Never stop for approvals
 //! and Trust project folders automatically moved to Settings > Permissions on 2026-12-06
 //! (CDXC:Permissions in packages/settings-catalog/src/permission_level.rs).
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
     PageAction, RowSpec, SELECT_WIDTH, home_secret_folders_field, reset_key, select_field,
-    setting_row, settings_section, settings_select, static_note, text_field, toggle_field,
-    toggle_field_with,
+    setting_row, settings_section, settings_select, static_note, toggle_field, toggle_field_with,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_setting};
 use super::AgentsTab;
-use super::model::{
-    agents_from_hud, resolve_title_generation_command, title_generation_options,
-    title_generation_preview,
-};
+use super::default_agent::PROMPT_AGENT_LABEL;
+use super::model::agents_from_hud;
 use super::select::DropdownOption;
 
+/// The Agent roles card's section (packages/settings-catalog/src/pages/agents.rs).
+pub(super) const AGENT_ROLES: &str = "agentRoles";
 /// The Advanced fold's section and its rows.
 pub(super) const AGENTS_ADVANCED: &str = "agentsAdvanced";
 const READ_AGENT_LIVE_STATUS: &str = "readAgentLiveStatus";
@@ -40,10 +42,7 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 const DEFAULT_PROMPT_AGENT: &str = "defaultPromptAgentId";
-const TITLE_AGENT: &str = "sessionTitleGenerationAgent";
-const CUSTOM_TITLE_COMMAND: &str = "customSessionTitleGenerationCommand";
 const SHOW_ON_ALL_SPACES: &str = "chiefShowOnAllSpaces";
-const CONFIRM_NEW_CHAT: &str = "chiefConfirmNewChat";
 /// Whether Chief of Staff adds GBots without asking (server/src/server/security_gates.rs).
 const CHIEF_ADDS_GBOTS: &str = "gbotsChiefAddsOnItsOwn";
 const HOME_SECRET_FOLDERS: &str = "homeSecretFolders";
@@ -80,31 +79,35 @@ fn reset_to(key: &'static str) -> PageAction<AgentsTab> {
 }
 
 impl AgentsTab {
-    pub(super) fn render_config(
+    /// The Agent roles card at the top of the page.
+    pub(super) fn render_agent_roles(
         &mut self,
         p: &SettingsPalette,
         search: &TabSearch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let section = search.section("config");
+        let section = search.section(AGENT_ROLES);
         let (values, agents) = {
             let store = self.store.read(cx);
             (store.values(), agents_from_hud(store.hud()))
         };
         let mut rows: Vec<AnyElement> = Vec::new();
-        if should_show_setting(&section, NEW_SESSION_AGENT_SCOPE, None) {
+        // The Default agent, the agent for Ghostex's own prompts, then the Quick tasks model, then how a pick is remembered
+        // (the order of the user's pick, Q975 option A).
+        let mut scope_row: Option<AnyElement> = None;
+        if should_show_setting(&section, NEW_SESSION_AGENT_SCOPE, self.row_tier) {
             let options =
                 settings_catalog().options(module::SETTINGS, "NEW_SESSION_AGENT_SCOPE_OPTIONS");
             let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
             let scope = values.choice(NEW_SESSION_AGENT_SCOPE, &allowed);
-            rows.push(select_field(
+            scope_row = Some(select_field(
                 self,
                 p,
                 NEW_SESSION_AGENT_SCOPE,
                 RowSpec::new("Remember the agent you pick")
                     .description(
-                        "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts the agent you picked last.",
+                        "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your Default agent.",
                     )
                     .modified(scope != default_text(NEW_SESSION_AGENT_SCOPE)),
                 Some(reset_to(NEW_SESSION_AGENT_SCOPE)),
@@ -118,8 +121,12 @@ impl AgentsTab {
                 cx,
             ));
         }
-        if should_show_setting(&section, "defaultPromptAgent", None) {
-            let description = "Choose the agent used by Git helper prompts, project board Start Work, and the default worktree first-prompt selection.";
+        if should_show_setting(&section, super::default_agent::DEFAULT_AGENT, self.row_tier) {
+            rows.extend(self.render_default_agent(p, &values, &agents, window, cx));
+        }
+        if should_show_setting(&section, "defaultPromptAgent", self.row_tier) {
+            let description = "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with Default agent until you pick another one here.";
+            let default_agent = values.string(super::default_agent::DEFAULT_AGENT);
             let prompt_options: Vec<DropdownOption> = agents
                 .iter()
                 .filter(|agent| {
@@ -130,12 +137,17 @@ impl AgentsTab {
                 })
                 .map(|agent| {
                     let name = agent.name.trim();
+                    let name = if name.is_empty() {
+                        agent.agent_id.clone()
+                    } else {
+                        name.to_string()
+                    };
                     DropdownOption::plain(
                         agent.agent_id.clone(),
-                        if name.is_empty() {
-                            agent.agent_id.clone()
+                        if agent.agent_id == default_agent {
+                            format!("Default ({name})")
                         } else {
-                            name.to_string()
+                            name
                         },
                     )
                 })
@@ -144,8 +156,8 @@ impl AgentsTab {
                 rows.push(setting_row(
                     p,
                     "defaultPromptAgent",
-                    RowSpec::new("Default Prompt Agent").description(
-                        "Configure at least one CLI agent before selecting a default prompt agent.",
+                    RowSpec::new(PROMPT_AGENT_LABEL).description(
+                        "Configure at least one CLI agent before selecting the agent for Ghostex's own prompts.",
                     ),
                     None,
                     static_note(p, "Not available", true),
@@ -214,86 +226,45 @@ impl AgentsTab {
                 rows.push(setting_row(
                     p,
                     "defaultPromptAgent",
-                    RowSpec::new("Default Prompt Agent")
+                    RowSpec::new(PROMPT_AGENT_LABEL)
                         .description(description)
-                        .modified(raw != default),
-                    Some(reset_to(DEFAULT_PROMPT_AGENT)),
+                        .modified(if default_agent.is_empty() {
+                            raw != default
+                        } else {
+                            raw != default_agent
+                        }),
+                    Some(Rc::new(move |page: &mut Self, _window, cx| {
+                        let reset = if default_agent.is_empty() {
+                            default_text(DEFAULT_PROMPT_AGENT)
+                        } else {
+                            default_agent.clone()
+                        };
+                        page.save(DEFAULT_PROMPT_AGENT, json!(reset), cx);
+                    })),
                     control,
                     cx,
                 ));
             }
         }
-        let options = title_generation_options();
-        let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
-        let title_agent = values.choice(TITLE_AGENT, &allowed);
-        // CDXC:Settings 2026-11-27: Custom Title Command is a Power User Flag that stays under this
-        // row, so Custom is offered only while the page's Power User Flags show (or is picked).
-        let flags_shown = self
-            .store
-            .read(cx)
-            .power_user_flags_shown(super::super::super::model::SettingsTabId::Agents);
-        // Only agents that are on are offered (the saved choice stays listed so it still shows).
-        let options: Vec<SettingOption> = options
-            .into_iter()
-            .filter(|option| {
-                (option.value == "custom" && flags_shown)
-                    || option.value == title_agent
-                    || agents.iter().any(|agent| agent.agent_id == option.value)
-            })
-            .collect();
-        if should_show_setting(&section, "titleGenerationAgent", None) {
-            let custom = values.string(CUSTOM_TITLE_COMMAND);
-            let command = resolve_title_generation_command(&title_agent, &agents, &custom);
-            let preview = title_generation_preview(&title_agent, command.as_deref());
-            // CDXC:SessionTitles 2026-09-09 DECISION (agents.tsx): the exact command lives in this row's info tooltip; there is no preview area.
-            let description = format!(
-                "Choose the headless agent Ghostex uses for first-prompt session title generation.\n\nCommand Ghostex sends:\n{preview}"
-            );
-            rows.push(select_field(
-                self,
-                p,
-                TITLE_AGENT,
-                RowSpec::new("Title Generation Agent")
-                    .description(description)
-                    .modified(title_agent != default_text(TITLE_AGENT)),
-                Some(reset_to(TITLE_AGENT)),
-                &options,
-                &title_agent,
-                None,
-                |page: &mut Self, value, _window, cx| page.save(TITLE_AGENT, json!(value), cx),
-                window,
-                cx,
-            ));
+        rows.extend(scope_row);
+        if rows.is_empty() {
+            return None;
         }
-        if title_agent == "custom" && should_show_setting(&section, "customTitleCommand", None) {
-            let value = values.string(CUSTOM_TITLE_COMMAND);
-            let description = if ghostex_gx_core::title_command_runs_agy(&value) {
-                format!(
-                    "Run this command with the title prompt on stdin. It should print only the title.\n\n{}",
-                    ghostex_gx_core::TITLE_COMMAND_AGY_REFUSAL
-                )
-            } else {
-                "Run this command with the title prompt on stdin. It should print only the title."
-                    .to_string()
-            };
-            rows.push(text_field(
-                self,
-                p,
-                CUSTOM_TITLE_COMMAND,
-                RowSpec::new("Custom Title Command")
-                    .description(description)
-                    .dependent()
-                    .modified(value != default_text(CUSTOM_TITLE_COMMAND)),
-                Some(reset_to(CUSTOM_TITLE_COMMAND)),
-                &value,
-                Some("title-generator"),
-                None,
-                None,
-                window,
-                cx,
-            ));
-        }
-        if should_show_setting(&section, LEAN_CODEX_WORKERS, None) {
+        settings_section(p, "Agent roles", None, None, rows)
+    }
+
+    /// The Defaults card below the agent list.
+    pub(super) fn render_config(
+        &mut self,
+        p: &SettingsPalette,
+        search: &TabSearch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let section = search.section("config");
+        let values = self.store.read(cx).values();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if should_show_setting(&section, LEAN_CODEX_WORKERS, self.row_tier) {
             rows.push(toggle_field(
                 self,
                 p,
@@ -310,7 +281,7 @@ impl AgentsTab {
         // CDXC:AgentProviders 2026-11-30 DECISION in idle_compaction.rs (Q290): the size every
         // agent shares sits here, with the page's other every-agent choices; each agent's row has
         // its own that inherits it.
-        if should_show_setting(&section, COMPACT_CHATS_ABOVE, None) {
+        if should_show_setting(&section, COMPACT_CHATS_ABOVE, self.row_tier) {
             let options = settings_catalog()
                 .options(module::SETTINGS, "CLAUDE_IDLE_COMPACT_MIN_TOKENS_OPTIONS");
             let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
@@ -335,6 +306,9 @@ impl AgentsTab {
                 cx,
             ));
         }
+        if rows.is_empty() {
+            return None;
+        }
         settings_section(p, "Defaults", None, None, rows)
     }
 
@@ -353,7 +327,7 @@ impl AgentsTab {
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): only matters with Spaces on.
         let spaces_on =
             ghostex_settings_catalog::spaces::enabled_with(|key| values.value(key).as_bool());
-        if spaces_on && should_show_setting(&section, SHOW_ON_ALL_SPACES, None) {
+        if spaces_on && should_show_setting(&section, SHOW_ON_ALL_SPACES, self.row_tier) {
             rows.push(toggle_field(
                 self,
                 p,
@@ -365,24 +339,12 @@ impl AgentsTab {
                 cx,
             ));
         }
-        if should_show_setting(&section, CONFIRM_NEW_CHAT, None) {
-            rows.push(toggle_field(
-                self,
-                p,
-                CONFIRM_NEW_CHAT,
-                RowSpec::new("Ask before New Chat").description(
-                    "Ask before New Chat or Change Agent starts a new chat with Ghostex AI. Your earlier chats stay under Ghostex AI either way.",
-                ),
-                values.bool(CONFIRM_NEW_CHAT),
-                cx,
-            ));
-        }
         // Shown while GBots are on.
         let gbots_on = ghostex_settings_catalog::built_in_extensions::on_with(
             ghostex_settings_catalog::built_in_extensions::GBOTS,
             |key| values.value(key).as_bool(),
         );
-        if gbots_on && should_show_setting(&section, CHIEF_ADDS_GBOTS, None) {
+        if gbots_on && should_show_setting(&section, CHIEF_ADDS_GBOTS, self.row_tier) {
             rows.push(toggle_field(
                 self,
                 p,
@@ -394,7 +356,7 @@ impl AgentsTab {
                 cx,
             ));
         }
-        if should_show_setting(&section, HOME_SECRET_FOLDERS, None) {
+        if should_show_setting(&section, HOME_SECRET_FOLDERS, self.row_tier) {
             let value = values.value(HOME_SECRET_FOLDERS);
             let default = settings_catalog()
                 .default_value(HOME_SECRET_FOLDERS)
@@ -425,7 +387,7 @@ impl AgentsTab {
     }
 
     /// The Agent configs section in the Power User Flags fold at the bottom of the page: Read live
-    /// status from Claude Code and Cursor (CDXC:AgentHooks 2026-11-18), Use agent hooks, Tell agents
+    /// status from Claude Code (CDXC:AgentHooks 2026-11-18), Use agent hooks, Tell agents
     /// about Ghostex, Claude task list and Install the hook when I turn on an agent (CDXC:Settings
     /// 2026-11-27 in packages/settings-catalog/src/pages/agents.rs).
     pub(super) fn render_agents_advanced(
@@ -445,8 +407,8 @@ impl AgentsTab {
                 self,
                 p,
                 READ_AGENT_LIVE_STATUS,
-                RowSpec::new("Read live status from Claude Code and Cursor").description(
-                    "Claude Code and Cursor hand their live model, effort, fast mode, context, cost and 5h / 7d limits only to a status line command, so the chat needs this to show them. Ghostex adds a small one to their settings: it keeps your own status line, draws nothing of its own in Claude, and does nothing outside Ghostex. It also adds the model to Codex's footer when you listed your own footer items. Off, Ghostex removes it and puts your own command back: the chat's model and effort update only after the next reply, fast mode, cost and More details stay empty, and limits show only for saved accounts.",
+                RowSpec::new("Read live status from Claude Code").description(
+                    "Claude Code sends its live model, effort, fast mode, context, cost and 5h / 7d limits only to a status line command, so the chat needs this to show them. Ghostex adds a small one to its settings: it keeps your own status line, draws nothing of its own in Claude, and does nothing outside Ghostex. It also adds the model to Codex's footer when you listed your own footer items. Off, Ghostex removes it and puts your own command back: the chat's model and effort update only after the next reply, fast mode, cost and More details stay empty, and limits show only for saved accounts.",
                 ),
                 values.bool(READ_AGENT_LIVE_STATUS),
                 cx,

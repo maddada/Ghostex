@@ -255,7 +255,7 @@ fn order_kind(
     sort_pinned(rows, &mut pinned, pinned_order);
     sort_autopilot(rows, &mut autopilot);
     // CDXC:Sidebar 2026-12-05 DECISION:
-    // User (Q473, "yes, as built" with the review's bugs fixed; Q474 both places): Settings > Sidebar & Sessions' Session order (`projectSessionOrder`, also in Sort & Filter) orders the Project sidebar's Working and Sessions by Recent activity (`sort_by_activity`, the default), Alphabetical, Created (newest first) or Manual (the dragged `sidebarOrder`, a new session first). Only Recent activity keeps the 10-minute New bucket: under Alphabetical and Created a new session takes its place in that order at once, and Manual never moves a row on its own. Pinned, Drafts, Autopilot, Parked and Snoozed keep their own order. Supersedes the 2026-12-03 WHY.
+    // User (Q473, "yes, as built" with the review's bugs fixed; Q474 both places): Settings > Sessions' Session order (`projectSessionOrder`, also in Sort & Filter) orders the Project sidebar's Working and Sessions by Recent activity (`sort_by_activity`, the default), Alphabetical, Created (newest first) or Manual (the dragged `sidebarOrder`, a new session first). Only Recent activity keeps the 10-minute New bucket: under Alphabetical and Created a new session takes its place in that order at once, and Manual never moves a row on its own. Pinned, Drafts, Autopilot, Parked and Snoozed keep their own order. Supersedes the 2026-12-03 WHY.
     // SEE-ALSO: unified_sidebar/build.rs `unified_session_cmp` (same title comparison).
     if sort_by_last_activity || manual {
         for section in [&mut working, &mut other] {

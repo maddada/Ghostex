@@ -7,7 +7,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::row::{CONTROL_HEIGHT, PageAction, RowSpec, setting_row, settings_icon, tooltip_text};
-use super::{FieldStates, SettingsPage, icon};
+use super::{FieldStates, SettingsPage};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Context, FocusHandle, InteractiveElement as _,
@@ -36,14 +36,24 @@ impl FieldStates {
     }
 }
 
-fn toggle_select<V: SettingsPage>(
+/// Selects only need local widget state. Private editors never touch the Settings store.
+pub(crate) trait SelectOwner: Sized + 'static {
+    fn select_fields(&mut self) -> &mut FieldStates;
+}
+impl<V: SettingsPage> SelectOwner for V {
+    fn select_fields(&mut self) -> &mut FieldStates {
+        self.field_states()
+    }
+}
+
+fn toggle_select<V: SelectOwner>(
     page: &mut V,
     id: &SharedString,
     selected: Option<usize>,
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
-    let states = page.field_states();
+    let states = page.select_fields();
     if states.open_select.as_ref().is_some_and(|open| open != id) {
         states.close_select();
     }
@@ -55,8 +65,8 @@ fn toggle_select<V: SettingsPage>(
     cx.notify();
 }
 
-fn close_select<V: SettingsPage>(page: &mut V, cx: &mut Context<V>) {
-    page.field_states().close_select();
+fn close_select<V: SelectOwner>(page: &mut V, cx: &mut Context<V>) {
+    page.select_fields().close_select();
     cx.notify();
 }
 
@@ -64,7 +74,7 @@ fn close_select<V: SettingsPage>(page: &mut V, cx: &mut Context<V>) {
 /// User: select rows carry no check mark. The selected row is marked by a different background instead, so the popup can match the trigger width exactly.
 /// The trigger and, while open, its popup. `on_change` runs with the chosen option's value.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select<V: SettingsPage>(
+pub(crate) fn settings_select<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
@@ -96,10 +106,43 @@ pub(crate) fn settings_select<V: SettingsPage>(
 /// A select's change handler, shared by the trigger's keys and every popup row.
 type SelectChange<V> = Rc<dyn Fn(&mut V, String, &mut Window, &mut Context<V>)>;
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn settings_select_in_dialog<V: SelectOwner>(
+    page: &mut V,
+    p: &SettingsPalette,
+    id: impl Into<SharedString>,
+    options: &[SettingOption],
+    value: &str,
+    width: Option<f32>,
+    disabled: bool,
+    disabled_reason: Option<SharedString>,
+    on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    settings_select_shared(
+        page,
+        p,
+        id.into(),
+        options,
+        None,
+        &[],
+        None,
+        value,
+        width,
+        disabled,
+        disabled_reason,
+        3,
+        Rc::new(on_change),
+        window,
+        cx,
+    )
+}
+
 /// [`settings_select`] where each option may carry a muted description line beneath its label.
 /// Used for Settings > Agents > Permission mode so each approval mode explains what it does.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_described<V: SettingsPage>(
+pub(crate) fn settings_select_described<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
@@ -126,6 +169,7 @@ pub(crate) fn settings_select_described<V: SettingsPage>(
         width,
         disabled,
         disabled_reason,
+        1,
         Rc::new(on_change),
         window,
         cx,
@@ -137,7 +181,7 @@ pub(crate) fn settings_select_described<V: SettingsPage>(
 ///
 /// CDXC:Release 2026-10-22 WHY: the body lives in `settings_select_shared`, generic over the page only; generic over the change handler too it was copied into the release binary once per call site (11 copies plus 12 inlined into `select_field`, about 0.29 MB).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_with_unavailable<V: SettingsPage>(
+pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
@@ -163,6 +207,7 @@ pub(crate) fn settings_select_with_unavailable<V: SettingsPage>(
         width,
         disabled,
         disabled_reason,
+        1,
         Rc::new(on_change),
         window,
         cx,
@@ -172,7 +217,7 @@ pub(crate) fn settings_select_with_unavailable<V: SettingsPage>(
 /// [`settings_select`] whose open list ends with a quiet line that can't be picked (`footer`):
 /// Settings › Dictation's machine picker says "Only connected machines shown" there.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_with_footer<V: SettingsPage>(
+pub(crate) fn settings_select_with_footer<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
@@ -196,6 +241,7 @@ pub(crate) fn settings_select_with_footer<V: SettingsPage>(
         width,
         false,
         None,
+        1,
         Rc::new(on_change),
         window,
         cx,
@@ -203,7 +249,7 @@ pub(crate) fn settings_select_with_footer<V: SettingsPage>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn settings_select_shared<V: SettingsPage>(
+fn settings_select_shared<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: SharedString,
@@ -215,21 +261,22 @@ fn settings_select_shared<V: SettingsPage>(
     width: Option<f32>,
     disabled: bool,
     disabled_reason: Option<SharedString>,
+    popup_priority: usize,
     on_change: SelectChange<V>,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let unavailable: Vec<String> = unavailable.to_vec();
     let selected = options.iter().position(|option| option.value == value);
-    if page.field_states().pending_open_select.as_ref() == Some(&id) {
-        page.field_states().pending_open_select = None;
+    if page.select_fields().pending_open_select.as_ref() == Some(&id) {
+        page.select_fields().pending_open_select = None;
         toggle_select(page, &id, selected, window, cx);
     }
     let label = selected
         .map(|index| ghostex_i18n::tr(&options[index].label).to_string())
         .unwrap_or_else(|| value.to_string());
     let (open, focus, trigger_bounds, highlight) = {
-        let state = page.field_states().select_state(&id, cx);
+        let state = page.select_fields().select_state(&id, cx);
         (
             state.select.open,
             state.focus.clone(),
@@ -267,11 +314,7 @@ fn settings_select_shared<V: SettingsPage>(
         .gap(px(6.0))
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused || open {
-            p.focus_border
-        } else {
-            p.hairline
-        }))
+        .border_color(hsla(if focused || open { p.muted } else { p.hairline }))
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .line_height(px(20.0))
@@ -290,7 +333,7 @@ fn settings_select_shared<V: SettingsPage>(
                 .on_key_down(cx.listener(move |page, event: &KeyDownEvent, window, cx| {
                     let key = event.keystroke.key.as_str();
                     let count = key_options.len();
-                    let state = page.field_states().select_state(&key_id, cx);
+                    let state = page.select_fields().select_state(&key_id, cx);
                     if !state.select.open {
                         if matches!(key, "enter" | "space" | "down" | "up") {
                             cx.stop_propagation();
@@ -320,7 +363,7 @@ fn settings_select_shared<V: SettingsPage>(
                     let key = if key == "space" { "enter" } else { key };
                     match state.select.handle_key(key, count) {
                         ModalSelectKey::Choose(index) => {
-                            page.field_states().open_select = None;
+                            page.select_fields().open_select = None;
                             if let Some(value) = key_options
                                 .get(index)
                                 .filter(|value| !key_unavailable.contains(value))
@@ -330,8 +373,8 @@ fn settings_select_shared<V: SettingsPage>(
                             }
                         }
                         ModalSelectKey::Consumed => {
-                            if !page.field_states().select_state(&key_id, cx).select.open {
-                                page.field_states().open_select = None;
+                            if !page.select_fields().select_state(&key_id, cx).select.open {
+                                page.select_fields().open_select = None;
                             }
                         }
                         ModalSelectKey::Ignored => {}
@@ -348,7 +391,7 @@ fn settings_select_shared<V: SettingsPage>(
                 .text_ellipsis()
                 .child(label),
         )
-        .child(settings_icon(icon::SELECTOR, 16.0, p.muted).flex_shrink_0());
+        .child(settings_icon(super::SELECT_CHEVRON, 16.0, p.muted).flex_shrink_0());
     let wrapper = div()
         .flex_shrink_0()
         .when_some(width, |this, width| this.w(px(width)))
@@ -462,22 +505,21 @@ fn settings_select_shared<V: SettingsPage>(
         let selected_offset = selected.unwrap_or(0) as f32 * POPUP_ROW_HEIGHT;
         (
             bounds.origin.x,
-            bounds.origin.y - px(6.0) - px(selected_offset),
+            bounds.origin.y - px(7.0) - px(selected_offset),
         )
     };
     let max_height = (window.viewport_size().height - px(16.0)).max(px(0.0));
-    let popup = v_flex()
+    let list = v_flex()
+        .id(SharedString::from(format!("{id}-popup-list")))
+        .w_full()
+        .max_h(max_height - px(2.0))
+        .overflow_y_scroll()
+        .p(px(6.0));
+    let popup = super::settings_menu_panel(&p, div())
         .id(SharedString::from(format!("{id}-popup")))
         .occlude()
         .w(popup_width)
         .max_h(max_height)
-        .overflow_y_scroll()
-        .p(px(4.0))
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(p.popup_border))
-        .bg(hsla(p.popup_background))
-        .shadow_md()
         .font_family(SETTINGS_FONT)
         .on_mouse_down_out(
             cx.listener(move |page, event: &MouseDownEvent, _window, cx| {
@@ -487,8 +529,7 @@ fn settings_select_shared<V: SettingsPage>(
                 close_select(page, cx);
             }),
         )
-        .children(rows)
-        .when_some(footer, |this, footer| {
+        .child(list.children(rows).when_some(footer, |this, footer| {
             this.child(
                 div()
                     .w_full()
@@ -501,7 +542,7 @@ fn settings_select_shared<V: SettingsPage>(
                     .text_color(hsla(p.muted))
                     .child(footer),
             )
-        });
+        }));
     wrapper
         .child(
             deferred(
@@ -511,7 +552,7 @@ fn settings_select_shared<V: SettingsPage>(
                     .snap_to_window_with_margin(px(8.0))
                     .child(popup),
             )
-            .with_priority(1),
+            .with_priority(popup_priority),
         )
         .into_any_element()
 }

@@ -2,9 +2,9 @@
 //! around it and a hairline border, on every desktop platform. The elements that
 //! draw it are in `app/element/work_area_frame.rs`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use gpui::{BoxShadow, Hsla, Pixels, Point, point, px};
+use gpui::{BoxShadow, Hsla, Pixels, Point, point, px, rgb};
 
 use crate::app::helpers::*;
 
@@ -28,11 +28,14 @@ pub(crate) fn work_area_card_notch_tab_color() -> Hsla {
 
 /// The gutter between the card and the window's edges (and the sidebar), in points.
 ///
+/// CDXC:Workarea 2026-12-12 DECISION:
+/// User: "please remove framed/floating sidebar choice fully from the app everywhere. framed is the only choice from now on". The Floating sidebar layout (the sidebar as a card over a flat work area) and its Settings > Window & Layout > Layout choice (`windowLayout`) are gone on the desktop, the web build and in onboarding; the framed work area card is the only look, and a `windowLayout` left in a settings file is ignored. Supersedes the 2026-11-25 decisions that added Floating sidebar as a choice.
+///
 /// CDXC:Workarea 2026-11-20 DECISION:
 /// User: "let's remove the mode where we don't frame the main area of the product please. make it framed for everyone and remove the code where it's not framed". The work area is always a card inside the frame, on macOS, Linux and Windows, with the sidebar shown or hidden, windowed and in full screen. The Frame the work area setting (`workAreaFrame`) is gone with its edge-to-edge look; a `workAreaFrame` left in a settings file is ignored. Supersedes the 2026-11-05 opt-in (GitHub issue #407), the 2026-11-08 default for new installs that kept existing files unframed, and the 2026-11-15 per-platform switch.
 ///
 /// CDXC:Workarea 2026-11-05 WHY:
-/// The gutter is 6pt on every side, enough to read the card as its own surface without taking room from the work area. The card's radius is the window's corner radius less the gutter (10.5pt), so the two corners run at the same distance, and it stays 10.5pt in full screen, where the window has no corner; what sits inside the card's 1pt border rounds at 9.5pt. The border is the chrome ink at 6% in dark mode and under dark glass and the theme's divider line in light mode, and the shadow is light. The card keeps its background and the glass keeps its tints, and the frame stays with the sidebar hidden and in full screen. Linux keeps the same 10.5pt card radius although its windows are usually square (Omarchy's Hyprland rounds them 0) or rounded by the compositor: the card is its own surface inside the window, and one radius keeps the panes and pages that round to it identical on every platform. The work area's web pages are clipped to the card's corners on every platform: a layer mask on macOS, an XShape on each page's X11 window on Linux, a rounded window region on each page's HWND on Windows.
+/// The gutter is 6pt on every side, enough to read the card as its own surface without taking room from the work area. The card's radius is the window's corner radius less the gutter (10.5pt), so the two corners run at the same distance, and it stays 10.5pt in full screen, where the window has no corner; what sits inside the card's 1pt border rounds at 9.5pt. The border is the frame's opaque line colour (CDXC:Workarea 2026-12-08 on `work_area_frame_border_color`), and the shadow is light. The card keeps its background and the glass keeps its tints, and the frame stays with the sidebar hidden and in full screen. Linux keeps the same 10.5pt card radius although its windows are usually square (Omarchy's Hyprland rounds them 0) or rounded by the compositor: the card is its own surface inside the window, and one radius keeps the panes and pages that round to it identical on every platform. The work area's web pages are clipped to the card's corners on every platform: a layer mask on macOS, an XShape on each page's X11 window on Linux, a rounded window region on each page's HWND on Windows.
 /// SEE-ALSO: app/element/work_area_frame.rs (the card and its glass gutter), app/element/window_corner_pane.rs (panes round to the card), native/macos/GpuiWindowCorners.h, cef/linux_x11.rs and cef/windows.rs (web pages clip to the card).
 pub(crate) const WORK_AREA_FRAME_MARGIN: f32 = 6.0;
 
@@ -47,46 +50,22 @@ pub(crate) const WORK_AREA_FRAME_RADIUS: f32 = 16.5 - WORK_AREA_FRAME_MARGIN;
 pub(crate) const WORK_AREA_FRAME_INNER_RADIUS: f32 =
     WORK_AREA_FRAME_RADIUS - WORK_AREA_FRAME_BORDER;
 
-/// Whether the window uses the Floating sidebar layout (`windowLayout`).
-static FLOATING_SIDEBAR: AtomicBool = AtomicBool::new(false);
-
-/// Reads `windowLayout`: Framed work area (the default) or Floating sidebar.
-///
-/// CDXC:Workarea 2026-11-25 DECISION:
-/// User: "re design the layout the sidebar is floting and the chat is back inverted of current layout", then, told it goes against the 2026-11-20 decision below ("make it framed for everyone"), chose "Floating sidebar as default" with the framed work area kept as an option. Settings > Window & Layout > Layout (`windowLayout`): Floating sidebar (the default until the decision below) draws the sidebar as the card, inset by the gutter with the card's radius and border, and the work area flat behind it, running to the window's right and bottom edges with no border, its panes and web pages square; the gutter around the sidebar and the rail take the work area's colour (under glass and art its tint, `work_area_frame_glass_gutter`). Framed work area is the 2026-11-20 look.
-/// CDXC:Workarea 2026-11-25 DECISION:
-/// User, when PR 757 was merged: "please let's not change the default for people who install the app newly, i like my current default theme", and existing users keep their current sidebar layout. Framed work area (the 2026-11-20 look) stays the default for everyone; Floating sidebar is a choice in Settings > Window & Layout > Layout.
-pub(crate) fn refresh_window_layout(object: &serde_json::Map<String, serde_json::Value>) {
-    let layout = object
-        .get("windowLayout")
-        .and_then(serde_json::Value::as_str)
-        .or_else(|| {
-            ghostex_settings_catalog::default_value("windowLayout")
-                .and_then(ghostex_settings_catalog::J::as_str)
-        });
-    FLOATING_SIDEBAR.store(layout == Some("floatingSidebar"), Ordering::Relaxed);
-}
-
-/// Whether the sidebar is the floating card and the work area flat behind it (`windowLayout`).
-pub(crate) fn floating_sidebar_layout() -> bool {
-    FLOATING_SIDEBAR.load(Ordering::Relaxed)
-}
-
 /// The width the frame's gutter takes from the work area beside the sidebar: a gutter on each side
 /// of the card, less the divider's 1pt that counts toward the left one.
 pub(crate) const WORK_AREA_FRAME_GUTTER_WIDTH: f32 =
     2.0 * WORK_AREA_FRAME_MARGIN - crate::app::consts::SIDEBAR_DIVIDER_WIDTH;
 
-/// The card's 1pt border: the theme's divider line in light mode (its glass variant under glass),
-/// the chrome ink at 6% in dark mode and under dark glass.
-/// The Dividers theme role replaces it when set (helpers/theme_roles.rs).
+/// The window frame's one line colour (`FRAME_LINE_DARK_RGB` in app/consts.rs, where the decision
+/// is): the work area card's 1pt border, the rail's divider
+/// beside the docked sidebar, and the Linux window's frame.
 pub(crate) fn work_area_frame_border_color() -> Hsla {
-    let light = chrome_uses_light_appearance();
-    if light {
-        sidebar_divider_line_color()
+    use crate::app::consts::{FRAME_LINE_DARK_RGB, FRAME_LINE_LIGHT_RGB};
+    rgb(if chrome_uses_light_appearance() {
+        FRAME_LINE_LIGHT_RGB
     } else {
-        theme_role_or("divider", light, Hsla::from(chrome_ink()).opacity(0.06))
-    }
+        FRAME_LINE_DARK_RGB
+    })
+    .into()
 }
 
 /// The card's shadow: none, so its 1pt border alone draws its edge.
@@ -114,6 +93,56 @@ pub(crate) fn workspace_traffic_light_position() -> Point<Pixels> {
         px(11.0 + WORK_AREA_FRAME_MARGIN),
         px(11.5 + WORK_AREA_FRAME_MARGIN),
     )
+}
+
+/// macOS: where the traffic lights start and end in the window, in points from its left edge: the
+/// close button's left and the zoom button's right, as AppKit lays them out
+/// (`refresh_window_lights_span` in app/floating_reveal/host_macos.rs reads them on every render of
+/// a workspace window). Packed as two f32 bit patterns; 0 until a window has been read.
+static MAC_LIGHTS_SPAN: AtomicU64 = AtomicU64::new(0);
+
+/// The lights' span before a window has been read: the close button at
+/// `workspace_traffic_light_position`, and three 14pt lights 23pt apart, as macOS 27 draws them.
+const MAC_LIGHTS_SPAN_FALLBACK: (f32, f32) = (
+    11.0 + WORK_AREA_FRAME_MARGIN,
+    11.0 + WORK_AREA_FRAME_MARGIN + 2.0 * 23.0 + 14.0,
+);
+
+/// Records where AppKit put the lights (`MAC_LIGHTS_SPAN`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn set_mac_lights_span(left: f32, right: f32) {
+    let packed = (u64::from(left.to_bits()) << 32) | u64::from(right.to_bits());
+    MAC_LIGHTS_SPAN.store(packed, Ordering::Relaxed);
+}
+
+fn mac_lights_span() -> (f32, f32) {
+    match MAC_LIGHTS_SPAN.load(Ordering::Relaxed) {
+        0 => MAC_LIGHTS_SPAN_FALLBACK,
+        packed => (
+            f32::from_bits((packed >> 32) as u32),
+            f32::from_bits(packed as u32),
+        ),
+    }
+}
+
+/// macOS: the window x of the right edge of the rail-coloured tab under the lights, which the work
+/// area card's corner and the floating panels step around (`window_lights_tab` in
+/// app/sidebar_rail/render.rs): as far past the green light as the red light starts from the
+/// window's edge.
+///
+/// CDXC:Titlebar 2026-12-08 DECISION:
+/// User, on the tab the work area card's corner takes around the lights with the sidebar hidden (Q775 A): "noy enogh padding on right side of fullscren button". The tab ended at window x 80, 3pt past the green light on macOS 27 (whose lights are 14pt and 23pt apart) against the 17pt the red light keeps from the window's edge. It now leaves the same room right of the green light as left of the red one, read from where AppKit lays the lights out, since their size and spacing change between macOS releases; the header's first button keeps its 4pt from the tab's edge.
+pub(crate) fn mac_lights_tab_right() -> f32 {
+    let (left, right) = mac_lights_span();
+    right + left
+}
+
+/// macOS: the window x where a row's first button starts past the tab under the lights, a little air
+/// from the tab's edge: the header's bell with the sidebar hidden (render/workarea_header/breadcrumb.rs),
+/// in the Framed work area and the Floating sidebar layout alike, the floating sidebar's top row
+/// (`floating_sidebar_lights_row`) and the pinned sidebar's (native_sidebar/navigation.rs).
+pub(crate) fn mac_lights_tab_button_x() -> f32 {
+    mac_lights_tab_right() + 4.0
 }
 
 /// The sidebar toggle's window x, whichever row draws it (the docked sidebar's top row or the

@@ -6,6 +6,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use serde_json::{json, Value};
 
+use super::attachments::FeedbackAttachment;
 use super::draft::{
     github_username, utf16_len, with_reporter, FeedbackClient, FEEDBACK_BODY_MAX_UNITS,
     FEEDBACK_TITLE_MAX_UNITS,
@@ -24,17 +25,29 @@ const FEEDBACK_RELAY_URL_ENV: &str = "GHOSTEX_FEEDBACK_RELAY_URL";
 /// The relay's `X-Ghostex-App-Key`. Not a secret: it ships inside every build and only lets the
 /// relay turn away generic bots and cut off an old client by removing its key.
 const FEEDBACK_RELAY_APP_KEY: &str = "gxfb_300d19442e7005ed9fdda519";
-/// Five images of 5 MiB in base64 take about 35 MB; a slow uplink needs minutes for that.
+/// Five images of 5 MiB and three 2 MiB files in base64 take about 43 MB; a slow uplink needs
+/// minutes for that.
 const FEEDBACK_RELAY_TIMEOUT: Duration = Duration::from_secs(170);
+const FEEDBACK_RELAY_HEALTH_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(super) const FEEDBACK_MAX_IMAGES: usize = 5;
 pub(super) const FEEDBACK_IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
+
+/// The issue the relay filed (or, for another report of a known crash, commented on).
+pub(super) struct FiledIssue {
+    pub(super) number: u64,
+    pub(super) url: String,
+    /// What lets this computer post follow-ups on the issue (`ghostex feedback comment`); a relay
+    /// from before follow-ups answers none.
+    pub(super) follow_up_token: Option<String>,
+}
 
 /// A reviewed issue, ready to post.
 pub(super) struct FeedbackSubmission {
     title: String,
     body: String,
     images: Vec<FeedbackImage>,
+    attachments: Vec<FeedbackAttachment>,
     client: FeedbackClient,
     /// The issue was gathered and written by the feedback agent (`ghostex feedback send`).
     collected_by_agent: bool,
@@ -100,11 +113,13 @@ impl FeedbackSubmission {
             ));
         }
         let images = FeedbackImage::from_params(params)?;
+        let attachments = FeedbackAttachment::from_params(params)?;
         let crash = crash_from_params(params)?;
         Ok(Self {
             title,
             body,
             images,
+            attachments,
             client,
             collected_by_agent: params
                 .get("collectedByAgent")
@@ -120,16 +135,20 @@ impl FeedbackSubmission {
         let mut payload = json!({
             "title": self.title,
             "body": self.body,
-            "images": self.images.iter().map(|image| json!({
-                "name": image.name,
-                "contentType": image.content_type,
-                "dataBase64": image.data_base64,
-            })).collect::<Vec<_>>(),
+            "images": self.images.iter().map(FeedbackImage::to_relay_json).collect::<Vec<_>>(),
             "client": self.client.to_json(),
             "collectedByAgent": self.collected_by_agent,
         });
         if let Some(reporter) = &self.reporter {
             payload["reporter"] = json!(reporter);
+        }
+        if !self.attachments.is_empty() {
+            payload["attachments"] = Value::Array(
+                self.attachments
+                    .iter()
+                    .map(FeedbackAttachment::to_json)
+                    .collect(),
+            );
         }
         if let Some(crash) = &self.crash {
             payload["crash"] = crash.clone();
@@ -144,56 +163,99 @@ impl FeedbackSubmission {
         payload["images"] = Value::Array(
             self.images
                 .iter()
-                .map(|image| {
-                    json!({
-                        "name": image.name,
-                        "contentType": image.content_type,
-                        "bytes": image.data_base64.len() / 4 * 3
-                            - image.data_base64.bytes().rev().take_while(|b| *b == b'=').count(),
-                    })
-                })
+                .map(FeedbackImage::dry_run_json)
                 .collect(),
         );
+        if !self.attachments.is_empty() {
+            payload["attachments"] = Value::Array(
+                self.attachments
+                    .iter()
+                    .map(FeedbackAttachment::dry_run_json)
+                    .collect(),
+            );
+        }
         json!({ "dryRun": true, "url": relay_feedback_url(), "payload": payload })
     }
 
-    /// Posts the issue and returns its number and URL.
-    pub(super) fn send(&self) -> Result<(u64, String), String> {
-        let url = relay_feedback_url();
-        let payload = self.payload();
-        let response = crate::http_agent::answering_agent()
-            .post(&url)
-            .header("X-Ghostex-App-Key", FEEDBACK_RELAY_APP_KEY)
-            .config()
-            .timeout_global(Some(FEEDBACK_RELAY_TIMEOUT))
-            .build()
-            .send_json(payload);
-        match response {
-            Ok(response) if response.status().as_u16() >= 400 => {
-                let status = response.status().as_u16();
-                let retry_after = crate::http_agent::header(&response, "Retry-After")
-                    .and_then(|value| value.trim().parse::<u64>().ok());
-                let answer: Value = crate::http_agent::read_json(response).unwrap_or(Value::Null);
-                Err(relay_error_message(status, &answer["error"], retry_after))
-            }
-            Ok(response) => {
-                let answer: Value = crate::http_agent::read_json(response)
-                    .map_err(|_| String::from("The feedback service sent an unreadable answer."))?;
-                let number = answer["issueNumber"].as_u64();
-                let url = answer["issueUrl"]
-                    .as_str()
-                    .filter(|url| url.starts_with("https://"));
-                match (number, url) {
-                    (Some(number), Some(url)) => Ok((number, url.to_string())),
-                    _ => Err(String::from(
-                        "The feedback service did not say which issue it created.",
-                    )),
-                }
-            }
-            Err(transport) => Err(format!(
-                "Could not reach the feedback service. Check your internet connection and try again. ({transport})"
+    /// Posts the issue and returns it.
+    pub(super) fn send(&self) -> Result<FiledIssue, String> {
+        if !self.attachments.is_empty() {
+            require_relay_feature(
+                "attachments",
+                "The feedback service can't take attached files yet. Send it without the files, or link them in the description.",
+            )?;
+        }
+        let answer = post_to_relay(&relay_feedback_url(), self.payload())?;
+        let number = answer["issueNumber"].as_u64();
+        let url = answer["issueUrl"]
+            .as_str()
+            .filter(|url| url.starts_with("https://"));
+        match (number, url) {
+            (Some(number), Some(url)) => Ok(FiledIssue {
+                number,
+                url: url.to_string(),
+                follow_up_token: answer["followUpToken"].as_str().map(str::to_string),
+            }),
+            _ => Err(String::from(
+                "The feedback service did not say which issue it created.",
             )),
         }
+    }
+}
+
+/// Posts `payload` to a relay route and returns its JSON answer, or the sentence the user reads
+/// when the relay refused it or could not be reached.
+pub(super) fn post_to_relay(url: &str, payload: Value) -> Result<Value, String> {
+    let response = crate::http_agent::answering_agent()
+        .post(url)
+        .header("X-Ghostex-App-Key", FEEDBACK_RELAY_APP_KEY)
+        .config()
+        .timeout_global(Some(FEEDBACK_RELAY_TIMEOUT))
+        .build()
+        .send_json(payload);
+    match response {
+        Ok(response) if response.status().as_u16() >= 400 => {
+            let status = response.status().as_u16();
+            let retry_after = crate::http_agent::header(&response, "Retry-After")
+                .and_then(|value| value.trim().parse::<u64>().ok());
+            let answer: Value = crate::http_agent::read_json(response).unwrap_or(Value::Null);
+            Err(relay_error_message(status, &answer["error"], retry_after))
+        }
+        Ok(response) => crate::http_agent::read_json(response)
+            .map_err(|_| String::from("The feedback service sent an unreadable answer.")),
+        Err(transport) => Err(format!(
+            "Could not reach the feedback service. Check your internet connection and try again. ({transport})"
+        )),
+    }
+}
+
+/// CDXC:Feedback 2026-12-11 WHY:
+/// A relay from before attachments and follow-ups would file the issue and silently drop the
+/// files (it ignores unknown fields) or answer 404 for a follow-up, so gxserver asks the relay's
+/// health check which `features` it has before sending either, and says so in plain words when it
+/// lacks one. Older Ghostex versions never send them, so they keep working with any relay.
+pub(super) fn require_relay_feature(feature: &str, missing: &str) -> Result<(), String> {
+    let url = format!("{}/v1/health", relay_base_url());
+    let answer: Value = crate::http_agent::answering_agent()
+        .get(&url)
+        .config()
+        .timeout_global(Some(FEEDBACK_RELAY_HEALTH_TIMEOUT))
+        .build()
+        .call()
+        .map_err(|transport| {
+            format!("Could not reach the feedback service. Check your internet connection and try again. ({transport})")
+        })
+        .and_then(|response| {
+            crate::http_agent::read_json(response)
+                .map_err(|_| String::from("The feedback service sent an unreadable answer."))
+        })?;
+    let has = answer["features"]
+        .as_array()
+        .is_some_and(|features| features.iter().any(|item| item.as_str() == Some(feature)));
+    if has {
+        Ok(())
+    } else {
+        Err(missing.to_string())
     }
 }
 
@@ -241,12 +303,16 @@ fn crash_from_params(params: &serde_json::Map<String, Value>) -> Result<Option<V
     })))
 }
 
-fn relay_feedback_url() -> String {
+pub(super) fn relay_base_url() -> String {
     let base = std::env::var(FEEDBACK_RELAY_URL_ENV)
         .ok()
         .filter(|url| !url.trim().is_empty())
         .unwrap_or_else(|| FEEDBACK_RELAY_URL.to_string());
-    format!("{}/v1/feedback", base.trim().trim_end_matches('/'))
+    base.trim().trim_end_matches('/').to_string()
+}
+
+fn relay_feedback_url() -> String {
+    format!("{}/v1/feedback", relay_base_url())
 }
 
 /// What the user reads when the relay refused the issue (its `{ error: { code, message } }`).
@@ -270,13 +336,16 @@ fn relay_error_message(status: u16, error: &Value, retry_after: Option<u64>) -> 
             "This version of Ghostex can no longer send feedback. Update Ghostex and try again."
                 .to_string()
         }
-        (413, _) | (_, "payload_too_large") => relay_said("an image is larger than 5 MB."),
-        (415, _) | (_, "unsupported_media_type") => {
-            relay_said("only PNG, JPEG and WebP images can be attached.")
+        (403, _) | (_, "forbidden") => "That issue's follow-up key doesn't match, so the follow-up was not posted. Follow-ups work only on issues sent from this computer's Ghostex.".to_string(),
+        (404, _) | (_, "not_found") => {
+            "That issue no longer exists on GitHub, so the follow-up was not posted.".to_string()
         }
-        (_, "invalid_json" | "invalid_request" | "invalid_image") | (400, _) => {
-            relay_said("the issue was not in the expected shape.")
-        }
+        (413, _) | (_, "payload_too_large") => relay_said("an image or file is too large."),
+        (415, _) | (_, "unsupported_media_type") => relay_said(
+            "only PNG, JPEG and WebP images and .txt, .log, .md, .jsonl, .json and .zip files can be attached.",
+        ),
+        (_, "invalid_json" | "invalid_request" | "invalid_image" | "invalid_attachment")
+        | (400, _) => relay_said("the issue was not in the expected shape."),
         (502, _) | (_, "github_error") => github_refusal_message(error),
         (503, _) | (_, "not_configured") => {
             "The feedback service is not available yet. Please try again later.".to_string()
@@ -362,6 +431,25 @@ impl FeedbackImage {
 
     pub(super) fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The image as the relay takes it.
+    pub(super) fn to_relay_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "contentType": self.content_type,
+            "dataBase64": self.data_base64,
+        })
+    }
+
+    /// What a dry run shows: the image's size instead of its data.
+    pub(super) fn dry_run_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "contentType": self.content_type,
+            "bytes": self.data_base64.len() / 4 * 3
+                - self.data_base64.bytes().rev().take_while(|b| *b == b'=').count(),
+        })
     }
 
     pub(super) fn extension(&self) -> &'static str {

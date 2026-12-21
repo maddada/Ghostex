@@ -24,6 +24,8 @@ pub mod beads_view;
 pub mod chat;
 /// Cards a `ghostex` command prints for the chat to draw; used module-qualified.
 pub mod chat_card;
+/// Script extensions' chat actions and slots; used module-qualified (`chat_extension::ChatExtensions`).
+pub mod chat_extension;
 pub mod client_message;
 /// Cloud Boxes; used module-qualified (`cloud_box::CloudBox`), not glob re-exported, because its
 /// param names (`ListParams`, `BoxParams`) are generic.
@@ -33,6 +35,7 @@ pub mod component_signing;
 pub mod coordinator;
 pub mod de;
 pub mod delta;
+pub mod download_failure;
 pub mod event;
 /// Sidebar and side panel extension panels; used module-qualified (`extension_panel::PanelDocument`).
 pub mod extension_panel;
@@ -52,6 +55,7 @@ pub mod session_ref;
 pub mod shared;
 pub mod side_state;
 pub mod starting;
+pub mod storage_component;
 pub mod tri;
 pub mod worktree_name;
 

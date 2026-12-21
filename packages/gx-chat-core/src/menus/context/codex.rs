@@ -172,7 +172,11 @@ fn value_started_at(input: &RowInput) -> Option<String> {
     ) {
         return Some(text.to_string());
     }
-    Some(to_locale_string(timestamp, input.utc_offset_minutes()))
+    Some(to_locale_string(
+        timestamp,
+        input.utc_offset_minutes(),
+        &input.context.clock_format,
+    ))
 }
 
 /// `CODEX_CONTEXT_DETAIL_ROWS`, in catalog order.

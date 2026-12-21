@@ -121,10 +121,9 @@ impl GhostexGpuiApp {
             .items_center()
             .justify_center()
             .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-            .border_1()
-            .border_color(appearance.foreground.opacity(0.08))
+            .bg(super::usage::usage_card_fills(appearance.light).rest)
             .cursor_pointer()
-            .hover(|tile| tile.bg(appearance.hover))
+            .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
             .active(|tile| tile.bg(appearance.selected))
             .child(
                 gpui::svg()
@@ -157,9 +156,14 @@ impl GhostexGpuiApp {
                             let Some(menu) = app.gx_store_workspace_menu(cx) else {
                                 return;
                             };
-                            Self::show_native_sidebar_context_menu(
+                            Self::show_native_sidebar_menu_hung(
                                 &menu,
                                 click_owner.get(),
+                                None,
+                                Some((
+                                    "workspace-tile".into(),
+                                    super::menus::press_position(event),
+                                )),
                                 event.position(),
                                 scale,
                                 window,

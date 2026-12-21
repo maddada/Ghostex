@@ -52,7 +52,7 @@ Name: ghostex
 Version: $VERSION
 Release: 1%{?dist}
 Summary: Ghostex desktop application
-License: Proprietary
+License: MIT
 URL: https://ghostex.app
 Source0: ghostex-$VERSION.tar.gz
 BuildArch: $RPM_ARCH

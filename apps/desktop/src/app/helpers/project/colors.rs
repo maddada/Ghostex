@@ -48,8 +48,14 @@ pub(crate) fn gpui_project_icon_image_from_data_url(value: &str) -> Option<Arc<I
     browser_favicon_image_from_data_url(value).map(|image| image.image)
 }
 
+/// The command pane's control buttons under the pointer: the UI scale's one hover wash over the
+/// button's own fill (CDXC:DesignSystem 2026-12-09 on `command_pane_tab_hover_background_color`).
 pub(crate) fn tab_bar_button_hover_color() -> Hsla {
-    chrome_color(0x222222, 0xe5e5e5).into()
+    Hsla::from(chrome_color(0x0e0e0e, 0xfafafa)).blend(
+        chrome_ink()
+            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA)
+            .into(),
+    )
 }
 
 pub(crate) fn workspace_background_color() -> Hsla {
@@ -93,7 +99,11 @@ pub(crate) fn refresh_gpui_visual_settings(
     settings: &shared_settings::SharedSidebarSettingsSnapshot,
 ) {
     let object = settings.object();
-    CHROME_LIGHT_APPEARANCE.store(sidebar_uses_light_theme(object), Ordering::Relaxed);
+    let light = sidebar_uses_light_theme(object);
+    if CHROME_LIGHT_APPEARANCE.swap(light, Ordering::Relaxed) != light {
+        // Browser pages on Match theme take the new light or dark look, open ones too.
+        cef::refresh_browser_page_appearances();
+    }
     apply_theme_roles(object);
     SHOW_ACTIVE_PANE_OUTLINE.store(
         object
@@ -200,7 +210,6 @@ pub(crate) fn refresh_gpui_visual_settings(
     GPUI_TITLEBAR_GRADIENT_RIGHT_RGB.store(u64::from(gradient_right), Ordering::Relaxed);
     GPUI_TITLEBAR_FOREGROUND_RGB.store(u64::from(titlebar_foreground), Ordering::Relaxed);
     refresh_window_glass(object);
-    refresh_window_layout(object);
     crate::app::window::round_close_button::refresh_close_button_side(object);
     crate::app::window::native_modal_kit::refresh_scrollbars_setting(object);
     crate::app::panel_motion::refresh_panel_motion_speed(object);
@@ -660,12 +669,23 @@ pub(crate) fn command_pane_tab_background_color(is_active: bool, is_sleeping: bo
     command_pane_native_composited_tab_color(overlay_alpha)
 }
 
+/// CDXC:DesignSystem 2026-12-09 DECISION:
+/// User picked "Hover: one 4% wash everywhere?" on the UI consistency page, which listed the command
+/// pane's tabs as the ones with no hover: an inactive tab's fill brightens by the UI scale's one
+/// hover wash, like the view tabs above it. The active tab keeps its fill. Supersedes the
+/// 2026-06-25 rule that command tabs never brighten on hover.
 pub(crate) fn command_pane_tab_hover_background_color(is_active: bool, is_sleeping: bool) -> Hsla {
-    /*
-    CDXC:CommandPane 2026-06-25-14:36:
-    Native command tabs do not brighten the tab fill on hover; hover state only affects the drawn trailing status/close affordance.
-    */
-    command_pane_tab_background_color(is_active, is_sleeping)
+    if is_active {
+        return command_pane_tab_background_color(is_active, is_sleeping);
+    }
+    let rest = if is_sleeping {
+        COMMAND_PANE_TAB_SLEEPING_INACTIVE_OVERLAY_ALPHA
+    } else {
+        COMMAND_PANE_TAB_INACTIVE_OVERLAY_ALPHA
+    };
+    command_pane_native_composited_tab_color(
+        rest + crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA,
+    )
 }
 
 pub(crate) fn command_pane_native_composited_tab_color(overlay_alpha: f32) -> Hsla {
@@ -830,7 +850,9 @@ pub(crate) fn command_pane_control_text_color() -> Hsla {
 
 pub(crate) fn command_pane_control_hover_color() -> Hsla {
     if window_glass_active() {
-        return chrome_ink().opacity(0.08).into();
+        return chrome_ink()
+            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA)
+            .into();
     }
     tab_bar_button_hover_color()
 }

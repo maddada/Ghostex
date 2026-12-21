@@ -53,6 +53,11 @@ fn clear_prompt_agent_overrides_if_default_changed(
     if value(next_settings).as_deref() == Some(previous.as_str()) {
         return;
     }
+    clear_prompt_agent_overrides(cx);
+}
+
+/// Forgets the per-dialog prompt-agent picks, so each dialog shows the new default.
+pub(crate) fn clear_prompt_agent_overrides(cx: &mut gpui::App) {
     cx.background_executor()
         .spawn(async move {
             for key in PROMPT_AGENT_OVERRIDE_KEYS {
@@ -104,6 +109,34 @@ fn settings_modal_http_get(url: &str) -> Result<Vec<u8>, String> {
 }
 
 impl GhostexGpuiApp {
+    pub(crate) fn make_remote_store(
+        &mut self,
+        mut request: SettingsOpenRequest,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Entity<crate::app::window::settings_modal::store::SettingsStore> {
+        use crate::app::window::settings_modal::{
+            palette::SettingsPalette, restore::OpenFormMemory, store::SettingsStore,
+        };
+        use gpui::AppContext as _;
+        let kind = GpuiAppModalKind::Settings;
+        request.gxserver_rpc_available = read_gpui_gxserver_auth_token().is_ok();
+        let state = self.gpui_app_modal_sidebar_state_message_for_open(kind, cx);
+        let palette = SettingsPalette::resolve(&self.gpui_native_panel_palette());
+        let bridge = self.app_modal_host_bridge_event_handler(cx);
+        let host = self.native_app_modal_host(cx, move |app, command, cx| {
+            app.handle_gpui_settings_modal_command(kind, command, &bridge, cx)
+        });
+        cx.new(|_| {
+            SettingsStore::new(
+                host,
+                palette,
+                request,
+                state,
+                OpenFormMemory::from_stored(&serde_json::Value::Null),
+            )
+        })
+    }
+
     /// Opens the native Settings modal on the page `kind` (or the `open` message) names. The
     /// message carries the same deep links the React host read (`initialTab`, `initialSection`,
     /// `initialSearchQuery`, ...), and its `latestSidebarStateMessage` when the launcher attached one.
@@ -124,6 +157,45 @@ impl GhostexGpuiApp {
             .cloned()
             .unwrap_or_else(|| self.gpui_app_modal_sidebar_state_message_for_open(kind, cx));
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        // A new Settings window starts Devices fresh: its graph reloads when it shows.
+        self.close_device_checks(cx);
+        if request.preview_state.is_none()
+            && (request.initial_tab
+                == Some(crate::app::window::settings_modal::model::SettingsTabId::Remote)
+                || request.initial_remote_section.is_some()
+                || request.initial_remote_machine_id.is_some()
+                || (request.initial_tab.is_none()
+                    && request.initial_section.as_deref().is_some_and(|section| {
+                        matches!(
+                            section,
+                            "remoteMachines"
+                                | "easyConnect"
+                                | "currentMachine"
+                                | "remoteAdvanced"
+                                | "remoteScreen"
+                                | "tailscale"
+                        )
+                    })))
+        {
+            // Settings opens on Devices, whose page the app draws on what was asked.
+            self.prepare_devices(request.clone(), cx);
+            request.initial_tab =
+                Some(crate::app::window::settings_modal::model::SettingsTabId::Remote);
+        }
+        request.account_launch_group = self.local_account_launch_group();
+        if let Some(id) = self.focused_agents_or_companion_shell_session_id()
+            && self.agents_chat_mode_sessions.contains(&id)
+            && let Some(view) = self.native_chat_views.get(&id)
+            && let Some(key) = self.gx_store_focused_session()
+            && let Some(row) = self
+                .gx_store
+                .core
+                .presentation()
+                .loaded(&key.machine)
+                .and_then(|loaded| loaded.server_session(&key.project_id, &key.session_id))
+        {
+            request.bind_account_chat(view, row);
+        }
         // Settings > Projects opens on this window's project unless the opener named one.
         if request.initial_project_id.is_none() {
             request.initial_project_id = self.active_project_id_for_view_scope();
@@ -132,7 +204,10 @@ impl GhostexGpuiApp {
         request.window_workspace_id = self.gx_store_window_non_default_workspace_id();
         // The React page got its gxserver RPC from the page bootstrap; here it is the local token.
         request.gxserver_rpc_available = read_gpui_gxserver_auth_token().is_ok();
-        request.read_aloud_voices = crate::app::read_aloud::voice_options();
+        let voices_ready = crate::app::read_aloud::voice_options_if_ready();
+        let needs_async_voices = voices_ready.is_none();
+        request.read_aloud_voices =
+            voices_ready.unwrap_or_else(|| vec![(String::new(), "System voice".to_string())]);
         // The dialogs and forms Settings had open when it last closed (settings_modal/restore.rs).
         let open_forms = read_preference_value(OPEN_FORMS_STORAGE_KEY)
             .ok()
@@ -144,6 +219,7 @@ impl GhostexGpuiApp {
             request,
             sidebar_state,
             open_forms,
+            devices_page: Some(self.devices_page(cx)),
         };
         let bridge = self.app_modal_host_bridge_event_handler(cx);
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
@@ -166,6 +242,26 @@ impl GhostexGpuiApp {
                 crate::app::settings_open_timing::follow_first_frames(window, Some(page));
             },
         );
+        if needs_async_voices {
+            cx.spawn(async move |this, cx| {
+                let voices = cx
+                    .background_executor()
+                    .spawn(async move { crate::app::read_aloud::voice_options() })
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    app.update_native_app_modal(
+                        kind,
+                        cx,
+                        |settings: &mut GpuiSettingsModalWindow, _window, cx| {
+                            settings
+                                .store()
+                                .update(cx, |store, cx| store.set_read_aloud_voices(voices, cx));
+                        },
+                    );
+                });
+            })
+            .detach();
+        }
     }
 
     /// Opens the compact draggable floating Theme Editor window (Q4386), replacing Settings or any
@@ -175,7 +271,6 @@ impl GhostexGpuiApp {
         open_message: &serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.clear_theme_editor_queued_after_add_project();
         // The Theme Editor takes the Settings window's place (Q4386), even with Settings in a slot
         // of its own now.
         self.remove_settings_window(cx);
@@ -196,6 +291,7 @@ impl GhostexGpuiApp {
             request,
             sidebar_state,
             open_forms: serde_json::Value::Null,
+            devices_page: None,
         };
         let bridge = self.app_modal_host_bridge_event_handler(cx);
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
@@ -339,6 +435,10 @@ impl GhostexGpuiApp {
             } => {
                 self.run_settings_remote_gxserver_rpc(machine_id, path, params, timeout, reply, cx);
             }
+            SettingsModalCommand::DefaultAgent { action, reply } => {
+                let facts = self.gx_store_default_agent(action, cx);
+                cx.defer(move |cx| reply(facts, cx));
+            }
             SettingsModalCommand::CopyToClipboard(text) => {
                 gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(text), cx);
             }
@@ -406,7 +506,7 @@ impl GhostexGpuiApp {
             }
             SettingsModalCommand::Close => {
                 self.release_native_app_modal_window(kind, cx);
-                self.open_add_project_queued_after_settings(cx);
+                self.close_device_checks(cx);
             }
             SettingsModalCommand::OpenThemeEditor => {
                 self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);
@@ -500,6 +600,7 @@ impl GhostexGpuiApp {
         message: serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        self.remote_state_changed(&message, cx);
         let theme_editor = self.native_app_modal_kind() == Some(GpuiAppModalKind::ThemeEditor) && {
             let message = message.clone();
             self.update_native_app_modal(
@@ -561,6 +662,9 @@ impl GhostexGpuiApp {
         payload: &serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if let Some(store) = self.remote_store() {
+            store.update(cx, |s, cx| s.receive_host_payload(payload.clone(), cx));
+        }
         if self.native_app_modal_kind() == Some(GpuiAppModalKind::ThemeEditor) {
             let payload = payload.clone();
             return self

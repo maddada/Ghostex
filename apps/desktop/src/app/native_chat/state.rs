@@ -1,4 +1,5 @@
 use super::runtime_worker::{ChatRuntimeOutput, ChatRuntimeWorker};
+use super::staged::StagedLaunchState;
 use crate::app::gx_chat::DrainedFrame;
 use crate::app::model::*;
 use futures::StreamExt as _;
@@ -48,6 +49,7 @@ pub(crate) struct PendingDraftSend {
     pub(crate) agent_effort: Option<String>,
     pub(crate) starting_coordinator: bool,
     pub(crate) skill_only_start: bool,
+    pub(crate) coordinator_control: Option<Value>,
     pub(crate) send_request_id: String,
     pub(crate) submission: Value,
     pub(crate) original_draft: String,
@@ -182,6 +184,11 @@ pub(crate) struct NativeChatView {
     pub(crate) config: NativeChatConfig,
     pub(crate) runtime: Option<ChatRuntimeWorker>,
     pub(crate) snapshot: Arc<Value>,
+    /// In-memory `ChatCore` backing a staged New Session tab until `bind_launched_session` runs.
+    pub(crate) staged_launch: Option<StagedLaunchState>,
+    /// User model/agent/option picks made while staged, replayed onto the live runtime on
+    /// `composerInit`.
+    pub(crate) staged_pending_actions: Vec<Value>,
     /// The transcript's rows, whose models the chat host's core holds too.
     pub(crate) items: Arc<Vec<TranscriptItem>>,
     /// The open subagent transcript's items, projected and spliced on their own channel.
@@ -194,9 +201,18 @@ pub(crate) struct NativeChatView {
     pub(super) suggestions: super::suggestions::SuggestionWindowState,
     pub(super) frosted_overlays: super::frosted_overlay_window::FrostedOverlayWindows,
     pub(super) composer_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// The frame of everything under the transcript (error banners, the Inbox bar, waiting cards,
+    /// the chat box), where the window's toasts sit above (window/toast/placement.rs); `None`
+    /// while the chat box fills the chat.
+    pub(super) controls_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// A sidebar session row is held over the chat box, which rings it (composer_drop.rs).
     pub(super) composer_drop_hover: bool,
     pub(super) suggestion_selection: Option<(String, usize)>,
+    /// A pick from a composer list (`*`, `/`, `@`, `$`, `+`, `#`) is in flight to the worker, so
+    /// an immediate Enter sends the completed draft once `SetComposerText` lands instead of being
+    /// swallowed by the stale open popup.
+    pub(super) pending_suggestion_pick: bool,
+    pub(super) send_after_suggestion_pick: Option<&'static str>,
     pub(super) input_window: Option<gpui::WindowId>,
     /// The composer's focus and blur listeners, bound to `input_window`.
     input_focus_listeners: Vec<Subscription>,
@@ -217,9 +233,30 @@ pub(crate) struct NativeChatView {
     pub(super) row_motion: super::row_motion::RowMotion,
     /// The repeating indicators the pane draws over the chat (indicator_overlay.rs).
     pub(super) indicator_overlay: std::rc::Rc<super::indicator_overlay::IndicatorOverlay>,
+    /// Dedicated leaf view for `indicator_overlay` so 30 FPS indicator ticks never notify `GhostexGpuiApp`.
+    pub(super) _indicator_overlay_host: Entity<super::indicator_overlay::IndicatorOverlayHost>,
+    /// The Send button's tip dot placement when lifted to `IndicatorOverlay` (send_tip.rs).
+    pub(super) send_tip_ring: super::indicator_overlay::LiftedPlace,
     /// The snapshot's `finalIds` as a set, with the snapshot it was built from (message_actions.rs).
     pub(super) final_ids:
         std::cell::RefCell<Option<(std::sync::Weak<Value>, std::collections::HashSet<String>)>>,
+    /// The snapshot's `workCards` indexed by `anchorId` (work_cards.rs).
+    pub(super) work_cards_by_anchor: std::cell::RefCell<
+        Option<(
+            std::sync::Weak<Value>,
+            std::collections::HashMap<String, Vec<usize>>,
+        )>,
+    >,
+    /// Bounded LRU of `TextViewState` entities kept warm across scroll/overdraw (rich_markdown.rs).
+    pub(super) text_view_cache:
+        std::rc::Rc<std::cell::RefCell<super::rich_markdown::TextViewCache>>,
+    /// Per-frame `TextViewStyle` cache cleared at the start of each transcript render (rich_markdown.rs).
+    pub(super) text_style_cache: std::cell::RefCell<super::rich_markdown::TextStyleCache>,
+    /// Cached inline link presentation maps per message references slice (markdown_links.rs).
+    pub(super) link_presentations_cache:
+        std::cell::RefCell<super::markdown_links::PresentationsCache>,
+    /// Appearance resolved once at the start of `render_transcript_body` and reused across rows.
+    pub(super) transcript_appearance: Option<super::appearance::ChatAppearance>,
     /// How many rows the transcript list holds after the transcript's own for messages just
     /// sent that the core has not drawn yet (send_watch.rs).
     pub(super) sent_rows_listed: usize,
@@ -272,6 +309,9 @@ pub(crate) struct NativeChatView {
     /// The message under the pointer while Message spacing is Compact, whose footer row shows its
     /// buttons (message_spacing.rs).
     pub(super) hovered_message: Option<String>,
+    /// The finished Live page card under the pointer, whose ⋯ shows at the end of its title
+    /// (page_card.rs).
+    pub(super) hovered_page_card: Option<String>,
     /// Shared hover and press state for multi-row quiet fold rails (disclosure_body.rs).
     pub(super) closing_rail: super::disclosure_body::ClosingRailState,
     /// The message whose ⋯ menu was opened last: its ⋯ stays shown while that menu is up
@@ -317,6 +357,8 @@ pub(crate) struct NativeChatView {
     pub(super) send_tip_open: bool,
     /// Send's popup: Send, Queue, Interrupt & Send, Compact & Send (send_popup.rs).
     pub(super) send_popup: super::send_popup::SendPopupState,
+    /// The Extensions pill's menu and the last Undo toast raised (chat_extensions.rs).
+    pub(super) chat_extensions: super::chat_extensions::ChatExtensionsView,
     /// A model pop-up asked for before this view had its first snapshot: the trigger and its window.
     pub(super) pending_model_menu: Option<(gpui::Bounds<gpui::Pixels>, gpui::AnyWindowHandle)>,
     /// The where pill's branch half was pressed and its list is being read: the list's revision
@@ -341,6 +383,16 @@ pub(crate) struct NativeChatView {
     pub(super) paste_tiles: super::clipboard::PasteTiles,
     /// Pictures and files whose upload failed twice, still in the chat box (composer_attach.rs).
     pub(super) failed_uploads: Vec<super::composer_attach::FailedUpload>,
+    /// The chat box stand-ins of uploads on their way, `(upload id, stand-in token)`: each lands
+    /// in its own stand-in wherever it is by then (composer_attach.rs, gx-chat-core
+    /// `composer/upload_tokens.rs`).
+    pub(super) uploading_stand_ins: Vec<(u64, u64)>,
+    /// The last stand-in token given out in this chat box.
+    pub(super) last_upload_token: u64,
+    /// Uploads a send took whose stand-in the user had deleted: they land nowhere.
+    pub(super) dropped_uploads: Vec<u64>,
+    /// The stand-in states the chat box's pills were last drawn with (composer_references.rs).
+    pub(super) composer_stand_ins_state: Option<Vec<(u64, super::composer_attach::StandInState)>>,
     /// The last long paste saved as a file, for its toast's Keep inline (long_paste.rs).
     pub(super) long_paste: Option<ghostex_gx_chat_core::composer::long_paste::LongPaste>,
     /// Long pastes whose text looks like a key, by upload id, with their saved path once it is in
@@ -382,10 +434,16 @@ pub(crate) struct NativeChatView {
     pub(super) scrollbar_track: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     /// When the reader last scrolled the transcript, the only thing that shows its scrollbar.
     /// `instant::Instant` because gpui-component's scrollbar takes that type; it is std's on native and a browser clock on wasm32.
-    pub(super) transcript_scrolled_at: Option<instant::Instant>,
+    /// Kept in a cell so `list.set_scroll_handler` updates it synchronously for `TranscriptHost`
+    /// without notifying `NativeChatView` on every wheel tick.
+    pub(super) transcript_scrolled_at: std::rc::Rc<std::cell::Cell<Option<instant::Instant>>>,
     /// Whether the list was following its tail when last asked, so older history is let go once
     /// per return to the newest rows (pagination.rs).
     pub(super) history_release_following: bool,
+    /// Whether the transcript list is scrolled to its very top (`render.rs`, `overlap.rs`).
+    /// Kept in a cell updated outside render so `GhostexGpuiApp::render` never records a
+    /// scroll-offset dependency on `self.list` during GPUI Fast view retention.
+    pub(super) transcript_at_top: std::rc::Rc<std::cell::Cell<bool>>,
     /// Whether the last render drew the "Scroll to bottom" pill (scroll_bottom.rs).
     pub(super) scroll_bottom_drawn: std::rc::Rc<std::cell::Cell<bool>>,
     /// The height rows replaced since the list's last layout took out below the reader, which the
@@ -398,6 +456,8 @@ pub(crate) struct NativeChatView {
     /// The draft's markdown references, and the draft they were parsed from.
     pub(super) composer_references: Vec<super::composer_references::ComposerReference>,
     pub(super) composer_reference_draft: Option<String>,
+    /// The screen mask the references were parsed under (`composer_references::mask_key`).
+    pub(super) composer_reference_mask: Option<u64>,
     /// The chat box's code panels and code colours (`composer_code.rs`).
     pub(super) composer_code: super::composer_code::ComposerCode,
     pub(super) composer_reference_click: u64,
@@ -444,6 +504,8 @@ pub(crate) struct NativeChatView {
     pub(super) composer_above_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     /// The note and text boxes of the open question forms, by `<form id>:<question>`.
     pub(super) form_inputs: std::collections::HashMap<String, super::question_form::FormInput>,
+    /// Open question form currently asking the reader to confirm Skip all (`question_form.rs`).
+    pub(super) confirm_skip_all_form: Option<String>,
     /// Transcript search (Cmd+F): the field, and the navigation it last scrolled to.
     pub(super) search_input: Option<Entity<InputState>>,
     pub(super) search_subscription: Option<Subscription>,
@@ -523,8 +585,10 @@ pub(crate) struct NativeChatView {
     pub(super) issue_link_base: Option<gpui::SharedString>,
     /// Markdown with its `#123` links resolved under the base it was resolved with
     /// (rich_markdown.rs, `issue_linked`).
-    pub(super) issue_link_memo:
-        std::cell::RefCell<(Option<String>, std::collections::HashMap<String, String>)>,
+    pub(super) issue_link_memo: std::cell::RefCell<(
+        Option<String>,
+        std::collections::HashMap<String, gpui::SharedString>,
+    )>,
     /// The working card's Links pill, read from the sidebar store's links for this session
     /// (links_pill.rs).
     pub(super) links_pill: Option<ghostex_gx_core::SessionLinksChatPill>,
@@ -545,6 +609,7 @@ pub(crate) struct NativeChatView {
     pub(crate) draft_setup_changed: bool,
     /// True while the draft's setup bar "Coordinator" toggle is turned on.
     pub(crate) draft_coordinator_mode: bool,
+    pub(crate) coordinator_control: Option<Value>,
     /// Destination picked via "No project" or the setup bar's project/computer picker before Send.
     /// `None` means the draft stays in `self.config.machine_id` / `self.config.project_id`.
     pub(crate) pending_draft_target: Option<PendingDraftTarget>,
@@ -597,18 +662,21 @@ pub(crate) struct NativeChatView {
     pub(super) detail_demand: std::collections::BTreeMap<String, Value>,
     pub(super) detail_sent: std::collections::BTreeMap<String, Value>,
     /// Which transcript row asked for each detail, and the rows drawn since the last sync (row_details.rs).
-    pub(super) detail_rows: super::row_details::DetailRows,
+    pub(super) detail_rows: std::cell::RefCell<super::row_details::DetailRows>,
     pub(super) detail_sync_scheduled: bool,
     /// Armed Delayed Send / Close After Done labels drawn on the working card, set by the app (session_chat_armed_actions.rs).
     pub(crate) armed_actions: Value,
     pub(crate) collapsed: FoldKeys,
-    /// How each fenced block the reader has touched wraps; the rest follow `code_wrap_default`.
-    pub(super) code_wrap: HashMap<String, bool>,
+    /// How each fenced block the reader has touched wraps; untouched Inbox blocks wrap by default.
+    pub(super) code_wrap: Arc<HashMap<String, bool>>,
     /// React's remembered last choice (session-chat-code-wrap.ts (deleted 2026-10-01)): the blocks that
-    /// scroll into view after a toggle start the way the reader last asked for.
+    /// scroll into view after a transcript toggle start the way the reader last asked for.
     pub(super) code_wrap_default: bool,
     /// The long fenced blocks the reader expanded to their full height (keyed like `code_wrap`).
-    pub(super) code_expanded: HashSet<String>,
+    pub(super) code_expanded: Arc<HashSet<String>>,
+    /// The row picked on a usage limit card's pick list, by card key (relayed_approval.rs
+    /// `relayed_pick_list`); a card not in it has its first row picked.
+    pub(super) relay_picks: HashMap<String, usize>,
     /// Delivery-failure status rows whose Retry button was clicked in this view.
     pub(super) retried_delivery_notices: HashSet<String>,
     /// The composer's dictation session, made the first time the reader presses Dictate.
@@ -624,14 +692,44 @@ pub(crate) struct NativeChatView {
     pub(super) answer_hold: std::rc::Rc<std::cell::RefCell<super::answer_anchor::AnswerHold>>,
     /// Where the focused transcript field was painted, which streaming rows must not move (scroll_bottom.rs).
     pub(super) transcript_focus_field_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    /// Last `(top, scroll_y)` when `focused_field_hold_sync` asked `scroll_by` to move, so a clamp
+    /// at the top or bottom of the list stops spinning animation frames.
+    pub(super) transcript_focus_field_stalled:
+        std::rc::Rc<std::cell::Cell<Option<(gpui::Pixels, gpui::Pixels)>>>,
     /// The transcript's own cached view, created on the first draw (transcript_host.rs).
     pub(super) transcript_host: Option<Entity<super::transcript_host::TranscriptHost>>,
     /// The composer's own view, which keystrokes notify instead of the chat (composer_host.rs).
     pub(super) composer_host: Option<Entity<super::composer_host::ComposerHost>>,
+    /// The transcript scrollbar's own view so fade/hover frames never notify `NativeChatView`.
+    pub(super) scrollbar_host: Entity<super::scrollbar::TranscriptScrollbarHost>,
+    /// The floating ↓ jump-down button's own view so toggling it on scroll start never notifies
+    /// `NativeChatView` or invalidates `TranscriptHost`.
+    pub(super) jump_down_host: Entity<super::scroll_bottom::JumpDownHost>,
+    /// The docked Work panel's own view so scrolling it never notifies `NativeChatView`.
+    pub(super) board_dock_host: Entity<super::coordinator_board::CoordinatorBoardDockHost>,
+    /// The docked Session Details panel's own view so scrolling it never notifies `NativeChatView`.
+    pub(super) session_details_dock_host: Entity<super::session_details::SessionDetailsDockHost>,
     /// The loading hold and the fade that ends it (transcript_reveal.rs).
     pub(super) transcript_reveal: super::transcript_reveal::TranscriptReveal,
     /// The composer tween's bottom inset for the row list, computed once per chat render.
     pub(super) transcript_inset: f32,
+    /// Latest composer tween inset shared with cached transcript closures (e.g. `composer_band_sync`)
+    /// so `TranscriptHost` does not need to re-render during collapse/expand animations.
+    pub(super) current_transcript_inset: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Painted bounds of the composer overlay band (`ComposerHost`) so pointer/wheel handlers in
+    /// the overlaid full-height transcript ignore events over the composer.
+    pub(super) composer_outer_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// Expanded outer height of `ComposerHost` (constant across collapse/expand animations), used
+    /// together with `composer_collapsed_outer_height` so `TranscriptHost` keeps constant bounds and `pb`.
+    pub(super) composer_expanded_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Collapsed outer height of `ComposerHost`, measured when collapsed at rest so `TranscriptHost`
+    /// ends right at the collapsed composer's top edge (zero clip work during steady scroll) and
+    /// never jitters `composer_expanded_outer_height` on collapse landing.
+    pub(super) composer_collapsed_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Fallback collapse travel estimate used only before the first collapse height is measured.
+    pub(super) composer_overlay_travel: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Whether this frame overlays `ComposerHost` on top of a fixed-height `TranscriptHost`.
+    pub(super) composer_overlay_active: bool,
     /// The transcript minimap's dashes, hover and measured column (minimap.rs).
     pub(super) minimap: super::minimap::MinimapState,
     /// The subagent viewer's list, kept apart so opening it never disturbs the main transcript's scroll.
@@ -659,7 +757,8 @@ pub(crate) struct NativeChatView {
     pub(crate) short_pane_composer_open: bool,
     /// Whether a scroll collapsed the chat box, and the wheel gesture deciding it: the chat
     /// core's rule, run in this view so the box moves with the wheel (composer_scroll.rs).
-    pub(super) composer_collapse: ghostex_gx_chat_core::composer::layout::ComposerCollapse,
+    pub(super) composer_collapse:
+        std::cell::RefCell<ghostex_gx_chat_core::composer::layout::ComposerCollapse>,
     pub(crate) focus_requested: bool,
     pub(crate) subscriptions: Vec<Subscription>,
     /// When this view last rendered; a parked chat keeps applying frames without redrawing the window.
@@ -700,19 +799,41 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> ChatRuntimeWorker {
         let (wake, mut wakes) = futures::channel::mpsc::unbounded::<()>();
+        let wake_pending = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let wake_pending_send = std::sync::Arc::clone(&wake_pending);
         // A remote chat names its machine's gxserver, which its chat socket connects to; this
         // computer's daemon is the app's to give the chat host (`gx_chat::set_endpoint`).
-        let endpoint = config.remote.as_ref().map(|target| {
+        let endpoint = config.remote.as_ref().filter(|t| t.local_port != 0).map(|target| {
             json!({"baseUrl": format!("http://127.0.0.1:{}", target.local_port), "authToken": target.token})
         });
         let runtime = ChatRuntimeWorker::start(
             json!({"clientId":config.client_id,"machineId":config.machine_id,"projectId":config.project_id,"sessionId":config.session_id,"initialSnapshot":config.initial_snapshot,"initialPresentation":config.initial_presentation,"endpoint":endpoint}),
             move || {
-                let _ = wake.unbounded_send(());
+                if !wake_pending_send.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    let _ = wake.unbounded_send(());
+                }
             },
         );
+        #[cfg(not(ghostex_web))]
+        {
+            for (page_id, seen_only, at_ms) in
+                crate::app::pending_actions::in_flight_page_submits(&config.machine_id, cx)
+            {
+                runtime.call(
+                    "action",
+                    vec![json!({
+                        "type": "pageSubmitPending",
+                        "pageId": page_id,
+                        "seenOnly": seen_only,
+                        "atMs": at_ms,
+                    })],
+                );
+            }
+            crate::app::pending_actions::register_chat_view(cx.weak_entity(), cx);
+        }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
+                wake_pending.store(false, std::sync::atomic::Ordering::Release);
                 if this.update(cx, |this, cx| this.pump(cx)).is_err() {
                     break;
                 }
@@ -736,27 +857,82 @@ impl NativeChatView {
         let chat = cx.weak_entity();
         // The header's fade is painted by the app, so the app repaints when the list reaches or
         // leaves its top (`transcript_scrolled_to_top`).
-        let at_top = std::rc::Rc::new(std::cell::Cell::new(true));
-        list.set_scroll_handler(move |_, _, cx| {
+        let transcript_at_top = std::rc::Rc::new(std::cell::Cell::new(true));
+        let scroll_bottom_drawn = std::rc::Rc::new(std::cell::Cell::new(false));
+        let at_top = transcript_at_top.clone();
+        let bottom_drawn = scroll_bottom_drawn.clone();
+        let was_following = std::rc::Rc::new(std::cell::Cell::new(true));
+        let transcript_scrolled_at = std::rc::Rc::new(std::cell::Cell::new(None));
+        let scrolled_at = transcript_scrolled_at.clone();
+        let scrollbar_host = cx.new({
             let chat = chat.clone();
-            let at_top = at_top.clone();
+            move |_| super::scrollbar::TranscriptScrollbarHost::new(chat)
+        });
+        let jump_down_host = cx.new({
+            let chat = chat.clone();
+            move |_| super::scroll_bottom::JumpDownHost::new(chat)
+        });
+        let board_dock_host = cx.new({
+            let chat = chat.clone();
+            move |_| super::coordinator_board::CoordinatorBoardDockHost::new(chat)
+        });
+        let session_details_dock_host = cx.new({
+            let chat = chat.clone();
+            move |_| super::session_details::SessionDetailsDockHost::new(chat)
+        });
+        let indicator_overlay =
+            std::rc::Rc::new(super::indicator_overlay::IndicatorOverlay::default());
+        let indicator_overlay_host = cx.new({
+            let overlay = indicator_overlay.clone();
+            move |_| super::indicator_overlay::IndicatorOverlayHost::new(overlay)
+        });
+        indicator_overlay.set_host(indicator_overlay_host.downgrade());
+        let scrollbar_host_id = scrollbar_host.entity_id();
+        list.set_scroll_handler(move |event, _, cx| {
+            // `List::scroll` already schedules a redraw on `TranscriptHost` (or advances GPUI
+            // Fast's scroll layer directly); recording the timestamp synchronously avoids
+            // notifying `NativeChatView` on every wheel tick.
+            scrolled_at.set(Some(instant::Instant::now()));
+            cx.notify(scrollbar_host_id);
+            let following_changed =
+                was_following.replace(event.is_following_tail) != event.is_following_tail;
+            let near_top = event.visible_range.start <= 12 || at_top.get();
+            let near_bottom = event.is_following_tail
+                || (!bottom_drawn.get() && !event.is_following_tail)
+                || (event.visible_range.end.saturating_add(2) >= event.count && bottom_drawn.get());
+            if !following_changed && !near_top && !near_bottom {
+                return;
+            }
+            let chat = chat.clone();
             cx.defer(move |cx| {
                 let _ = chat.update(cx, |chat, cx| {
-                    chat.transcript_scrolled_at = Some(instant::Instant::now());
-                    if chat.list.is_following_tail() && chat.composer_collapse.collapsed {
+                    if chat.list.is_following_tail() && chat.composer_collapse.borrow().collapsed {
                         chat.expand_composer(false, cx);
                     }
                     chat.load_earlier_if_near_top(cx);
-                    let now = chat.transcript_scrolled_to_top();
-                    if at_top.replace(now) != now
-                        && let Some(app) = chat.config.app.as_ref().and_then(|app| app.upgrade())
-                    {
-                        app.update(cx, |_, cx| cx.notify());
-                    }
-                    cx.notify();
+                    chat.sync_scroll_edge_flags(cx);
                 });
             });
         });
+        let mut initial_option_labels = json!({"showModel": true});
+        if let Some(pres) = config.initial_presentation.as_ref() {
+            if let Some(agent) = pres
+                .get("agent")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                initial_option_labels["agentIcon"] = json!(agent);
+            }
+            if let Some(model_label) = pres
+                .pointer("/selectedOptions/model/label")
+                .or_else(|| pres.pointer("/selectedOptions/model/value"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                initial_option_labels["model"] = json!(model_label);
+                initial_option_labels["modelDisplay"] = json!(model_label);
+            }
+        }
         Self {
             draft_id: format!(
                 "{}-{}",
@@ -772,8 +948,10 @@ impl NativeChatView {
             snapshot: Arc::new(json!({
                 "composerPlaceholder": ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER,
                 "composerActions": {"summary": true, "note": false, "stash": true, "attach": true, "terminal": true},
-                "optionLabels": {"showModel": true}
+                "optionLabels": initial_option_labels
             })),
+            staged_launch: None,
+            staged_pending_actions: Vec::new(),
             items: Arc::default(),
             subagent_items: Arc::default(),
             input: None,
@@ -783,13 +961,17 @@ impl NativeChatView {
             suggestions: Default::default(),
             frosted_overlays: Default::default(),
             composer_bounds: Default::default(),
+            controls_bounds: Default::default(),
             composer_drop_hover: false,
             suggestion_selection: None,
+            pending_suggestion_pick: false,
+            send_after_suggestion_pick: None,
             input_window: None,
             input_focus_listeners: Vec::new(),
             option_menu: None,
             draft_setup_changed: false,
             draft_coordinator_mode: false,
+            coordinator_control: None,
             pending_draft_target: None,
             no_project_return: None,
             pending_target_tray: None,
@@ -807,8 +989,15 @@ impl NativeChatView {
             title_room: Default::default(),
             working_card: Default::default(),
             row_motion: Default::default(),
-            indicator_overlay: Default::default(),
+            indicator_overlay,
+            _indicator_overlay_host: indicator_overlay_host,
+            send_tip_ring: Default::default(),
             final_ids: Default::default(),
+            work_cards_by_anchor: Default::default(),
+            text_view_cache: Default::default(),
+            text_style_cache: Default::default(),
+            link_presentations_cache: Default::default(),
+            transcript_appearance: None,
             sent_rows_listed: 0,
             pills_strip: Default::default(),
             context_editor_window: Default::default(),
@@ -832,6 +1021,7 @@ impl NativeChatView {
             quiet_flush_row: false,
             quiet_lines_cache: Default::default(),
             hovered_message: None,
+            hovered_page_card: None,
             closing_rail: Default::default(),
             message_menu: None,
             table_menu: None,
@@ -841,6 +1031,7 @@ impl NativeChatView {
             reply_arrival: Default::default(),
             answer_hold: Default::default(),
             transcript_focus_field_top: Default::default(),
+            transcript_focus_field_stalled: Default::default(),
             in_subagent: false,
             in_summary_turn: false,
             maximized_window: None,
@@ -856,6 +1047,7 @@ impl NativeChatView {
             composer_button_bounds: Default::default(),
             send_tip_open: false,
             send_popup: Default::default(),
+            chat_extensions: Default::default(),
             pending_model_menu: None,
             pending_branch_picker: None,
             where_branch_bounds: Default::default(),
@@ -872,6 +1064,10 @@ impl NativeChatView {
             paste_started: None,
             paste_tiles: Default::default(),
             failed_uploads: Vec::new(),
+            uploading_stand_ins: Vec::new(),
+            last_upload_token: 0,
+            dropped_uploads: Vec::new(),
+            composer_stand_ins_state: None,
             long_paste: None,
             secret_pastes: Vec::new(),
             failed_upload_undo: Default::default(),
@@ -887,9 +1083,10 @@ impl NativeChatView {
             frame_text_width: 0.0,
             window_width: 0.0,
             scrollbar_track: Default::default(),
-            transcript_scrolled_at: None,
+            transcript_scrolled_at,
             history_release_following: false,
-            scroll_bottom_drawn: Default::default(),
+            transcript_at_top,
+            scroll_bottom_drawn,
             spliced_height: Default::default(),
             input_needs_sync: false,
             input_placeholder: String::new(),
@@ -897,6 +1094,7 @@ impl NativeChatView {
             input_caret: None,
             composer_references: Vec::new(),
             composer_reference_draft: None,
+            composer_reference_mask: None,
             composer_code: Default::default(),
             composer_reference_click: 0,
             composer_reference_task: None,
@@ -929,6 +1127,7 @@ impl NativeChatView {
             boost_pill_bounds: Default::default(),
             composer_above_top: Default::default(),
             form_inputs: Default::default(),
+            confirm_skip_all_form: None,
             search_input: None,
             search_subscription: None,
             search_scrolled_revision: -1,
@@ -995,17 +1194,28 @@ impl NativeChatView {
             detail_sync_scheduled: false,
             armed_actions: Value::Array(Vec::new()),
             collapsed: FoldKeys::default(),
-            code_wrap: HashMap::new(),
+            code_wrap: Arc::new(HashMap::new()),
             code_wrap_default: false,
-            code_expanded: HashSet::new(),
+            code_expanded: Arc::new(HashSet::new()),
+            relay_picks: HashMap::new(),
             retried_delivery_notices: HashSet::new(),
             dictation: None,
             dictate_pressed: Default::default(),
             list,
             transcript_host: None,
             composer_host: None,
+            scrollbar_host,
+            jump_down_host,
+            board_dock_host,
+            session_details_dock_host,
             transcript_reveal: Default::default(),
             transcript_inset: 0.0,
+            current_transcript_inset: Default::default(),
+            composer_outer_bounds: Default::default(),
+            composer_expanded_outer_height: Default::default(),
+            composer_collapsed_outer_height: Default::default(),
+            composer_overlay_travel: Default::default(),
+            composer_overlay_active: false,
             minimap: Default::default(),
             subagent_list,
             subagent_focus: cx.focus_handle(),
@@ -1130,28 +1340,41 @@ impl NativeChatView {
                     this.notify_composer(cx);
                 }
             }));
-            self.input_subscription =
-                Some(
-                    cx.subscribe_in(&input, window, |this, input, event: &InputEvent, _, cx| {
-                        if let InputEvent::Change = event {
-                            let draft = input.read(cx).value().to_string();
-                            if draft == this.draft {
-                                return;
-                            }
-                            this.expand_composer(true, cx);
-                            if this.composer_focused {
-                                this.short_pane_composer_open = true;
-                            }
-                            let before = std::mem::replace(&mut this.draft, draft);
-                            this.failed_upload_undo
-                                .note_input_change(&before, &this.draft);
-                            this.draft_revision += 1;
-                            this.persist_draft(cx);
-                            cx.emit(NativeChatEvent::DraftState(this.draft.is_empty()));
-                            this.notify_composer(cx);
+            self.input_subscription = Some(cx.subscribe_in(
+                &input,
+                window,
+                |this, input, event: &InputEvent, _, cx| {
+                    if let InputEvent::Change = event {
+                        let draft = input.read(cx).value().to_string();
+                        if draft == this.draft {
+                            return;
                         }
-                    }),
-                );
+                        this.pending_suggestion_pick = false;
+                        this.send_after_suggestion_pick = None;
+                        let caret =
+                            super::byte_offset_to_utf16_clamped(&draft, input.read(cx).cursor());
+                        this.expand_composer(true, cx);
+                        if this.composer_focused {
+                            this.short_pane_composer_open = true;
+                        }
+                        let before = std::mem::replace(&mut this.draft, draft);
+                        this.failed_upload_undo
+                            .note_input_change(&before, &this.draft);
+                        this.draft_revision += 1;
+                        if this.composer_ready {
+                            // Combine editDraft + composerSelection into a single worker turn:
+                            // InputState emits Change before notify(), so the observe_in
+                            // handler right after this sees suggestion_selection already up
+                            // to date and skips the duplicate composerSelection message.
+                            this.suggestion_selection = Some((this.draft.clone(), caret));
+                            this.suggestions.clear_hover();
+                            this.persist_draft_with_caret(Some(caret), cx);
+                        }
+                        cx.emit(NativeChatEvent::DraftState(this.draft.is_empty()));
+                        this.notify_composer(cx);
+                    }
+                },
+            ));
             // CDXC:SessionChat 2026-09-27 WHY:
             // The field's own `InputEvent::Focus` and `Blur` come from focus listeners it registers on the window it was created in, and one chat view is drawn in the main window or in the floating sessions panel's window. Focusing the composer in the other window emitted nothing, so the chat never counted its composer as focused and the `$`, `@` and `/` list stayed shut while the keyboard still moved through it. The listeners are therefore bound to the window the chat is drawn in, and a new window starts from its own focus state. GPUI switches a new focus listener on only after a deferred tick, so a chat that creates its field and focuses it in the same frame (Cmd+Shift+O, a new agent) lost the edge about half the time; the field's observer above reconciles the flag with the real focus on every change, so the first `$` typed still opens the list. GPUI also hands its focus listeners an empty focus path while their window is not the key window, so the window losing key status (as it did for a moment each time the list's own window opened) reached the chat as a blur and shut the list it had just opened; a blur while the field still holds its window's focus is not a blur of the composer. And GPUI calls the observer in the window that last read the chat while drawing, which is the list's own window once it is open, so asking that window about the field's focus answered "not focused" and shut the list after one frame (the flicker); the observer only judges focus in the field's own window.
             let focus = input.read(cx).focus_handle(cx);
@@ -1500,6 +1723,11 @@ impl NativeChatView {
             self.open_accounts_settings(action["reconnectAccountId"].as_str(), cx);
             return;
         }
+        // Catch up's ⋯ menu Pop out (inbox_catch_up.rs): the app opens the page, never the core.
+        if action.get("type").and_then(Value::as_str) == Some(super::inbox_catch_up::POP_OUT) {
+            self.catch_up_pop_out(cx);
+            return;
+        }
         // The long paste toast's Keep inline (long_paste.rs): the chat box's own text.
         if action.get("type").and_then(Value::as_str) == Some(super::long_paste::KEEP_PASTE_INLINE)
         {
@@ -1518,6 +1746,13 @@ impl NativeChatView {
         {
             return;
         }
+        if action
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind.starts_with("form"))
+        {
+            self.confirm_skip_all_form = None;
+        }
         self.hold_for_answer(&action, cx);
         self.note_resource_modal_send(&action);
         if action.get("type").and_then(Value::as_str) == Some("removeQueue") {
@@ -1530,6 +1765,16 @@ impl NativeChatView {
         }
         if let Some(runtime) = &self.runtime {
             runtime.call("action", vec![action]);
+        } else if let Some(staged) = self.staged_launch.as_mut() {
+            let (next_snapshot, host_event) =
+                staged.handle_action(action, self.status_line_reserved);
+            if let Some(snapshot) = next_snapshot {
+                self.snapshot = snapshot;
+                cx.notify();
+            }
+            if let Some(host_event) = host_event {
+                cx.emit(NativeChatEvent::Host(host_event));
+            }
         }
     }
 
@@ -1591,8 +1836,25 @@ impl NativeChatView {
     }
 
     pub(crate) fn persist_draft(&mut self, cx: &mut Context<Self>) {
+        self.persist_draft_with_caret(None, cx);
+    }
+
+    fn persist_draft_with_caret(&mut self, caret: Option<usize>, cx: &mut Context<Self>) {
         if self.composer_ready {
-            self.invoke(json!({"type":"editDraft", "text":self.draft, "draftVersion":{"draftId":self.draft_id,"revision":self.draft_revision.max(1)}}), cx);
+            let mut action = json!({
+                "type": "editDraft",
+                "text": self.draft,
+                "draftVersion": {
+                    "draftId": self.draft_id,
+                    "revision": self.draft_revision.max(1)
+                }
+            });
+            if let Some(caret) = caret
+                && let Some(obj) = action.as_object_mut()
+            {
+                obj.insert("caret".into(), json!(caret));
+            }
+            self.invoke(action, cx);
         }
     }
 
@@ -1608,6 +1870,44 @@ impl NativeChatView {
         message.insert("type".into(), "sessionChatHostAction".into());
         message.insert("action".into(), action.into());
         cx.emit(NativeChatEvent::Host(Value::Object(message)));
+    }
+
+    /// Whether this chat's current Inbox or resource list mentions `page_id`, used to pick the
+    /// owning chat when routing a failed Live page submit error toast without duplicating toasts.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn mentions_page(&self, page_id: &str) -> bool {
+        let matches = |value: &Value| {
+            value
+                .get("pageId")
+                .or_else(|| value.get("id"))
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.eq_ignore_ascii_case(page_id))
+        };
+        let in_list = |arr: &Value| arr.as_array().is_some_and(|rows| rows.iter().any(matches));
+        in_list(&self.snapshot["workDock"]["rows"])
+            || in_list(&self.snapshot["workDock"]["recent"])
+            || in_list(&self.snapshot["workDock"]["statuses"]["rows"])
+            || in_list(&self.snapshot["workDock"]["snoozed"])
+            || in_list(&self.snapshot["openQuestions"]["items"])
+            || in_list(&self.snapshot["resourceIndex"])
+    }
+
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn shows_waiting_page_in_inbox(&self, page_id: &str) -> bool {
+        if self.pane_hidden || self.last_render.is_none() {
+            return false;
+        }
+        let matches = |value: &Value| {
+            value
+                .get("pageId")
+                .or_else(|| value.get("id"))
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.eq_ignore_ascii_case(page_id))
+        };
+        let in_list = |arr: &Value| arr.as_array().is_some_and(|rows| rows.iter().any(matches));
+        in_list(&self.snapshot["workDock"]["rows"])
+            || in_list(&self.snapshot["workDock"]["statuses"]["rows"])
+            || in_list(&self.snapshot["openQuestions"]["items"])
     }
 
     /// Apply everything the runtime thread has drained since the last wake, then ask for one
@@ -1626,13 +1926,15 @@ impl NativeChatView {
         // remeasure keeps their heights as hints, so the frames after it read the same scroll
         // position either way.
         let drawn = Arc::clone(&self.snapshot);
+        let mut row_details_before: Option<Value> = None;
+        let had_items = !self.items.is_empty();
         let mut changed = false;
+        let mut saw_drained = false;
         for output in outputs {
             match output {
                 ChatRuntimeOutput::Drained(output) => {
-                    changed |= self.apply_output(output, cx);
-                    // Whatever the frame carried, the host thread is alive (send_watch.rs).
-                    self.note_send_progress();
+                    saw_drained = true;
+                    changed |= self.apply_output(output, &mut row_details_before, cx);
                 }
                 ChatRuntimeOutput::Error(error) => {
                     self.error = Some(error);
@@ -1640,15 +1942,81 @@ impl NativeChatView {
                 }
             }
         }
-        if Arc::ptr_eq(&drawn, &self.snapshot) {
+        if saw_drained {
+            // Whatever the batch carried, the host thread is alive (send_watch.rs); check once
+            // against the settled items instead of rescanning on every intermediate frame.
+            self.note_send_progress();
+        }
+        if let Some(row_details_before) = row_details_before {
+            let subagent_open = self.snapshot["subagent"].is_object();
+            self.detail_rows.borrow().remeasure_changed_details(
+                &row_details_before,
+                &self.row_details,
+                &self.list,
+                &self.subagent_list,
+                subagent_open,
+            );
+            drop_off_main_thread(row_details_before, cx);
+        }
+        let snapshot_changed = !Arc::ptr_eq(&drawn, &self.snapshot);
+        let board_changed =
+            snapshot_changed && drawn["coordinatorBoard"] != self.snapshot["coordinatorBoard"];
+        let dock_changed = snapshot_changed
+            && (drawn["workDock"] != self.snapshot["workDock"]
+                || drawn["asyncQuestion"] != self.snapshot["asyncQuestion"]);
+        let immediate = (!had_items && !self.items.is_empty())
+            || (snapshot_changed
+                && (drawn["optionLabels"] != self.snapshot["optionLabels"]
+                    || drawn["optionMenu"] != self.snapshot["optionMenu"]
+                    || drawn["suggestions"] != self.snapshot["suggestions"]
+                    || dock_changed
+                    || board_changed
+                    || drawn["openQuestions"] != self.snapshot["openQuestions"]
+                    || drawn["relayedApprovals"] != self.snapshot["relayedApprovals"]
+                    || drawn["secretRequests"] != self.snapshot["secretRequests"]));
+        if board_changed {
+            self.note_work_button(cx);
+            if self.board.docked {
+                gpui::App::notify(cx, self.board_dock_host.entity_id());
+            }
+        }
+        if saw_drained
+            && (dock_changed || self.snapshot["workDock"].is_object())
+            && !self.config.sidebar_session_id.is_empty()
+        {
+            let ping_count = self.snapshot["workDock"]["pingCount"].as_u64().unwrap_or(0);
+            let async_q = u64::from(self.snapshot["asyncQuestion"].is_object());
+            let optimistic_pings = ping_count + async_q;
+            if crate::app::native_sidebar::status::OptimisticSidebarPings::set(
+                &self.config.sidebar_session_id,
+                cx.weak_entity(),
+                optimistic_pings,
+                cx,
+            ) {
+                cx.emit(NativeChatEvent::WorkButton);
+            }
+        }
+        if !snapshot_changed {
             drop(drawn);
         } else {
             self.remeasure_changed_quiet_rows(&drawn);
             drop_off_main_thread(drawn, cx);
         }
         if changed {
-            self.notify_if_shown(cx);
+            if immediate {
+                self.notify_if_shown_immediate(cx);
+            } else {
+                self.notify_if_shown(cx);
+            }
         }
+    }
+
+    fn notify_if_shown_immediate(&mut self, cx: &mut Context<Self>) {
+        if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
+            return;
+        }
+        self.last_notified = Some(web_time::Instant::now());
+        cx.notify();
     }
 
     /// CDXC:SessionChat 2026-09-18 WHY:
@@ -1689,9 +2057,14 @@ impl NativeChatView {
         cx.notify();
     }
 
-    /// Applies one drained frame; true when what the chat draws changed, so `pump` asks for a
-    /// redraw.
-    fn apply_output(&mut self, output: DrainedFrame, cx: &mut Context<Self>) -> bool {
+    /// Applies one drained frame; returns whether anything changed and lazily captures the
+    /// pre-batch `row_details` via `std::mem::replace` only when `rowDetails` actually mutates.
+    fn apply_output(
+        &mut self,
+        output: DrainedFrame,
+        row_details_before: &mut Option<Value>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let DrainedFrame {
             envelope: mut output,
             items_splice,
@@ -1735,16 +2108,34 @@ impl NativeChatView {
             .as_object_mut()
             .and_then(|output| output.remove("rowDetails"))
         {
-            self.row_details = details;
-            self.list.remeasure();
-            self.subagent_list.remeasure();
-            changed = true;
+            if self.row_details != details {
+                let previous = std::mem::replace(&mut self.row_details, details);
+                if row_details_before.is_none() {
+                    *row_details_before = Some(previous);
+                } else {
+                    drop_off_main_thread(previous, cx);
+                }
+                changed = true;
+            }
         }
         if let Some(mut snapshot) = output
             .as_object_mut()
             .and_then(|output| output.remove("snapshot"))
         {
             self.retain_launch_welcome(&mut snapshot);
+            if !self.staged_pending_actions.is_empty() {
+                for key in [
+                    "optionLabels",
+                    "optionMenus",
+                    "modelMenu",
+                    "modelMenuContext",
+                    "newSessionWelcome",
+                ] {
+                    if !self.snapshot[key].is_null() {
+                        snapshot[key] = self.snapshot[key].clone();
+                    }
+                }
+            }
             if let Some(measured) = self
                 .composer_measurements
                 .as_ref()
@@ -1763,10 +2154,12 @@ impl NativeChatView {
             self.remeasure_on_look_change(&before);
             // The quiet lines are compared once per batch, in `pump`.
             self.adopt_board_focus(&before, cx);
+            self.reconcile_optimistic_toggles(&before);
             self.prune_kept_replies(&before, cx);
             self.sync_dock_ask_modal(cx);
             self.sync_inbox_catch_up(cx);
             self.sync_inbox_undo_toast(&before, cx);
+            self.sync_chat_extension_undo_toast(cx);
             self.sync_announcement();
             drop_off_main_thread(before, cx);
             if ring_moved {
@@ -1834,6 +2227,9 @@ impl NativeChatView {
                     self.host("composerReady", json!({}), cx);
                     // The stash badge and the session-note dot need their first read (native-composer-chrome.ts).
                     self.invoke(json!({"type":"refreshComposerChrome","sessionId":self.config.session_id}), cx);
+                    for action in std::mem::take(&mut self.staged_pending_actions) {
+                        self.invoke(action, cx);
+                    }
                     cx.emit(NativeChatEvent::DraftState(self.draft.is_empty()));
                     cx.notify();
                 }
@@ -1873,11 +2269,13 @@ impl NativeChatView {
                 Some("markdownSaved") => {
                     let path = request["params"]["path"].as_str().unwrap_or_default().to_string();
                     crate::app::helpers::gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(path.clone()), cx);
+                    // The clipboard gets the real path; the notice draws it masked in Broadcast mode.
+                    let shown_path = crate::app::screenshot_mode::masked_string(path);
                     if let Some(main) = self.main_window {
                         cx.defer(move |cx| {
                             let _ = main.update(cx, |_, window, cx| {
                                 use gpui_component::WindowExt as _;
-                                window.push_notification(gpui_component::notification::Notification::success(format!("Saved to Markdown\n{path} was copied to the clipboard.")), cx);
+                                window.push_notification(gpui_component::notification::Notification::success(format!("Saved to Markdown\n{shown_path} was copied to the clipboard.")), cx);
                             });
                         });
                     }
@@ -1905,19 +2303,69 @@ impl NativeChatView {
                 Some("toast") => {
                     let message = request["params"]["message"].as_str().unwrap_or_default().to_string();
                     if !message.is_empty() {
-                        let level = if request["params"]["level"] == "error" { "error" } else { "info" };
-                        cx.emit(NativeChatEvent::Host(json!({"type": "toast", "level": level, "title": message})));
+                        let level = match request["params"]["level"].as_str() {
+                            Some(level @ ("error" | "warning" | "success")) => level,
+                            _ => "info",
+                        };
+                        let (title, description) = ghostex_gx_chat_core::session::error_card::toast_title_and_detail(&message);
+                        cx.emit(NativeChatEvent::Host(json!({"type": "toast", "level": level, "title": title, "description": description})));
                     }
                 }
                 Some("dictationInserted") => self.dictation_inserted(&request["params"], cx),
                 Some("actionError") => { cx.notify(); }
                 Some("composer") => {
                     self.paste_tiles.inserted();
-                    self.replace_draft(request["params"]["content"].as_str().unwrap_or_default(), request["method"] == "history", request["params"]["preserveError"] == true, cx);
-                    self.input_caret = request["params"]["caret"].as_u64().map(|caret|caret as usize);
+                    let content = request["params"]["content"].as_str().unwrap_or_default();
+                    let caret_utf16 = request["params"]["caret"]
+                        .as_u64()
+                        .map(|caret| caret as usize);
+                    self.replace_draft(
+                        content,
+                        request["method"] == "history",
+                        request["params"]["preserveError"] == true,
+                        cx,
+                    );
+                    self.input_caret = caret_utf16;
+                    self.suggestion_selection = Some((
+                        self.draft.clone(),
+                        caret_utf16.unwrap_or_else(|| self.draft.encode_utf16().count()),
+                    ));
+                    let picked = std::mem::take(&mut self.pending_suggestion_pick);
+                    if let Some(mode) = self.send_after_suggestion_pick.take()
+                        && picked
+                    {
+                        let target = self
+                            .maximized_window
+                            .map(|window| window.into())
+                            .or(self.main_window);
+                        if let Some(target) = target {
+                            let chat = cx.entity();
+                            cx.defer(move |cx| {
+                                let _ = target.update(cx, |_, window, cx| {
+                                    chat.update(cx, |chat, cx| {
+                                        if (chat.input.is_none() || chat.input_needs_sync)
+                                            && chat.maximized_window.is_none()
+                                        {
+                                            chat.ensure_input(window, cx);
+                                        }
+                                        chat.submit(mode, window, cx);
+                                    });
+                                });
+                            });
+                        }
+                    }
                 }
                 _ => {}
             }
+        }
+        if self.pending_suggestion_pick
+            && (self.snapshot["suggestions"].is_null()
+                || self.snapshot["suggestions"]["rows"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty))
+        {
+            self.pending_suggestion_pick = false;
+            self.send_after_suggestion_pick = None;
         }
         changed
     }
@@ -1960,7 +2408,15 @@ impl NativeChatView {
         let delivery_call = matches!(method, "sendSessionChatMessage" | "queueSessionChatPrompt")
             .then(|| (self.since_last_send_ms(), web_time::Instant::now()));
         let task = cx.background_executor().spawn(async move {
+            let remote_unconnected = config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && config.remote.is_none();
             if import_attachments {
+                if remote_unconnected {
+                    return Err(json!({
+                        "message": "Remote gxserver tunnel is not reachable.",
+                        "endpoint": endpoint,
+                    }));
+                }
                 return super::attachments::import_paths(&config.remote, &params)
                     .map_err(|message| json!({"message":message,"endpoint":endpoint}));
             }
@@ -1983,6 +2439,12 @@ impl NativeChatView {
                 .await
                 {
                     Ok(Some(target)) => Some(target),
+                    Ok(None) if remote_unconnected => {
+                        return Err(json!({
+                            "message": "Remote gxserver tunnel is not reachable.",
+                            "endpoint": endpoint,
+                        }));
+                    }
                     Ok(None) => config.remote,
                     Err(refusal) => {
                         return Err(
@@ -2021,6 +2483,18 @@ impl NativeChatView {
                         "errorMessage": error["message"],
                     }),
                 );
+                // A peer interrupt stops work, but cannot exercise the owner's
+                // authority over Autopilot (gxserver interrupt_is_a_persons_stop).
+                #[cfg(not(ghostex_web))]
+                if diagnostic_method == "interruptSessionChat" && error.is_null()
+                    && crate::app::gx_store::linked::server(&this.config.machine_id).is_some()
+                    && let Some(app) = this.config.app.clone()
+                {
+                    cx.defer(move |cx| {
+                        let _ = app.update(cx, |app,cx| app.dispatch_gpui_app_modal_toast(
+                            "info", "Stop sent", "This link stops the current task. Pause Autopilot on the other computer.", cx));
+                    });
+                }
                 if let Some((after_enter_ms, started)) = delivery_call {
                     this.log_send_call(&diagnostic_method, after_enter_ms, started, &error);
                 }
@@ -2048,7 +2522,19 @@ impl NativeChatView {
             self.recent_real_answer_rows.clear();
             self.claimed_answer_card_prefixes.clear();
         }
-        if replaced.is_empty() && inserted_len == 0 {
+        if (replaced.is_empty() && inserted_len == 0)
+            || (self.expanded.is_empty()
+                && self.collapsed.is_empty()
+                && self.retired_answer_cards.is_empty()
+                && self.cancelled_answer_prompt_ids.is_empty())
+        {
+            if self.expanded.is_empty()
+                && self.collapsed.is_empty()
+                && self.retired_answer_cards.is_empty()
+            {
+                self.recent_real_answer_rows.clear();
+                self.claimed_answer_card_prefixes.clear();
+            }
             return;
         }
         let inserted_end = inserted_start

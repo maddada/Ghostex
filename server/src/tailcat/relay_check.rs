@@ -8,6 +8,9 @@
 //! Kept cheap and safe on purpose: no check while a device's own hello was heard in the last minute (that is the same proof for free), none before this helper has logged a hello at all (an older tailcat that words it differently is never judged), a check that got an answer doubles the wait before the next one (one minute up to fifteen), a check that could not reach the relay itself decides nothing (this computer is offline), and one lane's helper is started again for this at most once in ten minutes (the time is kept per lane by the supervisor, so a helper started again for another reason inherits it; it is not kept across a gxserver restart, which starts every helper anew anyway). The pairing door is not checked: it lives for a minute.
 //!
 //! With the helper's install and update (GitHub #559, `install.rs`): while an install or an update runs there is no check and no restart for one, since an update swaps the helper file and starts the helpers again itself (`TailcatRuntime::restart_helpers`), and a second restart beside it would cut the devices twice. Every restart for another reason (an update, a changed allow-list) makes a new `RelayCheck` for the new helper, so a check still in flight for the old one decides nothing; its key is read from its file when the check is made, and again at the first hello while it is still unknown (a first-ever check may be making the key at that moment), so a hello of that late check is still taken out of the new helper's log and is never a knock.
+//!
+//! CDXC:RemotePairing 2026-12-09 WHY:
+//! GitHub #1403: two computers on Easy Connect lost each other for 5 to 82 minutes in both directions after a relay hiccup. Each time the check on one side ended `unknown` (its client never reached the relay within ten seconds) and decided nothing, and the next check waited for the helper to log another keepalive, which a helper whose devices are already gone never does: the next one came hours later, and the link came back only when tailcat happened to reset its relay connection. A check whose client ran but could not reach the relay now looks again a minute later on its own timer, without waiting for a log line, and when the second look in a row still cannot reach the relay while this computer is online, the helper is started again (the same once-in-ten-minutes limit as a silent relay) so it connects to the relay anew. Rechecks keep coming while it stays that way, every minute for the first few and then every five, and stop at the first answer, a device's hello, or a check that could not be made at all (no tailcat, no address: the helper was replaced). While this computer is offline nothing is counted and the next look is five minutes away.
 //! SEE-ALSO: supervisor.rs (`supervise` starts the helper again), link_log.rs (`follow_tailcat_log`), install.rs (`installation_status`), server/src/remote_access/computer_pairing.rs (`read_tailcat_client_key`).
 
 use std::{
@@ -37,6 +40,14 @@ const HEAR_WITHIN: Duration = Duration::from_secs(5);
 const CHECK_LIMIT: Duration = Duration::from_secs(12);
 /// One helper is started again for a silent relay at most this often.
 const RESTART_GAP: Duration = Duration::from_secs(10 * 60);
+/// After a check that could not reach the relay, the next one comes this soon on its own timer…
+const UNREACHED_RECHECK: Duration = Duration::from_secs(60);
+/// …for this many checks in a row, then this far apart while it stays that way.
+const UNREACHED_QUICK_RECHECKS: u32 = 3;
+const UNREACHED_SLOW_RECHECK: Duration = Duration::from_secs(5 * 60);
+/// Checks in a row that could not reach the relay (this computer online) before the helper is
+/// started again.
+const UNREACHED_BEFORE_RESTART: u32 = 2;
 
 /// What one check found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +56,9 @@ enum Verdict {
     Answered,
     /// The check reached the relay and its hellos were not heard.
     Silent,
-    /// The check could not be made (no tailcat to run, no address yet, the relay out of reach).
+    /// The check's client ran but did not reach the relay in time.
+    Unreached,
+    /// The check could not be made (no tailcat to run, no address yet, no client started).
     Unknown,
 }
 
@@ -54,7 +67,8 @@ impl Verdict {
         match self {
             Self::Answered => "answered",
             Self::Silent => "silent",
-            Self::Unknown => "unknown",
+            // Logged as before: `unknown` is what diagnostics and reports already search for.
+            Self::Unreached | Self::Unknown => "unknown",
         }
     }
 }
@@ -70,6 +84,10 @@ struct State {
     next_check_after: Option<Instant>,
     gap: Duration,
     restart_wanted: bool,
+    /// Checks in a row whose client could not reach the relay while this computer was online.
+    unreached_in_a_row: u32,
+    /// A recheck is waiting on its own timer (`UNREACHED_RECHECK`).
+    recheck_pending: bool,
 }
 
 struct Inner {
@@ -107,6 +125,8 @@ impl RelayCheck {
                 next_check_after: None,
                 gap: FIRST_CHECK_GAP,
                 restart_wanted: false,
+                unreached_in_a_row: 0,
+                recheck_pending: false,
             }),
             key_file,
             address,
@@ -174,53 +194,119 @@ impl RelayCheck {
             state.checking = true;
         }
         let check = self.clone();
-        thread::spawn(move || {
-            let started = Instant::now();
-            let mut verdict = check.look();
-            // A helper that was replaced meanwhile (its address is gone here) heard the check, if
-            // at all, in a log this check does not read: nothing is known about it.
-            if verdict == Verdict::Silent && (check.0.address)().is_none() {
-                verdict = Verdict::Unknown;
+        thread::spawn(move || check.run_check());
+    }
+
+    /// Looks again after a check that could not reach the relay, on a timer rather than on a log
+    /// line: a helper whose devices are all gone logs no more keepalives (GitHub #1403).
+    fn schedule_recheck(&self, after: Duration) {
+        {
+            let mut state = self.state();
+            if state.recheck_pending {
+                return;
             }
-            let restarting = {
+            state.recheck_pending = true;
+        }
+        let check = self.clone();
+        thread::spawn(move || {
+            thread::sleep(after);
+            {
                 let mut state = check.state();
+                state.recheck_pending = false;
                 let now = Instant::now();
-                state.checking = false;
-                let mut restarting = false;
-                match verdict {
-                    Verdict::Answered => {
-                        state.next_check_after = Some(now + state.gap);
-                        state.gap = (state.gap * 2).min(LONGEST_CHECK_GAP);
-                    }
-                    Verdict::Silent => {
-                        state.gap = FIRST_CHECK_GAP;
-                        state.next_check_after = Some(now + FIRST_CHECK_GAP);
-                        // An update that began meanwhile starts the helpers again itself.
-                        let mut last_restart = check
-                            .0
-                            .last_restart
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        if !helper_is_being_replaced()
-                            && last_restart
-                                .is_none_or(|at| now.saturating_duration_since(at) >= RESTART_GAP)
-                        {
-                            *last_restart = Some(now);
-                            state.restart_wanted = true;
-                            restarting = true;
-                        }
-                    }
-                    Verdict::Unknown => state.next_check_after = Some(now + FIRST_CHECK_GAP),
+                // A device's hello since then is the same proof; a check already running decides.
+                let hello_proves = state
+                    .device_hello
+                    .is_some_and(|at| now.saturating_duration_since(at) < HELLO_IS_PROOF_FOR);
+                if hello_proves {
+                    state.unreached_in_a_row = 0;
                 }
-                restarting
-            };
-            super::link_log::record_relay_check(
-                &check.0.context,
-                verdict.as_str(),
-                started.elapsed().as_millis() as u64,
-                restarting,
-            );
+                if state.checking || hello_proves || helper_is_being_replaced() {
+                    return;
+                }
+                state.checking = true;
+            }
+            check.run_check();
         });
+    }
+
+    /// Runs one check, acts on what it found and logs it. `checking` is set by the caller.
+    fn run_check(&self) {
+        let started = Instant::now();
+        let mut verdict = self.look();
+        // A helper that was replaced meanwhile (its address is gone here) heard the check, if
+        // at all, in a log this check does not read: nothing is known about it.
+        if matches!(verdict, Verdict::Silent | Verdict::Unreached) && (self.0.address)().is_none() {
+            verdict = Verdict::Unknown;
+        }
+        let offline = crate::network_status::is_offline();
+        let (restarting, recheck) = {
+            let mut state = self.state();
+            let now = Instant::now();
+            state.checking = false;
+            let mut restart = false;
+            let mut recheck = None;
+            match verdict {
+                Verdict::Answered => {
+                    state.unreached_in_a_row = 0;
+                    state.next_check_after = Some(now + state.gap);
+                    state.gap = (state.gap * 2).min(LONGEST_CHECK_GAP);
+                }
+                Verdict::Silent => {
+                    state.unreached_in_a_row = 0;
+                    state.gap = FIRST_CHECK_GAP;
+                    state.next_check_after = Some(now + FIRST_CHECK_GAP);
+                    restart = true;
+                }
+                Verdict::Unreached if offline => {
+                    // This computer is offline: the relay being out of reach says nothing.
+                    state.next_check_after = Some(now + FIRST_CHECK_GAP);
+                    recheck = Some(UNREACHED_SLOW_RECHECK);
+                }
+                Verdict::Unreached => {
+                    state.gap = FIRST_CHECK_GAP;
+                    state.next_check_after = Some(now + FIRST_CHECK_GAP);
+                    state.unreached_in_a_row += 1;
+                    restart = state.unreached_in_a_row >= UNREACHED_BEFORE_RESTART;
+                    recheck = Some(if state.unreached_in_a_row < UNREACHED_QUICK_RECHECKS {
+                        UNREACHED_RECHECK
+                    } else {
+                        UNREACHED_SLOW_RECHECK
+                    });
+                }
+                Verdict::Unknown => {
+                    state.unreached_in_a_row = 0;
+                    state.next_check_after = Some(now + FIRST_CHECK_GAP);
+                }
+            }
+            // An update that began meanwhile starts the helpers again itself.
+            let mut restarting = false;
+            if restart {
+                let mut last_restart = self
+                    .0
+                    .last_restart
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if !helper_is_being_replaced()
+                    && last_restart
+                        .is_none_or(|at| now.saturating_duration_since(at) >= RESTART_GAP)
+                {
+                    *last_restart = Some(now);
+                    state.restart_wanted = true;
+                    restarting = true;
+                }
+            }
+            (restarting, recheck)
+        };
+        super::link_log::record_relay_check(
+            &self.0.context,
+            verdict.as_str(),
+            started.elapsed().as_millis() as u64,
+            restarting,
+        );
+        if let Some(after) = recheck {
+            self.schedule_recheck(after);
+        }
     }
 
     /// Whether the helper is to be started again for a silent relay; asked once per request.
@@ -288,7 +374,12 @@ impl RelayCheck {
             }
             let ended = !matches!(child.try_wait(), Ok(None));
             if ended || started.elapsed() >= CHECK_LIMIT {
-                break Verdict::Unknown;
+                // The client ran; if it got to the relay at all, too late to judge.
+                break if reached_at.is_some() {
+                    Verdict::Unknown
+                } else {
+                    Verdict::Unreached
+                };
             }
             thread::sleep(Duration::from_millis(100));
         };

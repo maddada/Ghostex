@@ -97,7 +97,7 @@ fn idle_command_panel_terminal(
 ) -> Option<String> {
     let listed = call_gxserver_rpc(
         "/api/listSessions",
-        &json!({ "includeStopped": false }),
+        &json!({ "includeStopped": false, "slim": true }),
         flags,
     )
     .ok()?;

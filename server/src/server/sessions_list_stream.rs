@@ -46,9 +46,10 @@ impl SessionsListStream {
         state: Arc<AppState>,
         outbound: EventClientSender,
         icon_refs: bool,
+        recent_preview: bool,
     ) -> Self {
         let (reads, read_rx) = mpsc::unbounded_channel();
-        let task = tokio::spawn(run(state, outbound, read_rx, icon_refs));
+        let task = tokio::spawn(run(state, outbound, read_rx, icon_refs, recent_preview));
         Self { task, reads }
     }
 
@@ -68,9 +69,14 @@ impl Drop for SessionsListStream {
     }
 }
 
-async fn build(icon_refs: bool) -> Option<Map<String, Value>> {
+async fn build(icon_refs: bool, recent_preview: bool) -> Option<Map<String, Value>> {
     tokio::task::spawn_blocking(move || {
-        let flags = parse_args(&[]).flags;
+        let mut flags = parse_args(&[]).flags;
+        // The snapshot read inside sends refs already (ghostex_cli/sessions/inventory.rs).
+        if icon_refs {
+            flags.insert_bool("iconRefs", true);
+        }
+        flags.insert_bool("recentPreview", recent_preview);
         match mobile_summary_value(&flags, false) {
             Ok(Value::Object(mut map)) => {
                 keep_read_git_fields(&mut map);
@@ -122,6 +128,7 @@ async fn run(
     outbound: EventClientSender,
     mut reads: mpsc::UnboundedReceiver<Value>,
     icon_refs: bool,
+    recent_preview: bool,
 ) {
     let mut sent: Option<Map<String, Value>> = None;
     let mut sent_boxes: Option<Value> = None;
@@ -161,7 +168,7 @@ async fn run(
                     sent_boxes = Some(boxes);
                 }
             }
-            if let Some(next) = build(icon_refs).await {
+            if let Some(next) = build(icon_refs, recent_preview).await {
                 built_stamp = stamp;
                 built_at = now;
                 frame = match &sent {

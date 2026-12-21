@@ -16,9 +16,198 @@
 //! `preferences` and `records` tables of the one client-storage database, in the GPUI web build
 //! the page's own `packages/client-storage`, which applies the same catalog.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
 use ghostex_gx_chat_core::StorageKey;
 
 use super::storage_backend;
+
+/// One point-key read passed to `storage_backend::read_batch`.
+pub(super) struct BatchReadSpec {
+    #[cfg_attr(not(ghostex_web), allow(dead_code))]
+    pub(super) store_id: &'static str,
+    pub(super) backend: Backend,
+    pub(super) name: String,
+}
+
+/// One prefix scan passed to `storage_backend::read_batch`.
+pub(super) struct BatchScanSpec {
+    pub(super) bounds: RecordBounds,
+    pub(super) prefix: String,
+}
+
+/// Raw results from `storage_backend::read_batch`, preserving per-item errors so one unreadable
+/// row or failed scan never discards readable preferences or sibling records.
+pub(super) struct BatchReadResult {
+    pub(super) values: Vec<Result<Option<String>, &'static str>>,
+    pub(super) scans: Vec<Result<Vec<(String, String)>, &'static str>>,
+}
+
+/// Resolved output from [`read_batch`].
+pub(super) struct BatchOutput {
+    pub(super) values: Vec<Result<Option<String>, &'static str>>,
+    pub(super) scans: Vec<Result<Vec<(String, String)>, &'static str>>,
+    /// Number of uncached reads + scans actually queried from the backend.
+    pub(super) backend_ops: usize,
+    /// Number of uncached reads + scans that failed in the backend.
+    pub(super) backend_errors: usize,
+}
+
+/// Cached value of one global singleton boot key, invalidated on every [`write`].
+#[derive(Clone)]
+struct CachedSingleton {
+    value: Option<String>,
+    /// Epoch ms when a TTL-bound cache store (`modelCatalog`) must be re-verified from storage.
+    expires_at_ms: Option<i64>,
+}
+
+/// Five-minute in-memory TTL for `modelCatalog` (its on-disk catalog TTL is 30 days, and every
+/// `adopt_catalog` write updates this cache synchronously).
+const MODEL_CATALOG_RAM_TTL_MS: i64 = 5 * 60 * 1_000;
+
+#[derive(Default)]
+struct SingletonCacheState {
+    entries: HashMap<&'static str, CachedSingleton>,
+    /// Per-store monotonic generation incremented at the start and completion (or invalidation) of
+    /// every singleton [`write`]. Reads capture the generation before touching storage and skip
+    /// caching if a write overlapped.
+    write_generations: HashMap<&'static str, u64>,
+}
+
+fn singleton_cache() -> &'static Mutex<SingletonCacheState> {
+    static CACHE: OnceLock<Mutex<SingletonCacheState>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(SingletonCacheState::default()))
+}
+
+/// Global singleton boot keys that are only written through [`write`] in this module and read on
+/// every chat boot. Caching them in memory avoids repeated SQLite reads and JSON envelope decoding
+/// when opening or switching chats.
+///
+/// Browser-local stores (`Backend::Local` under `ghostex_web`) are never cached in Rust because
+/// `localStorage` is shared across browser tabs and another tab can update preferences at any time.
+fn is_cached_singleton(store: &ChatStore) -> bool {
+    if cfg!(ghostex_web) && matches!(store.backend, Backend::Local) {
+        return false;
+    }
+    matches!(
+        store.id,
+        "statusLineDefault"
+            | "chatClient"
+            | "claudeContext"
+            | "codexContext"
+            | "cursorContext"
+            | "hermesContext"
+            | "piContext"
+            | "basicContext"
+            | "modelCatalog"
+    )
+}
+
+fn cache_expires_at(store: &'static ChatStore, now_ms: i64) -> Option<i64> {
+    match store.backend {
+        Backend::Records(bounds) if bounds.max_age_ms.is_some() => {
+            Some(now_ms + MODEL_CATALOG_RAM_TTL_MS)
+        }
+        _ => None,
+    }
+}
+
+/// Looks up `store` in the singleton cache, returning `Ok(cached)` on a live hit or
+/// `Err(write_generation)` on a miss/expiry so the caller can populate the cache only if no write
+/// overlapped the backend read.
+fn cache_get_or_generation(store: &'static ChatStore, now_ms: i64) -> Result<Option<String>, u64> {
+    let cache = singleton_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(entry) = cache.entries.get(store.id)
+        && !entry.expires_at_ms.is_some_and(|exp| now_ms >= exp)
+    {
+        return Ok(entry.value.clone());
+    }
+    Err(cache.write_generations.get(store.id).copied().unwrap_or(0))
+}
+
+fn cache_put_from_read(
+    store: &'static ChatStore,
+    value: Option<String>,
+    now_ms: i64,
+    read_generation: u64,
+) {
+    if !is_cached_singleton(store) {
+        return;
+    }
+    let expires_at_ms = cache_expires_at(store, now_ms);
+    let mut cache = singleton_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let current_generation = cache.write_generations.get(store.id).copied().unwrap_or(0);
+    if current_generation != read_generation {
+        return;
+    }
+    cache.entries.insert(
+        store.id,
+        CachedSingleton {
+            value,
+            expires_at_ms,
+        },
+    );
+}
+
+fn cache_begin_write(store: &'static ChatStore) -> u64 {
+    if !is_cached_singleton(store) {
+        return 0;
+    }
+    let mut cache = singleton_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let generation = cache.write_generations.entry(store.id).or_insert(0);
+    *generation = generation.wrapping_add(1);
+    *generation
+}
+
+fn cache_put_from_write(
+    store: &'static ChatStore,
+    value: Option<String>,
+    now_ms: i64,
+    write_generation: u64,
+) {
+    if !is_cached_singleton(store) {
+        return;
+    }
+    let expires_at_ms = cache_expires_at(store, now_ms);
+    let mut cache = singleton_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let generation = cache.write_generations.entry(store.id).or_insert(0);
+    if *generation == write_generation {
+        *generation = generation.wrapping_add(1);
+        cache.entries.insert(
+            store.id,
+            CachedSingleton {
+                value,
+                expires_at_ms,
+            },
+        );
+    } else {
+        // Another write overlapped before this one finished updating the cache; evict so the next
+        // read reloads the authoritative stored value.
+        *generation = generation.wrapping_add(1);
+        cache.entries.remove(store.id);
+    }
+}
+
+fn cache_invalidate(store: &'static ChatStore) {
+    if !is_cached_singleton(store) {
+        return;
+    }
+    let mut cache = singleton_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let generation = cache.write_generations.entry(store.id).or_insert(0);
+    *generation = generation.wrapping_add(1);
+    cache.entries.remove(store.id);
+}
 
 const KIB: i64 = 1024;
 const MIB: i64 = 1024 * 1024;
@@ -337,7 +526,147 @@ pub(super) fn full_key(key: &StorageKey) -> Option<String> {
 pub(super) fn read(key: &StorageKey, now_ms: i64) -> Result<Option<String>, &'static str> {
     let store = store(&key.store).ok_or("unregistered")?;
     let name = full_key(key).ok_or("unregistered")?;
-    storage_backend::read(store.id, store.backend, &name, now_ms)
+    let read_generation = if !store.collection && is_cached_singleton(store) {
+        match cache_get_or_generation(store, now_ms) {
+            Ok(cached) => return Ok(cached),
+            Err(generation) => Some(generation),
+        }
+    } else {
+        None
+    };
+    let value = storage_backend::read(store.id, store.backend, &name, now_ms)?;
+    if let Some(generation) = read_generation {
+        cache_put_from_read(store, value.clone(), now_ms, generation);
+    }
+    Ok(value)
+}
+
+/// Reads multiple point keys and prefix scans in one batched backend pass, serving cached global
+/// singletons from memory and querying only the uncached keys and scans under one DB lock.
+///
+/// Per-item backend errors stay isolated to their slots so a failed record or scan never discards
+/// cached singletons or readable sibling values.
+pub(super) fn read_batch(
+    keys: &[(&str, &str)],
+    scans: &[(&str, &str)],
+    now_ms: i64,
+) -> Result<BatchOutput, &'static str> {
+    let mut values: Vec<Result<Option<String>, &'static str>> = vec![Ok(None); keys.len()];
+    let mut uncached_specs: Vec<BatchReadSpec> = Vec::with_capacity(keys.len());
+    let mut uncached_map: Vec<(usize, &'static ChatStore, Option<u64>)> =
+        Vec::with_capacity(keys.len());
+
+    for (index, &(store_id, suffix)) in keys.iter().enumerate() {
+        let store = store(store_id).ok_or("unregistered")?;
+        if !store.collection && !suffix.is_empty() {
+            return Err("unregistered");
+        }
+        let read_generation = if !store.collection && is_cached_singleton(store) {
+            match cache_get_or_generation(store, now_ms) {
+                Ok(cached) => {
+                    values[index] = Ok(cached);
+                    continue;
+                }
+                Err(generation) => Some(generation),
+            }
+        } else {
+            None
+        };
+        uncached_specs.push(BatchReadSpec {
+            store_id: store.id,
+            backend: store.backend,
+            name: format!("{}{}", store.prefix, suffix),
+        });
+        uncached_map.push((index, store, read_generation));
+    }
+
+    let mut scan_specs: Vec<BatchScanSpec> = Vec::with_capacity(scans.len());
+    let mut scan_offsets: Vec<(usize, usize)> = Vec::with_capacity(scans.len());
+    let mut scan_outputs: Vec<Result<Vec<(String, String)>, &'static str>> =
+        vec![Ok(Vec::new()); scans.len()];
+    for (index, &(store_id, prefix)) in scans.iter().enumerate() {
+        let store = store(store_id).ok_or("unregistered")?;
+        if !store.collection {
+            continue;
+        }
+        let Backend::Records(bounds) = store.backend else {
+            continue;
+        };
+        scan_specs.push(BatchScanSpec {
+            bounds,
+            prefix: format!("{}{}", store.prefix, prefix),
+        });
+        scan_offsets.push((index, store.prefix.len()));
+    }
+
+    let backend_ops = uncached_specs.len() + scan_specs.len();
+    if backend_ops == 0 {
+        return Ok(BatchOutput {
+            values,
+            scans: scan_outputs,
+            backend_ops: 0,
+            backend_errors: 0,
+        });
+    }
+
+    match storage_backend::read_batch(&uncached_specs, &scan_specs, now_ms) {
+        Ok(batch) => {
+            let mut backend_errors = 0usize;
+            for ((out_index, store, read_generation), result) in
+                uncached_map.into_iter().zip(batch.values.into_iter())
+            {
+                match result {
+                    Ok(value) => {
+                        if let Some(generation) = read_generation {
+                            cache_put_from_read(store, value.clone(), now_ms, generation);
+                        }
+                        values[out_index] = Ok(value);
+                    }
+                    Err(reason) => {
+                        backend_errors += 1;
+                        values[out_index] = Err(reason);
+                    }
+                }
+            }
+            for ((out_index, offset), result) in
+                scan_offsets.into_iter().zip(batch.scans.into_iter())
+            {
+                match result {
+                    Ok(rows) => {
+                        scan_outputs[out_index] = Ok(rows
+                            .into_iter()
+                            .filter_map(|(key, raw)| Some((key.get(offset..)?.to_string(), raw)))
+                            .collect());
+                    }
+                    Err(reason) => {
+                        backend_errors += 1;
+                        scan_outputs[out_index] = Err(reason);
+                    }
+                }
+            }
+
+            Ok(BatchOutput {
+                values,
+                scans: scan_outputs,
+                backend_ops,
+                backend_errors,
+            })
+        }
+        Err(reason) => {
+            for (out_index, _, _) in uncached_map {
+                values[out_index] = Err(reason);
+            }
+            for (out_index, _) in scan_offsets {
+                scan_outputs[out_index] = Err(reason);
+            }
+            Ok(BatchOutput {
+                values,
+                scans: scan_outputs,
+                backend_ops,
+                backend_errors: backend_ops,
+            })
+        }
+    }
 }
 
 /// Every live record of a collection store whose SUFFIX starts with `prefix`, as
@@ -347,6 +676,7 @@ pub(super) fn read(key: &StorageKey, now_ms: i64) -> Result<Option<String>, &'st
 /// (`key.slice(STORAGE_PREFIX.length)` in `storedSessionChatOptionKeys`), so a caller compares and
 /// stores exactly the strings the TypeScript brain wrote. A singleton store has no suffix to scan and
 /// answers with nothing.
+#[cfg_attr(not(ghostex_web), allow(dead_code))]
 pub(super) fn scan(
     store_id: &str,
     prefix: &str,
@@ -389,7 +719,25 @@ pub(super) fn write(
     {
         return Err("entry");
     }
-    storage_backend::write(store.id, store.backend, &name, value, now_ms)
+    let write_generation = if !store.collection {
+        Some(cache_begin_write(store))
+    } else {
+        None
+    };
+    match storage_backend::write(store.id, store.backend, &name, value, now_ms) {
+        Ok(()) => {
+            if let Some(generation) = write_generation {
+                cache_put_from_write(store, value.map(str::to_string), now_ms, generation);
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if !store.collection {
+                cache_invalidate(store);
+            }
+            Err(error)
+        }
+    }
 }
 
 /// `packages/client-storage/budgets.ts`: conservative UTF-16 accounting of the key and the value

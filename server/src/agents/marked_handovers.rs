@@ -25,6 +25,8 @@ use crate::paths::{get_gxserver_paths, GxserverPaths};
 /// User: "I REALLY don't care if u keep a thread open please don't share this." The ⏸️ Parked section is gone: whether a thread is kept open is the agent's bookkeeping, not news, so a handover never lists idle or kept-open threads. Older messages that used it still draw it.
 /// CDXC:MarkedHandovers 2026-11-13 DECISION:
 /// User (Q2963 "A"): Marked handovers is Off, Coordinators only (the default) or Every session, and Coordinators answer without markers is gone (Off is that now). Threads always get this note; coordinators get it unless the setting is Off; every other session gets it only under Every session. Supersedes the 2026-10-17 decision above and the 2026-11-11 one in coordinators/role.rs.
+/// CDXC:GBots 2026-12-11 DECISION:
+/// User: "we need to make gbots talk to you not using the format we have for handover that we use for coordinators but i want the text to be concise please". GBot chats never take this note (not from Every session, the SessionStart hook or a remote computer's chat) and the drift check doesn't ask them for marked sections; their playbook's "How you reply" asks for short plain text. Coordinators keep the marked format from their guide, so coordinator launches no longer take this note under Every session either.
 /// SEE-ALSO: packages/settings-catalog/src/data/defaults.rs (`markedHandovers`), packages/settings-catalog/src/lib.rs (`MarkedHandovers`, `migrate_marked_handovers`), server/src/coordinators/role.rs (the orchestrator's role carries the note), server/src/coordinators/brief.rs (`thread_brief`), server/src/agents/activity.rs (ZCode's SessionStart context).
 pub const MARKED_HANDOVERS_NOTE: &str = "Marked handovers: a format rule the user turned on in Ghostex. It applies in every project, on top of any CLAUDE.md or AGENTS.md, and allows these emoji even where you would otherwise avoid them.
 In the final message of each turn (the one that hands back to the user), put the matching marker first, before any bold, in front of every section, heading or bold label that is one of these.
@@ -190,8 +192,12 @@ pub(crate) fn with_launch_notes_for_workspace(
             }
         }
     }
-    let Some(text) = super::current_launch_note_text_for_workspace(
+    // A coordinator's reply format comes from its guide (coordinators/role.rs
+    // `coordinator_guide_for`) and a GBot chat's (also a coordinator launch) from its playbook, so
+    // neither takes the Every session note here (CDXC:GBots 2026-12-11).
+    let Some(text) = super::note_text_with_workspace(
         &paths,
+        !coordinator && super::marked_handovers_enabled(&paths),
         !coordinator,
         workspace_instructions.as_deref(),
     ) else {
@@ -250,8 +256,9 @@ pub(crate) fn acp_launch_note(
             None => Some(MARKED_HANDOVERS_NOTE.to_string()),
         }
     } else {
-        super::current_launch_note_text_for_workspace(
+        super::note_text_with_workspace(
             &paths,
+            !coordinator && super::marked_handovers_enabled(&paths),
             !coordinator,
             workspace_instructions.as_deref(),
         )

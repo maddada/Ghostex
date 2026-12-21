@@ -1,17 +1,17 @@
 //! Open and close plumbing for the native Send Bug / Feedback pop-up, shared by the desktop and the GPUI
 //! web build (symlinked there).
 //! SEE-ALSO: apps/desktop/src/app/window/feedback_modal/ (the pop-up and its decision record), apps/desktop/src/app/native_app_modal_lifecycle.rs and apps/gpui-web/src/app/web_host/modals.rs (the two window openers).
-use crate::app::gx_store::{read_preference_value, read_primary_agent_launcher_id};
+use crate::app::gx_store::read_preference_value;
 use crate::app::window::*;
 use crate::*;
 use ghostex_gx_core::{MachineId, SessionKey};
 
 impl GhostexGpuiApp {
     /// Opens the pop-up for the `feedback` modal kind, with the GitHub username the last feedback
-    /// named and the default agent for new sessions. It needs nothing from the open message: the
+    /// named and the agent picked for bug reports, if any. It needs nothing from the open message: the
     /// pop-up drafts, sends and starts the feedback agent through gxserver itself, and tells the app
-    /// when it closed or which agent session to open. `collect_with_agent` starts it with "Collect
-    /// more data with an agent" on, as the chat's Copy Report does.
+    /// when it closed or which agent session to open. `collect_with_agent` starts it with "Collect details with AI to help
+    /// the developer" on, as the chat's Copy Report does.
     pub(crate) fn open_gpui_feedback_modal(
         &mut self,
         collect_with_agent: bool,
@@ -24,7 +24,12 @@ impl GhostexGpuiApp {
                 .ok()
                 .flatten()
                 .unwrap_or_default(),
-            agent_id: read_primary_agent_launcher_id(),
+            agent_pick: FeedbackAgentPick::from_storage(
+                read_preference_value(FEEDBACK_AGENT_PICK_STORAGE_KEY)
+                    .ok()
+                    .flatten()
+                    .as_deref(),
+            ),
             agent_machine: self.feedback_agent_machine(),
             #[cfg(not(ghostex_web))]
             offline_diagnostics: Some(feedback_offline_diagnostics),
@@ -159,13 +164,10 @@ impl GhostexGpuiApp {
             .filter(|name| !name.is_empty())
             .unwrap_or("The remote machine")
             .to_string();
-        let hud = self.gx_store_launch_hud();
         Some(FeedbackAgentMachine {
             machine_id: machine_id.clone(),
             name,
             target: self.gpui_remote_gxserver_request_target(machine_id),
-            agent_id: read_primary_agent_launcher_id()
-                .map(|agent_id| ghostex_gx_core::remote_launch_agent_id(hud.as_deref(), &agent_id)),
         })
     }
 }

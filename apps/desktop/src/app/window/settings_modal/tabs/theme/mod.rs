@@ -19,6 +19,7 @@ mod font;
 pub(crate) mod gallery;
 mod interface_scale;
 mod library;
+pub(crate) mod mini_window;
 mod panels;
 pub(crate) mod presets;
 pub(crate) mod prompt_gallery;
@@ -620,29 +621,6 @@ impl ThemeTab {
         let p = t.p;
         let values = &t.values;
         let mut rows: Vec<AnyElement> = Vec::new();
-        // CDXC:Workarea 2026-11-25 DECISION in helpers/work_area_frame.rs: every platform.
-        if t.visible("windowLayout") {
-            let options = settings_catalog().options(module::SETTINGS, "WINDOW_LAYOUT_OPTIONS");
-            let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
-            rows.push(segmented_field(
-                &p,
-                "windowLayout",
-                t.spec_plain(
-                    "windowLayout",
-                    "Layout",
-                    "Floating sidebar draws the sidebar as a card floating over the work area, which runs to the window's edges. Framed work area draws the work area as the card beside the sidebar.",
-                ),
-                Some(reset_key::<Self>("windowLayout")),
-                &options,
-                Some(values.choice("windowLayout", &allowed).as_str()),
-                None,
-                |page: &mut Self, next, _window, cx| {
-                    let store = page.store.clone();
-                    store.update(cx, |store, cx| store.update_setting("windowLayout", json!(next), cx));
-                },
-                cx,
-            ));
-        }
         // CDXC:AppModal 2026-11-10 DECISION in window/round_close_button.rs: dialogs and toasts
         // close from their top left on macOS; this row puts the X back on the right.
         if cfg!(target_os = "macos") && t.visible("closeButtonsOnRight") {
@@ -742,7 +720,7 @@ impl ThemeTab {
         let editor = super::super::fields::settings_sized_button(
             p,
             "theme-open-floating-editor",
-            "Theme editor",
+            "Floating Editor",
             Some(ICON_COLOURFULNESS),
             None,
             super::super::fields::SizedButtonVariant::Secondary,
@@ -1395,16 +1373,51 @@ impl Render for ThemeTab {
                             .map(|section| PageBlock::section("windowFrameFlags", section)),
                     );
                     flag_blocks.extend(
+                        self.panes_section(&flags, window, cx)
+                            .map(|section| PageBlock::section("panesFlags", section)),
+                    );
+                    flag_blocks.extend(
                         self.panels_section(&flags, window, cx)
                             .map(|section| PageBlock::section("panelsFlags", section)),
                     );
                 }
-                _ => {
+                SettingsTabId::Theme => {
                     flag_blocks.extend(
                         self.menu_blur_section(&flags, window, cx)
                             .map(|section| PageBlock::section("menuBlur", section)),
                     );
+                    if let Some(body) = self.theme_colours_section(&flags, window, cx) {
+                        flag_blocks.extend(
+                            super::super::fields::settings_section(
+                                &p,
+                                "Fine-tune colours",
+                                body.note,
+                                None,
+                                body.rows,
+                            )
+                            .map(|section| {
+                                PageBlock::section("themeColoursFlags", section.into_any_element())
+                            }),
+                        );
+                    }
+                    let terminal = self.terminal_background_rows(&flags, window, cx);
+                    flag_blocks.extend(
+                        super::super::fields::settings_section(
+                            &p,
+                            "Terminal background",
+                            None,
+                            None,
+                            terminal,
+                        )
+                        .map(|section| {
+                            PageBlock::section(
+                                "terminalBackgroundFlags",
+                                section.into_any_element(),
+                            )
+                        }),
+                    );
                 }
+                _ => {}
             }
             super::super::fields::push_power_user_flags(
                 &self.store,

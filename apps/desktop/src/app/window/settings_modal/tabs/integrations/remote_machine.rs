@@ -1,6 +1,6 @@
 //! The Integrations page with a remote machine picked (../machine_picker.rs): that machine's
 //! Ghostex CLI and bundled agent skills from its gxserver's `/api/machineIntegrations`, its Tools
-//! from its `/api/managedTools` (tools.rs), Fast Computer & Browser Use and SpaceO among them, each
+//! from its `/api/managedTools` (tools.rs), Fast Computer Use and SpaceO among them, each
 //! in its own section with its skills (tool_sections.rs; CDXC:ManagedTools 2026-10-26 in
 //! server/src/managed_tools/desktop_control.rs: Macs only, and an install without its macOS grants
 //! says who must allow them). Skills install and uninstall through that gxserver; a skill the machine's platform can't run says so instead
@@ -32,11 +32,11 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub(super) struct RemoteIntegrations {
     /// The machine's last `status` answer.
-    status: Option<Value>,
-    error: Option<String>,
-    loading: bool,
-    /// The skill whose install or uninstall is in flight.
-    busy_skill: Option<String>,
+    pub(super) status: Option<Value>,
+    pub(super) error: Option<String>,
+    pub(super) loading: bool,
+    /// The skill whose install or uninstall is in flight, or `<skill>:<agent>` for a Fix.
+    pub(super) busy_skill: Option<String>,
 }
 
 /// One skill row's state on the machine.
@@ -81,7 +81,7 @@ impl RemoteIntegrations {
 }
 
 impl IntegrationsTab {
-    fn remote_request(
+    pub(super) fn remote_request(
         &mut self,
         params: Value,
         on_done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
@@ -118,12 +118,11 @@ impl IntegrationsTab {
         );
     }
 
-    /// A picked machine's integrations; on Windows also this computer's own answer, which only the
-    /// Developer Mode notice reads (`can_create_symlinks`).
+    /// A picked machine's integrations, or this computer's own answer, which the Developer Mode
+    /// notice on Windows (`can_create_symlinks`) and the agent lines under each skill
+    /// (skill_agents.rs) read.
     pub(super) fn load_remote_integrations(&mut self, cx: &mut Context<Self>) {
-        if self.shown_machine.is_some() || cfg!(target_os = "windows") {
-            self.remote_request(json!({ "action": "status" }), |_, _| {}, cx);
-        }
+        self.remote_request(json!({ "action": "status" }), |_, _| {}, cx);
     }
 
     fn remote_skill_action(
@@ -247,7 +246,7 @@ impl IntegrationsTab {
                         format!("New terminals on {machine} run {path}.")
                     } else {
                         format!(
-                            "New terminals on {machine} don't find a ghostex command. Ghostex links it when it installs there; reconnect from Settings > Remote to set it up again."
+                            "New terminals on {machine} don't find a ghostex command. Ghostex links it when it installs there; reconnect from Settings > Devices to set it up again."
                         )
                     },
                     badge: None,
@@ -496,7 +495,8 @@ impl IntegrationsTab {
                     .into_any_element(),
             );
         }
-        integration_row(
+        let agent_lines = self.skill_agent_lines(p, skill, installed, cx);
+        let row = integration_row(
             p,
             &format!("remote-skill-{}", skill.id),
             Some(if installed {
@@ -518,7 +518,12 @@ impl IntegrationsTab {
                 }),
             },
             controls,
-        )
+        );
+        v_flex()
+            .w_full()
+            .child(row)
+            .children(agent_lines)
+            .into_any_element()
     }
 
     fn remote_skills_section(

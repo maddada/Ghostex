@@ -438,7 +438,13 @@ impl GhostexGpuiApp {
                     .detach();
                 }
             }
-            // Coordinators v2 chat toolbar button ("Upgrade to v2" / "Queued for v2").
+            // The "Coordinator v2 is out!" chip: the v2 modal with its migrate button
+            // (web_host/coordinator_v2_offer.rs).
+            Some("openCoordinatorV2Intro") => {
+                let busy_note = message["busyNote"].as_str().map(str::to_string);
+                self.web_open_coordinator_v2_upgrade_modal(session.clone(), busy_note, cx);
+            }
+            // The v2 modal's "Migrate to Coordinator v2" and the "Queued for v2" chip's cancel.
             Some("convertCoordinatorToV2") => {
                 let cancel = message["cancel"] == true || message["params"]["cancel"] == true;
                 let target = match &session.machine {
@@ -475,8 +481,8 @@ impl GhostexGpuiApp {
                             Some("converted") | Some("alreadyConverted") => {
                                 app.dispatch_gpui_app_modal_toast(
                                     "info",
-                                    "Coordinators v2 ready",
-                                    "Your old v1 coordinator stays open as a silenced backup. Send all new work to v2 once open v1 items are done.",
+                                    "Coordinator v2 ready",
+                                    "Open work moved without v1 instructions. Your old v1 stays open as a silenced backup and forwards new work here.",
                                     cx,
                                 );
                                 if let (Some(pid), Some(sid)) = (
@@ -786,9 +792,9 @@ impl GhostexGpuiApp {
                 }
             }
             // A web link or a page card's Open (the page cannot float an agent's page,
-            // `visual_popup.rs`): a new tab of this browser, which runs on the session's own
-            // computer (`ghostex web` listens on its loopback only), so a localhost address in it
-            // is the session's.
+            // `visual_popup.rs`): a new tab of this browser. A remote session's Live page (such as
+            // a Cloud Box's) resolves onto that machine's endpoint (`resolve_remote_visual_page_url`),
+            // matching Catch up and the desktop's tunnel resolution.
             // On a Ghostex Collab guest's page, a page card's Open reads the page through the
             // share's tunnel instead (collab_guest.rs), since the owner's address is not the guest's.
             Some("openLink") => {
@@ -796,9 +802,26 @@ impl GhostexGpuiApp {
                     .as_str()
                     .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
                     && !crate::app::collab_guest::open_page_for_guest(url)
-                    && let Some(window) = web_sys::window()
                 {
-                    let _ = window.open_with_url_and_target(url, "_blank");
+                    let machine_id = session
+                        .machine
+                        .remote_id()
+                        .unwrap_or(crate::app::gx_chat::LOCAL_MACHINE_ID);
+                    match crate::app::gx_store::resolve_remote_visual_page_url(machine_id, url) {
+                        Ok(resolved) => {
+                            if let Some(window) = web_sys::window() {
+                                let _ = window.open_with_url_and_target(&resolved, "_blank");
+                            }
+                        }
+                        Err(reason) => {
+                            self.dispatch_gpui_app_modal_toast(
+                                "warning",
+                                "This page is on another computer",
+                                &reason,
+                                cx,
+                            );
+                        }
+                    }
                 }
             }
             // A guest opens the chat's HTML files in its page viewer; any other file stays on the
@@ -1123,6 +1146,10 @@ impl GhostexGpuiApp {
             }
             Some("exportTranscript") => {
                 self.git_export_session_transcript(&row, None, cx);
+                return true;
+            }
+            Some("changeChiefAgent") => {
+                self.change_chief_agent_from_chat(session, message, cx);
                 return true;
             }
             Some("handoffToModel") => {

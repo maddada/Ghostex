@@ -1,53 +1,54 @@
 //! Settings > Coordinators: the setup every coordinator shares (the agent, model and effort its
 //! threads use by kind of work, what happens when usage runs low, the computers threads may run
-//! on), the playbook rows that lived on the Chat page, and each coordinator with whether it follows
-//! the newest rules. The setup is gxserver's (`/api/readCoordinatorSettings`,
+//! on), and the playbook rows that lived on the Chat page. The setup is gxserver's (`/api/readCoordinatorSettings`,
 //! `/api/setCoordinatorSettings`, server/src/coordinators/settings.rs), read when the page opens,
-//! every 15 seconds while it is the open page, and after each change.
+//! every 15 seconds while it is the open page, and after each change. With another computer picked
+//! at the top (machine_picker.rs) the setup rows read and save that computer's setup through its
+//! gxserver (`store_machine_gxserver_rpc`, remote_conn/settings_rpc.rs).
 //!
-//! CDXC:Coordinators 2026-12-04 DECISION:
-//! User (Q401, Q402): a Coordinators page in Settings under Agents and accounts with Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait, plus the weekly cap), which computers threads may run on, the playbook, effort level, board and Quiet View rows moved here from the Chat page, and a list of coordinators showing whether each follows the newest rules, with Tell it to re-read (Q400). (Q405) How coordinators work is a link here, never pushed into Needs you. Which accounts threads may use stays on the Accounts page; this page only links to it.
+//! CDXC:Coordinators 2026-12-18 DECISION:
+//! User (issue #1814, Live page Q1932 "picker=all"): the "Editing settings for" computer picker goes on every per-computer Settings page, Coordinators first, so the setup a coordinator on another computer follows can be changed from here. Supersedes the same day's line that only named this computer. The Playbook rows are this computer's own Settings, so with another computer picked the page says where to change them instead of showing this computer's.
+//!
+//! CDXC:Coordinators 2026-12-08 DECISION:
+//! User (Q401, Q402): a Coordinators page in Settings under Agents and accounts with Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait, plus the weekly cap), which computers threads may run on, and the playbook, effort level, board and Quiet View rows moved here from the Chat page. (Q405) How coordinators work is a link here, never pushed into Needs you. Which accounts threads may use stays on the Accounts page; this page only links to it. Since 2026-12-08 (user: "remove this section please", "remove this setting we dont need it, lets adhere to the rules of coordinator v2") the page has no Your coordinators list with Tell it to re-read (Q400, superseded) and no Answers as Live pages switch.
 //! SEE-ALSO: packages/settings-catalog/src/pages/coordinators.rs (its search rows), server/src/ghostex_cli/coordinator/work_pick.rs (what `start-thread` does with it).
-use super::super::super::native_modal_kit::hsla;
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
     ButtonVariant, FieldStates, RowSpec, SettingsPage, reset_key, segmented_field, select_field,
-    setting_row, settings_button, settings_section, settings_select, static_note, switch_control,
-    toggle_field,
+    setting_row, settings_button, settings_section, static_note, switch_control, toggle_field,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::store::{SettingsStore, store_gxserver_rpc};
-use super::orchestrator_playbook::{
-    HasOrchestratorPlaybook, OrchestratorPlaybookState, open_playbook_sheet, open_playbook_view,
-    playbook_control, playbook_overrides, preview_arm_switch, preview_opens_editor,
-    render_playbook_sheet, render_playbook_view_sheet,
+use super::super::store::{SettingsStore, store_gxserver_rpc, store_machine_gxserver_rpc};
+use super::customize_coordinator_modal::{
+    CoordinatorModeKind, CustomizeCoordinatorState, HasCustomizeCoordinator,
+    customize_coordinator_control, ensure_summary_loaded, open_customize_sheet, preview_arm_switch,
+    preview_opens_customize, render_customize_sheet,
 };
+use super::{HoldsUnsavedInput, machine_picker};
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Task, Window, div, px,
 };
+
+mod copy_from;
+mod work_picker;
 use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::time::Duration;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often the open page reads the coordinators' rules state again.
+/// How often the open page reads the coordinator setup again (computers come and go).
 const REFRESH_EVERY: Duration = Duration::from_secs(15);
-/// The agent and model of a Thread models select's value, `<agent>\u{1f}<model>`.
-const PICK_SEPARATOR: char = '\u{1f}';
 /// The kinds of work: the setup's key, what the page sends, the row's title.
 const KINDS: [(&str, &str, &str); 3] = [
     ("large", "large", "Large and complex work"),
     ("hard", "focused", "Hard, focused work"),
     ("simple", "simple", "Simple work"),
 ];
-/// The Thread models selects' widths: every row's model and effort select line up.
-const MODEL_SELECT_WIDTH: f32 = 220.0;
-const EFFORT_SELECT_WIDTH: f32 = 140.0;
 /// Keep every account under: the weekly caps offered, in percent.
 const WEEKLY_CAPS: [u32; 5] = [70, 80, 85, 90, 95];
 
@@ -67,16 +68,19 @@ pub(crate) fn coordinators_tab_view(
 pub(crate) struct CoordinatorsTab {
     store: Entity<SettingsStore>,
     fields: FieldStates,
-    orchestrator_playbook: OrchestratorPlaybookState,
+    customize: CustomizeCoordinatorState,
+    /// Copy from <main> (coordinators/copy_from.rs).
+    copy: copy_from::CopyState,
+    /// The Thread models rows' pickers (coordinators/work_picker.rs).
+    work_pickers: work_picker::WorkPickers,
     /// The last `/api/readCoordinatorSettings` answer.
     view: Option<Value>,
+    /// The computer the page shows (`None` is this computer) and its name.
+    machine: Option<String>,
+    machine_name: Option<String>,
     error: Option<String>,
     /// Changes not yet saved; a read that lands meanwhile keeps the page as it is.
     saving: usize,
-    /// Coordinators told to re-read, each with the rules change it was told about
-    /// (`project:session@since`): the button shows it went until the coordinator catches up or the
-    /// rules change again.
-    told: Vec<String>,
     was_active: bool,
     _refresh: Option<Task<()>>,
 }
@@ -91,9 +95,15 @@ impl SettingsPage for CoordinatorsTab {
     }
 }
 
-impl HasOrchestratorPlaybook for CoordinatorsTab {
-    fn orchestrator_playbook(&mut self) -> &mut OrchestratorPlaybookState {
-        &mut self.orchestrator_playbook
+impl HasCustomizeCoordinator for CoordinatorsTab {
+    fn customize_coordinator(&mut self) -> &mut CustomizeCoordinatorState {
+        &mut self.customize
+    }
+}
+
+impl HoldsUnsavedInput for CoordinatorsTab {
+    fn holds_unsaved_input(&self, _cx: &App) -> bool {
+        self.customize.is_open()
     }
 }
 
@@ -118,6 +128,7 @@ impl CoordinatorsTab {
         cx.observe(&store, |page: &mut Self, store, cx| {
             let active = store.read(cx).active_tab() == SettingsTabId::Coordinators;
             if active && !page.was_active {
+                machine_picker::request_machine_states(&page.store, cx);
                 page.reload(cx);
             }
             page.was_active = active;
@@ -134,35 +145,49 @@ impl CoordinatorsTab {
                 cx.background_executor().timer(REFRESH_EVERY).await;
             }
         });
+        let work_pickers = work_picker::work_pickers(&store, cx);
         Self {
             store,
             fields: FieldStates::default(),
-            orchestrator_playbook: Default::default(),
+            customize: Default::default(),
+            copy: Default::default(),
+            work_pickers,
             view: None,
+            machine: None,
+            machine_name: None,
             error: None,
             saving: 0,
-            told: Vec::new(),
             was_active: true,
             _refresh: Some(refresh),
         }
     }
 
-    /// The preview binary's `orchestrator-playbook…-edit` and `…-armed` states open the overrides
-    /// editor, `…-view` the read-only playbook.
+    /// The preview binary's `orchestrator-playbook…` states open the Customize Coordinator modal
+    /// (in Ghostex, Custom, Guards, or Preview view).
     fn open_preview_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(state) = self.store.read(cx).request().preview_state.clone() else {
             return;
         };
-        if !state.starts_with("orchestrator-playbook") {
+        if !preview_opens_customize(&state) {
             return;
         }
-        if preview_opens_editor(&state) {
-            open_playbook_sheet(self, window, cx);
-            if state.ends_with("-armed") {
-                preview_arm_switch(self);
-            }
-        } else if state.ends_with("-view") {
-            open_playbook_view(self, window, cx);
+        let initial_mode = if state.ends_with("-custom") {
+            Some(CoordinatorModeKind::Custom)
+        } else {
+            None
+        };
+        let open_preview_tab = state.ends_with("-view");
+        let open_guards_tab = state.ends_with("-guards");
+        open_customize_sheet(
+            self,
+            initial_mode,
+            open_preview_tab,
+            open_guards_tab,
+            window,
+            cx,
+        );
+        if state.ends_with("-armed") {
+            preview_arm_switch(self);
         }
     }
 
@@ -176,6 +201,16 @@ impl CoordinatorsTab {
 
     /// One change (server/src/coordinators/settings.rs `apply_change`); the answer is the page.
     fn set(&mut self, change: Value, cx: &mut Context<Self>) {
+        if self.machine.is_none()
+            && super::follow_main::refuses_while_main_offline(
+                &self.store,
+                &["coordinatorWork-large", "coordinatorLowUsage"],
+                cx,
+            )
+        {
+            cx.notify();
+            return;
+        }
         self.call("/api/setCoordinatorSettings", change, cx);
     }
 
@@ -190,8 +225,10 @@ impl CoordinatorsTab {
             self.saving += 1;
         }
         let this = cx.weak_entity();
-        store_gxserver_rpc(
+        let machine = self.machine.clone();
+        store_machine_gxserver_rpc(
             &self.store.clone(),
+            self.machine.clone().as_deref(),
             path,
             params,
             CALL_TIMEOUT,
@@ -200,12 +237,15 @@ impl CoordinatorsTab {
                     if !read {
                         page.saving = page.saving.saturating_sub(1);
                     }
+                    // An answer from the computer shown before the picker changed.
+                    if page.machine != machine {
+                        return;
+                    }
                     match result {
                         Ok(_) if read && page.saving > 0 => {}
                         Ok(answer) => {
                             page.view = Some(answer);
                             page.error = None;
-                            page.forget_caught_up();
                         }
                         Err(error) => {
                             page.error = Some(error);
@@ -213,55 +253,6 @@ impl CoordinatorsTab {
                                 page.reload(cx);
                             }
                         }
-                    }
-                    cx.notify();
-                });
-            },
-            cx,
-        );
-    }
-
-    /// Drops "Told" for a coordinator that caught up or whose rules changed again since.
-    fn forget_caught_up(&mut self) {
-        let behind: Vec<String> = self
-            .view
-            .as_ref()
-            .and_then(|view| view["coordinators"].as_array())
-            .into_iter()
-            .flatten()
-            .filter(|coordinator| text(&coordinator["rules"], "state") != "current")
-            .map(|coordinator| {
-                format!(
-                    "{}:{}@{}",
-                    text(coordinator, "projectId"),
-                    text(coordinator, "sessionId"),
-                    text(&coordinator["rules"], "since")
-                )
-            })
-            .collect();
-        self.told.retain(|key| behind.contains(key));
-    }
-
-    /// Sends the coordinator a message to re-read its rules.
-    fn tell_reread(
-        &mut self,
-        project_id: String,
-        session_id: String,
-        told_key: String,
-        cx: &mut Context<Self>,
-    ) {
-        let key = told_key;
-        let this = cx.weak_entity();
-        store_gxserver_rpc(
-            &self.store.clone(),
-            "/api/tellCoordinatorReread",
-            json!({ "projectId": project_id, "sessionId": session_id }),
-            CALL_TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    match result {
-                        Ok(_) => page.told.push(key),
-                        Err(error) => page.error = Some(error),
                     }
                     cx.notify();
                 });
@@ -282,11 +273,20 @@ impl CoordinatorsTab {
                 Ok(answer) => {
                     let path = text(&answer, "flowPagePath").to_string();
                     // A proper file URL: Windows drive paths and spaces are escaped.
+                    #[cfg(not(ghostex_web))]
                     if let Ok(url) =
                         gpui::http_client::Url::from_file_path(std::path::Path::new(&path))
                     {
                         cx.open_url(url.as_str());
                     }
+                    // A browser page cannot open a file on the computer that runs gxserver.
+                    #[cfg(ghostex_web)]
+                    let _ = this.update(cx, |page, cx| {
+                        page.error = Some(format!(
+                            "Open {path} on the computer to read how coordinators work."
+                        ));
+                        cx.notify();
+                    });
                 }
                 Err(error) => {
                     let _ = this.update(cx, |page, cx| {
@@ -299,6 +299,52 @@ impl CoordinatorsTab {
         );
     }
 
+    /// Follows the picker: a newly picked computer clears the page and reads its setup.
+    fn follow_picked_machine(&mut self, cx: &mut Context<Self>) {
+        let choice = machine_picker::picked_machine_choice(&self.store, cx);
+        let machine = choice.as_ref().and_then(|choice| choice.machine_id.clone());
+        self.machine_name = choice.map(|choice| choice.name);
+        if machine == self.machine {
+            return;
+        }
+        self.machine = machine.clone();
+        self.view = None;
+        self.error = None;
+        self.reset_copy();
+        for picker in self.work_pickers.clone() {
+            picker.update(cx, |picker, _| picker.set_machine(machine.clone()));
+        }
+        self.reload(cx);
+    }
+
+    fn picker_block(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PageBlock> {
+        let actions = self.copy_action(p, window, cx);
+        let rows = self.copy_rows(p, cx);
+        let picker = machine_picker::render_machine_picker_with(
+            self,
+            p,
+            &self.store.clone(),
+            |shown| {
+                match shown {
+                Some(name) => format!(
+                    "Showing the coordinator setup on {name}. Coordinators running on {name} start threads with it."
+                ),
+                None => "A coordinator uses the setup of the computer it runs on. Pick a connected computer to change its setup.".to_string(),
+            }
+            },
+            actions,
+            rows,
+            window,
+            cx,
+        )?;
+        Some(PageBlock::plain(picker))
+    }
+
     fn agents(&self) -> Vec<Value> {
         self.view
             .as_ref()
@@ -306,130 +352,20 @@ impl CoordinatorsTab {
             .unwrap_or_default()
     }
 
-    /// The agent · model select's choices: every model of every agent that can start threads.
-    fn model_options(&self) -> Vec<SettingOption> {
-        let mut options = Vec::new();
-        for agent in self.agents() {
-            let name = agent_name(text(&agent, "name"));
-            let id = text(&agent, "agentId");
-            let models = agent["models"].as_array().cloned().unwrap_or_default();
-            if models.is_empty() {
-                options.push(option(name, format!("{id}{PICK_SEPARATOR}")));
-            }
-            for model in models {
-                options.push(option(
-                    format!("{name} · {}", text(&model, "label")),
-                    format!("{id}{PICK_SEPARATOR}{}", text(&model, "value")),
-                ));
-            }
-        }
-        options
-    }
-
-    /// Every effort the picked model has (gxserver's lineup, setup_options.rs `threadEfforts`).
-    fn effort_options(&self, pick: &Value) -> Vec<SettingOption> {
-        let agent = self
-            .agents()
-            .into_iter()
-            .find(|agent| text(agent, "agentId") == text(pick, "agent"));
-        let Some(model) = agent.and_then(|agent| {
-            agent["models"]
-                .as_array()
-                .and_then(|models| {
-                    models
-                        .iter()
-                        .find(|model| text(model, "value") == text(pick, "model"))
-                })
-                .cloned()
-        }) else {
-            return Vec::new();
-        };
-        model["efforts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|effort| option(text(effort, "label"), text(effort, "value")))
-            .collect()
-    }
-
     fn thread_models_section(
         &mut self,
         p: &SettingsPalette,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<PageBlock> {
         let view = self.view.clone()?;
-        let models = self.model_options();
         let search = self.store.read(cx).tab_search(SettingsTabId::Coordinators);
         let mut rows = Vec::new();
-        for (key, kind, title) in KINDS {
+        for (index, (key, kind, title)) in KINDS.into_iter().enumerate() {
             if !search.row_visible("models", &format!("coordinatorWork-{kind}")) {
                 continue;
             }
             let pick = view["setup"]["work"][key].clone();
-            let value = format!(
-                "{}{PICK_SEPARATOR}{}",
-                text(&pick, "agent"),
-                text(&pick, "model")
-            );
-            let select = settings_select(
-                self,
-                p,
-                SharedString::from(format!("coordinator-work-{kind}-model")),
-                &models,
-                &value,
-                Some(MODEL_SELECT_WIDTH),
-                false,
-                None,
-                move |page: &mut Self, next, _window, cx| {
-                    let (agent, model) = next
-                        .split_once(PICK_SEPARATOR)
-                        .unwrap_or((next.as_str(), ""));
-                    let mut work = json!({ "kind": kind, "agent": agent });
-                    if !model.is_empty() {
-                        work["model"] = json!(model);
-                    }
-                    page.set(json!({ "work": work }), cx);
-                },
-                window,
-                cx,
-            );
-            // CDXC:Coordinators 2026-12-07 DECISION:
-            // User: "pls make all these 3 same alignment ... also please make them dropdowns so i can pick any effort i want". Each row's effort is a select listing every level the model has, and both selects keep one width in every row; an agent whose launch takes no effort keeps the effort select's room empty so its model select still lines up. Supersedes the three-level segmented control.
-            let efforts = self.effort_options(&pick);
-            let effort_control = if efforts.is_empty() {
-                div().w(px(EFFORT_SELECT_WIDTH)).into_any_element()
-            } else {
-                settings_select(
-                    self,
-                    p,
-                    SharedString::from(format!("coordinator-work-{kind}-effort")),
-                    &efforts,
-                    text(&pick, "effort"),
-                    Some(EFFORT_SELECT_WIDTH),
-                    false,
-                    None,
-                    move |page: &mut Self, effort, _window, cx| {
-                        page.set(json!({ "work": { "kind": kind, "effort": effort } }), cx);
-                    },
-                    window,
-                    cx,
-                )
-            };
-            let control = h_flex()
-                .gap(px(10.0))
-                .items_center()
-                .child(select)
-                .child(effort_control)
-                .into_any_element();
-            rows.push(setting_row(
-                p,
-                SharedString::from(format!("coordinatorWork-{kind}")),
-                RowSpec::new(title),
-                None,
-                control,
-                cx,
-            ));
+            rows.push(self.work_pick_row(p, index, kind, title, &pick, cx));
         }
         settings_section(
             p,
@@ -456,11 +392,15 @@ impl CoordinatorsTab {
         };
         let search = self.store.read(cx).tab_search(SettingsTabId::Coordinators);
         let visible = |key: &str| search.row_visible("lowUsage", key);
+        // Another computer's rows carry other ids, so this computer's "From <main>" line
+        // (fields/primary_line.rs) stays off them.
+        let remote = self.machine.is_some();
+        let row_id = |local: &'static str, other: &'static str| if remote { other } else { local };
         let mut rows = Vec::new();
         if visible("coordinatorLowUsage") {
             rows.push(segmented_field(
             p,
-            "coordinatorLowUsage",
+            row_id("coordinatorLowUsage", "coordinatorLowUsage-remote"),
             RowSpec::new("When an agent runs low").description(match choice {
                 "switch" => "Once every account of an agent has little room left, new threads start on the agent you pick below.",
                 "stay" => "New threads stay on the same agent and wait for its usage to reset.",
@@ -494,7 +434,10 @@ impl CoordinatorsTab {
             rows.push(select_field(
                 self,
                 p,
-                "coordinatorLowUsageAgent",
+                row_id(
+                    "coordinatorLowUsageAgent",
+                    "coordinatorLowUsageAgent-remote",
+                ),
                 RowSpec::new("Switch to")
                     .description(
                         "Each kind of work moves to this agent's model and effort for that kind.",
@@ -526,7 +469,7 @@ impl CoordinatorsTab {
             rows.push(select_field(
             self,
             p,
-            "coordinatorWeeklyCap",
+            row_id("coordinatorWeeklyCap", "coordinatorWeeklyCap-remote"),
             RowSpec::new("Keep every account under").description(
                 "A new thread never starts on an account that has used this much of its weekly limit.",
             ),
@@ -636,21 +579,46 @@ impl CoordinatorsTab {
         let visible = |key: &str| search.row_visible("playbook", key);
         let catalog = settings_catalog();
         let mut rows = Vec::new();
+        // CDXC:Coordinators 2026-12-07 SEE-ALSO: the user's "Use Coordinator v2" decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs; gxserver reads the settings key when a coordinator is created.
+        if visible("coordinatorUseV2") {
+            rows.push(toggle_field(
+                self,
+                p,
+                "coordinatorUseV2",
+                RowSpec::new("Use Coordinator v2")
+                    .description("New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator shows Coordinator v2 is out! above its chat box.")
+                    .keyed(&values, "coordinatorUseV2"),
+                values.bool("coordinatorUseV2"),
+                cx,
+            ));
+        }
+        if visible("coordinatorContinueWorkersAfterRestart") {
+            rows.push(toggle_field(
+                self,
+                p,
+                "coordinatorContinueWorkersAfterRestart",
+                RowSpec::new("Continue worker threads after Ghostex closes")
+                    .description("Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now.")
+                    .keyed(&values, "coordinatorContinueWorkersAfterRestart"),
+                values.bool("coordinatorContinueWorkersAfterRestart"),
+                cx,
+            ));
+        }
         if visible("orchestratorPlaybook") {
-            let known = playbook_overrides(self, cx);
+            let summary = ensure_summary_loaded(self, cx);
             let rpc_available = self.rpc_available(cx);
-            let control = playbook_control(
+            let control = customize_coordinator_control(
                 p,
                 "orchestrator-playbook",
-                known.as_ref(),
+                summary.as_deref(),
                 rpc_available,
                 cx,
             );
             rows.push(setting_row(
                 p,
                 "orchestratorPlaybook",
-                RowSpec::new("Coordinator playbook").description(
-                    "How your coordinators work: Ghostex's playbook, then your overrides, which they follow over it.",
+                RowSpec::new("Customize coordinator").description(
+                    "Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, worker rules and guards per project, or edit as markdown files.",
                 ),
                 None,
                 control,
@@ -728,119 +696,28 @@ impl CoordinatorsTab {
                 cx,
             ));
         }
-        // CDXC:Coordinators 2026-12-06 DECISION: User (Q639 Option A, work-items review Card 3).
-        if visible("coordinatorAnswersAsLivePages") {
-            rows.push(toggle_field(
-                self,
-                p,
-                "coordinatorAnswersAsLivePages",
-                RowSpec::new("Answers as Live pages")
-                    .description("Remind coordinators to put long replies and status reports on a Live page instead of writing walls of text in chat.")
-                    .keyed(&values, "coordinatorAnswersAsLivePages"),
-                values.bool("coordinatorAnswersAsLivePages"),
-                cx,
-            ));
-        }
         settings_section(p, "Playbook", None, None, rows)
             .map(|section| PageBlock::section("playbook", section))
     }
+}
 
-    fn coordinators_section(
+impl CoordinatorsTab {
+    /// On the main computer, with another computer picked that follows it (follow_main.rs).
+    fn picked_follows_this(
         &mut self,
         p: &SettingsPalette,
         cx: &mut Context<Self>,
-    ) -> Option<PageBlock> {
-        let view = self.view.clone()?;
-        let coordinators = view["coordinators"].as_array().cloned().unwrap_or_default();
-        if coordinators.is_empty() {
-            return settings_section(
-                p,
-                "Your coordinators",
-                None,
-                None,
-                vec![static_note(
-                    p,
-                    "No coordinators yet. Start one from a project's New menu.",
-                    false,
-                )],
-            )
-            .map(|section| PageBlock::section("coordinators", section));
-        }
-        let mut rows = Vec::new();
-        for coordinator in coordinators {
-            let project_id = text(&coordinator, "projectId").to_string();
-            let session_id = text(&coordinator, "sessionId").to_string();
-            let key = format!("{project_id}:{session_id}");
-            let title = match text(&coordinator, "title") {
-                "" => "Coordinator",
-                title => title,
-            }
-            .to_string();
-            let rules = &coordinator["rules"];
-            let behind = text(rules, "state") != "current";
-            let state = if !behind {
-                "Rules up to date".to_string()
-            } else {
-                let since = text(rules, "since");
-                match (text(rules, "state"), when(since)) {
-                    ("unread", _) => "Has not read its rules yet".to_string(),
-                    (_, Some(day)) => format!("Rules changed {day}, not read yet"),
-                    _ => "Rules changed, not read yet".to_string(),
-                }
-            };
-            let told_key = format!("{key}@{}", text(rules, "since"));
-            let told = self.told.contains(&told_key);
-            let id = SharedString::from(format!("coordinator-rules-{key}"));
-            let mut control = h_flex().gap(px(10.0)).items_center().child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(p.muted))
-                    .child(state),
-            );
-            if behind {
-                control = control.child(settings_button(
-                    p,
-                    SharedString::from(format!("{id}-tell")),
-                    if told { "Told" } else { "Tell it to re-read" },
-                    None,
-                    ButtonVariant::Outline,
-                    told,
-                    None,
-                    move |page: &mut Self, _window, cx| {
-                        page.tell_reread(
-                            project_id.clone(),
-                            session_id.clone(),
-                            told_key.clone(),
-                            cx,
-                        )
-                    },
-                    cx,
-                ));
-            }
-            rows.push(setting_row(
-                p,
-                id,
-                RowSpec::new(title).readout(text(&coordinator, "project").to_string()),
-                None,
-                control.into_any_element(),
-                cx,
-            ));
-        }
-        settings_section(p, "Your coordinators", None, None, rows)
-            .map(|section| PageBlock::section("coordinators", section))
+    ) -> Option<gpui::AnyElement> {
+        let name = super::machine_picker::picked_machine_choice(&self.store.clone(), cx)?.name;
+        super::follow_main::picked_follows_this_section(
+            self,
+            p,
+            "syncCoordinator",
+            "Thread models, When usage runs low and the playbook",
+            &name,
+            cx,
+        )
     }
-}
-
-/// "2 Dec" for an ISO time.
-fn when(iso: &str) -> Option<String> {
-    let date = iso.get(..10)?;
-    let mut parts = date.split('-');
-    let (_, month, day) = (parts.next()?, parts.next()?, parts.next()?);
-    let month = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ]
-    .get(month.parse::<usize>().ok()?.checked_sub(1)?)?;
-    Some(format!("{} {month}", day.parse::<u32>().ok()?))
 }
 
 impl Render for CoordinatorsTab {
@@ -855,7 +732,27 @@ impl Render for CoordinatorsTab {
             };
             (store.palette(), store.tab_search(tab), matching)
         };
+        self.follow_picked_machine(cx);
         let mut blocks: Vec<PageBlock> = Vec::new();
+        if !search.tab.is_searching {
+            blocks.extend(self.picker_block(&p, window, cx));
+            if self.machine.is_none()
+                && let Some(row) = super::follow_main::follow_main_section(
+                    self,
+                    &p,
+                    "syncCoordinator",
+                    "Thread models, When usage runs low and the playbook",
+                    cx,
+                )
+            {
+                blocks.push(PageBlock::section("followMain", row));
+            }
+            if self.machine.is_some()
+                && let Some(note) = self.picked_follows_this(&p, cx)
+            {
+                blocks.push(PageBlock::section("followMain", note));
+            }
+        }
         if search.tab.is_searching && !search.has_matches() {
             let store = self.store.clone();
             blocks.push(PageBlock::plain(render_no_matches(
@@ -909,7 +806,7 @@ impl Render for CoordinatorsTab {
         }
         if self.view.is_some() {
             if shown("models") {
-                blocks.extend(self.thread_models_section(&p, window, cx));
+                blocks.extend(self.thread_models_section(&p, cx));
             }
             if shown("lowUsage") {
                 blocks.extend(self.low_usage_section(&p, window, cx));
@@ -918,18 +815,21 @@ impl Render for CoordinatorsTab {
                 blocks.extend(self.computers_section(&p, cx));
             }
         }
-        if shown("playbook") {
+        if let Some(name) = self.machine_name.clone().filter(|_| self.machine.is_some()) {
+            if shown("playbook") {
+                blocks.push(PageBlock::plain(static_note(
+                    &p,
+                    format!("The Playbook settings are kept by each computer. Change them in Settings on {name}."),
+                    false,
+                )));
+            }
+        } else if shown("playbook") {
             blocks.extend(self.playbook_section(&p, cx));
         }
-        if self.view.is_some() && shown("coordinators") {
-            blocks.extend(self.coordinators_section(&p, cx));
-        }
-        let instructions = render_playbook_sheet(self, &p, window, cx);
-        let playbook_view = render_playbook_view_sheet(self, &p, window, cx);
+        let customize_sheet = render_customize_sheet(self, &p, window, cx);
         div()
             .size_full()
             .child(settings_page(&self.store, tab, &p, blocks, cx))
-            .children(instructions)
-            .children(playbook_view)
+            .children(customize_sheet)
     }
 }

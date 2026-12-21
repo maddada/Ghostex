@@ -1,5 +1,6 @@
 //! The card at the top of the chat box while a new coordinator's first message waits in its
-//! agent's input box: the message (two lines, Show all for the rest), Edit and Start. What it says
+//! agent's input box: the user's request (two lines, Show all for the rest; the core leaves out the
+//! coordinator's skill line), Edit and Start. What it says
 //! and does comes from the chat core (packages/gx-chat-core/src/composer/first_message.rs, the
 //! `firstMessageCard` key); this file only lays it out, quiet like a queued message's row.
 //!
@@ -19,6 +20,10 @@ use serde_json::json;
 
 /// A message longer than this many characters gets Show all even on two lines (they wrap).
 const LONG_TEXT_CHARS: usize = 140;
+
+/// The words after "Coordinator" on the new-chat card's one line (the phone's NativeComposer.tsx
+/// says the same).
+const DRAFT_COORDINATOR_LINE: &str = "· you talk to it, it hands the work to threads";
 
 impl NativeChatView {
     pub(super) fn render_first_message_card(
@@ -93,24 +98,27 @@ impl NativeChatView {
             )
             .child(edit)
             .child(start);
-        let body = div()
-            .id("first-message-text")
-            .min_w_0()
-            .text_size(px(13.0 * s))
-            .line_height(px(19.0 * s))
-            .text_color(p.primary)
-            // GPUI clamps only when the text also asks for an ellipsis (system_cards.rs).
-            .when(!expanded, |body| {
-                body.line_clamp(collapsed_lines).text_ellipsis()
-            })
-            .when(expanded, |body| {
-                body.max_h(px(220.0 * s)).overflow_y_scroll()
-            })
-            .child(if expanded || preview.is_empty() {
-                message.clone()
-            } else {
-                preview
-            });
+        let has_text = !message.trim().is_empty();
+        let body = has_text.then(|| {
+            div()
+                .id("first-message-text")
+                .min_w_0()
+                .text_size(px(13.0 * s))
+                .line_height(px(19.0 * s))
+                .text_color(p.primary)
+                // GPUI clamps only when the text also asks for an ellipsis (system_cards.rs).
+                .when(!expanded, |body| {
+                    body.line_clamp(collapsed_lines).text_ellipsis()
+                })
+                .when(expanded, |body| {
+                    body.max_h(px(220.0 * s)).overflow_y_scroll()
+                })
+                .child(if expanded || preview.is_empty() {
+                    message.clone()
+                } else {
+                    preview
+                })
+        });
         let toggle = expandable.then(|| {
             let label = if expanded {
                 text(&card, "showLessLabel")
@@ -163,7 +171,7 @@ impl NativeChatView {
                 .bg(p.card_row)
                 .when(busy, |this| this.opacity(0.7))
                 .child(header)
-                .child(body)
+                .children(body)
                 .children(toggle)
                 .children(degraded)
                 .into_any_element(),
@@ -229,78 +237,150 @@ impl NativeChatView {
         )
     }
 
-    /// The coordinator first-message and explainer card shown inside the composer while the draft's
-    /// "Coordinator" toggle pill is turned on (reusing the coordinator's existing guide line and
-    /// benefits text verbatim).
+    /// None for ordinary chats, otherwise whether to edit the unsent draft.
+    pub(super) fn control_panel_target(&self) -> Option<bool> {
+        if self.collab_guest() || self.composer_animation.shown_collapsed() {
+            return None;
+        }
+        if self.snapshot["firstMessageCard"].is_object() {
+            return Some(false);
+        }
+        if self.draft_coordinator_mode && !self.pending_send && self.worktree_tray_shown() {
+            return Some(true);
+        }
+        (self.snapshot["coordinatorControl"] == true).then_some(false)
+    }
+
+    pub(super) fn control_panel_pill(&self) -> Option<serde_json::Value> {
+        let draft = self.control_panel_target()?;
+        let label = if draft && self.coordinator_control.is_some() {
+            "Control panel · Edited"
+        } else {
+            "Control panel"
+        };
+        Some(json!({
+            "id": super::chat_pills::CONTROL_PANEL,
+            "label": label,
+            "ariaLabel": label,
+            "hint": "Edit thread rules, profiles, memory and instructions"
+        }))
+    }
+
+    pub(super) fn open_control_panel(&self, cx: &mut Context<Self>) {
+        let Some(draft) = self.control_panel_target() else {
+            return;
+        };
+        let Some(app) = self.config.app.clone() else {
+            return;
+        };
+        let chat = cx.weak_entity();
+        let remote = self.config.remote.clone();
+        let target = self.pending_draft_target.clone().filter(|_| draft);
+        let project = target
+            .as_ref()
+            .map(|t| t.project_id.clone())
+            .unwrap_or_else(|| self.config.project_id.clone());
+        let sid = if draft {
+            String::new()
+        } else {
+            self.config.session_id.clone()
+        };
+        let initial = if draft {
+            self.coordinator_control.clone()
+        } else {
+            None
+        };
+        cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    let remote=match target {
+                        None=>remote,
+                        Some(t) if t.machine_id==ghostex_gx_core::LOCAL_MACHINE_ID=>None,
+                        Some(t)=>match app.gpui_remote_gxserver_request_target(&t.machine_id){
+                            Some(remote)=>Some(remote),
+                            None=>{
+                                let _=chat.update(cx,|view,cx|{view.error=Some("Connect to the selected computer to edit its control panel.".into());cx.notify()});
+                                return;
+                            }
+                        }
+                    };
+                    app.open_coordinator_control(chat, remote, project, sid, initial, cx)
+                });
+            });
+    }
+
+    /// The one line inside the chat box while the draft's "Coordinator" chip is on: the crown,
+    /// "Coordinator", what it does, and an ⓘ whose tooltip holds the four "Recommended" points.
+    /// The bootstrap line (gx-chat-core `COORDINATOR_GUIDE_LINE`) is still sent first (composer.rs)
+    /// but never shown.
+    ///
+    /// CDXC:Coordinators 2026-12-08 DECISION:
+    /// User (Coordinator start card options, Q2 "A"): the new-chat card with the Coordinator chip on is one line, "Coordinator · you talk to it, it hands the work to threads", with an ⓘ that shows the four Recommended points on hover (tap on the phone). The hidden first line is no longer shown: "the user doesn't need to know about the 1st message we're attaching he can just start by sending his first message right away". Supersedes the card that showed the guide line and the bullets.
+    /// SEE-ALSO: apps/mobile/app/src/chat/native/composer/NativeComposer.tsx (the phone's line), gx-core `NEW_ORCHESTRATOR_BENEFITS` (the points).
     fn render_draft_coordinator_card(&self, p: &ChatAppearance) -> AnyElement {
         let s = p.scale;
-        let guide_line = ghostex_gx_chat_core::composer::skill_invocation::COORDINATOR_GUIDE_LINE;
         let benefits = ghostex_gx_core::NEW_ORCHESTRATOR_BENEFITS;
         div()
             .id("draft-coordinator-card")
             .role(gpui::Role::Group)
-            .aria_label("Coordinator first message")
+            .aria_label("Coordinator")
             .flex()
-            .flex_col()
+            .items_center()
             .min_w_0()
-            .gap(px(4.0 * s))
+            .gap(px(6.0 * s))
             .mb(px(6.0 * s))
-            .pl(px(12.0 * s))
-            .pr(px(10.0 * s))
-            .py(px(8.0 * s))
-            .rounded(px(12.0 * s))
-            .border_1()
-            .border_color(p.border.opacity(0.58))
-            .bg(p.card_row)
+            .pl(px(4.0 * s))
+            .pr(px(2.0 * s))
+            .text_size(px(12.0 * s))
+            .line_height(px(18.0 * s))
+            .child(
+                gpui::svg()
+                    .path("titlebar/coordinator-crown.svg")
+                    .flex_shrink_0()
+                    .size(px(13.0 * s))
+                    .text_color(p.muted),
+            )
             .child(
                 div()
-                    .flex()
-                    .items_center()
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.foreground)
+                    .child("Coordinator"),
+            )
+            .child(
+                div()
                     .min_w_0()
-                    .gap(px(6.0 * s))
-                    .text_size(px(12.0 * s))
-                    .line_height(px(18.0 * s))
+                    .text_ellipsis()
+                    .text_color(p.muted)
+                    .child(DRAFT_COORDINATOR_LINE),
+            )
+            .child(
+                div()
+                    .id("draft-coordinator-info")
+                    .role(gpui::Role::Button)
+                    .aria_label(benefits.replace('\n', " "))
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .size(px(18.0 * s))
+                    .rounded_full()
+                    .hover(|style| style.bg(p.foreground.opacity(0.14)))
                     .child(
                         gpui::svg()
-                            .path("titlebar/coordinator-crown.svg")
-                            .flex_shrink_0()
+                            .path(crate::app::consts::TITLEBAR_ICON_INFO)
                             .size(px(13.0 * s))
                             .text_color(p.muted),
                     )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.foreground)
-                            .child("First message"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_ellipsis()
-                            .text_color(p.muted)
-                            .child("· Coordinator"),
-                    ),
-            )
-            .child(
-                div()
-                    .id("draft-coordinator-guide-line")
-                    .min_w_0()
-                    .text_size(px(13.0 * s))
-                    .line_height(px(19.0 * s))
-                    .text_color(p.primary)
-                    .child(guide_line),
-            )
-            .child(
-                div()
-                    .id("draft-coordinator-benefits")
-                    .min_w_0()
-                    .pt(px(2.0 * s))
-                    .text_size(px(12.0 * s))
-                    .line_height(px(17.0 * s))
-                    .text_color(p.muted)
-                    .child(benefits),
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .tooltip_stays_on_press()
+                    .tooltip(move |window, cx| {
+                        crate::app::native_sidebar::tooltips::compact_card_tooltip(
+                            benefits.to_owned(),
+                            300.0,
+                            window,
+                            cx,
+                        )
+                    }),
             )
             .into_any_element()
     }

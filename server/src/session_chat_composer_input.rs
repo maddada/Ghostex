@@ -183,6 +183,12 @@ fn claude_ide_pill(chars: &[(char, Style)]) -> Option<Range<usize>> {
         .then_some(start..end)
 }
 
+/// CDXC:AgentScreenDetection 2026-12-17 WHY:
+/// GitHub #1754: Claude Code 2.1.348+ shows an example in its empty input box (`❯ Try "how do I log an error?"`, `Try "refactor <filepath>"`). Its dark themes draw it faint, which already reads as empty, but its light themes (and `auto` on a light background) draw it in a muted grey instead: `light` and `light-daltonized` as RGB 95,95,95, `light-ansi` as SGR 90, which zmx's capture serializes as 256-colour 8 (measured on 2.1.350). Read as a draft, it came back after every clear, so every first send to a fresh Claude failed with composerNotCleared. Claude draws typed text in the terminal's default colour and slash commands in blue, so input drawn wholly in this grey is the hint (or a next-message suggestion in the same style), whatever it says, and a draft with the same words stays a draft. Without truecolor `light` draws it as 256-colour 240.
+fn is_claude_light_theme_hint(style: &Style) -> bool {
+    style.foreground_rgb == Some([95, 95, 95]) || matches!(style.foreground_index, Some(8 | 240))
+}
+
 /// One row of Antigravity's active-items list: a status glyph, the task's start time in brackets,
 /// then its command and state.
 fn is_antigravity_active_item(line: &str) -> bool {
@@ -1032,12 +1038,20 @@ pub fn session_chat_composer_input(agent: &str, screen: &str) -> Option<SessionC
     .trim()
     .to_string();
     // Cursor's caret inverts the first placeholder character while the rest stays faint.
+    // CDXC:AgentScreenDetection 2026-12-15 WHY: GitHub #1629: after a turn that failed on its
+    // login, Claude Code 2.1.346 shows "Once fixed, resend your message" in its empty input box the
+    // same way (`ESC[7mO ESC[2mnce fixed…`). Read as a draft it could not be cleared, so a message
+    // held until the user signed in again ended Not sent instead of going out.
     let placeholder = (!body.is_empty()
         && body.iter().enumerate().all(|(index, (_, style))| {
             style.faint
+                || (matches!(agent, "claude" | "openclaude") && is_claude_light_theme_hint(style))
                 // Hermes's prompt_toolkit placeholder is italic; editable input inherits the terminal style.
                 || (agent == "hermes-agent" && style.italic)
-                || (agent == "cursor" && index == 0 && style.inverse && body.len() > 1)
+                || (matches!(agent, "cursor" | "claude" | "openclaude")
+                    && index == 0
+                    && style.inverse
+                    && body.len() > 1)
         })
         && !text.to_lowercase().contains("[paste"))
         || (agent == "antigravity" && is_antigravity_mode_hint(&text, &body))

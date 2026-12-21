@@ -43,6 +43,8 @@ pub(crate) fn parse_relay_path(path: &str) -> Option<(&str, &str)> {
 ///
 /// `/api/gbotsRemote` names the session asking by its ids, which only this computer's gxserver
 /// may vouch for, so it is sent by gxserver itself (gbots/computer/home.rs) and never relayed.
+/// `/api/connectorsRemote` runs connector tools on the main computer's sign-ins after this
+/// computer's own card and rules (connectors/main_computer/), so only gxserver itself sends it.
 /// `/api/settingsSyncExchange` writes the other computer's synced settings, owner-only ones
 /// included, under this computer's peer token; gxserver's own sync sends it straight to the
 /// other computer (settings_sync/exchange.rs), so an agent here never may (CDXC:Security
@@ -54,12 +56,18 @@ pub(crate) fn parse_relay_path(path: &str) -> Option<(&str, &str)> {
 /// saved account names it offers) and makes the other computer watch that thread's screen; only
 /// the coordinator's own gxserver reads it, for the coordinator's chat
 /// (server/coordinator_remote_runtime.rs), so an agent here never may.
+/// `/api/repointRemoteCoordinatorThread` updates a remote thread's stored coordinator ref after a
+/// coordinator handover on this computer; sent only by gxserver itself, never relayed by an agent.
 pub(crate) fn relay_forwards(forwarded: &str) -> bool {
     !forwarded.starts_with(RELAY_ROUTE_PREFIX)
+        && forwarded != super::probe::ENDPOINT
         && forwarded != crate::gbots::GBOTS_REMOTE_ENDPOINT
+        && forwarded != crate::connectors::CONNECTORS_REMOTE_ENDPOINT
+        && forwarded != crate::media::MEDIA_REMOTE_ENDPOINT
         && forwarded != crate::settings_sync::EXCHANGE_ENDPOINT
         && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
         && forwarded != crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
+        && forwarded != crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT
         && super::scope::is_peer_allowed(forwarded)
 }
 
@@ -183,17 +191,23 @@ impl RelayCall {
                 let (outcome, message) = if crate::http_agent::never_connected(error) {
                     (
                         "unreachable",
-                        format!("{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment."),
+                        format!(
+                            "{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment."
+                        ),
                     )
                 } else if timed_out {
                     (
                         "computerTimeout",
-                        format!("{name} took {forwarded} but did not finish it in time. It may still be working on it, so check there before trying again."),
+                        format!(
+                            "{name} took {forwarded} but did not finish it in time. It may still be working on it, so check there before trying again."
+                        ),
                     )
                 } else {
                     (
                         "connectionLost",
-                        format!("The connection to {name} dropped before it answered {forwarded}. It may still have done it, so check there before trying again."),
+                        format!(
+                            "The connection to {name} dropped before it answered {forwarded}. It may still have done it, so check there before trying again."
+                        ),
                     )
                 };
                 self.finish(
@@ -268,18 +282,45 @@ pub(crate) async fn relay(
         }
         return answer_here(&call, caller, body, &request_id).await;
     }
-    if !relay_forwards(forwarded) {
+    let board = forwarded == super::BOARD_ENDPOINT;
+    if board {
+        // The shared token file is also readable by local tools. Require a real
+        // app session or paired device, even when no session header was supplied.
+        if !matches!(caller, Principal::Owner { .. } | Principal::Device { .. }) {
+            return call.refuse(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Ghostex couldn't verify your identity. Reopen the card and try again.".into(),
+            );
+        }
+    } else if !relay_forwards(forwarded) {
         return call.refuse(
             StatusCode::FORBIDDEN,
             "forbidden",
             format!("Agents can't use {forwarded} on another computer."),
         );
     }
-    let Some(computer) = registry::find(server_id) else {
+    let direct = registry::find(server_id);
+    let pair = super::pairs::list()
+        .into_iter()
+        .find(|p| p.server_id == server_id);
+    if pair.as_ref().is_some_and(|p| !p.agent_access) {
+        return call.refuse(
+            StatusCode::FORBIDDEN,
+            "agentAccessOff",
+            "Agent access is off for this pair in Devices.".into(),
+        );
+    }
+    let use_pair = pair.is_some()
+        && direct
+            .as_ref()
+            .is_none_or(|d| d.agent_access && d.waiting.is_none())
+        && super::pairs::allowed(forwarded);
+    let Some(computer) = (if use_pair { pair } else { direct }) else {
         return call.refuse(
             StatusCode::NOT_FOUND,
             "computerNotConnected",
-            "That computer isn't connected to this one. Open Settings > Remote > Remote machines (`ghostex settings open --tab remote`) so the user can connect it, then try again.".to_string(),
+            "That computer isn't connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect it, then try again.".to_string(),
         );
     };
     call.tracked = relay_watch::track(&request_id, caller, server_id, &computer.name, forwarded);
@@ -312,6 +353,13 @@ pub(crate) async fn relay(
             );
         }
     };
+    if board && !forwarded_body(&bytes).is_ok_and(|body| super::board_action(&body)) {
+        return call.refuse(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "This action needs a full connection to the other computer.".into(),
+        );
+    }
     // Whose thread a session is only this computer knows (thread_scope.rs).
     let refused = {
         let db = crate::storage::open_gxserver_database(paths).ok();
@@ -368,7 +416,8 @@ pub(crate) async fn relay(
         bytes
     };
     // A message to a done thread of a coordinator here reopens it once the other computer took it
-    // (coordinators/remote_threads.rs `reopen_messaged_remote_thread`).
+    // (coordinators/remote_threads.rs `reopen_messaged_remote_thread`), and a message from a local
+    // lead to one of its remote linked workers arms `owedSince` (`agents/lead_links/remote.rs`).
     let reopen_target = (forwarded == "/api/sendSessionChatMessage" && is_chat_message(&bytes))
         .then(|| super::thread_scope::session_ids(&bytes))
         .flatten()
@@ -378,10 +427,31 @@ pub(crate) async fn relay(
                 crate::coordinators::now_iso(),
             )
         });
+    let remote_lead_send_target = ((forwarded == "/api/sendSessionChatMessage"
+        && is_chat_message(&bytes))
+        || forwarded == "/api/queueSessionChatPrompt")
+        .then(|| {
+            let with_next = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|body| {
+                    body.pointer("/params/withNext")
+                        .and_then(serde_json::Value::as_bool)
+                })
+                == Some(true);
+            (!with_next)
+                .then(|| super::thread_scope::session_ids(&bytes))
+                .flatten()
+        })
+        .flatten()
+        .map(|(project_id, session_id)| (server_id.to_string(), project_id, session_id));
     // The mark rides in a header only this relay sets, so an older sender's body can't pass it.
     let user_send = crate::session_chat_send::sender_mark::MESSAGE_ROUTES.contains(&forwarded)
         && crate::session_chat_send::sender_mark::is_users_caller(caller);
-    let user_header = relayed_user_header(forwarded, caller, user_send);
+    let user_header = if board {
+        Some(super::scope::BOARD_USER_HEADER)
+    } else {
+        relayed_user_header(forwarded, caller, user_send)
+    };
     let protocol = header_text(&headers, GXSERVER_PROTOCOL_HEADER);
     let content_type = header_text(&headers, header::CONTENT_TYPE.as_str());
     let url = format!("{}{forwarded}", computer.base_url);
@@ -389,6 +459,11 @@ pub(crate) async fn relay(
     let name = computer.name.clone();
     let blocking_call = call.clone();
     let blocking_name = name.clone();
+    // Armed in the forwarding thread, so a caller that hangs up while the other computer takes
+    // the message still leaves the Lead owed its report.
+    let lead_send_note = remote_lead_send_target
+        .clone()
+        .map(|target| (target, paths.clone(), caller.clone()));
     // This thread waits for the other computer whether or not the caller still does, so the
     // call's log line and its watch (relay_watch.rs) are settled here, not in the request's
     // future, which ends when the caller hangs up.
@@ -396,6 +471,34 @@ pub(crate) async fn relay(
         let call = blocking_call;
         // The grant goes only to a listener of this account: the tunnel's port, once freed, could
         // be someone else's (ghostex_paths::loopback_owner).
+        if use_pair {
+            let result = super::pairs::send(&call.server_id, &call.forwarded, &bytes);
+            match &result {
+                Ok((status, _, body)) => {
+                    let error = relay_watch::remote_error_message(*status, body);
+                    call.finish(
+                        *status,
+                        if error.is_none() { "ok" } else { "remoteError" },
+                        error.as_ref().map(|_| "remoteError"),
+                        error,
+                        relay_watch::created_session(
+                            &call.forwarded,
+                            &call.server_id,
+                            *status,
+                            body,
+                        ),
+                    );
+                }
+                Err(e) => call.finish(
+                    502,
+                    "unreachable",
+                    Some("computerUnreachable"),
+                    Some(e.to_string()),
+                    None,
+                ),
+            }
+            return Ok(result.map_err(|e| e.to_string()));
+        }
         if let Err(foreign) = computer.check_listener(&url) {
             let message = foreign.to_string();
             call.finish(
@@ -421,6 +524,17 @@ pub(crate) async fn relay(
             bytes.to_vec(),
         );
         let failure = call.finish_forward(&blocking_name, &result);
+        if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =
+            (&result, lead_send_note)
+        {
+            if (200..300).contains(status) {
+                if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
+                    crate::agents::lead_links::note_remote_lead_send(
+                        &db, &caller, &sid, &pid, &sess_id,
+                    );
+                }
+            }
+        }
         Ok(result.map_err(|_| failure.unwrap_or_default()))
     })
     .await;
@@ -432,6 +546,31 @@ pub(crate) async fn relay(
             request_id,
         ),
         Ok(Ok(Ok((status, content_type, body)))) => {
+            // A rejected peer token isn't a failed sign-in on this desktop.
+            if board && status == 401 {
+                return refusal(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Reconnect the other computer and try again.".into(),
+                    request_id,
+                );
+            }
+            // Older peers reject the route with an agent-only explanation.
+            if board
+                && matches!(status, 403 | 404)
+                && serde_json::from_slice::<serde_json::Value>(&body).is_ok_and(|v| {
+                    v["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains(super::BOARD_ENDPOINT))
+                })
+            {
+                return refusal(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Update Ghostex on the other computer or connect to it directly to change this card.".into(),
+                    request_id,
+                );
+            }
             if let Some(log) = as_user_log {
                 log.record(relayed_send_outcome(&name, status, &body));
             }
@@ -561,11 +700,11 @@ fn is_chat_message(body: &[u8]) -> bool {
 pub(crate) fn access_off_message(computer: &super::ConnectedComputer) -> String {
     match computer.off_by {
         Some(super::registry::OffBy::ThisComputer) | None => format!(
-            "Agent access to {name} is off. Turn on Agent access for {name} in Settings > Remote > Remote machines.",
+            "Agent access to {name} is off. Turn on Agent access for {name} in Settings > Devices > Saved computers.",
             name = computer.name
         ),
         Some(super::registry::OffBy::OtherComputer) => format!(
-            "{name} has Agent access for this computer turned off. It is turned back on in {name}'s Settings > Remote > Remote machines.",
+            "{name} has Agent access for this computer turned off. It is turned back on in {name}'s Settings > Devices > Saved computers.",
             name = computer.name
         ),
     }
@@ -573,7 +712,8 @@ pub(crate) fn access_off_message(computer: &super::ConnectedComputer) -> String 
 
 /// The header that tells the other computer one of the user's own callers here sent `forwarded`,
 /// if any: a message's `userSend` mark (`user_send`), or a built-in extension switch the user
-/// flips there (CDXC:Extensions 2026-12-03 in machine_extensions.rs). Only this relay sets either.
+/// flips there (CDXC:Extensions 2026-12-03 in machine_extensions.rs) or a CLIProxyAPI hub setup or
+/// Remote screen switch the user runs there (accounts/hub/setup/, remote_screen/switch.rs). Only this relay sets either.
 pub(crate) fn relayed_user_header(
     forwarded: &str,
     caller: &Principal,
@@ -582,12 +722,59 @@ pub(crate) fn relayed_user_header(
     if user_send {
         return Some(crate::session_chat_send::sender_mark::RELAYED_USER_SEND_HEADER);
     }
-    (forwarded == crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT
+    if caller.is_users_own_caller()
+        && matches!(
+            forwarded,
+            "/api/roleHandoff"
+                | "/api/roleAddresses"
+                | "/api/cleanup"
+                | "/api/importCoordinatorWork"
+        )
+    {
+        return Some(crate::coordinators::RELAYED_MANAGEMENT_HEADER);
+    }
+    if forwarded == crate::coordinators::RENAME_REMOTE_SESSION_ENDPOINT {
+        if caller.is_users_own_caller() {
+            return Some(crate::coordinators::RELAYED_RENAME_OWNER_HEADER);
+        }
+        if matches!(
+            caller,
+            Principal::Session {
+                role: crate::security::SessionRole::Head,
+                ..
+            }
+        ) {
+            return Some(crate::coordinators::RELAYED_RENAME_CHIEF_HEADER);
+        }
+    }
+    (crate::machine_extensions::takes_relayed_user(forwarded)
         && crate::machine_extensions::may_switch(caller))
     .then_some(crate::machine_extensions::RELAYED_FROM_USER_HEADER)
 }
 
-fn forward(
+// A busy agent can take three five-minute waits to accept a message.
+// Keep the extra minute the native chat client budgets for the answer.
+fn post_timeout(url: &str) -> Duration {
+    Duration::from_secs(if url.ends_with("/api/sendSessionChatMessage") {
+        16 * 60
+    } else {
+        15 * 60
+    })
+}
+
+#[test]
+fn only_message_delivery_gets_the_busy_agent_budget() {
+    assert_eq!(
+        post_timeout("https://peer/api/sendSessionChatMessage"),
+        Duration::from_secs(960)
+    );
+    assert_eq!(
+        post_timeout("https://peer/api/readSessionChat"),
+        Duration::from_secs(900)
+    );
+}
+
+pub(super) fn forward(
     method: &Method,
     url: &str,
     token: &str,
@@ -628,7 +815,7 @@ fn forward(
         // leaves the time limit to the CLI that asked.
         request
             .config()
-            .timeout_global(Some(Duration::from_secs(15 * 60)))
+            .timeout_global(Some(post_timeout(url)))
             .build()
             .send(&body[..])?
     };

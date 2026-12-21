@@ -192,6 +192,8 @@ impl GhostexGpuiApp {
         let url = self.native_docs_page_browser_area_url()?;
         let (base, fragment) = url.split_once('#').unwrap_or((url.as_str(), ""));
         let base = crate::app::window::visual_page_modal::with_theme_menu_query(base);
+        let sep = if base.contains('?') { '&' } else { '?' };
+        let base = format!("{base}{sep}gx-surface=files_view");
         Some(if fragment.is_empty() {
             base
         } else {
@@ -274,8 +276,24 @@ impl GhostexGpuiApp {
                         .unwrap_or(false)
             })
         };
-        self.native_docs.page_dictation =
-            crate::app::page_dictation::PageDictation::attach(&surface, shown, cx);
+        let (page_url, page_machine_id) = self
+            .native_docs_active_page()
+            .map(|page| {
+                (
+                    page.url.clone(),
+                    page.remote_project
+                        .as_ref()
+                        .map(|remote| remote.remote_machine_id.clone()),
+                )
+            })
+            .unwrap_or_default();
+        self.native_docs.page_dictation = crate::app::page_dictation::PageDictation::attach(
+            &surface,
+            shown,
+            page_url,
+            page_machine_id,
+            cx,
+        );
         Ok(surface)
     }
 

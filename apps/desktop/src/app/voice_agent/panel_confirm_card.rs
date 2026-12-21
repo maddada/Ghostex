@@ -51,7 +51,7 @@ pub(crate) fn confirm_card(
             .text_size(px(11.0))
             .text_color(colors.muted)
             .truncate()
-            .child(text.to_string())
+            .child(crate::app::screenshot_mode::masked_string(text))
     };
     let hint = if single {
         format!("Say yes or press {}.", card.confirm_label)
@@ -73,7 +73,9 @@ pub(crate) fn confirm_card(
                 .text_size(px(12.5))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(colors.text)
-                .child(card.title.clone()),
+                .child(crate::app::screenshot_mode::masked_string(
+                    card.title.clone(),
+                )),
         )
         .map(|this| {
             if single {
@@ -102,7 +104,9 @@ pub(crate) fn confirm_card(
                                     .text_size(px(12.0))
                                     .text_color(colors.text)
                                     .truncate()
-                                    .child(choice.title.clone()),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        choice.title.clone(),
+                                    )),
                             )
                             .when(!choice.detail.is_empty(), |this| {
                                 this.child(detail(&choice.detail))
@@ -159,7 +163,7 @@ fn card_button(
         .h(px(28.0))
         .px(px(12.0))
         .items_center()
-        .rounded(px(8.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .bg(fill)
         .text_color(foreground)
         .text_size(px(12.5))

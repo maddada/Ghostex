@@ -345,7 +345,7 @@ async fn push_send_excluded_events_remain_local() {
         .await;
     assert!(fixture.sends().is_empty(), "{:?}", fixture.sends());
 
-    // A permission request is a wait for the user and is pushed as needs input.
+    // A permission request waits for user approval and is pushed as needs input.
     fixture
         .hook(
             &waiting,
@@ -361,7 +361,7 @@ async fn push_send_excluded_events_remain_local() {
         .filter(|request| message(request).get("title").is_some())
         .collect();
     assert_eq!(alerts.len(), 1, "{sends:?}");
-    assert_eq!(message(alerts[0])["body"], "Waiting for you");
+    assert_eq!(message(alerts[0])["body"], "Waiting for approval");
     assert_eq!(message(alerts[0])["data"]["notificationId"], rows[0]["id"]);
     assert!(!alerts[0].body.to_string().contains("rm -rf"));
 }

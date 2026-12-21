@@ -63,9 +63,6 @@ pub(crate) struct NpmCompanion {
 pub(crate) struct Native {
     install: String,
     update: Option<String>,
-    /// CDXC:AgentProviders 2026-12-05 WHY:
-    /// User: "pls fix this on my macbook, can't update this" (Updates showed Grok Build failing with `unknown channel "unified"`). `grok update --channel unified` is a channel switch Grok allows only after it confirms the signed-in account is on its unified rollout, so a signed-out Grok already on the unified build failed every update, while plain `grok update` follows the channel the install is on. An installed version whose text has `versionMarker` is already on the channel `update` switches to, and updates with `onChannel.update` instead.
-    on_channel: Option<OnChannel>,
     windows_install: Option<String>,
     /// CDXC:AgentProviders 2026-10-25 WHY:
     /// The Windows update when the CLI's own updater breaks there: OpenCode 2.0.16's `opencode upgrade` hands bash a Windows path with its backslashes stripped (`/bin/bash: C:Usersmadda.cacheopencode…install: No such file`), so on Windows OpenCode updates by running its install script again, which installs the latest release over `~/.opencode/bin`.
@@ -82,8 +79,6 @@ pub(crate) struct Native {
     /// The macOS installer copies an app into /Applications (Kiro).
     #[serde(default)]
     needs_applications_folder: bool,
-    /// Tooltip wording for an inline script that is not worth showing verbatim (Rovo Dev's download).
-    plan: Option<String>,
     /// The installer needs Node.js and npm already (Pi's), so Ghostex installs its own Node.js first
     /// when npm is missing.
     #[serde(default)]
@@ -92,14 +87,6 @@ pub(crate) struct Native {
     /// installer does nothing over an existing install.
     #[serde(default)]
     updates_itself: bool,
-}
-
-/// The update for an install already on the release channel the catalog's `update` switches to.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct OnChannel {
-    version_marker: String,
-    update: String,
 }
 
 /// Folders the official installer puts the binary in, `~` and `%VAR%` expanded. An installer that does not
@@ -148,28 +135,6 @@ impl Definition {
             .as_ref()
             .and_then(Native::update_command)
             .or(self.self_update.as_deref())
-    }
-
-    /// Points the CLI's own updater at `onChannel.update` when the installed `version` text shows the
-    /// install is already on the channel `update` switches to (Grok's `[unified]`), tooltip included.
-    pub(crate) fn update_on_channel(&self, version: &str, methods: &mut [Method]) {
-        let Some(updater) = self.self_updater() else {
-            return;
-        };
-        let Some(on_channel) = self.native.as_ref().and_then(|native| {
-            native
-                .on_channel
-                .as_ref()
-                .filter(|on| version.contains(on.version_marker.as_str()))
-        }) else {
-            return;
-        };
-        for method in methods.iter_mut().filter(|method| {
-            matches!(method.id.as_str(), "native" | "self") && method.command == updater
-        }) {
-            method.command = on_channel.update.clone();
-            method.plan = method.plan.replace(updater, &on_channel.update);
-        }
     }
 
     /// The CLI updates itself while it runs and Ghostex has no update to run.
@@ -254,6 +219,15 @@ pub(crate) static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     .expect("valid bundled CLI catalog")
 });
 
+/// Whether Ghostex has a way to install `agent_id`'s CLI on this computer (its catalog entry offers
+/// an install method here), or `None` for an agent the catalog does not list.
+pub(crate) fn can_install(agent_id: &str, home: &Path) -> Option<bool> {
+    let definition = CATALOG
+        .iter()
+        .find(|definition| definition.agent_id == agent_id)?;
+    Some(!methods(definition, None, home, None).is_empty())
+}
+
 /// CDXC:ManagedTools 2026-09-29 DECISION:
 /// User: "when they click on something, we help them install it on windows/macos/linux automatically (show a button with a tooltip explaining how we'll install) but 1 click installs it for them as much as possible". Every method carries its tooltip `plan`, and a method whose tool is missing but that Ghostex can install (npm through its own Node.js, Homebrew on a Mac, curl/unzip/git on Linux) stays available with that tool as its `prerequisite` instead of asking the user to install it first.
 pub(crate) fn methods(
@@ -291,10 +265,9 @@ pub(crate) fn methods(
                 "native",
                 "Official installer",
                 command.into(),
-                note(match &native.plan {
-                    Some(plan) => plan.clone(),
-                    None => format!("Runs the official installer: {command}. No password needed."),
-                }),
+                note(format!(
+                    "Runs the official installer: {command}. No password needed."
+                )),
             );
             if installed && definition.updates_itself() {
                 // CDXC:AgentProviders 2026-11-12 DECISION:
@@ -809,10 +782,6 @@ fn brew_package(path: &str) -> Option<String> {
     .then(|| name.to_string())
 }
 
-/// Omarchy's account dispatchers: one small script per agent CLI that picks the selected
-/// subscription account and runs the CLI PATH finds past this folder.
-const OMARCHY_DISPATCHERS: &str = "/.local/share/omarchy/agent-accounts/bin/";
-
 /// The CLI an Omarchy account dispatcher at `path` runs (`omarchy-agent-account-exec`: the same
 /// name, first on PATH without the dispatchers' folder), or `None` when `path` is no dispatcher.
 ///
@@ -820,8 +789,8 @@ const OMARCHY_DISPATCHERS: &str = "/.local/share/omarchy/agent-accounts/bin/";
 /// User, of the top bar's Updates list showing Codex failed on a connected Omarchy (Arch Linux) computer. Codex there is `~/.local/share/omarchy/agent-accounts/bin/codex`, a dispatcher in front of `/usr/bin/codex` from the `openai-codex` pacman package. The dispatcher's `/.local/` folder read as Codex's own installer, so the update ran `codex update`, which answered "Could not detect the Codex installation method" and exited 1. The install method is now read from the CLI the dispatcher runs; launches keep the dispatcher, so the selected account still applies.
 pub(super) fn omarchy_dispatched_cli(path: &str) -> Option<PathBuf> {
     let is_dispatchers = |folder: &Path| {
-        let folder = folder.to_string_lossy().replace('\\', "/");
-        format!("{}/", folder.trim_end_matches('/')).ends_with(OMARCHY_DISPATCHERS)
+        folder.ends_with(".local/state/omarchy/agent-accounts/bin")
+            || folder.ends_with(".local/share/omarchy/agent-accounts/bin")
     };
     let file = Path::new(path);
     if !is_dispatchers(file.parent()?) {
@@ -933,6 +902,26 @@ mod tests {
             .iter()
             .find(|definition| definition.agent_id == "dsh")
             .expect("DeepSeek Harness is in the bundled catalog")
+    }
+
+    #[test]
+    fn rovo_dev_installs_the_rovo_cli_with_atlassians_installer() {
+        let definition = CATALOG
+            .iter()
+            .find(|definition| definition.agent_id == "rovodev")
+            .expect("Rovo Dev is in the bundled catalog");
+        assert_eq!(definition.binary, "rovo");
+        let methods = methods(definition, None, &std::env::temp_dir(), None);
+        let native = methods
+            .iter()
+            .find(|method| method.id == "native")
+            .expect("official installer");
+        let expected = if cfg!(windows) {
+            "irm https://acli.atlassian.com/plugins/rovodev/install.ps1 | iex"
+        } else {
+            "curl -fsSL https://acli.atlassian.com/plugins/rovodev/install | bash"
+        };
+        assert_eq!(native.command, expected);
     }
 
     #[test]

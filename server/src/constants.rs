@@ -18,15 +18,16 @@ Chat attachments cap at 32 MiB on disk (saveSessionChatAttachment); the same
 */
 pub const GXSERVER_ATTACHMENT_BODY_LIMIT_BYTES: usize = 44 * 1024 * 1024;
 /*
-CDXC:Feedback 2026-10-18 WHY:
-sendFeedback and startFeedbackAgent carry up to five 5 MiB images as base64
-(about 35 MB), the same 36 MiB request cap the feedback relay itself enforces;
-`FeedbackImage::from_params` checks the count and size of each image. The Send
-Bug / Feedback dialog's Start Agent posted to startFeedbackAgent under the
-general 1 MiB cap, so screenshots over about 750 KB in total failed with 413
-(GitHub issue #253). Supersedes the 2026-10-04 note that named only sendFeedback.
+CDXC:Feedback 2026-12-11 WHY:
+sendFeedback, feedbackComment and startFeedbackAgent carry up to five 5 MiB
+images and three 2 MiB attached files as base64 (about 43 MB), the same 44 MiB
+request cap the feedback relay itself enforces; `FeedbackImage::from_params`
+and `FeedbackAttachment::from_params` check the count and size of each. Start
+Agent once posted under the general 1 MiB cap, so screenshots over about 750 KB
+failed with 413 (GitHub issue #253). Supersedes the 2026-10-18 note, which had a
+36 MiB cap for images only.
 */
-pub const GXSERVER_FEEDBACK_BODY_LIMIT_BYTES: usize = 36 * 1024 * 1024;
+pub const GXSERVER_FEEDBACK_BODY_LIMIT_BYTES: usize = 44 * 1024 * 1024;
 /*
 CDXC:ServerApi 2026-11-13 WHY:
 Phones send request bodies through an SSH port forward, and a forward can stall mid-body: gxserver then waited until the socket closed (up to 326 s in production logs) before answering incompleteRequest. A body that goes this long without a single byte ends as incompleteRequest. The timer restarts with every piece that arrives and there is no total limit, because a total timeout would reject a healthy slow upload (a dictation or a screenshot over a weak link) that keeps sending.
@@ -126,6 +127,15 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     // 2026-11-26 in remote_screen/). Supported is not on: clients ask `/api/remoteScreenStatus`, whose
     // `enabled` follows this computer's off-by-default `remoteScreenEnabled` setting.
     "remoteScreen",
+    // `/api/remoteScreenSwitch`: Remote screen turned on or off from another of your computers
+    // (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs); older daemons have no such route.
+    "remoteScreenSwitch",
+    // A POST with `x-ghostex-request-once` runs once and every repeat of its key gets that answer,
+    // so the CLI may retry a write while gxserver is busy (CDXC:Cli 2026-12-08 in
+    // server/server/request_once.rs). Must equal `request_once::REQUEST_ONCE_CAPABILITY`.
+    "requestOnce",
+    // The `noProjectChatsFolder` setting (CDXC:Projects 2026-12-15 in no_project/project.rs).
+    "noProjectChatsFolder",
 ];
 
 pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
@@ -222,4 +232,16 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0091_lead_links_reported_turn",
     "0092_chat_import_receipts",
     "0093_coordinator_remote_close_threads",
+    "0094_coordinator_coming_pages",
+    "0095_coordinator_work_items_landed",
+    "0096_coordinator_work_requests_archive",
+    "0097_coordinator_work_seen_and_parent",
+    "0098_coordinator_coming_page_request",
+    "0099_agent_reminders",
+    "0100_automation_report_to",
+    "0101_gbots_face",
+    "0102_session_chat_queue_paused",
+    "0103_role_handoffs_and_cleanup",
+    "0104_project_extra_folders",
+    "0105_lead_links_report_marker",
 ];

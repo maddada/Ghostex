@@ -1,15 +1,14 @@
-//! "Start a new chat with Main Hub?": what New Chat and Change Agent ask first, with a
-//! "Don't ask again" box that turns the question off (`chiefConfirmNewChat`).
+//! "Start a new chat with Main Hub?": what New Chat and Change Agent always ask first.
+//!
+//! CDXC:Chief 2026-12-14 DECISION:
+//! User (Q1557 note): "remove ask before new chat, make that always on (just fully remove this
+//! setting)". The question always shows; the `chiefConfirmNewChat` setting, its Settings row, its
+//! menu row and this dialog's "Don't ask again" box are gone. Supersedes the box of Q1910.
 //!
 //! SEE-ALSO: apps/desktop/src/app/native_sidebar/chief.rs (opens it and runs the change),
 //! server/src/chief/session.rs (CDXC:Chief 2026-11-08 DECISION on New Chat, Q1910).
 use super::native_modal_kit::*;
-use gpui::prelude::FluentBuilder;
-use gpui::{
-    App, ClickEvent, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
-};
-use gpui_component::h_flex;
+use gpui::{App, Context, FocusHandle, IntoElement, KeyDownEvent, Render, SharedString, Window};
 use std::rc::Rc;
 
 pub(crate) const CHIEF_NEW_CHAT_MODAL_WIDTH: f32 = 440.0;
@@ -18,8 +17,8 @@ pub(crate) const CHIEF_NEW_CHAT_MODAL_INITIAL_HEIGHT: f32 = 200.0;
 
 /// What the dialog asks its host to do. The dialog removes its own window before sending either.
 pub(crate) enum ChiefNewChatModalCommand {
-    /// "New Chat" or Enter; `dont_ask_again` is the box's state.
-    Start { dont_ask_again: bool },
+    /// "New Chat" or Enter.
+    Start,
     /// "Cancel", Escape or the corner close.
     Cancel,
 }
@@ -32,7 +31,6 @@ pub(crate) struct GpuiChiefNewChatModalWindow {
     title: SharedString,
     message: SharedString,
     confirm_label: SharedString,
-    dont_ask_again: bool,
     fit: ModalFit,
     focus_handle: FocusHandle,
 }
@@ -56,7 +54,6 @@ impl GpuiChiefNewChatModalWindow {
             title: title.into(),
             message: message.into(),
             confirm_label: confirm_label.into(),
-            dont_ask_again: false,
             fit: ModalFit::new(),
             focus_handle,
         }
@@ -73,12 +70,7 @@ impl GpuiChiefNewChatModalWindow {
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dont_ask_again = self.dont_ask_again;
-        self.close_window_and_send(
-            ChiefNewChatModalCommand::Start { dont_ask_again },
-            window,
-            cx,
-        );
+        self.close_window_and_send(ChiefNewChatModalCommand::Start, window, cx);
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -88,46 +80,6 @@ impl GpuiChiefNewChatModalWindow {
             _ => return,
         }
         cx.stop_propagation();
-    }
-
-    /// The "Don't ask again" box: a square in the switch's colours, the whole line clickable.
-    fn dont_ask_again_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette;
-        let checked = self.dont_ask_again;
-        h_flex()
-            .id("chief-new-chat-dont-ask")
-            .role(gpui::Role::CheckBox)
-            .aria_label("Don't ask again")
-            .aria_toggled(a11y_toggled(checked))
-            .gap(px(8.0))
-            .items_center()
-            .cursor_pointer()
-            .text_size(px(13.0))
-            .text_color(p.foreground)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.dont_ask_again = !this.dont_ask_again;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .size(px(16.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(if checked { p.primary } else { p.hairline })
-                    .bg(if checked { p.primary } else { p.switch_off })
-                    .when(checked, |this| {
-                        this.child(modal_icon(
-                            "modals/kit/legacy-check.svg",
-                            16.0,
-                            p.primary_foreground,
-                        ))
-                    }),
-            )
-            .child(ghostex_i18n::tr("Don't ask again"))
     }
 }
 
@@ -158,7 +110,6 @@ impl Render for GpuiChiefNewChatModalWindow {
                 cx,
             ),
         ]);
-        let dont_ask = self.dont_ask_again_row(cx).into_any_element();
         modal_shell(
             &p,
             "ghostex-gpui-chief-new-chat-modal",
@@ -166,8 +117,7 @@ impl Render for GpuiChiefNewChatModalWindow {
             &self.fit,
             Self::on_key_down,
             vec![
-                modal_header(&p, self.title.clone(), Some(self.message.clone())),
-                dont_ask,
+                modal_header(&p, self.title.clone(), Some(self.message.clone())).into_any_element(),
             ],
             footer,
             None,

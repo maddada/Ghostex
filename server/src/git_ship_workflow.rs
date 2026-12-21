@@ -506,7 +506,8 @@ pub(crate) async fn multi_repo_project(
         .iter()
         .find(|project| project.get("projectId").and_then(Value::as_str) == Some(project_id))?
         .clone();
-    let path = project.get("path").and_then(Value::as_str)?.to_string();
+    // With the project's extra folders' repos (multi_repo/extras.rs).
+    let path = crate::multi_repo::extras::repo_key(&project)?;
     let set = tokio::task::spawn_blocking(move || crate::multi_repo::multi_repo_set(&path))
         .await
         .ok()

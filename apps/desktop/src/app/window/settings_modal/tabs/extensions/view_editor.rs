@@ -6,10 +6,10 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    CONTROL_LANE_WIDTH, FieldStates, RowSpec, SizedButtonSize, SizedButtonVariant,
-    checkbox_control, icon, select_field, setting_row, settings_icon, settings_list_item,
+    CONTROL_LANE_WIDTH, FieldStates, RowCardTone, RowSpec, SizedButtonSize, SizedButtonVariant,
+    checkbox_control, icon, row_card, select_field, setting_row, settings_icon, settings_list_item,
     settings_segmented, settings_sized_button, settings_square_button, settings_text_input,
-    settings_textarea, switch_control,
+    settings_textarea, switch_control, with_row_card,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ExtensionsTab;
@@ -51,6 +51,60 @@ impl ViewEditorState {
             raw: self.draft.clone(),
         }
     }
+}
+
+const NAME_MISSING: &str = "Enter a name for the view tab.";
+const TEMPLATE_NAME_MISSING: &str = "Enter a name for the template.";
+const URL_INCOMPLETE: &str = "Enter a complete HTTP or HTTPS URL.";
+const NO_SPACE: &str = "Choose at least one space.";
+const NO_REPORT_DIRECTORY: &str = "Enter the report directory.";
+
+/// The editor field a save error is about, so its card shows under that field.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ErrorField {
+    Name,
+    Url,
+    Spaces,
+    ReportDirectory,
+}
+
+/// The field a save error is about (`None` when it names none) and its card's title.
+fn error_field_and_title(message: &str) -> (Option<ErrorField>, &'static str) {
+    match message {
+        NAME_MISSING => (Some(ErrorField::Name), "Name is missing"),
+        TEMPLATE_NAME_MISSING => (Some(ErrorField::Name), "Template needs a name"),
+        URL_INCOMPLETE => (Some(ErrorField::Url), "URL isn't complete"),
+        NO_SPACE => (Some(ErrorField::Spaces), "No space chosen"),
+        NO_REPORT_DIRECTORY => (
+            Some(ErrorField::ReportDirectory),
+            "Report directory is missing",
+        ),
+        _ => (None, "Couldn't save the view"),
+    }
+}
+
+/// The save error's card.
+fn editor_error_card(p: &SettingsPalette, message: &str) -> AnyElement {
+    let (_, title) = error_field_and_title(message);
+    row_card("view-editor-error", RowCardTone::Error, title)
+        .body(message.to_string())
+        .render(p)
+}
+
+/// The save error's card when it is about `field`; the error is then placed and taken out of
+/// `pending`.
+fn take_error_card(
+    p: &SettingsPalette,
+    pending: &mut Option<String>,
+    field: ErrorField,
+) -> Option<AnyElement> {
+    let matches = pending
+        .as_deref()
+        .is_some_and(|message| error_field_and_title(message).0 == Some(field));
+    if !matches {
+        return None;
+    }
+    pending.take().map(|message| editor_error_card(p, &message))
 }
 
 fn text_of(value: Option<&Value>) -> String {
@@ -145,7 +199,9 @@ impl ExtensionsTab {
         let discovery = text_of(source.get("discovery"));
         let availability = view.availability();
         let mut rows: Vec<AnyElement> = Vec::new();
-        rows.push(self.editor_text_row(
+        // The save error, until it is placed under the field it is about.
+        let mut pending_error = editor.error.clone();
+        let name_row = self.editor_text_row(
             p,
             "view-editor-name",
             RowSpec::new("Name"),
@@ -158,6 +214,10 @@ impl ExtensionsTab {
             },
             window,
             cx,
+        );
+        rows.push(with_row_card(
+            name_row,
+            take_error_card(p, &mut pending_error, ErrorField::Name),
         ));
         let source_options = [
             ("website", "Website"),
@@ -217,7 +277,11 @@ impl ExtensionsTab {
             cx,
         ));
         if availability == "spaces" {
-            rows.push(self.render_space_picker(p, &view, cx));
+            let spaces_row = self.render_space_picker(p, &view, cx);
+            rows.push(with_row_card(
+                spaces_row,
+                take_error_card(p, &mut pending_error, ErrorField::Spaces),
+            ));
         }
         if kind == "website" {
             let destination_options = [
@@ -249,7 +313,7 @@ impl ExtensionsTab {
                 cx,
             ));
             if destination == "fixed" {
-                rows.push(self.editor_text_row(
+                let url_row = self.editor_text_row(
                     p,
                     "view-editor-url",
                     RowSpec::new("URL"),
@@ -262,6 +326,10 @@ impl ExtensionsTab {
                     },
                     window,
                     cx,
+                );
+                rows.push(with_row_card(
+                    url_row,
+                    take_error_card(p, &mut pending_error, ErrorField::Url),
                 ));
             }
         } else {
@@ -341,7 +409,7 @@ impl ExtensionsTab {
                 );
             }
             if kind == "report" {
-                rows.push(self.editor_text_row(
+                let report_directory_row = self.editor_text_row(
                     p,
                     "view-editor-report-directory",
                     RowSpec::new("Report directory").description(
@@ -352,6 +420,10 @@ impl ExtensionsTab {
                     |page, text, cx| page.update_view_source("reportDirectory", json!(text), cx),
                     window,
                     cx,
+                );
+                rows.push(with_row_card(
+                    report_directory_row,
+                    take_error_card(p, &mut pending_error, ErrorField::ReportDirectory),
                 ));
                 rows.push(self.editor_text_row(
                     p,
@@ -449,18 +521,6 @@ impl ExtensionsTab {
                     .into_any_element(),
             );
         }
-        if let Some(error) = editor.error.clone() {
-            rows.push(
-                div()
-                    .w_full()
-                    .py(px(10.0))
-                    .text_size(px(14.0))
-                    .line_height(px(20.0))
-                    .text_color(hsla(p.destructive))
-                    .child(error)
-                    .into_any_element(),
-            );
-        }
         let save_template = settings_sized_button(
             p,
             "view-editor-save-template",
@@ -530,16 +590,25 @@ impl ExtensionsTab {
                 cx,
             )
         });
+        // An error that names no field shown here sits right above the buttons.
+        let leftover_error = pending_error.map(|message| editor_error_card(p, &message));
         rows.push(
-            h_flex()
+            v_flex()
                 .w_full()
-                .py(px(12.0))
-                .gap(px(8.0))
-                .child(save_template)
-                .children(delete)
-                .child(div().flex_1())
-                .child(cancel)
-                .child(save)
+                .when_some(leftover_error, |this, card| {
+                    this.child(div().w_full().pt(px(12.0)).child(card))
+                })
+                .child(
+                    h_flex()
+                        .w_full()
+                        .py(px(12.0))
+                        .gap(px(8.0))
+                        .child(save_template)
+                        .children(delete)
+                        .child(div().flex_1())
+                        .child(cancel)
+                        .child(save),
+                )
                 .into_any_element(),
         );
         let hairline = hsla(p.hairline);
@@ -715,16 +784,16 @@ impl ExtensionsTab {
             fail(
                 self,
                 if name.is_empty() {
-                    "Enter a name for the view tab."
+                    NAME_MISSING
                 } else {
-                    "Enter a complete HTTP or HTTPS URL."
+                    URL_INCOMPLETE
                 },
                 cx,
             );
             return;
         }
         if view.availability() == "spaces" && view.space_refs().is_empty() {
-            fail(self, "Choose at least one space.", cx);
+            fail(self, NO_SPACE, cx);
             return;
         }
         if source.as_ref().is_some_and(|source| {
@@ -736,7 +805,7 @@ impl ExtensionsTab {
                     .trim()
                     .is_empty()
         }) {
-            fail(self, "Enter the report directory.", cx);
+            fail(self, NO_REPORT_DIRECTORY, cx);
             return;
         }
         let mut raw = editor.draft.clone();
@@ -774,7 +843,7 @@ impl ExtensionsTab {
         let name = view.name().trim().to_string();
         if name.is_empty() {
             if let Some(editor) = self.view_editor.as_mut() {
-                editor.error = Some("Enter a name for the template.".into());
+                editor.error = Some(TEMPLATE_NAME_MISSING.into());
             }
             cx.notify();
             return;

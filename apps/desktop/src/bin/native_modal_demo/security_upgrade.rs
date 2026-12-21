@@ -24,6 +24,7 @@ fn row(
         pending_id: pending.then(|| format!("pd_{id}")),
         detail: String::new(),
         status,
+        pin: pending.then(|| "K7M4".to_string()),
         words: words.iter().map(|word| word.to_string()).collect(),
         approval_id: pending.then(|| format!("apr_{id}")),
     }
@@ -138,6 +139,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     )];
     let pairing = match state {
         "computer-waiting" | "list-partway" => Some(NoticeComputerPairing::Waiting {
+            pin: Some("R9P2".to_string()),
             words: vec!["copper".into(), "island".into(), "whale".into()],
             computer: "Studio".into(),
         }),

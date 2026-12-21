@@ -2,7 +2,7 @@
 // Open Updates… one click away. A row runs its own update and the list stays open on its spinner
 // (rows drawn by updates_menu_rows.rs).
 
-use gpui::{Window, px, size};
+use gpui::Window;
 use gpui_component::menu::PopupMenu;
 use serde_json::{Value, json};
 
@@ -54,10 +54,38 @@ pub(crate) fn build_gpui_titlebar_updates_popup_menu(
             .as_str()
             .is_some_and(|computer| computer != crate::app::updates::THIS_COMPUTER)
     });
+    // Password updates still to run, and the computers whose terminal Update all opens.
+    let password: Vec<&Value> = items
+        .iter()
+        .filter(|item| {
+            crate::app::updates::is_password_update(item)
+                && matches!(item["state"].as_str(), Some("available" | "failed"))
+        })
+        .collect();
+    let mut password_computers: Vec<String> = Vec::new();
+    for item in &password {
+        let computer = item["computerName"]
+            .as_str()
+            .filter(|_| item["computer"].as_str().is_some_and(|c| c != "local"))
+            .unwrap_or("this computer")
+            .to_string();
+        if !password_computers.contains(&computer) {
+            password_computers.push(computer);
+        }
+    }
+    let password_line = match (password.len(), password_computers.as_slice()) {
+        (0, _) => None,
+        (count, [computer]) => Some(format!(
+            "{count} need{} your password on {computer}.",
+            if count == 1 { "s" } else { "" }
+        )),
+        (count, _) => Some(format!("{count} need your password on their computers.")),
+    };
+    let terminals = password_computers.len();
     // Disabled header row: the placeholder action the Git, Tips and Help menus use for labels.
     menu =
         menu.menu_element_with_disabled(Box::new(CopyGpuiTitlebarGitBranch), true, move |_, _| {
-            updates_menu_header(count, failed, other_computers, width)
+            updates_menu_header(count, failed, other_computers, password_line.clone(), width)
         });
     for item in items.iter().take(MAX_ROWS) {
         let item = item.clone();
@@ -69,7 +97,7 @@ pub(crate) fn build_gpui_titlebar_updates_popup_menu(
     menu = menu.separator();
     menu = menu.menu_element(
         Box::new(RunGpuiTitlebarUpdates { update_all: true }),
-        |_, _| updates_menu_update_all_row(),
+        move |_, _| updates_menu_update_all_row(terminals),
     );
     menu.menu_element(
         Box::new(RunGpuiTitlebarUpdates { update_all: false }),
@@ -118,6 +146,15 @@ impl GhostexGpuiApp {
     ) {
         if update_all {
             let ids = self.titlebar_update_all_ids();
+            if ids.is_empty() {
+                // Nothing here can update with a click (another computer's password updates, a
+                // manual one): the Updates page says what to do instead of the click doing nothing.
+                self.defer_in_main_window(cx, |app, window, cx| {
+                    app.close_gpui_titlebar_popup(Some(GpuiTitlebarPopupKind::Updates), window, cx);
+                    app.run_gpui_titlebar_updates(false, Some(window), cx);
+                });
+                return;
+            }
             self.install_updates(ids, cx);
             return;
         }
@@ -147,6 +184,11 @@ impl GhostexGpuiApp {
         let Some(item) = item else {
             return;
         };
+        // A password update's row opens its terminal, also while it waits (which brings it back).
+        if crate::app::updates::is_password_update(&item) {
+            self.install_updates(vec![id.to_string()], cx);
+            return;
+        }
         if item["state"] == "updating" {
             return;
         }
@@ -181,23 +223,15 @@ impl GhostexGpuiApp {
         if *SHOWN_ITEMS.lock().unwrap_or_else(|e| e.into_inner()) == items {
             return;
         }
-        let Some(popup) = self.titlebar_popup_window else {
-            return;
-        };
         let content_height = titlebar_updates_popup_content_height(items.len());
-        let bottom_limit = window.bounds().bottom() - px(8.0);
-        let _ = popup.update(cx, |popup, window, cx| {
-            let bounds = window.bounds();
-            let height = px(content_height.min(TITLEBAR_POPUP_MENU_MAX_HEIGHT))
-                .min((bottom_limit - bounds.top()).max(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT)));
-            let width = (bounds.size.width.as_f32() - TITLEBAR_POPUP_MENU_BORDER_CHROME).max(0.0);
-            let max_height = (height.as_f32() - TITLEBAR_POPUP_MENU_BORDER_CHROME).max(0.0);
-            let scrollable = content_height > height.as_f32();
-            let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+        self.rebuild_open_titlebar_menu(
+            content_height,
+            true,
+            move |_, menu, width, max_height, scrollable| {
                 build_gpui_titlebar_updates_popup_menu(menu, &items, width, max_height, scrollable)
-            });
-            window.resize(size(bounds.size.width, height));
-            popup.replace_menu(menu, window, cx);
-        });
+            },
+            window,
+            cx,
+        );
     }
 }

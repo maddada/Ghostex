@@ -6,9 +6,11 @@ pub(crate) mod client_presence;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
+mod computer_presence;
 mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
+mod default_agent;
 mod diagnostics;
 mod draft_arrivals;
 /// Items of desktop store files the page does not compile whole (`extracted-items.txt`).
@@ -58,6 +60,7 @@ mod menu_host_lifted {
     }
 }
 mod autopilot;
+mod project_folders;
 mod session_hotkeys;
 mod session_links;
 mod session_mentions;
@@ -93,7 +96,10 @@ mod workspace_groups;
 mod workspace_return;
 mod workspaces;
 
-pub(crate) use cloud_boxes::{cloud_box_endpoint, cloud_box_request_target, cloud_box_send_target};
+pub(crate) use cloud_boxes::{
+    cloud_box_endpoint, cloud_box_request_target, cloud_box_send_target,
+    resolve_remote_visual_page_url,
+};
 pub(crate) use host::GxStoreHost;
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{

@@ -1,4 +1,5 @@
 use super::super::{appearance::ChatAppearance, state::NativeChatView};
+use crate::app::window::native_modal_kit::{SideListPlace, side_list_place};
 use gpui::{
     AppContext as _, Bounds, Context, Entity, FocusHandle, Pixels, Point, ScrollHandle,
     Styled as _, Subscription, Window, WindowBounds, WindowOptions, px, size,
@@ -87,6 +88,10 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     reopening: bool,
     /// A side panel is opening (`open_side_panel`): it goes left of the menu when there is room.
     side_left: bool,
+    /// The panel opening is one of the model picker's side lists (`open_side_list`).
+    side_list: bool,
+    /// Where the open side list went from the picker, or where one will go while none is open.
+    pub(super) side_list_place: SideListPlace,
     /// Where each depth's panel was anchored, so a panel can reopen in place.
     /// Each open panel's anchor, width, whether it drops below its trigger, and whether a dropped
     /// list lines its right edge up with the trigger's instead of its left.
@@ -135,6 +140,12 @@ pub(super) struct ChatOptionMenuPanel {
     /// The row that asks "Are you sure?" in its own place (`confirm`) after its first press, and
     /// when (gx-core confirm_in_place.rs).
     pub(super) armed: Option<(usize, web_time::Instant)>,
+    /// The (i)'s modes card is open beside this menu (`hover_switch_modes`).
+    pub(super) switch_modes_open: bool,
+    /// The row whose hint card is open beside this menu, and the wait before one opens
+    /// (row_hints.rs).
+    pub(super) row_hint: Option<usize>,
+    pub(super) row_hint_wait: Option<(usize, gpui::Task<()>)>,
     was_active: bool,
     _activation: Subscription,
     _press: Subscription,
@@ -529,6 +540,21 @@ impl ChatOptionMenu {
         self.side_left = false;
     }
 
+    /// One of the model picker's side lists, at `depth`: placed by `side_list_place`, and it takes
+    /// the keyboard, unlike `open_side_panel`.
+    pub(super) fn open_side_list(
+        &mut self,
+        rows: Vec<Value>,
+        anchor: Bounds<Pixels>,
+        width: f32,
+        depth: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.side_list = true;
+        self.open_panel(rows, anchor, width, depth, cx);
+        self.side_list = false;
+    }
+
     /// Whether a side panel is open beside the menu.
     pub(in crate::app::native_chat) fn has_side_panel(&self) -> bool {
         self.windows.len() > 1
@@ -628,9 +654,10 @@ impl ChatOptionMenu {
         // their normal size become rows under it (gx-core sidebar_menu/quick_fit.rs), as in the
         // sidebar's menus (native_sidebar/menu_tile_fit.rs); a moved tile shows its hotkey too.
         {
-            use ghostex_gx_core::quick_tiles::{fit_quick_rows, quick_tiles_that_fit};
+            use ghostex_gx_core::quick_tiles::{fit_quick_rows, quick_tiles_that_fit_at};
             let inner = f32::from(width) / scale - metrics.chrome();
-            if fit_quick_rows(&mut rows, quick_tiles_that_fit(inner)) {
+            let min_tile = super::geometry::quick_tile_min_width(&rows, &self.appearance, cx);
+            if fit_quick_rows(&mut rows, quick_tiles_that_fit_at(inner, min_tile)) {
                 for row in &mut rows {
                     if let Some(action) = row["hotkeyAction"].as_str() {
                         row["detail"] =
@@ -655,22 +682,60 @@ impl ChatOptionMenu {
                 return;
             }
         };
-        let height = px((metrics.chrome()
+        let preferred_height = px((metrics.chrome()
             + heights.iter().sum::<f32>()
             + metrics.gap * (rows.len().saturating_sub(1)) as f32)
-            * scale)
-        .min(available.size.height - px(24.0 * scale));
+            * scale);
+        let height = preferred_height.min(available.size.height - px(24.0 * scale));
         let margin = px(12.0 * scale);
         // A composer menu that opens upward keeps to the room above its trigger, so a tall one
         // (the Approvals menu with a long command) scrolls inside instead of dropping over the
         // chat box and its pills. Only when that room is too small does it open below.
         let room_above = anchor.top() - px(4.0 * scale) - (available.top() + margin);
-        let height = if side.is_some() && room_above >= px(MIN_ROOM_ABOVE * scale) {
+        // A model picker needs room for its fixed rows plus at least one model. If the
+        // space above the composer is smaller, use the same placement as other short panes.
+        let min_room = if rows.first().is_some_and(|row| row["modelMenu"].is_object()) {
+            (preferred_height - px(super::model_menu::LIST_SHRINK * scale))
+                .max(px(MIN_ROOM_ABOVE * scale))
+        } else {
+            px(MIN_ROOM_ABOVE * scale)
+        };
+        let height = if side.is_some() && room_above >= min_room {
             height.min(room_above)
         } else {
             height
         };
-        let x = if below && right_aligned {
+        let place_beside = |left: Pixels, right: Pixels, width: Pixels| {
+            side_list_place(
+                left,
+                right,
+                width,
+                available.left() + margin,
+                available.right() - margin,
+                px(4.0 * scale),
+            )
+        };
+        let side_list = self
+            .side_list
+            .then(|| place_beside(anchor.left(), anchor.right(), width));
+        if let Some(place) = side_list {
+            self.side_list_place = place;
+        }
+        // Over the picker, the list scrolls rather than cover the row it belongs to.
+        let height = if side_list == Some(SideListPlace::Over) {
+            let above = anchor.top() - px(4.0 * scale) - (available.top() + margin);
+            let below = available.bottom() - margin - (anchor.bottom() + px(4.0 * scale));
+            height.min(above.max(below))
+        } else {
+            height
+        };
+        let x = if let Some(place) = side_list {
+            match place {
+                SideListPlace::Left => anchor.left() - width - px(4.0 * scale),
+                SideListPlace::Right => anchor.right() + px(4.0 * scale),
+                SideListPlace::Over => anchor.right() - width - px(4.0 * scale),
+            }
+        } else if below && right_aligned {
             anchor.right() - width
         } else if let Some(MenuSide::Pill(within)) = side {
             super::super::pills_strip::strip_menu_left(anchor, within, width)
@@ -687,7 +752,15 @@ impl ChatOptionMenu {
         } else {
             anchor.left() - width - px(4.0 * scale)
         };
-        let y = if side.is_some()
+        let y = if side_list == Some(SideListPlace::Over) {
+            // Over the picker, next to the row it belongs to, so the row stays in view.
+            let above = anchor.top() - px(4.0 * scale) - height;
+            if above >= available.top() + margin {
+                above
+            } else {
+                anchor.bottom() + px(4.0 * scale)
+            }
+        } else if side.is_some()
             && anchor.top() - px(4.0 * scale) - height >= available.top() + margin
         {
             anchor.top() - height - px(4.0 * scale)
@@ -709,6 +782,11 @@ impl ChatOptionMenu {
             ),
             size(width, height),
         );
+        // The picker's chevrons point at the side its lists will open on.
+        if rows.first().is_some_and(|row| row["modelMenu"].is_object()) {
+            let list = px(super::model_menu::FLYOUT_WIDTH * scale);
+            self.side_list_place = place_beside(bounds.left(), bounds.right(), list);
+        }
         let menu = cx.entity();
         let parent = self.parent;
         #[cfg(target_os = "linux")]
@@ -979,6 +1057,9 @@ impl ChatOptionMenu {
                                 card_radius,
                                 opens_animated: fade_in,
                                 armed: None,
+                                switch_modes_open: false,
+                                row_hint: None,
+                                row_hint_wait: None,
                                 was_active: window.is_window_active(),
                                 _activation: activation,
                                 _press: press,
@@ -1184,6 +1265,8 @@ impl NativeChatView {
             closed: false,
             reopening: false,
             side_left: false,
+            side_list: false,
+            side_list_place: SideListPlace::Right,
             anchors: vec![],
             parent,
             compact: below,

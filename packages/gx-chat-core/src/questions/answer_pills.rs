@@ -9,6 +9,16 @@
 //! page's pill (`regarding:`) only says what the words are about: those questions stay open, as
 //! that row's Reply leaves them.
 //!
+//! A Live page's pill names the page itself, `[<page's title>](regarding:page:<id>)`, not its
+//! question tags; gxserver quotes the page (its title and the questions still open on it) under the
+//! message when it reaches the agent (server/src/chat_item_quotes/page.rs), so the agent loses
+//! nothing. Old `regarding:Q12.Q13` pills (older phones, sent messages) keep working.
+//!
+//! CDXC:Coordinators 2026-12-10 DECISION:
+//! User, of a page Reply that put `[Onboarding today: every screen](regarding:Q879.Q880.…Q910)` in
+//! the chat box: "it should be way simpler just mention the ID of the live page if possible
+//! please".
+//!
 //! CDXC:Coordinators 2026-11-16 DECISION:
 //! User, on issue #627 (Reply on an ask had no voice or pictures, and Add to prompt dropped
 //! "W7 Q12:" into the chat box: "We're humans, not AIs. We don't know what W7 Q12 is!"), picked
@@ -36,6 +46,8 @@ pub struct AnswerPill {
     pub tags: Vec<String>,
     /// `answering:`: the words answer the questions it names.
     pub settles: bool,
+    /// A Live page's pill (`regarding:page:<id>`): the page's id; `tags` is empty then.
+    pub page: Option<String>,
 }
 
 impl AnswerPill {
@@ -69,22 +81,52 @@ pub fn parse_href(href: &str) -> Option<AnswerPill> {
         Some(rest) => (rest, true),
         None => (href.strip_prefix(REGARDING)?, false),
     };
+    if !settles {
+        if let Some(id) = crate::transcript::item_references::parse_page_href(rest) {
+            return Some(AnswerPill {
+                tags: Vec::new(),
+                settles: false,
+                page: Some(id),
+            });
+        }
+    }
     let tags: Vec<String> = rest.split('.').map(str::to_owned).collect();
-    (!tags.is_empty() && tags.iter().all(|tag| tag_ok(tag))).then_some(AnswerPill { tags, settles })
+    (!tags.is_empty() && tags.iter().all(|tag| tag_ok(tag))).then_some(AnswerPill {
+        tags,
+        settles,
+        page: None,
+    })
 }
 
-/// The pill's Markdown for `name` (the question's title) and `tags` ("W7 Q12", "Q12 Q13"), with a
-/// space after it for the words; `None` when there are no tags to name.
+/// The Live page a `regarding:page:<id>` link names; `None` for any other link.
+pub fn regarding_page(href: &str) -> Option<String> {
+    parse_href(href)?.page
+}
+
+/// The pill's Markdown for `name` (the question's title) and `tags` ("W7 Q12", "Q12 Q13", or a
+/// Live page's `page:<id>`, which never settles), with a space after it for the words; `None` when
+/// there are no tags to name.
 pub fn pill(name: &str, tags: &str, settles: bool) -> Option<String> {
-    let tags: Vec<&str> = tags.split_whitespace().filter(|tag| tag_ok(tag)).collect();
-    if tags.is_empty() {
-        return None;
-    }
     let name: String = name
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .replace(['[', ']'], "");
+    let page = tags
+        .split_whitespace()
+        .find_map(|tag| crate::transcript::item_references::parse_page_href(tag));
+    if let Some(id) = page {
+        let name = if name.is_empty() {
+            "Live page".to_string()
+        } else {
+            name
+        };
+        return Some(format!("[{name}]({REGARDING}page:{id}) "));
+    }
+    let tags: Vec<&str> = tags.split_whitespace().filter(|tag| tag_ok(tag)).collect();
+    if tags.is_empty() {
+        return None;
+    }
     let name = if name.is_empty() {
         tags.join(" ")
     } else {
@@ -240,6 +282,9 @@ pub fn open(state: &mut ChatState, context: &ChatContext, href: &str) -> Vec<Eff
     let Some(pill) = parse_href(href) else {
         return Vec::new();
     };
+    if let Some(id) = &pill.page {
+        return crate::transcript::item_references::open_page(state, id);
+    }
     use crate::extras::coordinator_board::{focus_row, work_panel_group};
     let questions = pill.questions();
     for tag in &questions {

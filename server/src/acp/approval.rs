@@ -31,6 +31,64 @@ pub const SESSION_ACP_APPROVAL_LEVEL_KEY: &str = "acpApprovalLevel";
 /// (CDXC:NativeApprovals 2026-11-25 in `acp/approval_migration.rs`).
 pub const SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY: &str = "acpApprovalLevelPicked";
 
+/// Session `runtimeSettings` key, `true` when Ghostex saved `acpApprovalLevel` from something the
+/// level settings do not name and must keep: the level a Terminal-based chat was running in when it
+/// switched to Native, or the Ask a switch made by an agent starts in (`channel.rs`).
+pub const SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY: &str = "acpApprovalLevelKept";
+
+/// Whether a chat's saved `acpApprovalLevel` decides where it starts, instead of the permission
+/// level its project or computer names now.
+///
+/// CDXC:NativeApprovals 2026-12-18 DECISION:
+/// GitHub #1835, user answer Q1926 "Follow the level": a Native Antigravity chat kept asking about every command after its project was set to Skip permissions, because the chat had first started on Ask for risky things and its saved level won at every later start (agy without its sandbox, as on Ubuntu 24.04, asks about every command in its own Auto mode). A saved level now counts only when the person picked it (the chat's Mode menu, phone or CLI), when a GBot names it, or when it was carried over from a Terminal-based chat or set to Ask by an agent's switch; every other chat starts on its project's or computer's current level, and its saved level is brought in line before its host starts (`follow_settings_level`). Read-only threads, side chats and GBot API chats still always start in Ask (`resume_plan.rs` `force_ask`).
+pub(crate) fn saved_level_counts(runtime_settings: &Map<String, Value>) -> bool {
+    let flag = |key: &str| runtime_settings.get(key).and_then(Value::as_bool) == Some(true);
+    flag(SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY)
+        || flag(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY)
+        || runtime_settings
+            .get("gbot")
+            .and_then(|gbot| gbot.get("botId"))
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.trim().is_empty())
+        || runtime_settings
+            .get("gbotHome")
+            .and_then(|home| home.get("approval"))
+            .and_then(Value::as_str)
+            .is_some()
+}
+
+/// Saves `launched` (the `--approval-level` of the `acp-host` command about to start, `None` for
+/// the agent's own default) as the chat's level when its saved level does not count
+/// ([`saved_level_counts`]), so the live channel hands the host the level it started on. Returns
+/// whether `runtime_settings` changed.
+pub(crate) fn follow_settings_level(
+    runtime_settings: &mut Map<String, Value>,
+    launched: Option<AcpApprovalLevel>,
+) -> bool {
+    if saved_level_counts(runtime_settings) {
+        return false;
+    }
+    let saved = runtime_settings
+        .get(SESSION_ACP_APPROVAL_LEVEL_KEY)
+        .and_then(Value::as_str)
+        .and_then(AcpApprovalLevel::parse);
+    if saved == launched {
+        return false;
+    }
+    match launched {
+        Some(level) => {
+            runtime_settings.insert(
+                SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
+                Value::String(level.as_str().to_string()),
+            );
+        }
+        None => {
+            runtime_settings.remove(SESSION_ACP_APPROVAL_LEVEL_KEY);
+        }
+    }
+    true
+}
+
 const MAX_SYMLINK_HOPS: usize = 40;
 const MAX_RAW_INPUT_DEPTH: usize = 16;
 
@@ -372,7 +430,7 @@ pub fn hint_agent(hint: &str) -> Option<String> {
 
 /// The agent a command's program is the CLI of: a name in the table a start reads commands with
 /// (`agents::agent_of_executable`, the account wrappers `cswap` and `xswap` included), or the
-/// first word of a built-in agent's own command (`acli` for Rovo Dev).
+/// first word of a built-in agent's own command (`fx`).
 fn program_agent(program: &str) -> Option<&'static str> {
     crate::agents::agent_of_executable(program)
         .or_else(|| crate::sidebar_hud::default_sidebar_agent_of_program(program))
@@ -491,7 +549,7 @@ pub fn agent_command_widens_reach(
 }
 
 /// The words after the program of any other agent Ghostex knows: the rest of that agent's own
-/// command when `program` starts it (`rovodev run` after `acli`), then only the flags Ghostex
+/// command when `program` starts it (`run` after `rovo`), then only the flags Ghostex
 /// itself writes for a model and an effort (agents/session_command.rs), each with one value.
 fn other_cli_words_allowed(agent: &str, program: &str, words: &[&str]) -> bool {
     let own_words: Vec<&str> = crate::sidebar_hud::default_sidebar_agent_command(agent)
@@ -913,6 +971,7 @@ pub fn guard_create_session_params(
     {
         runtime.remove(SESSION_ACP_APPROVAL_LEVEL_KEY);
         runtime.remove(SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
+        runtime.remove(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY);
         if !is_user_device {
             // Non-user-device callers may never spoof GBot chat metadata (`gbot` / `gbotHome`),
             // which Non-CLI `launch_plan.rs` reads to raise starting `acpApprovalLevel`.
@@ -1132,11 +1191,13 @@ pub fn guard_update_session_params(
                 }
             }
             keep_stored_session_chat_prompt(stored_runtime, incoming_runtime);
-            // Always keep the stored `acpApprovalLevel` (and whether the user picked it) so
-            // `/api/updateSession` cannot diverge from `acp::channel::set_approval_level`.
+            // Always keep the stored `acpApprovalLevel` (and whether the user picked it or Ghostex
+            // must keep it) so `/api/updateSession` cannot diverge from
+            // `acp::channel::set_approval_level`.
             for key in [
                 SESSION_ACP_APPROVAL_LEVEL_KEY,
                 SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
+                SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
             ] {
                 match stored_runtime.and_then(|m| m.get(key)) {
                     Some(val) => {
@@ -1310,7 +1371,8 @@ pub fn stored_session_approval_level(session: &Value) -> Option<AcpApprovalLevel
 
 /// Resolve an explicit starting approval level for an ACP session when Ghostex overrides the
 /// agent CLI's own default:
-/// 1. Remembered per-session level (`runtimeSettings.acpApprovalLevel`), when present.
+/// 1. Remembered per-session level (`runtimeSettings.acpApprovalLevel`), when it counts
+///    ([`saved_level_counts`]).
 /// 2. Per-launch / per-agent / global `acceptAllMode` when it enables skip-permissions
 ///    (`"enabled"` / `"acceptAll"`, or inherited `agentAcceptAllEnabled: true`) -> `Some(FullAccess)`.
 /// 3. Inherited (`"inherit"` / absent) with the agent's saved command in Settings > Agents
@@ -1365,6 +1427,7 @@ pub fn resolve_explicit_starting_level_in(
 ) -> Option<AcpApprovalLevel> {
     if let Some(remembered) = read_trimmed_str(runtime_settings, SESSION_ACP_APPROVAL_LEVEL_KEY)
         .and_then(AcpApprovalLevel::parse)
+        .filter(|_| saved_level_counts(runtime_settings))
     {
         return Some(remembered);
     }

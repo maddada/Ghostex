@@ -15,8 +15,9 @@ use serde_json::{json, Map, Value};
 
 use crate::server::AppState;
 
-use super::super::composio::{self, ComposioDecision};
-use super::super::executor::agent::{self as executor, Step};
+// The providers, here or on the main computer for connectors (connectors/main_computer/).
+use super::super::main_computer::source::composio::{self, ComposioDecision};
+use super::super::main_computer::source::executor::{self, Step};
 use super::cards::{self, Answer, CARD_TIMEOUT};
 use super::rules::{self, Rule};
 use super::session::AgentSession;
@@ -35,7 +36,9 @@ pub(super) fn text_result(text: impl Into<String>, is_error: bool) -> Value {
     json!({ "content": [{ "type": "text", "text": text.into() }], "isError": is_error })
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(super) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     tokio::task::spawn_blocking(work).await.ok()
 }
 
@@ -142,7 +145,7 @@ fn program_question(labels: &[String], code: &str) -> String {
 }
 
 /// What happens to a call that would change something.
-enum Permission {
+pub(super) enum Permission {
     Run,
     Refused(String),
 }
@@ -174,6 +177,7 @@ async fn settle_rule(
                 &session.session_id,
                 call_id,
                 question,
+                cards::CONNECTOR_CARD,
                 timeout,
             )
             .await
@@ -207,7 +211,7 @@ async fn settle_rule(
 
 /// The workspace's rule for the call's tools, and the card when the rule says ask.
 #[allow(clippy::too_many_arguments)]
-async fn permission(
+pub(super) async fn permission(
     state: &Arc<AppState>,
     session: &AgentSession,
     call_id: Option<&str>,
@@ -451,6 +455,10 @@ pub(crate) async fn call(state: &Arc<AppState>, params: Map<String, Value>) -> V
         Some(Err(error)) => return text_result(error.message, true),
         None => return text_result("The call stopped unexpectedly.", true),
     };
+    if super::server_calls::is_server_tool(&tool) {
+        return super::server_calls::call(state, &session, call_id.as_deref(), tool, arguments)
+            .await;
+    }
     match tool.strip_prefix(executor::TOOL_PREFIX) {
         Some(name) => {
             executor_call(

@@ -10,7 +10,8 @@ use super::*;
 pub(super) fn normalize_definition_payload(
     project: &ProjectRecord,
     params: &Map<String, Value>,
-) -> Result<AutomationDefinitionRecord, DomainStateError> {
+    caller: &crate::security::Principal,
+) -> Result<(AutomationDefinitionRecord, Option<AutomationReportTo>), DomainStateError> {
     let value = params
         .get("definition")
         .or_else(|| params.get("automation"))
@@ -48,12 +49,16 @@ pub(super) fn normalize_definition_payload(
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| project.project_id.clone());
+    let explicit_report_to = parse_explicit_report_to(object.get("reportTo"), &project_id, caller)?;
     let enabled = object
         .get("enabled")
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let created_at = read_value_text(object, "createdAt").unwrap_or_else(|| now.clone());
-    let next_run_at = if enabled {
+    // An event trigger has no next run; it is on while it listens (events.rs).
+    let next_run_at = if enabled && is_event_schedule(&schedule) {
+        None
+    } else if enabled {
         let next_run_at = if is_one_shot_schedule(&schedule) {
             compute_next_run_at(&schedule, None)
         } else {
@@ -67,30 +72,34 @@ pub(super) fn normalize_definition_payload(
     } else {
         None
     };
-    Ok(AutomationDefinitionRecord {
-        agent_id,
-        created_at,
-        enabled,
-        execution_mode,
-        id,
-        name,
-        next_run_at,
-        project_id,
-        prompt,
-        schedule,
-        updated_at: now,
-        owner_bot_id: None,
-        precheck: None,
-        deliver: None,
-        model,
-        effort,
-    })
+    Ok((
+        AutomationDefinitionRecord {
+            agent_id,
+            created_at,
+            enabled,
+            execution_mode,
+            id,
+            name,
+            next_run_at,
+            project_id,
+            prompt,
+            schedule,
+            updated_at: now,
+            owner_bot_id: None,
+            precheck: None,
+            deliver: None,
+            model,
+            effort,
+            report_to: None,
+        },
+        explicit_report_to,
+    ))
 }
 
 /// Every field a definition may carry: what automation-save reads, plus the fields
 /// automation-state returns for a definition so one read back and saved again is accepted
 /// (`ownerBotId`, `precheck` and `deliver` belong to a GBot routine and are kept as stored).
-const DEFINITION_FIELDS: [&str; 16] = [
+const DEFINITION_FIELDS: [&str; 17] = [
     "agentId",
     "createdAt",
     "deliver",
@@ -105,6 +114,7 @@ const DEFINITION_FIELDS: [&str; 16] = [
     "precheck",
     "projectIds",
     "prompt",
+    "reportTo",
     "schedule",
     "updatedAt",
 ];
@@ -137,7 +147,7 @@ fn refuse_unknown_definition_fields(object: &Map<String, Value>) -> Result<(), D
         "fields"
     };
     Err(DomainStateError::bad_request(format!(
-        "Automation definition has unknown {noun} {named}, so nothing was saved. A definition takes: name, agentId, prompt, enabled, schedule, executionMode, model, effort, id, projectIds, createdAt, updatedAt and nextRunAt."
+        "Automation definition has unknown {noun} {named}, so nothing was saved. A definition takes: name, agentId, prompt, enabled, schedule, executionMode, model, effort, reportTo, id, projectIds, createdAt, updatedAt and nextRunAt."
     )))
 }
 
@@ -227,6 +237,7 @@ pub(super) fn normalize_schedule(value: Option<&Value>) -> Result<Value, DomainS
                 "timezone": read_value_text(schedule, "timezone").unwrap_or_else(|| "local".to_string()),
             }))
         }
+        "event" => normalize_event_schedule(schedule),
         "cron" => {
             let expression = read_value_text(schedule, "expression")
                 .ok_or_else(|| DomainStateError::bad_request("Cron expression is required."))?;

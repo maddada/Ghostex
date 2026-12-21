@@ -91,6 +91,17 @@ pub(crate) fn path_link(
         .child(child)
 }
 
+/// A path drawn as its own text and linked: masked on screen while Broadcast mode is on, while the
+/// click and the menu keep the real path. Every path link that shows the path itself uses this.
+pub(crate) fn path_link_text(
+    id: impl Into<ElementId>,
+    path: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let path: SharedString = path.into();
+    let shown = crate::app::screenshot_mode::masked_string(path.to_string());
+    path_link(id, path, div().child(shown))
+}
+
 /// `text` with each path in it as a link (the rest as plain text), as one wrapping line of
 /// inline items. `id` makes the link ids unique on the page. Text with no path is one plain
 /// text block, so a caller can use this for every description.
@@ -106,7 +117,10 @@ pub(crate) fn linkified_text(id: &str, text: &str) -> AnyElement {
         let path = split_trailing_punctuation(word).0.trim_matches('`');
         looks_like_path(path)
     }) {
-        return div().w_full().child(text.to_string()).into_any_element();
+        return div()
+            .w_full()
+            .child(crate::app::screenshot_mode::masked_string(text))
+            .into_any_element();
     }
     let mut runs: Vec<AnyElement> = Vec::new();
     let mut plain = String::new();
@@ -125,16 +139,17 @@ pub(crate) fn linkified_text(id: &str, text: &str) -> AnyElement {
             runs.push(
                 div()
                     .min_w_0()
-                    .child(std::mem::take(&mut plain))
+                    .child(crate::app::screenshot_mode::masked_string(std::mem::take(
+                        &mut plain,
+                    )))
                     .into_any_element(),
             );
         }
         links += 1;
         runs.push(
-            path_link(
+            path_link_text(
                 SharedString::from(format!("{id}-path-{links}")),
                 path.to_string(),
-                div().child(path.to_string()),
             )
             .min_w_0()
             .into_any_element(),
@@ -142,7 +157,12 @@ pub(crate) fn linkified_text(id: &str, text: &str) -> AnyElement {
         plain.push_str(tail);
     }
     if !plain.is_empty() {
-        runs.push(div().min_w_0().child(plain).into_any_element());
+        runs.push(
+            div()
+                .min_w_0()
+                .child(crate::app::screenshot_mode::masked_string(plain))
+                .into_any_element(),
+        );
     }
     div()
         .w_full()

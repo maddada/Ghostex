@@ -1,0 +1,13 @@
+{
+  "tint": {
+    "dark": 0.12,
+    "light": 0.08
+  },
+  "outline": {
+    "dark": 0.14,
+    "light": 0.16
+  },
+  "maxWidth": 0.8,
+  "logo": 14,
+  "tile": 28
+}

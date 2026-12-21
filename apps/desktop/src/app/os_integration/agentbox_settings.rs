@@ -64,7 +64,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Couldn't start the setup agent",
-                "The sidebar is not ready to start a session yet.",
+                "Ghostex is still starting. Wait a moment, then try again.",
                 cx,
             );
         }

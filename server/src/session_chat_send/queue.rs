@@ -38,6 +38,8 @@ pub enum SessionChatSendFailure {
     screen instead of "the terminal refused the input".
     */
     ComposerNotReady,
+    /// The terminal is in use. The incoming report has not pasted anything.
+    DraftInProgress,
     ComposerNotCleared,
     /// The send's guard found a prompt waiting on the user (a dialog, a question, a card its hooks
     /// raised) and typed nothing into it (session_chat_send/guarded_write.rs). Callers map it to

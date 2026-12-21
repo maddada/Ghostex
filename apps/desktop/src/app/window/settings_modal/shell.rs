@@ -32,6 +32,15 @@ const HEADING_HEIGHT: f32 = 20.0;
 /// `.settings-modal-body-layout { padding: 0 1rem 1rem; gap: 1rem }`.
 pub(crate) const BODY_PADDING: f32 = 16.0;
 
+/// Draws Settings > Devices: the app owns that page's state (the connection graph, its reports
+/// and the section tabs), so Settings asks the app for it on every frame the page shows.
+///
+/// CDXC:RemoteMachines 2026-12-14 DECISION: the user picked one home for computers and phones in
+/// Settings, named Devices (Live page "Remote: a better home for computers and phones", A), with
+/// the graph kept as its front page and the same tabs and layout the rail's Remote page had.
+/// Supersedes the 2026-12-13 rail page that Settings forwarded to.
+pub(crate) type DevicesPage = std::rc::Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+
 pub(crate) struct SettingsModalConfig {
     pub(crate) palette: ModalPalette,
     pub(crate) request: SettingsOpenRequest,
@@ -40,6 +49,8 @@ pub(crate) struct SettingsModalConfig {
     /// The dialogs and forms Settings had open when it last closed, as stored
     /// (`OPEN_FORMS_STORAGE_KEY`); `Null` when none.
     pub(crate) open_forms: Value,
+    /// Settings > Devices' page; `None` draws the Remote settings page itself (previews).
+    pub(crate) devices_page: Option<DevicesPage>,
 }
 
 pub(crate) struct GpuiSettingsModalWindow {
@@ -58,6 +69,15 @@ pub(crate) struct GpuiSettingsModalWindow {
     /// The save of where the window was moved, once it has been still for a moment
     /// (`frame::keep_moved_frame`).
     frame_save: Option<Task<()>>,
+    /// The search result row's Install Collab while it waits or runs (search_hits.rs).
+    pub(crate) extension_results: super::search_hits::ExtensionResults,
+    pub(crate) collab_install: super::search_hits::CollabInstallState,
+    devices_page: Option<DevicesPage>,
+    /// Set once the window's first frame is drawn: GPUI draws that frame inside `open_window`,
+    /// while the app that owns the Devices page is still being updated, so the page waits a frame.
+    devices_ready: bool,
+    /// The search words Devices' page last heard (`next_devices_search`).
+    devices_query: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -114,7 +134,14 @@ impl GpuiSettingsModalWindow {
                 if shell.search_input.read(cx).value().as_ref() != query.as_str() {
                     shell
                         .search_input
-                        .update(cx, |input, cx| input.set_value(query, window, cx));
+                        .update(cx, |input, cx| input.set_value(query.clone(), window, cx));
+                }
+                // The app draws Devices, so it shows the controls the new words match (or the
+                // overview again once the box is empty), whichever way the words changed.
+                let active = store.read(cx).active_tab();
+                let draws_devices = shell.draws_devices_page(active, cx);
+                if next_devices_search(&mut shell.devices_query, &query, draws_devices) {
+                    store.update(cx, |store, cx| store.forward_devices_search(cx));
                 }
                 shell.ensure_tab_view(store.read(cx).active_tab(), window, cx);
                 cx.notify();
@@ -136,8 +163,18 @@ impl GpuiSettingsModalWindow {
             focus_handle: cx.focus_handle(),
             open_forms_save: None,
             frame_save: None,
+            extension_results: Default::default(),
+            collab_install: Default::default(),
+            devices_page: config.devices_page,
+            devices_ready: false,
+            devices_query: initial_query.clone(),
             _subscriptions: vec![search_subscription, store_subscription],
         };
+        // Runs after the update that opened the window has finished, so the app is free again.
+        cx.defer_in(window, |shell, _window, cx| {
+            shell.devices_ready = true;
+            cx.notify();
+        });
         // However the window goes away, the forms it had open are kept for the next open, and
         // where it was moved to just before for the next Settings window.
         cx.on_release(|shell: &mut Self, cx| {
@@ -181,7 +218,7 @@ impl GpuiSettingsModalWindow {
     }
 
     fn ensure_tab_view(&mut self, tab: SettingsTabId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.contains_key(&tab) {
+        if self.tabs.contains_key(&tab) || self.draws_devices_page(tab, cx) {
             return;
         }
         let view = settings_tab_view(tab, &self.store, window, cx);
@@ -253,6 +290,24 @@ impl GpuiSettingsModalWindow {
         if self.store.read(cx).active_tab().tier() != prev_tier {
             self.rail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         }
+        cx.notify();
+    }
+
+    /// Devices' page comes from the app, outside a preview (the demo and previews draw the Remote
+    /// settings page itself).
+    fn draws_devices_page(&self, tab: SettingsTabId, cx: &App) -> bool {
+        tab == SettingsTabId::Remote
+            && self.devices_page.is_some()
+            && self.store.read(cx).request().preview_state.is_none()
+    }
+
+    /// The app opened Devices' page on what was asked (`route_remote`): show it without asking
+    /// the app for its overview again.
+    pub(crate) fn show_devices(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        store.update(cx, |store, cx| {
+            store.show_tab_quietly(SettingsTabId::Remote, cx)
+        });
         cx.notify();
     }
 
@@ -402,6 +457,7 @@ impl GpuiSettingsModalWindow {
         store.update(cx, |store, cx| store.set_search_query(next, cx));
     }
 
+    /// CDXC:DesignSystem 2026-12-09 DECISION: User: "i hate this glow you show on the search box. please make this no saturation and make it just outline around the text field when it's focused". A focused search box shows only its 1px border in a neutral colour (no ring, no glow, no accent); the Kanban search does the same.
     fn render_search(
         &self,
         p: &SettingsPalette,
@@ -434,7 +490,7 @@ impl GpuiSettingsModalWindow {
                             .items_center()
                             .rounded(px(MODAL_RADIUS_CONTROL))
                             .border_1()
-                            .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
+                            .border_color(hsla(if focused { p.muted } else { p.hairline }))
                             .bg(hsla(p.raised))
                             .child(
                                 div().flex_1().min_w_0().child(
@@ -516,24 +572,34 @@ impl Render for GpuiSettingsModalWindow {
         self.ensure_tab_view(active_tab, window, cx);
         let rail = render_rail(self, &p, pages, active_tab, cx);
         let search = self.render_search(&p, window, cx);
-        let page = self.tabs.get(&active_tab).cloned();
-        // Under glass a dialog nested in Settings veils the page in the theme's colour
-        // (CDXC:Settings 2026-11-08 on `SettingsPalette::dialog_surface`).
-        super::fields::set_settings_glass(window, p.glass.then(|| p.solid_dialog_surface()));
-        // Over an art theme the window is frosted glass (CDXC:Settings 2026-11-25 on
-        // `SettingsPalette::over_artwork`).
-        let frost = p.window_backdrop();
-        div()
-            .id("settings-modal")
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .bg(hsla(p.surface))
-            .children(frost)
-            .font_family(SETTINGS_FONT)
-            .text_size(px(14.0))
-            .line_height(px(20.0))
-            .text_color(hsla(p.foreground))
+        // Extensions that are off whose page or rows the search matches (search_hits.rs), laid out
+        // at the foot of the result pane, aligned with the search field.
+        let hidden_hits = self.render_hidden_search_hits(&p, cx).map(|hits| {
+            h_flex()
+                .w_full()
+                .flex_shrink_0()
+                .justify_center()
+                .pr(px(BODY_PADDING))
+                .mb(px(12.0))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(CONTENT_MAX_WIDTH + CONTENT_GUTTER * 2.0))
+                        .px(px(CONTENT_GUTTER))
+                        .child(hits),
+                )
+        });
+        let page = match self.devices_page.clone() {
+            Some(devices) if self.draws_devices_page(active_tab, cx) => {
+                self.devices_ready.then(|| devices(window, cx)).flatten()
+            }
+            _ => self
+                .tabs
+                .get(&active_tab)
+                .cloned()
+                .map(|view| view.into_any_element()),
+        };
+        settings_surface("settings-modal", &p)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(
@@ -544,42 +610,63 @@ impl Render for GpuiSettingsModalWindow {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|shell, _, window, cx| shell.navigate_page_history(false, window, cx)),
             )
-            .child(
+            .child(settings_layout(
+                rail,
                 v_flex()
-                    .size_full()
-                    // The top band moves the window (CDXC:Settings 2026-12-05 on `close`).
-                    .child(
-                        crate::app::render::window_drag_region::child_window_move_region(
-                            div().id("settings-drag-band"),
-                        )
-                        .flex_shrink_0()
-                        .w_full()
-                        .h(px(HEADING_HEIGHT)),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .items_stretch()
-                            // No right padding: the page's scroll area reaches the window's right
-                            // edge so its scrollbar sits by it (CDXC:AppModal 2026-10-14 on
-                            // `modal_edge_scrollbar`); the search row and the page column pad it back.
-                            .pl(px(BODY_PADDING))
-                            .pb(px(BODY_PADDING))
-                            .gap(px(BODY_PADDING))
-                            .child(rail)
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .child(search)
-                                    .child(div().flex_1().min_h_0().w_full().children(page)),
-                            ),
-                    ),
-            )
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(search)
+                    .child(div().flex_1().min_h_0().w_full().children(page))
+                    .children(hidden_hits),
+            ))
     }
+}
+
+/// The same surface and drag band for Settings and the coordinator's private settings.
+pub(crate) fn settings_surface(id: &'static str, p: &SettingsPalette) -> gpui::Stateful<gpui::Div> {
+    // Over an art theme the window is frosted glass (CDXC:Settings 2026-11-25 on
+    // `SettingsPalette::over_artwork`).
+    let frost = p.window_backdrop();
+    div()
+        .id(id)
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .bg(hsla(p.surface))
+        .children(frost)
+        .font_family(SETTINGS_FONT)
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(hsla(p.foreground))
+}
+
+pub(crate) fn settings_layout(rail: AnyElement, content: impl IntoElement) -> gpui::Div {
+    v_flex()
+        .size_full()
+        // The top band moves the window (CDXC:Settings 2026-12-05 on `close`).
+        .child(
+            crate::app::render::window_drag_region::child_window_move_region(
+                div().id("settings-drag-band"),
+            )
+            .flex_shrink_0()
+            .w_full()
+            .h(px(HEADING_HEIGHT)),
+        )
+        .child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .items_stretch()
+                // No right padding: the page's scroll area reaches the window's right
+                // edge so its scrollbar sits by it (CDXC:AppModal 2026-10-14 on
+                // `modal_edge_scrollbar`); the search row and the page column pad it back.
+                .pl(px(BODY_PADDING))
+                .pb(px(BODY_PADDING))
+                .child(rail)
+                .child(content),
+        )
 }
 
 impl ModalCornerClose for GpuiSettingsModalWindow {
@@ -593,5 +680,42 @@ impl ModalCornerClose for GpuiSettingsModalWindow {
         self.tabs
             .values()
             .any(|view| super::tabs::settings_tab_holds_unsaved_input(view, cx))
+    }
+}
+
+/// Whether Devices' page must hear the search words `query`, remembering them in `last`.
+///
+/// CDXC:Settings 2026-12-15 WHY: Escape, the clear button and a letter typed outside the field
+/// change the search with `set_value`, which sends no change event, so forwarding from the
+/// field's event left Devices on its old words: a search cleared that way and typed again stayed
+/// on the Overview tab. Forwarding follows the store's query instead; words that only came along
+/// with a page switch (which carries them itself) are remembered without being sent again.
+fn next_devices_search(last: &mut String, query: &str, draws_devices: bool) -> bool {
+    if last == query {
+        return false;
+    }
+    *last = query.to_string();
+    draws_devices
+}
+
+#[cfg(test)]
+mod devices_search_tests {
+    use super::next_devices_search;
+
+    #[test]
+    fn every_change_of_words_reaches_devices() {
+        let mut last = String::new();
+        assert!(next_devices_search(&mut last, "Devices", true));
+        assert!(!next_devices_search(&mut last, "Devices", true));
+        assert!(next_devices_search(&mut last, "", true));
+        assert!(next_devices_search(&mut last, "Devices", true));
+    }
+
+    #[test]
+    fn words_typed_on_another_page_are_not_sent_on_switch() {
+        let mut last = String::new();
+        assert!(!next_devices_search(&mut last, "tail", false));
+        assert!(!next_devices_search(&mut last, "tail", true));
+        assert!(next_devices_search(&mut last, "", true));
     }
 }

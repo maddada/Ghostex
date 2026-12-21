@@ -114,7 +114,13 @@ pub(crate) fn refused_keys_for_caller(
                 || (caller_is_owner_device && OWNER_DEVICE_ONLY_API_KEYS.contains(&key.as_str()))
                 || never_stop_key
                 || phone_level_key;
+            // The legacy switch migrates to a confirmed Skip on a fresh headless
+            // file. Treat it like the level, even when the caller holds a CLI token.
             !key_allowed
+                || (!caller_is_paired_phone
+                    && key.as_str()
+                        == ghostex_settings_catalog::permission_level::ACCEPT_ALL_SETTING
+                    && value.as_bool() != Some(false))
                 || (!phone_level_key
                     && ghostex_settings_catalog::folder_trust::api_write_turns_on_folder_trust(
                         key, value,
@@ -136,7 +142,7 @@ pub(crate) fn refused_keys_for_caller(
 /// analytics switch, whose catalog title is the whole sentence the Settings row shows (that title
 /// stays as it is for the row, search and Help).
 const EDITED_ON_PAGE: &[(&str, &str, &str)] = &[
-    ("remoteMachines", "Remote machines", "Remote"),
+    ("remoteMachines", "Remote machines", "Devices"),
     ("analyticsEnabled", "Usage analytics", "About"),
 ];
 
@@ -175,6 +181,12 @@ fn refused_words(keys: &[String]) -> String {
     {
         return READ_OUT_NOT_CHANGED.to_string();
     }
+    if keys.iter().any(|key| {
+        key == ghostex_settings_catalog::permission_level::ACCEPT_ALL_SETTING
+            || ghostex_settings_catalog::permission_level::LEVEL_KEYS.contains(&key.as_str())
+    }) {
+        return ghostex_settings_catalog::permission_level::RAISE_REFUSAL.to_string();
+    }
     use ghostex_settings_catalog::folder_trust::{
         TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING, TRUST_PROJECT_FOLDERS_SETTING, TURN_ON_REFUSAL,
     };
@@ -188,12 +200,6 @@ fn refused_words(keys: &[String]) -> String {
         .any(|key| key == ghostex_settings_catalog::help::CHAT_STATUS_LINE_COMMAND_RUN_SETTING)
     {
         return ghostex_settings_catalog::help::STATUS_LINE_COMMAND_TURN_ON_REFUSAL.to_string();
-    }
-    if keys
-        .iter()
-        .any(|key| ghostex_settings_catalog::permission_level::LEVEL_KEYS.contains(&key.as_str()))
-    {
-        return ghostex_settings_catalog::permission_level::RAISE_REFUSAL.to_string();
     }
     use ghostex_settings_catalog::never_stop::{
         NEVER_STOP_CONFIRMED_SETTING, NEVER_STOP_SETTING, TURN_ON_REFUSAL as NEVER_STOP_REFUSAL,

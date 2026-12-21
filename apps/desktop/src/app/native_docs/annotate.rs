@@ -529,7 +529,14 @@ impl GhostexGpuiApp {
             p,
         )
         .when(!compact, |this| this.w_auto().px(px(8.0)))
-        .tooltip(move |window, cx| titlebar_tooltip(annotate_tooltip.clone(), window, cx))
+        .when_some(
+            crate::app::window::native_modal_kit::button_tooltip(
+                if compact { "" } else { "Annotate" },
+                &annotate_tooltip,
+                "",
+            ),
+            |button, tip| button.tooltip(tip),
+        )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.native_docs_toggle_annotate(&toggle_path, cx);
         }));

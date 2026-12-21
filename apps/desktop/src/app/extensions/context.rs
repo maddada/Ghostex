@@ -44,11 +44,7 @@ impl GhostexGpuiApp {
         &self,
         surface: &GpuiExtensionSurfaceContext,
     ) -> serde_json::Value {
-        let active_session = if surface.placement == GpuiExtensionPlacement::ChatBar {
-            surface.start_session.clone()
-        } else {
-            self.active_extension_session_details()
-        };
+        let active_session = self.active_extension_session_details();
         let project_id = self
             .latest_sidebar_project_snapshot
             .as_ref()

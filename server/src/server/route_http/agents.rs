@@ -20,14 +20,54 @@ pub(super) async fn route_agents_http(
         | "/api/runAutomationNow"
         | "/api/setAutomationEnabled"
         | "/api/archiveAutomationRun"
-        | "/api/markAutomationRunRead" => {
-            handle_automation_http(&state, endpoint.path, request_id, &body_json).await
+        | "/api/markAutomationRunRead"
+        | "/api/cancelAgentReminder"
+        | "/api/agentReminders"
+        | "/api/fireAutomationEvent" => {
+            handle_automation_http(&state, endpoint.path, request_id, &body_json, &caller).await
         }
         "/api/readComputerLoad" => routed_json(
             Some(endpoint.path),
             StatusCode::OK,
-            rpc_success(request_id, crate::computer_load::read_endpoint_value()),
+            rpc_success(
+                request_id,
+                crate::computer_load::read_endpoint_value(&state),
+            ),
         ),
+        "/api/dismissComputerLoad" => {
+            let params = read_domain_rpc_params(&body_json).unwrap_or_default();
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(
+                    request_id,
+                    crate::computer_load::dismiss_endpoint_value(&state, &params),
+                ),
+            )
+        }
+        "/api/readResources" => {
+            let params = read_domain_rpc_params(&body_json).unwrap_or_default();
+            let result = crate::resources::read_endpoint_value(&state, &params).await;
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, result),
+            )
+        }
+        "/api/resourcesAction" => {
+            let params = match read_domain_rpc_params(&body_json) {
+                Ok(params) => params,
+                Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
+            };
+            match crate::resources::action_endpoint_value(&state, &params).await {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
         "/api/readMemoryGuard" => routed_json(
             Some(endpoint.path),
             StatusCode::OK,
@@ -147,6 +187,7 @@ pub(super) async fn route_agents_http(
                     Ok(Value::Object(result))
                 },
             )
+            .await
         }
         "/api/readAgentSettings"
         | "/api/updateAgentSettings"
@@ -161,6 +202,22 @@ pub(super) async fn route_agents_http(
         | "/api/ingestTerminalTitleEvent"
         | "/api/updateAgentActivity"
         | "/api/ingestAgentHookEvent" => {
+            if endpoint.path == "/api/moveDraftSession"
+                && !caller.is_users_own_caller()
+                && read_domain_rpc_params(&body_json).ok().is_some_and(|p| {
+                    Value::Object(p)
+                        .pointer("/promoteCoordinator/control")
+                        .is_some_and(|v| !v.is_null())
+                })
+            {
+                return Ok(domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    crate::domain::DomainStateError::bad_request(
+                        "Only the user can apply coordinator controls.",
+                    ),
+                ));
+            }
             if endpoint.path == "/api/ingestAgentHookEvent" {
                 if let Some(error) = refuse_other_sessions_hook_event(&caller, &body_json) {
                     return Ok(domain_error_response(endpoint.path, request_id, error));

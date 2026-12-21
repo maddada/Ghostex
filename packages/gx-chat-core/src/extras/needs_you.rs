@@ -13,7 +13,7 @@
 //! session's dock above the chat box with Done and Reply, and a command as a chip the user clicks
 //! to copy; the phone gets the same row in the same change (copy also in the row's long-press
 //! menu), over the air.
-//! SEE-ALSO: packages/gx-chat-core/src/extras/work_cards.rs (`dock_with` adds these rows),
+//! SEE-ALSO: packages/gx-chat-core/src/extras/work_cards/dock.rs (`dock_with` adds these rows),
 //! apps/desktop/src/app/native_chat/work_cards.rs (`dock_row`'s command chip),
 //! apps/mobile/app/src/chat/native/cards/WorkCards.tsx (`DockRow`'s command chip).
 
@@ -68,7 +68,6 @@ pub fn rows_split(
     else {
         return (Vec::new(), Vec::new());
     };
-    let answers = &state.extras.panels.board_answers;
     let mut live = Vec::new();
     let mut snoozed_rows = Vec::new();
     for item in items {
@@ -85,14 +84,19 @@ pub fn rows_split(
         // gxserver confirms; other clients drop it with the server's frame. A refused answer
         // takes its pick back (`coordinator_board::settle_answer`), so the row returns with a
         // toast saying why.
-        if answers.contains_key(&key) {
+        if state
+            .extras
+            .panels
+            .board_answer_for(&key, text(item, "askedAt"))
+            .is_some()
+        {
             continue;
         }
         let at = at_ms(text(item, "askedAt")).unwrap_or(now_ms);
         // `needs-you add --recommended`: its answer is starred as an `item ask`'s is.
         let recommended = text(item, "recommended");
         let button = |label: &str| {
-            json!({
+            let mut button = json!({
                 "label": label,
                 "recommended": !recommended.is_empty() && label.eq_ignore_ascii_case(recommended),
                 "command": {
@@ -102,7 +106,16 @@ pub fn rows_split(
                     "label": label,
                     "text": format!("{tag}: {label}"),
                 },
-            })
+            });
+            // `needs-you add --answer-detail`: the answer's short description, behind an "i" on
+            // its button (CDXC:Coordinators 2026-12-12 in server/src/session_needs_you/answer_details.rs).
+            if let Some(description) = item["answerDetails"][label]
+                .as_str()
+                .filter(|description| !description.trim().is_empty())
+            {
+                button["description"] = json!(description);
+            }
+            button
         };
         let offered: Vec<&str> = item["answers"]
             .as_array()
@@ -157,8 +170,8 @@ pub fn rows_split(
             // Not needed: a to-do asks no question, so it is not Dismiss. It sends the agent
             // nothing now; gxserver tells it with its next message
             // (server/src/session_chat_dismissed.rs, where the quiet-dismiss decision lives). It
-            // goes through Clear Inbox's own action for its Undo toast (work_cards.rs, where the
-            // user's decision on these words is).
+            // goes through Clear Inbox's own action, with no toast: it waits in Recent, where Mark
+            // as unread brings it back (extras/actions.rs, CDXC:Coordinators 2026-12-08).
             "dismiss": { "type": "markAllInboxRead", "pageIds": [], "todoTags": [tag] },
             "dismissLabel": "Not needed",
             "snooze": snooze,
@@ -166,6 +179,14 @@ pub fn rows_split(
             "needs": true,
         });
         row["showInChat"] = show_in_chat(turns, at, &key);
+        // If a to-do (e.g. from an older server) links a Live page that is not already open in
+        // Pings, expose the floating card's native "Open Live page" button in its footer
+        // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
+        if let Some(url) = super::work_cards::first_live_page_url(text(item, "detail"))
+            .or_else(|| super::work_cards::first_live_page_url(title))
+        {
+            row["statusAction"] = super::inbox_statuses::status_action("Open Live page", &url);
+        }
         // Only a reminder (re-filed by Ghostex, or back from a snooze): a clock
         // (`work_cards::reminder_of`).
         if super::work_cards::reminder_of(item, &key, state, now_ms) {
@@ -189,7 +210,36 @@ pub fn rows_split(
     (live, snoozed_rows)
 }
 
-/// Recently answered to-dos for the Inbox's "Handled" drawer (Q4684 A).
+/// Recent's Mark as unread on a to-do (answered, done or not needed): it is open again, back where
+/// it was, and gxserver keeps it so on every client (`/api/coordinatorBoard {op: "restore"}`,
+/// server/src/session_needs_you/store.rs `restore`). A Not needed the agent was not told of yet is
+/// never told.
+pub fn reopen(state: &mut ChatState, tag: &str, request_id: u64) -> crate::effect::Effect {
+    let key = format!("needs-you:{tag}");
+    let previous_answer = state.extras.panels.board_answers.remove(&key);
+    let previous_version = state.extras.panels.board_answer_versions.remove(&key);
+    state.extras.panels.board_change_requests.insert(
+        request_id,
+        crate::state::PendingBoardChange::ReopenTodo {
+            key,
+            previous_answer,
+            previous_version,
+        },
+    );
+    state.core.request_publish();
+    crate::effect::Effect::SendRpc {
+        request_id,
+        method: crate::wire::ChatRpcMethod::CoordinatorBoard,
+        params: Box::new(json!({
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "op": "restore",
+            "item": tag,
+        })),
+    }
+}
+
+/// Recently answered, done and not needed to-dos for the Inbox's Recent drawer (Q4684 A).
 pub fn answered_rows(
     state: &ChatState,
     turns: &[Turn],
@@ -207,7 +257,7 @@ pub fn answered_rows(
     };
     items
         .iter()
-        .filter(|item| matches!(text(item, "outcome"), "answered" | "done"))
+        .filter(|item| matches!(text(item, "outcome"), "answered" | "done" | "dismissed"))
         .filter_map(|item| {
             let at = at_ms(text(item, "at"))?;
             if now_ms - at > kept_ms {
@@ -215,12 +265,22 @@ pub fn answered_rows(
             }
             let tag = text(item, "tag");
             let key = format!("answered:needs-you:{tag}");
-            let outcome = super::recent_answers::outcome(text(item, "answer"));
+            let dismissed = text(item, "outcome") == "dismissed";
+            let outcome = if dismissed {
+                "Not needed".to_string()
+            } else {
+                super::recent_answers::outcome(text(item, "answer"))
+            };
             let mut row = json!({
                 "key": key,
                 "kind": "answered",
                 // A to-do's open row is a checkbox (`row_mark`), with or without answers.
                 "askKind": "todo",
+                // Back under Pings (or Blocked, for one that holds its thread), unread
+                // (`reopen`).
+                "markUnread": { "type": "markInboxUnread", "todoTag": tag },
+                // Its read-only view says "Not needed 5m ago" where an answer's says "Answered".
+                "settledWord": if dismissed { "Not needed" } else { "" },
                 "title": text(item, "title"),
                 "titleRuns": crate::questions::form_links::word_runs(text(item, "title")),
                 "outcome": outcome,

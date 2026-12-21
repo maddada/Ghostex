@@ -52,6 +52,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
+      GOTOOLCHAIN: local
       GHOSTEX_RELEASE_PLAN: ${{ inputs.plan }}
       GHOSTEX_RELEASE_WORKFLOW_SHA: ${{ github.sha }}
       GOMOBILE_PIN: v0.0.0-20260821190718-4776eadac327
@@ -133,8 +134,7 @@ jobs:
       # CDXC:Release 2026-09-16 WHY: the 9.6.0 run spent 4 minutes in this step
       # on every release although its inputs (the Go sources, go.mod/go.sum, the
       # gomobile pin, the Go toolchain, the NDK) rarely change. The staged output
-      # is therefore cached on exactly those inputs; on a hit the Go toolchain is
-      # not even installed. A miss rebuilds from source exactly as before.
+      # is therefore cached on exactly those inputs. Check the compiler in every library, including cache hits.
       - name: Restore the tailcat gomobile bridge
         id: tailcat_bridge_cache
         uses: actions/cache@v6
@@ -142,17 +142,17 @@ jobs:
           path: |
             apps/mobile/app/modules/ghostex-native/android/libs/tailcatbridge.jar
             apps/mobile/app/modules/ghostex-native/android/src/main/jniLibs
-          key: tailcat-bridge-android-${{ runner.os }}-go1.27.4-ndk${{ env.ANDROID_NDK_VERSION }}-gomobile-${{ env.GOMOBILE_PIN }}-${{ hashFiles('apps/mobile/tailcat-bridge/*.go', 'apps/mobile/tailcat-bridge/go.mod', 'apps/mobile/tailcat-bridge/go.sum', 'apps/mobile/tailcat-bridge/build.sh') }}
+          key: tailcat-bridge-android-${{ runner.os }}-go1.27.5-ndk${{ env.ANDROID_NDK_VERSION }}-gomobile-${{ env.GOMOBILE_PIN }}-${{ hashFiles('apps/mobile/tailcat-bridge/*.go', 'apps/mobile/tailcat-bridge/go.mod', 'apps/mobile/tailcat-bridge/go.sum', 'apps/mobile/tailcat-bridge/build.sh') }}
       - uses: actions/setup-go@v6
-        if: steps.tailcat_bridge_cache.outputs.cache-hit != 'true'
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache-dependency-path: apps/mobile/tailcat-bridge/go.sum
       - name: Build the tailcat gomobile bridge
         if: steps.tailcat_bridge_cache.outputs.cache-hit != 'true'
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           export PATH="$(go env GOPATH)/bin:$PATH"
+          test "$(go env GOVERSION)" = go1.27.5
           go install "golang.org/x/mobile/cmd/gomobile@$GOMOBILE_PIN" "golang.org/x/mobile/cmd/gobind@$GOMOBILE_PIN"
           gomobile init
           apps/mobile/tailcat-bridge/build.sh --target android
@@ -161,7 +161,9 @@ jobs:
           MODULE=apps/mobile/app/modules/ghostex-native/android
           test -s "$MODULE/libs/tailcatbridge.jar"
           for abi in $GHOSTEX_ANDROID_ABIS; do
-            test -s "$MODULE/src/main/jniLibs/$abi/libgojni.so"
+            lib="$MODULE/src/main/jniLibs/$abi/libgojni.so"
+            test -s "$lib"
+            test "$(go version -m "$lib" | awk 'NR == 1 {print $NF}')" = "$(go env GOVERSION)"
           done
       # The chat core as WebAssembly for the app's hidden WebView (the phone's chat brain), cached
       # on exactly its inputs (tooling/release-mobile/chat-core-page.sh pins binaryen). Metro bundles

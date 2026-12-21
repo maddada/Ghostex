@@ -226,7 +226,8 @@ mentions `ghostex-answer:`; older versions show plain links.
   or a page (its playbook). Links on a line or
   sub-bullet of their own take the nearest line above that names their tag
   (else their parent bullet) as the question.
-- The chat draws the answers as a small pill under the question. One tap sends
+- The chat draws the answers as a small pill under the question; a question
+  takes at most eight, and five or more show as a row of chips. One tap sends
   them back as a normal message in the same envelope a form's answers use,
   keyed by the tag, with the question as its title:
   `<ghostex-page-answers page="…" title="PR #414: Review and merge it?">{"Q901": "Yes"}</ghostex-page-answers>`.
@@ -358,6 +359,13 @@ mentions `ghostex-answer:`; older versions show plain links.
 
 ### Build the page from a spec (options and reports)
 
+When the decision is about how something behaves, put it inside a task the
+reader can finish: a working example (an `example` in the spec, or
+`<gx-example>` in your own HTML; see "A working example" below) that does what
+the picked option says, shows the result, and has a way back (Cancel, Undo,
+the kit's Restart). Side-by-side cards with pictures are for how something
+looks. The example `ghostex visual build --example` prints has one of each.
+
 For options compared side by side and for reports, don't write the HTML:
 give Ghostex a short JSON spec and let it build the page. It writes the cards
 with their Pick buttons, the Recommended ribbon, each question right under
@@ -372,11 +380,16 @@ ghostex show page.html
 ```
 
 The spec: `title` (the page's name, see Title below), `area` (the eyebrow),
-`summary` (the lede), `facts` or `chips` (small chips), `submit` (the send
-button's label) and `sections`, in reading order (a status page has no
+`summary` (the lede), `facts` or `chips` (small chips) and `sections`, in reading order (a status page has no
 sections; see "A status page is short"). Each section can have a `heading`,
 `text` (a string, or a list of paragraphs), a `picture` with a `caption`,
-`bullets` (Markdown links work) and `cards` (`label`, `title`, `text`; a report's status cards).
+`bullets` (Markdown links work), `cards` (`label`, `title`, `text`; a report's status cards)
+and `example`: a working example, with `html` (its markup), `screens` (the
+named states behind its buttons, such as `["Working", "Asked first"]`) and
+`script` (JavaScript as a string, a list of lines, or a `.js` file next to the
+spec), which goes at the end of the page and can use `ghostex.picks` and
+`ghostex.example`. Put the example's question in the same section, so its
+cards sit right under the example.
 A section that asks something adds `question` (its text; `tag`, `name`,
 `note` and `multiple` are optional) and either:
 
@@ -396,6 +409,34 @@ A page with no question is a report (`<gx-page>`, Mark as read). Letters
 spec can't hold (an interactive tool, a full-window mockup), from the
 skeleton below.
 
+### A working example: picks, screens and Restart
+
+Wrap a working example in `<gx-example screens="Working, Asked first,
+Archived">` (or give a spec section an `example`). The kit draws it on a
+card with a bar under it: the named screens, which open that state when
+pressed, and Restart. The example stays mounted while the reader picks;
+only Restart starts it over. In the page's script:
+
+```js
+ghostex.picks.get("archive");                  // the pick now: a value, a list for `multiple`, or null
+ghostex.picks.on("archive", (value) => draw()); // now and on every change, also when a saved draft comes back
+ghostex.example.onScreen((name) => open(name)); // a Screens button, or `ghostex visual check --screens`
+ghostex.example.onRestart(() => reset());       // the Restart button
+ghostex.example.at("Asked first");             // tell the bar which screen the example is on
+```
+
+A question is named by its `name`, title or tag. Never read the kit's buttons
+(`aria-pressed`) to learn the picks: use `ghostex.picks`. Keep every named
+screen reachable from `onScreen`, and check them all before publishing:
+
+```bash
+ghostex visual check page.html --screens   # every size, then every size again on each named screen
+```
+
+It fails when a screen overflows, or when nothing answered `onScreen` for it.
+Older Ghostex versions have no `ghostex.picks` or `ghostex.example`; check
+they exist before using them if the page may open there.
+
 ### A status page is short
 
 A page that asks nothing is a status: it waits under Statuses in the reader's
@@ -405,7 +446,7 @@ Inbox, and they read it in a few seconds. Build it from a status spec
 - `title`: the outcome, such as "Work items fixes are on main", never the
   first sentence of your reply.
 - `summary`: one line under it.
-- `chips`: two to four states, such as "Merged", "4 PRs", "Nothing needs you".
+- `chips`: two to four states, such as "Merged", "4 PRs", "Ready to check".
 - `bullets`: two to four short points, in the product's words. A PR or issue
   is a Markdown link (`[#1315](https://…)`); no inline code.
 - `left`: what is left, only when something is.
@@ -486,6 +527,9 @@ carry the area, as in the skeleton). `ghostex show --title "…"` overrides
   there. If a page skips `<gx-page>` and `<gx-questions>`, Ghostex still gives
   it the same 720px column automatically (and `ghostex visual check` notes it),
   so never add your own page-width wrapper.
+- Style the content inside `<gx-page>` or `<gx-questions>`. Leave their grid
+  to the kit and skip `:not(:defined)` fallbacks. These tags stay undefined
+  even when the page is ready.
 - Use `<gx-wide>` only for something wider than the column: a mockup of a
   whole window, or variants side by side. It is a centred band up to 1120px,
   and what it holds is centred as a group, so a heading lines up with the
@@ -537,7 +581,12 @@ some mistakes it can't fix. Check every page before you publish it:
 
 ```bash
 ghostex visual check page.html   # 360, 600, 900 and 1280px, then 360 and 900px with 130% text
+                                 # (add --screens for a working example's named screens)
 ```
+
+Run `ghostex visual check` and `ghostex show` as commands of their own that
+start with `ghostex` (not after `cd … &&`, and with no variables in front), so
+Codex's sandbox lets them reach Ghostex, which opens the page for you.
 
 It saves a screenshot of each size and lists, by CSS selector, every box
 whose content overflows it or is cut off, content a sideways scroller can't
@@ -577,11 +626,15 @@ Ghostex injects the page's look, so a page that styles itself fights it:
   - Options compared side by side: `<div class="gx-options">` holding one tied
     `<section data-question data-choice>` per option, each also listed as a
     `<gx-choice>` in the question under the row (see Live pages with questions), a
-    `<span class="gx-ribbon">Recommended</span>` on the recommended one,
+    `<span class="gx-ribbon">Recommended</span>` first in the recommended one,
     `<div class="gx-chips"><span class="gx-chip"><b>38</b> files</span></div>`
-    for small facts and
+    for small facts,
+    `<ul class="gx-pc"><li class="gx-pro">One click</li><li class="gx-con">Needs Undo</li></ul>`
+    for an option's trade-offs and
     `<div class="gx-stats"><div class="gx-stat"><small>Time</small><b>28m</b></div></div>`
-    for the numbers each option is judged by.
+    for the numbers each option is judged by (one quiet line in an option).
+  - `<gx-example screens="A, B">` around a working example (see "A working
+    example" above).
   - `<figure class="gx-figure">` with an `<img>` or a `.gx-frame`, and a
     `<figcaption>`.
   - `<gx-tabs>` with one child per tab: `<section data-tab="Before">…`. The
@@ -667,8 +720,9 @@ top (the header and the first lines), then in the window. Aim for the look of
   `.gx-chip` facts. The first options start right under it, so the card
   shows them too.
 - **Compare side by side.** Two to four options in one `.gx-options` row
-  inside `<gx-wide>`, each a tied section: a title (`A. Name`, the kit adds
-  its Pick button), one line on how it works, a small but real picture (a
+  inside `<gx-wide>`, at most two to a line (the row puts a third and fourth
+  under the first two; never squeeze four into one line), each a tied
+  section: a title (`A. Name`, the kit adds its Pick button), one line on how it works, a small but real picture (a
   mini UI, lanes on a timeline, a chart, a before and after), and the two or
   three `.gx-stat` numbers it is judged by. Draw every option on the same
   scale (the same axis, the same units), so the differences show without
@@ -708,13 +762,19 @@ works.
    older versions use absolute paths. `ghostex show` refuses a page whose
    local images are missing or not images and names them; fix those paths.
    The finished page, images included, can be up to 8 MiB (older versions
-   also cap the HTML file itself at 512 KiB). Every other request must be
+   also cap the HTML file itself at 512 KiB). `ghostex visual check` ends
+   with the page's size, the space left and its largest parts first (each
+   image by its path, inline scripts and styles, what Ghostex adds), so you
+   know what to shrink before `ghostex show` refuses it. Every other request must be
    https. Video and audio never play on their own (on Ghostex newer than
    12.8.0 `autoplay` and a `play()` the reader didn't start are refused), so
-   give every `<video>` and `<audio>` `controls`. Put videos in as WebM
-   (VP9 or AV1, Opus sound), never H.264 or HEVC MP4 or MOV: Ghostex's
-   viewer can't play those and shows a blank video (`ghostex show` warns).
-   Convert with `ffmpeg -i in.mp4 -c:v libvpx-vp9 -crf 34 -b:v 0 -c:a libopus out.webm`.
+   give every `<video>` and `<audio>` `controls`.
+   Use `<video src="demo.webm" controls playsinline preload="none"></video>`.
+   Prefer WebM (VP9 and Opus) for older viewers. Keep the original file beside
+   the HTML or use a direct HTTPS media URL. Ghostex stores local recordings
+   separately and can make a WebM alternative for MP4 clips up to two minutes.
+   Web videos load from their host on Play. Avoid private URLs and filenames
+   in labels. Share the Live page link so recipients can stream its recordings.
 2. The page runs in a sandbox with no origin of its own: `localStorage`,
    cookies and requests to `http://` or `localhost` don't work. Keep state in
    memory. The one way back to you is the reader's answers (below).
@@ -773,6 +833,11 @@ works.
    Read the reply like any message from the reader. Do not add a button of
    your own for this.
 
+   **Worker threads of a v2 coordinator:** `ghostex show` delivers your page
+   straight to the coordinator's Inbox and chat without pasting a ```visual
+   block. In your final report, cite the clickable `[Title](url)` `/visual/<id>`
+   link printed on stderr, never a raw local `.html` file path.
+
 Publishing a newer version of the same file with `ghostex show` replaces its
 older cards by itself. To take back a page you replaced with another file or
 that is out of date, with its open questions, run `ghostex page retire <page>`
@@ -830,7 +895,7 @@ A question page is the same skeleton (keep the marker) with
 and `data-choice` (first bullet below), which gives it a Pick button:
 
 ```html
-<gx-questions submit="Send to the agent">
+<gx-questions>
   <header>
     <span class="gx-eyebrow">Settings</span>
     <h1>Settings redesign</h1>
@@ -870,7 +935,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   (the question's `name`, title or tag) and `data-choice` (the choice's
   value, label or letter), for example
   `<section data-question="Q1" data-choice="tabs"><h3>A. Tabs</h3>…</section>`
-  (as in the example above). The kit puts a Pick button by that title, shows
+  (as in the example above). The kit puts a Pick button by that title (or,
+  when a short eyebrow line such as `<div class="gx-eyebrow">1 · High</div>`
+  sits right above the title, at the right end of that eyebrow), shows
   the variant picked there and in the question (clicking either clears both).
   It adds no note box under the mockup (the reader's notes go in the
   question's own note box), so never tell the reader they can write a note

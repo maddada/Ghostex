@@ -136,7 +136,10 @@ impl Target {
                 rest.get(1..) == Some(number.to_string().as_str())
                     && rest.starts_with(['B', 'b', 'W', 'w'])
             }),
-            Self::Page(id) => href.strip_prefix("page:") == Some(id.as_str()),
+            // A page's Reply pill is `regarding:page:<id>` (gx-chat-core `answer_pills`).
+            Self::Page(id) => {
+                href.trim_start_matches("regarding:").strip_prefix("page:") == Some(id.as_str())
+            }
         }
     }
 }
@@ -213,6 +216,6 @@ fn quote_target(state: &AppState, db: &Connection, scope: &Scope, target: &Targe
             super::question::quote(found, &target.written())
         }
         Target::WorkItem(number) => super::work_item::quote(state, db, scope, *number),
-        Target::Page(id) => super::page::quote(&state.paths.root_dir, id),
+        Target::Page(id) => super::page::quote(&state.paths.root_dir, db, id),
     }
 }

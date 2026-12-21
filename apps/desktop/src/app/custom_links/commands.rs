@@ -60,6 +60,12 @@ impl GhostexGpuiApp {
         let Some(link) = saved_custom_link(id) else {
             return;
         };
+        // Links open in the default browser while the built-in one is uninstalled
+        // (CDXC:CefRuntime 2026-12-08 in app/helpers/web_runtime_removed.rs).
+        if crate::app::helpers::web_runtime_removed::web_runtime_removed() {
+            let _ = crate::app::helpers::gpui_open_external_http_url(&link.url);
+            return;
+        }
         set_custom_link_page_link(Some(&link.id));
         self.load_custom_link_page(&link.url, cx);
         if !self.show_web_place(WebPlace::Link, cx) {

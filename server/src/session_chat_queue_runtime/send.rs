@@ -175,9 +175,13 @@ struct CoordinatorNotes {
     /// The questions the user dismissed since the agent's last note, as the note names them, and
     /// the note (`crate::session_chat_dismissed`). Any session, not only a coordinator.
     dismissed: Option<(Vec<String>, String)>,
+    /// Sticky list of direct worker-published Live pages that a v2 coordinator has not yet linked
+    /// in an assistant reply (`coordinators/digest.rs`). Never wakes an idle coordinator and is
+    /// NOT deleted on send; pruned lazily once cited, settled/retired, superseded, or 24h old.
+    unlinked_pages: Option<String>,
     /// Passive background updates handled automatically since the coordinator's last turn
-    /// (`coordinators/digest.rs`): push notes, worker self-updates, direct page publishes, and
-    /// user answers routed directly to worker threads. Info-only: never wakes an idle agent.
+    /// (`coordinators/digest.rs`): push notes, worker self-updates, and user answers routed
+    /// directly to worker threads. Info-only: never wakes an idle agent.
     digest: Option<(Vec<String>, String)>,
 }
 
@@ -216,6 +220,7 @@ impl CoordinatorNotes {
             .chain(self.standing_role.as_ref().map(|role| role.note.as_str()))
             .chain(self.open_questions.as_deref())
             .chain(self.dismissed.as_ref().map(|(_, note)| note.as_str()))
+            .chain(self.unlinked_pages.as_deref())
             .chain(self.digest.as_ref().map(|(_, note)| note.as_str()))
             .collect()
     }
@@ -277,9 +282,31 @@ fn coordinator_playbook_note(
             coordinator_compaction_noted,
         )
     });
+    // The project's Coordinator reminders switch (coordinators/project_checks.rs) drops the
+    // reminders below; the playbook, compaction and dismissed-question notes above are not ones.
+    let reminders =
+        crate::coordinators::control::checks(&state.paths, &repository, project_id, session_id)
+            .reminders;
     let open_questions = session
         .as_ref()
+        .filter(|_| reminders)
         .and_then(|session| open_questions_note(state, &db, &key, session, text));
+    // CDXC:Coordinators 2026-12-12 DECISION (Q2 `full-quiet-coord`):
+    // Ghostex already inserts worker Live page cards straight into both Inbox and the coordinator
+    // chat and attaches `/visual/<id>` to the work item, so stop injecting the sticky
+    // `Unlinked Live pages` chat-echo nudge on v2 coordinators (eliminates bare link-only replies
+    // and 3-second double-posts; `status` and compaction summaries still carry active page URLs).
+    let unlinked_pages = if crate::coordinators::is_coordinator_v2(&db, &key) {
+        None
+    } else {
+        crate::coordinators::pending_unlinked_pages_note(
+            state,
+            &db,
+            &key,
+            session.as_ref(),
+            Some(text),
+        )
+    };
     let digest = {
         let lines = crate::coordinators::untold_coordinator_digest(&db, &key);
         crate::coordinators::format_coordinator_digest(&lines).map(|note| (lines, note))
@@ -289,6 +316,7 @@ fn coordinator_playbook_note(
         || standing_role.is_some()
         || open_questions.is_some()
         || dismissed.is_some()
+        || unlinked_pages.is_some()
         || digest.is_some())
     .then_some(CoordinatorNotes {
         playbook,
@@ -296,6 +324,7 @@ fn coordinator_playbook_note(
         standing_role,
         open_questions,
         dismissed,
+        unlinked_pages,
         digest,
     })
 }
@@ -330,25 +359,34 @@ fn open_questions_note(
     crate::coordinators::read_coordinator(db, &key.0, &key.1)
         .ok()
         .flatten()?;
-    // A message from another agent (a thread's report) answers nothing, whatever it quotes; it
-    // still carries the list held back from an idle coordinator (`send_ghostex_notes`).
+    // CDXC:Coordinators 2026-12-10 FIX:
+    // GitHub #1536 (@cagatay-io, user pick on Q1083): never attach the "Still open for the user ...
+    // close it" note to an incoming thread report or inter-agent message. A worker thread can never
+    // answer the user's open questions, and attaching the close-card instruction under a thread
+    // report caused coordinators to falsely close or withdraw open user cards.
     let from_agent = text
         .lines()
         .any(|line| line.trim() == crate::coordinators::AGENT_MESSAGE_OPENER);
-    let answered: Vec<(i64, String)> = if from_agent {
-        Vec::new()
-    } else {
-        crate::coordinators::chat_replies(text)
-            .into_iter()
-            .map(|(number, tag, _)| (number, tag))
-            .collect()
-    };
+    if from_agent {
+        return None;
+    }
+    let is_v2 = crate::coordinators::is_coordinator_v2(db, key);
+    let answered: Vec<(i64, String)> = crate::coordinators::chat_replies(text)
+        .into_iter()
+        .map(|(number, tag, _)| (number, tag))
+        .collect();
     let mut open: Vec<(String, String)> = Vec::new();
     for item in crate::coordinators::list_work_items(db, key).unwrap_or_default() {
         if item.finished_at.is_some() || item.dropped_at.is_some() {
             continue;
         }
         for ask in item.asks.iter().filter(|ask| ask.is_open()) {
+            // CDXC:Coordinators 2026-12-18 DECISION (Q1125 `stop-needs-you-loop`):
+            // On v2 coordinators, worker-owned asks route straight back to the worker thread via
+            // Inbox; only the coordinator's own asks can ever be answered by free-text in chat.
+            if is_v2 && ask.from_thread.is_some() {
+                continue;
+            }
             if answered
                 .iter()
                 .any(|(number, tag)| *number == item.number && *tag == ask.tag)
@@ -381,6 +419,12 @@ fn open_questions_note(
     };
     let oldest = chrono::Utc::now().timestamp_millis() - OPEN_QUESTIONS_MAX_AGE_MS;
     for asker in crate::session_chat_open_questions::open_askers(state, &key.0, &key.1) {
+        // On v2 coordinators, Live pages are always answered directly in the page and auto-settled
+        // by gxserver: listing open Live pages under `<ghostex-system> Still open for the user:`
+        // trained v2 coordinators to repeat a `Needs you:` list at the bottom of every chat reply.
+        if is_v2 && matches!(asker.kind, AskerKind::Page) {
+            continue;
+        }
         let tags = asker.waiting_tags();
         if tags.is_empty()
             || answered_pages.contains(&asker.id)
@@ -395,8 +439,7 @@ fn open_questions_note(
             }
             (AskerKind::Form, Some(form)) => form.title.clone(),
             (AskerKind::Page, _) => {
-                crate::visual_pages::page_questions(&state.paths.root_dir, &asker.id)
-                    .map(|(title, _)| title)
+                crate::visual_pages::page_title(&state.paths.root_dir, &asker.id)
                     .unwrap_or_default()
             }
             _ => String::new(),
@@ -406,7 +449,17 @@ fn open_questions_note(
             ghostex_gx_chat_core::transcript::open_questions::tag_range(&tags),
         ));
     }
-    let note = ghostex_gx_chat_core::session::appended_notes::open_questions_note(&open);
+    let note = ghostex_gx_chat_core::session::appended_notes::open_questions_note(&open).map(
+        |note| {
+            if is_v2 {
+                format!(
+                    "{note} Internal only (already in Inbox): never list or repeat open questions or a Needs you section in chat."
+                )
+            } else {
+                note
+            }
+        },
+    );
     let sent = read_open_questions_sent(db, key);
     if note.is_none() && sent.is_some() {
         // Nothing open now: the next list, whatever it is, is news again.
@@ -543,18 +596,70 @@ pub(crate) async fn send_session_chat_message_with_draft(
     }
     // The forms and pages this message answers count as answered from now on, before the send
     // waits for the session's lock and types; a send that fails takes them back below.
-    let answered = if !users_own_words(state, project_id, session_id, text, source) {
+    let is_own_words = users_own_words(state, project_id, session_id, text, source);
+    let answered = if !is_own_words {
         Vec::new()
     } else {
         crate::session_chat_open_questions::mark_answers_sent(state, project_id, session_id, text)
     };
+    // Lead Boost / explicit `ghostex lead` consent gate (CDXC:LeadLinks 2026-12-16):
+    // unlock Lead commands on this chat (and attach a compaction-safe standing lead role when
+    // `*Lead` was invoked on a chat without a custom role) before submitting the prompt so turn 1
+    // has zero race, rolling back below if the send fails.
+    let lead_consent_grant = if is_own_words
+        && matches!(
+            source,
+            SessionChatMessageSource::Composer
+                | SessionChatMessageSource::AutomaticQueue
+                | SessionChatMessageSource::ManualQueue
+        )
+        && crate::agents::lead_links::user_message_grants_lead(text)
+    {
+        let attach_auto_role = crate::agents::lead_links::user_message_uses_lead_boost(text);
+        let paths = state.paths.clone();
+        let server_id = state.metadata.server_id.clone();
+        let key = (project_id.to_string(), session_id.to_string());
+        tokio::task::spawn_blocking(move || {
+            let db = crate::storage::open_gxserver_database(&paths).ok()?;
+            let repo = DomainRepository::new(&db, server_id.as_str());
+            let session = repo.get_session(&key.0, &key.1).ok().flatten();
+            crate::agents::lead_links::grant_lead_consent(
+                &db,
+                &key,
+                attach_auto_role,
+                session.as_ref(),
+            )
+            .ok()
+        })
+        .await
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
     let lock = session_send_lock(project_id, session_id);
     let _owned = lock.lock().await;
     // Read before the message goes, so the open questions it answers by tag are left out.
-    let notes = coordinator_playbook_note(state, project_id, session_id, text, source);
+    // Like other internal notes, an upgrade carries neither the generic guide reminder
+    // nor a held message intended for the next real prompt. Keep the original send source
+    // for startup and queue ordering.
+    let version_update = crate::coordinators::is_version_update(text);
+    // A skill typed to a v2 coordinator goes as a request to start a thread that runs it, which is
+    // a message the agent reads, not a command: it carries the notes below and counts as a request
+    // of the user's (coordinators/skill_to_thread.rs).
+    let skill_request =
+        crate::coordinators::typed_skill_request(state, project_id, session_id, text, source).await;
+    let read_as = skill_request
+        .as_ref()
+        .map_or(text, |request| request.request.as_str());
+    let notes = if version_update {
+        None
+    } else {
+        coordinator_playbook_note(state, project_id, session_id, read_as, source)
+    };
     // What `agents send --with-next` held for this session goes with this message: inside it for
     // Claude Code, as messages of their own right after it for other agents (`send_held_with_next`).
-    let held = if carries_held_notes(text, source) {
+    let held = if !version_update && carries_held_notes(read_as, source) {
         crate::session_chat_send::take_held_with_next(state, project_id, session_id)
     } else {
         Vec::new()
@@ -583,12 +688,13 @@ pub(crate) async fn send_session_chat_message_with_draft(
         draft_version,
         interrupt,
         &riders,
+        skill_request.as_ref().map(|request| request.note.as_str()),
     )
     .await;
     if sent.is_ok() {
         // Record real user requests before `settle_work_replies` consumes `sender_mark`
         // (work-items review Card 1).
-        record_coordinator_user_request(state, project_id, session_id, text, source);
+        record_coordinator_user_request(state, project_id, session_id, text, read_as, source);
         settle_work_replies(state, project_id, session_id, text, image_paths, source);
         // Ask Ghostex AI's welcome card stops offering a prompt once it was sent.
         crate::chief::remember_asked(&state.paths, project_id, session_id, text);
@@ -602,6 +708,16 @@ pub(crate) async fn send_session_chat_message_with_draft(
             }
         }
     } else {
+        if let Some(grant) = lead_consent_grant {
+            let paths = state.paths.clone();
+            let key = (project_id.to_string(), session_id.to_string());
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
+                    crate::agents::lead_links::rollback_lead_consent(&db, &key, grant);
+                }
+            })
+            .await;
+        }
         crate::session_chat_send::put_back_held_with_next(state, project_id, session_id, &held);
         crate::session_chat_open_questions::take_back_answers_sent(
             state, project_id, session_id, &answered,
@@ -690,6 +806,7 @@ async fn send_held_with_next(
             None,
             false,
             &[],
+            None,
         ))
         .await;
         if sent.is_err() {
@@ -751,6 +868,7 @@ async fn send_ghostex_notes(
         None,
         false,
         &[],
+        None,
     ))
     .await;
     match sent {
@@ -827,6 +945,7 @@ fn record_coordinator_user_request(
     project_id: &str,
     session_id: &str,
     text: &str,
+    read_as: &str,
     source: SessionChatMessageSource,
 ) {
     let from_user = matches!(
@@ -839,8 +958,17 @@ fn record_coordinator_user_request(
         return;
     }
     if let Ok(db) = open_gxserver_database(&state.paths) {
+        // With the project's Coordinator reminders off, the user's messages are not logged as R#
+        // requests the coordinator is reminded to add, link or skip (coordinators/project_checks.rs).
+        let repository =
+            crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+        if !crate::coordinators::control::checks(&state.paths, &repository, project_id, session_id)
+            .reminders
+        {
+            return;
+        }
         let key = (project_id.to_string(), session_id.to_string());
-        let _ = crate::coordinators::record_user_request(&db, &key, text);
+        let _ = crate::coordinators::record_user_request(&db, &key, read_as);
     }
 }
 
@@ -905,6 +1033,7 @@ async fn send_session_chat_message_locked(
     draft_version: Option<&crate::session_chat_draft_versions::DraftVersion>,
     interrupt: bool,
     riders: &[String],
+    leading_note: Option<&str>,
 ) -> std::result::Result<usize, DomainStateError> {
     if let Some(version) = draft_version {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -953,28 +1082,32 @@ async fn send_session_chat_message_locked(
         crate::chat_item_quotes::with_item_quotes(state, project_id, session_id, text, &expanded)
     };
     // Each Boost pill's prompt goes under the message (CDXC:Boosts 2026-11-20 in boosts.rs).
-    // Which Boosts it carried is kept for the anonymous `boosts.used` event sent after a
-    // successful send (CDXC:Telemetry 2026-11-20 in telemetry/capture.rs).
+    // Only Ghostex's built-in Boosts are kept for the anonymous `boost.used` / `boosts.used`
+    // events sent after a successful send (CDXC:Telemetry 2026-12-19 in telemetry/capture.rs);
+    // user-created Boosts expand into the message as normal and are never tracked.
     // Only the user's own words carry Boosts: an agent's or a thread's message never adds one
     // (`users_own_words`).
-    let (boosts_built_in, boosts_custom, expanded) = if own_words {
-        let (built_in, custom) = crate::boosts::used_in(text);
-        (
-            built_in,
-            custom,
-            crate::boosts::with_boosts(&state.paths, &expanded),
-        )
+    let (boosts_built_in, expanded) = if own_words {
+        crate::boosts::expand_and_built_in(&state.paths, text, &expanded)
     } else {
-        (Vec::new(), 0, expanded)
+        (Vec::new(), expanded)
     };
     // Ghostex's notes and the held `--with-next` messages for Claude Code, in the block every chat
     // leaves out of the user's row (`takes_held_notes_inside`; CDXC:SessionChat 2026-11-20 in
     // with_next.rs, CDXC:Coordinators 2026-11-20 at `send_ghostex_notes`).
-    let expanded = if riders.is_empty() {
-        expanded
-    } else {
-        let riders: Vec<&str> = riders.iter().map(String::as_str).collect();
-        ghostex_gx_chat_core::session::appended_notes::with_system_notes(&expanded, &riders)
+    // Under a typed skill's note (coordinators/skill_to_thread.rs) they all go before the message,
+    // so one that opens with `/` is read as a message and never run as a command.
+    let riders: Vec<&str> = riders.iter().map(String::as_str).collect();
+    let expanded = match leading_note {
+        Some(note) => {
+            let notes: Vec<&str> = riders.into_iter().chain([note]).collect();
+            ghostex_gx_chat_core::session::appended_notes::with_leading_system_notes(
+                &expanded, &notes,
+            )
+        }
+        None => {
+            ghostex_gx_chat_core::session::appended_notes::with_system_notes(&expanded, &riders)
+        }
     };
     let text = expanded.as_str();
     let mut params = Map::new();
@@ -1002,7 +1135,10 @@ async fn send_session_chat_message_locked(
         }
     };
     let target = resolve_session_chat_send_target(state, &params, "sendSessionChatMessage")?;
-    let draft_before_send = if source == SessionChatMessageSource::Composer {
+    let incoming_report = draft_version.is_none()
+        && !own_words
+        && crate::coordinators::split_agent_message(text).is_some();
+    let draft_before_send = if source == SessionChatMessageSource::Composer && !incoming_report {
         open_gxserver_database(&state.paths).ok().and_then(|db| {
             read_session_chat_queue_snapshot_with(&db, &target.project_id, &target.session_id).draft
         })
@@ -1035,6 +1171,11 @@ async fn send_session_chat_message_locked(
         source == SessionChatMessageSource::Composer,
         draft_before_send.as_ref(),
         draft_version,
+        crate::telemetry::BoostUsage {
+            session: target.session.clone(),
+            source: prompt_source_for_message_source(source),
+            built_in: boosts_built_in.clone(),
+        },
     )
     .await
     {
@@ -1055,6 +1196,11 @@ async fn send_session_chat_message_locked(
             source == SessionChatMessageSource::Composer,
             draft_before_send.as_ref(),
             draft_version,
+            crate::telemetry::BoostUsage {
+                session: target.session.clone(),
+                source: prompt_source_for_message_source(source),
+                built_in: boosts_built_in.clone(),
+            },
         )
         .await
     } else {
@@ -1126,12 +1272,7 @@ async fn send_session_chat_message_locked(
         crate::session_chat_opencode::invalidate(&id);
         let prompt_source = prompt_source_for_message_source(source);
         crate::telemetry::prompt_sent(&target.session, prompt_source);
-        crate::telemetry::boosts_used(
-            &target.session,
-            prompt_source,
-            boosts_built_in,
-            boosts_custom,
-        );
+        crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
         promote_draft_session_after_send(state, project_id, session_id);
         unpark_session_after_send(state, project_id, session_id);
         crate::session_chat_returned_prompt::record_session_chat_send_submitted(
@@ -1202,6 +1343,7 @@ async fn send_session_chat_message_locked(
                 return Err(refusal);
             }
         }
+        let acp_now_iso = chrono::Utc::now().to_rfc3339();
         // Keep strict FIFO order: if an earlier send is already queued for this Native session,
         // queue this normal send behind it rather than jumping ahead.
         if source == SessionChatMessageSource::Composer
@@ -1212,14 +1354,15 @@ async fn send_session_chat_message_locked(
                 &target.session_id,
             )
         {
-            if crate::session_approval::session_awaits_answer(&target.session) {
+            if crate::session_approval::session_awaits_answer(&target.session)
+                || crate::session_approval::session_awaits_approval(&target.session, &acp_now_iso)
+            {
                 return Err(DomainStateError {
                     code: crate::session_chat_send::SESSION_CHAT_PROMPT_WAITING_CODE,
                     message: "An earlier message is waiting for your answer; this message is queued behind it.".to_string(),
                 });
             }
-            let generated_at = chrono::Utc::now().to_rfc3339();
-            if crate::presentation::presentation_activity(&target.session, &generated_at)
+            if crate::presentation::presentation_activity(&target.session, &acp_now_iso)
                 == "working"
             {
                 return Err(DomainStateError {
@@ -1231,6 +1374,28 @@ async fn send_session_chat_message_locked(
                 code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
                 message: "An earlier message is waiting for the agent to start.".to_string(),
             });
+        }
+        // GitHub #1535: hold non-interrupt Native (ACP) deliveries while the host waits on an open
+        // permission approval or question so queued rows and direct sends never reject a tool call.
+        if !interrupt
+            && (crate::session_approval::session_awaits_approval(&target.session, &acp_now_iso)
+                || crate::session_approval::session_awaits_answer(&target.session))
+        {
+            let (project, session_key) = (target.project_id.clone(), target.session_id.clone());
+            let host = tokio::task::spawn_blocking(move || {
+                crate::acp::waiting_request::host_front_request(&project, &session_key)
+            })
+            .await
+            .ok();
+            if !matches!(
+                host,
+                Some(crate::acp::waiting_request::HostRequest::Nothing)
+            ) {
+                return Err(DomainStateError {
+                    code: crate::session_chat_send::SESSION_CHAT_PROMPT_WAITING_CODE,
+                    message: "The agent is waiting for your approval or answer before taking new messages.".to_string(),
+                });
+            }
         }
         if interrupt {
             crate::session_chat_send::record_session_chat_interrupt(
@@ -1262,6 +1427,11 @@ async fn send_session_chat_message_locked(
                         SessionChatMessageSource::Composer => "chat",
                         _ => "queue",
                     },
+                );
+                crate::telemetry::boosts_used(
+                    &target.session,
+                    prompt_source_for_message_source(source),
+                    boosts_built_in,
                 );
                 promote_draft_session_after_send(state, &target.project_id, &target.session_id);
                 unpark_session_after_send(state, &target.project_id, &target.session_id);
@@ -1313,6 +1483,13 @@ async fn send_session_chat_message_locked(
         )
         .await
         {
+            if sent.is_ok() {
+                crate::telemetry::boosts_used(
+                    &target.session,
+                    prompt_source_for_message_source(source),
+                    boosts_built_in,
+                );
+            }
             return sent;
         }
     }
@@ -1332,6 +1509,13 @@ async fn send_session_chat_message_locked(
         )
         .await
         {
+            if sent.is_ok() {
+                crate::telemetry::boosts_used(
+                    &target.session,
+                    prompt_source_for_message_source(source),
+                    boosts_built_in,
+                );
+            }
             return sent;
         }
     }
@@ -1394,12 +1578,39 @@ async fn send_session_chat_message_locked(
         notice.is_answerable() && !escape_closes_claude_panel(&detection.composer, notice)
     }) {
         session_chat_terminal_notice_publisher(state, &target.project_id, &target.session_id)();
+        // CDXC:AgentProviders 2026-12-08 WHY: a message sent while a new Claude Code shows its
+        // first-run screens (text style, login method, the "Press Enter" notes) was refused here
+        // and ended Not sent, though Claude only needs setting up before it takes it. It waits
+        // instead, like a message held for a starting agent, and goes out once Claude's input box
+        // shows (session_chat_agent_sign_in.rs turns the screens before the login into the
+        // sign-in card).
+        if crate::agents::identity::normalize_agent_id(terminal_agent.as_deref()).as_deref()
+            == Some("claude")
+            && blocking.screen_tail.as_deref().is_some_and(|screen| {
+                crate::session_chat_claude_dialog::claude_first_run_screen(screen).is_some()
+            })
+        {
+            return Err(DomainStateError {
+                code: crate::session_chat_send::SESSION_CHAT_PROMPT_WAITING_CODE,
+                message: "Claude Code is being set up. Your message goes out once it's ready."
+                    .to_string(),
+            });
+        }
         return Err(DomainStateError {
             code: "invalidState",
             message: format!("{}. Answer it in chat before sending.", blocking.title),
         });
     }
-    if source == SessionChatMessageSource::Composer {
+    // `/login` on a signed-out Claude whose input box is up goes ahead of the messages held for the
+    // sign-in, since it is what lets them go (CDXC:AgentProviders 2026-12-15 in send_http.rs).
+    let login_first = text.trim().eq_ignore_ascii_case("/login")
+        && detection
+            .notice
+            .as_ref()
+            .is_some_and(|notice| notice.sign_in_error())
+        && detection.composer.state
+            == crate::session_chat_composer::SessionChatComposerState::Ready;
+    if source == SessionChatMessageSource::Composer && !login_first {
         if let Some(starting) =
             crate::session_chat_send_wake::starting_session_refusal(state, &target, &detection)
                 .await
@@ -1480,6 +1691,9 @@ async fn send_session_chat_message_locked(
     if source == SessionChatMessageSource::AutomaticQueue {
         if let Some(notice) = detection.notice.as_ref().filter(|notice| {
             notice.blocks_queued_delivery()
+                // The send restarts an exited agent below, or holds the message for its Restart.
+                && (notice.kind != crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_EXITED
+                    || notice.start_failed())
                 && !escape_closes_claude_panel(&detection.composer, notice)
         }) {
             return Err(DomainStateError {
@@ -1552,7 +1766,8 @@ async fn send_session_chat_message_locked(
     }
     // Ghostex's own note (`send_ghostex_notes`) is never watched: a note that did not land must not
     // come back as the user's message or raise a delivery card; it goes again with the next one.
-    let ghostex_note = source == SessionChatMessageSource::GhostexNote;
+    let ghostex_note = source == SessionChatMessageSource::GhostexNote
+        || crate::coordinators::is_version_update(text);
     let send_probe = if ghostex_note {
         None
     } else {
@@ -1568,19 +1783,25 @@ async fn send_session_chat_message_locked(
         .await
     };
     /*
-    Chat owns the terminal composer when it sends. Discard anything already
+    The user's Chat send owns the terminal composer. Discard anything already
     sitting on that hidden input line instead of turning it into a user-facing
     Saved Prompt: `build_session_chat_message_steps` starts with the measured
     agent-specific clear, verifies it where supported, and only then pastes this message.
     Terminal -> Chat view switching remains the separate, loss-safe draft
     transfer path for text the user actually wants to carry between views.
     */
-    let mut steps = crate::session_chat_send::build_session_chat_message_steps(
-        terminal_agent.as_deref(),
-        text,
-        image_paths,
-        dismiss_claude_panel,
-    );
+    // A Grok report needs the terminal only while it is free (grok_report_steps).
+    let mut steps =
+        if incoming_report && terminal_agent.as_deref() == Some("grok") && image_paths.is_empty() {
+            crate::session_chat_send::grok_report_steps(text)
+        } else {
+            crate::session_chat_send::build_session_chat_message_steps(
+                terminal_agent.as_deref(),
+                text,
+                image_paths,
+                dismiss_claude_panel,
+            )
+        };
     if terminal_agent.as_deref() == Some("claude") {
         crate::session_chat_send::remember_claude_sent_pictures(
             &target.project_id,
@@ -1777,6 +1998,7 @@ async fn send_session_chat_message_locked(
         }
     }
     let mut agent_restarting = false;
+    let mut agent_exited = false;
     let mut tools_missing = false;
     let mut heal_gave_up: Option<String> = None;
     if let (Err(error), Some(heal_steps)) = (&sent, heal_steps) {
@@ -1795,17 +2017,27 @@ async fn send_session_chat_message_locked(
             {
                 super::send_heal::SendHeal::Delivered => sent = Ok(()),
                 super::send_heal::SendHeal::Restarting => agent_restarting = true,
+                super::send_heal::SendHeal::Exited => agent_exited = true,
                 super::send_heal::SendHeal::ToolsMissing => tools_missing = true,
                 super::send_heal::SendHeal::GaveUp(reason) => heal_gave_up = reason,
             }
         }
     }
-    if agent_restarting {
+    if agent_restarting || agent_exited {
         if let Some(id) = durable_id.as_deref() {
             crate::session_chat_app_command::discard_local_command(
                 &target.project_id,
                 &target.session_id,
                 id,
+            );
+        }
+        if agent_exited {
+            return super::send_heal::hold_for_exited_agent(
+                state,
+                &target,
+                source,
+                drafted_text,
+                image_paths,
             );
         }
         return hold_for_restarted_agent(state, &target, source, drafted_text, image_paths);
@@ -1863,6 +2095,12 @@ async fn send_session_chat_message_locked(
                     ),
                 );
             }
+        }
+        if error.failure == crate::session_chat_send::SessionChatSendFailure::DraftInProgress {
+            return Err(DomainStateError {
+                code: crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT,
+                message: error.message,
+            });
         }
         // CDXC:SessionChat 2026-08-26: the in-worker wait raises
         // the same code the pre-send gate does, so a client has one case to
@@ -1964,7 +2202,7 @@ async fn send_session_chat_message_locked(
                     "session-chat-watchdog",
                 );
             }),
-            exited_agent_healer(state, &target, drafted_text),
+            exited_agent_healer(state, &target, drafted_text, image_paths),
         );
     }
     /*
@@ -1976,12 +2214,7 @@ async fn send_session_chat_message_locked(
     */
     let prompt_source = prompt_source_for_message_source(source);
     crate::telemetry::prompt_sent(&target.session, prompt_source);
-    crate::telemetry::boosts_used(
-        &target.session,
-        prompt_source,
-        boosts_built_in,
-        boosts_custom,
-    );
+    crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
     /*
     An option command changes what the statusline reports: read it back. It is
     also NOT a user prompt — Ghostex itself typed it on the user's behalf when

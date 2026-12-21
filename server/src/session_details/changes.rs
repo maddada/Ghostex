@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use ghostex_gx_protocol::git_provider::{detect_provider_from_remote_url, GitHostProvider};
+use ghostex_gx_protocol::git_provider::GitHostProvider;
 use serde_json::{json, Value};
 
 use crate::session_git_status::{
@@ -255,7 +255,7 @@ fn seed_from_sidebar_cache(cwd: &str) {
     let provider = crate::project_git_remote::cached_project_git_remote(cwd)
         .and_then(|remote| remote.origin_url)
         .as_deref()
-        .and_then(detect_provider_from_remote_url)
+        .and_then(crate::source_control::pull_request::detect_repo_provider_from_remote_url)
         .unwrap_or_default();
     if let (Some(branch), Some(pr)) = (status.branch.clone(), status.pull_request.clone()) {
         pr_cache().seed_if_empty((cwd.to_string(), branch), Some(pr), Duration::ZERO);

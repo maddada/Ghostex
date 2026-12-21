@@ -16,15 +16,16 @@ pub(crate) enum Target {
 }
 
 impl Target {
+    /// The Send to button's words, masked while Broadcast mode is on.
     pub(crate) fn label(&self) -> String {
-        match self {
+        crate::app::screenshot_mode::masked_string(match self {
             Target::NewSession { title, .. } => format!("+ New session · {title}"),
             Target::Session {
                 title,
                 project_title,
                 ..
             } => format!("{title} · {project_title}"),
-        }
+        })
     }
 }
 

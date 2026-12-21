@@ -90,6 +90,9 @@ impl GhostexGpuiApp {
             "toggleHoverActions" => Some(SidebarUiIntent::ToggleHoverActions {
                 storage_id: text("groupId")?,
             }),
+            "toggleProjectFolders" => Some(SidebarUiIntent::ToggleProjectFolders {
+                storage_id: text("groupId")?,
+            }),
             "toggleSection" => Some(SidebarUiIntent::ToggleSection {
                 storage_id: text("groupId")?,
                 section: section_id(command.get("section").and_then(Value::as_str)?)?,
@@ -114,6 +117,25 @@ impl GhostexGpuiApp {
                 )?,
             }),
             "toggleTagFilter" => Some(SidebarUiIntent::ToggleTagFilter { tag: text("tag")? }),
+            // The panel below the Projects list (native_sidebar/extension_panel/dock.rs).
+            "extensionDock" => match command.get("op").and_then(Value::as_str)? {
+                "dock" => Some(SidebarUiIntent::DockExtension {
+                    extension_id: text("extensionId")?,
+                }),
+                "undock" => Some(SidebarUiIntent::UndockExtension {
+                    extension_id: text("extensionId")?,
+                }),
+                "select" => Some(SidebarUiIntent::SelectDockedExtension {
+                    extension_id: text("extensionId")?,
+                }),
+                "fold" => Some(SidebarUiIntent::SetExtensionDockFolded {
+                    folded: command.get("folded").and_then(Value::as_bool)?,
+                }),
+                "height" => Some(SidebarUiIntent::SetExtensionDockHeight {
+                    height: u32::try_from(command.get("height").and_then(Value::as_u64)?).ok()?,
+                }),
+                _ => None,
+            },
             "sidebarAction" if command["action"] == "showHidden" => {
                 Some(SidebarUiIntent::ToggleShowHidden)
             }
@@ -148,6 +170,7 @@ impl GhostexGpuiApp {
             || self.gx_store_run_session_links(&command, cx)
             || self.gx_store_run_workspaces(&command, cx)
             || self.gx_store_run_autopilot(&command, cx)
+            || self.gx_store_run_project_folders(&command, cx)
             || self.gx_store_run_sidebar_action(&command, cx)
             || self.gx_store_run_sidebar_lifecycle(&command, cx)
             || self.gx_store_run_sidebar_close(&command, cx)
@@ -218,19 +241,21 @@ impl GhostexGpuiApp {
         }) else {
             return;
         };
-        // By store key rather than by drawn row: a collapsed heading or a folded orchestrator hides its rows.
-        if !self.gx_store.sidebar_view().ready {
+        // The sidebar can be ready with a waiting placeholder. Wait for the actual session
+        // so a terminal link cannot set the agent view before we know the session kind.
+        // The store also includes rows hidden under a collapsed heading or coordinator.
+        let session = ghostex_gx_core::SessionKey::local(project_id, session_id);
+        if self
+            .gx_store
+            .core
+            .presentation()
+            .session(&session)
+            .is_none()
+        {
             return;
         }
         self.linked_session_opened = true;
-        self.web_open_session(
-            ghostex_gx_core::SessionKey {
-                machine: ghostex_gx_core::MachineId::Local,
-                project_id,
-                session_id,
-            },
-            cx,
-        );
+        self.web_open_session(session, cx);
         if parameter("surface").as_deref() == Some("terminal") {
             self.web_show_terminal(true, cx);
         }
@@ -243,6 +268,7 @@ impl GhostexGpuiApp {
         // A running Claude cloud session opens its claude.ai page (a new browser tab here).
         if let Some(url) = ghostex_gx_core::session_claude_cloud_page(&self.gx_store.core, &session)
         {
+            self.close_device_checks(cx);
             self.open_claude_cloud_page(&session, url, cx);
             return;
         }
@@ -342,6 +368,11 @@ impl GhostexGpuiApp {
                 .map(|items| items.iter().map(MenuItem::to_json).collect::<Vec<Value>>())
             })
             .unwrap_or_default();
+        let items = if action.is_none() {
+            self.with_native_sidebar_chief_rows(session_id, items, cx)
+        } else {
+            items
+        };
         let panel_index = self
             .native_sidebar
             .menu

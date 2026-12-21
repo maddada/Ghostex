@@ -38,7 +38,7 @@ fn has_uri_scheme(value: &str) -> bool {
 }
 
 /// `^[a-z]:[\\/]` case-insensitively: a Windows drive path, which also matches a one-letter scheme.
-fn is_windows_drive_path(value: &str) -> bool {
+pub(super) fn is_windows_drive_path(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.first().is_some_and(u8::is_ascii_alphabetic)
         && bytes.get(1) == Some(&b':')
@@ -92,6 +92,30 @@ pub(crate) fn file_uri_path(rest: &str) -> &str {
         Some(head) if head.eq_ignore_ascii_case("localhost/") => &rest["localhost".len()..],
         _ => rest,
     }
+}
+
+/// Unwraps a plain absolute POSIX `file:///` URI into its literal path when it has no
+/// percent-escapes, character references, query/fragment delimiters, whitespace, backslashes,
+/// traversal segments, Windows drive prefixes, or editor-position suffixes—the local subset that
+/// `classify_link_href` and `files_links::markdown_images` already map to the same path.
+pub(crate) fn plain_local_file_uri_path(href: &str) -> Option<String> {
+    let path = href.strip_prefix("file://")?;
+    if !path.starts_with('/')
+        || path.len() <= 1
+        || path.starts_with("//")
+        || is_windows_drive_path(&path[1..])
+        || path.bytes().any(|b| {
+            b <= 0x20 || b == 0x7f || matches!(b, b'<' | b'>' | b'\\' | b'%' | b'?' | b'#' | b'&')
+        })
+        || path
+            .chars()
+            .any(|c| c.is_whitespace() || crate::transcript::jsstr::is_js_space(c))
+        || path.split('/').any(|segment| matches!(segment, "." | ".."))
+        || split_file_position(path).1.is_some()
+    {
+        return None;
+    }
+    Some(path.to_string())
 }
 
 /// `/C:/x` (what `file:///C:/x` leaves once `file://` is gone) as `C:/x`, for any drive letter and

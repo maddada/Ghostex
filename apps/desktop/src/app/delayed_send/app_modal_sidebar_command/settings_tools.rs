@@ -272,6 +272,10 @@ impl GhostexGpuiApp {
             }
             "uninstallAgentHooks" => {
                 let agent_ids = gpui_settings_command_agent_ids(command);
+                let cleared_ids = agent_ids
+                    .as_ref()
+                    .map(|ids| ids.iter().cloned().collect::<Vec<_>>());
+                self.gx_store_clear_verified_hook_agents(None, cleared_ids.as_deref());
                 self.run_gpui_app_modal_sidebar_status_task(
                     move || {
                         gpui_agent_hook_status_message(
@@ -293,6 +297,13 @@ impl GhostexGpuiApp {
                 if let Some(plugin_id) = command.get("pluginId").and_then(serde_json::Value::as_str)
                 {
                     self.reinstall_plugin_from_settings(plugin_id, cx);
+                }
+            }
+            // Only the web runtime can be uninstalled (CDXC:CefRuntime 2026-12-08 in
+            // app/helpers/web_runtime_removed.rs).
+            "uninstallPlugin" => {
+                if command.get("pluginId").and_then(serde_json::Value::as_str) == Some("cef") {
+                    self.uninstall_web_runtime(cx);
                 }
             }
             "cancelPluginChange" => {

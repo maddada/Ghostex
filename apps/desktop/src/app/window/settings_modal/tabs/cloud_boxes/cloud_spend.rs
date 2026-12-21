@@ -136,6 +136,13 @@ impl CloudBoxesTab {
                 (dot, state)
             }
         };
+        // CDXC:ScreenshotMode 2026-12-16 WHY: the plan's inventory lists billing and spend as
+        // private on a stream ("cover spend while on"), so Broadcast mode leaves the amounts out.
+        let state = if crate::app::screenshot_mode::screenshot_mode_on() {
+            ghostex_i18n::tr("Spend is hidden while Broadcast mode is on.").to_string()
+        } else {
+            state
+        };
         info_row(
             p,
             "cloud-spend",

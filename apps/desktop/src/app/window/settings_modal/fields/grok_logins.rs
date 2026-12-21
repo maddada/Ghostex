@@ -1,5 +1,5 @@
 //! `grokWebLogins`: the Grok extension's logins as rows with a name box and Remove, and Add login
-//! (Settings > Files & Links > Browser, while Grok is on).
+//! (Settings > Grok Bot Embed, while Grok is on).
 //!
 //! CDXC:Extensions 2026-11-09 DECISION:
 //! The bar above the Grok page switches and adds logins (apps/desktop/src/app/claude_web/grok.rs); naming them needs a text box, so renaming and removing are here. An empty setting is one login named Grok (id `default`), shown as that row; editing it saves it. The last login cannot be removed. Removing one only drops it from the list: the Grok page clears its browser profile the next time it opens, as this window cannot reach the browser engine.

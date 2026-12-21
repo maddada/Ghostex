@@ -5,6 +5,8 @@
 //! the delayed-send trio) and clear themselves by being absent from the next whole-object upsert.
 //! A store must therefore replace a session, never merge into it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -53,6 +55,15 @@ pub struct PresentationSnapshot {
     /// (`ExtensionPanels`), so a panel this client cannot read never fails the snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension_panels: Option<crate::extension_panel::ExtensionPanels>,
+    /// Every enabled script extension's chat actions and slots (`chatExtensions`). Absent while
+    /// none is on and on an older daemon; read entry by entry (`ChatExtensions`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_extensions: Option<crate::chat_extension::ChatExtensions>,
+    /// Deduplicated map of `discoveredIconRef` -> `discoveredIconDataUrl`, sent only when a
+    /// WebSocket client opts in (`iconRefs=1` or `iconRefs: true` on `subscribePresentation`).
+    /// Absent on legacy responses and older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icons_by_ref: Option<BTreeMap<String, String>>,
 }
 
 impl PresentationSnapshot {
@@ -214,6 +225,33 @@ pub struct PresentationGbotsBot {
     /// `coordinator_remote_threads`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_chats: Vec<PresentationRemoteThread>,
+    /// Its face in the GBots space: `ghost:<expression>`, `emoji:<emoji>` or `picture`
+    /// (server/src/gbots/look.rs); empty from a computer older than the GBots space.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub face: String,
+    /// The picture a `picture` face shows, a small data URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// Pinned to the top of the GBots space.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
+    /// Its soonest routine run, which its row's tooltip names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run: Option<PresentationGbotsNextRun>,
+}
+
+/// A GBot's next routine run (`gbotsBot.nextRun`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentationGbotsNextRun {
+    /// When, as an ISO time.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub at: String,
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub name: String,
+    /// Its schedule in words ("Every day at 8:00").
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub schedule: String,
 }
 
 /// Where a GBot's chats run (`gbotsBot.computer`).
@@ -240,6 +278,23 @@ pub struct PresentationGbotsChat {
     /// `user`, `chief`, or later `bot:<id>`, `routine:<id>`, `room:<id>`, `api:<id>`.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub opened_by: String,
+    /// Its bot's main chat, the one the bot's row opens (server/src/gbots/look.rs).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub main: bool,
+    /// What the bot said last in it, as one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<PresentationGbotsLastMessage>,
+}
+
+/// A GBot chat's newest reply (`gbotsChat.lastMessage`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentationGbotsLastMessage {
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub text: String,
+    /// When, in milliseconds, when the transcript says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
 }
 
 /// Sanitized git preferences published on the presentation project.
@@ -290,6 +345,21 @@ pub struct PresentationProject {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The project's extra folders beside its main folder `path`, in order
+    /// (server/src/domain/project_folders.rs). Absent when it has none and from an older daemon.
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub extra_folders: Vec<String>,
+    /// The extra folders the folder watch found gone (server/src/project_folder_problem.rs).
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub missing_extra_folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_state: Option<PathState>,
     /// Why the folder is missing (server/src/project_folder_problem.rs): what the header's mark
@@ -316,10 +386,22 @@ pub struct PresentationProject {
     /// `origin`. String = the origin URL.
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub git_remote_origin_url: Tri<String>,
+    /// The hosting provider gxserver resolved for `gitRemoteOriginUrl` (its host rules plus the
+    /// self-hosted GitLab hosts `glab` is signed in to). Absent with no origin, from an older
+    /// daemon, or for a provider this client does not know.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::git_provider::deserialize_optional_git_host_provider"
+    )]
+    pub git_provider: Option<crate::git_provider::GitHostProvider>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_repository_root_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovered_icon_data_url: Option<String>,
+    /// Content ref into `PresentationSnapshot::icons_by_ref` when `iconRefs` was opted in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovered_icon_ref: Option<String>,
     /// Copied verbatim from the domain row; kept loose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<Value>,
@@ -603,6 +685,10 @@ pub struct AttentionState {
     /// daemon, where a client decides from the row itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alerts: Option<bool>,
+    /// Short plain-text excerpt of the agent's final reply for desktop completion banners
+    /// (GitHub #1609). Absent when no reply text is available or on an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_preview: Option<String>,
 }
 
 /// Health of the zmx title watcher.
@@ -1039,6 +1125,26 @@ pub struct PresentationSessionLink {
         skip_serializing_if = "is_false"
     )]
     pub watched: bool,
+    /// Watch was turned on by itself (`autoWatchPullRequests`), not by a person (issue #1736).
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "is_false"
+    )]
+    pub watch_auto: bool,
+    /// When a watched PR last told the agent about a change (RFC 3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_sent_at: Option<String>,
+    /// Why checking a watched PR fails right now (`gh` or `glab` missing or signed out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_error: Option<String>,
+    /// The other sessions that watch this PR, by name, when this one does not.
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub watched_in: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1380,6 +1486,9 @@ pub struct PresentationSession {
         skip_serializing_if = "Option::is_none"
     )]
     pub queued_prompt_count: Option<u64>,
+    /// Sidebar override excluding automatic messages. Zero hides the count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued_user_prompt_count: Option<u64>,
     #[serde(
         default,
         deserialize_with = "crate::de::lenient_opt_u64",
@@ -1510,6 +1619,7 @@ mod tests {
             "kind": "finished",
             "workingStartedAt": STARTED_AT,
             "notificationId": "row-1",
+            "replyPreview": "Fixed the redirect.",
         })
     }
 
@@ -1524,6 +1634,7 @@ mod tests {
         assert_eq!(attention.kind, None);
         assert_eq!(attention.working_started_at, None);
         assert_eq!(attention.notification_id, None);
+        assert_eq!(attention.reply_preview, None);
         assert_eq!(
             serde_json::to_value(&attention).expect("serialize"),
             older_attention,
@@ -1546,6 +1657,10 @@ mod tests {
         assert_eq!(attention.kind, Some(AttentionKind::Finished));
         assert_eq!(attention.working_started_at.as_deref(), Some(STARTED_AT));
         assert_eq!(attention.notification_id.as_deref(), Some("row-1"));
+        assert_eq!(
+            attention.reply_preview.as_deref(),
+            Some("Fixed the redirect.")
+        );
         assert_eq!(
             serde_json::to_value(&attention).expect("serialize"),
             full_attention()

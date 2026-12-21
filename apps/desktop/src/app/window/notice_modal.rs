@@ -17,7 +17,6 @@ use gpui::{
     IntoElement, KeyDownEvent, ParentElement as _, Render, Rgba, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use std::rc::Rc;
 
@@ -65,10 +64,11 @@ pub(crate) struct NoticeModalItem {
     /// approval.
     pub(crate) action_label: Option<String>,
     /// An approval's other button when it is not Deny ("Not now" on the project file question,
-    /// app/project_file_trust.rs).
+    /// app/project_file_trust.rs); on any other notice, the word on its Close button ("Not now").
     pub(crate) deny_label: Option<String>,
     /// An approval's third button, between Deny and Approve ("Allow once" on the Remote screen
-    /// ask, app/remote_screen_state.rs); it sends [`NoticeModalCommand::Middle`].
+    /// ask, app/remote_screen_state.rs), or a notice's second answer in place of Close ("Pick
+    /// another agent"); it sends [`NoticeModalCommand::Middle`].
     pub(crate) middle_label: Option<String>,
     /// The raw error behind Copy details.
     pub(crate) copy_text: Option<String>,
@@ -87,8 +87,10 @@ pub(crate) struct NoticeModalPairing {
     /// "iPhone", "Android", "phone" or "computer".
     pub(crate) kind_label: String,
     pub(crate) phone: bool,
+    /// 4-character verification PIN (replaces word codes); `None` only for older peers.
+    pub(crate) pin: Option<String>,
     pub(crate) words: Vec<String>,
-    /// The one line under the words: "Approve only if m7-arch shows the same words."
+    /// The one line under the PIN/words: "Approve only if m7-arch shows the same PIN."
     pub(crate) check: String,
 }
 
@@ -302,6 +304,7 @@ impl GpuiNoticeModalWindow {
     }
 
     fn text(size: f32, line: f32, color: Rgba, text: impl Into<SharedString>) -> gpui::Div {
+        let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
         div()
             .text_size(px(size))
             .line_height(px(line))
@@ -369,30 +372,44 @@ impl GpuiNoticeModalWindow {
                             .items_start()
                             .gap(px(8.0))
                             .child(
-                                Self::text(16.0, 21.0, p.foreground, item.title.clone())
-                                    .flex_1()
-                                    .min_w_0()
-                                    .font_weight(FontWeight::SEMIBOLD),
+                                Self::text(
+                                    crate::app::window::native_modal_kit::UI_TEXT_TITLE,
+                                    20.0,
+                                    p.foreground,
+                                    // Broadcast mode masks the notice; Copy details keeps the real
+                                    // text (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                                    crate::app::screenshot_mode::masked_string(item.title.clone()),
+                                )
+                                .flex_1()
+                                .min_w_0()
+                                .font_weight(FontWeight::SEMIBOLD),
                             )
                             .children(count),
                     )
-                    .children(
-                        item.message
-                            .clone()
-                            .map(|message| Self::text(13.0, 20.0, p.muted, message)),
-                    ),
+                    .children(item.message.clone().map(|message| {
+                        Self::text(
+                            13.0,
+                            20.0,
+                            p.muted,
+                            crate::app::screenshot_mode::masked_string(message),
+                        )
+                    })),
             )
             .into_any_element()
     }
 
-    /// The words to check, big in boxes, and the one line on how (CDXC:Security 2026-11-17
-    /// DECISION in packages/gx-protocol/src/plain_ask.rs: Q3721 "Big boxes"). The question above
-    /// already names who asks, so no device row.
+    /// The PIN (or legacy words) to check, big in boxes, and the one line on how (CDXC:Security
+    /// 2026-11-17 DECISION in packages/gx-protocol/src/plain_ask.rs: Q3721 "Big boxes"). The
+    /// question above already names who asks, so no device row.
     fn pairing(&self, item: &NoticeModalItem) -> Option<AnyElement> {
         let pairing = item.pairing.as_ref()?;
         let p = self.palette;
+        let has_pin = pairing
+            .pin
+            .as_deref()
+            .is_some_and(|pin| !pin.trim().is_empty());
         let check = if pairing.check.is_empty() {
-            pairing_words_sentence(pairing.phone)
+            pairing_check_sentence(pairing.phone, has_pin)
         } else {
             pairing.check.clone()
         };
@@ -400,7 +417,12 @@ impl GpuiNoticeModalWindow {
             v_flex()
                 .w_full()
                 .gap(px(NOTICE_CONTENT_GAP))
-                .child(pairing_words(&p, &pairing.words, false))
+                .child(pairing_code_boxes(
+                    &p,
+                    pairing.pin.as_deref(),
+                    &pairing.words,
+                    false,
+                ))
                 .child(Self::text(13.0, 19.0, p.muted, check))
                 .into_any_element(),
         )
@@ -429,14 +451,24 @@ impl GpuiNoticeModalWindow {
                                     row.border_t_1().border_color(hsla(p.hairline))
                                 })
                                 .child(
-                                    Self::text(12.0, 18.0, p.muted, label.clone())
-                                        .w(px(84.0))
-                                        .flex_none(),
+                                    Self::text(
+                                        12.0,
+                                        18.0,
+                                        p.muted,
+                                        crate::app::screenshot_mode::masked_string(label.clone()),
+                                    )
+                                    .w(px(84.0))
+                                    .flex_none(),
                                 )
                                 .child(
-                                    Self::text(13.0, 18.0, p.foreground, value.clone())
-                                        .flex_1()
-                                        .min_w_0(),
+                                    Self::text(
+                                        13.0,
+                                        18.0,
+                                        p.foreground,
+                                        crate::app::screenshot_mode::masked_string(value.clone()),
+                                    )
+                                    .flex_1()
+                                    .min_w_0(),
                                 )
                         }),
                 )
@@ -501,7 +533,9 @@ impl GpuiNoticeModalWindow {
                 .cursor_pointer()
                 .hover(move |button| button.bg(hsla(fills.hover)))
                 .active(move |button| button.bg(hsla(fills.pressed)))
-                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(tip).build(window, cx)
+                })
                 .on_click(cx.listener(move |this, _, _, cx| copy(this, cx)))
                 .child(icon)
                 .into_any_element(),
@@ -627,20 +661,37 @@ impl GpuiNoticeModalWindow {
             .copy_details_button(item, item.action_label.is_some(), cx)
             .into_iter()
             .collect();
-        buttons.push(modal_action_button(
-            &p,
-            "notice-modal-close",
-            "Close",
-            None,
-            if item.action_label.is_some() {
-                ModalButtonTone::Neutral
-            } else {
-                ModalButtonTone::Primary
-            },
-            false,
-            |this: &mut Self, _, cx| this.close_current(cx),
-            cx,
-        ));
+        // A notice that names its dismiss button ("Not now") shows that word on Close. One with a
+        // second answer (Pick another agent beside Install) drops Close: the corner X and Escape
+        // still close it, and the row keeps two buttons.
+        if item.middle_label.is_none() {
+            buttons.push(modal_action_button(
+                &p,
+                "notice-modal-close",
+                item.deny_label.clone().unwrap_or_else(|| "Close".into()),
+                None,
+                if item.action_label.is_some() {
+                    ModalButtonTone::Neutral
+                } else {
+                    ModalButtonTone::Primary
+                },
+                false,
+                |this: &mut Self, _, cx| this.close_current(cx),
+                cx,
+            ));
+        }
+        if let Some(label) = item.middle_label.clone() {
+            buttons.push(modal_action_button(
+                &p,
+                "notice-modal-middle",
+                label,
+                None,
+                ModalButtonTone::Neutral,
+                false,
+                |this: &mut Self, _, cx| this.send(|id| NoticeModalCommand::Middle { id }, cx),
+                cx,
+            ));
+        }
         if let Some(label) = item.action_label.clone() {
             buttons.push(modal_action_button(
                 &p,
@@ -759,8 +810,9 @@ mod tests {
                 name: String::new(),
                 kind_label: String::new(),
                 phone: false,
-                words: vec!["harbor".into(), "koala".into(), "angle".into()],
-                check: "Approve only if m7-arch shows the same words.".to_string(),
+                pin: Some("K7M4".to_string()),
+                words: Vec::new(),
+                check: "Approve only if m7-arch shows the same PIN.".to_string(),
             }),
         }
     }

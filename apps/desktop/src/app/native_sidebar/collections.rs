@@ -88,7 +88,9 @@ impl GhostexGpuiApp {
                 .truncate()
                 .text_size(px(15.55 * scale))
                 .font_weight(FontWeight::LIGHT)
-                .child(collection.title.clone())
+                .child(crate::app::screenshot_mode::masked_string(
+                    collection.title.clone(),
+                ))
                 .into_any_element(),
         };
         let owner = super::menus::MenuOwner::default();
@@ -100,15 +102,15 @@ impl GhostexGpuiApp {
                 .on_prepaint(super::menus::record_menu_owner(&owner))
                 .bg(color.opacity(0.18))
                 .hover(|row| row.bg(color.opacity(0.22)))
-                .when(active, |row| row.bg(appearance.selected).rounded(px(5.0 * scale)).child(super::decorations::selected_outline(appearance)))
+                .when(active, |row| row.bg(appearance.selected).rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale)).child(super::decorations::selected_outline(appearance)))
                 .when(drop_inside, |row| row.bg(color.opacity(0.28)))
                 .child(name)
-                .when(collection.collapsed && collection.working_count > 0, |row| row.child(div().text_size(px(10.0 * scale)).text_color(rgb(super::status::WORKING_COLOR)).child(collection.working_count.to_string())))
-                .when(collection.collapsed && collection.attention_count > 0, |row| row.child(div().text_size(px(10.0 * scale)).text_color(rgb(0x95d7f6)).child(collection.attention_count.to_string())))
-                .when(collection.collapsed && collection.question_count > 0, |row| row.child(div().text_size(px(10.0 * scale)).text_color(rgb(super::status::QUESTION_COLOR)).child(collection.question_count.to_string())))
-                .when(collection.collapsed && collection.approval_count > 0, |row| row.child(div().text_size(px(10.0 * scale)).text_color(rgb(super::status::APPROVAL_COLOR)).child(collection.approval_count.to_string())))
-                .when(collection.collapsed && collection.working_count == 0 && collection.background_work_count > 0, |row| row.child(div().text_size(px(10.0 * scale)).text_color(super::status::background_work_color()).child(collection.background_work_count.to_string())))
-                .when(collection.collapsed && collection.working_count == 0 && collection.attention_count == 0 && collection.question_count == 0 && collection.approval_count == 0 && collection.awake_count > 0, |row| row.child(div().text_size(px(10.0 * scale)).child(collection.awake_count.to_string())))
+                .when(collection.collapsed && collection.working_count > 0, |row| row.child(div().text_size(px(11.0 * scale)).text_color(rgb(super::status::WORKING_COLOR)).child(collection.working_count.to_string())))
+                .when(collection.collapsed && collection.attention_count > 0, |row| row.child(div().text_size(px(11.0 * scale)).text_color(rgb(0x95d7f6)).child(collection.attention_count.to_string())))
+                .when(collection.collapsed && collection.question_count > 0, |row| row.child(div().text_size(px(11.0 * scale)).text_color(rgb(super::status::QUESTION_COLOR)).child(collection.question_count.to_string())))
+                .when(collection.collapsed && collection.approval_count > 0, |row| row.child(div().text_size(px(11.0 * scale)).text_color(rgb(super::status::APPROVAL_COLOR)).child(collection.approval_count.to_string())))
+                .when(collection.collapsed && collection.working_count == 0 && collection.background_work_count > 0, |row| row.child(div().text_size(px(11.0 * scale)).text_color(super::status::background_work_color()).child(collection.background_work_count.to_string())))
+                .when(collection.collapsed && collection.working_count == 0 && collection.attention_count == 0 && collection.question_count == 0 && collection.approval_count == 0 && collection.awake_count > 0, |row| row.child(div().text_size(px(11.0 * scale)).child(collection.awake_count.to_string())))
                 .when(!collection.collapsed && hovered, |row| row.child(div().id(format!("native-collection-bulk-{id}")).role(gpui::Role::Button).aria_label("Collection actions").size(px(22.0 * scale)).flex().items_center().justify_center().child(titlebar_svg_icon("titlebar/arrows-diagonal.svg", 14.0 * scale, appearance.muted))
                     .on_click(cx.listener(move |app, _, _, cx| { cx.stop_propagation(); app.dispatch_native_sidebar_ui(json!({ "type": "collectionAction", "collectionId": bulk_id, "action": "toggleProjects" }), cx); }))))
                 .on_hover(cx.listener(move |app, hovered, _, cx| {

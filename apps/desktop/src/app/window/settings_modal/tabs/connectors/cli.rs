@@ -6,6 +6,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;
 use super::ConnectorsTab;
+use super::cli_start::waiting_line;
 use super::data::{busy_key, flag, text};
 use super::widgets::{detail, note_row};
 use gpui::{AnyElement, Context, Div, IntoElement as _, ParentElement as _, Styled as _, px};
@@ -73,6 +74,17 @@ impl ConnectorsTab {
                 }
                 None => line,
             };
+            // While the sign-in starts, and after it didn't, the row says so instead.
+            let starting = !signed_in && self.cli_starting(&id, tool);
+            let failure = (!signed_in)
+                .then(|| self.cli_failure(&id, tool))
+                .flatten()
+                .map(str::to_string);
+            let line = if starting {
+                waiting_line(tool).to_string()
+            } else {
+                failure.clone().unwrap_or(line)
+            };
             let control = installed.then(|| {
                 let target = id.clone();
                 if signed_in {
@@ -88,15 +100,32 @@ impl ConnectorsTab {
                         move |page: &mut Self, _window, cx| page.cli_sign_out(&target, tool, cx),
                         cx,
                     )
+                } else if starting {
+                    settings_button(
+                        p,
+                        format!("connectors-{id}-cli-sign-in-cancel-{tool}"),
+                        "Cancel",
+                        None,
+                        ButtonVariant::Outline,
+                        false,
+                        None,
+                        move |page: &mut Self, _window, cx| {
+                            page.cli_cancel_sign_in(&target, tool, cx)
+                        },
+                        cx,
+                    )
                 } else {
-                    let busy = self.is_busy(&id, &format!("cli-sign-in-{tool}"));
                     settings_button(
                         p,
                         format!("connectors-{id}-cli-sign-in-{tool}"),
-                        if busy { "Opening…" } else { "Sign in" },
+                        if failure.is_some() {
+                            "Try again"
+                        } else {
+                            "Sign in"
+                        },
                         None,
                         ButtonVariant::Outline,
-                        offline || busy,
+                        offline,
                         None,
                         move |page: &mut Self, _window, cx| page.cli_sign_in(&target, tool, cx),
                         cx,

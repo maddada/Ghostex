@@ -1444,4 +1444,32 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0098_coordinator_coming_page_request",
         sql: include_str!("migrations/0098_coordinator_coming_page_request.sql"),
     },
+    Migration {
+        id: "0099_agent_reminders",
+        sql: include_str!("migrations/0099_agent_reminders.sql"),
+    },
+    Migration {
+        id: "0100_automation_report_to",
+        sql: include_str!("migrations/0100_automation_report_to.sql"),
+    },
+    Migration {
+        id: "0101_gbots_face",
+        sql: include_str!("migrations/0101_gbots_face.sql"),
+    },
+    Migration {
+        id: "0102_session_chat_queue_paused",
+        sql: include_str!("migrations/0102_session_chat_queue_paused.sql"),
+    },
+    Migration {
+        id: "0103_role_handoffs_and_cleanup",
+        sql: include_str!("migrations/0103_role_handoffs_and_cleanup.sql"),
+    },
+    Migration {
+        id: "0104_project_extra_folders",
+        sql: include_str!("migrations/0104_project_extra_folders.sql"),
+    },
+    Migration {
+        id: "0105_lead_links_report_marker",
+        sql: include_str!("migrations/0105_lead_links_report_marker.sql"),
+    },
 ];

@@ -9,15 +9,21 @@ mod cards;
 mod launch;
 mod revision;
 mod rules;
+mod server_calls;
 mod session;
 
 pub(crate) use api::*;
 pub(crate) use cards::answer_from_chat as answer_connector_card_from_chat;
+pub(crate) use cards::has_waiting_card;
 pub(crate) use cards::waiting_card as waiting_connector_card;
 // A coordinator's chat relays a thread's card (coordinators/relay.rs).
 pub(crate) use cards::{
-    connector_card_outcome, is_connector_card, Answer as ConnectorCardAnswer,
-    CARD_LABELS as CONNECTOR_CARD_LABELS,
+    card_labels as connector_card_labels, connector_card_outcome, is_connector_card,
+    Answer as ConnectorCardAnswer,
+};
+// Ghostex's own tools ask with the same card (crate::ghostex_tools).
+pub(crate) use cards::{
+    ask as ask_with_card, cancel_call as cancel_card_of_call, CardLook, CARD_TIMEOUT,
 };
 #[cfg(test)]
 pub(crate) use cards::{
@@ -25,9 +31,12 @@ pub(crate) use cards::{
     release_waiting_card as release_waiting_connector_card,
 };
 pub(crate) use launch::{
-    native_connector_tool_args, with_connector_tools, CONNECTORS_MCP_SERVER_NAME,
+    acp_connector_mcp_servers, cli_connector_tool_args, full_gbot_terminal,
+    native_connector_tool_args, opencode_connector_config_content, with_connector_tools,
+    CODEX_GBOT_CONNECTOR_APPROVAL, CONNECTORS_MCP_SERVER_NAME,
 };
-pub(crate) use revision::bump_tools_revision;
+pub(crate) use revision::{bump_tools_revision, tools_revision};
+pub(crate) use rules::forget_with_prefix as forget_rules_with_prefix;
 // The Session details panel lists the apps of the workspace a session's agent gets.
 pub(crate) use session::bind_caller as bind_connector_agent_caller;
 pub(crate) use session::resolve_cached as resolve_connector_session;

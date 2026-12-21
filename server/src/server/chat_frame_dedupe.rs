@@ -261,6 +261,13 @@ impl ChatFrameMemory {
         }
     }
 
+    /// Drops retained per-chat state once a socket unsubscribes from `chat`, so long-lived remote
+    /// and mobile sockets do not accumulate stale `threads_sent` snapshots or field digests.
+    pub(crate) fn prune(&mut self, chat: &(String, String)) {
+        self.threads_sent.remove(chat);
+        self.sent.remove(chat);
+    }
+
     /// `threads` as this socket sends it: a patch against the list it last carried when the client
     /// asked for patches and the patch is less than half the list's size, else the list itself.
     fn thread_patch(

@@ -30,7 +30,9 @@ pub const GHOSTEX_NOTE: &str = "You are running inside Ghostex. Ghostex can show
 ///
 /// CDXC:AgentGuide 2026-11-26 DECISION:
 /// User: "people DONT read messages. Any report like this MUST go in an inline page and go to pings / needs you for people to read it. Please put this for every user and for your own." A report longer than a few lines goes in a Live page, which waits in Needs you until read (`awaitsSeen`, visual_pages/publish.rs), with a question when something is to decide. Said here because a plain session reads `ghostex agent-guide` only when asked; the guide and the coordinator playbook ("When a report arrives") say the same. Since 2026-12-06 a page that asks nothing waits under Statuses in the Inbox instead of among the pings (CDXC:Coordinators 2026-12-06 in packages/gx-chat-core/src/extras/inbox_statuses.rs), so the note says Statuses.
-pub const NEEDS_YOU_NOTE: &str = "Never ask the user to run or paste a Ghostex command you can run yourself (setup, sign-in, connect, `ghostex settings open`): run it yourself and ask only for the step that needs their hands (Touch ID or fingerprint, approving a prompt, signing in in the browser, scanning a QR, a check by eye); never approve permission, Keychain, pairing or sign-in prompts or type passwords/2FA. When a step can only be done by the user, add it with `ghostex needs-you add \"<what to do>\" [--command \"…\"]` and also list it under Needs you in your reply. When the user must decide, pass each choice as `--answer \"<label>\"` and the one you recommend as `--recommended \"<label>\"`, so they get buttons; never type the choices into --detail (``` blocks there are only for text the user pastes or posts somewhere else). Their answer arrives as \"Q<n>: Done\" (or the answer they picked). If you see it done yourself, run `ghostex needs-you done Q<n>`. Put a long report (results, findings, research, test outcomes, a comparison) in a Live page published with `ghostex show` (`ghostex agent-guide` says how), never in your reply: the user does not read long messages, and a page that asks nothing waits under Statuses in their Inbox until they read it (give it a question when something is theirs to decide, and it waits among their asks). A short status without pictures needs no page: send it with `ghostex needs-you status \"<outcome>\" --detail \"<markdown>\"`, which waits under Statuses like a to-do with a Seen button. Your reply just says it is there.";
+/// CDXC:SessionChat 2026-12-12 DECISION:
+/// User (Live pages Q1412 "A + C"): the start note carries one line, "videos in Live pages are WebM, not MP4", so an agent records or converts to WebM before `ghostex show` has to convert it; it sits with the note's sentence on Live pages.
+pub const NEEDS_YOU_NOTE: &str = "Never ask the user to run or paste a Ghostex command you can run yourself (setup, sign-in, connect, `ghostex settings open`): run it yourself and ask only for the step that needs their hands (Touch ID or fingerprint, approving a prompt, signing in in the browser, scanning a QR, a check by eye); never approve permission, Keychain, pairing or sign-in prompts or type passwords/2FA. When a step can only be done by the user, add it with `ghostex needs-you add \"<what to do>\" [--command \"…\"]` and also list it under Needs you in your reply. When the user must decide, pass each choice as `--answer \"<label>\"` and the one you recommend as `--recommended \"<label>\"`, so they get buttons (keep labels short; `--answer-detail \"<label>=<short description>\"` explains one behind an \"i\" on its button); never type the choices into --detail (``` blocks there are only for text the user pastes or posts somewhere else). Their answer arrives as \"Q<n>: Done\" (or the answer they picked). If you see it done yourself, run `ghostex needs-you done Q<n>`. Put a long report (results, findings, research, test outcomes, a comparison) in a Live page published with `ghostex show` (`ghostex agent-guide` says how), never in your reply: the user does not read long messages, and a page that asks nothing waits under Statuses in their Inbox until they read it (give it a question when something is theirs to decide, and it waits among their asks). Prefer WebM (VP9, Opus sound) for Live pages. Use a separate video file or a direct HTTPS link. A short status without pictures needs no page: send it with `ghostex needs-you status \"<outcome>\" --detail \"<markdown>\"`, which waits under Statuses like a to-do with a Seen button. Your reply just says it is there.";
 
 /// The paragraph after the Needs you one that has agents ask for a secret through Ghostex.
 ///
@@ -40,6 +42,7 @@ pub const NEEDS_YOU_NOTE: &str = "Never ask the user to run or paste a Ghostex c
 /// Ghostex starts learns the verb here instead; threads, which take no note, from their brief
 /// (coordinators/brief.rs `thread_brief`).
 pub const SECRETS_NOTE: &str = "When a task needs a secret only the user has (a password, a sudo password, an API key or token), run `ghostex secret request --label <what> --reason <why>`: the user types it on a private card and you get a private file holding it. Never ask for it in chat.";
+pub const PRIVATE_LINK_NOTE: &str = "A lock link to secret-requests is a private file. Read it only inside the command that needs it. Never print, copy, log or repeat its contents or put the value in arguments.";
 
 /// The paragraph after the Secrets one that has agents start lasting processes where the user sees
 /// them.
@@ -55,7 +58,7 @@ pub const LASTING_PROCESSES_NOTE: &str = "Start anything meant to keep running a
 /// User (Q4347, Q4348 "launch note"): these two rules move out of the user's own global instructions into the note every session gets, so every agent in Ghostex follows them. Ghostex writes the image folder's real path (`<data dir>/i`, which follows `GHOSTEX_HOME` and `XDG_DATA_HOME`), the folder storage_cleanup/images.rs keeps for 60 days.
 fn links_note(images_dir: &Path) -> String {
     format!(
-        "In your replies, link what you made or mention so the user can click it: a file by its absolute path ([label](/abs/path)), a PR, issue, commit or run as a Markdown link with the full URL, never a bare #123, short SHA or plain path. Before you show an image you made, copy it to {}/ with a descriptive name and link that copy, never one in /tmp or a cache.",
+        "In your replies, link what you made or mention so the user can click it: a file by its absolute path ([label](</abs/path>)), a PR, issue, commit or run as a Markdown link with the full URL, never a bare #123, short SHA or plain path. Before you show an image you made, copy it to {}/ with a descriptive name and link that copy, never one in /tmp or a cache.",
         images_dir.display()
     )
 }
@@ -122,9 +125,9 @@ pub(crate) fn ghostex_note_text(browser: PreviewBrowser, images_dir: &Path) -> S
     let links = links_note(images_dir);
     match browser.note_sentence() {
         Some(sentence) => {
-            format!("{GHOSTEX_NOTE} {sentence}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}")
+            format!("{GHOSTEX_NOTE} {sentence}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}")
         }
-        None => format!("{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}"),
+        None => format!("{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}"),
     }
 }
 
@@ -256,7 +259,7 @@ mod tests {
         assert_eq!(
             ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES)),
             format!(
-                "{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{}",
+                "{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{}",
                 links_note(Path::new(IMAGES))
             )
         );

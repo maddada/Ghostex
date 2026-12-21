@@ -113,6 +113,33 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.open_session_chat_file_near(
+            session_id,
+            path,
+            line,
+            column,
+            requested_view,
+            Vec::new(),
+            window,
+            cx,
+        );
+    }
+
+    /// [`Self::open_session_chat_file_for_session`], with `near`: the folders of files the chat's
+    /// tool calls named, where a relative link is looked for after the project and the working
+    /// folder (GitHub #1583).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_session_chat_file_near(
+        &mut self,
+        session_id: TerminalSessionId,
+        path: &str,
+        line: Option<u32>,
+        column: Option<u32>,
+        requested_view: Option<shared_settings::SharedChatFileOpenView>,
+        near: Vec<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let trimmed = path.trim();
         if trimmed.is_empty() || trimmed.chars().count() > GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS {
             return;
@@ -130,7 +157,7 @@ impl GhostexGpuiApp {
             return;
         }
         let context = match self.session_chat_file_resolution_context(session_id) {
-            Ok(context) => context,
+            Ok(context) => context.with_near_folders(near),
             Err(_) => {
                 self.report_session_chat_file_open_failure(
                     "That session's project folder is unavailable.",

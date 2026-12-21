@@ -244,9 +244,11 @@ under `## Unreleased`, which stays as an empty heading:
 **Ghostex X.Y.Z is out.** One sentence listing the headline changes in product words.
 
 ### 📂 Files
+
 - **Bold lead clause stating the change,** then the detail in plain words. Turn it off in Settings > Chat > <Row name>.
 
 ### 🩹 Fixes and polish
+
 - **...**
 ```
 
@@ -276,7 +278,10 @@ House style, from 10.7.0 through 10.9.1:
 - Don't show the section to the user first: write it, commit it, and release.
 
 Before the prepare commit, make sure generated files are current and the
-typecheck passes. The remote `gates` job runs the same checks and blocks
+typecheck passes. Run it after the section is in `CHANGELOG.md`, never
+before: its format check (oxfmt) wants a blank line after each `###` heading,
+and 12.14.0's typecheck passed on Linux only because it ran before the section
+was inserted, so the Mac smoke caught it instead. The remote `gates` job runs the same checks and blocks
 every publish stage when they fail; builds still run and can be reused.
 10.9.0 needed two extra commits regenerating
 `packages/core-ui/styles/shadcn.generated.css` before it dispatched
@@ -318,8 +323,12 @@ does the CLI half (sessions, messages, reply waits, the crash baseline, the
 the GUI presses with the `cua-driver` skill. The steps: any current crash
 checks (none since 11.12.0), threads and coordinators with the latest Claude
 and Codex, a terminal command, a browser search, typing in fields, an inline
-page and the chat box, a model change on both, and (once their text lands)
-a phone step and a Windows and Linux pass. It may restart the app itself. A
+page and the chat box, the Settings pages an extension hides (5.5: Shared
+Chats and Default Apps are hidden on a fresh home by design, so a release's
+smoke brief never lists them among the pages Settings shows), a model change
+on both, and (once their text lands) a phone step and a Windows and Linux
+pass. On a test server, Claude runs on one of the user's saved cswap accounts
+through `scripts/cswap-bridge.sh` (user decision 2026-12-08). It may restart the app itself. A
 crash or a typing failure **stops** the release (fix, rebuild, run every step
 again); every other failed step is a **warning** in the report, and a warning
 does not stop the dispatch. Crash checks stay for three releases. It takes
@@ -549,13 +558,30 @@ while any other exit `0` means only that a job changed state.
   and `*.nupkg` assets on the GitHub release (`windows-update-feed.mjs`).
 - **Android**: `ghostex-android.apk` on the GitHub release, built from the
   `apps/mobile/app` submodule at the dispatched commit.
-- **Google Play (not automatic)**: the Play build is a separate workflow,
-  "Release mobile Android to Google Play" (`release-mobile-android-play.yml`),
-  which builds `ghostex-android-play.aab` without the self-updater and uploads it
-  to a Play track. Skip it while `gh secret list` shows no
-  `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`. Otherwise ask the user which track, then
-  `gh workflow run release-mobile-android-play.yml --ref vX.Y.Z -f version=X.Y.Z -f track=internal -f release_status=completed`
-  (`draft` until the app's first production release is live).
+- **Google Play: only when the Android native side changed** (user decision
+  2026-12-17: "we shouldn't release all apk versions to play store, only when
+  we have a change on the native side that needs new release on play store
+  (since we do RN"). Play users get JavaScript changes over the air like every
+  other phone, so a new Play build is needed only when the Android runtime
+  changed. The Play build is a separate workflow, "Release mobile Android to
+  Google Play" (`release-mobile-android-play.yml`), which builds
+  `ghostex-android-play.aab` without the self-updater. After every stable
+  release, compare the release's Android runtime
+  (`node apps/mobile/app/scripts/ota-runtime-version.js android` in the
+  released checkout) with `androidRuntime` in
+  `tooling/release-mobile/play-store/production.json`, the last build on
+  Play's production track:
+  - **Same runtime**: skip Play and say so in the report in one line ("Play:
+    no native change, stays on X.Y.Z").
+  - **Different runtime**: upload to production without asking:
+    `gh workflow run release-mobile-android-play.yml --ref vX.Y.Z -f version=X.Y.Z -f track=production -f release_status=completed`,
+    watch the run (its log ends "Committed: X.Y.Z is on the production track"),
+    then commit `production.json` with the new version and runtime. Google then
+    reviews it (Play Console > Publishing overview shows "Changes in review";
+    managed publishing is off, so it goes live by itself once approved).
+  Never send a stable release to the `internal` track only: until 17 Dec 2026
+  every upload went there, so Play users stayed on 11.8.0 for weeks. Skip
+  Play while `gh secret list` shows no `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`.
 - **Homebrew**: the official cask is updated by Homebrew's autobump bot, which
   opens the `ghostex X.Y.Z` PR on Homebrew/homebrew-cask (e.g. #291473 for 10.9.1)
   within about half an hour of the release; our workflow no longer opens one (user

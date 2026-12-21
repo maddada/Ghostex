@@ -5,8 +5,8 @@
 //! SEE-ALSO: apps/tray-helper (the helper), server/src/tray/status.rs (`/api/trayStatus`), apps/desktop/src/app/helpers/os_cli/attention_and_menu_bar.rs (the app's own macOS item steps aside).
 
 use std::{
-    io::Write,
-    path::PathBuf,
+    io::{Read, Write},
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -28,6 +28,8 @@ const LAST_RETRY: Duration = Duration::from_secs(300);
 const TRAY_VARIABLE: &str = "GHOSTEX_TRAY";
 /// Overrides where the helper is, for a test build.
 const HELPER_PATH_VARIABLE: &str = "GHOSTEX_TRAY_HELPER";
+/// Rotates `tray-helper.log` to `tray-helper.log.1` once it reaches 4 MiB (Q1709, 2026-12-16).
+const TRAY_LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 struct Running {
     child: Child,
@@ -261,17 +263,14 @@ fn spawn(state: &AppState, binary: &PathBuf) -> std::io::Result<Running> {
         "stateDir": state.paths.app_state_dir,
     });
     let _ = std::fs::create_dir_all(&state.paths.logs_dir);
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(state.paths.logs_dir.join("tray-helper.log"))
-        .ok();
+    let log_path = state.paths.logs_dir.join("tray-helper.log");
+    rotate_tray_log_if_needed(&log_path, 0);
     let mut command = Command::new(binary);
     command
         .arg("run")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(log.map(Stdio::from).unwrap_or_else(Stdio::null));
+        .stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
@@ -284,6 +283,9 @@ fn spawn(state: &AppState, binary: &PathBuf) -> std::io::Result<Running> {
         command.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = command.spawn()?;
+    if let Some(stderr) = child.stderr.take() {
+        spawn_tray_log_writer(stderr, log_path);
+    }
     let mut stdin = child
         .stdin
         .take()
@@ -322,4 +324,50 @@ fn stop_now() {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+fn rotate_tray_log_if_needed(path: &Path, incoming_bytes: u64) {
+    let size = std::fs::metadata(path).map_or(0, |meta| meta.len());
+    if size.saturating_add(incoming_bytes) < TRAY_LOG_MAX_BYTES {
+        return;
+    }
+    let backup = path.with_file_name("tray-helper.log.1");
+    let _ = std::fs::remove_file(&backup);
+    let _ = std::fs::rename(path, &backup);
+}
+
+/// Copies the helper's stderr into `tray-helper.log`, rotating to `.1` at [`TRAY_LOG_MAX_BYTES`]
+/// so long-running daemons never let the file grow without bound.
+fn spawn_tray_log_writer(mut stderr: std::process::ChildStderr, log_path: PathBuf) {
+    let _ = std::thread::Builder::new()
+        .name("tray-log".to_string())
+        .spawn(move || {
+            let mut buffer = [0u8; 8192];
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log_path)
+                .ok();
+            let mut written = std::fs::metadata(&log_path).map_or(0, |meta| meta.len());
+            while let Ok(read) = stderr.read(&mut buffer) {
+                if read == 0 {
+                    break;
+                }
+                if written.saturating_add(read as u64) >= TRAY_LOG_MAX_BYTES {
+                    drop(file.take());
+                    rotate_tray_log_if_needed(&log_path, read as u64);
+                    file = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&log_path)
+                        .ok();
+                    written = std::fs::metadata(&log_path).map_or(0, |meta| meta.len());
+                }
+                if let Some(handle) = file.as_mut() {
+                    if handle.write_all(&buffer[..read]).is_ok() {
+                        written = written.saturating_add(read as u64);
+                    }
+                }
+            }
+        });
 }

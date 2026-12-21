@@ -31,6 +31,9 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
+#[cfg(unix)]
+use ghostex_paths::socket_waker::SocketWaker;
+
 /// The wait between the socket threads and the host thread, in bytes of wire text.
 pub struct InboundBacklog {
     budget: usize,
@@ -52,9 +55,24 @@ struct State {
     abandoned: BTreeSet<u64>,
     /// The host is gone: nobody waits any more.
     closed: bool,
+    /// Socket threads waiting on `poll(2)` for backlog room (`native.rs`).
+    #[cfg(unix)]
+    next_waker_id: u64,
+    #[cfg(unix)]
+    wakers: Vec<(u64, SocketWaker)>,
 }
 
 impl State {
+    #[cfg(unix)]
+    fn wake_waiters(&self) {
+        if !self.closed && self.serving == self.next_ticket {
+            return;
+        }
+        for (_, waker) in &self.wakers {
+            waker.wake();
+        }
+    }
+
     fn fits(&self, budget: usize, bytes: usize) -> bool {
         self.queued == 0 || self.queued.saturating_add(bytes) <= budget
     }
@@ -97,6 +115,8 @@ impl InboundBacklog {
         if let Some(bytes) = state.sizes.pop_front() {
             state.queued -= bytes;
         }
+        #[cfg(unix)]
+        state.wake_waiters();
         drop(state);
         self.room.notify_all();
     }
@@ -107,8 +127,22 @@ impl InboundBacklog {
         state.closed = true;
         state.queued = 0;
         state.sizes.clear();
+        #[cfg(unix)]
+        state.wake_waiters();
         drop(state);
         self.room.notify_all();
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn register_waker(self: &Arc<Self>, waker: SocketWaker) -> BacklogWakerGuard {
+        let mut state = self.lock();
+        let id = state.next_waker_id;
+        state.next_waker_id += 1;
+        state.wakers.push((id, waker));
+        BacklogWakerGuard {
+            backlog: Arc::clone(self),
+            id,
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -163,6 +197,8 @@ impl Place {
         }
         state.take(bytes, self.ticket.take());
         deliver(item);
+        #[cfg(unix)]
+        state.wake_waiters();
         drop(state);
         // The next in line may fit now.
         self.backlog.room.notify_all();
@@ -187,6 +223,8 @@ impl Place {
         }
         state.take(bytes, self.ticket.take());
         deliver();
+        #[cfg(unix)]
+        state.wake_waiters();
         drop(state);
         backlog.room.notify_all();
     }
@@ -206,7 +244,23 @@ impl Drop for Place {
         } else if ticket > state.serving {
             state.abandoned.insert(ticket);
         }
+        #[cfg(unix)]
+        state.wake_waiters();
         drop(state);
         self.backlog.room.notify_all();
+    }
+}
+
+#[cfg(unix)]
+pub(crate) struct BacklogWakerGuard {
+    backlog: Arc<InboundBacklog>,
+    id: u64,
+}
+
+#[cfg(unix)]
+impl Drop for BacklogWakerGuard {
+    fn drop(&mut self) {
+        let mut state = self.backlog.lock();
+        state.wakers.retain(|(id, _)| *id != self.id);
     }
 }

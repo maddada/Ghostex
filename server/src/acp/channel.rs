@@ -307,7 +307,9 @@ pub(crate) async fn send(
         "images": validated_images,
         "interrupt": interrupt,
     });
-    let timeout = if interrupt {
+    // Background compaction may first move the chat onto its summary, which restarts the agent as
+    // an interrupt can.
+    let timeout = if interrupt || super::driver_claude::background_compaction_enabled() {
         Duration::from_secs(45)
     } else {
         Duration::from_secs(20)
@@ -1366,20 +1368,24 @@ pub(crate) async fn switch_to_cli(
         // A chat that lives in Antigravity's private profile stays Native, asleep or running:
         // the interactive agy cannot open it (acp/antigravity_profile.rs `terminal_refusal`).
         if let Some(reason) = super::antigravity_profile::terminal_refusal(&session) {
-            return Ok(Some(reason.to_string()));
+            return Ok((Some(reason.to_string()), None));
         }
         // CDXC:ChatImport 2026-12-05: an imported chat whose history is gone is presented as a
         // Native chat so it opens on its chat (the user's pick "chat first"), which makes the
         // phone offer Switch to Terminal-based on it. It has no agent to switch until its first
         // message hands it over (chat_import/continued.rs), so the switch says so.
         if crate::chat_import::is_read_only_import(&session) {
-            return Ok(Some(
-                "This imported chat continues here once you send it a message in its chat. Its terminal opens after that."
-                    .to_string(),
+            return Ok((
+                Some(
+                    "This imported chat continues here once you send it a message in its chat. Its terminal opens after that."
+                        .to_string(),
+                ),
+                None,
             ));
         }
-        Ok::<_, DomainStateError>(crate::accounts::test_server_home::session_start_refusal(
-            &paths, &session,
+        Ok::<_, DomainStateError>((
+            crate::accounts::test_server_home::session_start_refusal(&paths, &session),
+            native_chat_state_for_telemetry(&pid, &sid, &session),
         ))
     })
     .await
@@ -1387,8 +1393,24 @@ pub(crate) async fn switch_to_cli(
         code: "internalError",
         message: format!("Could not inspect Native session state: {error}"),
     })??;
+    let (hub_refusal, telemetry_chat_state) = hub_refusal;
     if let Some(reason) = hub_refusal {
         return Err(DomainStateError::bad_request(reason));
+    }
+    if let Some(channel) = crate::pi_chat_channel::live(project_id, session_id)
+        .filter(|channel| channel.agent.starts_with("acp:") && !channel.supports("switch_to_cli"))
+    {
+        /*
+        CDXC:SessionChat 2026-12-17 WHY:
+        A running Native host that does not offer the switch (an agent that runs only in Chat View, or a host started by an older Ghostex that is still running) used to fall through to the offline path and answer "The Native host is starting or reconnecting" while the chat worked fine (#1744). Say what is true instead, before the switching flag goes up, so no client shows a switch that never happened.
+        */
+        let family = channel.agent.trim_start_matches("acp:");
+        let message = if super::family_options::supports_terminal_switch(family) {
+            "This chat started before Ghostex was updated, so it can't switch to Terminal yet. Restart the chat, then try again.".to_string()
+        } else {
+            "This agent runs only in Chat View.".to_string()
+        };
+        return Err(DomainStateError::bad_request(message));
     }
     super::pending_switch::cancel(project_id, session_id);
     let _switch_guard = session_switch_lock(project_id, session_id)
@@ -1623,6 +1645,7 @@ pub(crate) async fn switch_to_cli(
             "native_to_terminal",
             telemetry_source,
             telemetry_client,
+            telemetry_chat_state,
         );
     }
 
@@ -1642,6 +1665,35 @@ pub(crate) async fn switch_to_cli(
         "switchedLive": switched_live,
         "nativeSessionId": native_session_id,
     }))
+}
+
+/// What a Native chat is doing as it is switched to Terminal, for `session_mode.switched`'s
+/// `chat_state` (`telemetry::taxonomy::SESSION_MODE_CHAT_STATES`), read before the switch changes
+/// anything. `None` when it is not a Native chat or it is asleep, stopped or a draft.
+fn native_chat_state_for_telemetry(
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+) -> Option<&'static str> {
+    if !super::session_is_acp(session) || crate::agents::session_is_draft(session) {
+        return None;
+    }
+    if super::startup_error::get(project_id, session_id).is_some() {
+        return Some("start_failed");
+    }
+    if crate::presentation::effective_lifecycle_state(session) != "running" {
+        return None;
+    }
+    let host_open = crate::pi_chat_channel::live(project_id, session_id)
+        .is_some_and(|channel| channel.agent.starts_with("acp:"));
+    if !host_open {
+        return Some("starting");
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    match crate::session_lifecycle::session_activity(session, &now).as_str() {
+        "working" => Some("working"),
+        _ => Some("ready"),
+    }
 }
 
 /// Origin of a Terminal -> Native switch attempt so `execute_switch_to_acp` enforces the exact
@@ -2282,6 +2334,7 @@ struct PriorSwitchFields {
     acp_mode: Option<Value>,
     acp_family: Option<Value>,
     approval_level: Option<Value>,
+    approval_level_kept: Option<Value>,
     model_pin: Option<Value>,
 }
 
@@ -2490,6 +2543,9 @@ pub(crate) async fn execute_switch_to_acp(
             approval_level: runtime_settings
                 .get(super::SESSION_ACP_APPROVAL_LEVEL_KEY)
                 .cloned(),
+            approval_level_kept: runtime_settings
+                .get(super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY)
+                .cloned(),
             model_pin: runtime_settings
                 .get(crate::agent_model_pins::SESSION_PIN_KEY)
                 .cloned(),
@@ -2561,22 +2617,31 @@ pub(crate) async fn execute_switch_to_acp(
             );
         }
         let force_ask = crate::coordinators::is_read_only_thread(Some(&runtime_settings))
-            || crate::side_chats::parent_of(&session).is_some()
             || crate::agents::is_gbot_api_chat(Some(&runtime_settings));
         let has_stored_level = runtime_settings
             .get(super::SESSION_ACP_APPROVAL_LEVEL_KEY)
             .and_then(Value::as_str)
             .and_then(super::AcpApprovalLevel::parse)
             .is_some();
+        // Both levels below are kept at later starts instead of following the level settings
+        // (CDXC:NativeApprovals 2026-12-18 in `approval.rs` `saved_level_counts`).
         if force_ask || (!caller_is_user_device && !has_stored_level) {
             runtime_settings.insert(
                 super::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
                 json!(super::AcpApprovalLevel::Ask.as_str()),
             );
+            runtime_settings.insert(
+                super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(),
+                json!(true),
+            );
         } else if let Some(level) = detected_terminal_level.filter(|_| !has_stored_level) {
             runtime_settings.insert(
                 super::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
                 json!(level.as_str()),
+            );
+            runtime_settings.insert(
+                super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(),
+                json!(true),
             );
         }
         runtime_settings.insert(super::SESSION_NON_CLI_ACTIVE_KEY.to_string(), json!(true));
@@ -2648,6 +2713,11 @@ pub(crate) async fn execute_switch_to_acp(
                             &mut rs,
                             super::SESSION_ACP_APPROVAL_LEVEL_KEY,
                             prior.approval_level,
+                        );
+                        restore(
+                            &mut rs,
+                            super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
+                            prior.approval_level_kept,
                         );
                         restore(
                             &mut rs,
@@ -2736,6 +2806,7 @@ pub(crate) async fn execute_switch_to_acp(
             "terminal_to_native",
             telemetry_source,
             telemetry_client,
+            None,
         );
     }
 

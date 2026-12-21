@@ -5,6 +5,12 @@
 # SEE-ALSO: tooling/xtask/src/util.rs (debug_info_environment), which must undo exactly what this file sets.
 [env]
 MACOSX_DEPLOYMENT_TARGET = "15.0"
+# CDXC:SessionChat 2026-12-12 WHY: audiopus_sys (packages/video-convert) otherwise links whatever libopus pkg-config finds, such as Homebrew's libopus.a built for macOS 26+, which breaks the 15.0 deployment target and makes builds differ between computers. This makes it always build libopus from its bundled source with cmake.
+LIBOPUS_NO_PKG = "1"
+# Same, said to the pkg-config crate. audiopus_sys does not declare LIBOPUS_NO_PKG as a build input but does declare this one, so kache replays an old "found via pkg-config" result until it is set.
+OPUS_NO_PKG_CONFIG = "1"
+# CDXC:SessionChat 2026-12-12 WHY: the libopus source bundled with audiopus_sys asks for CMake < 3.5 compatibility, which CMake 4 (Homebrew's current cmake) refuses to configure.
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 
 [profile.dev]
 debug = false

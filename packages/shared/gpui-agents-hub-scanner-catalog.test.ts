@@ -76,6 +76,7 @@ describe('GPUI Agents Hub scanner catalog roots', () => {
       '.pi/agent/settings.json',
       '.pi/agent/skills',
       '.qoder/skills',
+      '.rovo/skills',
       '.rovodev/skills',
       'agents/skills',
       'agents/hooks',

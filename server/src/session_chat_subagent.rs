@@ -246,7 +246,7 @@ pub(crate) async fn handle_read_subagent(
                         | SessionChatTranscriptAgent::Hermes
                         | SessionChatTranscriptAgent::Grok
                 ) || (omp && *a == SessionChatTranscriptAgent::Pi)
-                    // Only Native Cursor keeps its children's transcripts (acp/driver_cursor/subagents.rs).
+                    // Only Native Cursor keeps its children's transcripts (acp/cursor_history.rs).
                     || (*a == SessionChatTranscriptAgent::Cursor && crate::acp::session_is_acp(&session))
             })
             .ok_or_else(|| {
@@ -274,7 +274,7 @@ pub(crate) async fn handle_read_subagent(
         let mut child_effort = None;
         let child = match family {
             SessionChatTranscriptAgent::Cursor => {
-                let record = crate::acp::driver_cursor::resolve_cursor_subagent(&root_id, &selector)?;
+                let record = crate::acp::cursor_history::resolve_cursor_subagent(&root_id, &selector)?;
                 child_model = record.model;
                 ChildTranscript {
                     id: record.id,
@@ -352,7 +352,8 @@ pub(crate) async fn handle_read_subagent(
             _ => claude_child(&root, &selector)?,
         };
         let newest = before_offset.is_none();
-        match read_session_chat_tail_page(family, &child.path, limit, before_offset)? {
+        let page = read_session_chat_tail_page(family, &child.path, limit, before_offset)?;
+        match &*page {
             SessionChatTailPage::NotFound => anyhow::bail!("This subagent's transcript is not available yet."),
             SessionChatTailPage::Page { messages, lifecycle, has_more, before_offset, .. } => {
                 let mut read_model = model::read(&child.path, family)?;
@@ -385,7 +386,7 @@ pub(crate) async fn handle_read_subagent(
                 // `yield` or its exit, so the newest page takes the run its roster row reads.
                 let lifecycle = match family {
                     SessionChatTranscriptAgent::Pi if newest => Some(crate::session_chat_omp_fleet::child_lifecycle(&child.path)?),
-                    _ => lifecycle,
+                    _ => lifecycle.clone(),
                 };
                 if let Some(lifecycle) = lifecycle { result["lifecycle"] = serde_json::to_value(lifecycle)?; }
                 Ok(result)

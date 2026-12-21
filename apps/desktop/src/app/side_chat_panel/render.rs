@@ -2,7 +2,6 @@
 //! shows its chat.
 
 use gpui::AnyElement;
-use gpui::AnyView;
 use gpui::InteractiveElement as _;
 use gpui::IntoElement;
 use gpui::MouseButton;
@@ -38,7 +37,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let pinned = slot.pinned;
-        let is_showing = self.side_chat_tab_on_screen() == Some(tab_id);
+        let is_showing = self.active_side_chat_tab() == Some(tab_id);
         let title = self.side_chat_tab_title(tab_id);
         let icon = TitlebarMode::SideChat.tab_icon();
         let tooltip_title = title.clone();
@@ -96,6 +95,7 @@ impl GhostexGpuiApp {
                 move |_dragged, _offset, _window, cx| {
                     cx.new(|_| ViewTabDragPreview {
                         icon,
+                        image: None,
                         label: preview_label.clone(),
                     })
                 },
@@ -117,7 +117,7 @@ impl GhostexGpuiApp {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(title),
+                        .child(crate::app::screenshot_mode::masked_string(title)),
                 )
                 .child(self.render_view_strip_side_chat_tab_close_button(tab_id, is_showing, cx))
             })
@@ -141,7 +141,7 @@ impl GhostexGpuiApp {
             .size(px(WORKAREA_VIEW_TAB_CLOSE_SIZE))
             .items_center()
             .justify_center()
-            .rounded(px(4.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .cursor_default()
             .when(!is_showing, |this| {
                 this.opacity(0.0)
@@ -215,7 +215,7 @@ impl GhostexGpuiApp {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .child(AnyView::from(view).cached(gpui::StyleRefinement::default().size_full()))
+            .child(Self::cached_native_chat(view))
             .into_any_element()
     }
 }

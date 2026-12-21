@@ -8,7 +8,8 @@ use crate::state::TerminalTailState;
 use crate::wire::ChatRpcMethod;
 
 /// The toast after a copy, which also says what the Send Bug / Feedback form opening next is for.
-const COPIED_TOAST: &str = "Report copied! Paste it into Send Bug / Feedback and send it to us, and it becomes a GitHub issue we can fix.";
+const COPIED_TOAST: &str =
+    "Report copied. Paste it into Send Bug / Feedback and send it, and we can fix it.";
 
 /// CDXC:SessionChat 2026-10-25 DECISION:
 /// User: a "Copy Report" button where the chat shows that the terminal isn't ready "that copies report about the current state so i can fix it", then "show the Send Bug/Feedback screen after copying with Collect more data with agent selected also so people can send the info to us if they want", with "a friendly toast when they copy telling them they can paste and send this report to us to create a github issue about it". Every chat runs this one sequence: the report from gxserver goes to the clipboard, the toast says what to do with it, and the host opens Send Bug / Feedback with the agent switch on (`sendFeedback` with `collectWithAgent`).
@@ -61,10 +62,6 @@ pub fn settle(
 fn report_failed(message: String) -> Effect {
     Effect::Toast {
         level: "error".to_string(),
-        message: if message.is_empty() {
-            "Ghostex could not write the report for this session.".to_string()
-        } else {
-            format!("Ghostex could not write the report: {message}")
-        },
+        message: crate::session::error_card::failure_toast_message("Report not made", &message),
     }
 }

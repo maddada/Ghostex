@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_chat/coordinator_v2_chip.rs

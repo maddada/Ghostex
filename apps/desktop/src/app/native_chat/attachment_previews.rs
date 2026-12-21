@@ -123,6 +123,159 @@ impl NativeChatView {
         (images, index)
     }
 
+    // Q2058 D. Both placements use the same tile. Only the draft owns a
+    // removable text range. The only action on the file is copying its path.
+    pub(super) fn secret_tiles(
+        &self,
+        message: Option<&Value>,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let s = p.scale;
+        let mut tiles = Vec::new();
+        let mut tile = |name: &str, path: &str, range: Option<std::ops::Range<usize>>| {
+            let index = tiles.len();
+            let hover = p.muted.opacity(0.15);
+            let remove_path = path.to_owned();
+            let path = path.to_owned();
+            let name = crate::app::screenshot_mode::masked_string(name.to_owned());
+            let label = div()
+                .id(("secret-file", index))
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap(px(8.0 * s))
+                .chat_cursor_pointer()
+                .child(
+                    div()
+                        .size(px(32.0 * s))
+                        .flex_none()
+                        .flex()
+                        .justify_center()
+                        .items_center()
+                        .rounded(px(6.0 * s))
+                        .bg(p.background)
+                        .child(
+                            gpui::svg()
+                                .path("titlebar/lock.svg")
+                                .size(px(17.0 * s))
+                                .text_color(p.success()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .gap(px(1.0 * s))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_color(p.foreground)
+                                .text_size(px(13.0 * s))
+                                .line_height(px(17.0 * s))
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .text_color(p.muted)
+                                .text_size(px(11.0 * s))
+                                .line_height(px(14.0 * s))
+                                .child("Secret"),
+                        ),
+                )
+                .file_menu(Some(path.clone()), cx)
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.show_reference_menu(path.clone(), event.position(), window, cx);
+                    }),
+                );
+            let mut card = div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .max_w_full()
+                .rounded(px(9.0 * s))
+                .p(px(6.0 * s))
+                .gap(px(6.0 * s))
+                .border_1()
+                .border_color(p.input_border)
+                .bg(p.input)
+                .child(label);
+            if let Some(range) = range {
+                card = card.child(
+                    div()
+                        .id(("remove-secret", index))
+                        .role(gpui::Role::Button)
+                        .aria_label("Remove secret from message")
+                        .size(px(22.0 * s))
+                        .flex_none()
+                        .chat_cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(5.0 * s))
+                        .hover(move |style| style.bg(hover))
+                        .child(
+                            gpui::svg()
+                                .path("titlebar/x.svg")
+                                .size(px(13.0 * s))
+                                .text_color(p.muted),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            if this.composer_references.iter().any(|r| {
+                                r.kind == "secret" && r.range == range && r.path == remove_path
+                            }) {
+                                this.remove_composer_attachment(range.clone(), window, cx);
+                            }
+                        })),
+                );
+            }
+            tiles.push(card);
+        };
+        if let Some(message) = message {
+            for row in message["secretAttachments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                if let (Some(name), Some(path)) = (row["name"].as_str(), row["path"].as_str()) {
+                    tile(name, path, None);
+                }
+            }
+        } else {
+            for r in self
+                .composer_references
+                .iter()
+                .filter(|r| r.kind == "secret")
+            {
+                tile(&r.label, &r.path, Some(r.range.clone()));
+            }
+        }
+        if tiles.is_empty() {
+            return None;
+        }
+        let mut row = div()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0 * s))
+            .children(tiles);
+        if message.is_none() {
+            row = row.px(px(12.0 * s)).pt(px(8.0 * s));
+        } else {
+            if message.is_some_and(|m| m["text"].as_str().is_some_and(|t| !t.trim().is_empty())) {
+                row = row.mt(px(6.0 * s));
+            }
+            if !p.left_aligned() {
+                row = row.justify_end();
+            }
+        }
+        Some(row.into_any_element())
+    }
+
     /// The composer's pasted and dropped image thumbnails, with the uploading tile React showed.
     ///
     /// CDXC:SessionChat 2026-09-18 SEE-ALSO:
@@ -138,9 +291,16 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // An upload whose stand-in the user deleted lands nowhere, so it shows no spinner.
+        let deleted = self
+            .uploading_stand_ins
+            .iter()
+            .filter(|(_, token)| !self.has_stand_in(*token))
+            .count() as u64;
         let pending = self
             .paste_tiles
-            .shown(self.snapshot["pendingAttachments"].as_u64().unwrap_or(0));
+            .shown(self.snapshot["pendingAttachments"].as_u64().unwrap_or(0))
+            .saturating_sub(deleted);
         let active = self.composer_active_image(cx);
         let failed = self.failed_upload_tiles(p, cx);
         self.render_reference_previews(
@@ -162,18 +322,25 @@ impl NativeChatView {
     /// CDXC:Clipboard 2026-11-15 DECISION (issue #618, Q3274 A): never "tap the picture to retry"; Send retries.
     /// SEE-ALSO: apps/mobile/app/src/chat/native/composer/AttachmentPreviews.tsx (`PICTURE_FAILED_WORDS`).
     fn failed_upload_tiles(&self, p: &ChatAppearance, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.failed_uploads.is_empty() {
+        // One whose stand-in the user took out of the chat box is gone with it (Cmd+Z brings both
+        // back); Send forgets it.
+        let shown: Vec<&super::composer_attach::FailedUpload> = self
+            .failed_uploads
+            .iter()
+            .filter(|failed| failed.token.is_none_or(|token| self.has_stand_in(token)))
+            .collect();
+        if shown.is_empty() {
             return Vec::new();
         }
         let s = p.scale;
         let remove = remove_button_look(p);
         let error = p.error();
         let words = super::composer_attach::UPLOAD_FAILED_WORDS;
-        let mut tiles: Vec<AnyElement> = self
-            .failed_uploads
-            .iter()
+        let mut tiles: Vec<AnyElement> = shown
+            .into_iter()
             .map(|failed| {
                 let key = failed.key;
+                let token = failed.token;
                 let (name, picture) = match &failed.upload {
                     super::composer_attach::Upload::Picture(image) => (
                         "Pasted image".to_owned(),
@@ -216,7 +383,7 @@ impl NativeChatView {
                             .border(px(1.5 * s))
                             .border_color(error)
                             .tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                                crate::app::screenshot_mode::tooltip(tooltip.clone())
                                     .build(window, cx)
                             })
                             .when_some(picture, |tile, image| {
@@ -274,7 +441,21 @@ impl NativeChatView {
                                     .text_color(remove.glyph),
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.drop_failed_upload(key, window, cx)
+                                // With a stand-in, the stand-in leaves the text, one undoable
+                                // edit, and the tile with it.
+                                let stand_in = token.and_then(|token| {
+                                    ghostex_gx_chat_core::composer::upload_tokens::find_upload_tokens(
+                                        &this.draft,
+                                    )
+                                    .into_iter()
+                                    .find(|entry| entry.token == token)
+                                });
+                                match stand_in {
+                                    Some(entry) => {
+                                        this.remove_composer_attachment(entry.bytes, window, cx)
+                                    }
+                                    None => this.drop_failed_upload(key, window, cx),
+                                }
                             })),
                     )
                     .into_any_element()
@@ -321,7 +502,7 @@ impl NativeChatView {
             .border_1()
             .border_color(p.input_border)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
             })
             .when_some(
                 match source {
@@ -498,7 +679,7 @@ impl NativeChatView {
                                 .bg(remove.fill)
                                 .hover(move |style| style.visible().bg(remove.hover))
                                 .tooltip(|window, cx| {
-                                    gpui_component::tooltip::Tooltip::new("Mark up")
+                                    crate::app::screenshot_mode::tooltip("Mark up")
                                         .build(window, cx)
                                 })
                                 .child(

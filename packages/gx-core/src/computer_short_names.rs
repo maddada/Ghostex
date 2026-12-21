@@ -2,7 +2,7 @@
 //! made from its full name.
 //!
 //! CDXC:RemoteMachines 2026-12-05 DECISION:
-//! User: "Short computer names for Ghostex AI threads too please and let the user pick those names please". Each computer's Ghostex AI row and Autopilot row read its short name and keep the full name in their tooltip. The name is picked in Settings > Remote (desktop) or beside the computer's icon (phone) and kept by that computer's gxserver (`/api/setComputerShortName`, server/src/computer_icon.rs), so every desktop, web page and phone shows the same one. Unpicked, it is the full name without a trailing " (2)", ".local" or the owner's "Name's " ("Mohamad's MacBook Pro (2)" reads "MacBook Pro"). These are not the two-letter pills of 2026-11-06 (machine_short_names.rs), which no longer show.
+//! User: "Short computer names for Ghostex AI threads too please and let the user pick those names please". Each computer's Ghostex AI row and Autopilot row read its short name and keep the full name in their tooltip. The name is picked in Settings > Devices (desktop) or beside the computer's icon (phone) and kept by that computer's gxserver (`/api/setComputerShortName`, server/src/computer_icon.rs), so every desktop, web page and phone shows the same one. Unpicked, it is the full name without a trailing " (2)", ".local" or the owner's "Name's " ("Mohamad's MacBook Pro (2)" reads "MacBook Pro"). These are not the two-letter pills of 2026-11-06 (machine_short_names.rs), which no longer show.
 //! SEE-ALSO: apps/mobile/app (the phone's copy of [`default_computer_short_name`]), apps/desktop/src/app/gx_store/computer_icons.rs (where the desktop reads each computer's pick).
 
 /// The longest short name, in characters.

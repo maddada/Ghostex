@@ -21,8 +21,12 @@ pub(crate) enum SettingsTabId {
     Updates,
     Experience,
     Chat,
+    /// Chat Box (id `chatBox`) and Chat Transcript (id `chatTranscript`): the chat box's and the
+    /// transcript's rows beside a preview of each (tabs/general/chat_look/), right after Chat.
+    ChatBox,
+    ChatTranscript,
     /// Sidebar (id `sidebarLook`): how the sidebar looks, beside a preview of it
-    /// (tabs/general/sidebar_look/), right before Sidebar & Sessions.
+    /// (tabs/general/sidebar_look/), right before Sessions.
     SidebarLook,
     Sidebar,
     Terminal,
@@ -40,6 +44,10 @@ pub(crate) enum SettingsTabId {
     SizeZoom,
     WindowLayout,
     Integrations,
+    /// Browser Use (id `browserUse`) and Computer Use (id `computerUse`), right after Integrations
+    /// (CDXC:Settings 2026-12-09 at `RAIL_ORDER`).
+    BrowserUse,
+    ComputerUse,
     GrokBot,
     CloudBoxes,
     Extensions,
@@ -48,6 +56,12 @@ pub(crate) enum SettingsTabId {
     Sync,
     Projects,
     Agents,
+    /// Background model (id `backgroundModel`): the small, fast model for automatic and on-demand
+    /// background jobs (tabs/background_model.rs).
+    BackgroundModel,
+    /// Media Gen (id `mediaGen`): image, image-edit, and video generation models, keys, spending
+    /// guardrails, and main computer gallery (tabs/media_gen.rs).
+    MediaGen,
     Accounts,
     /// Coordinators (id `coordinators`): the setup every coordinator shares (tabs/coordinators.rs).
     Coordinators,
@@ -58,10 +72,15 @@ pub(crate) enum SettingsTabId {
     Collab,
     Sharing,
     Secrets,
-    Security,
     Actions,
     OpenTargets,
     Beads,
+    /// Storage (id `storage`): the Storage extension's own page, install and its cleanups
+    /// (tabs/storage.rs, rows in packages/settings-catalog/src/pages/storage.rs).
+    Storage,
+    /// Grok Bot Embed (id `grokWeb`): the Grok Bot view's rows, the Grok Bot Embed built-in
+    /// extension's own page (packages/settings-catalog general/tools.rs `grok_web`).
+    GrokWeb,
     Hotkeys,
     Debugging,
     About,
@@ -69,6 +88,8 @@ pub(crate) enum SettingsTabId {
     Connectors,
     Dictation,
     VoiceAgent,
+    /// The Freefall built-in extension's own page (packages/settings-catalog/src/pages/freefall.rs).
+    Freefall,
 }
 
 /// The icon rail's entries (CDXC:Settings 2026-12-02 and 2026-12-05 below): seven groups, one icon
@@ -83,6 +104,9 @@ pub(crate) enum SettingsTabId {
 ///
 /// CDXC:Settings 2026-12-05 DECISION:
 /// User: "please make these 3 appear without being under a tag in the sidebar. make about appear bottom of the main settings sidebar rail ... i just dont want general to have these 3 basically, they should be outside on the main rail directly instead", and "doesn't make sense we have the voice agent and dictation under 'keys' call them input instead please". The General group is gone: Updates (with its count) and Experience stand on the icon rail by themselves at the top, where General was, and About stands alone at the rail's bottom; picking one opens its page with no page list beside it. The Keys group (Hotkeys, Dictation, Voice Agent) is called Input, on the rail and as its heading. Page ids are unchanged, so saved navigation and deep links keep working. Supersedes the General group and the Keys / Keyboard & voice labels of 2026-12-02.
+///
+/// CDXC:Settings 2026-12-12 DECISION:
+/// User, on the Accounts design review: "i want to move accounts to be a main sidebar page in the settings not sub thing under agents basically", then "implement pls" on the final walkthrough. Accounts stands on the icon rail by itself directly below Agents (no page list beside it); the Agents group (its heading now just "Agents") keeps Agents, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use and Grok Bot. The `accounts` page id is unchanged, so deep links and saved navigation keep working.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RailTier {
     /// Updates on its own, first on the rail.
@@ -97,11 +121,14 @@ pub(crate) enum RailTier {
     Working,
     /// Input: Hotkeys, Dictation, Voice Agent.
     Input,
-    /// Agents, Accounts, Coordinators, Autopilot, Secrets, Integrations, Grok Bot.
+    /// Agents, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer
+    /// Use, Grok Bot.
     AgentsAccounts,
+    /// Accounts on its own, right under Agents (CDXC:Settings 2026-12-12 at `RailTier`).
+    Accounts,
     /// Remote, Sync, Collab, Sharing.
     Connections,
-    /// Notifications, Power & Sleep, Security.
+    /// Notifications, Power & Sleep.
     System,
     /// Extensions catalog and each enabled built-in extension's page.
     Extensions,
@@ -111,13 +138,14 @@ pub(crate) enum RailTier {
 
 impl RailTier {
     /// The rail's entries in order.
-    pub(crate) const ALL: [RailTier; 10] = [
+    pub(crate) const ALL: [RailTier; 11] = [
         RailTier::Updates,
         RailTier::Experience,
         RailTier::Interface,
         RailTier::Working,
         RailTier::Input,
         RailTier::AgentsAccounts,
+        RailTier::Accounts,
         RailTier::Connections,
         RailTier::System,
         RailTier::Extensions,
@@ -129,6 +157,7 @@ impl RailTier {
         match self {
             RailTier::Updates => Some(SettingsTabId::Updates),
             RailTier::Experience => Some(SettingsTabId::Experience),
+            RailTier::Accounts => Some(SettingsTabId::Accounts),
             RailTier::About => Some(SettingsTabId::About),
             _ => None,
         }
@@ -144,6 +173,7 @@ impl RailTier {
             RailTier::Working => "working",
             RailTier::Input => "input",
             RailTier::AgentsAccounts => "agents",
+            RailTier::Accounts => "accounts",
             RailTier::Connections => "connect",
             RailTier::System => "system",
             RailTier::Extensions => "extensions",
@@ -153,7 +183,7 @@ impl RailTier {
     /// The short label shown under the icon in the narrow icon rail.
     pub(crate) fn short_label(self) -> &'static str {
         match self {
-            RailTier::Updates | RailTier::Experience | RailTier::About => {
+            RailTier::Updates | RailTier::Experience | RailTier::Accounts | RailTier::About => {
                 self.single_page().map_or("", SettingsTabId::title)
             }
             RailTier::Interface => "Interface",
@@ -169,11 +199,13 @@ impl RailTier {
     /// The full heading shown at the top of the group's sub-page list.
     pub(crate) fn title(self) -> &'static str {
         match self {
-            RailTier::Updates | RailTier::Experience | RailTier::About => self.short_label(),
+            RailTier::Updates | RailTier::Experience | RailTier::Accounts | RailTier::About => {
+                self.short_label()
+            }
             RailTier::Interface => "Interface",
             RailTier::Working => "Working",
             RailTier::Input => "Input",
-            RailTier::AgentsAccounts => "Agents & accounts",
+            RailTier::AgentsAccounts => "Agents",
             RailTier::Connections => "Connections",
             RailTier::System => "System",
             RailTier::Extensions => "Extensions",
@@ -183,7 +215,7 @@ impl RailTier {
     /// The icon shown for this group in the icon rail.
     pub(crate) fn icon(self) -> &'static str {
         match self {
-            RailTier::Updates | RailTier::Experience | RailTier::About => {
+            RailTier::Updates | RailTier::Experience | RailTier::Accounts | RailTier::About => {
                 self.single_page().map_or("", SettingsTabId::icon)
             }
             RailTier::Interface => "modals/settings/palette.svg",
@@ -201,7 +233,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 43] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 51] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -212,11 +244,14 @@ impl SettingsTabId {
         SettingsTabId::SidebarLook,
         SettingsTabId::Sidebar,
         SettingsTabId::Chat,
+        // CDXC:Settings 2026-12-10 DECISION (Q1151, in the settings catalog's general/chat.rs `chat_box`): Chat Box and Chat Transcript sit right after Chat.
+        SettingsTabId::ChatBox,
+        SettingsTabId::ChatTranscript,
         SettingsTabId::Boosts,
         SettingsTabId::Terminal,
         SettingsTabId::FilesLinks,
         // CDXC:Settings 2026-11-26 DECISION:
-        // User (Q5021-Q5023, #762): a Settings > Browser page gathers the Browser's settings, in the Working group right after Files & Links: Let agents open and switch pages without asking (new, `agentPagesOpenWithoutAsking`) and Agents open pages in; Open links in and Open session links in (from Files & Links > Browser); Show pages in their own row and Reload open pages on launch (from Files & Links > Browser), and Browser sleeps after (from Power & Sleep > Auto Sleep, whose Views auto sleep after still sets it); the Chromium runtime (CEF) row (from Integrations > Embedded browser, which keeps a line pointing here because the runtime also serves the VS Code view, website views and HTML in Files); and this window's workspace's Browser sign-ins and Site permissions (Workspaces keeps them for every workspace). The Grok Bot rows stay on Files & Links. It is a catalog group like the other General pages (packages/settings-catalog/src/general/browser.rs), so search, the Help files and `initialTab`/`initialSection: "browser"` reach it.
+        // User (Q5021-Q5023, #762): a Settings > Browser page gathers the Browser's settings, in the Working group right after Files & Links: Let agents open and switch pages without asking (new, `agentPagesOpenWithoutAsking`) and Agents open pages in; Open links in and Open session links in (from Files & Links > Browser); Show pages in their own row and Reload open pages on launch (from Files & Links > Browser), and Browser sleeps after (from Power & Sleep > Auto Sleep, whose Views auto sleep after still sets it); the Chromium runtime (CEF) row (from Integrations > Embedded browser, which keeps a line pointing here because the runtime also serves the VS Code view, website views and HTML in Files); and this window's workspace's Browser sign-ins and Site permissions (Workspaces keeps them for every workspace). The Grok Bot rows stay on Files & Links (superseded 2026-12-10: they are the Grok Bot Embed extension's own page, CDXC:Settings in the catalog's general/tools.rs `grok_web`). It is a catalog group like the other General pages (packages/settings-catalog/src/general/browser.rs), so search, the Help files and `initialTab`/`initialSection: "browser"` reach it.
         SettingsTabId::Browser,
         // CDXC:Browser 2026-12-06 DECISION:
         // User (#1261): "This settings page needs to be next to the browser-related pages, like files and links. We can have one there called \"Browser Profiles\"". Its rows are packages/settings-catalog/src/pages/browser_profiles.rs; the page is tabs/browser_profiles.rs.
@@ -226,23 +261,28 @@ impl SettingsTabId {
         SettingsTabId::Dictation,
         SettingsTabId::VoiceAgent,
         SettingsTabId::Agents,
-        SettingsTabId::Accounts,
-        // CDXC:Coordinators 2026-12-04 DECISION: User (Q401): "A Coordinators page in Settings, under Agents and accounts", after Accounts.
+        SettingsTabId::BackgroundModel,
+        SettingsTabId::MediaGen,
+        // CDXC:Coordinators 2026-12-04 DECISION: User (Q401): "A Coordinators page in Settings, under Agents and accounts", after Accounts (since 2026-12-12 Accounts stands on the rail by itself below the Agents group, CDXC:Settings at `RailTier`, so Coordinators follows Agents).
         SettingsTabId::Coordinators,
         // CDXC:Permissions 2026-12-06 DECISION: the design page puts Permissions under Agents & accounts, between Agents and Autopilot (Coordinators keeps its place after Accounts). User: "I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for".
         SettingsTabId::Permissions,
         SettingsTabId::Autopilot,
         SettingsTabId::Secrets,
         SettingsTabId::Integrations,
+        // CDXC:Settings 2026-12-09 DECISION:
+        // User (Q998): "i want a separate page called \"Browser Use\" and a separate page called \"Computer Use\". Each just specific to installing/managing/and other settins related to that feature specifically since those 2 are super important". Both come out of Integrations and sit right after it: Browser Use holds OpenCode Browse (your own Chrome, which the Browser's Lend to Agent menu opens) and the Embedded browser section; Computer Use holds Fast Computer Use (Cua Driver) and SpaceO with their permissions. Integrations keeps Floating Capture, the Ghostex CLI, Agent skills and Tools, and a picked remote machine's integrations. The rows are packages/settings-catalog/src/pages/browser_use.rs and computer_use.rs; the pages are tabs/integrations.rs, which draws all three (`IntegrationsTab::tab`).
+        SettingsTabId::BrowserUse,
+        SettingsTabId::ComputerUse,
         // CDXC:GrokBot 2026-11-19 DECISION: User (Q4206): Grok Bot is "a new page in settings below integrations", the Grok Bot Integration built-in extension's own page; it stays listed while the extension is off, to show the switch that turns it back on (official_extensions.rs).
         SettingsTabId::GrokBot,
+        SettingsTabId::Accounts,
         SettingsTabId::Remote,
         SettingsTabId::Sync,
         SettingsTabId::Collab,
         SettingsTabId::Sharing,
         SettingsTabId::Notifications,
         SettingsTabId::PowerSleep,
-        SettingsTabId::Security,
         SettingsTabId::Extensions,
         SettingsTabId::Workspaces,
         SettingsTabId::CloudBoxes,
@@ -250,6 +290,11 @@ impl SettingsTabId {
         SettingsTabId::Actions,
         SettingsTabId::OpenTargets,
         SettingsTabId::Beads,
+        SettingsTabId::Storage,
+        // CDXC:Settings 2026-12-10 DECISION (in the settings catalog's general/tools.rs `grok_web`): the Grok Bot Embed extension's own page, listed while it is on.
+        SettingsTabId::GrokWeb,
+        // CDXC:Freefall 2026-12-15 DECISION: User: "i want it to have settings page under extensions for configuring stuff like which model etc". Listed while the Freefall extension is on (`settingsPages` in official_extensions.rs).
+        SettingsTabId::Freefall,
         SettingsTabId::OsIntegration,
         SettingsTabId::Debugging,
         SettingsTabId::About,
@@ -261,13 +306,16 @@ impl SettingsTabId {
     /// CDXC:VoiceMode 2026-10-25 DECISION:
     /// User: "voice agent needs to be moved under extensions in the sidebar of the settings of the gpui app too". Voice agent is the group's first page now that the voice agent is a built-in extension (official_extensions.rs). Deep links (`initialTab: "voiceAgent"`, the voice panel's Open Settings, `ghostex settings open --tab voiceAgent`) open the group like any page in it.
     /// CDXC:VoiceMode 2026-11-08 DECISION: User: "we need to call Voice page in settings "Dictation" and have "Voice Agent" as a separate page"; Q1710: Voice Agent sits right under Dictation, both in the App tier after Power & Sleep. Dictation has the new `dictation` id and `voice` opens it; Voice Agent keeps `voiceAgent` and leaves the rail while its extension is off (`settingsPages` in official_extensions.rs), since Dictation now holds the keys it needs and the Dictation history. Supersedes Q1269's single Voice page (2026-11-05) and the 2026-10-25 move under Extensions. The two pages sit in the rail's Input group (Keyboard & voice until 2026-12-05), after Hotkeys (CDXC:Settings 2026-11-11 at `RailTier`), Voice Agent still right under Dictation.
-    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 8] = [
+    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 11] = [
         SettingsTabId::Workspaces,
         SettingsTabId::CloudBoxes,
         SettingsTabId::Connectors,
         SettingsTabId::Actions,
         SettingsTabId::OpenTargets,
         SettingsTabId::Beads,
+        SettingsTabId::Storage,
+        SettingsTabId::GrokWeb,
+        SettingsTabId::Freefall,
         SettingsTabId::OsIntegration,
         SettingsTabId::Debugging,
     ];
@@ -294,6 +342,8 @@ impl SettingsTabId {
             | SettingsTabId::SidebarLook
             | SettingsTabId::Sidebar => RailTier::Interface,
             SettingsTabId::Chat
+            | SettingsTabId::ChatBox
+            | SettingsTabId::ChatTranscript
             | SettingsTabId::Terminal
             | SettingsTabId::FilesLinks
             | SettingsTabId::Browser
@@ -303,21 +353,23 @@ impl SettingsTabId {
             SettingsTabId::Hotkeys | SettingsTabId::Dictation | SettingsTabId::VoiceAgent => {
                 RailTier::Input
             }
+            SettingsTabId::Accounts => RailTier::Accounts,
             SettingsTabId::Agents
-            | SettingsTabId::Accounts
+            | SettingsTabId::BackgroundModel
+            | SettingsTabId::MediaGen
             | SettingsTabId::Coordinators
             | SettingsTabId::Permissions
             | SettingsTabId::Autopilot
             | SettingsTabId::Secrets
             | SettingsTabId::Integrations
+            | SettingsTabId::BrowserUse
+            | SettingsTabId::ComputerUse
             | SettingsTabId::GrokBot => RailTier::AgentsAccounts,
             SettingsTabId::Remote
             | SettingsTabId::Sync
             | SettingsTabId::Collab
             | SettingsTabId::Sharing => RailTier::Connections,
-            SettingsTabId::Notifications | SettingsTabId::PowerSleep | SettingsTabId::Security => {
-                RailTier::System
-            }
+            SettingsTabId::Notifications | SettingsTabId::PowerSleep => RailTier::System,
             SettingsTabId::Extensions
             | SettingsTabId::Workspaces
             | SettingsTabId::CloudBoxes
@@ -325,6 +377,9 @@ impl SettingsTabId {
             | SettingsTabId::Actions
             | SettingsTabId::OpenTargets
             | SettingsTabId::Beads
+            | SettingsTabId::Storage
+            | SettingsTabId::GrokWeb
+            | SettingsTabId::Freefall
             | SettingsTabId::OsIntegration
             | SettingsTabId::Debugging => RailTier::Extensions,
         }
@@ -335,6 +390,8 @@ impl SettingsTabId {
         match self {
             SettingsTabId::Experience => Some("experience"),
             SettingsTabId::Chat => Some("chat"),
+            SettingsTabId::ChatBox => Some("chatBox"),
+            SettingsTabId::ChatTranscript => Some("chatTranscript"),
             SettingsTabId::SidebarLook => Some("sidebarLook"),
             SettingsTabId::Sidebar => Some("sidebar"),
             SettingsTabId::Terminal => Some("terminal"),
@@ -342,6 +399,7 @@ impl SettingsTabId {
             SettingsTabId::FilesLinks => Some("tools"),
             SettingsTabId::Browser => Some("browser"),
             SettingsTabId::PowerSleep => Some("system"),
+            SettingsTabId::GrokWeb => Some("grokWeb"),
             _ => None,
         }
     }
@@ -364,6 +422,8 @@ impl SettingsTabId {
             SettingsTabId::Updates => "updates",
             SettingsTabId::Experience => "experience",
             SettingsTabId::Chat => "chat",
+            SettingsTabId::ChatBox => "chatBox",
+            SettingsTabId::ChatTranscript => "chatTranscript",
             SettingsTabId::SidebarLook => "sidebarLook",
             SettingsTabId::Sidebar => "sidebar",
             SettingsTabId::Terminal => "terminal",
@@ -377,6 +437,8 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "sizeZoom",
             SettingsTabId::WindowLayout => "windowLayout",
             SettingsTabId::Integrations => "integrations",
+            SettingsTabId::BrowserUse => "browserUse",
+            SettingsTabId::ComputerUse => "computerUse",
             SettingsTabId::GrokBot => "grokBot",
             SettingsTabId::CloudBoxes => "cloudBoxes",
             SettingsTabId::Extensions => "extensions",
@@ -385,6 +447,8 @@ impl SettingsTabId {
             SettingsTabId::Sync => "sync",
             SettingsTabId::Projects => "projects",
             SettingsTabId::Agents => "agents",
+            SettingsTabId::BackgroundModel => "backgroundModel",
+            SettingsTabId::MediaGen => "mediaGen",
             SettingsTabId::Accounts => "accounts",
             SettingsTabId::Coordinators => "coordinators",
             SettingsTabId::Permissions => "permissions",
@@ -393,10 +457,11 @@ impl SettingsTabId {
             SettingsTabId::Collab => "collab",
             SettingsTabId::Sharing => "sharing",
             SettingsTabId::Secrets => "secrets",
-            SettingsTabId::Security => "security",
             SettingsTabId::Actions => "actions",
             SettingsTabId::OpenTargets => "openTargets",
             SettingsTabId::Beads => "beads",
+            SettingsTabId::Storage => "storage",
+            SettingsTabId::GrokWeb => "grokWeb",
             SettingsTabId::Hotkeys => "hotkeys",
             SettingsTabId::Debugging => "debugging",
             SettingsTabId::About => "about",
@@ -404,6 +469,7 @@ impl SettingsTabId {
             SettingsTabId::Connectors => "connectors",
             SettingsTabId::Dictation => "dictation",
             SettingsTabId::VoiceAgent => "voiceAgent",
+            SettingsTabId::Freefall => "freefall",
         }
     }
 
@@ -418,17 +484,36 @@ impl SettingsTabId {
         if id == "voice" {
             return Some(SettingsTabId::Dictation);
         }
+        // CDXC:Permissions 2026-12-08 DECISION: the user (Q795) merged Security into one Permissions page; its rows are a section group at the bottom of Permissions (tabs/security.rs). The old `security` id (saved navigation, `ghostex settings open --tab security`, the bell's security rows, older phones and links) opens Permissions.
+        if id == "security" {
+            return Some(SettingsTabId::Permissions);
+        }
         Self::RAIL_ORDER.into_iter().find(|tab| tab.id() == id)
     }
 
+    /// A product-state label drawn beside the page's title and its search result ("Beta").
+    ///
+    /// CDXC:Connectors 2026-12-11 DECISION: the user asked to mark the Connectors page and the Connectors Hub as Beta for now: a Beta badge beside its title in Settings, its Settings search row and the phone's Connectors screen.
+    pub(crate) fn badge(self) -> Option<&'static str> {
+        match self {
+            SettingsTabId::Connectors => Some("Beta"),
+            _ => None,
+        }
+    }
+
     /// The rail label.
+    ///
+    /// CDXC:Settings 2026-12-08 DECISION:
+    /// The user picked new page names on the Settings page names review (thread G44xk): Sidebar & Sessions is Sessions, Collab is Shared Chats, Sharing is Share Links and OS Integration is Default Apps. Only the names changed: the stored ids (`sidebar`, `collab`, `sharing`, `osIntegration`) stay, so saved navigation, `ghostex settings open --tab <id>`, deep links and older phones keep working.
     pub(crate) fn title(self) -> &'static str {
         match self {
             SettingsTabId::Updates => "Updates",
             SettingsTabId::Experience => "Experience",
             SettingsTabId::Chat => "Chat",
+            SettingsTabId::ChatBox => "Chat Box",
+            SettingsTabId::ChatTranscript => "Chat Transcript",
             SettingsTabId::SidebarLook => "Sidebar",
-            SettingsTabId::Sidebar => "Sidebar & Sessions",
+            SettingsTabId::Sidebar => "Sessions",
             SettingsTabId::Terminal => "Terminal",
             SettingsTabId::Notifications => "Notifications",
             SettingsTabId::FilesLinks => "Files & Links",
@@ -441,26 +526,31 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "Size & Zoom",
             SettingsTabId::WindowLayout => "Window & Layout",
             SettingsTabId::Integrations => "Integrations",
+            SettingsTabId::BrowserUse => "Browser Use",
+            SettingsTabId::ComputerUse => "Computer Use",
             SettingsTabId::GrokBot => "Grok Bot",
             SettingsTabId::CloudBoxes => "Cloud Boxes",
             SettingsTabId::Extensions => "Extensions",
-            SettingsTabId::OsIntegration => "OS Integration",
-            SettingsTabId::Remote => "Remote",
+            SettingsTabId::OsIntegration => "Default Apps",
+            SettingsTabId::Remote => "Devices",
             SettingsTabId::Sync => "Sync",
             SettingsTabId::Projects => "Projects",
             SettingsTabId::Agents => "Agents",
+            SettingsTabId::BackgroundModel => "Background model",
+            SettingsTabId::MediaGen => "Media Gen",
             SettingsTabId::Accounts => "Accounts",
             SettingsTabId::Coordinators => "Coordinators",
             SettingsTabId::Permissions => "Permissions",
             SettingsTabId::Autopilot => "Autopilot",
             SettingsTabId::Boosts => "Boosts",
-            SettingsTabId::Collab => "Collab",
-            SettingsTabId::Sharing => "Sharing",
+            SettingsTabId::Collab => "Shared Chats",
+            SettingsTabId::Sharing => "Share Links",
             SettingsTabId::Secrets => "Secrets",
-            SettingsTabId::Security => "Security",
             SettingsTabId::Actions => "Actions",
             SettingsTabId::OpenTargets => "Open In",
             SettingsTabId::Beads => "Beads",
+            SettingsTabId::Storage => "Storage",
+            SettingsTabId::GrokWeb => "Grok Bot Embed",
             SettingsTabId::Hotkeys => "Hotkeys",
             SettingsTabId::Debugging => "Debugging",
             SettingsTabId::About => "About",
@@ -468,6 +558,7 @@ impl SettingsTabId {
             SettingsTabId::Connectors => "Connectors",
             SettingsTabId::Dictation => "Dictation",
             SettingsTabId::VoiceAgent => "Voice Agent",
+            SettingsTabId::Freefall => "Freefall",
         }
     }
 
@@ -477,6 +568,8 @@ impl SettingsTabId {
             SettingsTabId::Updates => "modals/settings/circle-arrow-up.svg",
             SettingsTabId::Experience => "modals/settings/adjustments-horizontal.svg",
             SettingsTabId::Chat => "modals/settings/message-circle.svg",
+            SettingsTabId::ChatBox => "titlebar/send.svg",
+            SettingsTabId::ChatTranscript => "titlebar/messages.svg",
             SettingsTabId::SidebarLook => "titlebar/layout-sidebar-left-expand.svg",
             SettingsTabId::Sidebar => "modals/settings/layout-sidebar.svg",
             SettingsTabId::Terminal => "modals/settings/terminal-2.svg",
@@ -491,6 +584,8 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "modals/settings/arrows-maximize.svg",
             SettingsTabId::WindowLayout => "modals/settings/browser.svg",
             SettingsTabId::Integrations => "modals/settings/tools.svg",
+            SettingsTabId::BrowserUse => "modals/settings/browser.svg",
+            SettingsTabId::ComputerUse => "modals/settings/device-laptop.svg",
             SettingsTabId::GrokBot => "agent-icons/grok-build.svg",
             SettingsTabId::CloudBoxes => "modals/settings/box.svg",
             SettingsTabId::Extensions => "modals/settings/puzzle.svg",
@@ -499,6 +594,8 @@ impl SettingsTabId {
             SettingsTabId::Sync => "modals/settings/refresh.svg",
             SettingsTabId::Projects => "modals/settings/folder-open.svg",
             SettingsTabId::Agents => "modals/settings/code-dots.svg",
+            SettingsTabId::BackgroundModel => "modals/settings/bolt.svg",
+            SettingsTabId::MediaGen => "modals/settings/photo.svg",
             SettingsTabId::Accounts => "modals/settings/users.svg",
             SettingsTabId::Coordinators => "modals/settings/sitemap.svg",
             SettingsTabId::Permissions => "modals/settings/barrier-block.svg",
@@ -507,10 +604,11 @@ impl SettingsTabId {
             SettingsTabId::Collab => "modals/settings/users-group.svg",
             SettingsTabId::Sharing => "titlebar/link.svg",
             SettingsTabId::Secrets => "modals/settings/key.svg",
-            SettingsTabId::Security => "modals/settings/shield-check.svg",
             SettingsTabId::Actions => "modals/settings/player-play.svg",
             SettingsTabId::OpenTargets => "modals/settings/external-link.svg",
             SettingsTabId::Beads => "titlebar/route.svg",
+            SettingsTabId::Storage => "titlebar/database.svg",
+            SettingsTabId::GrokWeb => "agent-icons/grok-build.svg",
             SettingsTabId::Hotkeys => "modals/settings/keyboard.svg",
             SettingsTabId::Debugging => "modals/settings/bug.svg",
             SettingsTabId::About => "modals/settings/info-circle.svg",
@@ -518,6 +616,7 @@ impl SettingsTabId {
             SettingsTabId::Connectors => "modals/settings/plug-connected.svg",
             SettingsTabId::Dictation => "modals/settings/microphone.svg",
             SettingsTabId::VoiceAgent => "titlebar/headset.svg",
+            SettingsTabId::Freefall => "titlebar/parachute.svg",
         }
     }
 }
@@ -550,11 +649,19 @@ pub(crate) struct SettingsOpenRequest {
     /// The agent (`claude`, `codex`) whose accounts the Accounts page opens on: an account
     /// toast's Open Accounts button (`GpuiAppToastAction::OpenAccounts`).
     pub(crate) initial_accounts_provider: Option<String>,
+    /// The chat which opened Settings, and a local destination for Start chatting.
+    pub(crate) account_chat: Option<super::tabs::accounts::current_chat::CurrentChat>,
+    pub(crate) account_launch_group: Option<String>,
     /// The saved account whose sign-in starts as the Accounts page opens.
     pub(crate) initial_accounts_reconnect: Option<String>,
+    /// The saved account whose page the Accounts page opens on, with no sign-in started: the
+    /// usage pop-up's computer rows (their settings button).
+    pub(crate) initial_accounts_account: Option<String>,
     /// The voice agent key field (`xai`, `openai`) Voice agent focuses on arrival: Dictate's Add
     /// key / Check key (`native_chat/dictation.rs` `open_voice_agent_key`).
     pub(crate) initial_voice_agent_key: Option<String>,
+    /// Dictation opens with Install Hex's dialog up: the Dictate card's Install Hex button.
+    pub(crate) initial_hex_install: bool,
     pub(crate) initial_custom_view_id: Option<String>,
     /// The Extensions page tab to open on (`initialExtensionsTab`, a `PageTab` id such as
     /// `panelsMenus`): the header ⋯ menu's Customize header buttons row.
@@ -624,7 +731,16 @@ impl SettingsOpenRequest {
                 |section| {
                     matches!(
                         section.as_str(),
-                        "easyConnect" | "tailscale" | "addComputer" | "addComputerSsh"
+                        "easyConnect"
+                            | "tailscale"
+                            | "addComputer"
+                            | "addComputerSsh"
+                            | "remoteScreen"
+                            | "advancedRemote"
+                            | "remoteMachines"
+                            | "currentMachine"
+                            | "remoteAdvanced"
+                            | "manage"
                     )
                 },
             ),
@@ -634,10 +750,15 @@ impl SettingsOpenRequest {
                 .filter(|id| !id.trim().is_empty()),
             initial_accounts_provider: optional_text(message, "initialAccountsProvider")
                 .filter(|provider| provider == "claude" || provider == "codex"),
+            account_chat: None,
+            account_launch_group: None,
             initial_accounts_reconnect: optional_text(message, "initialAccountsReconnect")
+                .filter(|id| !id.trim().is_empty()),
+            initial_accounts_account: optional_text(message, "initialAccountsAccount")
                 .filter(|id| !id.trim().is_empty()),
             initial_voice_agent_key: optional_text(message, "initialVoiceAgentKey")
                 .filter(|provider| provider == "xai" || provider == "openai"),
+            initial_hex_install: message["initialHexInstall"] == true,
             initial_custom_view_id: optional_text(message, "initialCustomViewId"),
             initial_extensions_tab: optional_text(message, "initialExtensionsTab")
                 .filter(|tab| super::tabs::extensions::page_tabs::PageTab::from_id(tab).is_some()),
@@ -657,6 +778,28 @@ impl SettingsOpenRequest {
     pub(crate) fn requested_tab(&self) -> SettingsTabId {
         self.initial_tab.unwrap_or(SettingsTabId::Chat)
     }
+}
+
+/// What the Default agent row asks for before it reads the facts again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DefaultAgentAction {
+    Read,
+    /// The setting was just picked in the row: it is the choice again where a chat's pick had
+    /// taken over ("one choice for every project").
+    Picked,
+    /// Every project and Space forgets its own pick.
+    UseEverywhere,
+}
+
+/// What the Default agent row shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DefaultAgentFacts {
+    /// The agent a project without its own pick starts now.
+    pub(crate) current: Option<String>,
+    /// The names of the projects (or Spaces) that keep starting another agent than the default.
+    pub(crate) others: Vec<String>,
+    /// `others` are Spaces: Remember the agent you pick is Per Space.
+    pub(crate) others_are_spaces: bool,
 }
 
 /// What the Settings modal asks the app to do. The native twin of the React modal's props
@@ -701,7 +844,7 @@ pub(crate) enum SettingsModalCommand {
     },
     /// Approves approval request `id` of this computer's gxserver for the owner: the system
     /// prompt (Touch ID / Windows Hello / polkit), then the signed approval (the app's
-    /// `owner_security`, GitHub #495). Settings > Remote's Approve on a waiting phone or computer.
+    /// `owner_security`, GitHub #495). Settings > Devices's Approve on a waiting phone or computer.
     ApproveRequest { id: String, reply: GxserverRpcReply },
     /// [`Self::GxserverRpc`] sent to a connected remote machine's gxserver through its tunnel
     /// (`remote_conn/settings_rpc.rs`): Settings > Agents and Integrations with that machine picked.
@@ -711,6 +854,12 @@ pub(crate) enum SettingsModalCommand {
         params: Value,
         timeout: std::time::Duration,
         reply: GxserverRpcReply,
+    },
+    /// The agent new chats start with and the projects that keep another one, for Settings > Agents
+    /// > Default agent, after doing `action` (gx_store/default_agent.rs).
+    DefaultAgent {
+        action: DefaultAgentAction,
+        reply: Box<dyn FnOnce(DefaultAgentFacts, &mut gpui::App)>,
     },
     /// Writes `text` to the clipboard with the app's copy feedback (`playCopySound` and the
     /// "Copied!" bubble) the React copy buttons gave.
@@ -777,8 +926,8 @@ mod tests {
         }
     }
 
-    /// CDXC:Settings 2026-12-05: the icon rail's entries in order, each one unbroken run in
-    /// `RAIL_ORDER`: Updates and Experience alone on top, About alone at the bottom, and Extensions
+    /// CDXC:Settings 2026-12-05 and 2026-12-12: the icon rail's entries in order, each one unbroken run in
+    /// `RAIL_ORDER`: Updates and Experience alone on top, Accounts alone below Agents, About alone at the bottom, and Extensions
     /// holding the catalog page first followed by the eight extension-owned pages.
     #[test]
     fn rail_lists_the_top_pages_then_five_groups_then_extensions() {
@@ -811,7 +960,7 @@ mod tests {
                         "Size & Zoom",
                         "Window & Layout",
                         "Sidebar",
-                        "Sidebar & Sessions"
+                        "Sessions"
                     ]
                 ),
                 (
@@ -819,6 +968,8 @@ mod tests {
                     "Working",
                     vec![
                         "Chat",
+                        "Chat Box",
+                        "Chat Transcript",
                         "Boosts",
                         "Terminal",
                         "Files & Links",
@@ -834,28 +985,28 @@ mod tests {
                 ),
                 (
                     "Agents",
-                    "Agents & accounts",
+                    "Agents",
                     vec![
                         "Agents",
-                        "Accounts",
+                        "Background model",
+                        "Media Gen",
                         "Coordinators",
                         "Permissions",
                         "Autopilot",
                         "Secrets",
                         "Integrations",
+                        "Browser Use",
+                        "Computer Use",
                         "Grok Bot"
                     ]
                 ),
+                ("Accounts", "Accounts", vec!["Accounts"]),
                 (
                     "Connect",
                     "Connections",
-                    vec!["Remote", "Sync", "Collab", "Sharing"]
+                    vec!["Devices", "Sync", "Shared Chats", "Share Links"]
                 ),
-                (
-                    "System",
-                    "System",
-                    vec!["Notifications", "Power & Sleep", "Security"]
-                ),
+                ("System", "System", vec!["Notifications", "Power & Sleep"]),
                 (
                     "Extensions",
                     "Extensions",
@@ -867,7 +1018,9 @@ mod tests {
                         "Actions",
                         "Open In",
                         "Beads",
-                        "OS Integration",
+                        "Storage",
+                        "Grok Bot Embed",
+                        "Default Apps",
                         "Debugging"
                     ]
                 ),

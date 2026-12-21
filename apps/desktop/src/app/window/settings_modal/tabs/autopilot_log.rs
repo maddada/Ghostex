@@ -1,12 +1,14 @@
 //! Settings > Autopilot's summary (what it did since it went on) and its log (every decision,
-//! newest first), from the same `/api/autopilot` answer as the rest of the page (autopilot.rs).
+//! newest first, in a dialog from the Log row's Open log), from the same `/api/autopilot` answer as the rest of the page (autopilot.rs).
 use super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_section,
+    ButtonVariant, ListItemStatus, open_log_dialog, settings_button, settings_list_item,
+    settings_log_dialog, settings_log_row, settings_section,
 };
 use super::super::palette::SettingsPalette;
 use super::autopilot::{AutopilotTab, LOG_PAGE, list, padded_text, text, when};
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement as _, Styled as _, div, px,
+    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement as _, Styled as _, Window,
+    div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
@@ -94,7 +96,8 @@ impl AutopilotTab {
         )
     }
 
-    /// Every decision, newest first: the session, what Autopilot saw, what it did, and when.
+    /// The Log row: the newest decision, and Open log for all of them (CDXC:Settings 2026-12-09 in
+    /// fields/log_dialog.rs).
     pub(super) fn log_section(
         &mut self,
         p: &SettingsPalette,
@@ -102,70 +105,115 @@ impl AutopilotTab {
     ) -> Option<Div> {
         let view = self.view.clone()?;
         let log = list(&view, "log");
-        let mut rows: Vec<AnyElement> = Vec::new();
-        rows.push(padded_text(
-            p,
-            &[
-                ("Kept 30 days. Also in ", false),
-                ("ghostex autopilot log", true),
-                (".", false),
-            ],
-        ));
-        if log.is_empty() {
-            rows.push(padded_text(
-                p,
-                &[(
-                    "Nothing yet. Each time Autopilot acts on a session, or leaves one for you, it shows here.",
-                    false,
-                )],
-            ));
-        }
-        for entry in &log {
-            let status = match entry["outcome"].as_str() {
-                Some("done") => ListItemStatus::Success,
-                _ => ListItemStatus::Warning,
-            };
-            let detail = v_flex()
-                .gap(px(2.0))
-                .child(div().child(text(entry, "saw")))
-                .child(div().text_color(p.foreground).child(text(entry, "did")))
-                .child(div().child(format!(
-                    "{} · {}",
-                    text(entry, "project"),
-                    when(entry["at"].as_str())
-                )));
-            rows.push(settings_list_item(
-                p,
-                Some(status),
-                None,
+        let summary = match log.first() {
+            Some(entry) => format!(
+                "Latest: {} \u{b7} {}",
                 text(entry, "title"),
-                Some(detail.into_any_element()),
-                None,
-            ));
-        }
-        if log.len() as u64 >= self.log_limit {
-            rows.push(
-                h_flex()
-                    .w_full()
-                    .justify_center()
-                    .py(px(8.0))
-                    .child(settings_button(
-                        p,
-                        "autopilot-log-more",
-                        "Show more",
-                        None,
-                        ButtonVariant::Outline,
-                        false,
-                        None,
-                        |page: &mut Self, _window, cx| {
-                            page.log_limit += LOG_PAGE;
-                            page.call(json!({ "op": "read" }), cx);
-                        },
-                        cx,
+                when(entry["at"].as_str())
+            ),
+            None => "Nothing yet".to_string(),
+        };
+        let row = settings_log_row(
+            p,
+            "autopilot-log-open",
+            "Log",
+            summary,
+            |page: &mut Self, window, cx| {
+                page.log_dialog = Some(open_log_dialog(window, cx));
+                cx.notify();
+            },
+            cx,
+        );
+        settings_section(p, "Log", None, None, vec![row])
+    }
+
+    /// Every decision, newest first: the session, what Autopilot saw, what it did, and when.
+    pub(super) fn log_dialog(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let handle = self.log_dialog.clone()?;
+        let view = self.view.as_ref()?;
+        let log = std::sync::Arc::new(list(view, "log"));
+        let count = log.len().max(1);
+        let more = (log.len() as u64 >= self.log_limit).then(|| {
+            h_flex()
+                .w_full()
+                .justify_center()
+                .child(settings_button(
+                    p,
+                    "autopilot-log-more",
+                    "Show more",
+                    None,
+                    ButtonVariant::Outline,
+                    false,
+                    None,
+                    |page: &mut Self, _window, cx| {
+                        page.log_limit += LOG_PAGE;
+                        page.call(json!({ "op": "read" }), cx);
+                    },
+                    cx,
+                ))
+                .into_any_element()
+        });
+        let palette = *p;
+        Some(settings_log_dialog(
+            p,
+            "autopilot-log-dialog",
+            &handle,
+            "Autopilot log",
+            Some("Kept 30 days. Also in ghostex autopilot log.".into()),
+            None,
+            count,
+            move |index, _window, _cx| {
+                if log.is_empty() {
+                    return padded_text(
+                        &palette,
+                        &[(
+                            "Nothing yet. Each time Autopilot acts on a session, or leaves one for you, it shows here.",
+                            false,
+                        )],
+                    );
+                }
+                let entry = &log[index];
+                let status = match entry["outcome"].as_str() {
+                    Some("done") => ListItemStatus::Success,
+                    _ => ListItemStatus::Warning,
+                };
+                let detail = v_flex()
+                    .gap(px(2.0))
+                    // Broadcast mode masks what Autopilot saw and did (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                    .child(div().child(crate::app::screenshot_mode::masked_string(
+                        text(entry, "saw").to_string(),
+                    )))
+                    .child(div().text_color(palette.foreground).child(
+                        crate::app::screenshot_mode::masked_string(text(entry, "did").to_string()),
                     ))
-                    .into_any_element(),
-            );
-        }
-        settings_section(p, "Log", None, None, rows)
+                    .child(
+                        div().child(crate::app::screenshot_mode::masked_string(format!(
+                            "{} · {}",
+                            text(entry, "project"),
+                            when(entry["at"].as_str())
+                        ))),
+                    );
+                settings_list_item(
+                    &palette,
+                    Some(status),
+                    None,
+                    crate::app::screenshot_mode::masked_string(text(entry, "title").to_string()),
+                    Some(detail.into_any_element()),
+                    None,
+                )
+            },
+            more,
+            |page: &mut Self, _window, cx| {
+                page.log_dialog = None;
+                cx.notify();
+            },
+            window,
+            cx,
+        ))
     }
 }

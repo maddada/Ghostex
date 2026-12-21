@@ -40,10 +40,15 @@ pub(crate) struct ProjectContextInput {
     pub(crate) worktree: Option<WorktreeView>,
     /// The names of the repos the folder covers when it covers several.
     pub(crate) repos: Vec<String>,
+    /// The project's extra folders beside its main folder `path` (server/src/domain/project_folders.rs).
+    pub(crate) extra_folders: Vec<String>,
+    /// The extra folders its gxserver found gone.
+    pub(crate) missing_extra_folders: Vec<String>,
     pub(crate) diff_stats: super::inputs::ProjectDiffStats,
     /// How many worktree projects name this project as their parent.
     pub(crate) worktree_count: usize,
     pub(crate) git_remote_origin_url: Option<String>,
+    pub(crate) git_provider: Option<ghostex_gx_protocol::git_provider::GitHostProvider>,
     /// The repository's root folder (`git rev-parse --show-toplevel`) as the machine's gxserver
     /// reports it, so a subfolder of a repository is told apart from the repository itself.
     pub(crate) git_repository_root_path: Option<String>,
@@ -261,6 +266,10 @@ pub(crate) fn build_group(
             .collapse
             .expanded_hover_actions
             .contains(&plan.storage_id),
+        folders_expanded: ui
+            .collapse
+            .expanded_project_folders
+            .contains(&plan.storage_id),
         sections: layout.sections,
         sessions,
         remote_machine: plan.remote_machine.clone(),
@@ -302,7 +311,10 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         diff_stats: project.diff_stats,
         worktree: project.worktree.clone(),
         repos: project.repos.clone(),
+        extra_folders: project.extra_folders.clone(),
+        missing_extra_folders: project.missing_extra_folders.clone(),
         git_remote_origin_url: project.git_remote_origin_url.clone(),
+        git_provider: project.git_provider,
         git_work_tree: project.git_work_tree,
         bot_profile: project.bot_profile.clone(),
         bot_gateway_running: project.bot_gateway_running,

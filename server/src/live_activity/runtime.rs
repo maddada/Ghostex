@@ -432,11 +432,72 @@ fn registered_phones(shared: &Shared) -> Option<Vec<LiveActivityPhone>> {
 fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>), String> {
     let db = open_gxserver_database(&shared.paths).map_err(|error| error.to_string())?;
     let repository = DomainRepository::new(&db, shared.server_id.as_str());
-    let projects = repository.list_projects().map_err(|error| error.message)?;
     let sessions = repository
         .list_sessions_excluding_stopped(None)
         .map_err(|error| error.message)?;
-    Ok(rows_of(&projects, &sessions, now))
+    repository
+        .with_projects(|projects| rows_of(projects, &sessions, now))
+        .map_err(|error| error.message)
+}
+
+/// One computer's mobile summary rows (running sessions of active projects, zmx only, as the phone
+/// keeps them), without computing custom-agent sidebar launchers.
+pub(crate) fn rows_only_of(projects: &[Value], sessions: &[Value], now: i64) -> Vec<Value> {
+    rows_only_of_with_local_lookups(projects, sessions, now, true)
+}
+
+/// Same as [`rows_only_of`] for a connected remote computer's projects/sessions: skips local host
+/// transcript/GBots/git/work/links lookups so remote Claude session IDs never scan this computer's
+/// `~/.claude/projects` directory.
+pub(crate) fn rows_only_of_remote(projects: &[Value], sessions: &[Value], now: i64) -> Vec<Value> {
+    rows_only_of_with_local_lookups(projects, sessions, now, false)
+}
+
+fn rows_only_of_with_local_lookups(
+    projects: &[Value],
+    sessions: &[Value],
+    now: i64,
+    allow_local_lookups: bool,
+) -> Vec<Value> {
+    let projects_by_id: HashMap<&str, &Value> = projects
+        .iter()
+        .filter_map(|project| {
+            let id = project.get("projectId").and_then(Value::as_str)?;
+            Some((id, project))
+        })
+        .collect();
+    let generated_at = chrono::DateTime::from_timestamp_millis(now)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    sessions
+        .iter()
+        .filter(|session| session.get("lifecycleState").and_then(Value::as_str) != Some("stopped"))
+        .filter_map(|session| {
+            let project_id = session.get("projectId").and_then(Value::as_str)?;
+            let project = *projects_by_id.get(project_id)?;
+            // The phone's list leaves out parked and hidden projects (ghostex_cli inventory.rs,
+            // is_active_gxserver_inventory_project).
+            if project.get("isRecentProject") == Some(&Value::Bool(true))
+                || project.get("visibility").and_then(Value::as_str) == Some("hidden")
+                || project.get("systemKind").and_then(Value::as_str) == Some("remoteAttachCarrier")
+            {
+                return None;
+            }
+            let presentation = crate::presentation::project_presentation_session_with_local_lookups(
+                project,
+                "group",
+                session,
+                &generated_at,
+                allow_local_lookups,
+            );
+            let row = crate::ghostex_cli::sessions::mobile_summary_for_session(
+                session,
+                project,
+                &presentation,
+            );
+            (row.get("provider").and_then(Value::as_str) == Some("zmx")).then_some(row)
+        })
+        .collect()
 }
 
 /// One computer's mobile summary rows (running sessions of active projects, zmx only, as the phone keeps
@@ -450,39 +511,16 @@ pub(crate) fn rows_of(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let generated_at = chrono::DateTime::from_timestamp_millis(now)
-        .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let rows = sessions
-        .iter()
-        .filter(|session| session.get("lifecycleState").and_then(Value::as_str) != Some("stopped"))
-        .filter_map(|session| {
-            let project_id = session.get("projectId")?;
-            let project = projects
-                .iter()
-                .find(|project| project.get("projectId") == Some(project_id))?;
-            // The phone's list leaves out parked and hidden projects (ghostex_cli inventory.rs,
-            // is_active_gxserver_inventory_project).
-            if project.get("isRecentProject") == Some(&Value::Bool(true))
-                || project.get("visibility").and_then(Value::as_str) == Some("hidden")
-                || project.get("systemKind").and_then(Value::as_str) == Some("remoteAttachCarrier")
-            {
-                return None;
-            }
-            let presentation = crate::presentation::project_presentation_session(
-                project,
-                "group",
-                session,
-                &generated_at,
-            );
-            let row = crate::ghostex_cli::sessions::mobile_summary_for_session(
-                session,
-                project,
-                &presentation,
-            );
-            (row.get("provider").and_then(Value::as_str) == Some("zmx")).then_some(row)
-        })
-        .collect();
+    let rows = rows_only_of(projects, sessions, now);
+    (rows, launchers)
+}
+
+fn rows_of_remote(projects: &[Value], sessions: &[Value], now: i64) -> (Vec<Value>, Vec<Value>) {
+    let launchers = crate::sidebar_hud::sidebar_agent_buttons_from_projects(projects)
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let rows = rows_only_of_remote(projects, sessions, now);
     (rows, launchers)
 }
 
@@ -559,18 +597,18 @@ fn read_remote(
     let sessions = peer_rpc(
         computer,
         "/api/listSessions",
-        json!({ "includeStopped": false }),
+        json!({ "includeStopped": false, "slim": true }),
     )?
     .get("sessions")?
     .as_array()?
     .clone();
-    Some(rows_of(&projects, &sessions, now))
+    Some(rows_of_remote(&projects, &sessions, now))
 }
 
 /// CDXC:Notifications 2026-11-11 DECISION: User, on which computer's banner wins while the phone is locked:
 /// "u should push from 1 machine. since usually ppl connect their machines together like their 2 pcs for ex.
 /// so u can actually push status of both machines from 1 main machine." The computer that holds the phone's
-/// tokens covers itself and every computer connected to it (Settings > Remote), read over the connection the
+/// tokens covers itself and every computer connected to it (Settings > Devices), read over the connection the
 /// computers already have, as the sidebar shows them. A computer whose agents may not reach this one (Agent
 /// access off, or the approval still waiting) is not read; one that stops answering keeps its last rows for
 /// `remote_keep_ms`, so the banner never says "working" for a computer that went away.

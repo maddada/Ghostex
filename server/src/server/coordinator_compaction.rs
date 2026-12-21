@@ -60,12 +60,107 @@ fn next_arrival_seq() -> u64 {
     SEQ.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Which thread sent a compaction-queued note, so flush re-checks live ownership.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum QueuedNoteThread {
+    Local(SessionKey),
+    Remote(coordinators::RemoteThreadKey),
+}
+
 /// A thread note (`ghostex coordinator note`) that arrived while its coordinator was compacting.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct QueuedCoordinatorNote {
     pub(super) seq: u64,
+    pub(super) thread: QueuedNoteThread,
     pub(super) message: String,
     pub(super) send_request_id: String,
+}
+
+const COMPACTION_NOTES_METADATA_KEY: &str = "coordinators.compactionQueuedNotes.v1";
+
+fn compaction_note_paths() -> &'static OnceLock<crate::paths::GxserverPaths> {
+    static PATHS: OnceLock<crate::paths::GxserverPaths> = OnceLock::new();
+    &PATHS
+}
+
+fn persist_queued_notes(notes: &HashMap<SessionKey, Vec<QueuedCoordinatorNote>>) {
+    let Some(paths) = compaction_note_paths().get() else {
+        return;
+    };
+    let Ok(db) = open_gxserver_database(paths) else {
+        return;
+    };
+    let mut rows: Vec<(SessionKey, Vec<QueuedCoordinatorNote>)> = notes
+        .iter()
+        .filter(|(_, list)| !list.is_empty())
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    if rows.is_empty() {
+        let _ = db.execute(
+            "DELETE FROM metadata WHERE key = ?1",
+            [COMPACTION_NOTES_METADATA_KEY],
+        );
+        return;
+    }
+    let Ok(raw) = serde_json::to_string(&rows) else {
+        return;
+    };
+    let _ = db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        rusqlite::params![
+            COMPACTION_NOTES_METADATA_KEY,
+            raw,
+            chrono::Utc::now().to_rfc3339()
+        ],
+    );
+}
+
+/// Loads any compaction-queued coordinator notes that survived a `gxserver` restart so they are
+/// replayed on the next supervisor delivery round instead of being dropped (W181, Q1119
+/// `remote-recovery-parity`).
+pub(super) fn init_compaction_note_persistence(paths: &crate::paths::GxserverPaths) {
+    let _ = compaction_note_paths().set(paths.clone());
+    let Ok(db) = open_gxserver_database(paths) else {
+        return;
+    };
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = ?1",
+            [COMPACTION_NOTES_METADATA_KEY],
+            |row| row.get(0),
+        )
+        .ok();
+    let Some(raw) = raw else {
+        return;
+    };
+    let Ok(rows) = serde_json::from_str::<Vec<(SessionKey, Vec<QueuedCoordinatorNote>)>>(&raw)
+    else {
+        return;
+    };
+    if let Ok(mut gate) = compaction_gate().lock() {
+        for (coord, list) in rows {
+            if !list.is_empty() {
+                gate.queued_notes.entry(coord).or_default().extend(list);
+            }
+        }
+    }
+}
+
+/// Drains any orphaned notes restored from SQLite for a coordinator that is no longer compacting.
+pub(super) fn take_recovered_notes(coordinator: &SessionKey) -> Vec<QueuedCoordinatorNote> {
+    let Ok(mut gate) = compaction_gate().lock() else {
+        return Vec::new();
+    };
+    if gate.holding.contains(coordinator) {
+        return Vec::new();
+    }
+    let drained = gate.queued_notes.remove(coordinator).unwrap_or_default();
+    if !drained.is_empty() {
+        persist_queued_notes(&gate.queued_notes);
+    }
+    drained
 }
 
 /// Shared gate checked by remote thread delivery and `coordinator note` HTTP requests so nothing
@@ -108,6 +203,7 @@ pub(super) enum NoteHold {
 /// Enqueues a thread note if `coordinator` is currently compacting.
 pub(super) fn enqueue_note_if_holding(
     coordinator: &SessionKey,
+    thread: QueuedNoteThread,
     message: String,
     send_request_id: String,
 ) -> NoteHold {
@@ -124,9 +220,11 @@ pub(super) fn enqueue_note_if_holding(
     }
     queued.push(QueuedCoordinatorNote {
         seq,
+        thread,
         message,
         send_request_id,
     });
+    persist_queued_notes(&gate.queued_notes);
     NoteHold::Queued
 }
 
@@ -139,15 +237,23 @@ fn set_gate_holding(coordinator: &SessionKey, holding: bool) -> Vec<QueuedCoordi
         Vec::new()
     } else {
         gate.holding.remove(coordinator);
-        gate.queued_notes.remove(coordinator).unwrap_or_default()
+        let removed = gate.queued_notes.remove(coordinator).unwrap_or_default();
+        if !removed.is_empty() {
+            persist_queued_notes(&gate.queued_notes);
+        }
+        removed
     }
 }
 
 fn sync_gate_pruned(active_coordinators: &HashSet<SessionKey>) {
     if let Ok(mut gate) = compaction_gate().lock() {
         gate.holding.retain(|key| active_coordinators.contains(key));
+        let before = gate.queued_notes.len();
         gate.queued_notes
             .retain(|key, _| active_coordinators.contains(key));
+        if gate.queued_notes.len() != before {
+            persist_queued_notes(&gate.queued_notes);
+        }
     }
 }
 
@@ -226,6 +332,8 @@ impl CoordinatorCompactionTracker {
         state: &AppState,
         db: &rusqlite::Connection,
         repository: &DomainRepository<'_>,
+        coordinators: &[coordinators::CoordinatorKeyLifecycle],
+        sessions: &mut coordinators::TickSessionCache<'_>,
         transcript_gates: &mut HashMap<SessionKey, SessionChatTranscriptGate>,
         in_flight: &HashSet<SessionKey>,
         retry: &HashMap<SessionKey, FailureStreak>,
@@ -233,16 +341,27 @@ impl CoordinatorCompactionTracker {
         now: i64,
         now_iso: &str,
     ) -> Vec<CompactionStart> {
-        let Ok(coordinators) = coordinators::list_coordinators(db) else {
-            return Vec::new();
-        };
-        let active_keys: HashSet<SessionKey> = coordinators
+        let mut tracked: Vec<coordinators::CoordinatorKeyLifecycle> = coordinators.to_vec();
+        let mut active_keys: HashSet<SessionKey> = tracked
             .iter()
-            .map(coordinators::CoordinatorRecord::key)
+            .map(|coordinator| coordinator.key.clone())
             .collect();
+        // Active leads (local or remote workers) share the same idle compaction and report-holding
+        // gate so busy Claude leads compact cleanly between worker reports.
+        for lead_key in crate::agents::lead_links::list_active_lead_keys(db) {
+            if active_keys.insert(lead_key.clone()) {
+                let lifecycle_state = sessions
+                    .get(&lead_key)
+                    .map(|session| effective_lifecycle_state(&session));
+                tracked.push(coordinators::CoordinatorKeyLifecycle {
+                    key: lead_key,
+                    lifecycle_state,
+                });
+            }
+        }
         self.entries.retain(|key, _| active_keys.contains(key));
         sync_gate_pruned(&active_keys);
-        if coordinators.is_empty() {
+        if tracked.is_empty() {
             return Vec::new();
         }
 
@@ -251,25 +370,29 @@ impl CoordinatorCompactionTracker {
         );
         let mut starts = Vec::new();
 
-        for record in coordinators {
-            let key = record.key();
-            let Some(session) = repository.get_session(&key.0, &key.1).ok().flatten() else {
-                self.release_without_compact(&key);
+        for record in &tracked {
+            let key = &record.key;
+            if matches!(record.lifecycle_state.as_deref(), None | Some("stopped")) {
+                self.release_without_compact(key);
+                continue;
+            }
+            let Some(session) = sessions.get(key) else {
+                self.release_without_compact(key);
                 continue;
             };
             if effective_lifecycle_state(&session) != "running" {
-                self.release_without_compact(&key);
+                self.release_without_compact(key);
                 continue;
             }
 
             // Fast path when idle compaction is off: skip disk/statusline/transcript reads unless
             // an outside compaction is active or this coordinator is already tracked as compacting.
             let compacting_before_refresh = coordinator_is_compacting(&session);
-            let active_entry = self.entries.get(&key).is_some_and(|entry| {
+            let active_entry = self.entries.get(key).is_some_and(|entry| {
                 entry.holding || !matches!(entry.phase, CompactPhase::Idle { .. })
             });
             if !settings.idle_compaction && !compacting_before_refresh && !active_entry {
-                if let Some(entry) = self.entries.get_mut(&key) {
+                if let Some(entry) = self.entries.get_mut(key) {
                     if let CompactPhase::Idle {
                         ignore_external_until_cleared,
                         idle_since,
@@ -296,11 +419,8 @@ impl CoordinatorCompactionTracker {
                 );
             }
             let session = if matches!(entry.phase, CompactPhase::Compacting { .. }) {
-                repository
-                    .get_session(&key.0, &key.1)
-                    .ok()
-                    .flatten()
-                    .unwrap_or(session)
+                sessions.invalidate(key);
+                sessions.get(key).unwrap_or(session)
             } else {
                 session
             };
@@ -309,7 +429,7 @@ impl CoordinatorCompactionTracker {
 
             // Never hold while Idle (only Starting and Compacting hold reports).
             if entry.holding && matches!(entry.phase, CompactPhase::Idle { .. }) {
-                finish_release(&key, entry);
+                finish_release(key, entry);
             }
 
             match &mut entry.phase {
@@ -324,10 +444,10 @@ impl CoordinatorCompactionTracker {
                             failed_until: Some(now + compact_cooldown_ms()),
                             ignore_external_until_cleared: compacting_now,
                         };
-                        finish_release(&key, entry);
+                        finish_release(key, entry);
                     } else {
                         entry.holding = true;
-                        set_gate_holding(&key, true);
+                        set_gate_holding(key, true);
                     }
                 }
                 CompactPhase::Compacting {
@@ -357,13 +477,13 @@ impl CoordinatorCompactionTracker {
                             failed_until: Some(now + compact_cooldown_ms()),
                             ignore_external_until_cleared: compacting_now,
                         };
-                        finish_release(&key, entry);
-                        log_compact_finished(state, &key, before, tokens, queued_count, true);
+                        finish_release(key, entry);
+                        log_compact_finished(state, key, before, tokens, queued_count, true);
                         continue;
                     }
 
                     let idle_now =
-                        coordinator_is_idle(db, transcript_gates, &key, &session, now_iso);
+                        coordinator_is_idle(db, transcript_gates, key, &session, now_iso);
                     let dropped = matches!(
                         (*before_tokens, tokens),
                         (Some(before), Some(after)) if after < before
@@ -372,7 +492,7 @@ impl CoordinatorCompactionTracker {
                         *saw_active = true;
                         *settled_idle_since = None;
                         entry.holding = true;
-                        set_gate_holding(&key, true);
+                        set_gate_holding(key, true);
                     } else {
                         let since = *settled_idle_since.get_or_insert(now);
                         let done = if *initiated_by_ghostex {
@@ -395,11 +515,16 @@ impl CoordinatorCompactionTracker {
                                 failed_until: None,
                                 ignore_external_until_cleared: false,
                             };
-                            finish_release(&key, entry);
-                            log_compact_finished(state, &key, before, tokens, queued_count, false);
+                            finish_release(key, entry);
+                            if let Some(pinned) =
+                                coordinators::standing_rules::pinned_rules_block(db, key)
+                            {
+                                coordinators::record_coordinator_digest(db, key, &pinned);
+                            }
+                            log_compact_finished(state, key, before, tokens, queued_count, false);
                         } else {
                             entry.holding = true;
-                            set_gate_holding(&key, true);
+                            set_gate_holding(key, true);
                         }
                     }
                 }
@@ -428,7 +553,7 @@ impl CoordinatorCompactionTracker {
                                 settled_idle_since: None,
                             };
                             entry.holding = true;
-                            set_gate_holding(&key, true);
+                            set_gate_holding(key, true);
                         }
                         continue;
                     }
@@ -440,7 +565,7 @@ impl CoordinatorCompactionTracker {
                     }
 
                     let idle_now =
-                        coordinator_is_idle(db, transcript_gates, &key, &session, now_iso);
+                        coordinator_is_idle(db, transcript_gates, key, &session, now_iso);
                     if !idle_now {
                         *idle_since = None;
                         *worked_since_compaction = true;
@@ -448,11 +573,11 @@ impl CoordinatorCompactionTracker {
                     }
 
                     // Cheap checks before reading context tokens from disk/statusline.
-                    let retry_waiting = retry.get(&key).is_some();
+                    let retry_waiting = retry.get(key).is_some();
                     let command = crate::carry_on_compaction::compact_command(&session);
                     if offline
                         || command.is_none()
-                        || in_flight.contains(&key)
+                        || in_flight.contains(key)
                         || retry_waiting
                         || failed_until.is_some_and(|until| now < until)
                         || crate::session_self_heal::daemon_lost(&key.0, &key.1)
@@ -496,9 +621,9 @@ impl CoordinatorCompactionTracker {
                             tokens: current_tokens,
                         };
                         entry.holding = true;
-                        set_gate_holding(&key, true);
+                        set_gate_holding(key, true);
                         starts.push(CompactionStart {
-                            coordinator: key,
+                            coordinator: key.clone(),
                             command,
                             tokens: current_tokens,
                             threshold: settings.min_tokens,
@@ -559,13 +684,16 @@ impl CoordinatorCompactionTracker {
         &mut self,
         coordinator: &SessionKey,
     ) -> (HashMap<SessionKey, u64>, Vec<QueuedCoordinatorNote>) {
+        let mut recovered = take_recovered_notes(coordinator);
         let Some(entry) = self.entries.get_mut(coordinator) else {
-            return (HashMap::new(), Vec::new());
+            return (HashMap::new(), recovered);
         };
-        (
-            std::mem::take(&mut entry.released_thread_seqs),
-            std::mem::take(&mut entry.released_notes),
-        )
+        let mut notes = std::mem::take(&mut entry.released_notes);
+        if !recovered.is_empty() {
+            recovered.extend(notes);
+            notes = recovered;
+        }
+        (std::mem::take(&mut entry.released_thread_seqs), notes)
     }
 
     /// Restores undelivered queued notes and thread arrival order when a delivery round did not
@@ -590,6 +718,31 @@ impl CoordinatorCompactionTracker {
         if !notes.is_empty() {
             entry.released_notes.extend(notes);
             entry.released_notes.sort_by_key(|note| note.seq);
+        }
+    }
+
+    /// Moves a released note onto the thread's new coordinator after adoption. If that coordinator
+    /// is compacting, the note enters its compaction gate; otherwise it joins its released queue
+    /// (respecting [`MAX_QUEUED_NOTES_PER_COORDINATOR`]).
+    pub(super) fn reroute_note(
+        &mut self,
+        new_coordinator: &SessionKey,
+        note: QueuedCoordinatorNote,
+    ) {
+        match enqueue_note_if_holding(
+            new_coordinator,
+            note.thread.clone(),
+            note.message.clone(),
+            note.send_request_id.clone(),
+        ) {
+            NoteHold::Queued | NoteHold::Full => {}
+            NoteHold::NotHolding => {
+                let entry = self.entries.entry(new_coordinator.clone()).or_default();
+                if entry.released_notes.len() < MAX_QUEUED_NOTES_PER_COORDINATOR {
+                    entry.released_notes.push(note);
+                    entry.released_notes.sort_by_key(|item| item.seq);
+                }
+            }
         }
     }
 

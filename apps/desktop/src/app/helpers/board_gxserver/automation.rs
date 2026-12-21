@@ -30,6 +30,7 @@ pub(crate) fn gpui_automation_gxserver_endpoint_for_board_action(
         "automationSetEnabled" => Some("/api/setAutomationEnabled"),
         "automationArchiveRun" => Some("/api/archiveAutomationRun"),
         "automationMarkRunRead" => Some("/api/markAutomationRunRead"),
+        "automationCancelReminder" => Some("/api/cancelAgentReminder"),
         _ => None,
     }
 }
@@ -256,6 +257,16 @@ pub(crate) fn gpui_project_board_automation_result(
                 .ok_or_else(|| "No automation run id was supplied.".to_string())?;
             params.insert("runId".to_string(), serde_json::Value::String(run_id));
         }
+        "automationCancelReminder" => {
+            let reminder_id = manage_request_string(request, "sessionId")
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| "No reminder id was supplied.".to_string())?;
+            params.insert(
+                "reminderId".to_string(),
+                serde_json::Value::String(reminder_id),
+            );
+        }
         _ => {}
     }
     if action == "automationSetEnabled" {
@@ -341,7 +352,31 @@ pub(crate) fn gpui_automation_all_projects_state(
     let mut seen_agent_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut automations: Vec<serde_json::Value> = Vec::new();
     let mut runs: Vec<serde_json::Value> = Vec::new();
+    let mut reminders: Vec<serde_json::Value> = Vec::new();
+    let mut report_to_by_project = serde_json::Map::new();
     for state in &states {
+        if let Some(pid) = state
+            .get("projectId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            report_to_by_project.insert(
+                pid.to_string(),
+                serde_json::json!({
+                    "defaultReportTo": state.get("defaultReportTo").cloned().unwrap_or(serde_json::Value::Null),
+                    "defaultReportToSource": state.get("defaultReportToSource").cloned().unwrap_or(serde_json::Value::Null),
+                    "reportToOptions": state.get("reportToOptions").cloned().unwrap_or_else(|| serde_json::json!({})),
+                }),
+            );
+        }
+        reminders.extend(
+            state
+                .get("reminders")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        );
         for agent in state
             .get("agents")
             .and_then(serde_json::Value::as_array)
@@ -398,6 +433,12 @@ pub(crate) fn gpui_automation_all_projects_state(
         "defaultAgentId": first_state
             .and_then(|state| state.get("defaultAgentId").cloned())
             .unwrap_or(serde_json::Value::String("codex".to_string())),
+        "defaultReportTo": first_state
+            .and_then(|state| state.get("defaultReportTo").cloned())
+            .unwrap_or(serde_json::Value::Null),
+        "defaultReportToSource": first_state
+            .and_then(|state| state.get("defaultReportToSource").cloned())
+            .unwrap_or(serde_json::Value::Null),
         "projectCanUseWorktrees": false,
         "projectId": scope
             .project_id
@@ -406,6 +447,11 @@ pub(crate) fn gpui_automation_all_projects_state(
         "projectName": GPUI_QUICK_AUTOMATIONS_DISPLAY_TITLE,
         "projectPath": "",
         "projects": projects,
+        "reminders": reminders,
+        "reportToByProject": report_to_by_project,
+        "reportToOptions": first_state
+            .and_then(|state| state.get("reportToOptions").cloned())
+            .unwrap_or_else(|| serde_json::json!({})),
         "runs": runs,
         "worktreeUnavailableReason": "Choose a project before using worktree mode.",
     }))

@@ -24,6 +24,9 @@ use crate::session_chat_skill_variants::collapse_session_chat_skill_variants;
 use crate::storage::open_gxserver_database;
 use axum::http::StatusCode;
 
+mod antigravity_plugins;
+mod codex_plugins;
+
 const SESSION_CHAT_SKILL_DISCOVERY_MAX_DEPTH: usize = 8;
 const GROK_SKILL_INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 const GROK_SKILL_INSPECT_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -66,6 +69,43 @@ pub fn read_session_chat_skills(
     if agent_id == "grok" {
         return read_grok_session_chat_skills(paths, project_path);
     }
+    let skills = session_chat_skill_list(paths, &agent_id, project_path, claude_config_dir);
+    json!({
+        "generatedAt": chrono::Utc::now().to_rfc3339(),
+        "skills": skills.into_iter().map(|skill| skill_to_value(skill, &agent_id)).collect::<Vec<_>>(),
+        "agentId": agent_id,
+    })
+}
+
+/// The skills `agent_id` (already normalized) loads in `project_path`, nearest-first, as the `$`
+/// picker lists them. Agents Hub reads the same list so "who has it" matches the picker.
+pub(crate) fn session_chat_skill_list(
+    paths: &GxserverPaths,
+    agent_id: &str,
+    project_path: Option<&Path>,
+    claude_config_dir: Option<&Path>,
+) -> Vec<SessionChatSkill> {
+    let (skills, installed_plugin_roots) =
+        session_chat_skill_candidates(paths, agent_id, project_path, claude_config_dir);
+    collapse_session_chat_skill_variants(skills, &installed_plugin_roots)
+}
+
+/// Every copy the agent can load, in the order its own loader looks (nearest first), before
+/// same-named copies are collapsed; the Agents Hub needs the copy each agent loads, the picker only
+/// one row per name. Also returns Claude's installed plugin folders, which the collapse ranks by.
+pub(crate) fn session_chat_skill_candidates(
+    paths: &GxserverPaths,
+    agent_id: &str,
+    project_path: Option<&Path>,
+    claude_config_dir: Option<&Path>,
+) -> (Vec<SessionChatSkill>, Vec<PathBuf>) {
+    if agent_id == "grok" {
+        return (
+            grok_session_chat_skill_list(paths, project_path),
+            Vec::new(),
+        );
+    }
+    let agent_id = agent_id.to_string();
     let mut roots = Vec::<(PathBuf, SkillRootSpec)>::new();
 
     if let Some(project_path) = project_path.filter(|path| path.is_absolute()) {
@@ -90,45 +130,75 @@ pub fn read_session_chat_skills(
             },
         ));
     }
-    if agent_id == "codex" {
-        roots.push((
-            ghostex_paths::agent_homes::codex_default_home(&paths.home_dir)
-                .join("plugins")
-                .join("cache"),
-            SkillRootSpec {
-                source_kind: "pluginCache",
-            },
-        ));
-    }
 
     let mut seen_skill_paths = HashSet::new();
     let mut skills = Vec::new();
     for (root, spec) in roots {
         discover_root_skills(&root, spec, &mut seen_skill_paths, &mut skills);
     }
+    if agent_id == "codex" {
+        let codex_home = ghostex_paths::agent_homes::codex_default_home(&paths.home_dir);
+        let config = codex_plugins::read_codex_config(&codex_home);
+        let cache_root = codex_plugins::codex_plugin_cache_root(&codex_home);
+        for plugin_root in codex_plugins::active_codex_plugin_roots(&codex_home, config.as_ref()) {
+            let mut seen_directories = HashSet::new();
+            walk_skill_directories(
+                &cache_root,
+                &plugin_root,
+                SESSION_CHAT_SKILL_DISCOVERY_MAX_DEPTH,
+                SkillRootSpec {
+                    source_kind: "pluginCache",
+                },
+                &mut seen_directories,
+                &mut seen_skill_paths,
+                &mut skills,
+            );
+        }
+        codex_plugins::drop_codex_disabled_skills(config.as_ref(), &cache_root, &mut skills);
+    }
     let installed_plugin_roots = if agent_id == "claude" {
         let claude_home = claude_config_dir.map_or_else(
             || ghostex_paths::agent_homes::claude_default_home(&paths.home_dir),
             Path::to_path_buf,
+        );
+        discover_claude_commands(
+            &claude_home,
+            project_path,
+            &paths.home_dir,
+            &mut seen_skill_paths,
+            &mut skills,
         );
         let plugins = enabled_claude_plugins(&claude_home, project_path);
         for (plugin, install) in &plugins {
             discover_claude_plugin_skills(plugin, install, &mut skills);
         }
         plugins.into_iter().map(|(_, install)| install).collect()
+    } else if agent_id == "antigravity" {
+        antigravity_plugins::discover_antigravity_plugin_skills(
+            &paths.home_dir,
+            project_path,
+            &mut seen_skill_paths,
+            &mut skills,
+        )
     } else {
         Vec::new()
     };
-    let skills = collapse_session_chat_skill_variants(skills, &installed_plugin_roots);
-
-    json!({
-        "generatedAt": chrono::Utc::now().to_rfc3339(),
-        "skills": skills.into_iter().map(|skill| skill_to_value(skill, &agent_id)).collect::<Vec<_>>(),
-        "agentId": agent_id,
-    })
+    (skills, installed_plugin_roots)
 }
 
 fn read_grok_session_chat_skills(paths: &GxserverPaths, project_path: Option<&Path>) -> Value {
+    let skills = grok_session_chat_skill_list(paths, project_path);
+    json!({
+        "agentId": "grok",
+        "generatedAt": chrono::Utc::now().to_rfc3339(),
+        "skills": skills.into_iter().map(|skill| skill_to_value(skill, "grok")).collect::<Vec<_>>(),
+    })
+}
+
+fn grok_session_chat_skill_list(
+    paths: &GxserverPaths,
+    project_path: Option<&Path>,
+) -> Vec<SessionChatSkill> {
     let working_directory = project_path
         .filter(|path| path.is_absolute())
         .unwrap_or(&paths.home_dir);
@@ -201,13 +271,7 @@ fn read_grok_session_chat_skills(paths: &GxserverPaths, project_path: Option<&Pa
             })
         })
         .collect::<Vec<_>>();
-    let skills = collapse_session_chat_skill_variants(skills, &[]);
-
-    json!({
-        "agentId": "grok",
-        "generatedAt": chrono::Utc::now().to_rfc3339(),
-        "skills": skills.into_iter().map(|skill| skill_to_value(skill, "grok")).collect::<Vec<_>>(),
-    })
+    collapse_session_chat_skill_variants(skills, &[])
 }
 
 /*
@@ -306,7 +370,7 @@ fn terminate_grok_skill_inspect(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn normalize_agent_id(agent_id: &str) -> String {
+pub(crate) fn normalize_agent_id(agent_id: &str) -> String {
     match agent_id.trim().to_ascii_lowercase().as_str() {
         "openclaude" | "claude-code" => "claude".to_string(),
         "cursor-cli" => "cursor".to_string(),
@@ -325,7 +389,7 @@ fn normalize_agent_id(agent_id: &str) -> String {
 /// CDXC:AgentSkills 2026-10-17 WHY:
 /// The `$` picker lists what the session's agent can actually run, so every row mirrors the CLI's own loader (agent flow tests, 2026-10-17: Pi 1.3 loads all of its skills from `~/.agents/skills`, which the picker never read, so it showed "No skills available"). Sources: Pi `core/package-manager.js` and omp `src/discovery/`; Codex `ext/skills/src/host_roots.rs`; OpenCode `config/discovery.ts`; Claude Code, Cursor, Copilot, Droid, agy, Amp, CodeBuddy and Qoder from their shipped bundles and docs. Claude Code reads no `.agents/skills` folder (cswap account folders link their `skills` to `~/.claude/skills`), and no agent reads `~/agents/skills`.
 /// SEE-ALSO: `project_skill_roots` below.
-fn provider_skill_roots(agent_id: &str) -> &'static [&'static [&'static str]] {
+pub(crate) fn provider_skill_roots(agent_id: &str) -> &'static [&'static [&'static str]] {
     match agent_id {
         "claude" => &[&[".claude", "skills"]],
         "codex" => &[&[".codex", "skills"], &[".agents", "skills"]],
@@ -382,7 +446,12 @@ fn provider_skill_roots(agent_id: &str) -> &'static [&'static [&'static str]] {
             &[".codebuddy", "connectors", "skills"],
         ],
         "qoder" => &[&[".qoder", "skills"], &[".agents", "skills"]],
-        "rovodev" => &[&[".rovodev", "skills"], &[".agents", "skills"]],
+        "rovodev" => &[
+            &[".rovo", "skills"],
+            &[".agents", "skills"],
+            &[".claude", "skills"],
+            &[".codex", "skills"],
+        ],
         _ => &[],
     }
 }
@@ -638,7 +707,56 @@ fn is_ignored_directory(name: &str) -> bool {
             | "__pycache__"
             | "tmp"
             | ".tmp"
+            | ".trash"
     )
+}
+
+/// The user's and the project's own commands as Claude Code's `/` menu lists them, under bare
+/// names: every `.md` file in `<config folder>/commands` and in `.claude/commands` of each project
+/// folder Claude reads skills from, named by its path (`frontend/component.md` is
+/// `frontend:component`), read as a plugin's `commands/` is ([`claude_command_folder`]). A skill of
+/// the same name wins, and `user-invocable: false` hides a command.
+///
+/// CDXC:AgentSkills 2026-12-09 WHY:
+/// GitHub #1516: the picker read command files only inside plugins, so `~/.claude/commands/*.md` and a project's `.claude/commands` never listed, though Claude Code's own `/` menu offers them and typing them works. The user folder is the session's config folder (`CLAUDE_CONFIG_DIR`), where Claude Code reads it, not the default `~/.claude` the skills root uses.
+fn discover_claude_commands(
+    claude_home: &Path,
+    project_path: Option<&Path>,
+    home_dir: &Path,
+    seen_skill_paths: &mut HashSet<PathBuf>,
+    skills: &mut Vec<SessionChatSkill>,
+) {
+    let skill_names = skills
+        .iter()
+        .map(|skill| skill.name.clone())
+        .collect::<HashSet<_>>();
+    let mut folders = Vec::new();
+    if let Some(project_path) = project_path.filter(|path| path.is_absolute()) {
+        let (_, walk) = project_skill_roots("claude");
+        for folder in project_skill_folders(project_path, walk, home_dir) {
+            folders.push((folder.join(".claude").join("commands"), "repository"));
+        }
+    }
+    folders.push((claude_home.join("commands"), "global"));
+    for (folder, source_kind) in folders {
+        for (root, path, name) in claude_command_folder(&folder) {
+            let identity = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            if skill_names.contains(&name)
+                || !user_invocable(&path)
+                || !seen_skill_paths.insert(identity)
+            {
+                continue;
+            }
+            skills.push(SessionChatSkill {
+                directory_path: path.clone(),
+                skill_file_path: path,
+                name,
+                source_kind,
+                root_path: root,
+                variant_label: None,
+            });
+        }
+    }
 }
 
 /// The plugins the session's Claude Code loads, `(plugin name, install folder)`: each entry of
@@ -647,7 +765,7 @@ fn is_ignored_directory(name: &str) -> bool {
 /// and its name is the one in its manifest, falling back to the `installed_plugins.json` key.
 ///
 /// CDXC:AgentSkills 2026-10-29 WHY:
-/// Claude Code loads a plugin's skills and commands only from the `installPath` of an enabled plugin and names them `/plugin:name`. Walking all of `plugins/cache` listed superseded versions, disabled plugins and leftover clone folders under bare names that two plugins can share, and never listed `commands/*.md`. Plugins are installed per config folder (`CLAUDE_CONFIG_DIR`), so the session's own folder is read. Checked against Claude Code 2.1.312's own list: a plugin missing from `enabledPlugins` stays unloaded even when its manifest says `defaultEnabled` (that key only matters when it is installed), and `/key-name:skill` for a plugin whose manifest names it differently reaches the model as plain text, so neither may be listed.
+/// Claude Code loads a plugin's skills and commands only from the `installPath` of an enabled plugin and names them `/plugin:name`. Walking all of `plugins/cache` listed superseded versions, disabled plugins and leftover clone folders under bare names that two plugins can share, and never listed `commands/*.md`. Plugins are installed per config folder (`CLAUDE_CONFIG_DIR`), so the session's own folder is read, unless its `settings.json` `env` moves the plugins root with `CLAUDE_CODE_PLUGIN_CACHE_DIR`. Checked against Claude Code 2.1.312's own list: a plugin missing from `enabledPlugins` stays unloaded even when its manifest says `defaultEnabled` (that key only matters when it is installed), and `/key-name:skill` for a plugin whose manifest names it differently reaches the model as plain text, so neither may be listed.
 fn enabled_claude_plugins(
     claude_home: &Path,
     project_path: Option<&Path>,
@@ -657,10 +775,22 @@ fn enabled_claude_plugins(
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
     };
-    let Some(installed) = read(claude_home.join("plugins").join("installed_plugins.json")) else {
+    let user_settings = read(claude_home.join("settings.json"));
+    // CDXC:AgentSkills 2026-12-09 WHY: Claude Code's documented `CLAUDE_CODE_PLUGIN_CACHE_DIR`
+    // moves the whole plugins root (`installed_plugins.json` included) out of the config folder;
+    // account switchers set it in each account's `settings.json` `env` so every account shares one
+    // plugins folder. Reading only `<config>/plugins` then listed no plugins, or a stale copy.
+    let plugins_root = user_settings
+        .as_ref()
+        .and_then(|settings| settings["env"]["CLAUDE_CODE_PLUGIN_CACHE_DIR"].as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(crate::resume_lookup::expand_home)
+        .unwrap_or_else(|| claude_home.join("plugins"));
+    let Some(installed) = read(plugins_root.join("installed_plugins.json")) else {
         return Vec::new();
     };
-    let mut settings = vec![read(claude_home.join("settings.json"))];
+    let mut settings = vec![user_settings];
     if let Some(folder) = project_path {
         settings.push(read(folder.join(".claude").join("settings.json")));
         settings.push(read(folder.join(".claude").join("settings.local.json")));
@@ -1029,7 +1159,7 @@ fn sorted_entries(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// The value of `key` in a skill file's front matter, unquoted, when it has one.
-fn front_matter_value(skill_file: &Path, key: &str) -> Option<String> {
+pub(crate) fn front_matter_value(skill_file: &Path, key: &str) -> Option<String> {
     let text = fs::read_to_string(skill_file).ok()?;
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
@@ -1059,6 +1189,12 @@ fn user_invocable(skill_file: &Path) -> bool {
     })
 }
 
+/// A skill the agent never picks up by itself, only when typed: `disable-model-invocation: true`.
+pub(crate) fn is_manual_only_skill(skill_file: &Path) -> bool {
+    front_matter_value(skill_file, "disable-model-invocation")
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+}
+
 fn skill_to_value(skill: SessionChatSkill, agent_id: &str) -> Value {
     let mut value = json!({
         "directoryPath": skill.directory_path.to_string_lossy(),
@@ -1068,6 +1204,9 @@ fn skill_to_value(skill: SessionChatSkill, agent_id: &str) -> Value {
     });
     if let Some(variant_label) = skill.variant_label {
         value["variantLabel"] = Value::String(variant_label);
+    }
+    if is_manual_only_skill(&skill.skill_file_path) {
+        value["manualOnly"] = Value::Bool(true);
     }
     if GHOSTEX_AGENT_SKILL_NAMES.contains(&skill.name.as_str()) {
         value["ghostex"] = Value::Bool(true);
@@ -1149,6 +1288,31 @@ mod tests {
             .filter_map(|skill| skill["name"].as_str())
             .collect::<Vec<_>>();
         assert_eq!(claude_names, vec!["claude-skill", "project-claude"]);
+    }
+
+    #[test]
+    fn rovo_dev_lists_the_home_folders_the_rovo_cli_reads() {
+        let home = tempdir().expect("home");
+        add_skill(&home.path().join(".rovo/skills"), "rovo-skill");
+        add_skill(&home.path().join(".agents/skills"), "shared-skill");
+        add_skill(&home.path().join(".claude/skills"), "claude-skill");
+        add_skill(&home.path().join(".codex/skills"), "codex-skill");
+        // The old Rovo Dev CLI's folder, which `rovo` doesn't read.
+        add_skill(&home.path().join(".rovodev/skills"), "rovodev-cli-skill");
+        let paths = get_gxserver_paths(Some(home.path().to_path_buf()));
+
+        let rovo_dev = read_session_chat_skills(&paths, "rovodev", None, None);
+        let mut names = rovo_dev["skills"]
+            .as_array()
+            .expect("rovo dev skills")
+            .iter()
+            .filter_map(|skill| skill["name"].as_str())
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            vec!["claude-skill", "codex-skill", "rovo-skill", "shared-skill"]
+        );
     }
 
     #[test]

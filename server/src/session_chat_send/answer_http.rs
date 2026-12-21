@@ -26,18 +26,17 @@ pub(crate) fn transcript_pending_question_prompt(
         crate::file_memo::FileMemo<Option<crate::session_chat::SessionChatInteractivePrompt>>,
     > = std::sync::LazyLock::new(crate::file_memo::FileMemo::new);
     MEMO.get_or_read(&path, || {
-        let crate::session_chat::SessionChatTailPage::Page { messages, .. } =
-            crate::session_chat::read_session_chat_tail_page(
-                transcript_agent,
-                &path,
-                SESSION_CHAT_PROMPT_SCAN_LIMIT,
-                None,
-            )
-            .ok()?
-        else {
+        let page = crate::session_chat::read_session_chat_tail_page(
+            transcript_agent,
+            &path,
+            SESSION_CHAT_PROMPT_SCAN_LIMIT,
+            None,
+        )
+        .ok()?;
+        let crate::session_chat::SessionChatTailPage::Page { messages, .. } = &*page else {
             return None;
         };
-        crate::session_chat::scan_transcript_prompt_state(&messages)
+        crate::session_chat::scan_transcript_prompt_state(messages)
             .pending()
             .cloned()
     })
@@ -254,11 +253,22 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
     // A relayed answer goes to the thread it was picked for, not to the coordinator's chat the
     // host stamped on the call (coordinators/relay.rs `relayed_thread`), naming the card it was
     // clicked on when it names none (`name_clicked_approval`).
+    // Switch to <agent> on a limit card (coordinators/relay.rs `switch_agent_offer`) is Stop on the
+    // thread, here or on its computer, and then a note to the coordinator below.
+    let switch_agent = relayed
+        .as_ref()
+        .and_then(|_| body.pointer("/params"))
+        .filter(|params| params["kind"] == "switchAgent")
+        .map(|params| params["agentId"].as_str().unwrap_or("claude").to_string());
     let rerouted = relayed.as_ref().map(|relayed| {
         let mut body = body.clone();
         if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
             params.insert("projectId".into(), Value::String(relayed.thread.0.clone()));
             params.insert("sessionId".into(), Value::String(relayed.thread.1.clone()));
+            if switch_agent.is_some() {
+                params.insert("kind".into(), json!("stopRecovery"));
+                params.remove("agentId");
+            }
             relayed.name_clicked_approval(params);
         }
         body
@@ -335,6 +345,54 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             .await
         }
     };
+    if let (Some(relayed), Some(agent_id)) = (relayed.as_ref(), switch_agent.as_deref()) {
+        if response.response.status().is_success() {
+            let server_id = relayed
+                .server_id
+                .clone()
+                .unwrap_or_else(|| state.metadata.server_id.to_string());
+            let thread_ref = crate::ids::create_global_session_ref(
+                &server_id,
+                &relayed.thread.0,
+                &relayed.thread.1,
+            );
+            let worker_state = state.clone();
+            let thread = relayed.thread.clone();
+            let parent = relayed.coordinator.clone();
+            let (title, is_coordinator) = tokio::task::spawn_blocking(move || {
+                let db = open_gxserver_database(&worker_state.paths).ok()?;
+                let repository =
+                    DomainRepository::new(&db, worker_state.metadata.server_id.as_str());
+                let title = repository
+                    .get_session(&thread.0, &thread.1)
+                    .ok()
+                    .flatten()
+                    .map(|session| crate::coordinators::thread_title_of(&session))
+                    .unwrap_or_default();
+                let is_coord = crate::coordinators::read_coordinator(&db, &parent.0, &parent.1)
+                    .ok()
+                    .flatten()
+                    .is_some();
+                Some((title, is_coord))
+            })
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| (String::new(), true));
+            let message = if is_coordinator {
+                crate::coordinators::switch_agent_message(&thread_ref, &title, agent_id)
+            } else {
+                crate::coordinators::switch_agent_lead_message(&thread_ref, &title, agent_id)
+            };
+            let send_id = format!("switch-agent-{}-{}", relayed.thread.1, relayed.key);
+            if let Err(error) =
+                crate::server::send_to_coordinator(state, &relayed.coordinator, &message, &send_id)
+                    .await
+            {
+                eprintln!("could not ask the coordinator to switch the thread's agent: {error}");
+            }
+        }
+    }
     if let Some(relayed) = relayed {
         let applied = response.response.status().is_success();
         // A terminal key or Turn on leaves the card open (`non_final`): the thread still shows it.
@@ -420,6 +478,42 @@ async fn answer_session_chat_prompt(
                 rpc_success(request_id, json!({ "queued": false })),
             ),
             Err(error) => domain_error_response(endpoint_path, request_id, error),
+        };
+    }
+    // The stopped-threads card's Automatically continue next time (W541): the Settings >
+    // Coordinators switch, saved the way every settings write is, then the card redrawn.
+    if kind == crate::coordinators::AUTO_CONTINUE_WORKERS_ANSWER {
+        let checked = params.get("checked").and_then(Value::as_bool) == Some(true);
+        let mut patch = serde_json::Map::new();
+        patch.insert(
+            crate::coordinators::CONTINUE_WORKERS_AFTER_RESTART_SETTING.to_string(),
+            json!(checked),
+        );
+        let mut payload = serde_json::Map::new();
+        payload.insert("patch".to_string(), Value::Object(patch));
+        payload.insert("source".to_string(), json!("chat:autoContinueWorkers"));
+        let saved = crate::server::save_settings_patch(state, payload, 10_000).await;
+        let agent = session_chat_agent_for_session(&target.session);
+        schedule_session_chat_option_redetect(
+            state,
+            &target.project_id,
+            &target.session_id,
+            agent.as_deref(),
+        );
+        return match saved {
+            Ok(_) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, json!({ "queued": false })),
+            ),
+            Err(failure) => domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "internalError",
+                    message: failure.message,
+                },
+            ),
         };
     }
     // The every-account-full card's Sign in opens Settings > Accounts in the app that drew it
@@ -555,8 +649,10 @@ async fn answer_session_chat_prompt(
         };
     }
     // The Inbox's Mark all read on its Pings is the chat's own bookkeeping too: the pings keep their
-    // rows and count, nothing reaches the agent (session_chat_open_questions.rs `set_pings_read`).
-    if kind == "pingsRead" {
+    // rows but leave the count, nothing reaches the agent (session_chat_open_questions.rs
+    // `set_pings_read`). `pingsUnread` is its Undo.
+    if kind == "pingsRead" || kind == "pingsUnread" {
+        let unread = kind == "pingsUnread";
         let keys: Vec<String> = params
             .get("keys")
             .and_then(Value::as_array)
@@ -586,6 +682,7 @@ async fn answer_session_chat_prompt(
                 &project_id,
                 &session_id,
                 &keys,
+                unread,
             )
         })
         .await;
@@ -593,7 +690,7 @@ async fn answer_session_chat_prompt(
             Ok(Ok(())) => routed_json(
                 Some(endpoint_path),
                 StatusCode::OK,
-                rpc_success(request_id, json!({ "read": true })),
+                rpc_success(request_id, json!({ "read": !unread })),
             ),
             Ok(Err(error)) => domain_error_response(
                 endpoint_path,
@@ -615,7 +712,8 @@ async fn answer_session_chat_prompt(
     }
     // Opening a page that waits only to be seen is the chat's own bookkeeping too: it leaves the
     // count, nothing reaches the agent (session_chat_open_questions.rs `set_opened`).
-    if kind == "pageOpened" {
+    if kind == "pageOpened" || kind == "pageUnopened" {
+        let unopen = kind == "pageUnopened";
         let Some(page_id) = params
             .get("questionId")
             .and_then(Value::as_str)
@@ -634,19 +732,28 @@ async fn answer_session_chat_prompt(
         let worker_state = state.clone();
         let (project_id, session_id) = (target.project_id.clone(), target.session_id.clone());
         let result = tokio::task::spawn_blocking(move || {
-            crate::session_chat_open_questions::set_opened(
-                &worker_state,
-                &project_id,
-                &session_id,
-                &page_id,
-            )
+            if unopen {
+                crate::session_chat_open_questions::unset_opened(
+                    &worker_state,
+                    &project_id,
+                    &session_id,
+                    &page_id,
+                )
+            } else {
+                crate::session_chat_open_questions::set_opened(
+                    &worker_state,
+                    &project_id,
+                    &session_id,
+                    &page_id,
+                )
+            }
         })
         .await;
         return match result {
             Ok(Ok(())) => routed_json(
                 Some(endpoint_path),
                 StatusCode::OK,
-                rpc_success(request_id, json!({ "opened": true })),
+                rpc_success(request_id, json!({ "opened": !unopen })),
             ),
             Ok(Err(error)) => domain_error_response(
                 endpoint_path,
@@ -702,6 +809,13 @@ async fn answer_session_chat_prompt(
             .map(str::trim)
             .filter(|name| (remove || restore) && !name.is_empty())
             .map(str::to_string);
+        // A Dismiss taken back from Recent's Mark as unread: the agent hears the question is open
+        // again when it was already told of the Dismiss (session_chat_dismissed.rs `reopen`).
+        let reopened = restore
+            && params
+                .get("reopened")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
         // Seen on a coordinator flow page records its answered state and `flow_page_seen`
         // silently via `submit` (visual_pages/answers.rs `mark_flow_page_seen`).
         let dismissed = if remove
@@ -736,7 +850,16 @@ async fn answer_session_chat_prompt(
                 )?;
                 if let Some(name) = dismissed {
                     let db = crate::storage::open_gxserver_database(&worker_state.paths)?;
-                    crate::session_chat_dismissed::forget(&db, &project_id, &session_id, &[name]);
+                    if reopened {
+                        crate::session_chat_dismissed::reopen(&db, &project_id, &session_id, &name);
+                    } else {
+                        crate::session_chat_dismissed::forget(
+                            &db,
+                            &project_id,
+                            &session_id,
+                            &[name],
+                        );
+                    }
                 }
                 Ok(())
             } else {
@@ -779,6 +902,19 @@ async fn answer_session_chat_prompt(
     // nothing is typed (crate::connectors::agent). Only a question answer can be meant for one.
     if let Some(answered) =
         crate::connectors::answer_connector_card_from_chat(state, &target.session, &params)
+    {
+        return match answered {
+            Ok(result) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, result),
+            ),
+            Err(error) => domain_error_response(endpoint_path, request_id, error),
+        };
+    }
+    // A Media Gen model-picker or spend-approval card is answered in gxserver (crate::media::cards).
+    if let Some(answered) =
+        crate::media::answer_media_card_from_chat(state, &target.session, &params)
     {
         return match answered {
             Ok(result) => routed_json(
@@ -980,9 +1116,11 @@ async fn answer_session_chat_prompt(
         //   person saw it; anyone else's request is answered as done and changes nothing.
         // - "I've verified, continue" on Antigravity's "Verify your Google account" card sends
         //   "Continue" as the person's own message (session_chat_antigravity_turn_error.rs).
-        // - Sign in and Cancel on a chat's sign-in card open or stop the agent's sign-in in this
-        //   computer's browser, and its finish restarts the chat (session_chat_agent_sign_in.rs).
-        //   Sign in on a terminal sign-in card answers the agent's sign-in menu with Enter.
+        // - Sign in, Cancel and "Sign in another way" on a chat's sign-in card open or stop the
+        //   agent's sign-in, and its finish restarts the chat (session_chat_agent_sign_in.rs).
+        //   Sign in on a terminal sign-in card answers the agent's sign-in menu with Enter. Try
+        //   again on the card of an agent Ghostex can't sign in restarts the chat and sends the
+        //   message the sign-in failure ate once more.
         // - Reconnect and Sign in on a saved account's card (session_chat_account_sign_in.rs).
         let persons_own = matches!(
             action_id,
@@ -991,6 +1129,8 @@ async fn answer_session_chat_prompt(
                     | crate::session_chat_antigravity_turn_error::ACTION_CONTINUE
                     | crate::session_chat_agent_sign_in::ACTION_SIGN_IN
                     | crate::session_chat_agent_sign_in::ACTION_CANCEL
+                    | crate::session_chat_agent_sign_in::ACTION_OTHER_WAY
+                    | crate::session_chat_agent_sign_in::ACTION_RETRY
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN

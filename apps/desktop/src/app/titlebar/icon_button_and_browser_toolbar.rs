@@ -118,6 +118,12 @@ impl GhostexGpuiApp {
         } else {
             "This view has no page to pop out yet".into()
         };
+        let can_lend = !link_page && self.browser_pane_can_lend(pane_id, cx);
+        let lend_tooltip: gpui::SharedString = if can_lend {
+            "Lend to Agent".into()
+        } else {
+            "Open a page in this tab to lend it to an agent".into()
+        };
         let reload_action = if is_loading {
             BrowserToolbarAction::StopLoading
         } else {
@@ -267,6 +273,19 @@ impl GhostexGpuiApp {
                             true,
                             Some(tooltip),
                             BrowserToolbarAction::ResetMediaPermissions,
+                            pane_id,
+                            cx,
+                        ))
+                    })
+                    // Lend to Agent (CDXC:Browser 2026-12-08 in app/browser_tab_lend.rs): the link
+                    // page is no project's tab, so it has none.
+                    .when(!link_page, |this| {
+                        this.child(self.render_browser_toolbar_button(
+                            "lend-to-agent",
+                            BROWSER_ICON_LEND,
+                            can_lend,
+                            Some(lend_tooltip),
+                            BrowserToolbarAction::LendToAgent,
                             pane_id,
                             cx,
                         ))

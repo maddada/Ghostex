@@ -198,35 +198,28 @@ fn inside_ghostex_session() -> bool {
         .all(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()))
 }
 
-/// Writes both agents' statusline scripts.
+/// Writes Claude's statusline script.
 pub(crate) fn install_statusline_hook(hook_paths: &HookPaths) -> Result<(), DomainStateError> {
     fs::create_dir_all(&hook_paths.hook_state_directory).map_err(io_error)?;
     let executable = std::env::current_exe()
         .ok()
         .map(|path| path_string(&path))
         .unwrap_or_else(|| "gxserver".to_string());
-    for agent in [StatuslineAgent::Claude, StatuslineAgent::Cursor] {
-        let path = agent.script_path(hook_paths);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(io_error)?;
-        }
-        let script =
-            build_statusline_hook_script(&executable, &hook_paths.hook_state_directory, agent);
-        write_executable_notify_hook(path, &script)?;
+    let agent = StatuslineAgent::Claude;
+    let path = agent.script_path(hook_paths);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(io_error)?;
     }
-    Ok(())
+    let script = build_statusline_hook_script(&executable, &hook_paths.hook_state_directory, agent);
+    write_executable_notify_hook(path, &script)
 }
 
-/// Both agents' statusline scripts are current.
+/// Claude's statusline script is current.
 pub(crate) fn are_statusline_hooks_current(hook_paths: &HookPaths) -> bool {
-    [StatuslineAgent::Claude, StatuslineAgent::Cursor]
-        .into_iter()
-        .all(|agent| {
-            is_statusline_hook_current(
-                hook_paths,
-                &super::probing::read_file_text(agent.script_path(hook_paths)),
-            )
-        })
+    is_statusline_hook_current(
+        hook_paths,
+        &super::probing::read_file_text(&hook_paths.statusline_hook_path),
+    )
 }
 
 pub(crate) fn is_statusline_hook_current(hook_paths: &HookPaths, contents: &str) -> bool {
@@ -241,9 +234,14 @@ pub(crate) fn is_statusline_hook_current(hook_paths: &HookPaths, contents: &str)
         .any(|line| line == state_directory_assignment)
 }
 
+/// The script started through bash, not by its path (CDXC:AgentHooks 2026-12-17 on `command_for_agent`). The path-only form an earlier build wrote still parses as Ghostex's, so the start-up pass rewrites it.
 #[cfg(not(windows))]
 fn statusline_script_token(script: &Path) -> String {
-    shell_quote(&path_string(script))
+    format!(
+        "{} {}",
+        super::plugin_sources::NOTIFY_SCRIPT_SHELL,
+        shell_quote(&path_string(script))
+    )
 }
 
 /// The Claude `statusLine.command` Ghostex writes.
@@ -380,9 +378,14 @@ fn parse_ghostex_statusline_command(command: &str) -> Option<Option<String>> {
     if let Some(wrapped) = windows_wrapped_statusline_command(command) {
         return Some(wrapped);
     }
-    // `'<hooks>/agent-statusline.sh'` or `'<hooks>/cursor-agent-statusline.sh'`, then nothing or
-    // one more single-quoted word (`shell_quote`).
-    let (script, rest) = take_shell_quoted(command.trim())?;
+    // `'<hooks>/agent-statusline.sh'` or `'<hooks>/cursor-agent-statusline.sh'`, after `/bin/bash `
+    // or (an earlier build) alone, then nothing or one more single-quoted word (`shell_quote`).
+    let command = command.trim();
+    let command = command
+        .strip_prefix(super::plugin_sources::NOTIFY_SCRIPT_SHELL)
+        .map(str::trim_start)
+        .unwrap_or(command);
+    let (script, rest) = take_shell_quoted(command)?;
     if !is_ghostex_statusline_script(&script) {
         return None;
     }
@@ -393,6 +396,11 @@ fn parse_ghostex_statusline_command(command: &str) -> Option<Option<String>> {
     let (wrapped, tail) = take_shell_quoted(rest)?;
     if !tail.trim().is_empty() {
         return None;
+    }
+    // An older gxserver, run again after an update, reads the bash form as a user command and
+    // wraps it; unwrap it so the script never ends up wrapping itself.
+    if let Some(inner) = parse_ghostex_statusline_command(&wrapped) {
+        return Some(inner);
     }
     Some(Some(wrapped).filter(|wrapped| !wrapped.trim().is_empty()))
 }

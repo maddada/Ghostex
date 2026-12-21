@@ -120,10 +120,11 @@ impl NativeChatView {
             })
             .when(expandable, |this| {
                 let key = key.clone();
+                let row = self.current_disclosure_row();
                 this.chat_cursor_pointer()
                     .hover(|style| style.bg(p.foreground.opacity(0.03)))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_marker_disclosure(key.clone(), expanded, cx)
+                        view.toggle_marker_disclosure(key.clone(), expanded, row, cx)
                     }))
             });
 
@@ -149,13 +150,17 @@ impl NativeChatView {
             let thought = self
                 .nested_scroll(
                     body_key,
-                    div().min_w_0().max_h(px(OPEN_CAP * s)).child(self.markdown(
-                        format!("thinking-card-body:{id}"),
-                        body,
-                        &message["markdownReferences"],
-                        &lane,
-                        cx,
-                    )),
+                    div()
+                        .min_w_0()
+                        .max_h(px(OPEN_CAP * s))
+                        .child(self.markdown_real(
+                            format!("thinking-card-body:{id}"),
+                            body,
+                            message["realText"].as_str(),
+                            &message["markdownReferences"],
+                            &lane,
+                            cx,
+                        )),
                 )
                 .into_any_element();
             let body = div()
@@ -166,6 +171,7 @@ impl NativeChatView {
                     4.0,
                     key.clone(),
                     "Collapse thinking",
+                    self.current_disclosure_row(),
                     [thought],
                     cx,
                 ))
@@ -183,6 +189,7 @@ impl NativeChatView {
                         8.0,
                         calls_key.clone(),
                         "Collapse tool calls",
+                        self.current_disclosure_row(),
                         rows,
                         cx,
                     );
@@ -205,10 +212,10 @@ impl NativeChatView {
                 column = column.child(pictures);
             }
         }
-        div()
-            .w_full()
-            .pb(px(6.0 * s))
-            .child(column)
+        // CDXC:SessionChat 2026-12-20 DECISION: No extra space after Thought in
+        // Reports. The open rail already separates its rows (phone: SlimThinkingLine).
+        column
+            .pb(px(thought_bottom_padding(self.quiet_boxed_here()) * s))
             .into_any_element()
     }
 
@@ -307,9 +314,12 @@ impl NativeChatView {
         .when_some(calls.clone(), |this, label| {
             this.child(shape.pill(None, Some(label), p.muted, p))
         })
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
-        }))
+        .on_click({
+            let disclosure_row = self.current_disclosure_row();
+            cx.listener(move |view, _, _, cx| {
+                view.toggle_marker_disclosure(toggle_key.clone(), expanded, disclosure_row, cx)
+            })
+        })
         .into_any_element();
 
         let mut parts = vec![header];
@@ -333,16 +343,22 @@ impl NativeChatView {
                 .px(px(shape.padding_x * s))
                 .pt(px(10.0 * s))
                 .pb(px(11.0 * s))
-                .child(self.nested_scroll(
-                    body_key,
-                    div().min_w_0().max_h(px(OPEN_CAP * s)).child(self.markdown(
-                        format!("thinking-card-body:{id}"),
-                        body,
-                        &message["markdownReferences"],
-                        &lane,
-                        cx,
-                    )),
-                ));
+                .child(
+                    self.nested_scroll(
+                        body_key,
+                        div()
+                            .min_w_0()
+                            .max_h(px(OPEN_CAP * s))
+                            .child(self.markdown_real(
+                                format!("thinking-card-body:{id}"),
+                                body,
+                                message["realText"].as_str(),
+                                &message["markdownReferences"],
+                                &lane,
+                                cx,
+                            )),
+                    ),
+                );
             let tool_rows = if calls.is_some() {
                 self.boxed_card_tool_rows(message, p, cx)
             } else {
@@ -352,10 +368,10 @@ impl NativeChatView {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .map(|body| shape.open_body(body, p))
                 .child(thought)
                 .children(tool_rows)
                 .into_any_element();
+            let card_body = self.card_fold_body(&key, card_body, p, cx);
             parts.push(self.disclosure_body_motion(&key, motion, 0.0, card_body));
         } else if calls.is_some()
             && let Some(pictures) = self.read_picture_strip(
@@ -423,10 +439,26 @@ impl NativeChatView {
                     .size(px(13.0 * s))
                     .text_color(p.muted),
             )
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(key.clone(), open, cx);
-                cx.stop_propagation();
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(key.clone(), open, row, cx);
+                    cx.stop_propagation();
+                })
+            })
             .into_any_element()
+    }
+}
+
+fn thought_bottom_padding(on_rail: bool) -> f32 {
+    if on_rail { 0.0 } else { 6.0 }
+}
+
+#[cfg(test)]
+mod spacing_tests {
+    #[test]
+    fn thought_only_drops_its_trailing_space_on_the_rail() {
+        assert_eq!(super::thought_bottom_padding(true), 0.0);
+        assert_eq!(super::thought_bottom_padding(false), 6.0);
     }
 }

@@ -135,7 +135,7 @@ pub(crate) fn label_chip(label: &str, p: &KanbanPalette) -> gpui::Div {
         .bg(p.control)
         .text_color(p.muted)
         .child(titlebar_svg_icon("titlebar/tag.svg", 11.0, p.faint))
-        .child(label.to_string())
+        .child(crate::app::screenshot_mode::masked_string(label))
 }
 
 fn dot() -> &'static str {
@@ -170,7 +170,9 @@ pub(crate) fn meta_line(row: &BeadRowModel, p: &KanbanPalette) -> gpui::Div {
                 .gap(px(4.0))
                 .items_center()
                 .child(titlebar_svg_icon("titlebar/stack.svg", 12.0, p.faint))
-                .child(format!("In {title}"))
+                .child(crate::app::screenshot_mode::masked_string(format!(
+                    "In {title}"
+                )))
                 .into_any_element(),
             BeadMeta::WaitingOn { title, more } => div()
                 .flex()
@@ -188,7 +190,7 @@ pub(crate) fn meta_line(row: &BeadRowModel, p: &KanbanPalette) -> gpui::Div {
                         .truncate()
                         .text_color(p.foreground)
                         .font_weight(FontWeight::MEDIUM)
-                        .child(title.clone()),
+                        .child(crate::app::screenshot_mode::masked_string(title.clone())),
                 )
                 .when(*more > 0, |this| this.child(format!("+{more}")))
                 .into_any_element(),
@@ -448,7 +450,9 @@ impl BeadsView {
                                             .truncate()
                                             .text_size(px(14.0))
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .child(epic.title.clone()),
+                                            .child(crate::app::screenshot_mode::masked_string(
+                                                epic.title.clone(),
+                                            )),
                                     )
                                     .when(hovered, |this| {
                                         this.child(
@@ -485,7 +489,11 @@ impl BeadsView {
                                                         .w(relative(progress)),
                                                 ),
                                         )
-                                        .child(div().truncate().child(summary.text)),
+                                        .child(div().truncate().child(
+                                            crate::app::screenshot_mode::masked_string(
+                                                summary.text,
+                                            ),
+                                        )),
                                 )
                             }),
                     )
@@ -658,7 +666,9 @@ impl BeadsView {
                                     .truncate()
                                     .text_size(px(14.0))
                                     .when(row.closed, |this| this.line_through())
-                                    .child(row.title.clone()),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        row.title.clone(),
+                                    )),
                             )
                             .when(hovered, |this| {
                                 this.child(

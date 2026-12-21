@@ -32,8 +32,9 @@
 //! User, of the dock's question pop-up drawn as a near-opaque black panel: "make this more transparent like we did for other parts of the app pls it's not good now. the rename one is good example". Under window glass the panel takes the Rename dialog's material: its window blurs what is behind it and it paints only the app's frosted fill (`ChatAppearance::menu_surface`, the same `frosted_menu_fill` the form dialogs use) over that blur, in dark and light. It no longer paints the opaque page-top colour with the wallpaper and tint over it, which hid the blur. Glass off keeps the solid page colour.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::work_cards::{OPENED_ROW_GAP, answers_divider, pill_fit, pill_widths, row_mark};
+use super::work_cards::OPENED_ROW_GAP;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::window::page_band_geometry::{CONTROL_INSET, TOP_BAND_HEIGHT};
 use crate::app::window::page_controls::{ControlGlass, control_button};
 use gpui::prelude::FluentBuilder as _;
@@ -49,10 +50,10 @@ use std::rc::Rc;
 
 /// The command a pick in the panel's ⋯ menu is wrapped in, so the panel closes as it goes
 /// (`unwrap_dock_ask_command`, from `invoke`).
-const THEN_CLOSE: &str = "dockAskModalThen";
+pub(super) const THEN_CLOSE: &str = "dockAskModalThen";
 
 /// The panel's width, and the height it opens at before it has measured its text.
-const PANEL_WIDTH: f32 = 680.0;
+pub(super) const PANEL_WIDTH: f32 = 680.0;
 const PANEL_OPEN_HEIGHT: f32 = 420.0;
 /// The shortest it fits itself to, and the most of the main window's height it takes.
 const PANEL_MIN_HEIGHT: f32 = 200.0;
@@ -70,7 +71,7 @@ const PAGE_TOP_DARK: u32 = 0x131313;
 const PAGE_TOP_LIGHT: u32 = 0xf0f0f0;
 
 /// A menu's rows with each command wrapped in `THEN_CLOSE`, a submenu's (Snooze's lengths) too.
-fn wrap_menu_rows(rows: Vec<Value>) -> Vec<Value> {
+pub(super) fn wrap_menu_rows(rows: Vec<Value>) -> Vec<Value> {
     rows.into_iter()
         .map(|mut row| {
             if row["command"].is_object() {
@@ -112,7 +113,12 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
     let title_line = PROSE_LINE_HEIGHT + 3.0;
     let title_col = unscaled_width - 2.0 * PANEL_PAD_X - 24.0;
     let title_lines = wrapped_lines(&text(row, "title"), 7.8, title_col).max(1.0);
-    let head = TOP_BAND_HEIGHT + (title_lines * title_line + 10.0) * scale;
+    let meta_height = if text(row, "availability").is_empty() {
+        0.0
+    } else {
+        title_line + 4.0
+    };
+    let head = TOP_BAND_HEIGHT + (meta_height + title_lines * title_line + 10.0) * scale;
 
     let body_col = unscaled_width - 2.0 * PANEL_PAD_X - TEXT_LEAD;
     let mut body_unscaled = 0.0;
@@ -156,6 +162,8 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
     {
         body_unscaled += 2.0 + wrapped_lines(line, 6.8, body_col) * PROSE_LINE_HEIGHT;
     }
+    // Read message's pictures, one strip per line of them (being_built_panel.rs).
+    body_unscaled += row["pictureLines"].as_f64().unwrap_or(0.0) as f32 * 290.0;
     let text_height = if body_unscaled > 0.0 {
         (body_unscaled + 16.0) * scale
     } else {
@@ -166,11 +174,18 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
     let has_action = !has_answers && row["needs"] == true;
     let has_reply = row["reply"].is_object();
     let has_pills = row["itemPills"].as_array().is_some_and(|p| !p.is_empty());
+    let has_status_action = row["statusAction"].is_object();
     let has_threads = !row["waitedBy"].is_array()
         && row["chips"]
             .as_array()
             .is_some_and(|chips| chips.iter().any(|chip| chip["kind"] == "thread"));
-    let foot = if has_answers || has_action || has_reply || has_pills || has_threads {
+    let foot = if has_answers
+        || has_action
+        || has_reply
+        || has_pills
+        || has_threads
+        || has_status_action
+    {
         (24.0 + 30.0 + 1.0) * scale
     } else {
         0.0
@@ -182,8 +197,8 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
 /// the core says it went (`workAsksSettled`): its level and title.
 fn settled_toast(how: &str) -> Option<(&'static str, &'static str)> {
     match how {
-        "answered" => Some(("success", "Answered")),
-        "withdrawn" => Some(("info", "Withdrawn")),
+        "answered" => Some(("success", "Question answered")),
+        "withdrawn" => Some(("info", "Question withdrawn")),
         _ => None,
     }
 }
@@ -366,6 +381,17 @@ impl Render for DockAskPanel {
                 }
                 focus.focus(window, cx);
             });
+        // A selection Broadcast mode masks copies its real text, mapped inside the ask on show;
+        // anything else is left to `Root`'s copy.
+        let copy_chat = self.chat.clone();
+        let panel = panel.capture_action(move |_: &gpui_component::input::Copy, window, cx| {
+            let row = copy_chat.read(cx).dock_ask_row();
+            if let Some(row) = row {
+                if crate::app::screenshot_mode::copy_real_selection_in(&row, window, cx) {
+                    cx.stop_propagation();
+                }
+            }
+        });
         // Edit › Copy (Cmd+C on macOS goes through the app menu) copies the panel's selection, as
         // Cmd+C does through `Root`.
         #[cfg(not(ghostex_web))]
@@ -401,11 +427,21 @@ impl Render for DockAskPanel {
 
 impl NativeChatView {
     /// The row the panel shows, as the dock has it now, or `None` when it has left the dock.
-    fn dock_ask_row(&self) -> Option<Value> {
+    pub(super) fn dock_ask_row(&self) -> Option<Value> {
         let key = self.board.dock_modal.as_deref()?;
         // Snoozed and Recent drawer rows open it too (with legacy "done" fallback), and the
         // Statuses section's to-do style statuses (inbox_statuses.rs).
         let dock = &self.snapshot["workDock"];
+        let recent = dock["recent"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["key"].as_str() == Some(key));
+        // A finished row under Recent is drawn gray (work_cards.rs `recent_row_look`), and its
+        // card takes the same mark (`dock_row_mark`).
+        if let Some(row) = recent.filter(|row| text(row, "kind") == "finished") {
+            return Some(super::work_cards::recent_row_look(row));
+        }
         ["rows", "snoozed", "recent", "done"]
             .into_iter()
             .flat_map(|list| dock[list].as_array().into_iter().flatten())
@@ -461,6 +497,7 @@ impl NativeChatView {
                 self.open_dock_ask_modal_cx(&key, cx);
             }
         }
+        self.open_asked_being_built_panel(cx);
         let Some(key) = self.board.dock_modal.clone() else {
             return;
         };
@@ -473,6 +510,14 @@ impl NativeChatView {
         }
         // The history window stays while Recent changes under it (recent_panel.rs).
         if key == super::recent_panel::RECENT_HISTORY_KEY {
+            return;
+        }
+        // A page's message goes, quietly, once the core closed it (Mention sent, Jump to message)
+        // or the page left Being built.
+        if let Some(id) = key.strip_prefix(super::being_built_panel::BEING_BUILT_PANEL_PREFIX) {
+            if self.being_built_reading(id).is_none() {
+                self.close_dock_ask_modal(cx);
+            }
             return;
         }
         match self.dock_ask_row() {
@@ -504,6 +549,9 @@ impl NativeChatView {
     }
 
     pub(super) fn open_dock_ask_modal_cx(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.board.dock_modal.as_deref() != Some(key) {
+            self.board.dock_modal_details_open = false;
+        }
         self.board.dock_modal = Some(key.to_owned());
         self.board.dock_modal_replied = self
             .dock_ask_row()
@@ -529,7 +577,10 @@ impl NativeChatView {
         self.board.dock_modal_opening = true;
         let pane = self.bounds.get();
         let scale = ChatAppearance::current(&self.snapshot).scale;
-        let initial_row = self.dock_ask_row();
+        let initial_row = self.dock_ask_row().or_else(|| {
+            key.strip_prefix(super::being_built_panel::BEING_BUILT_PANEL_PREFIX)
+                .and_then(|id| self.being_built_estimate_row(id))
+        });
         let parent_native_view = self.child_window_parent(cx);
         let chat = cx.entity();
         #[cfg(target_os = "linux")]
@@ -701,9 +752,17 @@ impl NativeChatView {
 
     /// Closes the panel, back to the dock; the chat box takes the keyboard back.
     pub(super) fn close_dock_ask_modal(&mut self, cx: &mut Context<Self>) {
-        let shown = self.board.dock_modal.take().is_some();
+        let shown = self.board.dock_modal.take();
+        if let Some(id) = shown
+            .as_deref()
+            .and_then(|key| key.strip_prefix(super::being_built_panel::BEING_BUILT_PANEL_PREFIX))
+        {
+            self.close_being_built_reading(id, cx);
+        }
+        let shown = shown.is_some();
         self.board.recent_search = None;
         self.board.recent_back = false;
+        self.board.dock_modal_details_open = false;
         self.board.dock_modal_closed = None;
         let Some(handle) = self.board.dock_modal_window.take() else {
             if shown {
@@ -751,7 +810,7 @@ impl NativeChatView {
 
     /// `element`, closing the panel once a click on it has done what it does (an answer, Open, a
     /// link to the work): the press is seen on its way in and the close runs after it.
-    fn closes_panel(&self, element: AnyElement, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn closes_panel(&self, element: AnyElement, cx: &Context<Self>) -> AnyElement {
         let pressed = self.board.dock_modal_press.clone();
         let released = pressed.clone();
         div()
@@ -789,8 +848,14 @@ impl NativeChatView {
         if selection.is_empty() {
             return;
         }
+        // The real text behind it, mapped inside the ask on show (Broadcast mode masks only what
+        // is drawn).
+        let real = match self.dock_ask_row() {
+            Some(row) => crate::app::screenshot_mode::real_selection_in(&row, &selection),
+            None => selection.clone(),
+        };
         let rows: Vec<Value> = self
-            .transcript_menu_rows(None, &selection)
+            .transcript_menu_rows(None, &selection, &real)
             .into_iter()
             .filter(|row| row["command"]["type"] == "copyText")
             .collect();
@@ -882,6 +947,9 @@ impl NativeChatView {
         if key == super::recent_panel::RECENT_HISTORY_KEY {
             return self.recent_history_panel(p, measured, window, cx);
         }
+        if let Some(id) = key.strip_prefix(super::being_built_panel::BEING_BUILT_PANEL_PREFIX) {
+            return self.being_built_panel(id, p, measured, cx);
+        }
         let row = self.dock_ask_row();
         let replied = row.as_ref().map(|row| text(row, "replied"));
         if row.is_none() || replied.is_some_and(|now| now != self.board.dock_modal_replied) {
@@ -899,10 +967,6 @@ impl NativeChatView {
             return self.recent_answer_panel(&row, p, measured, cx);
         }
         let s = p.scale;
-        let key = text(&row, "key");
-        let (icon, color) = row_mark(&row, p);
-        let body = p.strengthened(p.prose);
-        let busy = row["busy"] == true;
         let title = text(&row, "title");
         let age = text(&row, "age");
         let controls = ControlGlass::for_theme(p.light);
@@ -924,257 +988,16 @@ impl NativeChatView {
             }),
         );
         let band = self.panel_band(age.to_string(), Some(more.into_any_element()), p, cx);
-        // The title under the band, whole.
-        let title_size = PROSE_SIZE + 2.0;
-        let title_line = PROSE_LINE_HEIGHT + 3.0;
-        let head = div()
-            .flex()
-            .flex_shrink_0()
-            .items_start()
-            .gap(px(10.0 * s))
-            .px(px(PANEL_PAD_X * s))
-            .pb(px(10.0 * s))
-            .child(
-                div()
-                    .h(px(title_line * s))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .child(svg().path(icon).size(px(14.0 * s)).text_color(color)),
-            )
-            .child(
-                div()
-                    .id("dock-ask-title")
-                    .role(gpui::Role::Heading)
-                    .flex_1()
-                    .min_w_0()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(self.text_view_look(
-                        format!("dock-ask-title:{key}"),
-                        title_markdown(&title, &row["titleRuns"]),
-                        &Value::Null,
-                        p,
-                        super::rich_markdown::TextLook {
-                            color: body,
-                            semibold: false,
-                            size: title_size,
-                            line_height: title_line,
-                            arrow: true,
-                            quiet_links: true,
-                        },
-                        cx,
-                    )),
-            )
-            .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu));
-
-        // The text: the work it belongs to, the whole description, where it stands. It scrolls
-        // when the panel is shorter than it.
-        let (thread_chips, other_chips): (Vec<Value>, Vec<Value>) = if !row["waitedBy"].is_array() {
-            row["chips"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .partition(|chip| chip["kind"] == "thread")
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let mut column = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(2.0 * s))
-            .text_size(px(PROSE_SIZE * s))
-            .line_height(px(PROSE_LINE_HEIGHT * s));
-        let mut has_text = false;
-        if row["waitedBy"].is_array() {
-            // An ask's own item, then the other items that wait on its answer: one line. With item
-            // pills in the foot, only its other parts (the steps) are left here.
-            let parts: Vec<AnyElement> = self
-                .item_line(&key, &row, p, cx)
-                .into_iter()
-                .map(|part| self.closes_panel(part, cx))
-                .collect();
-            if !parts.is_empty() {
-                has_text = true;
-                column = column.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x(px(6.0 * s))
-                        .line_height(px(20.0 * s))
-                        .children(parts),
-                );
-            }
-        } else {
-            let chips: Vec<AnyElement> = other_chips
-                .iter()
-                .enumerate()
-                .map(|(index, chip)| {
-                    let part = self.work_card_part(chip, &format!("dock-ask:{key}:{index}"), p, cx);
-                    self.closes_panel(part, cx)
-                })
-                .collect();
-            if !chips.is_empty() {
-                has_text = true;
-                column = column.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x(px(14.0 * s))
-                        .gap_y(px(2.0 * s))
-                        .children(chips),
-                );
-            }
-        }
-        let body_lead = if has_text { OPENED_ROW_GAP - 2.0 } else { 0.0 };
-        let detail = text(&row, "body");
-        let mut first_body = true;
-        // An approval's path and command, drawn as its row draws them (their hidden characters
-        // marked, the start and end of a long one, a click copies it), never as Markdown: a
-        // command's own backticks closed the code block it was written in and the rest of it was
-        // drawn as live text here (CDXC:SessionChat 2026-11-29 in gx-chat-core
-        // extras/dock_approvals.rs).
-        let approval_command = (row["commandLines"] == true)
-            .then(|| self.approval_command_column(&format!("dock-ask:{key}"), &row, false, p, cx))
-            .flatten();
-        let has_approval_command = approval_command.is_some();
-        if let Some(block) = approval_command {
-            column = column.child(div().w_full().min_w_0().mt(px(body_lead * s)).child(block));
-            first_body = false;
-        }
-        if !detail.is_empty() {
-            let body_lead = if has_approval_command { 8.0 } else { body_lead };
-            first_body = false;
-            column = column.child(div().mt(px(body_lead * s)).child(self.ask_markdown(
-                &format!("dock-ask:{key}"),
-                &detail,
-                p.card_muted,
-                PROSE_SIZE,
-                PROSE_LINE_HEIGHT,
-                p,
-                cx,
-            )));
-        }
-        for (index, line) in row["detail"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|line| !line.is_empty())
-            .enumerate()
-        {
-            column = column.child(
-                div()
-                    .min_w_0()
-                    .when(first_body, |line| line.mt(px(body_lead * s)))
-                    .child(self.text_view_look(
-                        format!("dock-ask-detail:{key}:{index}"),
-                        title_markdown(line, &Value::Null),
-                        &Value::Null,
-                        p,
-                        super::rich_markdown::TextLook {
-                            color: p.card_muted,
-                            semibold: false,
-                            size: PROSE_SIZE,
-                            line_height: PROSE_LINE_HEIGHT,
-                            arrow: true,
-                            quiet_links: false,
-                        },
-                        cx,
-                    )),
-            );
-            first_body = false;
-        }
-        // The approval's command is already above; its copy chip would show it twice.
-        let command_strip = (!has_approval_command)
-            .then(|| self.needs_you_command_strip(&key, &row, false, false, p, cx))
-            .flatten();
-        let has_command_strip = command_strip.is_some();
-        if let Some(strip) = command_strip {
-            column = column.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .mt(px(if first_body { body_lead } else { 8.0 } * s))
-                    .child(strip),
-            );
-            first_body = false;
-        }
-        let has_body = has_text || !first_body || has_command_strip;
-
-        // The foot: item pills and threads at the left, the answers (never folded: the panel has
-        // room to wrap them) and Reply after a divider at the right; Open / Reply for a row that
-        // asks with no answers. Reply stays out of `closes_panel`: its box opens over the panel,
-        // which closes once the reply is taken.
-        let answers: Vec<Value> = row["buttons"].as_array().cloned().unwrap_or_default();
-        let action = answers.is_empty() && row["needs"] == true;
-        let reply_answer = ((!answers.is_empty() || (action && row["open"].is_object()))
-            && row["reply"].is_object())
-        .then(|| Self::reply_answer(&row["reply"], &text(&row, "replied"), busy));
-        let mut buttons: Vec<AnyElement> = if action {
-            let opens = row["open"].is_object();
-            self.work_row_action(&key, &row, p, cx)
-                .into_iter()
-                .map(|button| {
-                    if opens {
-                        self.closes_panel(button, cx)
-                    } else {
-                        button
-                    }
-                })
-                .collect()
-        } else {
-            // A pick-several ask's Choices only opens its menu, so the panel stays; its Send
-            // closes the panel (work_actions.rs `send_ask_picks`).
-            let multiple = super::work_actions::answers_multiple(&answers);
-            self.work_answer_buttons(&format!("dock-ask:{key}"), &answers, busy, p, cx)
-                .into_iter()
-                .map(|button| {
-                    if multiple {
-                        button
-                    } else {
-                        self.closes_panel(button, cx)
-                    }
-                })
-                .collect()
-        };
-        if let Some(answer) = &reply_answer {
-            if !buttons.is_empty() {
-                buttons.push(answers_divider(p));
-            }
-            buttons.extend(self.work_answer_buttons(
-                &format!("dock-ask:{key}:reply"),
-                std::slice::from_ref(answer),
-                busy,
-                p,
-                cx,
-            ));
-        }
-        let pills: Vec<Value> = row["itemPills"].as_array().cloned().unwrap_or_default();
-        let mut lead: Vec<AnyElement> = self
-            .item_pill_elements(
-                &format!("dock-ask:{key}"),
-                &pills,
-                pill_fit(pill_widths(&pills, p, cx), PANEL_WIDTH / 2.0),
-                p,
-                cx,
-            )
-            .into_iter()
-            .map(|pill| self.closes_panel(pill, cx))
-            .collect();
-        lead.extend(thread_chips.iter().enumerate().map(|(index, chip)| {
-            let logo = self.work_thread_logo(chip, &format!("dock-ask:{key}:t{index}"), p, cx);
-            self.closes_panel(logo, cx)
-        }));
+        let super::dock_row_card::RowCardParts {
+            head,
+            column,
+            has_body,
+            lead,
+            buttons,
+        } = self.dock_row_card_parts(&row, super::dock_row_card::RowCardLook::PANEL, p, cx);
         let has_foot = !buttons.is_empty() || !lead.is_empty();
+        // Seen, a divider and Reply, or a couple of answers: never wrapped.
+        let few_buttons = buttons.len() <= 4;
         let foot = has_foot.then(|| {
             div()
                 .flex()
@@ -1187,9 +1010,15 @@ impl NativeChatView {
                 .border_color(p.foreground.opacity(0.08))
                 .text_size(px(PROSE_SIZE * s))
                 .line_height(px(PROSE_LINE_HEIGHT * s))
+                // CDXC:Coordinators 2026-12-15 DECISION:
+                // User: "please make these 2 avoid each other in the floating card here so the right
+                // side ones don't get wrapped". The left side gives way (cut at its edge); a foot of
+                // only a few buttons keeps them on one line, and only a long list of answers wraps.
                 .child(
                     div()
-                        .flex_shrink_0()
+                        .flex_shrink(1.0)
+                        .min_w_0()
+                        .overflow_hidden()
                         .flex()
                         .items_center()
                         .gap(px(6.0 * s))
@@ -1198,9 +1027,9 @@ impl NativeChatView {
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .when(few_buttons, |side| side.flex_shrink_0())
+                        .when(!few_buttons, |side| side.min_w_0().flex_wrap())
                         .flex()
-                        .flex_wrap()
                         .justify_end()
                         .items_center()
                         .gap(px(6.0 * s))
@@ -1284,6 +1113,243 @@ impl NativeChatView {
                 .into_any_element(),
         )
     }
+
+    /// Quiet neutral availability pill on a Done status card (Q1088 `plain-pill`).
+    pub(super) fn status_availability_badge(availability: &str, p: &ChatAppearance) -> AnyElement {
+        let s = p.scale;
+        div()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0 * s))
+                    .px(px(8.0 * s))
+                    .py(px(2.5 * s))
+                    .rounded(px(6.0 * s))
+                    .bg(p.foreground.opacity(0.06))
+                    .text_size(px(12.0 * s))
+                    .line_height(px(16.0 * s))
+                    .text_color(p.muted)
+                    .child(
+                        div()
+                            .size(px(5.0 * s))
+                            .rounded_full()
+                            .bg(p.muted.opacity(0.85))
+                            .flex_shrink_0(),
+                    )
+                    .child(availability.to_string()),
+            )
+            .into_any_element()
+    }
+
+    /// The opened Details of a Done status card (its foot's Details icon opens it).
+    pub(super) fn status_details_box(
+        &self,
+        key: &str,
+        details: &str,
+        real_details: Option<&str>,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        div()
+            .w_full()
+            .min_w_0()
+            .px(px(10.0 * s))
+            .py(px(8.0 * s))
+            .rounded(px(8.0 * s))
+            .bg(p.foreground.opacity(0.04))
+            .border_1()
+            .border_color(p.foreground.opacity(0.08))
+            .child(self.ask_markdown(
+                &format!("status-details:{key}"),
+                details,
+                real_details,
+                p.muted,
+                12.5,
+                18.0,
+                p,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    /// Collapsed Details disclosure holding PR links, commit hashes, work IDs, and internal
+    /// `--note` bookkeeping on a Done status card (Q1089 `action-plus-details`).
+    pub(super) fn status_details_fold(
+        &self,
+        key: &str,
+        details: &str,
+        real_details: Option<&str>,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let open = self.board.dock_modal_details_open;
+        let chevron = if open {
+            "titlebar/chevron-down.svg"
+        } else {
+            "titlebar/chevron-right.svg"
+        };
+        let mut wrap = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(6.0 * s))
+            .child(
+                div()
+                    .id(gpui::SharedString::from(format!(
+                        "status-details-toggle:{key}"
+                    )))
+                    .role(gpui::Role::Button)
+                    .aria_expanded(open)
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0 * s))
+                    .px(px(4.0 * s))
+                    .py(px(2.0 * s))
+                    .rounded(px(6.0 * s))
+                    .text_size(px(12.5 * s))
+                    .line_height(px(17.0 * s))
+                    .text_color(p.muted)
+                    .chat_cursor_pointer()
+                    .hover(|style| {
+                        style
+                            .bg(p.foreground.opacity(0.05))
+                            .text_color(p.foreground)
+                    })
+                    .child(
+                        svg()
+                            .path(chevron)
+                            .flex_shrink_0()
+                            .size(px(12.0 * s))
+                            .text_color(p.muted),
+                    )
+                    .child("Details")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.board.dock_modal_details_open = !this.board.dock_modal_details_open;
+                        cx.notify();
+                    })),
+            );
+        if open {
+            wrap = wrap.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .px(px(10.0 * s))
+                    .py(px(8.0 * s))
+                    .rounded(px(8.0 * s))
+                    .bg(p.foreground.opacity(0.04))
+                    .border_1()
+                    .border_color(p.foreground.opacity(0.08))
+                    .child(self.ask_markdown(
+                        &format!("status-details:{key}"),
+                        details,
+                        real_details,
+                        p.muted,
+                        12.5,
+                        18.0,
+                        p,
+                        cx,
+                    )),
+            );
+        }
+        wrap.into_any_element()
+    }
+
+    /// Quiet single primary action link at the left of a Done status card's footer (Q1089). A
+    /// Live page's (`page`, gx-chat-core `inbox_statuses::status_action`) opens where Settings >
+    /// Chat > Open Live pages in says, and a right-click offers Open in Side Panel and the core's
+    /// `menu` (Open in Default Browser) in the chat's context menu.
+    pub(super) fn status_action_button(
+        &self,
+        id: &str,
+        action: &Value,
+        hotkey: Option<&'static str>,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let label = text(action, "label");
+        // Its label already says what it opens; the tooltip adds where, and the key (Catch up's
+        // Open Link) when it has one (gx-chat-core inbox_statuses.rs `status_action`).
+        let tip = if action["page"] == true {
+            "Right-click for more ways to open it"
+        } else {
+            "Opens in Ghostex's Browser. Right-click for your default browser"
+        };
+        let command = action.get("command").filter(|c| c.is_object())?.clone();
+        if label.is_empty() {
+            return None;
+        }
+        let s = p.scale;
+        // A Live page adds Open in Side Panel before the core's `menu`; a web link has the
+        // core's Open in Default Browser alone.
+        let side_panel = if action["page"] == true {
+            super::page_card::side_panel_row(&text(action, "url"))
+        } else {
+            None
+        };
+        let menu_rows: Vec<Value> = side_panel
+            .into_iter()
+            .chain(action["menu"].as_array().into_iter().flatten().cloned())
+            .collect();
+        Some(
+            div()
+                .id(gpui::SharedString::from(id.to_string()))
+                .role(gpui::Role::Button)
+                .flex()
+                .items_center()
+                .px(px(6.0 * s))
+                .py(px(4.0 * s))
+                .rounded(px(7.0 * s))
+                .text_size(px(PROSE_SIZE * s))
+                .line_height(px(PROSE_LINE_HEIGHT * s))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(p.accent)
+                .chat_cursor_pointer()
+                .hover(|style| style.bg(p.foreground.opacity(0.06)))
+                .child(label)
+                .when_some(hotkey, |this, hotkey| {
+                    this.tooltip(move |window, cx| {
+                        crate::app::screenshot_mode::tooltip(tip)
+                            .keys(super::composer::hotkey_chord(Some(hotkey)))
+                            .build(window, cx)
+                    })
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.invoke(command.clone(), cx);
+                }))
+                .when(!menu_rows.is_empty(), |this| {
+                    this.on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            chat.show_page_card_menu(menu_rows.clone(), event.position, window, cx);
+                        }),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+}
+
+/// What the row's link opens (an issue, a pull request, a page: the foot's `statusAction`, which
+/// `status_action_button` draws), for the Open Link keys; `None` when the row has no link or its
+/// foot is a coordinator's suggestion instead (`dock_row_card_parts`).
+pub(super) fn row_link_command(row: &Value) -> Option<Value> {
+    if !row["suggestion"].is_null() || text(&row["statusAction"], "label").is_empty() {
+        return None;
+    }
+    row["statusAction"]
+        .get("command")
+        .filter(|command| command.is_object())
+        .cloned()
 }
 
 /// The ask's title (or a line of where it stands) as Markdown for the chat's selectable text view: its words as written (every
@@ -1385,7 +1451,7 @@ pub(super) fn title_markdown(title: &str, runs: &Value) -> String {
     }
     // The core's marks for an ask's text, as its description gets them: a command in a code span
     // becomes the chat's command chip, a file in one its pill.
-    ghostex_gx_chat_core::transcript::native_markdown::ask_markdown(&out)
+    ghostex_gx_chat_core::transcript::native_markdown::ask_title_markdown(&out)
 }
 
 #[cfg(test)]

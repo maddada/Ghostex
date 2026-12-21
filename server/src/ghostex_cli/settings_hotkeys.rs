@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use ghostex_settings_catalog::hotkeys::{is_reply_hotkey, reply_keystroke};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -150,7 +151,7 @@ fn normalize_hotkey_chord(chord: &str) -> String {
 /// What the user typed, in the spelling the recorder writes: known aliases resolved, modifiers
 /// in cmd/ctrl/alt/shift order, and on Windows and Linux Ctrl written as `cmd` (the shared
 /// model's name for the primary modifier there). Rejects anything the app could not bind.
-fn parse_user_hotkey(raw: &str) -> Result<String, String> {
+fn parse_user_hotkey(raw: &str, id: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     // GPUI-style "cmd-shift-o" is accepted too, as long as it has no "+" of its own.
     let spelled = if !trimmed.contains('+') && trimmed.matches('-').count() >= 1 {
@@ -173,6 +174,14 @@ fn parse_user_hotkey(raw: &str) -> Result<String, String> {
     let normalized = normalize_hotkey_text(&spelled);
     if normalized.is_empty() {
         return Err("no keys given".to_string());
+    }
+    if is_reply_hotkey(id) {
+        if reply_keystroke(&normalized, ghostex_settings_catalog::Platform::current()).is_none() {
+            return Err("use Enter or a modified shortcut. Shift+Enter starts a new line and Escape closes Reply".into());
+        }
+        if matches!(normalized.as_str(), "enter" | "return") {
+            return Ok("enter".into());
+        }
     }
     normalized
         .split(' ')
@@ -668,7 +677,11 @@ fn get_command(args: &[String]) -> CliResult<()> {
     let shared_with: Vec<&str> = effective
         .iter()
         .filter(|(id, chord)| {
-            has_normal(id) && !current.is_empty() && *id != definition.id && chord == current
+            has_normal(id)
+                && is_reply_hotkey(id) == is_reply_hotkey(&definition.id)
+                && !current.is_empty()
+                && *id != definition.id
+                && chord == current
         })
         .map(|(id, _)| id.as_str())
         .collect();
@@ -713,7 +726,7 @@ fn set_command(args: &[String]) -> CliResult<()> {
     let chord = if UNASSIGN_WORDS.contains(&raw.trim().to_lowercase().as_str()) {
         String::new()
     } else {
-        parse_user_hotkey(raw).map_err(|reason| {
+        parse_user_hotkey(raw, &definition.id).map_err(|reason| {
             CliError::Other(format!(
                 "Cannot use \"{raw}\" for {}: {reason}.",
                 definition.id
@@ -747,7 +760,11 @@ fn set_command(args: &[String]) -> CliResult<()> {
     let conflicts: Vec<String> = next
         .iter()
         .filter(|(id, existing)| {
-            has_normal(id) && !chord.is_empty() && *id != definition.id && *existing == chord
+            has_normal(id)
+                && is_reply_hotkey(id) == is_reply_hotkey(&definition.id)
+                && !chord.is_empty()
+                && *id != definition.id
+                && *existing == chord
         })
         .map(|(id, _)| id.clone())
         .collect();

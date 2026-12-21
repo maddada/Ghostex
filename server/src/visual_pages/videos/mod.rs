@@ -1,0 +1,20 @@
+//! Separate, seekable recordings and inline audio on Live pages.
+
+mod convert;
+mod embed;
+mod fetch;
+mod ffmpeg;
+pub(super) mod files;
+#[cfg(target_os = "macos")]
+mod native;
+pub(super) mod scan;
+mod separate;
+mod tile;
+
+pub(crate) use embed::{embed_media, MediaReport};
+pub(crate) use files::{is_video_route, serve_video};
+
+/// Whether a `src` on this element is a video or audio file rather than a picture.
+pub(super) fn is_media_element(name: &str) -> bool {
+    matches!(name, "video" | "audio" | "source")
+}

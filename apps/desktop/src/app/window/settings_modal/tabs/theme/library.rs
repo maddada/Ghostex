@@ -25,6 +25,7 @@ use super::super::super::store::SettingsValues;
 use super::ThemeTab;
 use super::community::CatalogState;
 use super::controls::{ICON_DARK, ICON_LIGHT};
+use super::mini_window::{gallery_theme_values, theme_preview};
 use super::prompt_gallery::{applied_theme, gallery_themes};
 use super::user_themes::{SavedTheme, is_current, look_before_trying, saved_themes};
 use gpui::prelude::FluentBuilder as _;
@@ -46,7 +47,7 @@ const MIN_CARD_WIDTH: f32 = 170.0;
 const MAX_COLUMNS: usize = 4;
 const GRID_GAP: f32 = 12.0;
 const INSET: f32 = 16.0;
-/// A card's picture is this much of its width tall (the screenshots are 16:9-ish).
+/// A card's picture is this much of its width tall (16:9-ish, like a window).
 const PICTURE_RATIO: f32 = 0.56;
 /// The card under its picture: name, author and one credit line, so every card is as tall.
 const META_HEIGHT: f32 = 72.0;
@@ -178,7 +179,14 @@ impl ThemeTab {
     }
 
     /// The built-in themes' cards.
-    fn built_in_cards(&mut self, values: &SettingsValues, community_on: bool) -> Vec<Card> {
+    fn built_in_cards(
+        &mut self,
+        values: &SettingsValues,
+        community_on: bool,
+        width: f32,
+    ) -> Vec<Card> {
+        let (_, card_width) = grid_columns(width);
+        let picture_height = (card_width * PICTURE_RATIO).round();
         let themes = gallery_themes();
         // While a community theme is on, no built-in theme is (gxserver's `read` says the same).
         let applied = (!community_on)
@@ -187,22 +195,31 @@ impl ThemeTab {
         let busy = self.prompt_gallery.busy.clone();
         themes
             .into_iter()
-            .map(|theme| Card {
-                key: format!("builtin-{}", theme.id),
-                picture: self.gallery_picture(&theme.id),
-                applied: applied.as_deref() == Some(theme.id.as_str()),
-                busy: busy.as_deref() == Some(theme.id.as_str()),
-                author: AUTHOR_BUILT_IN.to_string(),
-                byline: format!("by {AUTHOR_BUILT_IN}"),
-                drawn: None,
-                description: theme.prompt.clone(),
-                credits: None,
-                dark: theme.dark,
-                tint: None,
-                corner: (theme.id != ghostex_settings_catalog::DEFAULT_LOOK_ID)
-                    .then(|| Corner::MakeOwn(theme.prompt.clone())),
-                action: CardAction::BuiltIn(theme.id),
-                name: theme.name,
+            .map(|theme| {
+                let preview = theme_preview(
+                    &gallery_theme_values(&theme),
+                    theme.dark,
+                    &mut |id| self.artwork_thumbnail(id),
+                    picture_height,
+                    0.0,
+                );
+                Card {
+                    key: format!("builtin-{}", theme.id),
+                    picture: None,
+                    applied: applied.as_deref() == Some(theme.id.as_str()),
+                    busy: busy.as_deref() == Some(theme.id.as_str()),
+                    author: AUTHOR_BUILT_IN.to_string(),
+                    byline: format!("by {AUTHOR_BUILT_IN}"),
+                    drawn: Some(preview),
+                    description: theme.prompt.clone(),
+                    credits: None,
+                    dark: theme.dark,
+                    tint: None,
+                    corner: (theme.id != ghostex_settings_catalog::DEFAULT_LOOK_ID)
+                        .then(|| Corner::MakeOwn(theme.prompt.clone())),
+                    action: CardAction::BuiltIn(theme.id),
+                    name: theme.name,
+                }
             })
             .collect()
     }
@@ -335,7 +352,7 @@ impl ThemeTab {
         // read from the saved settings, not the setup on show.
         let raw = self.store.read(cx).raw_values();
         let built_in: Vec<Card> = self
-            .built_in_cards(values, community_on)
+            .built_in_cards(values, community_on, width)
             .into_iter()
             .filter(|card| card.matches(&query, light))
             .collect();

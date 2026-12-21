@@ -1,17 +1,21 @@
-// The floating page window's scrollbars on Windows and Linux (page.rs adds this script to every
-// document the window loads, CDXC:SessionChat 2026-12-05 there). Only a rounded thumb in the app's
-// scrollbar colour (packages/components/ui/scrollbar-theme.css), with no track and no arrow buttons,
-// 6px wide in a 12px grab column and 8px under the pointer.
+// The floating page window's scrollbars on every desktop (page.rs adds this script to every
+// document the window loads, CDXC:SessionChat 2026-12-08 there). Only the chat transcript's
+// hairline thumb (native_modal_kit/app_scrollbar.rs), never a track, rail or arrow buttons: 3px at
+// rest, 8px while the pointer is on its 12px strip or drags it, 2px from the edge, white at 40%
+// (60% near) on a dark page and black at 32% (50%) on a light one, at least 32px long.
 //
 // The page's own scroller (the window, or `<body>` when `<html>` clips and body scrolls) gets a
-// thumb drawn over the page, shown while the pointer is over the page, because a scrollbar that
-// takes room leaves a strip of the page's background colour beside the window's glass picture
-// (the kit paints the picture with `background-attachment: fixed`, which stops short of the
-// scrollbar). Both get a zero-width scrollbar: Chromium takes the window's scrollbar style from
-// `<body>` whenever body has one, so body's must match the root's. Boxes inside the page that
-// scroll get the same thumb from `::-webkit-scrollbar` rules, always shown: Chromium does not
-// repaint a box's scrollbar when only the box's hover changes, so a thumb shown on `:hover`
-// stayed hidden.
+// thumb drawn over the page that shows like the chat's: it fades in (300ms) when the reader
+// scrolls, stays while the pointer is on its strip or drags it, and fades out (500ms) 2s after the
+// scrolling stops; `ALWAYS` (the app's Scrollbars setting, filled in by page.rs) keeps it up. A
+// scroll the reader did not make (the page restoring its place, a script) does not bring it up,
+// as in the chat. A scrollbar that takes room would leave a strip of the page's background colour
+// beside the window's glass picture (the kit paints the picture with `background-attachment:
+// fixed`, which stops short of the scrollbar), so the real one is zero wide; Chromium takes the
+// window's scrollbar style from `<body>` whenever body has one, so body's must match the root's.
+// Boxes inside the page that scroll get the same hairline from `::-webkit-scrollbar` rules,
+// always shown: Chromium does not repaint a box's scrollbar when only the box's hover changes, so
+// a thumb shown on `:hover` stayed hidden.
 //
 // A page that styles its own scrollbars keeps them: the rules sit in a cascade layer, which any
 // rule the page writes wins over, `scrollbar-width` or `scrollbar-color` on an element turns the
@@ -21,27 +25,40 @@
   if (window.top !== window || window.__ghostexPageScrollbars) return;
   Object.defineProperty(window, '__ghostexPageScrollbars', { value: true });
 
-  /** The colours of scrollbar-theme.css, dark and light. */
-  const DARK = '#424346';
-  const LIGHT = '#bcbcbd';
-  /** The grab column, the thumb's width in it, under the pointer, and its shortest length. */
-  const COLUMN = 12;
-  const THUMB = 6;
-  const THUMB_HOVER = 8;
+  /** The app's Scrollbars setting says always shown (page.rs replaces the value). */
+  const ALWAYS = /*GX_SCROLLBARS_ALWAYS*/ false;
+  /** app_scrollbar_colors: at rest and near, dark and light. */
+  const DARK = 'rgba(255, 255, 255, 0.40)';
+  const DARK_NEAR = 'rgba(255, 255, 255, 0.60)';
+  const LIGHT = 'rgba(0, 0, 0, 0.32)';
+  const LIGHT_NEAR = 'rgba(0, 0, 0, 0.50)';
+  /** The strip, the thumb at rest and near, its gap from the edge and its shortest length. */
+  const STRIP = 12;
+  const REST = 3;
+  const NEAR = 8;
+  const GAP = 2;
   const MIN_LENGTH = 32;
-  /** Room left at both ends of the column. */
-  const END_GAP = 2;
+  /** gpui-component's scrollbar motion: fade in, hold after scrolling, fade out, widen. */
+  const ENTER_MS = 300;
+  const IDLE_MS = 2000;
+  const EXIT_MS = 500;
+  const EXPAND_MS = 300;
+  /** A scroll this soon after the reader's wheel, keys, touch or press counts as theirs. */
+  const INPUT_MS = 800;
 
   const RULES = `@layer gx-page-scrollbars {
-    :root { --gx-page-scrollbar-thumb: ${DARK}; }
-    :root[data-gx-theme='light'] { --gx-page-scrollbar-thumb: ${LIGHT}; }
-    @media (prefers-color-scheme: light) { :root:not([data-gx-theme]) { --gx-page-scrollbar-thumb: ${LIGHT}; } }
-    :not(body)::-webkit-scrollbar { width: ${COLUMN}px; height: ${COLUMN}px; background: transparent; }
+    :root { --gx-page-scrollbar-thumb: ${DARK}; --gx-page-scrollbar-thumb-near: ${DARK_NEAR}; }
+    :root[data-gx-theme='light'] { --gx-page-scrollbar-thumb: ${LIGHT}; --gx-page-scrollbar-thumb-near: ${LIGHT_NEAR}; }
+    @media (prefers-color-scheme: light) { :root:not([data-gx-theme]) { --gx-page-scrollbar-thumb: ${LIGHT}; --gx-page-scrollbar-thumb-near: ${LIGHT_NEAR}; } }
+    :not(body)::-webkit-scrollbar { width: ${STRIP}px; height: ${STRIP}px; background: transparent; }
     :root::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
-    :not(body)::-webkit-scrollbar-track, :not(body)::-webkit-scrollbar-track-piece, :not(body)::-webkit-scrollbar-corner { background: transparent; }
+    :not(body)::-webkit-scrollbar-track, :not(body)::-webkit-scrollbar-track-piece, :not(body)::-webkit-scrollbar-corner { background: transparent; border: 0; box-shadow: none; }
     :not(body)::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
-    :not(body)::-webkit-scrollbar-thumb { min-width: ${MIN_LENGTH}px; min-height: ${MIN_LENGTH}px; border: ${(COLUMN - THUMB) / 2}px solid transparent; border-radius: 999px; background: var(--gx-page-scrollbar-thumb) padding-box; }
-    :not(body)::-webkit-scrollbar-thumb:hover, :not(body)::-webkit-scrollbar-thumb:active { border-width: ${(COLUMN - THUMB_HOVER) / 2}px; }
+    :not(body)::-webkit-scrollbar-thumb { min-width: ${MIN_LENGTH}px; min-height: ${MIN_LENGTH}px; border: 0 solid transparent; border-radius: 999px; background: var(--gx-page-scrollbar-thumb) padding-box; }
+    :not(body)::-webkit-scrollbar-thumb:vertical { border-width: ${GAP}px ${GAP}px ${GAP}px ${STRIP - GAP - REST}px; }
+    :not(body)::-webkit-scrollbar-thumb:horizontal { border-width: ${STRIP - GAP - REST}px ${GAP}px ${GAP}px ${GAP}px; }
+    :not(body)::-webkit-scrollbar-thumb:vertical:hover, :not(body)::-webkit-scrollbar-thumb:vertical:active { border-left-width: ${STRIP - GAP - NEAR}px; background-color: var(--gx-page-scrollbar-thumb-near); }
+    :not(body)::-webkit-scrollbar-thumb:horizontal:hover, :not(body)::-webkit-scrollbar-thumb:horizontal:active { border-top-width: ${STRIP - GAP - NEAR}px; background-color: var(--gx-page-scrollbar-thumb-near); }
   }`;
   try {
     const sheet = new CSSStyleSheet();
@@ -54,18 +71,20 @@
 
   const STYLE = `
     :host { all: initial; position: fixed; inset: 0; z-index: 2147483646; pointer-events: none;
-      --thumb: ${DARK}; }
-    :host(.light) { --thumb: ${LIGHT}; }
-    .thumb { position: absolute; box-sizing: border-box; opacity: 0; transition: opacity 150ms;
-      touch-action: none; }
-    .thumb.shown { opacity: 1; pointer-events: auto; }
-    .thumb::before { content: ''; position: absolute; border-radius: 999px; background: var(--thumb); }
-    .y { width: ${COLUMN}px; }
-    .y::before { top: 0; bottom: 0; right: ${(COLUMN - THUMB) / 2}px; width: ${THUMB}px; }
-    .y:hover::before, .y.dragging::before { right: ${(COLUMN - THUMB_HOVER) / 2}px; width: ${THUMB_HOVER}px; }
-    .x { height: ${COLUMN}px; }
-    .x::before { left: 0; right: 0; bottom: ${(COLUMN - THUMB) / 2}px; height: ${THUMB}px; }
-    .x:hover::before, .x.dragging::before { bottom: ${(COLUMN - THUMB_HOVER) / 2}px; height: ${THUMB_HOVER}px; }
+      --thumb: ${DARK}; --thumb-near: ${DARK_NEAR}; }
+    :host(.light) { --thumb: ${LIGHT}; --thumb-near: ${LIGHT_NEAR}; }
+    .strip { position: absolute; box-sizing: border-box; opacity: 0;
+      transition: opacity ${EXIT_MS}ms ease-in; touch-action: none; }
+    .strip.shown { opacity: 1; pointer-events: auto; transition: opacity ${ENTER_MS}ms ease-out; }
+    .thumb { position: absolute; border-radius: 999px; background: var(--thumb);
+      transition: width ${EXPAND_MS}ms ease-out, height ${EXPAND_MS}ms ease-out, background-color ${EXPAND_MS}ms ease-out; }
+    .strip.near .thumb { background: var(--thumb-near); }
+    .y { width: ${STRIP}px; }
+    .y .thumb { right: ${GAP}px; width: ${REST}px; }
+    .y.near .thumb { width: ${NEAR}px; }
+    .x { height: ${STRIP}px; }
+    .x .thumb { bottom: ${GAP}px; height: ${REST}px; }
+    .x.near .thumb { height: ${NEAR}px; }
   `;
 
   const start = () => {
@@ -74,75 +93,100 @@
     host.setAttribute('data-gx-page-scrollbar', '');
     const root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>${STYLE}</style>`;
-    let inside = false;
     let dragging = null;
+    let pointer = null;
+    let scrolledAt = -Infinity;
+    let inputAt = -Infinity;
+    let idleTimer = 0;
 
     const axis = (vertical) => {
+      const strip = document.createElement('div');
+      strip.className = 'strip ' + (vertical ? 'y' : 'x');
       const thumb = document.createElement('div');
-      thumb.className = 'thumb ' + (vertical ? 'y' : 'x');
-      root.append(thumb);
-      // The page's size and how far it scrolls on this axis; the thumb runs along the part of the
+      thumb.className = 'thumb';
+      strip.append(thumb);
+      root.append(strip);
+      // The page's size and how far it scrolls on this axis; the strip runs along the part of the
       // scroller's box that is on screen.
       const measure = (f) => {
         const view = vertical ? f.viewHeight : f.viewWidth;
         const total = vertical ? f.el.scrollHeight : f.el.scrollWidth;
-        const track = (vertical ? f.height : f.width) - 2 * END_GAP;
-        const length = Math.max(MIN_LENGTH, Math.round((track * view) / Math.max(total, 1)));
+        const track = (vertical ? f.height : f.width) - 2 * GAP;
+        const length = Math.min(track, Math.max(MIN_LENGTH, Math.round((track * view) / Math.max(total, 1))));
         return { view, total, track, length, range: Math.max(total - view, 0) };
       };
-      const place = () => {
+      // Whether the pointer is on this axis's strip of the scroller's box.
+      const onStrip = (f) => {
+        if (!pointer) return false;
+        if (vertical) {
+          return pointer.x >= f.left + f.width - STRIP && pointer.x <= f.left + f.width && pointer.y >= f.top && pointer.y <= f.top + f.height;
+        }
+        return pointer.y >= f.top + f.height - STRIP && pointer.y <= f.top + f.height && pointer.x >= f.left && pointer.x <= f.left + f.width;
+      };
+      const place = (now) => {
         const f = scrollerBox(vertical);
         const m = measure(f);
         if (m.range <= 1 || !allowed(vertical, f)) {
-          thumb.classList.remove('shown');
-          return;
+          strip.classList.remove('shown', 'near');
+          return false;
         }
         const position = vertical ? f.el.scrollTop : f.el.scrollLeft;
-        const offset = END_GAP + Math.round(((m.track - m.length) * Math.min(position, m.range)) / m.range);
+        const offset = GAP + Math.round(((m.track - m.length) * Math.min(position, m.range)) / m.range);
         if (vertical) {
-          thumb.style.left = f.left + f.width - COLUMN + 'px';
-          thumb.style.top = f.top + offset + 'px';
+          strip.style.left = f.left + f.width - STRIP + 'px';
+          strip.style.top = f.top + 'px';
+          strip.style.height = f.height + 'px';
+          thumb.style.top = offset + 'px';
           thumb.style.height = m.length + 'px';
         } else {
-          thumb.style.top = f.top + f.height - COLUMN + 'px';
-          thumb.style.left = f.left + offset + 'px';
+          strip.style.top = f.top + f.height - STRIP + 'px';
+          strip.style.left = f.left + 'px';
+          strip.style.width = f.width + 'px';
+          thumb.style.left = offset + 'px';
           thumb.style.width = m.length + 'px';
         }
-        thumb.classList.toggle('shown', inside || dragging === thumb);
+        const near = onStrip(f) || dragging === strip;
+        const shown = ALWAYS || near || now - scrolledAt < IDLE_MS;
+        strip.classList.toggle('near', near && shown);
+        strip.classList.toggle('shown', shown);
+        return shown && !ALWAYS && !near;
       };
-      thumb.addEventListener('pointerdown', (event) => {
+      // Pressing the thumb drags it; pressing the strip beside it moves the thumb there first.
+      strip.addEventListener('pointerdown', (event) => {
         if (event.button !== 0) return;
         event.preventDefault();
         event.stopPropagation();
-        thumb.setPointerCapture(event.pointerId);
+        strip.setPointerCapture(event.pointerId);
         const f = scrollerBox(vertical);
         const m = measure(f);
-        dragging = thumb;
-        thumb.classList.add('dragging');
-        thumb.drag = {
-          id: event.pointerId,
-          el: f.el,
-          from: vertical ? event.clientY : event.clientX,
-          at: vertical ? f.el.scrollTop : f.el.scrollLeft,
-          ratio: m.range / Math.max(m.track - m.length, 1),
-        };
+        const ratio = m.range / Math.max(m.track - m.length, 1);
+        const box = thumb.getBoundingClientRect();
+        const at = vertical ? event.clientY : event.clientX;
+        const thumbStart = vertical ? box.top : box.left;
+        if (at < thumbStart || at > thumbStart + m.length) {
+          const to = (at - (vertical ? f.top : f.left) - GAP - m.length / 2) * ratio;
+          f.el.scrollTo(vertical ? { top: to, behavior: 'instant' } : { left: to, behavior: 'instant' });
+        }
+        dragging = strip;
+        strip.drag = { id: event.pointerId, el: f.el, from: at, at: vertical ? f.el.scrollTop : f.el.scrollLeft, ratio };
+        refresh();
       });
-      thumb.addEventListener('pointermove', (event) => {
-        const drag = thumb.drag;
+      strip.addEventListener('pointermove', (event) => {
+        const drag = strip.drag;
         if (!drag || drag.id !== event.pointerId) return;
         const moved = (vertical ? event.clientY : event.clientX) - drag.from;
         const to = drag.at + moved * drag.ratio;
         drag.el.scrollTo(vertical ? { top: to, behavior: 'instant' } : { left: to, behavior: 'instant' });
       });
       const release = (event) => {
-        if (!thumb.drag || thumb.drag.id !== event.pointerId) return;
-        thumb.drag = null;
+        if (!strip.drag || strip.drag.id !== event.pointerId) return;
+        strip.drag = null;
         dragging = null;
-        thumb.classList.remove('dragging');
+        scrolledAt = performance.now();
         refresh();
       };
-      thumb.addEventListener('pointerup', release);
-      thumb.addEventListener('pointercancel', release);
+      strip.addEventListener('pointerup', release);
+      strip.addEventListener('pointercancel', release);
       return place;
     };
 
@@ -203,22 +247,35 @@
         const light = theme ? theme === 'light' : matchMedia('(prefers-color-scheme: light)').matches;
         host.classList.toggle('light', light);
         if (!host.isConnected) html.append(host);
-        places.forEach((place) => place());
+        const now = performance.now();
+        // A bar shown only because of a scroll hides once the hold runs out.
+        const holding = places.map((place) => place(now)).some(Boolean);
+        clearTimeout(idleTimer);
+        if (holding) idleTimer = setTimeout(refresh, Math.max(IDLE_MS - (now - scrolledAt), 0) + 16);
       });
     };
 
+    const noteInput = () => {
+      inputAt = performance.now();
+    };
+    addEventListener('wheel', noteInput, { capture: true, passive: true });
+    addEventListener('touchmove', noteInput, { capture: true, passive: true });
+    addEventListener('keydown', noteInput, true);
+    addEventListener('pointerdown', noteInput, true);
     // Capture: a scrolling `<body>` fires its scroll events on body, which do not bubble.
-    addEventListener('scroll', refresh, { capture: true, passive: true });
+    addEventListener('scroll', () => {
+      const now = performance.now();
+      if (dragging || now - inputAt < INPUT_MS) scrolledAt = now;
+      refresh();
+    }, { capture: true, passive: true });
     addEventListener('resize', refresh);
-    document.addEventListener('pointerover', () => {
-      if (!inside) {
-        inside = true;
-        refresh();
-      }
-    }, true);
+    document.addEventListener('pointermove', (event) => {
+      pointer = { x: event.clientX, y: event.clientY };
+      refresh();
+    }, { capture: true, passive: true });
     document.addEventListener('mouseout', (event) => {
-      if (!event.relatedTarget && inside) {
-        inside = false;
+      if (!event.relatedTarget && pointer && !dragging) {
+        pointer = null;
         refresh();
       }
     }, true);

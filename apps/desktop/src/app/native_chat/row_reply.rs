@@ -5,7 +5,7 @@
 
 use super::state::NativeChatView;
 use gpui::{Context, Window};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 impl NativeChatView {
     /// A row's reply arrow (`command` is the Reply popover's: `{question, at}`).
@@ -54,5 +54,50 @@ impl NativeChatView {
                 });
             });
         }
+    }
+}
+
+impl NativeChatView {
+    /// The Reply keys (Inbox: Reply on the highlighted row, Catch up: Reply): what the row's reply
+    /// arrow does, with the form over the chat box's right end, where Catch up's Reply button and
+    /// the Inbox's arrows sit, since a key has no press to open it at. A row with no reply, or one
+    /// already replied to, takes the key and does nothing, as its arrow does.
+    /// Whether the row's reply arrow would open: it has a reply, no answer is on its way and it
+    /// was not already answered.
+    pub(super) fn row_reply_key_open(row: &Value) -> bool {
+        let reply = &row["reply"];
+        if !reply.is_object() || row["busy"] == true {
+            return false;
+        }
+        let replied = row["replied"].as_str().unwrap_or_default();
+        Self::reply_answer(reply, replied, false)["picked"] != true
+    }
+
+    pub(super) fn reply_to_row_from_key(
+        &mut self,
+        row: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !Self::row_reply_key_open(row) {
+            return false;
+        }
+        let reply = row["reply"].clone();
+        let column = self.composer_bounds.get();
+        let at = if column.size.width > gpui::px(0.0) {
+            gpui::point(column.right() - gpui::px(48.0), column.top())
+        } else {
+            let view = self.bounds.get();
+            gpui::point(
+                view.right() - gpui::px(48.0),
+                view.bottom() - gpui::px(120.0),
+            )
+        };
+        let command = json!({
+            "question": reply,
+            "at": [f32::from(at.x), f32::from(at.y)],
+        });
+        self.open_row_reply(&command, window, cx);
+        true
     }
 }

@@ -4,7 +4,7 @@
 //! card (`art_style_preview`). app/helpers/window_art.rs paints the window from it; the GPUI web
 //! build links this file as it links that one, and the native-modal-demo includes it to draw the
 //! setup window with real artwork.
-//! SEE-ALSO: app/helpers/window_art.rs, app/window/onboarding/get_started.rs.
+//! SEE-ALSO: app/helpers/window_art.rs.
 
 // The web build has no setup window, so it never asks for a style preview.
 #![cfg_attr(ghostex_web, allow(dead_code))]

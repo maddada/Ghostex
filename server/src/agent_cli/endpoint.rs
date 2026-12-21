@@ -226,6 +226,8 @@ pub(super) fn is_active(progress: &Value) -> bool {
 }
 
 async fn read(definition: &'static Definition, home: &Path) -> Result<Value, DomainStateError> {
+    // A password update whose terminal was closed puts its row back first.
+    super::password_runs::sweep(home);
     let key = (home.to_path_buf(), definition.agent_id.clone());
     let previous = JOBS.lock().map_err(error)?.get(&key).cloned();
     if let Some(job) = &previous {
@@ -376,6 +378,23 @@ async fn start(
         .as_str()
         .is_some_and(|path| Path::new(path).starts_with(crate::managed_tools::paths::node_dir()));
     let id = uuid::Uuid::new_v4().to_string();
+    /*
+    CDXC:Onboarding 2026-12-15 DECISION:
+    User (Q1590, "Explain it and let them continue" and "do b also"): check for a connection before downloading. An install asked for while the computer is offline fails at once with a plain reason and `offline: true`, without queueing or running its script, so setup can offer "Set up agents later". Older clients ignore the extra field.
+    */
+    if installing_offline(operation) {
+        let progress = json!({"id":id,"operation":operation,"command":script,"status":"failed",
+            "output":"","offline":true,"error":offline_reason(definition)});
+        JOBS.lock().map_err(error)?.insert(
+            key.clone(),
+            Job {
+                state: state.clone(),
+                progress: progress.clone(),
+            },
+        );
+        state["job"] = progress;
+        return Ok(state);
+    }
     let progress =
         json!({"id":id,"operation":operation,"command":script,"status":"queued","output":""});
     {
@@ -482,7 +501,13 @@ async fn start(
                     job.progress["notice"] = json!(notice);
                 }
                 if let Err(error) = result {
-                    job.progress["error"] = json!(error);
+                    let output = job.progress["output"].as_str().unwrap_or_default();
+                    if installing && failed_offline(&error, output) {
+                        job.progress["offline"] = json!(true);
+                        job.progress["error"] = json!(offline_reason(definition));
+                    } else {
+                        job.progress["error"] = json!(error);
+                    }
                 }
             }
         }
@@ -490,6 +515,37 @@ async fn start(
         crate::updates::items::agent_job_ended(&definition.agent_id);
     });
     Ok(state)
+}
+
+fn installing_offline(operation: &str) -> bool {
+    operation == "install" && crate::network_status::is_offline()
+}
+
+/// The plain sentence a download that can't reach the internet shows instead of curl's exit code.
+fn offline_reason(definition: &Definition) -> String {
+    let name = crate::sidebar_hud::default_agent_name(&definition.agent_id)
+        .unwrap_or(definition.binary.as_str());
+    format!("Can't download {name}: this computer seems to be offline.")
+}
+
+/// A failed install that could not reach the internet: the computer is offline now, curl gave up
+/// on the host (exit 6 or 7), or the output says so. The raw output stays in the job's `output`.
+fn failed_offline(error: &str, output: &str) -> bool {
+    if crate::network_status::is_offline() {
+        return true;
+    }
+    let exit_code = ["exit status: 6.", "exit status: 7."]
+        .iter()
+        .any(|code| error.contains(code));
+    exit_code
+        || [
+            "curl: (6)",
+            "curl: (7)",
+            "Could not resolve host",
+            "Failed to connect",
+        ]
+        .iter()
+        .any(|text| output.contains(text) || error.contains(text))
 }
 
 /// Installs what the chosen method needs first and returns the folders to put first on its PATH.
@@ -719,7 +775,7 @@ async fn read_state_with(
 ) -> Result<Value, DomainStateError> {
     let _permit = PROBES.acquire().await.map_err(error)?;
     let owned_home = home.to_path_buf();
-    let (executable, mut methods, detected_method, path_directory, mise_tool, system) =
+    let (executable, methods, detected_method, path_directory, mise_tool, system, switch) =
         tokio::task::spawn_blocking(move || {
             crate::agent_hooks::probing::refresh_cli_environment(&owned_home);
             let install_dirs = definition.install_dirs(&owned_home);
@@ -801,6 +857,20 @@ async fn read_state_with(
                 })
                 .filter(|directory| !path_setup::on_path(directory, &owned_home))
                 .map(Path::to_path_buf);
+            // The switch to the agent's own installer (switch_runs.rs).
+            let switch = executable
+                .as_deref()
+                .map(|path| {
+                    super::switch_runs::state_fields(
+                        definition,
+                        path,
+                        system
+                            .as_ref()
+                            .map(|plan| (plan.manager, plan.package.as_str())),
+                        &owned_home,
+                    )
+                })
+                .unwrap_or_default();
             (
                 executable,
                 methods,
@@ -808,6 +878,7 @@ async fn read_state_with(
                 path_directory,
                 mise_tool,
                 system,
+                switch,
             )
         })
         .await
@@ -833,12 +904,16 @@ async fn read_state_with(
     if let Some(plan) = &system {
         state["systemPackage"] = plan.json();
     }
+    for (key, value) in switch {
+        state[key] = value;
+    }
     let output = Arc::new(Mutex::new(String::new()));
     let capture = output.clone();
     let args = definition
         .version_args
         .clone()
         .unwrap_or_else(|| vec!["--version".into()]);
+    let is_grok = definition.agent_id == "grok";
     let (version, latest_version) = tokio::join!(
         process::run_executable(&path, &args, home, version_timeout, move |chunk| {
             if let Ok(mut output) = capture.lock() {
@@ -849,7 +924,7 @@ async fn read_state_with(
         }),
         async {
             // The package manager, not the CLI's own release feed, says what is newer here.
-            if system.is_some() {
+            if system.is_some() || is_grok {
                 None
             } else {
                 latest::latest(definition).await
@@ -865,9 +940,6 @@ async fn read_state_with(
                 .find(|line| !line.is_empty() && line.chars().any(|ch| ch.is_ascii_digit()))
             {
                 state["version"] = json!(line.chars().take(160).collect::<String>());
-                // Grok on the unified build updates with plain `grok update` (catalog.rs `on_channel`).
-                definition.update_on_channel(line, &mut methods);
-                state["methods"] = json!(methods);
                 // A new agy version is when its model list is read again (Q5210).
                 if definition.agent_id == "antigravity" {
                     crate::agent_model_catalog::note_agy_version(line);
@@ -883,6 +955,16 @@ async fn read_state_with(
         }
         return Ok(state);
     }
+    let latest_version = if is_grok {
+        match state["version"].as_str() {
+            Some(installed) => {
+                latest::grok_latest(definition, installed, detected_method.as_deref()).await
+            }
+            None => None,
+        }
+    } else {
+        latest_version
+    };
     if let Some(latest_version) = latest_version {
         let current = state["version"].as_str().and_then(latest::version_in);
         state["updateAvailable"] = json!(current

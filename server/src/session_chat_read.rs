@@ -9,7 +9,7 @@ use crate::session_chat_follower::{
     session_chat_hook_working,
 };
 use crate::session_chat_options::{
-    cached_session_chat_screen_state, cached_session_chat_terminal_notice,
+    cached_session_chat_screen_state, cached_session_chat_terminal_notice, hash_cached_acp_models,
     SessionChatOptionDetector,
 };
 use crate::storage::open_gxserver_database;
@@ -222,6 +222,9 @@ pub(crate) fn resolve_session_chat_read_state(
     // transcript family moves only this value, and the composer has to follow it.
     session_agent_id.hash(&mut hasher);
     terminal_agent.hash(&mut hasher);
+    if crate::acp::family_options::is_acp_option_agent(agent.as_deref()) {
+        hash_cached_acp_models(state, project_id, session_id, &mut hasher);
+    }
     agent_session_id.hash(&mut hasher);
     stored_prompt.hash(&mut hasher);
     lifecycle_running.hash(&mut hasher);
@@ -500,7 +503,9 @@ pub(crate) async fn handle_read_session_chat_http(
     // gxserver answering nothing for 30 s and more on a MacBook short on memory (2026-12-05).
     let mut resolution = match crate::server::blocking_section(|| {
         resolve_session_chat_read_state(state, &project_id, &session_id, None)
-    }) {
+    })
+    .await
+    {
         Ok(resolution) => resolution,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
@@ -602,7 +607,9 @@ pub(crate) async fn handle_read_session_chat_http(
                         &session_id,
                         Some(&resolution),
                     )
-                }) {
+                })
+                .await
+                {
                     Ok(resolution) => resolution,
                     Err(error) => return domain_error_response(endpoint_path, request_id, error),
                 };
@@ -676,11 +683,12 @@ pub(crate) async fn handle_read_session_chat_http(
     // Rides every read, so the model menu on every client (the phone included) hides the tabs of
     // agents that are off.
     result.insert("enabledAgentIcons".to_string(), json!(enabled_agent_icons));
+    // One read of the shared settings file feeds all chat-read switches and look options.
+    let settings = crate::session_chat_catch_up::read_settings_arc(&state.paths);
+    let setting_bool = |key: &str| settings.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let setting_number = |key: &str| settings.get(key).and_then(Value::as_f64);
     // The Catch me up switch rides every read, so a client without the settings file (the phone) learns it too.
-    result.insert(
-        "catchUp".to_string(),
-        json!(crate::session_chat_catch_up::catch_up_enabled(&state.paths)),
-    );
+    result.insert("catchUp".to_string(), json!(setting_bool("chatCatchMeUp")));
     // The chat's view pick rides every read, so each device opens the chat in the view picked last
     // on any of them (session_chat_view.rs).
     crate::session_chat_view::insert_into(&mut result, &state.paths, &project_id, &session_id);
@@ -690,84 +698,59 @@ pub(crate) async fn handle_read_session_chat_http(
     // The Send when you pick an answer switch rides every read too, so the phone follows the computer's value.
     result.insert(
         "sendOnPick".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_enabled(
-            &state.paths,
-            "chatSendOnPick"
-        )),
+        json!(setting_bool("chatSendOnPick")),
     );
     // The Branch changed card switch rides every read too, so the phone and the web follow the
     // computer's value (gx-chat-core `extras/composer_cards.rs`).
     result.insert(
         "branchChangedCard".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_enabled(
-            &state.paths,
-            "chatBranchChangedCard"
-        )),
+        json!(setting_bool("chatBranchChangedCard")),
     );
     // Varied thinking words rides every read too, so the phone's working strip says Thinking or the
     // stint's word as the computer does (gx-chat-core `extras/working_strip.rs`).
     result.insert(
         "variedWorkingWords".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_enabled(
-            &state.paths,
-            "chatVariedWorkingWords"
-        )),
+        json!(setting_bool("chatVariedWorkingWords")),
     );
     // The Inbox reply arrow setting rides every read too, so the phone's reply arrow goes where the
     // computer's does.
     result.insert(
         "inboxReplyInChat".to_string(),
-        json!(
-            crate::session_chat_catch_up::read_settings(&state.paths)
-                .get("chatInboxReplyArrow")
-                .and_then(Value::as_str)
-                == Some("chat")
-        ),
+        json!(settings.get("chatInboxReplyArrow").and_then(Value::as_str) == Some("chat")),
+    );
+    // Picking a model rides every read too, so the phone's model picker makes a pick the default
+    // or keeps it to this chat as the computer's does. Older phones ignore the field.
+    result.insert(
+        "modelPicksSessionOnly".to_string(),
+        json!(settings.get("chatModelPickScope").and_then(Value::as_str) == Some("session")),
     );
     // The phone reads the computer's answer delivery choice from this optional field; older
     // clients ignore it, and an older daemon leaves the core's default (normal send) in place.
     result.insert(
         "answersWaitForIdle".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_enabled(
-            &state.paths,
-            "chatAnswersWaitForIdle"
-        )),
+        json!(setting_bool("chatAnswersWaitForIdle")),
     );
     // Show all effort levels rides every read too, so an orchestrator's pickers on the phone follow
     // the computer's value (CDXC:Coordinators 2026-10-20 in packages/gx-chat-core/src/menus/orchestrator_effort.rs).
     result.insert(
         "allOrchestratorEfforts".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_enabled(
-            &state.paths,
-            "orchestratorAllEfforts"
-        )),
+        json!(setting_bool("orchestratorAllEfforts")),
     );
     // Handover heading color strength rides every read too, so the phone draws the computer's
     // strength (CDXC:MarkedHandovers 2026-10-20 in packages/gx-chat-core/src/transcript/marked_sections.rs).
     result.insert(
         "markedHeadingStrength".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_number(
-            &state.paths,
-            "markedHandoversHeadingStrength"
-        )
-        .unwrap_or(30.0)),
+        json!(setting_number("markedHandoversHeadingStrength").unwrap_or(30.0)),
     );
     // Text strength rides every read too, so the phone draws the computer's strength
     // (CDXC:SessionChat 2026-10-31 in packages/gx-chat-core/src/transcript/text_strength.rs).
     result.insert(
         "chatTextStrength".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_number(
-            &state.paths,
-            "sessionChatTextStrengthPercent"
-        )
-        .unwrap_or(0.0)),
+        json!(setting_number("sessionChatTextStrengthPercent").unwrap_or(0.0)),
     );
     // The chat look rides every read too, so the phone draws the computer's look; an unset key is
     // sent as its default, so switching back to Default reaches the phone
     // (CDXC:SessionChat 2026-11-07 in packages/gx-chat-core/src/transcript/chat_look.rs).
-    // One read of the settings file for the five, as every chat read (and the phone's catch-ups)
-    // pays for it.
-    let settings = crate::session_chat_catch_up::read_settings(&state.paths);
     let look_option = |key: &str| {
         Some(
             settings
@@ -791,6 +774,18 @@ pub(crate) async fn handle_read_session_chat_http(
             // the field draws it there too.
             status_in_transcript: Some(false),
             spacing: look_option("chatMessageSpacing"),
+            agent_bubble: Some(
+                settings
+                    .get("chatAgentReplyBubble")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            ),
+            sender_names: Some(
+                settings
+                    .get("chatShowMessageSender")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            ),
         }),
     );
     // The three Quiet View settings ride every read too, so the phone opens a coordinator's chat in
@@ -830,9 +825,10 @@ pub(crate) async fn handle_read_session_chat_http(
             .and_then(Value::as_bool)
             .unwrap_or(true)),
     );
-    let compact_above =
-        crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(Some(&settings))
-            .min_tokens;
+    let compact_above = crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(
+        Some(settings.as_ref()),
+    )
+    .min_tokens;
     result.insert("compactChatsAbove".to_string(), json!(compact_above));
     // The compact card's last pick, which its countdown runs (CDXC:SessionChat 2026-12-07 in
     // packages/gx-chat-core/src/composer/compact_prompt.rs); absent before the first pick.
@@ -911,7 +907,7 @@ pub(crate) async fn handle_read_session_chat_http(
         result.insert("agentSessionId".to_string(), json!(agent_session_id));
     }
     // CDXC:Coordinators 2026-09-30 WHY: outside the running gate, because a sleeping coordinator's threads keep working and its panel must still show them.
-    crate::coordinators::insert_coordinator_threads(&mut result, &project_id, &session_id);
+    crate::coordinators::insert_coordinator_threads_for_read(&mut result, &project_id, &session_id);
     crate::side_chats::insert_side_chats(&mut result, &project_id, &session_id);
     crate::secret_requests::insert_secret_requests(
         &mut result,
@@ -1030,7 +1026,8 @@ pub(crate) async fn handle_read_session_chat_http(
                     .flatten()
                     .map(|session| session_chat_hook_working(&session))
             })
-        });
+        })
+        .await;
         if let Some(current_working) = current_working {
             working = current_working;
             result.insert("working".to_string(), json!(working));
@@ -1424,6 +1421,7 @@ pub(crate) async fn handle_read_session_chat_http(
             {
                 result.insert("prompt".to_string(), value);
             }
+            crate::session_chat_history::hide_version_updates(&mut messages);
             let messages = crate::session_chat_local_command::merge_session_chat_local_commands(
                 messages,
                 &local_commands,

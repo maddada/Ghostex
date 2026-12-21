@@ -113,8 +113,49 @@ pub fn report_needs_user_or_blocked(message: &str) -> bool {
 /// Conservatively decides whether a finished thread turn's message carries no result and should be
 /// held until the thread's next real report (or until the thread closes or goes idle long).
 pub fn should_hold_finished_report(message: &str, thread: &ThreadRecord) -> bool {
+    if thread.is_resolved() || has_note_since_last_report(thread) {
+        return false;
+    }
+    should_hold_finished_text(message)
+}
+
+/// Coordinator v2 variant of [`should_hold_finished_report`] (CDXC:Coordinators 2026-12-18, Q1125
+/// `quieter-worker-wakes`):
+/// 1. Silent v2 `ghostex coordinator note` updates no longer defeat holding an in-progress turn.
+/// 2. Explicit mid-work `In progress` / `Kicked off` worker handover replies
+///    (`report_page::reply_still_working`) are held in the passive digest instead of waking the
+///    coordinator whenever they carry no blocker, `Needs you`, or error/attention signal.
+pub fn should_hold_finished_report_v2(message: &str, thread: &ThreadRecord) -> bool {
+    if thread.is_resolved() {
+        return false;
+    }
+    if should_hold_finished_text(message) {
+        return true;
+    }
+    still_working_text_holds(message)
+}
+
+/// Text-only half of [`should_hold_finished_report_v2`]'s mid-work rule, shared by local and remote
+/// threads: an `In progress` / `Kicked off` reply is held unless it carries a blocker, an error,
+/// a PR, `Needs you`, or an explicit request for the coordinator (`Needs coordinator`, `Wake
+/// coordinator`, which `reply_needs_coordinator_attention` answers).
+pub fn still_working_text_holds(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    super::report_page::reply_still_working(message)
+        && !report_needs_user_or_blocked(message)
+        && !has_blocker_or_error(&lower)
+        && !has_pr_reference(&lower)
+        && !lower.contains("needs coordinator")
+        && !lower.contains("wake coordinator")
+}
+
+/// Text-only classifier shared by local and remote threads: returns true when `message` carries no
+/// result signal (no result markers, PRs, questions, blockers/errors, finished outcomes, or
+/// substantive findings) and positively matches an ongoing/polling/waiting or no-op turn
+/// (`Q1095 hold-polling-turns` & `remote-quiet-finish`).
+pub fn should_hold_finished_text(message: &str) -> bool {
     let trimmed = message.trim();
-    if trimmed.is_empty() || thread.is_resolved() || has_note_since_last_report(thread) {
+    if trimmed.is_empty() {
         return false;
     }
     if trimmed.contains(RESULT_HANDOVER_MARKERS) {
@@ -138,6 +179,19 @@ pub fn should_hold_finished_report(message: &str, thread: &ThreadRecord) -> bool
         || super::idle_wait::says_it_carries_on(trimmed)
         || has_in_between_waiting_phrase(&lower)
         || has_duplicate_or_noop_phrase(&lower)
+}
+
+/// True when `message` mentions an error, failure, blocker, or question/approval signal that
+/// should wake a coordinator even on a follow-up turn.
+pub fn reply_has_blocker_error_or_pr(message: &str) -> bool {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    has_blocker_or_error(&lower)
+        || has_question_or_needs_you(trimmed, &lower)
+        || has_pr_reference(&lower)
 }
 
 /// Attaches held in-between updates onto a real report body for the same thread.
@@ -179,9 +233,9 @@ pub fn append_held_reports(mut body: String, held: &[HeldThreadReport]) -> Strin
     body
 }
 
-/// Attaches finished turn replies that were queued while the coordinator was compacting and later
-/// superseded by a newer turn before compaction finished, so no queued turn's result is ever lost
-/// (GitHub #810).
+/// Attaches finished turn replies a newer turn superseded before they were reported: queued while
+/// the coordinator was compacting (GitHub #810), or a turn that ended moments before the next one
+/// (GitHub #1525, `earlier_turns.rs`), so no turn's result is ever lost.
 pub fn append_earlier_turns(mut body: String, earlier: &[String]) -> String {
     if earlier.is_empty() {
         return body;
@@ -190,11 +244,11 @@ pub fn append_earlier_turns(mut body: String, earlier: &[String]) -> String {
         let entry = thread_words(&earlier[0]);
         let trimmed = entry.trim();
         if !trimmed.is_empty() {
-            body.push_str("\n\nEarlier turn (queued while the coordinator was compacting):\n");
+            body.push_str("\n\nAn earlier turn ended before this one and was not reported on its own. Its final message:\n\n");
             body.push_str(trimmed);
         }
     } else {
-        body.push_str("\n\nEarlier turns (queued while the coordinator was compacting):\n");
+        body.push_str("\n\nEarlier turns ended before this one and were not reported on their own. Their final messages:\n");
         for item in earlier {
             let entry = thread_words(item);
             let single_line = entry
@@ -580,7 +634,7 @@ fn has_substantive_finding(lower: &str) -> bool {
 }
 
 fn has_in_between_waiting_phrase(lower: &str) -> bool {
-    const PHRASES: [&str; 19] = [
+    const PHRASES: [&str; 35] = [
         "waiting on ",
         "waiting for ",
         "still in progress",
@@ -589,6 +643,25 @@ fn has_in_between_waiting_phrase(lower: &str) -> bool {
         "still testing",
         "still checking",
         "still waiting",
+        "still running",
+        "still processing",
+        "still uploading",
+        "still queued",
+        "still pending",
+        "checking again",
+        "will check again",
+        "polling ",
+        "monitoring the ",
+        "waiting on ci",
+        "waiting for ci",
+        "waiting on testflight",
+        "waiting for testflight",
+        "waiting on github actions",
+        "waiting for github actions",
+        "waiting on notarization",
+        "waiting for notarization",
+        "in progress on testflight",
+        "in progress on github",
         "report when it",
         "report back when",
         "report once it",
@@ -597,11 +670,13 @@ fn has_in_between_waiting_phrase(lower: &str) -> bool {
         "will report when",
         "i'll report when",
         "will report once",
+    ];
+    const EXTRA_PHRASES: [&str; 3] = [
         "i'll report once",
         "i'll push and report",
         "will push and report",
     ];
-    PHRASES.iter().any(|phrase| {
+    PHRASES.iter().chain(EXTRA_PHRASES.iter()).any(|phrase| {
         lower.match_indices(phrase).any(|(at, _)| {
             let before = &lower[..at];
             let sentence = before

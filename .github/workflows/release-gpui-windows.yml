@@ -163,6 +163,9 @@ jobs:
       # (tooling/collab/seal-component.sh, called from build-windows-app.ps1).
       GHOSTEX_COLLAB_SEAL: '1'
       GHOSTEX_COLLAB_OPTIONAL: ${{ inputs.collab_optional && '1' || '0' }}
+      # And the Storage extension's scanner (release-gpui-storage.yml, tooling/storage/seal-component.sh).
+      GHOSTEX_STORAGE_SEAL: '1'
+      GHOSTEX_STORAGE_OPTIONAL: ${{ inputs.collab_optional && '1' || '0' }}
       # And the language files (release-gpui-languages.yml, tooling/i18n/seal-languages.sh).
       GHOSTEX_LANGUAGES_SEAL: '1'
       GHOSTEX_LANGUAGES_OPTIONAL: ${{ inputs.collab_optional && '1' || '0' }}
@@ -346,15 +349,10 @@ jobs:
       # per package. The wedges were the opposite — an alive, silent process.
       # Elapsed-time budgets cannot separate the two; silence can.
       #
-      # Why 15 minutes: the whole healthy build is ~18 minutes inside a ~24
-      # minute cold-cache job (8.4.0 windows_arm64 retry: 23m59s with a cold
-      # CEF distribution cache and a cold Zig package cache). A 15 minute
-      # silent stretch therefore cannot fit inside a healthy run — the longest
-      # single silent unit is one crate's rustc invocation — while the two
-      # observed wedges were silent for 101 and 103 minutes. It is ~5x the
-      # longest plausible healthy gap and ~1/7 of an observed wedge, so there
-      # is no ambiguity in either direction. Tune it with
-      # GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS if the build's shape changes.
+      # CDXC:WindowsWedgedRunnerWatchdog 2026-12-21 WHY: The x64 desktop
+      # compiler stopped producing output for 15 minutes at the same point on
+      # four attempts in run 50741785232. Give that step 40 minutes of silence
+      # before retrying. Other phases and ARM64 keep their existing budgets.
       #
       # A watchdog kill is the ONLY thing that retries. A non-zero exit code —
       # a real compile error, a signing failure, a missing artifact — is
@@ -386,7 +384,7 @@ jobs:
           GHOSTEX_CODE_SERVER_COMPONENT_VERSION: ${{ steps.code_server_identity.outputs.component_version }}
           GHOSTEX_WINDOWS_WSL_CODE_SERVER_ARCHIVE: ${{ github.workspace }}\build\runtime-artifacts\${{ inputs.arch }}\${{ steps.code_server_identity.outputs.archive_name }}
           GHOSTEX_WINDOWS_NATIVE_CODE_SERVER_ARCHIVE: ${{ inputs.runtime_artifacts_ready && format('{0}\build\runtime-artifacts\native-editor-{1}\{2}', github.workspace, inputs.arch, steps.code_server_native.outputs.archive_name) || '' }}
-          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: '900'
+          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: ${{ inputs.arch == 'x64' && '2400' || '900' }}
           # `--timings` only writes apps/desktop/target/cargo-timings/*.html, uploaded below.
           GHOSTEX_CARGO_TIMINGS: '1'
           # CDXC:Release 2026-10-19 WHY: a release run packages the published native editor component and the Linux Source archive, so nothing in this job reads the VS Code source; its clone cost about a minute of the ARM64 compile step. A standalone dispatch builds the editor from source and clones it in the editor-tools step above.
@@ -506,6 +504,7 @@ jobs:
             .dependencies/wmx/target/release/wmx.exe \
             apps/tray-helper/target/release/ghostex-tray.exe \
             apps/editor/desktop/target/release/ghostex-editor.exe \
+            build/windows-screen-helper/ghostex-screen.exe \
             apps/editor/dist/web/index.html; do
             [[ -s "$output" ]] || { echo "::error::The native runtime artifact is missing $output" >&2; exit 1; }
           done
@@ -824,7 +823,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-reg-windows-${{ inputs.arch }}-runtime-${{ hashFiles('server/Cargo.lock', 'apps/editor/desktop/Cargo.lock', 'apps/tray-helper/Cargo.lock') }}
+          key: cargo-reg-windows-${{ inputs.arch }}-runtime-${{ hashFiles('server/Cargo.lock', 'apps/editor/desktop/Cargo.lock', 'apps/tray-helper/Cargo.lock', 'apps/screen-helper/Cargo.lock') }}
           restore-keys: cargo-reg-windows-${{ inputs.arch }}-runtime-
       # The kache store this job compiles through: the newest one warm-rust-build-cache.yml saved for this set.
       - name: Restore the kache store
@@ -862,10 +861,26 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
-          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: '900'
+          # CDXC:Release 2026-12-08 WHY: gxserver's own crate compiles as one silent rustc run that grew past 15 minutes on a slow x64 runner (12.12.0: 11 minutes silent; 12.13.0 run 47987973115: killed at 15 minutes twice, then the job failed), so this phase gets 30 minutes. A real wedge was silent for 100+ minutes, so 30 still tells the two apart.
+          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: '1800'
           GHOSTEX_CARGO_TIMINGS: '1'
         run: |
           & (Join-Path $env:GITHUB_WORKSPACE 'tooling/release-gpui/windows-build-watchdog.ps1') -Phase compile-runtime -Version '${{ inputs.version }}' -Arch '${{ inputs.arch }}'
+      # vcpkg builds x264, libyuv and Opus for the remote screen helper (about 5 minutes) and keeps
+      # the results in its archives folder, keyed by its own hash of the compiler and sources.
+      - name: Resolve the vcpkg cache key
+        id: vcpkg_key
+        shell: bash
+        run: echo "image=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - name: Restore the vcpkg package cache
+        uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/vcpkg/archives
+          key: vcpkg-screen-helper-${{ inputs.arch }}-${{ steps.vcpkg_key.outputs.image }}
+          restore-keys: vcpkg-screen-helper-${{ inputs.arch }}-
+      - name: Build the remote screen helper
+        shell: pwsh
+        run: tooling/build-screen-helper.ps1 -Arch '${{ inputs.arch }}'
       - name: Record the native runtime checksums
         shell: bash
         run: |
@@ -874,7 +889,7 @@ jobs:
             echo '```'
             sha256sum server/target/release/gxserver.exe server/target/release/ghostex.exe \
               .dependencies/wmx/target/release/wmx.exe apps/tray-helper/target/release/ghostex-tray.exe \
-              apps/editor/desktop/target/release/ghostex-editor.exe
+              apps/editor/desktop/target/release/ghostex-editor.exe build/windows-screen-helper/ghostex-screen.exe
             echo '```'
             echo "- Cargo registry cache: ${{ steps.cargo_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -891,6 +906,7 @@ jobs:
             apps/tray-helper/target/release/ghostex-tray.exe
             apps/editor/desktop/target/release/ghostex-editor.exe
             apps/editor/dist/web/
+            build/windows-screen-helper/
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14

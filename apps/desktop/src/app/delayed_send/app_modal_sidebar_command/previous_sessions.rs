@@ -296,7 +296,7 @@ impl GhostexGpuiApp {
                     }
                     Err(message) => this.dispatch_gpui_app_modal_toast(
                         "warning",
-                        "Session restore unavailable",
+                        "Chat not restored",
                         message.as_str(),
                         cx,
                     ),

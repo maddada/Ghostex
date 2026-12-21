@@ -1,9 +1,9 @@
 //! The cards that used to stack between the dock and the chat box and are rows of the dock now:
-//! the session's computer being offline (Retry), messages held behind a failed model change
+//! the session's computer being offline (Retry), a model change that failed for good
 //! (Pick model), and Ghostex Collab's held messages (the owner's "Message from <guest>" with
 //! Decline, Edit and Send; a guest's own "Waiting for <owner>"), whose pictures and form answers
-//! are in the panel the row opens. Added to `workDock` after the document's other families ran, since the held
-//! messages' card is the menus family's (`menus/picker/hold_card.rs`).
+//! are in the panel the row opens. Added to `workDock` after the document's other families ran, since the failed
+//! model change's card is the menus family's (`menus/picker/hold_card.rs`).
 //!
 //! CDXC:SessionChat 2026-11-20 DECISION:
 //! User: "pls let's not show multiple bars like this above the dock chat box; the dock/dock bar should be the only one there", then, through their coordinator, move the other bars that stack above the chat box into the dock as the design page's table proposed, keeping in place only what must block typing. The offline computer's card (CDXC:RemoteMachines 2026-11-08 in session/computer.rs: its words, "last seen", Retry and the checking spinner stay) and the held-messages card are dock rows, first after the approvals; the dock stays up for them. A row's `{"type":"hostAction","action":…}` command is the renderer's own (Pick model opens the composer's model menu), never sent to the core.
@@ -188,7 +188,7 @@ fn merge(row: &mut Value, more: Value) {
     }
 }
 
-/// The computer's row, the held messages' row and Collab's rows, from what the document already
+/// The computer's row, the failed model change's row and Collab's rows, from what the document already
 /// says.
 fn rows(state: &ChatState, document: &Document) -> Vec<Value> {
     let mut out = Vec::new();
@@ -200,6 +200,7 @@ fn rows(state: &ChatState, document: &Document) -> Vec<Value> {
             "title": notice.title,
             // "last seen 2h ago", or "checking…" while it is being checked.
             "age": notice.detail.clone().unwrap_or_default(),
+            "body": notice.hint.clone().unwrap_or_default(),
             "detail": [],
             "buttons": if notice.checking {
                 json!([])
@@ -218,7 +219,7 @@ fn rows(state: &ChatState, document: &Document) -> Vec<Value> {
             .collect::<Vec<_>>()
             .join("\n\n");
         out.push(json!({
-            "key": "model-hold",
+            "key": crate::menus::picker::hold_card::model_hold_row_key(state),
             "kind": "modelHold",
             "status": "blocked",
             "title": text(card, "title"),
@@ -247,8 +248,12 @@ pub fn keys(state: &ChatState, context: &crate::state::ChatContext) -> Vec<Strin
     if crate::session::computer::notice(state, context).is_some() {
         keys.push("computer".to_string());
     }
-    if crate::menus::picker::hold_card::messages_held(state) {
-        keys.push("model-hold".to_string());
+    // The row is drawn only where the model menu exists (`model_hold_card`), so its key is
+    // recorded only then: a collapse before the menu arrives must not mark the row seen.
+    if state.pickers.model_menu_context.is_some()
+        && crate::menus::picker::hold_card::model_change_failed(state)
+    {
+        keys.push(crate::menus::picker::hold_card::model_hold_row_key(state));
     }
     let collab = crate::extras::collab::project(state);
     keys.extend(
@@ -259,7 +264,7 @@ pub fn keys(state: &ChatState, context: &crate::state::ChatContext) -> Vec<Strin
     keys
 }
 
-/// Puts the computer's and the held messages' rows into `workDock`, right after its approvals.
+/// Puts the computer's and the failed model change's rows into `workDock`, right after its approvals.
 pub fn add(state: &ChatState, document: &mut Document) {
     let rows = rows(state, document);
     if rows.is_empty() {
@@ -272,7 +277,7 @@ pub fn add(state: &ChatState, document: &mut Document) {
         .any(|row| !hidden_keys.is_some_and(|keys| keys.contains(text(row, "key"))));
     let (mut dock, was_hidden) = match &document.work_dock {
         ghostex_gx_protocol::Tri::Value(dock) if dock.is_object() => {
-            (dock.clone(), dock["hidden"] == true)
+            ((**dock).clone(), dock["hidden"] == true)
         }
         _ => (
             json!({
@@ -301,5 +306,5 @@ pub fn add(state: &ChatState, document: &mut Document) {
     merged.extend(existing[lead..].iter().cloned());
     dock["rows"] = Value::Array(merged);
     dock["hidden"] = json!(was_hidden && !news);
-    document.work_dock = ghostex_gx_protocol::Tri::Value(dock);
+    document.work_dock = ghostex_gx_protocol::Tri::Value(crate::document::SharedValue::from(dock));
 }

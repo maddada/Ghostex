@@ -618,6 +618,13 @@ pub enum EditorEvent {
         /// formula's spot); `false` for a `$$…$$` block (full-width gap).
         inline: bool,
     },
+    /// A web or email link (`http:`, `https:`, `mailto:`) was right-clicked outside a
+    /// selection: its url and the window-space click position, so the host can show the link's
+    /// context menu (Open link in default browser, Copy link address) instead of the spell menu.
+    LinkMenu {
+        url: SharedString,
+        position: Point<Pixels>,
+    },
     /// A `$$…$$` math block was right-clicked: the LaTeX source and the window-space click
     /// position, so the host can show a context menu (Copy LaTeX / Export).
     MathMenu {
@@ -4280,6 +4287,35 @@ impl EditorState {
             let offset = self.index_for_mouse_position(event.position);
             self.move_to(offset, cx);
             return;
+        }
+        // Right-click a web or email link outside the selection: emit LinkMenu so the host
+        // shows the link's menu (Ghostex: CDXC:ContextMenus 2026-12-12 in app/link_menu.rs).
+        {
+            let offset = self.index_for_mouse_position(event.position);
+            let sel = self.selected_range.clone();
+            let in_selection = !sel.is_empty() && offset >= sel.start && offset <= sel.end;
+            let (row, _) = self.row_col(offset);
+            let start = self.line_starts()[row];
+            let line = &self.content[start..self.line_end(row)];
+            if let Some(markdown_syntax::LinkHit::Url(url)) =
+                markdown_syntax::link_at(line, offset - start).filter(|_| !in_selection)
+            {
+                let lower = url.to_ascii_lowercase();
+                if ["http://", "https://", "mailto:"]
+                    .iter()
+                    .any(|scheme| lower.starts_with(scheme))
+                {
+                    self.menu = None;
+                    self.table_menu = None;
+                    self.image_menu = None;
+                    self.focus(window, cx);
+                    cx.emit(EditorEvent::LinkMenu {
+                        url: url.into(),
+                        position: event.position,
+                    });
+                    return;
+                }
+            }
         }
         // Right-click a $$…$$ block: emit a MathMenu event so the host can show a
         // context menu (Copy LaTeX / Export SVG / PNG). Focus the editor (not the caret

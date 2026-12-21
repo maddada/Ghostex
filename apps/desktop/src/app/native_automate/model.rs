@@ -3,6 +3,8 @@
 //! packages/shared/automations.ts, in git history). Entries that do not parse are dropped one by
 //! one, the way those TypeScript normalizers dropped them, instead of failing the whole state.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -73,6 +75,18 @@ pub(crate) enum AutomationSchedule {
         #[serde(default)]
         timezone: String,
     },
+    /// An event trigger (server/src/automations/events.rs): runs when something happens.
+    Event {
+        event: String,
+        #[serde(default, rename = "sessionId")]
+        session_id: Option<String>,
+        #[serde(default, rename = "sessionProjectId")]
+        session_project_id: Option<String>,
+        #[serde(default, rename = "allProjects")]
+        all_projects: bool,
+        #[serde(default, rename = "cooldownMinutes")]
+        cooldown_minutes: Option<i64>,
+    },
 }
 
 impl AutomationSchedule {
@@ -98,6 +112,28 @@ impl AutomationSchedule {
             } => serde_json::json!({
                 "kind": "cron", "expression": expression, "timezone": timezone,
             }),
+            Self::Event {
+                event,
+                session_id,
+                session_project_id,
+                all_projects,
+                cooldown_minutes,
+            } => {
+                let mut value = serde_json::json!({ "kind": "event", "event": event });
+                if let Some(session_id) = session_id {
+                    value["sessionId"] = Value::String(session_id.clone());
+                    if let Some(project_id) = session_project_id {
+                        value["sessionProjectId"] = Value::String(project_id.clone());
+                    }
+                }
+                if *all_projects {
+                    value["allProjects"] = Value::Bool(true);
+                }
+                if let Some(minutes) = cooldown_minutes {
+                    value["cooldownMinutes"] = Value::from(*minutes);
+                }
+                value
+            }
         }
     }
 }
@@ -150,6 +186,77 @@ impl AutomationExecutionMode {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum AutomationReportTo {
+    User,
+    Chief,
+    ProjectCoordinator,
+    Session {
+        #[serde(default, rename = "projectId")]
+        project_id: String,
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        #[serde(default)]
+        title: Option<String>,
+    },
+}
+
+impl AutomationReportTo {
+    pub(crate) fn to_json(&self) -> Value {
+        match self {
+            Self::User => serde_json::json!({ "kind": "user" }),
+            Self::Chief => serde_json::json!({ "kind": "chief" }),
+            Self::ProjectCoordinator => serde_json::json!({ "kind": "projectCoordinator" }),
+            Self::Session {
+                project_id,
+                session_id,
+                title,
+            } => {
+                let mut object = serde_json::Map::new();
+                object.insert("kind".to_string(), Value::String("session".to_string()));
+                if !project_id.trim().is_empty() {
+                    object.insert(
+                        "projectId".to_string(),
+                        Value::String(project_id.trim().to_string()),
+                    );
+                }
+                object.insert(
+                    "sessionId".to_string(),
+                    Value::String(session_id.trim().to_string()),
+                );
+                if let Some(title) = title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                    object.insert("title".to_string(), Value::String(title.to_string()));
+                }
+                Value::Object(object)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AutomationReportToTargetOption {
+    #[serde(default)]
+    pub(crate) title: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AutomationReportToOptions {
+    #[serde(default)]
+    pub(crate) chief: Option<AutomationReportToTargetOption>,
+    #[serde(default)]
+    pub(crate) project_coordinator: Option<AutomationReportToTargetOption>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ProjectReportToDefaults {
+    pub(crate) default_report_to: Option<AutomationReportTo>,
+    pub(crate) default_report_to_source: Option<String>,
+    pub(crate) options: AutomationReportToOptions,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AutomationDefinition {
@@ -164,9 +271,13 @@ pub(crate) struct AutomationDefinition {
     #[serde(default)]
     pub(crate) next_run_at: Option<String>,
     #[serde(default)]
+    pub(crate) owner_bot_id: Option<String>,
+    #[serde(default)]
     pub(crate) project_ids: Vec<String>,
     #[serde(default)]
     pub(crate) prompt: String,
+    #[serde(default)]
+    pub(crate) report_to: Option<AutomationReportTo>,
     pub(crate) schedule: AutomationSchedule,
     /// The model each run's new session starts on; `None` keeps the agent's own.
     #[serde(default)]
@@ -253,16 +364,54 @@ impl AutomationRun {
     }
 }
 
+/// A reminder an agent set for itself (`ghostex reminder add`), from gxserver's `agent_reminders`
+/// (server/src/automations/reminders.rs).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AutomationReminder {
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) tag: String,
+    #[serde(default)]
+    pub(crate) project_id: String,
+    /// The session's title when the reminder was set.
+    #[serde(default)]
+    pub(crate) set_by: String,
+    #[serde(default)]
+    pub(crate) message: String,
+    #[serde(default)]
+    pub(crate) due_at: String,
+    /// `pending`, `sent`, `failed` or `cancelled`.
+    #[serde(default)]
+    pub(crate) status: String,
+    #[serde(default)]
+    pub(crate) fired_at: Option<String>,
+    #[serde(default)]
+    pub(crate) error_message: Option<String>,
+}
+
+impl AutomationReminder {
+    pub(crate) fn is_pending(&self) -> bool {
+        self.status == "pending"
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AutomationState {
     pub(crate) agents: Vec<AutomationAgentOption>,
     pub(crate) automations: Vec<AutomationDefinition>,
     pub(crate) default_agent_id: Option<String>,
+    pub(crate) default_report_to: Option<AutomationReportTo>,
+    pub(crate) default_report_to_source: Option<String>,
     pub(crate) project_can_use_worktrees: bool,
     pub(crate) project_id: String,
     pub(crate) project_name: String,
     pub(crate) project_path: String,
     pub(crate) projects: Vec<AutomationTargetProject>,
+    /// Pending reminders soonest first, then recently fired or cancelled ones.
+    pub(crate) reminders: Vec<AutomationReminder>,
+    pub(crate) report_to_options: AutomationReportToOptions,
+    pub(crate) report_to_by_project: HashMap<String, ProjectReportToDefaults>,
     /// Newest first (`compareAutomationRunsNewestFirst`).
     pub(crate) runs: Vec<AutomationRun>,
     pub(crate) worktree_unavailable_reason: Option<String>,
@@ -291,10 +440,38 @@ impl AutomationState {
     pub(crate) fn from_json(value: &Value) -> Self {
         let mut runs: Vec<AutomationRun> = parse_list(value, "runs");
         runs.sort_by_key(|run| std::cmp::Reverse(run.sort_time()));
+        let default_report_to = value
+            .get("defaultReportTo")
+            .and_then(|raw| serde_json::from_value(raw.clone()).ok());
+        let default_report_to_source = text(value, "defaultReportToSource");
+        let report_to_options = value
+            .get("reportToOptions")
+            .and_then(|raw| serde_json::from_value(raw.clone()).ok())
+            .unwrap_or_default();
+        let mut report_to_by_project = HashMap::new();
+        if let Some(map) = value.get("reportToByProject").and_then(Value::as_object) {
+            for (pid, entry) in map {
+                report_to_by_project.insert(
+                    pid.clone(),
+                    ProjectReportToDefaults {
+                        default_report_to: entry
+                            .get("defaultReportTo")
+                            .and_then(|raw| serde_json::from_value(raw.clone()).ok()),
+                        default_report_to_source: text(entry, "defaultReportToSource"),
+                        options: entry
+                            .get("reportToOptions")
+                            .and_then(|raw| serde_json::from_value(raw.clone()).ok())
+                            .unwrap_or_default(),
+                    },
+                );
+            }
+        }
         Self {
             agents: parse_list(value, "agents"),
             automations: parse_list(value, "automations"),
             default_agent_id: text(value, "defaultAgentId"),
+            default_report_to,
+            default_report_to_source,
             project_can_use_worktrees: value
                 .get("projectCanUseWorktrees")
                 .and_then(Value::as_bool)
@@ -303,9 +480,52 @@ impl AutomationState {
             project_name: text(value, "projectName").unwrap_or_default(),
             project_path: text(value, "projectPath").unwrap_or_default(),
             projects: parse_list(value, "projects"),
+            reminders: {
+                let mut reminders: Vec<AutomationReminder> = parse_list(value, "reminders");
+                // All Automations joins projects' lists: keep pending first, soonest first.
+                reminders.sort_by(|left, right| {
+                    right.is_pending().cmp(&left.is_pending()).then_with(|| {
+                        match left.is_pending() {
+                            true => left.due_at.cmp(&right.due_at),
+                            false => right.fired_at.cmp(&left.fired_at),
+                        }
+                    })
+                });
+                reminders
+            },
+            report_to_options,
+            report_to_by_project,
             runs,
             worktree_unavailable_reason: text(value, "worktreeUnavailableReason"),
         }
+    }
+
+    pub(crate) fn report_to_options_for(&self, project_id: &str) -> &AutomationReportToOptions {
+        self.report_to_by_project
+            .get(project_id)
+            .map(|entry| &entry.options)
+            .unwrap_or(&self.report_to_options)
+    }
+
+    pub(crate) fn report_to_defaults_for(
+        &self,
+        project_id: &str,
+    ) -> (AutomationReportTo, Option<&str>) {
+        if let Some(entry) = self.report_to_by_project.get(project_id) {
+            return (
+                entry
+                    .default_report_to
+                    .clone()
+                    .unwrap_or(AutomationReportTo::User),
+                entry.default_report_to_source.as_deref(),
+            );
+        }
+        (
+            self.default_report_to
+                .clone()
+                .unwrap_or(AutomationReportTo::User),
+            self.default_report_to_source.as_deref(),
+        )
     }
 
     pub(crate) fn agent(&self, agent_id: &str) -> Option<&AutomationAgentOption> {

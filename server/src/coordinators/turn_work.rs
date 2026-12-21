@@ -137,30 +137,35 @@ fn read_new_rows(
         } else {
             PAGE_ROWS
         };
-        let Ok(SessionChatTailPage::Page {
+        let Ok(page) = read_session_chat_tail_page(agent, path, page_rows, before) else {
+            break;
+        };
+        let SessionChatTailPage::Page {
             messages,
             has_more,
             before_offset,
             ..
-        }) = read_session_chat_tail_page(agent, path, page_rows, before)
+        } = &*page
         else {
             break;
         };
+        let has_more = *has_more;
+        let before_offset = *before_offset;
         read += messages.len();
-        for message in messages.into_iter().rev() {
-            if is_prompt(&message) {
+        for message in messages.iter().rev() {
+            if is_prompt(message) {
                 prompt = Some(message.byte_offset.unwrap_or(0));
                 break 'pages;
             }
             if let (Some((counted, _)), Some(offset)) = (entry.newest, message.byte_offset) {
                 if offset <= counted {
                     if offset == counted {
-                        boundary = Some(message);
+                        boundary = Some(message.clone());
                     }
                     break 'pages;
                 }
             }
-            fresh.push(message);
+            fresh.push(message.clone());
         }
         if !has_more || read == 0 {
             break;

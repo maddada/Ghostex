@@ -12,8 +12,6 @@ use crate::domain::DomainStateError;
 use crate::server::AppState;
 
 use super::super::api::{failed, workspace_param};
-use super::super::composio;
-use super::super::executor::agent as executor;
 use super::rules::{self, Rule};
 
 /// How long a workspace's tool list is reused while nothing about its connectors changed.
@@ -38,13 +36,10 @@ fn workspace_tools(state: &AppState, workspace: &str) -> Vec<Value> {
     if let Some(tools) = cached {
         return tools;
     }
-    let mut tools = composio::mcp_tools(&state.paths, workspace);
-    if executor::enabled() {
-        // A workspace whose Executor can't answer still gets its Composio tools.
-        if let Ok(executor_tools) = executor::agent_tools() {
-            tools.extend(executor_tools);
-        }
-    }
+    // This computer's own connectors, or the main computer's (connectors/main_computer/), and
+    // this computer's own connections to services' MCP servers (connectors/servers/).
+    let mut tools = super::super::main_computer::workspace_tools(state, workspace);
+    tools.extend(super::super::servers::hub_tools(&state.paths, workspace));
     TOOLS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

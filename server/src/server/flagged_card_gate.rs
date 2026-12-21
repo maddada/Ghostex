@@ -36,6 +36,7 @@ pub(super) fn refusal(
         "/api/sendSessionEnter"
         | "/api/sendSessionMessage"
         | "/api/clearSessionConversation"
+        | "/api/compactSessionConversation"
         | "/api/switchSessionAcpToCli"
         | "/api/switchSessionCliToAcp" => true,
         _ => false,

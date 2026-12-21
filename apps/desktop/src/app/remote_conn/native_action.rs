@@ -57,11 +57,15 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Remote action unavailable",
-                "Reconnect the remote machine before using its sessions.",
+                "Reconnect that computer from the sidebar, then try again.",
                 cx,
             );
             return;
         };
+        if crate::app::gx_store::linked::server(&reference.remote_machine_id).is_some() {
+            self.open_linked_chat(&reference, message.keep_view, cx);
+            return;
+        }
         let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
         // A Cloud Box is no saved machine; its pane attaches through its gxserver
         // (helpers/remote/cloud_box_attach.rs).
@@ -72,7 +76,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Remote action unavailable",
-                "The saved remote machine is missing required SSH settings.",
+                "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
                 cx,
             );
             return;
@@ -184,7 +188,7 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_workspace_action_toast(
                         "warning",
                         "Remote terminal unavailable",
-                        "The saved remote machine is missing required SSH settings.",
+                        "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
                         cx,
                     );
                     return;
@@ -242,7 +246,7 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_workspace_action_toast(
                         "warning",
                         "Remote IDE open unavailable",
-                        "The saved remote machine is missing required SSH settings.",
+                        "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
                         cx,
                     );
                     return;
@@ -288,7 +292,7 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_workspace_action_toast(
                         "warning",
                         "Remote open unavailable",
-                        "The saved remote machine is missing required SSH settings.",
+                        "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
                         cx,
                     );
                     return;
@@ -368,7 +372,7 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_workspace_action_toast(
                         "warning",
                         "Remote file open unavailable",
-                        "The saved remote machine is missing required SSH settings.",
+                        "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
                         cx,
                     );
                     return;
@@ -417,7 +421,7 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_workspace_action_toast(
                         "warning",
                         "Remote browser unavailable",
-                        "The saved remote machine is missing required SSH settings.",
+                        "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
                         cx,
                     );
                     return;

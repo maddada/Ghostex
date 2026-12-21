@@ -39,9 +39,8 @@ impl GhostexGpuiApp {
     ) {
         // CDXC:RemoteMachines 2026-09-23 WHY:
         // Reconnecting can replace the SSH forward port while native chat views remain alive. Refresh their mutation/upload target alongside the chat socket's endpoint, including parked views, without recreating controllers or drafts.
-        // Every connect transition passes here, so this is where the chats learn whether their
-        // computer is offline (remote_conn/chat_computers.rs).
-        self.publish_session_chat_computers();
+        // Update each view's live target BEFORE publishing computer online state so any retry RPC
+        // triggered by the transition already uses the new remote tunnel target.
         let native_views = self
             .native_chat_views
             .values()
@@ -59,8 +58,14 @@ impl GhostexGpuiApp {
             if machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID {
                 continue;
             }
-            if let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) {
-                view.update(cx, |view, _| view.config.remote = Some(target));
+            let target = self.gpui_remote_gxserver_request_target(&machine_id);
+            let changed = {
+                let current = &view.read(cx).config.remote;
+                current.as_ref().map(|t| (t.local_port, t.token.as_str()))
+                    != target.as_ref().map(|t| (t.local_port, t.token.as_str()))
+            };
+            if changed {
+                view.update(cx, |view, cx| view.set_remote_target(target, cx));
             }
             if !machines.contains(&machine_id) {
                 machines.push(machine_id);
@@ -73,6 +78,7 @@ impl GhostexGpuiApp {
                     .map(|bootstrap| (bootstrap.base_url.clone(), bootstrap.auth_token.clone()))
             } else {
                 self.gpui_remote_gxserver_request_target(&machine_id)
+                    .filter(|t| t.local_port != 0)
                     .map(|target| {
                         (
                             format!("http://127.0.0.1:{}", target.local_port),
@@ -91,5 +97,9 @@ impl GhostexGpuiApp {
             self.session_chat_broker_endpoints
                 .insert(machine_id, endpoint);
         }
+        // Every connect transition passes here, so this is where the chats learn whether their
+        // computer is offline (remote_conn/chat_computers.rs). Published after `view.config.remote`
+        // and `gx_chat::set_endpoint` so any retry triggered by coming online uses the live target.
+        self.publish_session_chat_computers();
     }
 }

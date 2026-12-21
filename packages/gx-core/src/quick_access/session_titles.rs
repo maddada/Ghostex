@@ -141,6 +141,100 @@ fn is_ignored_placeholder_session_title(title: &str) -> bool {
         || is_agent_status_word(&normalized)
         || placeholder_titles().contains(&lower)
         || is_path_like(&normalized)
+        || is_shell_warning_title(&normalized)
+}
+
+/// Same rule as gxserver's `is_shell_warning_title` (server/src/agents/terminal_title.rs).
+fn is_shell_warning_title(title: &str) -> bool {
+    let trimmed = js_trim(title);
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some((tag, after)) = rest.split_once(']') {
+            let tag = js_trim(tag).to_ascii_lowercase();
+            let after_trimmed = after.trim_start();
+            let followed_by_boundary = after.is_empty()
+                || after.starts_with(crate::sidebar_view::text::is_js_whitespace)
+                || after.starts_with(':');
+            if followed_by_boundary && is_shell_addon_warning_tag(&tag) {
+                return true;
+            }
+            if matches!(tag.as_str(), "warn" | "error")
+                && after_trimmed
+                    .to_ascii_lowercase()
+                    .starts_with("- (starship::")
+            {
+                return true;
+            }
+        }
+    }
+    let lower = collapse_js_whitespace(trimmed).to_ascii_lowercase();
+    lower.starts_with("zsh compinit:")
+        || lower.starts_with("compinit:")
+        || lower.starts_with("compaudit:")
+        || lower.starts_with("direnv: loading ")
+        || lower.starts_with("direnv: unloading")
+        || lower.starts_with("direnv: export ")
+        || lower.starts_with("direnv: error ")
+        || lower.starts_with("last login: ")
+        || lower.starts_with("the default interactive shell is now zsh")
+        || lower.starts_with("to update your account to use zsh")
+}
+
+fn is_shell_addon_warning_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "oh-my-zsh"
+            | "omz"
+            | "oh-my-bash"
+            | "omb"
+            | "oh-my-posh"
+            | "oh-my-fish"
+            | "omf"
+            | "powerlevel10k"
+            | "p10k"
+            | "powerlevel9k"
+            | "starship"
+            | "zinit"
+            | "zplug"
+            | "zgen"
+            | "zgenom"
+            | "zim"
+            | "zimfw"
+            | "antigen"
+            | "antibody"
+            | "antidote"
+            | "prezto"
+            | "sheldon"
+            | "zcomet"
+            | "bash-it"
+            | "ble.sh"
+            | "fisher"
+            | "zsh-autosuggestions"
+            | "zsh-syntax-highlighting"
+            | "zsh-completions"
+            | "zsh-autocomplete"
+            | "compinit"
+            | "compaudit"
+            | "compfix"
+            | "direnv"
+            | "nvm"
+            | "fnm"
+            | "volta"
+            | "nodenv"
+            | "pyenv"
+            | "rbenv"
+            | "goenv"
+            | "jenv"
+            | "tfenv"
+            | "asdf"
+            | "mise"
+            | "rtx"
+            | "sdkman"
+            | "conda"
+            | "mamba"
+    )
 }
 
 /// `/^Session \d+$/iu`.

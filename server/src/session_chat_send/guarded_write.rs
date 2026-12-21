@@ -8,10 +8,11 @@ use super::*;
 pub enum InputGuard {
     /// The agent's input box, ready, with no prompt waiting on an answer: before the message's text.
     InputBox,
+    /// A report may paste only into a positively empty terminal prompt.
+    Empty,
     /// The same, with the input box holding this message: before its Return.
     Holds(String),
-    /// The same, with the input box holding this message and nothing else: before clearing a held
-    /// message, so text typed after it is never erased (`box_holds_only`).
+    /// Require the message alone before clearing a held message or submitting a report.
     HoldsOnly(String),
     /// Checked like `InputBox`; carries the text the write submits, for the clear watcher when the
     /// write is refused (a Return whose text a slow agent may not have drawn yet).
@@ -39,6 +40,7 @@ const SCREEN_UNREADABLE_HELD: &str =
 /// the user (a blocking notice, the agent's own question, a card its hooks raised) is `Prompt`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum GuardRefusal {
+    DraftInProgress,
     /// A prompt waits on the user.
     Prompt(String),
     /// The input box is missing, or no longer holds the message.
@@ -54,6 +56,9 @@ pub(crate) enum GuardRefusal {
 impl GuardRefusal {
     fn reason(&self) -> &str {
         match self {
+            Self::DraftInProgress => {
+                "The terminal has unsent text. The message will wait until the input is empty."
+            }
             Self::Prompt(reason) | Self::InputBox(reason) => reason,
             Self::Unreadable => "The agent's screen could not be read before typing.",
             Self::AgentNotInFront(crate::zmx::AgentFront::Starting) => {
@@ -255,6 +260,14 @@ pub(crate) fn guarded_write_refusal(
             GuardRefusal::InputBox(reason)
         });
     }
+    if matches!(guard, InputGuard::Empty) {
+        let input = reads_box.as_deref().and_then(|agent| {
+            crate::session_chat_composer::session_chat_composer_input(agent, screen)
+        });
+        if !input.is_some_and(|input| input.is_empty() && !input.text_unreadable()) {
+            return Err(GuardRefusal::DraftInProgress);
+        }
+    }
     if let InputGuard::HoldsOnly(text) = guard {
         if !box_holds_only(reads_box.as_deref(), screen, text) {
             return Err(GuardRefusal::InputBox(
@@ -364,10 +377,41 @@ pub(super) fn prompt_card_arrived_since(
 
 const PROMPT_CARD_ARRIVED: &str =
     "The agent's hooks reported an approval or a question while the message was going out.";
+const APPROVAL_CARD_OPEN: &str =
+    "The agent is waiting for your approval, so nothing was typed into its terminal.";
+
+/// Whether the session currently holds a live hook-stored approval card in SQLite (covering
+/// approvals that were already open before this send began, not only ones arriving mid-send,
+/// GitHub #1535).
+fn session_has_live_approval_card(project_id: &str, session_id: &str) -> bool {
+    if crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id) {
+        return false;
+    }
+    let Ok(db) = crate::storage::open_gxserver_database(&crate::paths::get_gxserver_paths(None))
+    else {
+        return false;
+    };
+    let Ok((lifecycle, runtime_json)): Result<(String, String), _> = db.query_row(
+        "SELECT lifecycleState, runtimeSettingsJson FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+        rusqlite::params![project_id, session_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ) else {
+        return false;
+    };
+    let runtime = serde_json::from_str::<serde_json::Value>(&runtime_json)
+        .unwrap_or_else(|_| serde_json::json!({}));
+    let session = serde_json::json!({
+        "lifecycleState": lifecycle,
+        "runtimeSettings": runtime,
+    });
+    let now = chrono::Utc::now().to_rfc3339();
+    crate::session_approval::session_holds_approval_card(&session, &now)
+}
 
 /// Writes `payload` for a chat send only when a fresh read of the screen passes `guard` and no
-/// approval or question card arrived by hook since `since` (the send's start); a refusal is
-/// `ComposerNotReady` with `SESSION_CHAT_PROMPT_APPEARED`, and nothing is written.
+/// approval or question card arrived by hook since `since` (the send's start) or stands open in
+/// the session; a refusal is `ComposerNotReady` with `SESSION_CHAT_PROMPT_APPEARED`, and nothing
+/// is written.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn write_session_chat_payload_guarded(
     project_id: &str,
@@ -414,6 +458,8 @@ pub(crate) async fn write_session_chat_payload_guarded(
                 .and_then(|()| {
                     if prompt_card_arrived_since(&project, &session, since) {
                         Err(GuardRefusal::Prompt(PROMPT_CARD_ARRIVED.to_string()))
+                    } else if session_has_live_approval_card(&project, &session) {
+                        Err(GuardRefusal::Prompt(APPROVAL_CARD_OPEN.to_string()))
                     } else if let Some(front) =
                         gbot_agent_not_in_front(&project, &session, check_agent.as_deref(), &name)
                     {
@@ -450,7 +496,11 @@ pub(crate) async fn write_session_chat_payload_guarded(
         }
         Ok((Ok(crate::zmx::ZmxCheckedSend::Refused(reason)), refusal)) => {
             let (kind, screen) = refusal.unwrap_or((GuardRefusal::InputBox(reason), None));
-            Err(refused(project_id, session_id, &kind, screen.as_deref()))
+            let screen = match guard {
+                InputGuard::Empty | InputGuard::HoldsOnly(_) => None,
+                _ => screen.as_deref(),
+            };
+            Err(refused(project_id, session_id, &kind, screen))
         }
         Ok((Ok(crate::zmx::ZmxCheckedSend::Unreachable(error)), _)) => {
             eprintln!(
@@ -490,13 +540,16 @@ fn refused(
     refusal: &GuardRefusal,
     screen: Option<&str>,
 ) -> SessionChatSendError {
-    if !matches!(refusal, GuardRefusal::AgentNotInFront(_))
-        || not_in_front_log_due(project_id, session_id)
+    // A draft is normal input. Keep its screen out of the refusal log.
+    if !matches!(refusal, GuardRefusal::DraftInProgress)
+        && (!matches!(refusal, GuardRefusal::AgentNotInFront(_))
+            || not_in_front_log_due(project_id, session_id))
     {
         crate::session_chat_send_diagnostics::record_send_recovery_from_worker(
             match refusal {
                 GuardRefusal::Prompt(_) => "sessionChatSendHeldForPrompt",
-                GuardRefusal::InputBox(_)
+                GuardRefusal::DraftInProgress
+                | GuardRefusal::InputBox(_)
                 | GuardRefusal::Unreadable
                 | GuardRefusal::AgentNotInFront(_) => "sessionChatSendGuardRefused",
             },
@@ -509,6 +562,10 @@ fn refused(
         );
     }
     match refusal {
+        GuardRefusal::DraftInProgress => SessionChatSendError::new(
+            SessionChatSendFailure::DraftInProgress,
+            refusal.reason().to_string(),
+        ),
         GuardRefusal::Prompt(_) => SessionChatSendError::new(
             SessionChatSendFailure::PromptWaiting,
             SESSION_CHAT_PROMPT_APPEARED.to_string(),

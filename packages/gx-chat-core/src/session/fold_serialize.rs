@@ -296,6 +296,7 @@ pub(crate) mod tests {
             agent_gone: Some(!flag),
             queue: Some(vec![json!(tag)]),
             queue_version: Some(number as u64),
+            inbox_version: Some(number as u64),
             draft: some(tag, "draft").map(Into::into),
             app_commands: Some(vec![json!(tag)]),
             returned_prompt: some(tag, "returnedPrompt"),
@@ -303,6 +304,7 @@ pub(crate) mod tests {
             coordinator_threads_patch: some(tag, "coordinatorThreadsPatch"),
             side_chats: some(tag, "sideChats"),
             side_chat_of: some(tag, "sideChatOf"),
+            can_attach_secret: Some(flag),
             secret_requests: some(tag, "secretRequests"),
             needs_you: some(tag, "needsYou"),
             branch_change: some(tag, "branchChange"),
@@ -317,6 +319,11 @@ pub(crate) mod tests {
                 Tri::Null
             } else {
                 Tri::Value(json!(tag))
+            },
+            account_switch_queued: if flag {
+                Tri::Null
+            } else {
+                Tri::Value(json!({ "accountId": tag }))
             },
             pending_model_selection: Tri::Value(json!(tag)),
             first_message: if flag {
@@ -341,6 +348,7 @@ pub(crate) mod tests {
                 failed: Some(tag.into()),
                 background_tasks: flag.then_some(2),
             }),
+            connectors_reload: Some(ghostex_gx_protocol::ConnectorsReload { pending: flag }),
             non_cli_mode: Some(flag),
             quote_pills: Some(!flag),
             switch_to_native_queued: Some(!flag),
@@ -377,6 +385,7 @@ pub(crate) mod tests {
             all_orchestrator_efforts: Some(true),
             varied_working_words: None,
             inbox_reply_in_chat: None,
+            model_picks_session_only: None,
             enabled_agent_icons: Some(vec!["claude".into()]),
             marked_heading_strength: Some(40.0),
             chat_text_strength: Some(72.5),
@@ -386,6 +395,8 @@ pub(crate) mod tests {
                 agent_work: Some("folded".into()),
                 status_in_transcript: Some(true),
                 spacing: Some("compact".into()),
+                agent_bubble: Some(true),
+                sender_names: Some(true),
             }),
             chat_view: Some(
                 [(

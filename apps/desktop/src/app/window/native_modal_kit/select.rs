@@ -174,7 +174,7 @@ pub(crate) fn modal_select_trigger<V: 'static>(
         .justify_between()
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if open { p.focus_border } else { p.hairline }))
+        .border_color(hsla(if open { p.muted } else { p.hairline }))
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .line_height(px(20.0))
@@ -196,7 +196,10 @@ pub(crate) fn modal_select_trigger<V: 'static>(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .when(value.is_none(), |this| this.text_color(hsla(p.muted)))
-                .child(value.unwrap_or_else(|| placeholder.to_string())),
+                .child(match value {
+                    Some(value) => crate::app::screenshot_mode::masked_string(value),
+                    None => placeholder.to_string(),
+                }),
         )
         .child(
             div()
@@ -303,7 +306,9 @@ pub(crate) fn hosted_modal_select_menu_rows<V: 'static>(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(tr_text(item.label.clone())),
+                        .child(crate::app::screenshot_mode::masked_string(tr_text(
+                            item.label.clone(),
+                        ))),
                 )
                 .when_some(item.suffix.clone(), |this, suffix| {
                     this.child(
@@ -311,7 +316,7 @@ pub(crate) fn hosted_modal_select_menu_rows<V: 'static>(
                             .flex_shrink_0()
                             .text_size(px(12.0))
                             .text_color(hsla(p.muted))
-                            .child(suffix),
+                            .child(crate::app::screenshot_mode::masked_string(suffix)),
                     )
                 })
         });
@@ -321,7 +326,7 @@ pub(crate) fn hosted_modal_select_menu_rows<V: 'static>(
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .p(px(4.0))
-            .rounded(px(MODAL_RADIUS_CONTROL))
+            .rounded(px(UI_RADIUS_PANEL))
             .border_1()
             .border_color(hsla(p.menu_border))
             .bg(hsla(p.surface))
@@ -446,7 +451,9 @@ pub(crate) fn modal_select_menu_rows<V: 'static>(
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(tr_text(item.label.clone())),
+                    .child(crate::app::screenshot_mode::masked_string(tr_text(
+                        item.label.clone(),
+                    ))),
             )
             .when_some(item.suffix.clone(), |this, suffix| {
                 this.child(
@@ -454,7 +461,7 @@ pub(crate) fn modal_select_menu_rows<V: 'static>(
                         .flex_shrink_0()
                         .text_size(px(12.0))
                         .text_color(hsla(p.muted))
-                        .child(suffix),
+                        .child(crate::app::screenshot_mode::masked_string(suffix)),
                 )
             })
     });
@@ -473,7 +480,7 @@ pub(crate) fn modal_select_menu_rows<V: 'static>(
                         .overflow_y_scroll()
                         .track_scroll(&select.scroll)
                         .p(px(4.0))
-                        .rounded(px(MODAL_RADIUS_CONTROL))
+                        .rounded(px(UI_RADIUS_PANEL))
                         .border_1()
                         .border_color(hsla(p.menu_border))
                         // CDXC:Theming 2026-11-20: under glass the menu is the dialog's theme
@@ -520,13 +527,12 @@ pub(crate) struct ModalSearchableSelectRow {
 
 /// The filter field at the top of a searchable dropdown (the React `InputGroup` of
 /// `searchable-dropdown.css`): 32px, 6px radius, the `--input` border over a `bg-input/30` fill
-/// composited on `surface`, and while `focused` the `--ring` border with its 3px 20% halo. The
+/// composited on `surface`, and while `focused` the neutral `--ring` border alone (CDXC:DesignSystem 2026-12-11 on `ui_focus_ring`). The
 /// caller adds the text (an `Input`, or text it paints itself) and the trailing search icon or
 /// clear button. Every searchable dropdown's filter is drawn by this one helper.
 pub(crate) fn modal_filter_field(light: bool, surface: gpui::Rgba, focused: bool) -> gpui::Div {
     // `--input` and `bg-input/30` (theme.css, modals-light.css (deleted 2026-11-06)). The fill is
-    // composited over the popup surface because gpui paints the focus-ring
-    // shadow behind the element, where a translucent fill would let it through.
+    // composited over the popup surface.
     let (input_border, input_background) = if light {
         (
             modal_rgba(0x000000, 0.16),
@@ -551,15 +557,6 @@ pub(crate) fn modal_filter_field(light: bool, surface: gpui::Rgba, focused: bool
         .border_1()
         .border_color(hsla(if focused { ring } else { input_border }))
         .bg(hsla(input_background))
-        .when(focused, |this| {
-            this.shadow(vec![gpui::BoxShadow {
-                color: hsla(rgba_of(ring, 0.2)),
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(3.0),
-                inset: false,
-            }])
-        })
 }
 
 /// A filter field whose keystrokes come from its menu (the menu lives in a frosted window that
@@ -656,7 +653,8 @@ pub(crate) fn modal_searchable_select_menu<V: 'static>(
     };
     let filter_focused = filter.read(cx).focus_handle(cx).is_focused(window);
     let query = filter.read(cx).value().to_string();
-    let row_highlight = rgba_of(p.foreground, 0.08);
+    // The keyboard highlight and the hover are the UI scale's one hover wash, as in every menu.
+    let row_highlight = super::scale::ui_hover_wash(p.foreground);
     let list_rows = rows.iter().enumerate().map(|(index, row)| {
         let highlighted = highlight == Some(index);
         let disabled = row.disabled;
@@ -682,13 +680,9 @@ pub(crate) fn modal_searchable_select_menu<V: 'static>(
                         on_choose(this, index, window, cx);
                     }))
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(row.label.clone()),
-            )
+            .child(div().flex_1().min_w_0().overflow_hidden().child(
+                crate::app::screenshot_mode::masked_string(row.label.clone()),
+            ))
     });
     // CDXC:Theming 2026-11-20: under glass the popup is the dialog's theme colour lifted
     // (`lifted_menu_fill`), never the near-black theme chrome; the filter composites over it.
@@ -741,7 +735,7 @@ pub(crate) fn modal_searchable_select_menu<V: 'static>(
         .occlude()
         .w(trigger.size.width)
         .overflow_hidden()
-        .rounded(px(MODAL_RADIUS_CONTROL))
+        .rounded(px(UI_RADIUS_PANEL))
         .border_1()
         .border_color(hsla(popup_border))
         .bg(hsla(menu_fill))

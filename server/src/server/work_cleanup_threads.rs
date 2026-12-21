@@ -1,10 +1,10 @@
 //! A coordinator's merged-PR worktrees, all at once: the banner's Clean up all / Keep / Undo answer
 //! (`/api/answerWorkCleanupThreads`), and the pass that cleans a merged thread up by itself.
 //!
-//! CDXC:WorkMode 2026-11-20 DECISION:
-//! User, of a coordinator whose five threads each showed their own Clean up / Keep line (Q4286, picked B and C): one "N merged worktrees · Clean up all · Keep" banner per coordinator instead of one line per row, and finished threads fold away with the merged ones cleaned up by themselves. Strictly: only a worktree with no uncommitted or unpushed changes whose PR is merged; never a coordinator, never the user's own session (only a thread a coordinator started, not one it adopted), never a session that works or waits on the user; the session stays (asleep, under its coordinator), the banner says what was cleaned with Undo, and anything that fails a rule stays and shows in the banner instead. Then, on the default: "Ship it as the page described", so **Clean up merged threads by themselves** (`cleanUpMergedThreads`) is off by default and the banner asks until it is turned on; and manual Clean up / Clean up all skip a thread whose coordinator's message is still on its way, as this pass does.
+//! CDXC:WorkMode 2026-12-16 DECISION:
+//! User, of the Storage page (Q4 "One setting, moved to Storage", Q3 "Also idle, work saved first"): `cleanUpMergedThreads` is now **Auto clean worktrees** on the Storage page, its value carried over and the coordinator's "N merged worktrees" banner kept, and it covers every worktree Ghostex made, not only a coordinator's threads, plus unmerged worktrees idle for `storageWorktreeIdleDays` (30 by default), whose work that never landed is first saved as one commit on `refs/ghostex/kept/<worktree>` with the branch kept. This pass stays the one for a coordinator's merged threads (its banner, Undo, and the rules of the 2026-11-20 decision it supersedes: one "N merged worktrees · Clean up all · Keep" banner per coordinator (Q4286, B and C); only a worktree with no uncommitted or unpushed changes whose PR is merged; never a coordinator, never the user's own session, never a session that works or waits on the user; the session stays asleep; off by default and the banner asks until it is turned on; manual Clean up skips a thread whose coordinator's message is on its way). Every other Ghostex worktree, and idle ones, are the Storage cleanup's (server/src/storage_extension/worktrees.rs), daily, under the same never-rules.
 //!
-//! SEE-ALSO: server/src/work_mode/cleanup.rs (the stored answer, `autoCleaned`), route_http/work_links.rs
+//! SEE-ALSO: server/src/storage_extension/worktrees.rs (every other Ghostex worktree), server/src/work_mode/cleanup.rs (the stored answer, `autoCleaned`), route_http/work_links.rs
 //! (`/api/answerWorkCleanup`, one session), packages/gx-core/src/sidebar_view/threads.rs (the banner's
 //! counts and the finished fold), apps/desktop/src/app/native_sidebar/threads.rs (the banner),
 //! apps/mobile/app/src/contract/coordinatorTree.ts (the phone's).
@@ -320,7 +320,7 @@ struct Candidate {
 /// Whether a presentation session (with its coordinator fields) neither works nor waits on the
 /// user: asleep, or awake and passing the orchestrator's Sleep Inactive Threads test, with nothing
 /// queued or drafted for it, and no approval, stuck or blocked state.
-fn is_idle_thread(presentation: &Value) -> bool {
+pub(crate) fn is_idle_thread(presentation: &Value) -> bool {
     let flag = |key: &str| presentation.get(key).and_then(Value::as_bool) == Some(true);
     let present = |key: &str| presentation.get(key).is_some_and(|value| !value.is_null());
     let state = presentation

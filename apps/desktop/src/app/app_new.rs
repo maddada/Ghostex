@@ -18,7 +18,6 @@ use gpui::AppContext as _;
 use gpui::Entity;
 use gpui::ScrollHandle;
 use gpui::Window;
-use gpui::px;
 
 use crate::app::consts::*;
 use crate::app::helpers::*;
@@ -220,6 +219,7 @@ impl GhostexGpuiApp {
                 parked_browser_runtimes_by_project: HashMap::new(),
                 pending_parked_browser_opens: HashMap::new(),
                 browser_agent_pages: HashMap::new(),
+                browser_tab_lends: Vec::new(),
                 waiting_parked_browser_pages: HashSet::new(),
                 browser_tabs_project_epoch: 0,
                 browser_tabs_runtime_key: 0,
@@ -244,6 +244,7 @@ impl GhostexGpuiApp {
                 extensions_refresh_in_flight: false,
                 extensions_refreshed_at: None,
                 titlebar_accounts: Vec::new(),
+                titlebar_limits_order: None,
                 titlebar_accounts_refresh_in_flight: Default::default(),
                 titlebar_accounts_revision: 0,
                 updater_started: false,
@@ -282,7 +283,7 @@ impl GhostexGpuiApp {
                 remote_gxserver_connections: HashMap::new(),
                 remote_browser: Default::default(),
                 remote_gxserver_connect_generations: HashMap::new(),
-                remote_gxserver_watchdog_probe_in_flight: false,
+                remote_gxserver_watchdog_probes_in_flight: HashSet::new(),
                 remote_link_log: Default::default(),
                 remote_gxserver_presentation_stream_generation: 0,
                 source_code_server_runtime: SourceCodeServerRuntimeOwner::new(),
@@ -299,6 +300,8 @@ impl GhostexGpuiApp {
                 claude_takeover: shell_layout_state.claude_takeover,
                 agents_hub_takeover: None,
                 usage_takeover: None,
+                storage_takeover: None,
+                media_gen_takeover: None,
                 sidebar_rail: Default::default(),
                 view_picker_scroll: ScrollHandle::new(),
                 view_strip_drop_index: None,
@@ -347,6 +350,7 @@ impl GhostexGpuiApp {
                 terminal_dictation: None,
                 dictate_hotkey: Default::default(),
                 voice_agent: Default::default(),
+                freefall: Default::default(),
                 agents_terminal_action_bar_account_page: None,
                 agents_terminal_action_bar_skills: None,
                 agents_terminal_action_bar_menu_measure: Default::default(),
@@ -489,6 +493,7 @@ impl GhostexGpuiApp {
                 command_pane_side,
                 sidebar_width,
                 sidebar_collapsed: restored_sidebar_collapsed,
+                sidebar_hidden_for_narrow_window: false,
                 main_window_fullscreen: false,
                 sidebar_drag: None,
                 sidebar_divider_hovering: false,
@@ -507,9 +512,10 @@ impl GhostexGpuiApp {
                 cef_component_install_generation: 0,
                 main_window_bounds,
                 main_window_display_id,
-                app_toast_window: None,
-                app_toast_window_height: px(0.0),
-                app_toast_anchor: None,
+                app_toast_view: None,
+                row_toast_view: None,
+                app_toast_rows: HashMap::new(),
+                hovered_app_toast_id: None,
                 app_toasts: Vec::new(),
                 app_toast_epoch: 0,
                 app_toast_id_counter: 0,
@@ -551,6 +557,8 @@ impl GhostexGpuiApp {
                 titlebar_popup_menu: None,
                 context_menu: None,
                 titlebar_popup_window: None,
+                titlebar_popup_in_window: None,
+                resources_popup_machine_id: None,
                 titlebar_update_button_bounds: Rc::new(std::cell::Cell::new(None)),
                 pending_titlebar_popup_open: None,
                 titlebar_extension_popup_generation: 0,
@@ -682,8 +690,6 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
-                // Cursor CLI is now Grok Build: the one-time note (app/cursor_retired_note.rs).
-                this.show_cursor_retired_note_if_due(cx);
             }
         });
 

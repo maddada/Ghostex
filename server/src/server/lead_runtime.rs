@@ -16,24 +16,38 @@
 //! server/src/session_chat_send/send_reopen.rs (the lead's send marks the turn owed),
 //! server/src/server/session_stall_runtime.rs (the quiet clock read here).
 
+mod remote;
+
 use super::*;
 
 use crate::agents::lead_links::{
-    lead_turn, lead_turn_continued, list_lead_links, mark_lead_continuation, read_lead_link,
-    remove_lead_link, set_link_observed_working, settle_finished, settle_quiet, settle_waiting,
-    LeadLink, TurnRow, LEAD_TURN_SLACK_MS,
+    earlier_lead_turn_replies, lead_message_after_report, lead_turn, lead_turn_continued,
+    list_lead_links, list_remote_lead_links, load_lead_held_reports, mark_lead_continuation,
+    mark_lead_message_owed, read_lead_link, read_remote_lead_link, remove_lead_link,
+    save_lead_held_reports_versioned, set_link_observed_working, settle_finished, settle_quiet,
+    settle_waiting, starts_with_marker, update_remote_lead_link, LeadLink, RemoteLeadKey,
+    RemoteLeadLink, TurnRow, LEAD_TURN_SLACK_MS,
 };
 use crate::coordinators::{
-    agent_message, classify_thread_session, report_body, SessionKey, ThreadProgress, ThreadReport,
+    agent_message, append_held_reports, classify_thread_session, held_report_idle_flush_ms,
+    held_report_max_age_ms, idle_flush_report_body, report_body, report_needs_user_or_blocked,
+    should_hold_finished_text, HeldThreadReport, SessionKey, ThreadProgress, ThreadReport,
     ThreadState,
 };
 use crate::presentation::effective_lifecycle_state;
+use crate::session_chat::SessionChatTurnLifecycleState;
 
+use super::coordinator_compaction::is_holding_reports;
+use super::coordinator_remote_runtime::{
+    activity_marker_ms, last_assistant_message, observe_remote_session, remote_rpc, waiting_prompt,
+    RemoteObservation,
+};
 use super::coordinator_runtime::{
     agent_names, send_to_coordinator, session_sender, waiting_report_prompt,
 };
 
 const TICK: Duration = Duration::from_secs(2);
+const REMOTE_TICK: Duration = Duration::from_secs(3);
 /// A linked session must stay out of work this long before its turn counts as finished: hooks can
 /// dip between tool calls.
 const FINISH_STABILITY_MS: i64 = 4_000;
@@ -54,6 +68,8 @@ struct TurnCache {
     /// The file's length and modification time, and the `owedSince` the rows were read for.
     read_for: Option<((u64, Option<std::time::SystemTime>), i64)>,
     rows: Vec<TurnRow>,
+    /// From the same tail page as the newest words, never from an older page.
+    lifecycle: Option<SessionChatTurnLifecycleState>,
 }
 
 /// BLOCKING (transcript reads, only when the file changed). The transcript's rows back to the
@@ -87,26 +103,33 @@ fn lead_turn_rows(cache: &mut TurnCache, session: &Value, owed_ms: i64) -> Vec<T
     let mut messages = Vec::new();
     let mut before = None;
     for _ in 0..TURN_MAX_PAGES {
-        let Ok(SessionChatTailPage::Page {
+        let Ok(page_arc) = read_session_chat_tail_page(agent, &path, TURN_PAGE_ROWS, before) else {
+            break;
+        };
+        let SessionChatTailPage::Page {
             messages: page,
+            lifecycle,
             has_more,
             before_offset,
             ..
-        }) = read_session_chat_tail_page(agent, &path, TURN_PAGE_ROWS, before)
+        } = &*page_arc
         else {
             break;
         };
+        if before.is_none() {
+            cache.lifecycle = lifecycle.as_ref().map(|turn| turn.state);
+        }
         let reached = page
             .iter()
             .find_map(|message| message.timestamp)
             .is_some_and(|at| at < floor);
-        let mut older = page;
+        let mut older = page.clone();
         older.append(&mut messages);
         messages = older;
-        if reached || !has_more {
+        if reached || !*has_more {
             break;
         }
-        before = Some(before_offset);
+        before = Some(*before_offset);
     }
     cache.rows = turn_rows(&messages);
     cache.read_for = Some((stamp, owed_ms));
@@ -131,8 +154,22 @@ const WRAPPER_OPENINGS: &[&str] = &[
     "<scheduled-wakeup>",
 ];
 
-/// A background job the agent started was handed back to it (`lead_turn_continued`).
-const HAND_BACK_OPENING: &str = "<task-notification>";
+/// A background job or sub-agent the agent started handed its result back to it
+/// (`lead_turn_continued`).
+///
+/// CDXC:LeadLinks 2026-12-10 FIX:
+/// GitHub #1529: Claude Code injects a background sub-agent's result as a user row
+/// `<agent-message from="…">` while the agent keeps working in the same turn. That row read as
+/// someone typing, so the lead's turn stopped at the first one and its report quoted the progress
+/// line written before it instead of the turn's real final message (10 lost hand-ins in 630
+/// reports). It is the agent's own work, like `<task-notification>`, never a turn boundary.
+const HAND_BACK_OPENINGS: &[&str] = &["<task-notification>", "<agent-message", "<teammate-message"];
+
+fn is_hand_back(text: &str) -> bool {
+    HAND_BACK_OPENINGS
+        .iter()
+        .any(|opening| text.starts_with(opening))
+}
 
 fn is_wrapper(text: &str) -> bool {
     WRAPPER_OPENINGS
@@ -166,13 +203,31 @@ fn turn_rows(messages: &[crate::session_chat::SessionChatMessage]) -> Vec<TurnRo
                 .filter(|text| !text.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n");
+            // A tool call or result is the agent's own work inside a turn: a message folded into a
+            // running turn follows one, while a turn that ended has words last
+            // (`earlier_lead_turn_replies`).
+            let work = message.blocks.iter().any(|block| {
+                matches!(
+                    block,
+                    SessionChatBlock::ToolCall { .. } | SessionChatBlock::ToolResult { .. }
+                )
+            });
             match message.role {
-                SessionChatRole::User if text.starts_with(HAND_BACK_OPENING) => Some(TurnRow {
+                SessionChatRole::User if work && text.is_empty() => Some(TurnRow {
+                    user: false,
+                    text: String::new(),
+                    at: message.timestamp,
+                    hand_back: false,
+                    wake_up: false,
+                    work: true,
+                }),
+                SessionChatRole::User if is_hand_back(&text) => Some(TurnRow {
                     user: false,
                     text: String::new(),
                     at: message.timestamp,
                     hand_back: true,
                     wake_up: false,
+                    work: false,
                 }),
                 // Another row nobody typed: it starts a turn that is not the lead's
                 // (`lead_turn_continued`). A reminder row starts nothing.
@@ -183,6 +238,7 @@ fn turn_rows(messages: &[crate::session_chat::SessionChatMessage]) -> Vec<TurnRo
                         at: message.timestamp,
                         hand_back: false,
                         wake_up: true,
+                        work: false,
                     })
                 }
                 SessionChatRole::User if !text.is_empty() => Some(TurnRow {
@@ -191,13 +247,15 @@ fn turn_rows(messages: &[crate::session_chat::SessionChatMessage]) -> Vec<TurnRo
                     at: message.timestamp,
                     hand_back: false,
                     wake_up: false,
+                    work: false,
                 }),
-                SessionChatRole::Assistant if !text.is_empty() => Some(TurnRow {
+                SessionChatRole::Assistant if !text.is_empty() || work => Some(TurnRow {
                     user: false,
                     text,
                     at: message.timestamp,
                     hand_back: false,
                     wake_up: false,
+                    work,
                 }),
                 _ => None,
             }
@@ -213,12 +271,21 @@ struct WatchMemory {
     closed_since: HashMap<SessionKey, i64>,
     /// Links with a report being sent right now.
     in_flight: HashSet<SessionKey>,
-    /// Leads whose last send failed, and when they may be tried again.
-    retry_at: HashMap<SessionKey, i64>,
+    /// Per-(lead, worker) retry backoff after a failed send, so one failing delivery never blocks
+    /// another worker reporting to the same lead.
+    retry_at: HashMap<(SessionKey, SessionKey), i64>,
     /// The send id of each report still on its way, so a retried report is the same send.
     send_ids: HashMap<(SessionKey, String), String>,
     /// Each owed link's transcript tail, read again only when the file changed.
     transcripts: HashMap<SessionKey, TurnCache>,
+    /// Held in-between turns (no result signal) persisted under `leads.heldReports.v1`.
+    held_reports: HashMap<SessionKey, Vec<HeldThreadReport>>,
+    /// Monotonic save generation for `held_reports`.
+    held_reports_version: u64,
+    /// The lead each worker's `held_reports` were held for. A worker moved to another lead keeps
+    /// its key, so its held progress is dropped then instead of reaching the new lead. Not
+    /// saved: reports loaded at start count as held for the lead the worker has then.
+    held_for_lead: HashMap<SessionKey, SessionKey>,
     /// The reply each owed link's turn had when it first passed the finish check, with the
     /// `owedSince` (ms) it was read for: every later try sends that same reply.
     ///
@@ -228,8 +295,18 @@ struct WatchMemory {
     /// (its lead closed, a failed send retried) and a worker's report started a later turn of the
     /// sub-lead's own, the main lead got that later turn's last words instead. The reply found when
     /// the turn first looked finished (after `FINISH_STABILITY_MS`, also while the lead is closed)
-    /// is kept until it is delivered.
-    finished_replies: HashMap<SessionKey, (i64, String, Option<i64>)>,
+    /// is kept until it is delivered, with the earlier turns that ride along with it
+    /// (`earlier_lead_turn_replies`).
+    finished_replies: HashMap<SessionKey, (i64, FinishedReply)>,
+}
+
+/// A finished lead turn's report as first read: its reply, the reply's time, and the final
+/// messages of earlier lead turns that ended unreported.
+#[derive(Clone)]
+struct FinishedReply {
+    message: String,
+    reply_at: Option<i64>,
+    earlier: Vec<String>,
 }
 
 enum LeadReport {
@@ -237,18 +314,44 @@ enum LeadReport {
         message: String,
         /// When the transcript says the reply was written (ms), when it says.
         reply_at: Option<i64>,
+        /// Final messages of earlier lead turns that ended without a report of their own.
+        earlier: Vec<String>,
+        /// Held in-between progress turns folded into this real result.
+        held: Vec<HeldThreadReport>,
+    },
+    /// Flush of held in-between updates after idle/max-age timeout so nothing is ever lost.
+    HeldFlush {
+        held: Vec<HeldThreadReport>,
     },
     Waiting {
         key: String,
         summary: String,
+        /// True when Ghostex already surfaced a relayed approval card in the lead chat.
+        relayed: bool,
     },
     Quiet {
         since: i64,
         minutes: i64,
     },
-    Closed,
+    Closed {
+        held: Vec<HeldThreadReport>,
+    },
     /// It was made a coordinator or a coordinator's thread, which ended the link.
-    Ended,
+    Ended {
+        held: Vec<HeldThreadReport>,
+    },
+}
+
+impl LeadReport {
+    fn is_urgent(&self) -> bool {
+        match self {
+            LeadReport::Waiting { .. } | LeadReport::Closed { .. } | LeadReport::Ended { .. } => {
+                true
+            }
+            LeadReport::Finished { message, .. } => report_needs_user_or_blocked(message),
+            LeadReport::Quiet { .. } | LeadReport::HeldFlush { .. } => false,
+        }
+    }
 }
 
 struct Delivery {
@@ -260,9 +363,32 @@ struct Delivery {
     ends_link: bool,
 }
 
+fn persist_held_reports(paths: &crate::paths::GxserverPaths, memory: &mut WatchMemory) {
+    memory.held_reports_version = memory.held_reports_version.saturating_add(1);
+    if let Ok(db) = open_gxserver_database(paths) {
+        let _ = save_lead_held_reports_versioned(
+            &db,
+            &memory.held_reports,
+            memory.held_reports_version,
+        );
+    }
+}
+
+fn has_background_work(session: &Value) -> bool {
+    session
+        .pointer("/runtimeSettings/backgroundWorkDetectedAt")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
 pub(crate) fn start_lead_runtime(state: Arc<AppState>) {
-    let memory = Arc::new(Mutex::new(WatchMemory::default()));
+    let mut initial = WatchMemory::default();
+    if let Ok(db) = open_gxserver_database(&state.paths) {
+        initial.held_reports = load_lead_held_reports(&db);
+    }
+    let memory = Arc::new(Mutex::new(initial));
     let mut shutdown = state.shutdown_tx.subscribe();
+    let local_state = state.clone();
     tokio::spawn(async move {
         let mut clock = crate::ticks::steady_interval(TICK);
         loop {
@@ -270,15 +396,16 @@ pub(crate) fn start_lead_runtime(state: Arc<AppState>) {
                 _ = shutdown.recv() => break,
                 _ = clock.tick() => {}
             }
-            let (ticking, ticking_memory) = (state.clone(), memory.clone());
+            let (ticking, ticking_memory) = (local_state.clone(), memory.clone());
             let deliveries = tokio::task::spawn_blocking(move || tick(&ticking, &ticking_memory))
                 .await
                 .unwrap_or_default();
             for delivery in deliveries {
-                tokio::spawn(deliver(state.clone(), memory.clone(), delivery));
+                tokio::spawn(deliver(local_state.clone(), memory.clone(), delivery));
             }
         }
     });
+    remote::start_remote_lead_runtime(state);
 }
 
 fn now_ms() -> i64 {
@@ -311,6 +438,39 @@ fn became_coordinator_side(db: &rusqlite::Connection, key: &SessionKey) -> bool 
             .is_some()
 }
 
+fn settle_report(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    link: &LeadLink,
+    finished: Option<Option<i64>>,
+    reason: &'static str,
+) {
+    let settled = settle_finished(db, &link.key(), finished).is_ok();
+    let _ = state.logger.log_routine(
+        crate::logging::DiagnosticLogScenario::ServerLifecycle,
+        GxserverLogInput {
+            level: if settled {
+                LogLevel::Info
+            } else {
+                LogLevel::Warn
+            },
+            event: "leadReportSettlement".to_string(),
+            server_id: Some(state.metadata.server_id.clone()),
+            request_id: None,
+            client: None,
+            duration_ms: None,
+            error: None,
+            details: Some(json!({
+                "leadSessionId": link.lead_session_id,
+                "linkedSessionId": link.session_id,
+                "replyAt": finished.flatten(),
+                "reason": reason,
+                "settled": settled,
+            })),
+        },
+    );
+}
+
 /// BLOCKING (database, and a transcript tail read for an owed link that went idle).
 fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
@@ -331,7 +491,29 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
     // the retry clocks of leads that went away were kept for good.
     let leads = links.iter().map(LeadLink::lead_key).collect::<HashSet<_>>();
     memory.send_ids.retain(|(key, _), _| keys.contains(key));
-    memory.retry_at.retain(|lead, _| leads.contains(lead));
+    memory
+        .retry_at
+        .retain(|(lead, worker), _| leads.contains(lead) && keys.contains(worker));
+    let lead_of = links
+        .iter()
+        .map(|link| (link.key(), link.lead_key()))
+        .collect::<HashMap<_, _>>();
+    let held_before = memory.held_reports.len();
+    let mut held_for_lead = std::mem::take(&mut memory.held_for_lead);
+    memory.held_reports.retain(|key, _| {
+        let Some(lead) = lead_of.get(key) else {
+            return false;
+        };
+        held_for_lead
+            .entry(key.clone())
+            .or_insert_with(|| lead.clone())
+            == lead
+    });
+    held_for_lead.retain(|key, _| memory.held_reports.contains_key(key));
+    memory.held_for_lead = held_for_lead;
+    if memory.held_reports.len() != held_before {
+        persist_held_reports(&state.paths, &mut memory);
+    }
     if links.is_empty() {
         return Vec::new();
     }
@@ -348,6 +530,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
             .get_session(&lead_key.0, &lead_key.1)
             .ok()
             .flatten();
+        let retry_key = (lead_key.clone(), key.clone());
         // The linked session was made a coordinator or a coordinator's thread: it reports another
         // way now, and its lead is told the link ended (Opus review of #678, finding 9).
         let linked_turned = became_coordinator_side(&db, &key);
@@ -356,7 +539,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
             && !became_coordinator_side(&db, &lead_key)
         {
             if !memory.in_flight.contains(&key)
-                && !memory.retry_at.get(&lead_key).is_some_and(|at| now < *at)
+                && !memory.retry_at.get(&retry_key).is_some_and(|at| now < *at)
             {
                 if let Some(session) = repository.get_session(&key.0, &key.1).ok().flatten() {
                     let sender = sender_of(
@@ -367,10 +550,11 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                         &session,
                         &key,
                     );
+                    let held = memory.held_reports.get(&key).cloned().unwrap_or_default();
                     memory.in_flight.insert(key.clone());
                     deliveries.push(Delivery {
                         link,
-                        report: LeadReport::Ended,
+                        report: LeadReport::Ended { held },
                         sender,
                         ends_link: true,
                     });
@@ -383,6 +567,9 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
         // A lead that is gone for good, or either side turned coordinator: the link ends.
         if lead.is_none() || became_coordinator_side(&db, &lead_key) || linked_turned {
             let _ = remove_lead_link(&db, &key.0, &key.1);
+            if memory.held_reports.remove(&key).is_some() {
+                persist_held_reports(&state.paths, &mut memory);
+            }
             for (project_id, session_id) in [&key, &lead_key] {
                 let _ = schedule_presentation_session_delta(
                     state,
@@ -397,8 +584,11 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
         // A closed lead has nobody to report to; its reports wait until it is resumed. The turn is
         // still watched, so its reply is kept as it was when it finished (`finished_replies`).
         let lead_open = lead.as_ref().is_some_and(running_or_sleeping);
+        // The compaction tracker's hold only (leads are tracked like coordinators): it also
+        // ends at the five-minute cap, while a stuck compacting marker would hold forever.
+        let lead_compacting = is_holding_reports(&lead_key);
         if memory.in_flight.contains(&key)
-            || memory.retry_at.get(&lead_key).is_some_and(|at| now < *at)
+            || memory.retry_at.get(&retry_key).is_some_and(|at| now < *at)
         {
             continue;
         }
@@ -413,6 +603,48 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
             memory.idle_since.remove(&key);
             memory.closed_since.remove(&key);
             memory.finished_replies.remove(&key);
+            // Flush any held in-between reports on close, idle timeout, or max age so nothing is lost.
+            if let Some(held) = memory
+                .held_reports
+                .get(&key)
+                .filter(|list| !list.is_empty())
+                .cloned()
+            {
+                let oldest = held.first().map(|h| h.held_at_ms).unwrap_or(now);
+                let newest = held.last().map(|h| h.held_at_ms).unwrap_or(now);
+                let session_stopped = gone
+                    || session
+                        .as_ref()
+                        .is_some_and(|s| effective_lifecycle_state(s) == "stopped");
+                let bg_active = session.as_ref().is_some_and(has_background_work);
+                let due = session_stopped
+                    || now - oldest >= held_report_max_age_ms()
+                    || (!bg_active && now - newest >= held_report_idle_flush_ms());
+                if due && lead_open && (!lead_compacting || session_stopped) {
+                    let sender = match &session {
+                        Some(session) => {
+                            sender_of(state, &repository, &mut projects, &mut names, session, &key)
+                        }
+                        None => crate::coordinators::MessageSender {
+                            session_id: key.1.clone(),
+                            global_ref: crate::ids::create_global_session_ref(
+                                state.metadata.server_id.as_str(),
+                                &key.0,
+                                &key.1,
+                            ),
+                            ..Default::default()
+                        },
+                    };
+                    memory.in_flight.insert(key.clone());
+                    deliveries.push(Delivery {
+                        link,
+                        report: LeadReport::HeldFlush { held },
+                        sender,
+                        ends_link: gone,
+                    });
+                    continue;
+                }
+            }
             if gone {
                 let _ = remove_lead_link(&db, &key.0, &key.1);
                 let _ = schedule_presentation_session_delta(
@@ -422,13 +654,23 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                     &lead_key.0,
                     &lead_key.1,
                 );
-            } else if let Some(reported_owed) = session
+            } else if let Some(owed_again) = session
                 .as_ref()
                 .filter(|session| running_or_sleeping(session))
                 .and_then(|session| continued_after_report(state, &db, &mut memory, &link, session))
             {
-                // Owed again from the same lead message: the next ticks report it as usual.
-                let _ = mark_lead_continuation(&db, &key, &reported_owed);
+                match owed_again {
+                    // Owed again from the same lead message: the next ticks report it as usual.
+                    OwedAgain::Continued(reported_owed) => {
+                        let _ = mark_lead_continuation(&db, &key, &reported_owed);
+                    }
+                    OwedAgain::LeadSent {
+                        reported_owed,
+                        owed_since,
+                    } => {
+                        let _ = mark_lead_message_owed(&db, &key, &reported_owed, &owed_since);
+                    }
+                }
             }
             continue;
         };
@@ -454,10 +696,11 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                         ..Default::default()
                     },
                 };
+                let held = memory.held_reports.get(&key).cloned().unwrap_or_default();
                 memory.in_flight.insert(key.clone());
                 deliveries.push(Delivery {
                     link,
-                    report: LeadReport::Closed,
+                    report: LeadReport::Closed { held },
                     sender,
                     ends_link: gone,
                 });
@@ -511,6 +754,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
             ThreadState::Waiting => {
                 memory.idle_since.remove(&key);
                 let (prompt_key, summary) = waiting_report_prompt(&session);
+                let relayed = crate::coordinators::relay_card(&session).is_some();
                 // Only a question of the lead's turn, never one of the user's own.
                 (lead_open
                     && link.reported_prompt_key.as_deref() != Some(prompt_key.as_str())
@@ -518,6 +762,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                 .then_some(LeadReport::Waiting {
                     key: prompt_key,
                     summary,
+                    relayed,
                 })
             }
             ThreadState::Finished | ThreadState::Sleeping => {
@@ -533,24 +778,148 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                     let kept = memory
                         .finished_replies
                         .get(&key)
-                        .filter(|(owed, _, _)| *owed == owed_ms)
-                        .map(|(_, reply, reply_at)| (reply.clone(), *reply_at));
+                        .filter(|(owed, _)| *owed == owed_ms)
+                        .map(|(_, reply)| reply.clone());
                     let reply = kept.or_else(|| {
                         let moved = super::coordinator_remote_runtime::activity_marker_ms(&session)
                             .is_none_or(|at| at + ACTIVITY_SLACK_MS >= owed_ms);
-                        let turn = moved.then(|| lead_turn_now(&mut memory)).flatten()?;
-                        let reply = turn.reply?;
+                        if !moved {
+                            return None;
+                        }
+                        let cache = memory.transcripts.entry(key.clone()).or_default();
+                        let rows = lead_turn_rows(cache, &session, owed_ms);
+                        // CDXC:LeadLinks 2026-12-21 WHY: #1980. Idle can outlast the stability
+                        // window while the rollout still ends in commentary. Wait for Codex's
+                        // terminal event in that same read before caching or filtering any reply.
+                        // A Stop hook alone can arrive before the final words reach disk.
+                        let turn = lead_turn(&rows, &lead_ref, &own_linked_refs, owed_ms)?;
+                        if link.report_marker.is_some()
+                            && crate::acp::session_acp_family(&session).as_deref() == Some("codex")
+                        {
+                            if !matches!(
+                                cache.lifecycle,
+                                Some(
+                                    SessionChatTurnLifecycleState::Completed
+                                        | SessionChatTurnLifecycleState::Interrupted
+                                )
+                            ) {
+                                return None;
+                            }
+                            // Until a fast follow-up reaches disk the previous, already reported
+                            // turn can still match the lead message clock slack.
+                            if turn
+                                .reply_at
+                                .zip(link.reported_reply_at)
+                                .is_some_and(|(at, last)| at <= last)
+                            {
+                                return None;
+                            }
+                        }
+                        let message = turn.reply?;
+                        // Lead turns that ended before this one without a report of their own
+                        // (GitHub #1693): only replies newer than the last one reported.
+                        let since = link
+                            .reported_reply_at
+                            .or_else(|| link.reported_at.as_deref().and_then(iso_ms));
+                        let earlier = earlier_lead_turn_replies(
+                            &rows,
+                            &lead_ref,
+                            &own_linked_refs,
+                            owed_ms,
+                            since,
+                            link.report_marker.is_some(),
+                        )
+                        .into_iter()
+                        .filter(|text| text.trim() != message.trim())
+                        .collect();
+                        let reply = FinishedReply {
+                            message,
+                            reply_at: turn.reply_at,
+                            earlier,
+                        };
                         memory
                             .finished_replies
-                            .insert(key.clone(), (owed_ms, reply.clone(), turn.reply_at));
-                        Some((reply, turn.reply_at))
+                            .insert(key.clone(), (owed_ms, reply.clone()));
+                        Some(reply)
                     });
-                    reply.map(|(message, reply_at)| LeadReport::Finished { message, reply_at })
+                    reply.map(|reply| LeadReport::Finished {
+                        message: reply.message,
+                        reply_at: reply.reply_at,
+                        earlier: reply.earlier,
+                        held: Vec::new(),
+                    })
                 }
             }
             _ => None,
         };
-        if let Some(report) = report.filter(|_| lead_open) {
+        // A link with a report marker forwards only finished turns whose final message starts
+        // with it (earlier unreported turns included, unmarked ones dropped); with none left the
+        // report settles here as if sent, waking nobody (CDXC:LeadLinks 2026-12-16 in
+        // agents/lead_links/mod.rs). Questions, quiet stretches and closes still go.
+        let mut report = report;
+        if let (
+            Some(LeadReport::Finished {
+                message,
+                reply_at,
+                earlier,
+                ..
+            }),
+            Some(marker),
+        ) = (&mut report, link.report_marker.as_deref())
+        {
+            earlier.retain(|turn| starts_with_marker(turn, marker));
+            if !starts_with_marker(message, marker) {
+                // The newest marked earlier turn stands in for an unmarked final message.
+                if let Some(newest) = earlier.pop() {
+                    *message = newest;
+                }
+            }
+            if !starts_with_marker(message, marker) {
+                settle_report(state, &db, &link, Some(*reply_at), "markerMismatch");
+                memory.idle_since.remove(&key);
+                memory.finished_replies.remove(&key);
+                continue;
+            }
+        }
+        // Without a report marker, hold short progress-only turns ("waiting on build...",
+        // "starting...") quietly and fold them into the worker's next real result instead of
+        // waking the lead early.
+        if let (
+            Some(LeadReport::Finished {
+                message,
+                reply_at,
+                earlier,
+                held,
+            }),
+            None,
+        ) = (&mut report, link.report_marker.as_deref())
+        {
+            let is_progress_only = should_hold_finished_text(message)
+                && !crate::visual_pages::has_page_blocks(message)
+                && earlier.iter().all(|turn| {
+                    should_hold_finished_text(turn) && !crate::visual_pages::has_page_blocks(turn)
+                });
+            if is_progress_only {
+                memory.held_for_lead.insert(key.clone(), link.lead_key());
+                let bucket = memory.held_reports.entry(key.clone()).or_default();
+                for turn in earlier.iter() {
+                    bucket.push(HeldThreadReport::new(turn, now));
+                }
+                bucket.push(HeldThreadReport::new(message, now));
+                persist_held_reports(&state.paths, &mut memory);
+                settle_report(state, &db, &link, Some(*reply_at), "progressHeld");
+                memory.idle_since.remove(&key);
+                memory.finished_replies.remove(&key);
+                continue;
+            }
+            if let Some(existing) = memory.held_reports.get(&key) {
+                *held = existing.clone();
+            }
+        }
+        if let Some(report) = report
+            .filter(|_| lead_open)
+            .filter(|report| !lead_compacting || report.is_urgent())
+        {
             let sender = sender_of(
                 state,
                 &repository,
@@ -587,16 +956,30 @@ fn own_linked_refs(state: &AppState, db: &rusqlite::Connection, key: &SessionKey
         .collect()
 }
 
-/// BLOCKING (a transcript tail read, only when the session moved since the report). The
-/// reported turn's `owedSince` when the agent's own background work started a later turn of that
-/// same task after it was reported (`lead_turn_continued`).
+/// Why a link whose turn was reported is owed again.
+enum OwedAgain {
+    /// The agent's own background work started a later turn of the reported task: owed from the
+    /// reported turn's `owedSince` (`lead_turn_continued`).
+    Continued(String),
+    /// The lead sent again after the reported reply (`lead_message_after_report`): owed from that
+    /// message.
+    LeadSent {
+        reported_owed: String,
+        owed_since: String,
+    },
+}
+
+/// BLOCKING (a transcript tail read, only when the session moved since the report). Whether a
+/// turn after the reported one is owed: one the agent's own background work started on the same
+/// task (`lead_turn_continued`), or one the lead's next message started before the report settled
+/// (`lead_message_after_report`).
 fn continued_after_report(
     state: &AppState,
     db: &rusqlite::Connection,
     memory: &mut WatchMemory,
     link: &LeadLink,
     session: &Value,
-) -> Option<String> {
+) -> Option<OwedAgain> {
     let reported_owed = link.reported_owed_since.as_deref()?;
     let reported_owed_ms = iso_ms(reported_owed)?;
     // The reported reply's own time: a fast job can hand back before the report went out.
@@ -621,6 +1004,14 @@ fn continued_after_report(
         session,
         reported_owed_ms,
     );
+    if let Some(sent_ms) = lead_message_after_report(&rows, &lead_ref, reported_ms) {
+        let owed_since = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(sent_ms)?
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        return Some(OwedAgain::LeadSent {
+            reported_owed: reported_owed.to_string(),
+            owed_since,
+        });
+    }
     lead_turn_continued(
         &rows,
         &lead_ref,
@@ -628,7 +1019,7 @@ fn continued_after_report(
         reported_owed_ms,
         reported_ms,
     )
-    .then(|| reported_owed.to_string())
+    .then(|| OwedAgain::Continued(reported_owed.to_string()))
 }
 
 fn sender_of(
@@ -654,23 +1045,49 @@ fn sender_of(
 
 fn report_text(report: &LeadReport, linked_ref: &str) -> String {
     match report {
-        LeadReport::Finished { message, .. } => report_body(
-            &ThreadReport::Finished {
-                message: Some(message.as_str()),
-            },
-            linked_ref,
+        LeadReport::Finished {
+            message,
+            earlier,
+            held,
+            ..
+        } => append_held_reports(
+            crate::coordinators::append_earlier_turns(
+                report_body(
+                    &ThreadReport::Finished {
+                        message: Some(message.as_str()),
+                    },
+                    linked_ref,
+                ),
+                earlier,
+            ),
+            held,
         ),
-        LeadReport::Waiting { summary, .. } => {
-            report_body(&ThreadReport::Waiting { prompt: summary }, linked_ref)
+        LeadReport::HeldFlush { held } => idle_flush_report_body(held, linked_ref),
+        LeadReport::Waiting {
+            summary, relayed, ..
+        } => {
+            let mut body = report_body(&ThreadReport::Waiting { prompt: summary }, linked_ref);
+            if *relayed {
+                body.push_str(
+                    "\n\nGhostex already surfaced this approval card in your chat for the user, so you do not need to ask them again.",
+                );
+            }
+            body
         }
         LeadReport::Quiet { since, minutes } => format!(
             "Ghostex thread report: no new output for {} (quiet since {}). Ghostex did not nudge it. Read where it is with: ghostex read-session-chat {linked_ref} --last 2 --format text",
             ghostex_gx_protocol::plural(*minutes, "minute", "minutes"),
             crate::network_status::local_clock(*since),
         ),
-        LeadReport::Ended => "Ghostex thread report: it was made a coordinator (or a coordinator's thread), so it no longer reports to you and its link to you ended.".to_string(),
-        LeadReport::Closed => format!(
-            "Ghostex thread report: its session was closed before it finished the turn you started. A message to it (ghostex agents send {linked_ref} \"...\") resumes the same conversation."
+        LeadReport::Ended { held } => append_held_reports(
+            "Ghostex thread report: it was made a coordinator (or a coordinator's thread), so it no longer reports to you and its link to you ended.".to_string(),
+            held,
+        ),
+        LeadReport::Closed { held } => append_held_reports(
+            format!(
+                "Ghostex thread report: its session was closed before it finished the turn you started. A message to it (ghostex agents send {linked_ref} \"...\") resumes the same conversation."
+            ),
+            held,
         ),
     }
 }
@@ -678,10 +1095,18 @@ fn report_text(report: &LeadReport, linked_ref: &str) -> String {
 async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<WatchMemory>>, delivery: Delivery) {
     let key = delivery.link.key();
     let lead_key = delivery.link.lead_key();
+    let retry_key = (lead_key.clone(), key.clone());
     // A finished (or closed, or ended) turn settles what is owed, and with it the kept reply.
     let ends_turn = matches!(
         delivery.report,
-        LeadReport::Finished { .. } | LeadReport::Closed | LeadReport::Ended
+        LeadReport::Finished { .. } | LeadReport::Closed { .. } | LeadReport::Ended { .. }
+    );
+    let clears_held = matches!(
+        delivery.report,
+        LeadReport::Finished { .. }
+            | LeadReport::HeldFlush { .. }
+            | LeadReport::Closed { .. }
+            | LeadReport::Ended { .. }
     );
     let body = report_text(&delivery.report, &delivery.sender.global_ref);
     let message = agent_message(&delivery.sender, &body);
@@ -729,14 +1154,21 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<WatchMemory>>, delivery
                 );
                 return;
             }
-            let _ = match &report {
+            match &report {
                 LeadReport::Finished { reply_at, .. } => {
-                    settle_finished(&db, &key, Some(*reply_at))
+                    settle_report(&settle_state, &db, &link, Some(*reply_at), "delivered");
                 }
-                LeadReport::Closed | LeadReport::Ended => settle_finished(&db, &key, None),
-                LeadReport::Waiting { key: prompt, .. } => settle_waiting(&db, &key, prompt),
-                LeadReport::Quiet { since, .. } => settle_quiet(&db, &key, *since),
-            };
+                LeadReport::HeldFlush { .. } => {}
+                LeadReport::Closed { .. } | LeadReport::Ended { .. } => {
+                    settle_report(&settle_state, &db, &link, None, "closed");
+                }
+                LeadReport::Waiting { key: prompt, .. } => {
+                    let _ = settle_waiting(&db, &key, prompt);
+                }
+                LeadReport::Quiet { since, .. } => {
+                    let _ = settle_quiet(&db, &key, *since);
+                }
+            }
         })
         .await;
     }
@@ -745,16 +1177,17 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<WatchMemory>>, delivery
         match &sent {
             Ok(()) => {
                 memory.send_ids.remove(&ledger_key);
-                memory.retry_at.remove(&lead_key);
+                memory.retry_at.remove(&retry_key);
                 memory.idle_since.remove(&key);
                 if ends_turn {
                     memory.finished_replies.remove(&key);
                 }
+                if clears_held && memory.held_reports.remove(&key).is_some() {
+                    persist_held_reports(&state.paths, &mut memory);
+                }
             }
             Err(_) => {
-                memory
-                    .retry_at
-                    .insert(lead_key.clone(), now_ms() + RETRY_AFTER_MS);
+                memory.retry_at.insert(retry_key, now_ms() + RETRY_AFTER_MS);
             }
         }
     }

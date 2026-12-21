@@ -545,7 +545,7 @@ impl GhostexGpuiApp {
                 .px(px(7.0))
                 .flex()
                 .items_center()
-                .rounded(px(5.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .bg(p.text.opacity(0.05))
                 .text_size(px(12.5))
                 .child(div().flex_1().child(Input::new(state).appearance(false)))

@@ -50,6 +50,23 @@ pub fn settle(
     // Family e1's `observe` has already rebuilt the option store this turn, so the scoped key is
     // current before the outbox is read against it.
     adopt_scoped_outbox(state);
+    if let Some((session, agent, intent)) = state.pickers.early_model_pick.take() {
+        let same_agent =
+            session == state.identity.session_key && agent == state.session.session_agent_id;
+        let supported = !state.session.pending_model_selection.is_absent();
+        if same_agent && (supported || state.messages.snapshot.is_none()) {
+            state.pickers.model_selection.outbox = Some(intent.clone());
+            if supported {
+                effects.extend(store_pick(state, intent));
+            } else {
+                state.pickers.early_model_pick = Some((session, agent, intent));
+            }
+        } else {
+            // A different draft agent or a daemon without queue support must not inherit it.
+            state.pickers.model_outbox_key = None;
+            adopt_scoped_outbox(state);
+        }
+    }
     // CDXC:SessionChat 2026-09-22 WHY:
     // `PickersState::model_menu_context` and `catalogs` had NO writer, so every arm that reads
     // them (the model menu's pick and its scope line) bailed on `None` and the model menu could
@@ -70,14 +87,16 @@ pub fn settle(
             // The host's copy is the last push it adopted, which an update can leave older than
             // the catalog this build bundles; adopting it outright hid the bundled Opus 5.5 200K
             // twin until GitHub caught up. The later `updatedAt` wins, as for every other copy.
-            if let Some(parsed) = parse_agent_model_catalog(&read.model_catalog) {
-                *state.menus.model_catalog = match bundled_agent_model_catalog() {
-                    Some(bundled) => bundled.newer(parsed),
-                    None => parsed,
-                };
-                state.menus.model_catalog_generation =
-                    state.menus.model_catalog_generation.wrapping_add(1);
-                crate::menus::lifecycle::adopt_session_lineup(state);
+            if !state.menus.live_catalog_adopted {
+                if let Some(parsed) = parse_agent_model_catalog(&read.model_catalog) {
+                    *state.menus.model_catalog = match bundled_agent_model_catalog() {
+                        Some(bundled) => bundled.newer(parsed),
+                        None => parsed,
+                    };
+                    state.menus.model_catalog_generation =
+                        state.menus.model_catalog_generation.wrapping_add(1);
+                    crate::menus::lifecycle::adopt_session_lineup(state);
+                }
             }
             for agent in ContextDetailsAgent::ALL {
                 let value = read.context_preferences.get(agent.as_str());
@@ -92,6 +111,7 @@ pub fn settle(
         Event::ModelCatalogChanged { catalog } => {
             // The broker's `catalog` message is `adoptAgentModelCatalog(message.catalog)` too.
             if let Some(parsed) = parse_agent_model_catalog(catalog) {
+                state.menus.live_catalog_adopted = true;
                 *state.menus.model_catalog = parsed;
                 // `adoptAgentModelCatalog` parses into a fresh object and `replaceCatalog` swaps
                 // it in unconditionally, so the option store rebuilds even on an identical push.
@@ -269,22 +289,18 @@ fn settle_fork_bring_back(
     Some(match outcome {
         RpcOutcome::Ok { .. } => Effect::Toast {
             level: "info".to_string(),
-            message: "Brought back to the parent session.".to_string(),
+            message: "Brought back. Its new messages are in the chat it came from now.".to_string(),
         },
         RpcOutcome::Err { message, .. } => Effect::Toast {
             level: "error".to_string(),
-            message: if message.trim().is_empty() {
-                "Could not bring back to the parent session.".to_string()
-            } else {
-                message.clone()
-            },
+            message: crate::session::error_card::failure_toast_message("Not brought back", message),
         },
     })
 }
 
 /// Puts a model and effort choice into the durable outbox, unless it would change nothing: the
-/// model menu's pick when it carries a reasoning level. While a failed change holds messages, every
-/// pick goes in ([`crate::menus::picker::hold_card::messages_held`]).
+/// model menu's pick when it carries a reasoning level. While a change has failed, every
+/// pick goes in ([`crate::menus::picker::hold_card::model_change_failed`]).
 pub(crate) fn queue_model_selection(
     state: &mut ChatState,
     selection: ModelPickerSelection,
@@ -312,7 +328,7 @@ pub(crate) fn queue_model_selection(
                 .find(|model| model.value == selection.model)
         })
         .is_some_and(|model| model.efforts.is_empty());
-    if !crate::menus::picker::hold_card::messages_held(state)
+    if !crate::menus::picker::hold_card::model_change_failed(state)
         && model_selection_unchanged(
             &selection,
             state.pickers.desired_selection(),
@@ -337,6 +353,23 @@ pub(crate) fn queue_model_selection(
         .pickers
         .model_selection
         .persist(selection, None, Some(scope), id);
+    store_pick(state, intent)
+}
+
+// Before the first read the draft may still latch from <session> to <session>#<agent>.
+// A durable write under the temporary key would survive acknowledgement under the final one.
+pub(crate) fn store_pick(
+    state: &mut ChatState,
+    intent: super::ModelSelectionIntent,
+) -> Vec<Effect> {
+    if state.session.pending_model_selection.is_absent() && state.messages.snapshot.is_none() {
+        state.pickers.early_model_pick = Some((
+            state.identity.session_key.clone(),
+            state.session.session_agent_id.clone(),
+            intent,
+        ));
+        return Vec::new();
+    }
     remember_outbox(state, Some(&intent));
     vec![Effect::WriteStorage {
         key: crate::menus::picker::selection::scoped_model_outbox_key(state),

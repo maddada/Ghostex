@@ -401,6 +401,29 @@ fn attach_session(session: u64, page_id: &str, scoped: bool) {
 }
 
 fn send_to_page(session: u64, message: &str) {
+    let Some(browser_id) =
+        RELAY_SESSIONS.with(|sessions| sessions.borrow().get(&session).map(|s| s.browser_id))
+    else {
+        return;
+    };
+    let method = serde_json::from_str::<Value>(message)
+        .ok()
+        .and_then(|command| {
+            command
+                .get("method")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+    // A size change on a page the user can see waits until the page is behind its picture
+    // (agent_page_size.rs).
+    if let Some(message) = hold_agent_page_command(browser_id, session, method.as_deref(), message)
+    {
+        relay_send_to_page(session, &message);
+    }
+}
+
+/// Sends a session's command to its page now.
+pub(crate) fn relay_send_to_page(session: u64, message: &str) {
     let Some(browser) =
         RELAY_SESSIONS.with(|sessions| sessions.borrow().get(&session).map(|s| s.browser.clone()))
     else {
@@ -456,6 +479,7 @@ fn detach_session(session: u64) {
     // it stays pending, so its answer re-stamps, and until then the page's choosers are the
     // agent's unless a real press on it comes after this hang-up.
     let browser_id = detached.browser_id;
+    agent_page_session_ended(browser_id);
     if has_orphans(browser_id) {
         RELAY_ORPHANED.with(|orphaned| orphaned.borrow_mut().insert(browser_id, Instant::now()));
     }
@@ -498,6 +522,7 @@ wrap_task! {
 
 /// A browser went away: its session ends.
 pub(crate) fn cef_devtools_relay_browser_closed(browser_id: c_int) {
+    agent_page_closed(browser_id);
     RELAY_TARGET_IDS.with(|ids| ids.borrow_mut().remove(&browser_id));
     RELAY_AGENT_INPUT.with(|input| input.borrow_mut().remove(&browser_id));
     RELAY_ORPHANED.with(|orphaned| orphaned.borrow_mut().remove(&browser_id));

@@ -178,7 +178,12 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let hours = action.param("hours").and_then(Value::as_u64).unwrap_or(1);
-            effects.extend(crate::questions::later::snooze(state, id, hours));
+            effects.extend(crate::questions::later::snooze_at(
+                state,
+                id,
+                hours,
+                context.now_millis(),
+            ));
         }
         ActionKind::CancelQuestion => {
             let id = action
@@ -201,10 +206,12 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                     .and_then(Value::as_str)
                     .unwrap_or_default()
             };
+            let raw_reply = action.param("reply").and_then(Value::as_str);
             effects.extend(crate::questions::later::reply(
                 state,
                 field("id"),
                 field("text"),
+                raw_reply,
             ));
         }
         // A page the desktop floated itself (page_card.rs): the core never saw it open.
@@ -630,6 +637,7 @@ fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect> {
     state.questions.answer_request = Some(AnswerRequest {
         request_id,
         prompt_key: state.questions.prompt_key.clone(),
+        notice_key: state.questions.active_notice_key.clone(),
         answer_kind: kind,
         submitted: AnswerDrafts::new(),
         content_key: None,
@@ -777,6 +785,7 @@ pub(crate) fn advance(state: &mut ChatState, prompt: &InteractivePrompt) -> Vec<
     state.questions.answer_request = Some(AnswerRequest {
         request_id,
         prompt_key: state.questions.prompt_key.clone(),
+        notice_key: None,
         answer_kind: "question".to_string(),
         submitted: indexed_drafts(&drafts),
         content_key: state.questions.question_content_key.clone(),

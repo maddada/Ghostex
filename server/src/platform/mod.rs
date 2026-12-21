@@ -11,7 +11,10 @@ mod folder_watch_shared;
 pub(crate) mod git_program;
 #[cfg(windows)]
 pub(crate) mod launch_context;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux_desktop_env;
 pub(crate) mod live_path;
+pub(crate) mod opened_path;
 pub(crate) mod owner_only;
 pub(crate) mod process;
 #[cfg(windows)]

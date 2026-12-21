@@ -37,6 +37,18 @@ pub(crate) fn gate(
     request_id: &str,
     body: &Value,
 ) -> Option<RoutedResponse> {
+    if endpoint_path == crate::coordinators::task_wait::ENDPOINT {
+        let own = matches!(caller, Principal::Session { .. })
+            && read_domain_rpc_params(body)
+                .is_ok_and(|params| !session_token_names_another_session(caller, &params));
+        if !own {
+            return Some(forbidden(
+                endpoint_path,
+                request_id,
+                "Only a local session can wait on its own task.",
+            ));
+        }
+    }
     // A GBot API chat takes input from the owner's devices only (`api_chat_refused`), whoever asks.
     if SESSION_INPUT_ROUTES.contains(&endpoint_path) {
         if let Ok(params) = read_domain_rpc_params(body) {
@@ -48,6 +60,11 @@ pub(crate) fn gate(
                 ));
             }
             if let Some(message) = relayed_card_refusal(caller, endpoint_path, &params) {
+                return Some(forbidden(endpoint_path, request_id, message));
+            }
+            if let Some(message) =
+                super::own_call_card_gate::refusal(caller, endpoint_path, &params)
+            {
                 return Some(forbidden(endpoint_path, request_id, message));
             }
             if let Some(message) =
@@ -65,6 +82,10 @@ pub(crate) fn gate(
     if let Ok(params) = read_domain_rpc_params(body) {
         if let Some(message) =
             super::flagged_card_gate::supervisor_refusal(state, caller, endpoint_path, &params)
+        {
+            return Some(forbidden(endpoint_path, request_id, message));
+        }
+        if let Some(message) = standing_rule_confirm_refusal(state, caller, endpoint_path, &params)
         {
             return Some(forbidden(endpoint_path, request_id, message));
         }
@@ -111,6 +132,9 @@ pub(crate) fn gate(
             request_id,
             TRACKER_SIGN_IN_ONLY_YOU,
         ));
+    }
+    if freefall_refused(caller, endpoint_path) {
+        return Some(forbidden(endpoint_path, request_id, FREEFALL_ONLY_YOU));
     }
     if voice_read_out_refused(caller, endpoint_path, body) {
         // A speed or a call mode sent beside `readOut` is not saved either.
@@ -184,6 +208,8 @@ const SESSION_INPUT_ROUTES: &[&str] = &[
     "/api/switchEligibleSessionsToAcp",
     // `ghostex clear-command` types the agent's own clear command (session_clear_http.rs).
     "/api/clearSessionConversation",
+    // `ghostex compact-command`, the same route with the agent's own `/compact`.
+    "/api/compactSessionConversation",
     // Standing role line injects context on SessionStart or after compaction (agents/standing_role.rs).
     "/api/sessionStandingRole",
     // Settings > Coordinators' Tell it to re-read queues a message to a coordinator (coordinators/settings.rs).
@@ -597,6 +623,65 @@ CDXC:Coordinators 2026-11-11 DECISION:
 User (Q2272, on GitHub PR #548): gxserver itself refuses an agent that answers a thread's approval card relayed to its coordinator's chat. Until now only the CLI refused it (`refuse_relayed_answer`, and the `agentCaller` mark `coordinators::refuse_agent_answer` reads), so a raw HTTP call or `send-key`/`send-text` into the thread's terminal answered the card around it. The caller decides here, not a mark in the body: your own computer (its owner session, or the token file the desktop app, the GPUI web build and your own terminal use) and your paired phones pass, so your click on the card, in the thread or in the coordinator's chat, still answers it. An agent's session token, another computer's agents, extensions and Collab guests are refused: a relayed answer (`relayedFrom`) always, and while the thread's card waits on you, an approval answer to that thread and any typing or Enter into its terminal. Escape and Ctrl-C still go through (coordinators stop stuck threads that way; they cancel, they never approve). The token file stays allowed because it is how the user's own tools call; an agent that reads that file directly instead of using its session token is the one way left, as for every other owner route.
 SEE-ALSO: server/src/coordinators/relay.rs (`thread_card_waits_on_user`), server/src/ghostex_cli/rpc.rs (`refuse_relayed_answer`), server/src/session_chat_send/answer_http.rs.
 */
+const STANDING_RULE_CONFIRM_ONLY_YOU: &str = "Only the user can confirm a pending standing rule. Tell them the confirmation card is waiting in chat and Inbox.";
+
+/// Refuses non-owner callers (`Session`, `Peer`, `Guest`, `Extension`, `Anonymous`, or an agent
+/// reading the token file with a session header) from confirming or restoring a pending
+/// standing-rule confirmation card via `/api/coordinatorBoard` (W218 review B1).
+/// `op: "cancel"` (reject/dismiss) stays allowed so a coordinator can withdraw its own pending
+/// confirmation card.
+fn standing_rule_confirm_refusal(
+    state: &AppState,
+    caller: &Principal,
+    endpoint_path: &str,
+    params: &Map<String, Value>,
+) -> Option<&'static str> {
+    // Board requests from peers have already passed the owner mark and op checks
+    // in route_http/dispatch.rs. No other peer endpoint gets this permission.
+    if endpoint_path != crate::connected_computers::BOARD_ENDPOINT
+        || caller.is_users_own_caller()
+        || matches!(caller, Principal::Peer { .. })
+    {
+        return None;
+    }
+    let op = text(params, "op").unwrap_or_default();
+    if !matches!(op, "answer" | "reply" | "restore") {
+        return None;
+    }
+    let item = text(params, "item").unwrap_or_default();
+    if !item
+        .strip_prefix(['Q', 'q'])
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let project_id = text(params, "projectId").unwrap_or_default();
+    let session_id = text(params, "sessionId").unwrap_or_default();
+    if project_id.is_empty() || session_id.is_empty() {
+        return None;
+    }
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return None;
+    };
+    let coord = (project_id.to_string(), session_id.to_string());
+    if crate::coordinators::standing_rules::is_pending_confirm_tag(&db, &coord, item) {
+        return Some(STANDING_RULE_CONFIRM_ONLY_YOU);
+    }
+    if op == "restore" {
+        let repo = crate::domain::DomainRepository::new(&db, "");
+        if let Ok(Some(session)) = repo.get_session(project_id, session_id) {
+            let record = crate::session_needs_you::NeedsYouRecord::of(&session);
+            if record
+                .settled_of(item)
+                .is_some_and(|s| s.title.trim() == "Save standing rule?")
+            {
+                return Some(STANDING_RULE_CONFIRM_ONLY_YOU);
+            }
+        }
+    }
+    None
+}
+
 const RELAYED_CARD_ONLY_YOU: &str = "Only the user can answer this thread's approval: it is waiting on its card in the coordinator's chat. Tell the user it is there; never answer it for them.";
 
 /// Why this caller may not answer, type or press Enter for a thread whose approval card was
@@ -645,6 +730,7 @@ fn relayed_card_refusal(
         | "/api/sendSessionEnter"
         | "/api/sendSessionMessage"
         | "/api/clearSessionConversation"
+        | "/api/compactSessionConversation"
         | "/api/switchSessionAcpToCli"
         | "/api/switchSessionCliToAcp" => {
             let typed = params
@@ -904,7 +990,7 @@ fn owner_secret_refused(
     params: &Map<String, Value>,
 ) -> bool {
     let owner_only = match endpoint_path {
-        "/api/setVoiceAgentKey" => {
+        "/api/setVoiceAgentKey" | "/api/setMediaGenKey" => {
             text(params, "apiKey").is_some_and(|key| key.starts_with("op://"))
         }
         "/api/cloudBoxes" => text(params, "action") == Some("cloudKit"),
@@ -922,6 +1008,16 @@ User, asked who may change a workspace's Jira sign-in (Q138): "Treat it as a sec
 /// Whether this caller may not set or remove a tracker's key or sign-in.
 fn tracker_sign_in_refused(caller: &Principal, endpoint_path: &str) -> bool {
     matches!(endpoint_path, "/api/setLinearApiKey" | "/api/setJiraSignIn")
+        && (!caller.has(security::Capability::OwnerSecrets)
+            || (matches!(caller, Principal::LocalAgent)
+                && crate::audit::token_file_names_session()))
+}
+
+const FREEFALL_ONLY_YOU: &str = "Only you can install or start Freefall, or change its keys: from the Freefall button on the rail or Settings > Extensions > Freefall. Agent sessions can't.";
+
+/// CDXC:Freefall 2026-12-15 WHY: Freefall sees the screen and clicks and types on it, so installing it, starting it and changing its keys take the user's own devices (`Capability::OwnerSecrets`), like the tracker sign-ins above; an agent's session token, the token file used from inside a session, other computers, extensions and guests are refused. Reading its state and stopping it stay open.
+fn freefall_refused(caller: &Principal, endpoint_path: &str) -> bool {
+    crate::freefall::owner_only(endpoint_path)
         && (!caller.has(security::Capability::OwnerSecrets)
             || (matches!(caller, Principal::LocalAgent)
                 && crate::audit::token_file_names_session()))
@@ -990,6 +1086,7 @@ fn coordinator_refusal(
         | "/api/setCoordinatorPlaybook"
         | "/api/promoteCoordinator"
         | "/api/convertCoordinatorToV2"
+        | "/api/importCoordinatorWork"
         | "/api/tellCoordinatorReread"
         | "/api/coordinatorWork"
         | "/api/coordinatorBoard" => ("projectId", "sessionId"),

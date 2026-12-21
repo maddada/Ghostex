@@ -49,7 +49,7 @@ const SIDEBAR_SPACE_COLORS: [&str; 13] = [
 /// Space carries no usable icon.
 const DEFAULT_SIDEBAR_SPACE_ICON: &str = "stack";
 
-/// This machine's own Spaces switch (`sidebarSpacesEnabled`, Settings › Sidebar & Sessions ›
+/// This machine's own Spaces switch (`sidebarSpacesEnabled`, Settings › Sessions ›
 /// Spaces), as its settings file holds it.
 ///
 /// CDXC:Spaces 2026-10-06 DECISION:

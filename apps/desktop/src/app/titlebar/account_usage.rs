@@ -1,3 +1,4 @@
+use super::account_readings::{meter_reading, readable};
 use crate::*;
 use gpui::FontWeight;
 use gpui::InteractiveElement as _;
@@ -68,7 +69,10 @@ pub(crate) fn distinct_account_copies(accounts: &[Value]) -> Vec<Vec<&Value>> {
                     .any(|other| other["hub"] != true && same_login(other, hub)))
     };
     let mut shown: Vec<Vec<&Value>> = Vec::with_capacity(accounts.len());
-    for account in accounts.iter().filter(|account| !swap_login(account)) {
+    for account in accounts
+        .iter()
+        .filter(|account| !paused(account) && !swap_login(account))
+    {
         let same = shown.iter().position(|copies| {
             let seen = copies[0];
             text(seen, "provider") == text(account, "provider")
@@ -161,7 +165,7 @@ fn note_failed_read(account: &mut Value, counted: bool, now: f64) {
     }
 }
 
-/// A computer's name as the user saved it in Settings > Remote, or this computer's own name.
+/// A computer's name as the user saved it in Settings > Devices, or this computer's own name.
 pub(crate) fn machine_label(machine: &str) -> String {
     if matches!(machine, "" | "local") {
         return crate::host_name::local_computer_name();
@@ -213,7 +217,7 @@ pub(crate) enum MeterSignIn {
     SignedOutElsewhere,
 }
 
-/// A card's sign-in state, whether its shown copy's computer could not be reached, and the
+/// A card's sign-in state, whether the reading's computer could not be reached, and the
 /// tooltip that lists every computer's copy, for a card that draws amber or faded only.
 ///
 /// CDXC:AgentProviders 2026-11-19 DECISION:
@@ -221,18 +225,22 @@ pub(crate) enum MeterSignIn {
 /// state there; a card without one keeps no tooltip (the 2026-09-21 "please don't show tooltips
 /// for the account usage cards" still holds for them). A card whose computer did not answer fades
 /// its numbers, which are that computer's last reading.
-fn meter_state(label: &str, copies: &[&Value]) -> (MeterSignIn, bool, Option<String>) {
+fn meter_state(
+    label: &str,
+    copies: &[&Value],
+    reading: &Value,
+) -> (MeterSignIn, bool, Option<String>) {
     let unreachable = |account: &Value| account["machineUnreachable"] == true;
     let sign_in = if signed_out(copies[0]) {
         MeterSignIn::SignedOut
-    } else if copies[1..].iter().any(|copy| signed_out(copy)) {
+    } else if !on_hub(copies[0]) && copies[1..].iter().any(|copy| signed_out(copy)) {
         MeterSignIn::SignedOutElsewhere
     } else {
         MeterSignIn::SignedIn
     };
     // Only a card that looks different (amber, or faded) explains itself: another computer that
     // didn't answer leaves this card as it is, and so without a tooltip.
-    let problem = sign_in != MeterSignIn::SignedIn || unreachable(copies[0]);
+    let problem = sign_in != MeterSignIn::SignedIn || unreachable(reading);
     let tooltip = problem.then(|| {
         let mut lines = vec![format!(
             "{label} · {}",
@@ -243,8 +251,10 @@ fn meter_state(label: &str, copies: &[&Value]) -> (MeterSignIn, bool, Option<Str
                 "signed out"
             } else if needs_sign_in(copy) {
                 "signed out, not used there"
-            } else if unreachable(copy) {
+            } else if unreachable(copy) && std::ptr::eq(*copy, reading) {
                 "can't reach it, showing its last reading"
+            } else if unreachable(copy) {
+                "can't reach it"
             } else {
                 "signed in"
             };
@@ -265,7 +275,7 @@ fn meter_state(label: &str, copies: &[&Value]) -> (MeterSignIn, bool, Option<Str
         }
         lines.join("\n")
     });
-    (sign_in, unreachable(copies[0]), tooltip)
+    (sign_in, unreachable(reading), tooltip)
 }
 
 /// The account the usage popup `key` opens on, with every computer's copy of it listed in
@@ -283,8 +293,7 @@ pub(crate) fn usage_popup_account(accounts: &[Value], key: &str) -> Option<Value
     let shown = accounts.iter().find(is_key)?;
     let copies = distinct_account_copies(accounts)
         .into_iter()
-        .find(|copies| copies.iter().any(is_key))
-        .unwrap_or_else(|| vec![shown]);
+        .find(|copies| copies.iter().any(is_key))?;
     let computers: Vec<Value> = copies
         .iter()
         .map(|copy| {
@@ -311,8 +320,45 @@ pub(crate) fn usage_popup_account(accounts: &[Value], key: &str) -> Option<Value
         })
         .collect();
     let mut account = shown.clone();
-    account["signInComputers"] = json!(computers);
+    let source = meter_reading(shown, &copies);
+    if source["provider"] == "claude" && source["hub"] != true && readable(source) {
+        for field in ["usage", "usageUpdatedAt", "usageStale"] {
+            account[field] = source[field].clone();
+        }
+        // Reconnect notices belong to the shown login, even when the reading changes.
+        let machine = text(source, "titlebarMachine");
+        if !matches!(machine, "" | "local") {
+            account["readingFrom"] = json!(machine_label(machine));
+        }
+        account["readingKey"] = source["titlebarKey"].clone();
+        account["signedOutHere"] = json!(
+            copies
+                .iter()
+                .any(|copy| text(copy, "titlebarMachine") == "local" && signed_out(copy))
+        );
+        // A failed local poll must not describe a newer remote reading as old.
+        if !std::ptr::eq(shown, source) && !needs_sign_in(shown) {
+            account["usageError"] = source["usageError"].clone();
+        }
+        if source["machineUnreachable"] == true {
+            account["readingOffline"] = json!(true);
+            account["usageStale"] = json!(true);
+        }
+    }
+    account["signInComputers"] = if on_hub(shown) {
+        json!([])
+    } else {
+        json!(computers)
+    };
     Some(account)
+}
+
+/// Whether new sessions of this copy's agent start on a CLIProxyAPI hub on its computer.
+///
+/// CDXC:AgentProviders 2026-12-14 DECISION:
+/// User: "if we have hub configured and user is using it for connections please don't show this area at the top of usage since we login just once for all machines there in cliproxyapi hub". An agent whose new sessions start on a hub leaves out the pop-up's Computers card, and its card no longer turns amber for another computer's signed-out copy.
+fn on_hub(copy: &Value) -> bool {
+    copy["providerOnHub"] == true
 }
 
 /// Whether a hub account's meter gives way to the Swap account of the same login (see
@@ -353,6 +399,14 @@ pub(crate) fn same_login(login: &Value, hub: &Value) -> bool {
         && text(login, "provider") == text(hub, "provider")
         && text(login, "email").eq_ignore_ascii_case(email)
         && (left.is_empty() || right.is_empty() || left == right)
+}
+
+fn paused(account: &Value) -> bool {
+    account["userDisabled"] == true || account["status"] == "disabled"
+}
+
+fn visible_meter(account: &Value) -> bool {
+    account["registered"] == true && account["showInTitlebar"] == true && !paused(account)
 }
 
 fn titlebar_entry(account: &Value, machine: &str) -> Value {
@@ -461,7 +515,7 @@ fn icon(codex: bool) -> Arc<gpui::Image> {
 /// The account's name as the user wants it shown: masked when Settings hides
 /// account emails. Shared by the titlebar account popup and the New Thread picker.
 pub(crate) fn account_display_name(account: &Value) -> String {
-    // Screenshot mode names no account, only its slot (CDXC:ScreenshotMode 2026-11-20 in
+    // Screenshot mode names no account, only its slot (CDXC:ScreenshotMode 2026-12-16 in
     // app/screenshot_mode.rs).
     if crate::app::screenshot_mode::screenshot_mode_on() {
         return match text(account, "selector") {
@@ -492,6 +546,11 @@ pub(crate) fn account_display_text(value: &str) -> String {
     let hidden = crate::app::screenshot_mode::account_emails_hidden();
     if !hidden {
         return value.to_string();
+    }
+    // Broadcast mode also hides keys, hosts and the other private values an account error can
+    // hold (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        return crate::app::screenshot_mode::masked_string(value);
     }
     value
         .split_inclusive(char::is_whitespace)
@@ -558,81 +617,23 @@ fn badge_lines(account: &Value) -> Vec<String> {
                 .as_i64()
                 .is_some_and(|s| s >= 604800)
         });
-        let usage = [session, weekly]
+        [session, weekly]
             .into_iter()
             .flatten()
-            .filter_map(|w| pct(w))
-            .collect::<Vec<_>>();
-        let mut lines = Vec::new();
-        if !usage.is_empty() {
-            lines.push(format!("{}%", usage.join("/")));
-        }
-        if let Some(resets) = account["resetCredits"].as_u64() {
-            lines.push(format!("{resets}rs"));
-        }
-        lines
-    } else {
-        let headline = claude_headline_windows(windows);
-        // CDXC:AgentProviders 2026-11-21 DECISION:
-        // User: "why can't u see that they have resets btw? please add to sessions in ghostex the ability to see the resets for my claude accounts". The tile has two lines, both Claude's headline percentages. Once one of them is used up and the account still has a limit reset, the other line becomes the reset count ("100%" over "1rs", as a Codex tile writes it), so a stuck account says at a glance that a reset can free it; the usage popup lists the resets with their Use buttons.
-        let resets = account["resetCredits"].as_u64().filter(|n| *n > 0);
-        if let (Some(full), Some(resets)) = (
-            headline
-                .iter()
-                .find(|w| w["usedPercent"].as_f64().is_some_and(|v| v >= 100.0)),
-            resets,
-        ) {
-            return pct(full)
-                .map(|v| format!("{v}%"))
-                .into_iter()
-                .chain([format!("{resets}rs")])
-                .collect();
-        }
-        headline
-            .into_iter()
             .filter_map(|w| pct(w).map(|v| format!("{v}%")))
+            .collect()
+    } else {
+        super::account_readings::limit_rows(windows, false)
+            .into_iter()
+            .take(2)
+            .filter_map(|(row, _)| row)
+            .filter_map(|w| w["usedPercent"].as_f64().map(|v| format!("{}%", v.round())))
             .collect()
     }
 }
 
-/// CDXC:AgentProviders 2026-09-11 DECISION:
-/// User: for Claude accounts the Fable limit is the most important number and must never be hidden. Wherever a Claude account shows two percentages, show the two tightest of the five-hour, weekly, and Fable limits, in that fixed order (five-hour first, as the usage popup lists them; changed from weekly first on 2026-11-22), so the number about to run out is always one of them. Port of `accountHeadlineWindows` in packages/shared/account-usage-windows.ts (deleted 2026-10-01); the popup in apps/desktop/src/app/window/account_usage/limits.rs shows all three as main bars.
-pub(crate) fn claude_headline_windows(windows: &[Value]) -> Vec<&Value> {
-    let main: Vec<&Value> = windows.iter().filter(|w| w["model"].is_null()).collect();
-    let weekly = main.iter().copied().find(|w| {
-        text(w, "id") == "sevenDay" || w["limitWindowSeconds"].as_i64().unwrap_or(0) >= 604_800
-    });
-    let five_hour = main
-        .iter()
-        .copied()
-        .find(|w| text(w, "id") == "fiveHour" || w["limitWindowSeconds"].as_i64() == Some(18_000));
-    let scoped: Vec<&Value> = windows.iter().filter(|w| w["model"].is_string()).collect();
-    let fable = scoped
-        .iter()
-        .copied()
-        .find(|w| text(w, "model").to_lowercase().contains("fable"))
-        .or_else(|| scoped.first().copied());
-    let candidates: Vec<&Value> = [five_hour, weekly, fable].into_iter().flatten().collect();
-    let mut by_usage = candidates.clone();
-    by_usage.sort_by(|a, b| {
-        b["usedPercent"]
-            .as_f64()
-            .unwrap_or(0.)
-            .total_cmp(&a["usedPercent"].as_f64().unwrap_or(0.))
-    });
-    let tightest: Vec<*const Value> = by_usage
-        .iter()
-        .take(2)
-        .map(|w| *w as *const Value)
-        .collect();
-    candidates
-        .into_iter()
-        .filter(|w| tightest.contains(&(*w as *const Value)))
-        .collect()
-}
-
 /// One account's meter: the provider glyph with the account label on it and the two
-/// tightest numbers beside it, without any of the chrome its host puts around it.
+/// headline numbers beside it, without any of the chrome its host puts around it.
 pub(crate) struct GpuiAccountUsageMeter {
     pub(crate) id: ExtensionId,
     pub(crate) codex: bool,
@@ -640,6 +641,8 @@ pub(crate) struct GpuiAccountUsageMeter {
     pub(crate) provider: String,
     pub(crate) indicator: Option<String>,
     pub(crate) badge_lines: Vec<String>,
+    pub(crate) has_reset: bool,
+    pub(crate) accessible_label: String,
     pub(crate) sign_in: MeterSignIn,
     /// The shown copy's computer did not answer: its numbers are its last reading, faded.
     pub(crate) unreachable: bool,
@@ -649,7 +652,8 @@ pub(crate) struct GpuiAccountUsageMeter {
 
 /// The badge text size beside a meter's glyph. A host that lines its meters up in columns
 /// needs it, and the renderer below, to agree on how wide a character cell is.
-pub(crate) const ACCOUNT_USAGE_BADGE_TEXT_SIZE: f32 = 9.5;
+pub(crate) const ACCOUNT_USAGE_BADGE_TEXT_SIZE: f32 =
+    crate::app::window::native_modal_kit::UI_TEXT_MARK;
 
 /// The glyph box drawn beside the badge, and the gap between the two.
 pub(crate) const ACCOUNT_USAGE_BADGE_GLYPH_WIDTH: f32 = 19.2;
@@ -693,18 +697,36 @@ impl GhostexGpuiApp {
     /// Re-places the open usage popup for its panel's measured `height`: above its tile, as tall
     /// as the content or the room there (CDXC:AgentProviders 2026-10-30 on
     /// `account_usage_popup_frame`). Moved where the platform can move a window, else resized.
+    /// CDXC:AgentProviders 2026-12-13 WHY:
+    /// The panel asks for its fit while its own popup window is being drawn (a deferred callback,
+    /// or its render while the resets list folds), so reading or resizing that window failed
+    /// silently: on Linux the popup kept its first estimate, 17px short on opening and unchanged
+    /// when "More model limits" opened. The fit runs from a task, once the popup window is free.
     pub(crate) fn fit_account_usage_popup(
         &mut self,
         id: ExtensionId,
         height: f32,
         cx: &mut gpui::Context<Self>,
     ) {
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |app, cx| {
+                app.fit_account_usage_popup_now(id, height, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn fit_account_usage_popup_now(
+        &mut self,
+        id: ExtensionId,
+        height: f32,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let kind = GpuiTitlebarPopupKind::AccountUsage(id);
-        let (Some(state), Some(popup), Some(main)) = (
+        let (Some(state), Some(main)) = (
             self.titlebar_popup_menu
                 .as_ref()
                 .filter(|state| state.kind == kind),
-            self.titlebar_popup_window,
             self.main_window_handle,
         ) else {
             return;
@@ -726,17 +748,24 @@ impl GhostexGpuiApp {
         }) else {
             return;
         };
+        // Drawn inside the main window, it takes that frame there (titlebar/in_window_popup.rs).
+        if self.place_titlebar_popup_in_window(kind, frame, cx) {
+            return;
+        }
+        let Some(popup) = self.titlebar_popup_window else {
+            return;
+        };
+        let popup = gpui::AnyWindowHandle::from(popup);
         let current = popup.update(cx, |_, window, _| window.bounds().size).ok();
         if current == Some(frame.size) {
             return;
         }
+        // Linux has no native parent view (`window_native_view` is None) but places the popup
+        // relative to its owner by itself, so it moves as well as resizes and stays above the tile.
+        let parent = parent
+            .or(cfg!(all(target_os = "linux", not(ghostex_web))).then_some(std::ptr::null_mut()));
         let moved = parent.is_some_and(|parent| {
-            crate::app::native_chat::child_window::move_child_window(
-                popup.into(),
-                parent,
-                frame,
-                cx,
-            )
+            crate::app::native_chat::child_window::move_child_window(popup, parent, frame, cx)
         });
         if !moved {
             let _ = popup.update(cx, |_, window, _| window.resize(frame.size));
@@ -762,7 +791,7 @@ impl GhostexGpuiApp {
         machine: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let popup = self.titlebar_popup_window;
+        let popup = self.titlebar_popup_window.map(gpui::AnyWindowHandle::from);
         self.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::AccountUsage(id), cx);
         if let Some(popup) = popup {
             let _ = popup.update(cx, |_, window, _| window.remove_window());
@@ -775,6 +804,23 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// A computer row's settings button: the popup closes and Settings > Accounts opens on
+    /// `account`'s page on `machine` (a remote computer's id), with no sign-in started.
+    pub(crate) fn open_account_from_usage_popup(
+        &mut self,
+        id: ExtensionId,
+        account: String,
+        machine: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let popup = self.titlebar_popup_window.map(gpui::AnyWindowHandle::from);
+        self.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::AccountUsage(id), cx);
+        if let Some(popup) = popup {
+            let _ = popup.update(cx, |_, window, _| window.remove_window());
+        }
+        self.open_gpui_settings_accounts_on(Some(&account), machine.as_deref(), false, None, cx);
+    }
+
     /// The usage popup's Update Ghostex card: the popup closes, then this computer runs its own
     /// update check, or Settings > Updates opens on `machine` (another computer's id).
     pub(crate) fn update_ghostex_from_usage_popup(
@@ -783,7 +829,7 @@ impl GhostexGpuiApp {
         machine: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        let popup = self.titlebar_popup_window;
+        let popup = self.titlebar_popup_window.map(gpui::AnyWindowHandle::from);
         self.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::AccountUsage(id), cx);
         if let Some(popup) = popup {
             let _ = popup.update(cx, |_, window, _| window.remove_window());
@@ -810,11 +856,26 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        if let Some(account) = usage_popup_account(&self.titlebar_accounts, id.as_str())
-            && let Some(popup) = self.titlebar_popup_window
-        {
-            let account = popup_account(&account);
+        let Some(account) = usage_popup_account(&self.titlebar_accounts, id.as_str()) else {
+            return;
+        };
+        let account = popup_account(&account);
+        if let Some(view) = self.in_window_popup_view() {
+            view.update(cx, |popup, cx| popup.update_account_usage(account, cx));
+        } else if let Some(popup) = self.titlebar_popup_window {
             let _ = popup.update(cx, |popup, _, cx| popup.update_account_usage(account, cx));
+        }
+    }
+
+    fn reconcile_usage_popup(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if let Some(GpuiTitlebarPopupKind::AccountUsage(id)) =
+            self.titlebar_popup_menu.as_ref().map(|state| state.kind)
+        {
+            if usage_popup_account(&self.titlebar_accounts, id.as_str()).is_some() {
+                self.sync_titlebar_account_privacy(cx);
+            } else {
+                self.close_gpui_titlebar_popup(None, window, cx);
+            }
         }
     }
 
@@ -847,15 +908,14 @@ impl GhostexGpuiApp {
         self.titlebar_accounts_revision = self.titlebar_accounts_revision.wrapping_add(1);
         self.titlebar_accounts
             .retain(|a| text(a, "titlebarKey") != id.as_str());
-        if account["showInTitlebar"] == true {
+        if visible_meter(&account) {
             self.titlebar_accounts.push(account);
             if message["added"] == true && !self.sidebar_usage_visible {
                 self.sidebar_usage_visible = true;
                 self.persist_shell_layout_state();
             }
-        } else if self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::AccountUsage(id)) {
-            self.close_gpui_titlebar_popup(None, window, cx);
         }
+        self.reconcile_usage_popup(window, cx);
         self.refresh_titlebar_accounts(cx);
         cx.notify();
     }
@@ -914,6 +974,18 @@ impl GhostexGpuiApp {
     /// Show saved identities before polling usage, and publish each machine independently so a slow helper or offline remote cannot hide local accounts at startup.
     /// Usage still comes from gxserver's shared discovery cache.
     pub(crate) fn refresh_titlebar_accounts(&mut self, cx: &mut gpui::Context<Self>) {
+        self.poll_titlebar_accounts(false, cx);
+    }
+
+    // CDXC:AgentProviders 2026-12-21 DECISION: Opening Claude usage asks every connected
+    // computer for its latest reading. Use the server's throttled refresh, not readUsageNow,
+    // which launches a Claude terminal. A poll started before opening must not win the race.
+    pub(super) fn refresh_opened_claude_usage(&mut self, cx: &mut gpui::Context<Self>) {
+        self.titlebar_accounts_revision = self.titlebar_accounts_revision.wrapping_add(1);
+        self.poll_titlebar_accounts(true, cx);
+    }
+
+    fn poll_titlebar_accounts(&mut self, refresh: bool, cx: &mut gpui::Context<Self>) {
         let revision = self.titlebar_accounts_revision;
         let mut targets = vec![("local".to_string(), None)];
         targets.extend(
@@ -922,9 +994,12 @@ impl GhostexGpuiApp {
                 .map(|(id, connection)| (id.clone(), Some(connection.request_target()))),
         );
         for (machine, target) in targets {
-            if !self
+            // A slow poll from before Pause must neither delay nor overwrite the saved
+            // change. Only the latest reader owns this computer's in-flight marker.
+            if self
                 .titlebar_accounts_refresh_in_flight
-                .insert(machine.clone())
+                .insert(machine.clone(), revision)
+                == Some(revision)
             {
                 continue;
             }
@@ -933,10 +1008,13 @@ impl GhostexGpuiApp {
                 // answered, and whether one of its failures was counted already.
                 let mut cached_answered = false;
                 let mut failure_counted = false;
-                for cached_only in [true, false] {
+                for &cached_only in if refresh { &[false][..] } else { &[true, false][..] } {
+                    if !cached_only && !this.read_with(cx, |this, _| this.titlebar_accounts_revision == revision).unwrap_or(false) {
+                        break;
+                    }
                     let target = target.clone();
                     let result = cx.background_executor().spawn(async move {
-                        let params = json!({"operation":"titlebar", "cachedOnly":cached_only});
+                        let params = json!({"operation":"titlebar", "cachedOnly":cached_only, "refresh":refresh});
                         match target {
                             Some(target) => gpui_remote_gxserver_rpc_result(&target, "/api/agentAccounts", &params, Duration::from_secs(60)),
                             None => gpui_gxserver_rpc_result("/api/agentAccounts", &params, Duration::from_secs(60)),
@@ -951,25 +1029,33 @@ impl GhostexGpuiApp {
                         }
                         // Most refreshes return what is already shown; only a change redraws the window.
                         let previous_accounts = this.titlebar_accounts.clone();
+                        let mut logins_changed = false;
                         match result {
                             // A computer whose connection stopped while this read was out: its
                                 // rows stay flagged (`flag_stopped_machine_accounts`).
                                 Ok(_) if machine != "local" && !this.remote_gxserver_connections.contains_key(&machine) => return,
                             Ok(result) => {
-                                let logins_changed = remember_swap_logins(
+                                // The Limits cards' saved order is this computer's (limits_order.rs).
+                                if machine == "local" {
+                                    let order = result["limitsOrder"].as_array().map(|keys| {
+                                        keys.iter().filter_map(|key| key.as_str().map(str::to_string)).collect::<Vec<_>>()
+                                    });
+                                    if order != this.titlebar_limits_order {
+                                        this.titlebar_limits_order = order;
+                                        cx.notify();
+                                    }
+                                }
+                                logins_changed = remember_swap_logins(
                                     &machine,
                                     result["swapLogins"].as_array().cloned().unwrap_or_default(),
                                 );
-                                if logins_changed {
-                                    cx.notify();
-                                }
                                 this.titlebar_accounts.retain(|a| text(a, "titlebarMachine") != machine);
                                 // The usage-only accounts (Antigravity, Cursor, Copilot) and the CLIProxyAPI hub
                                 // accounts (server/src/accounts/hub/sidebar.rs) come under their own keys. A
                                 // retired one an older computer still sends (Gemini) is not shown.
                                 for account in ["accounts", "usageAccounts", "hubAccounts"].into_iter()
                                     .flat_map(|key| result[key].as_array().into_iter().flatten())
-                                    .filter(|a| a["registered"] == true && a["showInTitlebar"] == true)
+                                    .filter(|a| visible_meter(a))
                                     .filter(|a| a["usageOnly"] != true || usage_only_provider(text(a, "provider"))) {
                                     let mut entry = titlebar_entry(account, &machine);
                                     // A hub account's usage history is the hub's, which Ghostex doesn't keep.
@@ -978,6 +1064,11 @@ impl GhostexGpuiApp {
                                         .map(|history| history[text(account, "provider")].clone())
                                         .unwrap_or_else(|| json!({"status":"unavailable"}));
                                     entry["providerAccountCount"] = result["accountCounts"][text(account, "provider")].clone();
+                                    // New sessions of this agent start on a CLIProxyAPI hub there, which signs in
+                                    // once for every computer: the pop-up's Computers card leaves it out.
+                                    entry["providerOnHub"] = json!(result["hubProviders"].as_array().is_some_and(|providers| {
+                                        providers.iter().any(|provider| provider.as_str() == Some(text(account, "provider")))
+                                    }));
                                     this.titlebar_accounts.push(entry);
                                 }
                             }
@@ -994,23 +1085,18 @@ impl GhostexGpuiApp {
                             .then(text(a,"provider").cmp(text(b,"provider")))
                             .then((a["hub"] == true).cmp(&(b["hub"] == true)))
                             .then(text(a,"selector").parse::<u64>().unwrap_or(0).cmp(&text(b,"selector").parse::<u64>().unwrap_or(0))));
-                        if this.titlebar_accounts == previous_accounts {
+                        if this.titlebar_accounts == previous_accounts && !logins_changed {
                             return;
                         }
-                        if let Some(GpuiTitlebarPopupKind::AccountUsage(id)) = this.titlebar_popup_menu.as_ref().map(|state| state.kind) {
-                            if this.titlebar_accounts.iter().any(|a| text(a, "titlebarKey") == id.as_str()) {
-                                this.sync_titlebar_account_privacy(cx);
-                            } else { this.close_gpui_titlebar_popup(None, window, cx); }
-                        }
+                        this.reconcile_usage_popup(window, cx);
                         cx.notify();
                     }).is_err() {
                         return;
                     }
                 }
-                let _ = this.update(cx, |this, cx| {
-                    this.titlebar_accounts_refresh_in_flight.remove(&machine);
-                    if this.titlebar_accounts_revision != revision {
-                        this.refresh_titlebar_accounts(cx);
+                let _ = this.update(cx, |this, _| {
+                    if this.titlebar_accounts_refresh_in_flight.get(&machine) == Some(&revision) {
+                        this.titlebar_accounts_refresh_in_flight.remove(&machine);
                     }
                 });
             }).detach();
@@ -1018,7 +1104,7 @@ impl GhostexGpuiApp {
     }
 
     /// Every account the user asked to see, in the order gxserver publishes them, once each; none
-    /// in screenshot mode, which hides the account tiles (CDXC:ScreenshotMode 2026-11-20 in
+    /// in screenshot mode, which hides the account tiles (CDXC:ScreenshotMode 2026-12-16 in
     /// app/screenshot_mode.rs).
     pub(crate) fn account_usage_meters(&self) -> Vec<GpuiAccountUsageMeter> {
         if crate::app::screenshot_mode::screenshot_mode_on() {
@@ -1040,15 +1126,41 @@ impl GhostexGpuiApp {
                 let label = indicator
                     .clone()
                     .unwrap_or_else(|| account_display_name(account));
-                let (sign_in, unreachable, tooltip) = meter_state(&label, &copies);
+                let reading = meter_reading(account, &copies);
+                let (sign_in, unreachable, mut tooltip) = meter_state(&label, &copies, reading);
+                let outdated = provider == "claude"
+                    && (reading["usageStale"] == true
+                        || super::account_readings::overdue(reading, now_ms() as i64));
+                if outdated {
+                    let message = tooltip.get_or_insert_with(|| format!("{label} · Claude"));
+                    message.push_str("\nShowing older usage. Open to refresh.");
+                }
+                // CDXC:AgentProviders 2026-12-12 DECISION:
+                // Q21: a small reset icon at the logo's lower right, never a count in place
+                // of usage. Only banked resets count, independent of usage and refresh times.
+                let has_reset = matches!(provider, "codex" | "claude")
+                    && account["resetCredits"].as_u64().is_some_and(|n| n > 0);
+                let badge_lines = badge_lines(reading);
+                let mut accessible_label = tooltip
+                    .clone()
+                    .unwrap_or_else(|| format!("{label} · {}", provider_label(provider)));
+                for line in &badge_lines {
+                    accessible_label.push_str(", ");
+                    accessible_label.push_str(line);
+                }
+                if has_reset {
+                    accessible_label.push_str(", limit reset available");
+                }
                 Some(GpuiAccountUsageMeter {
                     id,
                     codex,
                     provider: provider.to_string(),
                     indicator,
-                    badge_lines: badge_lines(account),
+                    badge_lines,
+                    has_reset,
+                    accessible_label,
                     sign_in,
-                    unreachable,
+                    unreachable: unreachable || outdated,
                     tooltip,
                 })
             })
@@ -1057,7 +1169,7 @@ impl GhostexGpuiApp {
 
     /// CDXC:AgentProviders 2026-09-20 DECISION:
     /// User: the account usage meters live at the bottom of the sidebar, not in the titlebar; this supersedes the 2026-09-13 rule that placed them before the extension buttons in the titlebar strip.
-    /// Their shape is unchanged: darker Claude/Codex colors in light mode, the account label centered over a 19.2px background icon, a 9.9px label and 9.5px usage text in the chat indicator's monospace font, and the usage percentages or reset counts beside it. A meter still opens its account's usage popup.
+    /// Their shape is unchanged: darker Claude/Codex colors in light mode, the account label centered over a 19.2px background icon, a 9.9px label and 9.5px usage text in the chat indicator's monospace font, and the usage percentages beside it. A meter still opens its account's usage popup.
     /// CDXC:AgentProviders 2026-09-09 DECISION:
     /// User wants the same account-label font centered over a larger provider icon as its background. Account icons always use original provider colors; labels and adjacent usage figures share the chat indicator's monospace font. Claude keeps its label color; Codex uses #7db8fb. The background icon is 19.2px (20% smaller) and the label is 9.9px (10% bigger). This replaces the label-underneath design. Sidebar icons and account menus have no indicator. Labels accept up to two letters or digits; - hides the label and an empty setting uses the slot number.
     /// The host owns the geometry so the meter has one implementation wherever it is drawn.
@@ -1111,22 +1223,16 @@ impl GhostexGpuiApp {
         };
         let badge_color = chrome_color(0xb9b9b9, 0x404040);
         let unreachable = meter.unreachable;
-        let issue_dot = (meter.sign_in != MeterSignIn::SignedIn).then(|| {
-            let ring_rest = if open {
-                host.open_background
-            } else {
-                host.background
-            };
-            let ring_hover = if open {
-                host.open_background
-            } else {
-                host.hover_background
-            };
-            (
-                gpui::Hsla::from(needs_sign_in_amber(claude_card)),
-                ring_rest,
-                ring_hover,
-            )
+        let base = crate::app::helpers::titlebar_background();
+        let ring = base.blend(if open {
+            host.open_background
+        } else {
+            host.background
+        });
+        let hover_ring = base.blend(if open {
+            host.open_background
+        } else {
+            host.hover_background
         });
         let dot_group = format!("{}-{}", host.element_id_prefix, account_id.as_str());
         let tooltip = meter.tooltip.clone();
@@ -1161,7 +1267,9 @@ impl GhostexGpuiApp {
                         div()
                             .relative()
                             .text_color(indicator_color)
-                            .text_size(px(9.9 * scale))
+                            .text_size(px(
+                                crate::app::window::native_modal_kit::UI_TEXT_MARK * scale
+                            ))
                             .line_height(px(9.9 * scale))
                             .font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
                             .font_weight(FontWeight::SEMIBOLD)
@@ -1169,16 +1277,32 @@ impl GhostexGpuiApp {
                             .child(indicator),
                     )
                 })
-                .children(issue_dot.clone().map(|(color, rest, hover)| {
-                    // The ring is the sidebar's colour under the card's own fill.
-                    let base = crate::app::helpers::titlebar_background();
-                    crate::app::native_sidebar::status::corner_dot(
-                        color,
+                .when(meter.sign_in != MeterSignIn::SignedIn, |glyph| {
+                    glyph.child(crate::app::native_sidebar::status::corner_dot(
+                        needs_sign_in_amber(claude_card).into(),
                         scale,
-                        base.blend(rest),
-                        Some((base.blend(hover), dot_group.clone().into())),
+                        ring,
+                        Some((hover_ring, dot_group.clone().into())),
+                    ))
+                })
+                .when(meter.has_reset, |glyph| {
+                    glyph.child(
+                        div()
+                            .absolute()
+                            .right(px(-2.5 * scale))
+                            .bottom(px(-2.5 * scale))
+                            .rounded_full()
+                            .bg(ring)
+                            .group_hover(dot_group.clone(), move |badge| badge.bg(hover_ring))
+                            .child(
+                                svg()
+                                    .path("titlebar/rotate-clockwise.svg")
+                                    .size(px(10.0 * scale))
+                                    .text_color(badge_color)
+                                    .when(unreachable, |icon| icon.opacity(0.45)),
+                            ),
                     )
-                }))
+                })
         };
 
         div()
@@ -1187,6 +1311,8 @@ impl GhostexGpuiApp {
                 host.element_id_prefix,
                 account_id.as_str()
             ))
+            .role(gpui::Role::Button)
+            .aria_label(meter.accessible_label.clone())
             .group(dot_group.clone())
             .when(!host.fill_width, |this| this.flex_shrink_0())
             .when(host.fill_width, |this| {
@@ -1336,8 +1462,12 @@ impl GhostexGpuiApp {
         let previous_focus = window.focused(cx);
         self.set_gpui_titlebar_popup_open(kind, opening, Some(trigger_bounds), window, cx);
         if opening {
-            self.titlebar_dropdown_previous_focus_handle = previous_focus;
-            self.titlebar_dropdown_focus_handle.focus(window, cx);
+            // Drawn inside the window the panel keeps the focus it took (titlebar/in_window_popup.rs);
+            // the root's handle only forwards keys to a popup in a window of its own.
+            if self.titlebar_popup_in_window.is_none() {
+                self.titlebar_dropdown_previous_focus_handle = previous_focus;
+                self.titlebar_dropdown_focus_handle.focus(window, cx);
+            }
             #[cfg(target_os = "macos")]
             {
                 self.begin_programmatic_focus();
@@ -1370,6 +1500,9 @@ impl GhostexGpuiApp {
 
     /// CDXC:AgentProviders 2026-09-12 WHY:
     /// Native titlebar panels keep the main window active; route usage keyboard controls to their owning popup so Tab and Space cannot operate the underlying chat.
+    ///
+    /// CDXC:Titlebar 2026-12-11 WHY:
+    /// Issue #1570: the key was handed to the popup through its typed handle while the app was still handling it, which holds the popup's root and the app. The popup's own key actions (Escape's cancel, its rows) then updated the root again ("cannot update GpuiTitlebarPopupWindow while it is already being updated") and its panel read the app back. The key now reaches the popup once the app's update has ended, through the window handle, which does not hold the root.
     pub(crate) fn forward_account_usage_key(
         &self,
         event: &gpui::KeyDownEvent,
@@ -1387,9 +1520,12 @@ impl GhostexGpuiApp {
             return;
         }
         if let Some(popup) = self.titlebar_popup_window {
+            let popup = gpui::AnyWindowHandle::from(popup);
             let event = event.clone();
-            let _ = popup.update(cx, |_, window, cx| {
-                window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx);
+            cx.defer(move |cx| {
+                let _ = popup.update(cx, |_, window, cx| {
+                    window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx);
+                });
             });
             cx.stop_propagation();
         }
@@ -1452,7 +1588,7 @@ mod tests {
 
     fn state(accounts: &[Value]) -> (MeterSignIn, bool, Option<String>) {
         let copies = distinct_account_copies(accounts).remove(0);
-        meter_state("ST", &copies)
+        meter_state("ST", &copies, meter_reading(copies[0], &copies))
     }
 
     /// Q4198 A: signed out on this computer marks the card (the icon's dot since 2026-11-21).
@@ -1583,12 +1719,12 @@ mod tests {
         ];
         flag_stopped_machine_accounts(&mut accounts, "remote-a");
         let copies = distinct_account_copies(&accounts);
-        let (sign_in, unreachable, tooltip) = meter_state("ST", &copies[0]);
+        let (sign_in, unreachable, tooltip) = meter_state("ST", &copies[0], copies[0][0]);
         assert_eq!(
             (sign_in, unreachable, tooltip),
             (MeterSignIn::SignedIn, false, None)
         );
-        let (sign_in, unreachable, tooltip) = meter_state("OT", &copies[1]);
+        let (sign_in, unreachable, tooltip) = meter_state("OT", &copies[1], copies[1][0]);
         assert_eq!(sign_in, MeterSignIn::SignedIn);
         assert!(unreachable);
         assert!(tooltip.unwrap().contains("can't reach it"));

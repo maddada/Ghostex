@@ -120,9 +120,10 @@ fn open_rows(action: &UserAction) -> Vec<OpenRow> {
         .collect()
 }
 
-fn position_effect(href: &str, path: String) -> Effect {
+fn position_effect(state: &ChatState, href: &str, path: String) -> Effect {
     let position: Option<FilePosition> = file_position_from_href(href);
     Effect::Open(OpenTarget::File {
+        near: crate::transcript::touched_folders::near_folders_for(state, &path),
         path,
         line: position.map(|position| position.line as u32),
         column: position
@@ -350,20 +351,7 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
             }
             // A Live page pointed at: it opens, as its card's Open does.
             if let Some(id) = crate::transcript::item_references::parse_page_href(&href) {
-                return match crate::questions::open_questions::page_url(state, &id) {
-                    Some(url) => {
-                        let mut effects = crate::questions::later::seen_on_open(state, &url);
-                        effects.push(Effect::Open(OpenTarget::Url {
-                            url,
-                            external: false,
-                        }));
-                        effects
-                    }
-                    None => vec![Effect::Toast {
-                        level: "info".to_string(),
-                        message: "That page isn't in this chat any more.".to_string(),
-                    }],
-                };
+                return crate::transcript::item_references::open_page(state, &id);
             }
             // One of the user's earlier messages (`message_numbers.rs`): scrolls to it when it is
             // in the loaded part of this chat.
@@ -374,7 +362,10 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
                 return show_message(state, context, &reference);
             }
             match classify_link_href(&href) {
-                LinkTarget::File(path) => vec![position_effect(&href, path)],
+                LinkTarget::File(path) if crate::composer::links::private_secret_file(&path) => {
+                    Vec::new()
+                }
+                LinkTarget::File(path) => vec![position_effect(state, &href, path)],
                 // CDXC:SessionChat 2026-10-26 WHY: Shift+click on a chat link opens it in the system browser (the 2026-08-03 SessionChat comment in the desktop's session_chat/host_actions.rs). The TypeScript brain passed the click's `external` on to the host; the Rust port dropped it, so Shift+click opened the app's Browser like a plain click.
                 LinkTarget::Url(url) => {
                     // A link to a page that waits only to be looked at (its card's Open, a link in
@@ -636,7 +627,8 @@ fn go_to_quote(
     }
     vec![Effect::Toast {
         level: "info".to_string(),
-        message: "That message isn't in the loaded part of this chat.".to_string(),
+        message: "Message not loaded. Scroll up to load older messages, then try again."
+            .to_string(),
     }]
 }
 
@@ -645,7 +637,6 @@ fn show_message(
     context: &ChatContext,
     reference: &crate::transcript::message_numbers::MessageRef,
 ) -> Vec<Effect> {
-    let written = reference.written();
     let here = reference.is_in(&state.identity.session_id);
     let id = here
         .then(|| {
@@ -665,10 +656,8 @@ fn show_message(
         {
             return Vec::new()
         }
-        _ if !here => format!(
-            "{written} is a message in another chat: `ghostex message show {written}` prints it."
-        ),
-        _ => format!("{written} isn't in the loaded part of this chat."),
+        _ if !here => "That message is in another chat. Open that chat to see it.".to_string(),
+        _ => "Message not loaded. Scroll up to load older messages, then try again.".to_string(),
     };
     vec![Effect::Toast {
         level: "info".to_string(),
@@ -772,7 +761,7 @@ mod tests {
         state.identity.project_id = "P3lv0".to_string();
         state.identity.session_id = "Gme".to_string();
         state.transcript_view.session_directory =
-            vec![session("S90:P3lv0:G1"), session("S8g:P5zq6:G4snt")];
+            std::sync::Arc::new(vec![session("S90:P3lv0:G1"), session("S8g:P5zq6:G4snt")]);
         let open = |state: &mut ChatState, href: &str| {
             let mut action = UserAction::new(ActionKind::OpenMarkdownLink);
             action.params.insert("href".to_string(), json!(href));

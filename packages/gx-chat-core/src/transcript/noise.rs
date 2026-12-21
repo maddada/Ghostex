@@ -210,7 +210,13 @@ fn strip_ansi(text: &str) -> String {
                 .bytes()
                 .take_while(|byte| byte.is_ascii_digit() || *byte == b';')
                 .count();
-            if (1..=8).contains(&digits) && bytes.get(bracket + 1 + digits) == Some(&b'm') {
+            // A bare `[1m]` is a model's 1M suffix (`claude-opus-5-6[1m]`), not a colour code
+            // that lost its escape byte.
+            let model_suffix = lead == 0 && bytes.get(bracket + digits + 2) == Some(&b']');
+            if (1..=8).contains(&digits)
+                && bytes.get(bracket + 1 + digits) == Some(&b'm')
+                && !model_suffix
+            {
                 cursor = bracket + digits + 2;
                 continue;
             }
@@ -445,16 +451,27 @@ fn model_set_by_command_output(text: &str) -> Option<ModelDefaultOutput> {
     let tail_lower = &lower[HEAD.len() + space..];
     // `(.+?)\s+(?:and saved as your default for new sessions|for this session only)`, lazy: the
     // earliest of the two phrases wins.
-    let (at, length) = [
+    let scoped = [
         "and saved as your default for new sessions",
         "for this session only",
     ]
     .into_iter()
     .filter_map(|phrase| tail_lower.find(phrase).map(|at| (at, phrase.len())))
-    .min_by_key(|(at, _)| *at)?;
+    .min_by_key(|(at, _)| *at);
+    let (at, length) = match scoped {
+        Some(found) => found,
+        // CDXC:SessionChat 2026-12-22 WHY: Claude Code 2.1.353 answers `/model claude-opus-5-6`
+        // with a bare "Set model to `claude-opus-5-6`", no scope phrase, which read as raw command
+        // output with its backticks. Only a backticked name counts, so a sentence that merely
+        // starts the same way stays prose.
+        None => {
+            let closing = tail.strip_prefix('`')?.find('`')?;
+            (closing + 2, 0)
+        }
+    };
     let model = js_trim_end(&tail[..at]);
     // `(.+?)` needs a character and the `\s+` before the phrase needs a space.
-    if model.is_empty() || model.len() == at {
+    if model.is_empty() || (scoped.is_some() && model.len() == at) {
         return None;
     }
     let model = model.to_string();
@@ -949,6 +966,7 @@ pub fn is_turn_seam(message: &ChatMessage) -> bool {
         || is_setting_status(message)
         || crate::transcript::forked_from::is_forked_from_row(message)
         || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
+        || crate::transcript::published_pages::is_published_page_row(message)
         || is_imported_continuation_row(message)
         || crate::transcript::worktree_ready::is_worktree_ready_row(message)
 }
@@ -957,8 +975,8 @@ pub fn is_turn_seam(message: &ChatMessage) -> bool {
 /// Ghostex (server/src/session_chat_fork_stitch.rs `imported_lineage`).
 const IMPORTED_CONTINUATION_ID_PREFIX: &str = "fork-boundary:imported-";
 
-/// CDXC:ChatImport 2026-12-05: the quiet line ("Imported from T3 Code. Continuing it here in
-/// Ghostex.") sits right after the imported chat's last reply, so as a plain system row it folded
+/// CDXC:ChatImport 2026-12-05: the quiet line marking where an imported chat continues
+/// in Ghostex sits right after the imported chat's last reply, so as a plain system row it folded
 /// into that turn's "Worked for" and no one saw it. It stands between the turns instead, on the
 /// computer and the phone (whose chat core ships in its update).
 fn is_imported_continuation_row(message: &ChatMessage) -> bool {
@@ -1100,7 +1118,7 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
             return Some(result);
         }
         if let Some(model) = model_set_by_command_output(&text) {
-            let name = model.model.replace('`', "");
+            let name = plain_note_label(&model.model).replace('`', "");
             return Some(SuppressedTurn::Status {
                 label: match &model.effort {
                     Some(effort) => format!("Set model to {name} with {effort} effort"),
@@ -1400,8 +1418,8 @@ fn command_output_note(raw_text: &str) -> Value {
         .into_iter()
         .map(|line| js_trim(js_trim(line).trim_start_matches('#')))
         .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_string();
+        .map(plain_note_label)
+        .unwrap_or_default();
     let expandable = body
         .lines()
         .filter(|line| !js_trim(line).is_empty())
@@ -1417,6 +1435,35 @@ fn command_output_note(raw_text: &str) -> Value {
         "tone": if stderr_only { "error" } else { "neutral" },
         "expandable": expandable,
     })
+}
+
+/// A command note's label as plain words: the note draws no Markdown, so `` `code` `` loses its
+/// backticks, and a Claude model id reads as its name.
+///
+/// CDXC:SessionChat 2026-12-22 DECISION:
+/// The user, about Claude's "Set model to `claude-opus-5-6`" row after a typed `/model`: show it
+/// cleanly, with the model's name when there is one ("Set model to Opus 5.6"), on every client.
+fn plain_note_label(line: &str) -> String {
+    let named = |word: &str| {
+        crate::menus::catalog::parse_claude_api_slug(word)
+            .map(|(label, _)| label)
+            .unwrap_or_else(|| word.to_string())
+    };
+    if !line.contains('`') {
+        return named(line);
+    }
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(open) = rest.find('`') {
+        let Some(close) = rest[open + 1..].find('`') else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        out.push_str(&named(&rest[open + 1..open + 1 + close]));
+        rest = &rest[open + close + 2..];
+    }
+    out.push_str(rest);
+    out
 }
 
 const AUTHENTIC_EVENT_NONCES_PREFIX: &str = "<system>authentic event nonces for this delivery:";

@@ -14,6 +14,7 @@
 //! against this process; until then its minimize button stays hidden.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
 
@@ -29,27 +30,48 @@ struct WindowPlace {
     minimizes: bool,
 }
 
+enum Work {
+    Refresh,
+    /// Learn `window`'s address, asked for by activation number `activation`.
+    Learn {
+        window: u64,
+        activation: u64,
+    },
+}
+
 static PLACES: Mutex<Vec<WindowPlace>> = Mutex::new(Vec::new());
 static WATCHERS: Mutex<Vec<UnboundedSender<()>>> = Mutex::new(Vec::new());
 static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
-static REFRESH: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
+static WORK: OnceLock<Mutex<Sender<Work>>> = OnceLock::new();
+/// Counts window activations, so the worker can tell a lookup that a later one overtook.
+static ACTIVATIONS: AtomicU64 = AtomicU64::new(0);
 
 /// Starts following where Ghostex's windows are, on a Hyprland that has Omarchy's minimize.
 pub(super) fn start(directory: &Path, omarchy_bin: PathBuf) {
     if DIRECTORY.set(directory.to_path_buf()).is_err() {
         return;
     }
-    let (sender, receiver) = std::sync::mpsc::channel::<()>();
-    if REFRESH.set(Mutex::new(sender)).is_err() {
+    let (sender, receiver) = std::sync::mpsc::channel::<Work>();
+    if WORK.set(Mutex::new(sender)).is_err() {
         return;
     }
     let layout_command = omarchy_bin.join(LAYOUT_COMMAND);
     let refresher = std::thread::Builder::new()
         .name("hyprland-minimize-places".to_string())
         .spawn(move || {
-            while receiver.recv().is_ok() {
-                while receiver.try_recv().is_ok() {}
-                refresh(&layout_command);
+            while let Ok(first) = receiver.recv() {
+                let mut should_refresh = false;
+                for item in std::iter::once(first).chain(receiver.try_iter()) {
+                    match item {
+                        Work::Refresh => should_refresh = true,
+                        Work::Learn { window, activation } => {
+                            should_refresh |= learn_on_worker(window, activation)
+                        }
+                    }
+                }
+                if should_refresh {
+                    refresh(&layout_command);
+                }
             }
         });
     if let Err(error) = refresher {
@@ -84,33 +106,63 @@ pub(crate) fn watch_minimize_places() -> UnboundedReceiver<()> {
     receiver
 }
 
-/// Called while `window` has just become active: Hyprland's active window is it, when it belongs
-/// to this process.
+/// Called while `window` has just become active: queues the Hyprland socket lookup on the worker
+/// thread so titlebar painting never blocks on `j/activewindow`.
+///
+/// CDXC:Titlebar 2026-12-10 WHY:
+/// This runs from window_caption.rs on the GPUI main thread, and when Hyprland's active window was not this one yet (focus moved, a second Ghostex window, a transient), every later activation repeated a blocking socket request of up to 2 seconds there, so the lookup runs on the worker.
+/// Answered later, the lookup can see another Ghostex window that became active meanwhile, so an answer is kept only while no later activation came, and an address another window already holds is never moved over to this one.
+/// Supersedes CDXC:Titlebar 2026-12-09, which kept every answer.
 pub(crate) fn learn_active_window(window: u64) {
-    let Some(directory) = DIRECTORY.get() else {
+    let activation = ACTIVATIONS.fetch_add(1, Ordering::SeqCst) + 1;
+    if DIRECTORY.get().is_none() {
         return;
-    };
+    }
     if PLACES
         .lock()
         .is_ok_and(|places| places.iter().any(|place| place.window == window))
     {
         return;
     }
+    send_work(Work::Learn { window, activation });
+}
+
+fn learn_on_worker(window: u64, activation: u64) -> bool {
+    let still_active = || ACTIVATIONS.load(Ordering::SeqCst) == activation;
+    let Some(directory) = DIRECTORY.get() else {
+        return false;
+    };
+    if !still_active()
+        || PLACES
+            .lock()
+            .is_ok_and(|places| places.iter().any(|place| place.window == window))
+    {
+        return false;
+    }
     let Some(address) = super::send_request(directory, "j/activewindow")
         .ok()
         .and_then(|answer| own_window_address(&answer))
     else {
-        return;
+        return false;
     };
-    if let Ok(mut places) = PLACES.lock() {
-        places.retain(|place| place.address != address);
-        places.push(WindowPlace {
-            window,
-            address,
-            minimizes: false,
-        });
+    if !still_active() {
+        return false;
     }
-    request_refresh();
+    let Ok(mut places) = PLACES.lock() else {
+        return false;
+    };
+    if places
+        .iter()
+        .any(|place| place.address == address || place.window == window)
+    {
+        return false;
+    }
+    places.push(WindowPlace {
+        window,
+        address,
+        minimizes: false,
+    });
+    true
 }
 
 /// One line of Hyprland's event socket.
@@ -152,10 +204,14 @@ fn own_window_address(answer: &str) -> Option<String> {
 }
 
 fn request_refresh() {
-    if let Some(refresh) = REFRESH.get()
-        && let Ok(sender) = refresh.lock()
+    send_work(Work::Refresh);
+}
+
+fn send_work(work: Work) {
+    if let Some(queue) = WORK.get()
+        && let Ok(sender) = queue.lock()
     {
-        sender.send(()).ok();
+        sender.send(work).ok();
     }
 }
 

@@ -41,11 +41,14 @@ pub const GENERAL_GROUPS: &[GeneralGroup] = &[
         &["theming", "textFonts", "sizeZoom", "windowLayout"],
     ),
     group("chat", "Chat", &["chat", "markedHandovers"]),
-    // CDXC:Settings 2026-12-07 (general/sidebar.rs `sidebar_look`): the Sidebar page, right before Sidebar & Sessions.
+    // CDXC:Settings 2026-12-10 (general/chat.rs `chat_box`): Chat Box and Chat Transcript, right after Chat.
+    group("chatBox", "Chat Box", &["chatBox"]),
+    group("chatTranscript", "Chat Transcript", &["chatTranscript"]),
+    // CDXC:Settings 2026-12-07 (general/sidebar.rs `sidebar_look`): the Sidebar page, right before Sessions.
     group("sidebarLook", "Sidebar", &["sidebarLook"]),
     group(
         "sidebar",
-        "Sidebar & Sessions",
+        "Sessions",
         &[
             "sidebar",
             "spaces",
@@ -62,7 +65,7 @@ pub const GENERAL_GROUPS: &[GeneralGroup] = &[
     group(
         "tools",
         "Files & Links",
-        &["fileOpening", "grokWeb", "editor", "terminalDevServers"],
+        &["fileOpening", "editor", "terminalDevServers"],
     ),
     // CDXC:Settings 2026-11-26: the Browser page, after Files & Links (general/browser.rs).
     group(
@@ -82,6 +85,9 @@ pub const GENERAL_GROUPS: &[GeneralGroup] = &[
         "Power & Sleep",
         &["computerStartup", "memoryGuard", "autoSleep", "power"],
     ),
+    // CDXC:Settings 2026-12-10 (general/tools.rs `grok_web`): the Grok Bot Embed extension's own
+    // page, listed under Extensions while it is on.
+    group("grokWeb", "Grok Bot Embed", &["grokWeb"]),
 ];
 
 const fn group(
@@ -112,13 +118,16 @@ pub fn general_navigation() -> Vec<NavItem> {
     vec![
         nav("experience", "Experience"),
         nav("chat", "Chat"),
+        nav("chatBox", "Chat Box"),
+        nav("chatTranscript", "Chat Transcript"),
         nav("sidebarLook", "Sidebar"),
-        nav("sidebar", "Sidebar & Sessions"),
+        nav("sidebar", "Sessions"),
         nav("terminal", "Terminal"),
         nav("notifications", "Notifications"),
         nav("tools", "Files & Links"),
         nav("browser", "Browser"),
         nav("system", "Power & Sleep"),
+        nav("grokWeb", "Grok Bot Embed"),
     ]
 }
 

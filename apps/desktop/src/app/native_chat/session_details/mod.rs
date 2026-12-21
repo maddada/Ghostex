@@ -25,7 +25,8 @@ use super::{appearance::ChatAppearance, state::NativeChatView};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    px,
 };
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -42,6 +43,29 @@ const JUMP_LIMIT: std::time::Duration = std::time::Duration::from_secs(8);
 pub(super) const SESSION_DETAILS_TRIGGER: &str = "chat-session-details";
 /// The pill-menu id the floating panel is drawn under (chat_pills.rs).
 pub(super) const SESSION_DETAILS_MENU: &str = "sessionDetails";
+
+/// Separate view for the docked Session Details column so scrolling it repaints only
+/// the details panel and never invalidates `NativeChatView` or re-renders `TranscriptHost`.
+pub(crate) struct SessionDetailsDockHost {
+    chat: WeakEntity<NativeChatView>,
+}
+
+impl SessionDetailsDockHost {
+    pub(crate) fn new(chat: WeakEntity<NativeChatView>) -> Self {
+        Self { chat }
+    }
+}
+
+impl Render for SessionDetailsDockHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.chat.upgrade() {
+            Some(chat) => chat.update(cx, |chat, cx| {
+                chat.render_session_details_dock_body(window, cx)
+            }),
+            None => div().into_any_element(),
+        }
+    }
+}
 
 /// What the view keeps about its panel between frames.
 #[derive(Default)]
@@ -476,8 +500,8 @@ impl NativeChatView {
     pub(super) fn render_session_details_dock(
         &mut self,
         p: &ChatAppearance,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         // A closing slide keeps drawing the column until its frame has shut.
         let frame = self.session_details.motion.frame();
@@ -491,15 +515,41 @@ impl NativeChatView {
         } else {
             PANEL_WIDTH * s
         };
-        self.scroll_session_details_to_card(s, cx);
-        let body = self.session_details_cards(p, window, cx);
         let column = div()
-            .id("chat-session-details-dock")
-            .role(gpui::Role::Group)
-            .aria_label("Session Details")
             .flex_shrink_0()
             .w(px(PANEL_WIDTH * s))
             .h_full()
+            .min_h_0()
+            .child(gpui::AnyView::from(self.session_details_dock_host.clone()))
+            .into_any_element();
+        Some(if frame.animating {
+            crate::app::panel_motion::clip_panel_horizontally(frame, true, column)
+                .into_any_element()
+        } else {
+            column
+        })
+    }
+
+    fn render_session_details_dock_body(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let frame = self.session_details.motion.frame();
+        if !self.session_details.docked && frame.extent <= 0.0 {
+            return div().into_any_element();
+        }
+        let p = ChatAppearance::current(&self.snapshot).on_window_glass(
+            crate::app::helpers::window_glass_active_for(self.main_window),
+        );
+        let s = p.scale;
+        self.scroll_session_details_to_card(s, cx);
+        let body = self.session_details_cards(&p, window, cx);
+        div()
+            .id("chat-session-details-dock")
+            .role(gpui::Role::Group)
+            .aria_label("Session Details")
+            .size_full()
             .min_h_0()
             .flex()
             .flex_col()
@@ -532,13 +582,7 @@ impl NativeChatView {
                             .child(div().p(px(10.0 * s)).child(body)),
                     ),
             )
-            .into_any_element();
-        Some(if frame.animating {
-            crate::app::panel_motion::clip_panel_horizontally(frame, true, column)
-                .into_any_element()
-        } else {
-            column
-        })
+            .into_any_element()
     }
 
     /// The pane measure the dock decision reads: the chat and the panel together.

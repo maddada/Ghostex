@@ -2,9 +2,21 @@ use gpui::{Hsla, Window, rgb};
 use serde_json::Value;
 
 use crate::app::helpers::*;
+use crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA;
+
+/// The corner of the sidebar's rows, cards and small buttons, before the zoom: the UI scale's
+/// small corner.
+pub(crate) const SIDEBAR_ROW_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 
 /// The sidebar's text size, before the zoom.
 pub(crate) const SIDEBAR_TEXT_SIZE: f32 = 15.55;
+
+/// The size of the sidebar's empty-list notes ("No projects in this Space.", "Your bots live
+/// here.", an extension panel's empty title), before the zoom: the New session row's text size.
+///
+/// CDXC:Sidebar 2026-12-16 DECISION:
+/// User: "No projects in this Space." was too big; it and similar text match the rest of the sidebar's sizes and weights. Empty-list notes use this size at the normal weight instead of the row text's 15.55px at medium.
+pub(crate) const SIDEBAR_NOTE_TEXT_SIZE: f32 = 13.0;
 
 #[derive(Clone)]
 pub(crate) struct SidebarAppearance {
@@ -120,13 +132,16 @@ impl SidebarAppearance {
             } else {
                 gpui::transparent_black()
             },
-            hover: rgb(0x808080).opacity(0.12).into(),
+            // CDXC:DesignSystem 2026-12-09 DECISION: User picked "Hover: one 4% wash everywhere?"
+            // on the UI consistency page: the sidebar's rows, cards and buttons light up with the
+            // UI scale's one hover wash (they were 12% up to 22%).
+            hover: chrome_ink().opacity(UI_HOVER_WASH_ALPHA).into(),
             // Under window glass these are washes of the same ink rather than opaque blends of the
             // chrome colour, which would sit on the frosted sidebar as solid slabs.
             session_hover: if glass {
-                foreground.opacity(if light { 0.12 } else { 0.16 })
+                chrome_ink().opacity(UI_HOVER_WASH_ALPHA).into()
             } else {
-                base.blend(foreground.opacity(if light { 0.12 } else { 0.22 }))
+                base.blend(chrome_ink().opacity(UI_HOVER_WASH_ALPHA).into())
             },
             visible: if glass {
                 foreground.opacity(if light { 0.06 } else { 0.12 })

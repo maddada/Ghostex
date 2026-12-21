@@ -3,7 +3,7 @@ use crate::rows::{row, section, Page, Section};
 pub(crate) fn page() -> Page {
     Page {
         id: "osIntegration",
-        title: "OS Integration",
+        title: "Default Apps",
         sections: vec![defaults(), cli(), diagnostics()],
     }
 }

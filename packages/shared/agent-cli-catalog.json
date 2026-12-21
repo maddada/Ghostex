@@ -48,23 +48,6 @@
     }
   },
   {
-    "agentId": "cursor",
-    "binary": "cursor-agent",
-    "docsUrl": "https://cursor.com/docs/cli/installation",
-    "native": {
-      "install": "curl -fsSL https://cursor.com/install | bash",
-      "update": "cursor-agent update",
-      "windowsInstall": "irm 'https://cursor.com/install?win32=true' | iex",
-      "pathMarkers": ["/cursor-agent/"]
-    },
-    "miseTool": "cursor-agent",
-    "installDirs": {
-      "windows": ["%LOCALAPPDATA%/cursor-agent"],
-      "unix": ["~/.local/bin"]
-    },
-    "installNote": "Grok and Cursor both install a command named agent; the one installed last is the one that runs."
-  },
-  {
     "agentId": "pi",
     "binary": "pi",
     "docsUrl": "https://pi.dev/docs/latest",
@@ -135,8 +118,7 @@
     "versionArgs": ["version"],
     "native": {
       "install": "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
-      "update": "grok update --channel unified",
-      "onChannel": { "versionMarker": "[unified]", "update": "grok update" },
+      "update": "grok update",
       "windowsInstall": "irm https://x.ai/cli/unified/install.ps1 | iex"
     },
     "miseTool": "grok",
@@ -199,21 +181,18 @@
   },
   {
     "agentId": "rovodev",
-    "binary": "acli",
-    "docsUrl": "https://developer.atlassian.com/cloud/acli/guides/install/",
-    "brewFormula": "atlassian/acli/acli",
-    "miseTool": "acli",
+    "binary": "rovo",
+    "docsUrl": "https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta",
     "native": {
-      "install": "os=$(uname -s | tr '[:upper:]' '[:lower:]'); case \"$(uname -m)\" in arm64|aarch64) arch=arm64 ;; *) arch=amd64 ;; esac; mkdir -p \"$HOME/.local/bin\" && curl -fsSL -o \"$HOME/.local/bin/acli.download\" \"https://acli.atlassian.com/$os/latest/acli_${os}_$arch/acli\" && chmod 755 \"$HOME/.local/bin/acli.download\" && mv -f \"$HOME/.local/bin/acli.download\" \"$HOME/.local/bin/acli\"",
-      "windowsInstall": "$dir = Join-Path $env:LOCALAPPDATA 'Programs\\acli'; New-Item -ItemType Directory -Force -Path $dir | Out-Null; $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }; Invoke-WebRequest -UseBasicParsing -Uri \"https://acli.atlassian.com/windows/latest/acli_windows_$arch/acli.exe\" -OutFile (Join-Path $dir 'acli.exe')",
-      "plan": "Downloads Atlassian's acli from acli.atlassian.com into your user folder. No password needed.",
+      "install": "curl -fsSL https://acli.atlassian.com/plugins/rovodev/install | bash",
+      "windowsInstall": "irm https://acli.atlassian.com/plugins/rovodev/install.ps1 | iex",
       "requires": {
-        "unix": ["curl"]
+        "unix": ["unzip"]
       },
-      "pathMarkers": ["/programs/acli/"]
+      "pathMarkers": ["/programs/rovo/"]
     },
     "installDirs": {
-      "windows": ["%LOCALAPPDATA%/Programs/acli"],
+      "windows": ["%LOCALAPPDATA%/Programs/rovo/bin"],
       "unix": ["~/.local/bin"]
     }
   },

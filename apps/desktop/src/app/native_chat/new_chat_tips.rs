@@ -360,7 +360,7 @@ impl NativeChatView {
                         p,
                     )
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Don't show this tip again")
+                        crate::app::screenshot_mode::tooltip("Don't show this tip again")
                             .build(window, cx)
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.mark_new_chat_tip_read(cx))),
@@ -381,16 +381,11 @@ impl NativeChatView {
                 .pt(px(14.0 * s))
                 .pb(px(10.0 * s))
                 .rounded(px(16.0 * s))
-                // CDXC:Theming 2026-11-25 WHY: a see-through 4.5% wash let an art theme's dots run
-                // behind the tip's text (user: "fix this"); the card takes the theme's Cards fill,
-                // or the chat's opaque lifted fill where that is still see-through (glass, art).
-                .bg(if p.card_panel.a >= 0.99 {
-                    p.card_panel
-                } else {
-                    p.over_content_fill(p.card_panel)
-                })
+                // CDXC:Onboarding 2026-12-20 DECISION: Match the chat box (Q2071).
+                // Keep the same transparency over artwork. Flattening the tint made the tip darker.
+                .bg(p.composer_background)
                 .border_1()
-                .border_color(wash(p, 0.085, 0.075))
+                .border_color(p.composer_border)
                 .flex()
                 .flex_col()
                 .justify_between()
@@ -455,7 +450,7 @@ fn tip_icon_button(
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.foreground.opacity(0.08)))
         .active(|style| style.bg(p.foreground.opacity(0.12)))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
         .child(
             svg()
                 .path(icon)

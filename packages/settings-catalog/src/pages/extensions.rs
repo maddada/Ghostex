@@ -1,4 +1,5 @@
 use crate::hotkey_label::hotkey_label;
+use crate::json::J;
 use crate::rows::{row, section, Page, Section};
 use crate::Platform;
 
@@ -47,24 +48,43 @@ pub(crate) fn official(platform: Platform) -> Section {
         row("automate", "Automate", "Turn repeatable project routines into simple workflows you can run whenever you need them."),
         row("bots", "Bots", "Swap the sidebar to your Hermes agents: one row each, with a new session one click away. Needs the Hermes CLI."),
         row("botAutomations", "Bot automations", "A feed of every Hermes cron run, one channel per job, opened from the Bots sidebar. Needs Bots."),
-        row("gbots", "GBots", "Your own team of bots under Ghostex AI, each with its own instructions and memory, running on any agent you have turned on."),
+        row("gbots", "GBots", "Your own team of bots with their own space on the rail, each with its own instructions and memory, running on any agent you have turned on."),
         row("docs", "Files", "Browse your project’s notes, plans, and reference files together in one focused reading space."),
         row("changes", "Changes", "Review what changed, comment on lines for your agent, revert a hunk, and commit, all beside your sessions."),
         row("terminal", "Terminal", "A command terminal beside your sessions, with its own tabs and splits, that works like the Commands pane but lives in the view panel."),
         row("notifications", "Notifications", "A bell in the sidebar's top row that lists what your agents finished or need from you, with its unread count on the app icon. Off by default."),
         row("help", "Ghostex Help", "Ask Ghostex Help in Commands, with sample questions that start a Ghostex Help chat: an agent explains the app or changes settings for you."),
-        row("devServers", "Dev servers", "A panel listing development servers running on this computer, opened from Tools in the sidebar's menu."),
-        row("resources", "Resources", "A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from Tools in the sidebar's menu."),
+        row("devServers", "Dev servers", "A panel listing development servers running on this computer, opened from the rail's ⋯ menu."),
+        row("resources", "Resources", "A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from the rail's ⋯ menu."),
         row("gitActions", "Git actions", "A work area header button for commit, branch, and worktree helpers on the active project."),
         row("quickActions", "Actions", "Saved terminal commands and web pages you start in one click from the Start button, a hotkey, Quick Access or a project row."),
         row("openIn", "Open In", "Open the active project or a session's folder in your editor, terminal or file manager from the Open button and the Open In menus."),
         row("cloudBoxes", "Cloud Boxes", "Run agent sessions on a Cloud Box: a Linux machine on your Instabox or Boat account, started from a new chat, with more providers through agentbox."),
         row("workspaces", "Workspaces", "Keep each company's projects, Spaces, browser sign-ins, Linear key and Claude account in its own workspace, pick each one's primary tracker, and share a team backend for your team's Slack flow."),
         row("connectors", "Connectors", "Connect Gmail, Slack, Linear and more apps to a workspace so its agents can use them, from the Connectors page and the ghostex connectors commands."),
-        row("osIntegration", "OS Integration", "Make Ghostex your default editor, terminal-link handler and script runner, and check how this computer opens its files and links."),
+        row("osIntegration", "Default Apps", "Make Ghostex your default editor, terminal-link handler and script runner, and check how this computer opens its files and links."),
         row("debugging", "Debugging", "The Debugging page in Settings: debug UI controls and the diagnostic logs you turn on while reproducing an issue."),
-        row("extensionsButton", "Extensions", "An entry under Tools in the sidebar's menu that lists your installed extensions."),
+        row("extensionsButton", "Extensions", "An entry in the rail's ⋯ menu that lists your installed extensions."),
     ];
+    // WHY: the hand-written rows above fell behind the descriptor list, so built-in extensions
+    // added later (every Experimental switch, Windowless web views among them) were missing from
+    // Settings search. Any descriptor without a hand-written row is searchable by its own title
+    // and description.
+    let extra: Vec<_> = crate::data::GHOSTEX_OFFICIAL_EXTENSIONS
+        .as_array()
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("id")?.as_str()?;
+            let title = entry.get("title")?.as_str()?;
+            // The Help's wording for the switch, when it has one, so the generated Help keeps it.
+            let key = entry.get("settingsKey").and_then(J::as_str).unwrap_or(id);
+            let description = crate::help::supplemental_subtitle(key)
+                .or_else(|| entry.get("description").and_then(J::as_str))
+                .unwrap_or("");
+            (!rows.iter().any(|row| row.key == id)).then(|| row(id, title, description))
+        })
+        .collect();
+    rows.extend(extra);
     rows.retain(|row| crate::built_in_extensions::available_on(row.key, platform));
     section("official", "Built-in", rows)
 }

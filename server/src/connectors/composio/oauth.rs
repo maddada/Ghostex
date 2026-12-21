@@ -51,14 +51,14 @@ impl Discovery {
         )
     }
 
-    fn endpoint(&self, key: &str, fallback_path: &str) -> Result<String, String> {
+    fn endpoint(&self, who: &str, key: &str, fallback_path: &str) -> Result<String, String> {
         if let Some(endpoint) = self.metadata_str(key) {
             return Ok(endpoint.to_string());
         }
         url::Url::parse(&self.authorization_server_url)
             .and_then(|base| base.join(fallback_path))
             .map(|url| url.to_string())
-            .map_err(|_| "Composio's sign-in server address is not valid.".to_string())
+            .map_err(|_| format!("{who}'s sign-in server address is not valid."))
     }
 }
 
@@ -262,7 +262,10 @@ fn authorization_server_metadata_urls(authorization_server_url: &str) -> Vec<Str
     ]
 }
 
-fn authorization_server_metadata(authorization_server_url: &str) -> Result<Option<Value>, String> {
+fn authorization_server_metadata(
+    who: &str,
+    authorization_server_url: &str,
+) -> Result<Option<Value>, String> {
     for url in authorization_server_metadata_urls(authorization_server_url) {
         match discovery_get(&url) {
             Ok(response) => {
@@ -279,7 +282,7 @@ fn authorization_server_metadata(authorization_server_url: &str) -> Result<Optio
             }
             Err(error) => {
                 return Err(format!(
-                    "Couldn't read Composio's sign-in settings: {}",
+                    "Couldn't read {who}'s sign-in settings: {}",
                     error.message()
                 ))
             }
@@ -291,6 +294,7 @@ fn authorization_server_metadata(authorization_server_url: &str) -> Result<Optio
 /// `discoverOAuthServerInfo`: the authorization server named by the protected-resource metadata
 /// (the MCP server's origin when there is none) and its metadata.
 pub(crate) fn discover(
+    who: &str,
     server_url: &str,
     resource_metadata_url: Option<&str>,
 ) -> Result<Discovery, String> {
@@ -308,8 +312,9 @@ pub(crate) fn discover(
                 .and_then(|url| url.join("/").ok())
                 .map(|url| url.to_string())
         })
-        .ok_or_else(|| "Composio's sign-in server address is not valid.".to_string())?;
-    let authorization_server_metadata = authorization_server_metadata(&authorization_server_url)?;
+        .ok_or_else(|| format!("{who}'s sign-in server address is not valid."))?;
+    let authorization_server_metadata =
+        authorization_server_metadata(who, &authorization_server_url)?;
     Ok(Discovery {
         authorization_server_url,
         resource_metadata_url: resource_metadata_url.map(str::to_string),
@@ -321,6 +326,7 @@ pub(crate) fn discover(
 /// `selectResourceURL`: the `resource` parameter, sent only when the protected-resource metadata
 /// exists and covers the server URL.
 pub(crate) fn select_resource(
+    who: &str,
     server_url: &str,
     discovery: &Discovery,
 ) -> Result<Option<String>, String> {
@@ -346,7 +352,7 @@ pub(crate) fn select_resource(
         && with_slash(requested.path()).starts_with(&with_slash(configured.path()));
     if !allowed {
         return Err(format!(
-            "Composio's sign-in is for {resource}, not {server_url}."
+            "{who}'s sign-in is for {resource}, not {server_url}."
         ));
     }
     Ok(Some(configured.to_string()))
@@ -373,16 +379,20 @@ pub(crate) fn resolve_scope(
 
 /// RFC 7591 dynamic client registration as a public client (`token_endpoint_auth_method: none`).
 pub(crate) fn register_client(
+    who: &str,
     discovery: &Discovery,
     redirect_uri: &str,
     scope: Option<&str>,
+    native: bool,
 ) -> Result<ClientInfo, String> {
     if discovery.authorization_server_metadata.is_some()
         && discovery.metadata_str("registration_endpoint").is_none()
     {
-        return Err("Composio's sign-in server doesn't accept new apps right now.".to_string());
+        return Err(format!(
+            "{who}'s sign-in server doesn't accept new apps right now."
+        ));
     }
-    let endpoint = discovery.endpoint("registration_endpoint", "/register")?;
+    let endpoint = discovery.endpoint(who, "registration_endpoint", "/register")?;
     let mut body = json!({
         "client_name": CLIENT_NAME,
         "redirect_uris": [redirect_uri],
@@ -393,6 +403,11 @@ pub(crate) fn register_client(
     if let Some(scope) = scope {
         body["scope"] = Value::String(scope.to_string());
     }
+    // The 2026-07-28 MCP authorization spec asks a desktop app registering a loopback redirect
+    // to say it is a native app.
+    if native {
+        body["application_type"] = Value::String("native".to_string());
+    }
     let response = send(
         agent()
             .post(&endpoint)
@@ -402,17 +417,12 @@ pub(crate) fn register_client(
             .build()
             .send(body.to_string()),
     )
-    .map_err(|error| {
-        format!(
-            "Couldn't register Ghostex with Composio: {}",
-            error.message()
-        )
-    })?;
+    .map_err(|error| format!("Couldn't register Ghostex with {who}: {}", error.message()))?;
     let value = read_json(response).map_err(|error| error.message())?;
     serde_json::from_value::<ClientInfo>(value)
         .ok()
         .filter(|client| !client.client_id.is_empty())
-        .ok_or_else(|| "Composio didn't return an app id for Ghostex.".to_string())
+        .ok_or_else(|| format!("{who} didn't return an app id for Ghostex."))
 }
 
 /// 32 random bytes, base64url without padding (43 chars, all PKCE "unreserved" characters).
@@ -428,6 +438,7 @@ fn code_challenge(verifier: &str) -> String {
 
 /// `startAuthorization`: the URL to open and the PKCE verifier to keep for the code exchange.
 pub(crate) fn authorization_url(
+    who: &str,
     discovery: &Discovery,
     client: &ClientInfo,
     redirect_uri: &str,
@@ -440,19 +451,19 @@ pub(crate) fn authorization_url(
             .metadata_list("response_types_supported")
             .unwrap_or_default();
         if !response_types.iter().any(|kind| kind == "code") {
-            return Err(
-                "Composio's sign-in server doesn't support this kind of sign-in.".to_string(),
-            );
+            return Err(format!(
+                "{who}'s sign-in server doesn't support this kind of sign-in."
+            ));
         }
         if let Some(methods) = discovery.metadata_list("code_challenge_methods_supported") {
             if !methods.iter().any(|method| method == "S256") {
-                return Err(
-                    "Composio's sign-in server doesn't support a secure sign-in.".to_string(),
-                );
+                return Err(format!(
+                    "{who}'s sign-in server doesn't support a secure sign-in."
+                ));
             }
         }
     }
-    let endpoint = discovery.endpoint("authorization_endpoint", "/authorize")?;
+    let endpoint = discovery.endpoint(who, "authorization_endpoint", "/authorize")?;
     let mut url = url::Url::parse(&endpoint).map_err(|error| error.to_string())?;
     let verifier = random_token();
     {
@@ -543,13 +554,14 @@ fn apply_client_auth(
 }
 
 fn token_request(
+    who: &str,
     discovery: &Discovery,
     client: &ClientInfo,
     mut params: Vec<(String, String)>,
     resource: Option<&str>,
 ) -> Result<Tokens, OAuthError> {
     let endpoint = discovery
-        .endpoint("token_endpoint", "/token")
+        .endpoint(who, "token_endpoint", "/token")
         .map_err(OAuthError::Other)?;
     if let Some(resource) = resource {
         params.push(("resource".to_string(), resource.to_string()));
@@ -573,13 +585,14 @@ fn token_request(
     let mut tokens = serde_json::from_value::<Tokens>(value)
         .ok()
         .filter(|tokens| !tokens.access_token.is_empty())
-        .ok_or_else(|| OAuthError::Other("Composio didn't return a sign-in token.".to_string()))?;
+        .ok_or_else(|| OAuthError::Other(format!("{who} didn't return a sign-in token.")))?;
     tokens.saved_at = Some(now_ms());
     Ok(tokens)
 }
 
 /// `exchangeAuthorization` / `fetchToken` with the authorization code.
 pub(crate) fn exchange_code(
+    who: &str,
     discovery: &Discovery,
     client: &ClientInfo,
     code: &str,
@@ -588,6 +601,7 @@ pub(crate) fn exchange_code(
     resource: Option<&str>,
 ) -> Result<Tokens, OAuthError> {
     token_request(
+        who,
         discovery,
         client,
         vec![
@@ -602,12 +616,14 @@ pub(crate) fn exchange_code(
 
 /// `refreshAuthorization`: keeps the old refresh token when the server doesn't send a new one.
 pub(crate) fn refresh_tokens(
+    who: &str,
     discovery: &Discovery,
     client: &ClientInfo,
     refresh_token: &str,
     resource: Option<&str>,
 ) -> Result<Tokens, OAuthError> {
     let mut tokens = token_request(
+        who,
         discovery,
         client,
         vec![

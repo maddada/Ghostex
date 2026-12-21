@@ -151,7 +151,9 @@ function skipRegexLiteral(source, start) {
 */
 const specifierPatterns = [
   /(?<![\w$.-])import\s*(?:[\w$*{}\s,]+?\s*from\s*)?["']([^"']+)["']/g,
-  /(?<![\w$.-])export\s*(?:[\w$*{}\s,]+?\s*from\s*)?["']([^"']+)["']/g,
+  // Only imports have a side-effect-only form. A re-export needs "from" so a
+  // directory named 'export' cannot turn the following source into a package.
+  /(?<![\w$.-])export\b[\w$*{}\s,]+?\bfrom\s*["']([^"']+)["']/g,
   /(?<![\w$.-])import\s*\(\s*["']([^"']+)["']/g,
   /(?<![\w$.-])require\s*\(\s*["']([^"']+)["']/g,
   /(?<![\w$.-])createRequire\s*\([^)]*\)\s*\(\s*["']([^"']+)["']/g,

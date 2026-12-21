@@ -1,5 +1,5 @@
-//! Settings > Experience: a preview of Ghostex on top, the three levels for the whole app under
-//! it, then one row per area (the chat box, the chat, the sessions list) that says in plain words
+//! Settings > Experience: a pinned preview beside or above the three levels for the whole app,
+//! then one row per area (the chat box, the chat, the sessions list) that says in plain words
 //! what its level shows, with Chill, Regular, Advanced and Custom. Picking any of them, or
 //! flipping one of an area's Custom switches, only tries it on the preview; Apply saves what was
 //! tried and Cancel puts the saved settings back (`draft.rs`). The presets and the user's earlier
@@ -10,22 +10,24 @@
 use super::super::super::super::super::native_modal_kit::*;
 use super::super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::super::fields::{
-    ButtonVariant, ROW_GAP, ROW_PADDING_X, RowSpec, custom_note, reset_key, select_field,
-    settings_button, settings_section, settings_section_heading, settings_segmented_repress,
-    toggle_field_with,
+    ButtonVariant, ROW_GAP, ROW_PADDING_X, RowCardTone, RowSpec, custom_note, reset_key, row_card,
+    select_field, settings_button, settings_section, settings_section_heading, settings_select,
+    toggle_field_with, with_row_card,
 };
-use super::super::super::super::page::PageBlock;
+use super::super::super::super::page::{PageBlock, PinnedPreview};
 use super::super::super::super::palette::SettingsPalette;
 use super::super::super::super::store::{SettingsStore, SettingsValues};
 use super::super::{GeneralCx, GeneralTab};
+use super::layout::Layout;
 use super::preview::{PreviewState, preview};
 use crate::fold_motion::{FoldMotion, fold_duration, render_fold};
 use ghostex_settings_catalog::experience::{self, AREAS, Area, Preset};
 use ghostex_settings_catalog::power_user_flags;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -108,7 +110,7 @@ pub(in super::super) fn sections(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Vec<PageBlock> {
-    if !g.search.subsection_visible(SECTION, g.power_visible) {
+    if !g.search.subsection_visible(SECTION) {
         return Vec::new();
     }
     let saved = g.values.clone();
@@ -117,16 +119,9 @@ pub(in super::super) fn sections(
     }
     let mut blocks = Vec::new();
     blocks.extend(language_section(page, g, window, cx));
-    if g.visible(SECTION, "experiencePreset") {
-        blocks.push(PageBlock::section(
-            "experiencePreview",
-            preview_card(page, &g.p, &saved, cx),
-        ));
-        blocks.push(PageBlock::section(
-            SECTION,
-            level_cards(page, &g.p, &saved, cx),
-        ));
-    }
+    let size = window.viewport_size();
+    let layout = Layout::for_window(size.width.into(), size.height.into());
+    let show_levels = g.visible(SECTION, "experiencePreset");
     let rows: Vec<AnyElement> = [
         ("chatBox", "experienceChatBox"),
         ("chat", "experienceChat"),
@@ -135,8 +130,23 @@ pub(in super::super) fn sections(
     .into_iter()
     .filter(|(_, key)| g.visible(SECTION, key))
     .filter_map(|(area, _)| experience::area(area))
-    .map(|area| area_row(page, &g.p, area, &saved, cx))
+    .map(|area| area_row(page, &g.p, area, &saved, window, cx))
     .collect();
+    // A search can match an area without matching the level cards. The
+    // draft still needs its preview and Cancel/Apply in that case.
+    if show_levels || !rows.is_empty() {
+        let card = preview_card(page, &g.p, &saved, layout, cx);
+        page.pinned = Some(match layout {
+            Layout::Left => PinnedPreview::Left(div().w(px(444.0)).child(card).into_any_element()),
+            Layout::Top => PinnedPreview::Top(card),
+        });
+    }
+    if show_levels {
+        blocks.push(PageBlock::section(
+            SECTION,
+            level_cards(page, &g.p, &saved, layout, cx),
+        ));
+    }
     blocks.extend(
         settings_section(
             &g.p,
@@ -169,13 +179,18 @@ fn language_section(
     }
     let options = settings_catalog().options(module::SETTINGS, "LANGUAGE_OPTIONS");
     let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
-    let spec = g
+    let store = page.store.clone();
+    let (hint, card) = language_file_status(&g.p, &store, cx);
+    let mut spec = g
         .spec(
             KEY,
             "Language",
             "The language of Ghostex's own menus and settings. Chats and what agents write stay as they are.",
         )
         .icon("modals/settings/world.svg");
+    if let Some(hint) = hint {
+        spec = spec.hint(hint);
+    }
     let row = select_field(
         page,
         &g.p,
@@ -189,60 +204,57 @@ fn language_section(
         window,
         cx,
     );
-    let mut rows = vec![row];
-    rows.extend(language_file_status_line(&g.p, cx));
-    settings_section(&g.p, "", None, None, rows)
+    settings_section(&g.p, "", None, None, vec![with_row_card(row, card)])
         .map(|section| PageBlock::section("experienceLanguage", section))
 }
 
-/// Under the Language row while its file downloads or after it failed (gx_store/language_files.rs).
+/// The Language row's file status (gx_store/language_files.rs): the row's hint while the file
+/// downloads, an error card inside the row with Try again after it failed.
 ///
 /// CDXC:Languages 2026-12-03 DECISION:
 /// The user picked "Language row while downloading: status line": "Downloading Deutsch (220 KB)…"
 /// while it downloads, and "Couldn't download Deutsch, so Ghostex stays in English." with a "Try
-/// again" button when it failed (offline, or the file did not check out).
-fn language_file_status_line(
+/// again" button when it failed (offline, or the file did not check out). Since 2026-12-09 the
+/// failure is the row's error card, as every error about one setting is (CDXC:Settings 2026-12-09
+/// in fields/row_card.rs), with the same words and button. Since 2026-12-10 the body also says why
+/// it failed and the raw error sits behind Details (CDXC:Languages 2026-12-10 in
+/// packages/gx-protocol/src/download_failure.rs).
+fn language_file_status(
     p: &SettingsPalette,
+    store: &Entity<SettingsStore>,
     cx: &mut Context<GeneralTab>,
-) -> Option<AnyElement> {
+) -> (Option<String>, Option<AnyElement>) {
     use crate::app::gx_store::language_files::{self, LanguageFileStatus};
-    let status = language_files::status()?;
-    let failed = matches!(status, LanguageFileStatus::Failed { .. });
+    let Some(status) = language_files::status() else {
+        return (None, None);
+    };
     let text = language_files::status_text(&status);
-    Some(
-        h_flex()
-            .id("experience-language-file-status")
-            .w_full()
-            .px(px(ROW_PADDING_X))
-            .py(px(10.0))
-            .gap(px(12.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(13.0))
-                    .line_height(px(18.0))
-                    .text_color(hsla(if failed { p.destructive } else { p.muted }))
-                    .child(text),
+    match &status {
+        LanguageFileStatus::Downloading { .. } => (Some(text), None),
+        LanguageFileStatus::Failed { error, .. } => {
+            let card = row_card(
+                "experience-language-file-error",
+                RowCardTone::Error,
+                "Language download failed",
             )
-            .when(failed, |this| {
-                this.child(settings_button(
-                    p,
-                    "experience-language-file-try-again",
-                    "Try again",
-                    None,
-                    ButtonVariant::Default,
-                    false,
-                    None,
-                    |_page: &mut GeneralTab, _window, cx| {
-                        language_files::try_again();
-                        cx.notify();
-                    },
-                    cx,
-                ))
-            })
-            .into_any_element(),
-    )
+            .body(text)
+            .action(NoticeAction::primary(
+                "Try again",
+                bind_press(cx, |_page: &mut GeneralTab, _window, cx| {
+                    language_files::try_again();
+                    cx.notify();
+                }),
+            ))
+            .folded_detail(
+                store,
+                "experience-language-file-error",
+                Some(error.clone()),
+                cx,
+            )
+            .render(p);
+            (None, Some(card))
+        }
+    }
 }
 
 /// The preview, what it is trying, and Cancel and Apply.
@@ -250,6 +262,7 @@ fn preview_card(
     page: &GeneralTab,
     p: &SettingsPalette,
     saved: &SettingsValues,
+    layout: Layout,
     cx: &mut Context<GeneralTab>,
 ) -> AnyElement {
     let draft = &page.experience;
@@ -269,10 +282,8 @@ fn preview_card(
     } else if draft.saved {
         ghostex_i18n::tr("Saved. This is your Ghostex now.").into()
     } else {
-        ghostex_i18n::tr(
-            "This is your Ghostex now. Pick a level or a switch below to try it here first.",
-        )
-        .into()
+        ghostex_i18n::tr("This is your Ghostex now. Pick a level or a switch to try it here first.")
+            .into()
     };
     // Picking Advanced for the whole app shows the Power User Flags; leaving it hides them.
     let flags_chip = changed
@@ -315,7 +326,7 @@ fn preview_card(
         .border_1()
         .border_color(hsla(p.hairline))
         .bg(hsla(p.raised))
-        .child(preview(p, &state))
+        .child(preview(p, &state, layout))
         .child(
             h_flex()
                 .w_full()
@@ -364,8 +375,9 @@ fn preview_card(
                     .w_full()
                     .px(px(4.0))
                     .pb(px(2.0))
-                    .flex_wrap()
                     .gap(px(4.0))
+                    .id("experience-changes")
+                    .overflow_x_scroll()
                     .children(chips),
             )
         })
@@ -403,6 +415,7 @@ fn level_cards(
     page: &GeneralTab,
     p: &SettingsPalette,
     saved: &SettingsValues,
+    layout: Layout,
     cx: &mut Context<GeneralTab>,
 ) -> AnyElement {
     let draft = &page.experience;
@@ -420,14 +433,18 @@ fn level_cards(
             .role(gpui::Role::RadioButton)
             .aria_label(preset.label())
             .aria_toggled(a11y_toggled(selected))
-            .flex_1()
+            .when(layout == Layout::Top, |this| this.flex_1())
             .min_w_0()
             .px(px(14.0))
-            .py(px(12.0))
+            .py(px(8.0))
             .rounded(px(12.0))
             .border_1()
-            .border_color(hsla(if selected { p.foreground } else { p.hairline }))
-            .bg(hsla(p.raised))
+            .border_color(hsla(p.hairline))
+            .bg(hsla(if selected {
+                p.card_picked_fill()
+            } else {
+                p.raised
+            }))
             .cursor_pointer()
             .hover(move |this| this.bg(hsla(hover)))
             .on_press(cx, move |page: &mut GeneralTab, _window, cx| {
@@ -471,7 +488,7 @@ fn level_cards(
             tried.is_none().then(|| custom_note(p)),
         ))
         .child(
-            h_flex()
+            div().flex().when(layout == Layout::Left, |this| this.flex_col())
                 .w_full()
                 .gap(px(10.0))
                 .items_stretch()
@@ -482,15 +499,34 @@ fn level_cards(
 
 /// One area: its name, what its level shows, the levels and Custom, and its switches.
 fn area_row(
-    page: &GeneralTab,
+    page: &mut GeneralTab,
     p: &SettingsPalette,
     area: &'static Area,
     saved: &SettingsValues,
+    window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> AnyElement {
+    let level = experience::shown(area, &|key| page.experience.value(saved, key));
+    // Show the matching level even while Custom is expanded.
+    let selected = level.map(Preset::id).unwrap_or("custom");
+    let control = settings_select(
+        page,
+        p,
+        format!("experience-{}", area.id),
+        &level_options(),
+        selected,
+        Some(126.0),
+        false,
+        None,
+        move |page: &mut GeneralTab, next, _window, cx| match Preset::from_id(&next) {
+            Some(preset) => try_writes(page, experience::writes(area, preset), cx),
+            None => toggle_custom(page, area.id, cx),
+        },
+        window,
+        cx,
+    );
     let draft = &page.experience;
     let value = |key: &str| draft.value(saved, key);
-    let level = experience::shown(area, &value);
     let motion = draft.custom.get(area.id);
     let words: SharedString = match level {
         Some(level) => ghostex_i18n::tr(area.words[level as usize]).into(),
@@ -500,20 +536,6 @@ fn area_row(
         area.controls
             .iter()
             .map(|control| chip(p, control.label, control.shown(&value(control.key)))),
-    );
-    // The level the area matches stays pressed while its switches are open; Custom is pressed
-    // only when it matches none, and a click on Custom opens or closes the switches either way.
-    let selected = level.map(Preset::id).unwrap_or("custom");
-    let control = settings_segmented_repress(
-        p,
-        area.id,
-        &level_options(),
-        Some(selected),
-        move |page: &mut GeneralTab, next, _window, cx| match Preset::from_id(&next) {
-            Some(preset) => try_writes(page, experience::writes(area, preset), cx),
-            None => toggle_custom(page, area.id, cx),
-        },
-        cx,
     );
     let header = h_flex()
         .w_full()

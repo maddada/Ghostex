@@ -42,7 +42,7 @@ pub fn import(state: &mut ChatState, text: &str, from_composer: bool) -> Vec<Eff
     if !is_exported_answers(text) {
         return vec![Effect::Toast {
             level: "error".to_string(),
-            message: "This isn't the answers of an exported Live page.".to_string(),
+            message: "Not page answers. Paste the answers you copied from a Live page.".to_string(),
         }];
     }
     let request_id = state.core.allocate_request_id();
@@ -85,7 +85,7 @@ pub fn rpc_settled(
                     "This computer's Ghostex can't import answers yet. Update it and try again."
                         .to_string()
                 } else {
-                    format!("The answers were not imported: {message}")
+                    crate::session::error_card::failure_toast_message("Answers not added", message)
                 };
             return Some(vec![
                 Effect::Toast {
@@ -103,7 +103,7 @@ pub fn rpc_settled(
     if let Some(error) = result.get("error").and_then(Value::as_str) {
         return Some(vec![Effect::Toast {
             level: "error".to_string(),
-            message: format!("Answers to \"{title}\" were imported. {error}"),
+            message: format!("Answers added, with a problem. \"{title}\": {error}"),
         }]);
     }
     let elsewhere =

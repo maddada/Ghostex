@@ -151,6 +151,9 @@ pub struct GhostexGpuiApp {
     /// Per agent session, the Browser tab its last `ghostex browser open` opened, with the tab's
     /// project (browser_agent_pages.rs). Runtime only, like the pages it names.
     pub(crate) browser_agent_pages: HashMap<String, (String, BrowserTabId)>,
+    /// The Browser tabs the user lent to agent sessions (browser_tab_lend.rs). Runtime only, like
+    /// the pages they name.
+    pub(crate) browser_tab_lends: Vec<crate::app::browser_tab_lend::BrowserTabLend>,
     /// The tabs (by project) opened while their project was not on screen whose page CEF could not
     /// make at the time (CEF or the workspace profile still starting), made by
     /// `start_waiting_parked_browser_pages` once it can, whichever tab is in front by then. Kept
@@ -226,7 +229,10 @@ pub struct GhostexGpuiApp {
     pub(crate) extensions_refresh_in_flight: bool,
     pub(crate) extensions_refreshed_at: Option<std::time::Instant>,
     pub(crate) titlebar_accounts: Vec<serde_json::Value>,
-    pub(crate) titlebar_accounts_refresh_in_flight: std::collections::HashSet<String>,
+    /// The order the user arranged Usage > Limits' cards in, as this computer's gxserver keeps it
+    /// (`limitsOrder`); None while it hasn't answered one (an older gxserver can't save one).
+    pub(crate) titlebar_limits_order: Option<Vec<String>>,
+    pub(crate) titlebar_accounts_refresh_in_flight: std::collections::HashMap<String, u64>,
     pub(crate) titlebar_accounts_revision: u64,
     // Platform-neutral updater state drives the native titlebar. Sparkle owns
     // macOS delivery and Velopack owns Windows delivery; Linux only announces
@@ -320,7 +326,7 @@ pub struct GhostexGpuiApp {
     pub(crate) remote_gxserver_connections: HashMap<String, GpuiRemoteGxserverConnection>,
     pub(crate) remote_browser: crate::app::remote_browser::RemoteBrowserRuntime,
     pub(crate) remote_gxserver_connect_generations: HashMap<String, u64>,
-    pub(crate) remote_gxserver_watchdog_probe_in_flight: bool,
+    pub(crate) remote_gxserver_watchdog_probes_in_flight: HashSet<String>,
     /// When each computer's link came up or was dropped, for the remote log (helpers/remote/link_log.rs).
     pub(crate) remote_link_log: crate::app::helpers::GpuiRemoteLinkLog,
     /*
@@ -386,6 +392,10 @@ pub struct GhostexGpuiApp {
     /// Usage while the rail's Usage takeover is on, made the first time it shows
     /// (app/window/usage_window/ `usage_takeover_view`).
     pub(crate) usage_takeover: Option<Entity<crate::app::window::usage_window::UsageWindowRoot>>,
+    /// The Storage page while its takeover is on (app/native_storage/ `storage_takeover_view`).
+    pub(crate) storage_takeover: Option<Entity<crate::app::native_storage::StoragePage>>,
+    /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
+    pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The picker's scroll position, so a long list is reachable in a short panel.
@@ -544,6 +554,8 @@ pub struct GhostexGpuiApp {
     pub(crate) dictate_hotkey: crate::app::voice_agent::dictate_hotkey::DictateHotkey,
     /// The manager voice agent's conversation and its panel (the header's Voice button).
     pub(crate) voice_agent: crate::app::voice_agent::VoiceAgent,
+    /// Freefall mode while the rail's Freefall button has it on, and its panel.
+    pub(crate) freefall: crate::app::freefall::Freefall,
     /// A Claude or Codex session's flyout rows while that flyout is open: the sidebar session id
     /// the accounts were asked for, and the rows gx-core's `sessionAccounts` page last published
     /// (`gx_store/sidebar_accounts.rs`), the same rows the sidebar row's Switch Account shows.
@@ -891,6 +903,10 @@ pub struct GhostexGpuiApp {
     pub(crate) command_pane_side: GpuiCommandPaneSide,
     pub(crate) sidebar_width: f32,
     pub(crate) sidebar_collapsed: bool,
+    /// The docked sidebar is left out of this frame's layout because the window is too narrow for
+    /// it beside the Agents column and an open view (`sync_sidebar_hidden_for_narrow_window`).
+    /// Derived each render; never saved, and `sidebar_collapsed` (the user's setting) is untouched.
+    pub(crate) sidebar_hidden_for_narrow_window: bool,
     /// The main window is in full screen, as of its last render (`window_controls_shown`, `window_controls_reserved`).
     pub(crate) main_window_fullscreen: bool,
     /// Whether the sidebar's account usage strip is showing. Hidden by default; the Commands row's chart button is what shows and hides it.
@@ -925,9 +941,17 @@ pub struct GhostexGpuiApp {
     */
     pub(crate) main_window_bounds: Bounds<Pixels>,
     pub(crate) main_window_display_id: Option<gpui::DisplayId>,
-    pub(crate) app_toast_window: Option<WindowHandle<GpuiAppToastWindow>>,
-    pub(crate) app_toast_window_height: Pixels,
-    pub(crate) app_toast_anchor: Option<Point<Pixels>>,
+    /// The toast stack drawn inside the main window above the chat's controls
+    /// (window/toast/placement.rs).
+    pub(crate) app_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
+    /// The toasts drawn beside a sidebar chat row: those `app_toast_rows` names a row for.
+    pub(crate) row_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
+    /// The sidebar row (its `sidebarSessionId`) a toast sits beside, by toast id: a chat list
+    /// action's Undo (native_sidebar/undo.rs).
+    pub(crate) app_toast_rows: HashMap<String, String>,
+    /// The toast under the pointer (`GpuiAppToastWindow::set_hovered_toast`): its auto-dismiss
+    /// waits while it stays there, so an Undo is never pulled away mid-reach.
+    pub(crate) hovered_app_toast_id: Option<String>,
     pub(crate) app_toasts: Vec<GpuiAppToast>,
     pub(crate) app_toast_epoch: u64,
     pub(crate) app_toast_id_counter: u64,
@@ -941,7 +965,7 @@ pub struct GhostexGpuiApp {
         crate::app::easy_connect_helper_notice_lifecycle::HelperNoticeRun,
     /// The open security notice's Show code was clicked: its poll asks for the live pairing code.
     pub(crate) security_notice_code_shown: bool,
-    /// The open security notice's Easy Connect computer pairings, by Settings > Remote id.
+    /// The open security notice's Easy Connect computer pairings, by Settings > Devices id.
     pub(crate) security_notice_computer_pairing:
         Vec<(String, crate::app::window::NoticeComputerPairing)>,
     pub(crate) agents_terminal_runtime_osc_states:
@@ -1028,6 +1052,12 @@ pub struct GhostexGpuiApp {
     pub(crate) titlebar_popup_menu: Option<GpuiTitlebarPopupState>,
     pub(crate) context_menu: Option<crate::app::context_menu::GpuiContextMenu>,
     pub(crate) titlebar_popup_window: Option<WindowHandle<GpuiTitlebarPopupWindow>>,
+    /// A menu dropdown drawn inside the main window instead of `titlebar_popup_window`
+    /// (titlebar/in_window_popup.rs).
+    pub(crate) titlebar_popup_in_window:
+        Option<crate::app::titlebar::in_window_popup::InWindowTitlebarPopup>,
+    /// Machine targeted by an open Resources popup (`None` = this computer).
+    pub(crate) resources_popup_machine_id: Option<String>,
     /// The top bar's update button, which anchors the Updates list (titlebar/updates_menu.rs).
     pub(crate) titlebar_update_button_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// A header dropdown asked to open before its trigger button had painted (a hotkey, a menu row

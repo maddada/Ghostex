@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -382,7 +383,7 @@ impl GhostexGpuiApp {
                     self.show_custom_link_profile_menu(bounds, window, cx);
                 }
             }
-            BrowserToolbarAction::ResetMediaPermissions => {}
+            BrowserToolbarAction::ResetMediaPermissions | BrowserToolbarAction::LendToAgent => {}
             BrowserToolbarAction::OpenExternally => self.open_custom_link_page_externally(),
         }
         cx.notify();
@@ -527,33 +528,41 @@ impl GhostexGpuiApp {
             )
             .into_any_element()
         };
-        let address = address_input().map(|input| {
-            Input::new(&input)
-                .with_size(ComponentSize::XSmall)
-                .appearance(false)
-                .bordered(false)
-                .focus_bordered(false)
-                .w_full()
-                .px(px(0.0))
-                .py(px(0.0))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .line_height(px(BROWSER_ADDRESS_HEIGHT))
-                .text_color(browser_toolbar_text_color())
-        });
+        // While Broadcast mode covers the page its address shows the site only, as a label that
+        // can't be opened, as the Browser's does (app/broadcast_cover.rs).
+        let covered_site = self
+            .workarea_slot_broadcast_covered(slot())
+            .then(|| crate::app::broadcast_cover::site_of_url(&page.address));
+        let address = address_input()
+            .filter(|_| covered_site.is_none())
+            .map(|input| {
+                Input::new(&input)
+                    .with_size(ComponentSize::XSmall)
+                    .appearance(false)
+                    .bordered(false)
+                    .focus_bordered(false)
+                    .w_full()
+                    .px(px(0.0))
+                    .py(px(0.0))
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(px(BROWSER_ADDRESS_HEIGHT))
+                    .text_color(browser_toolbar_text_color())
+            });
         h_flex()
             .id("ghostex-gpui-link-address")
             .flex_1()
             .min_w(px(BROWSER_ADDRESS_MINIMUM_WIDTH))
             .h(px(BROWSER_ADDRESS_HEIGHT))
             .items_center()
-            .cursor_text()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    this.focus_custom_link_address(window, cx);
-                }),
-            )
+            .when(covered_site.is_none(), |this| {
+                this.cursor_text().on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        this.focus_custom_link_address(window, cx);
+                    }),
+                )
+            })
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key.as_str() == "escape" {
                     cx.stop_propagation();
@@ -568,6 +577,16 @@ impl GhostexGpuiApp {
                     .min_w_0()
                     .h(px(BROWSER_ADDRESS_HEIGHT))
                     .overflow_hidden()
+                    .when_some(covered_site, |this, site| {
+                        this.flex()
+                            .items_center()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(browser_toolbar_text_color())
+                            .child(site)
+                    })
                     .children(address),
             )
             .into_any_element()

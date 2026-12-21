@@ -2,7 +2,7 @@
 //! the page, switching, and adding another login.
 //!
 //! CDXC:Extensions 2026-11-09 DECISION:
-//! User: "add an extension to the app like the claude one that opens different claude accounts but this one is to open different grok bot logins". Claude's profiles are the saved Claude accounts of Settings > Accounts (claude_web/accounts.rs); Ghostex saves no Grok accounts, so Grok's logins are its own: `grokWebLogins`, each `{ "id", "name" }` on a disk-backed browser profile of its own (`workspace-grok-…`, its own cookies and storage), so one login's grok.com sign-in never reaches another's. An empty list is one login named Grok, so turning Grok on needs no setup. The bar above the page picks a login and adds another (named Grok 2, Grok 3, …); Settings > Files & Links > Browser renames and removes them (the bar has no text box to rename in). A removed login's profile is cleared the next time the Grok page opens, because the Settings window cannot reach the browser engine. The picked login is remembered across restarts in `grok-web-login.json` beside Claude's `claude-web-account.json`; switching reopens the page on the other login's profile. Unlike claude.ai, grok.com's page is not read, so the bar shows no signed-in dot or email.
+//! User: "add an extension to the app like the claude one that opens different claude accounts but this one is to open different grok bot logins". Claude's profiles are the saved Claude accounts of Settings > Accounts (claude_web/accounts.rs); Ghostex saves no Grok accounts, so Grok's logins are its own: `grokWebLogins`, each `{ "id", "name" }` on a disk-backed browser profile of its own (`workspace-grok-…`, its own cookies and storage), so one login's grok.com sign-in never reaches another's. An empty list is one login named Grok, so turning Grok on needs no setup. The bar above the page picks a login and adds another (named Grok 2, Grok 3, …); Settings > Grok Bot Embed renames and removes them (the bar has no text box to rename in). A removed login's profile is cleared the next time the Grok page opens, because the Settings window cannot reach the browser engine. The picked login is remembered across restarts in `grok-web-login.json` beside Claude's `claude-web-account.json`; switching reopens the page on the other login's profile. Unlike claude.ai, grok.com's page is not read, so the bar shows no signed-in dot or email.
 //! SEE-ALSO: claude_web/place.rs (Claude or Grok), claude_web/view.rs (`grok_web_start_page`), app/window/settings_modal/fields/grok_logins.rs (the Settings rows).
 
 use std::cell::RefCell;
@@ -194,6 +194,19 @@ pub(crate) fn choose_grok_login(picked: Option<&str>, logins: &[GrokLogin]) -> G
         })
 }
 
+/// A login's name as the bar and its menu draw it: "Login 2" (its place in the list) in Broadcast
+/// mode, since a login is named by the user and the name can be theirs (CDXC:ScreenshotMode
+/// 2026-12-16 in app/screenshot_mode.rs).
+fn shown_login_name(login: &GrokLogin) -> String {
+    if !crate::app::screenshot_mode::screenshot_mode_on() {
+        return login.name.clone();
+    }
+    match saved_logins().iter().position(|saved| saved.id == login.id) {
+        Some(index) => format!("Login {}", index + 1),
+        None => "Login".to_string(),
+    }
+}
+
 fn current_login() -> GrokLogin {
     let logins = saved_logins();
     let picked = with_selection(|selection| selection.picked.clone());
@@ -295,9 +308,10 @@ impl GhostexGpuiApp {
         self.select_grok_web_login(&id, cx);
     }
 
-    /// The menu's Manage logins…: Settings > Files & Links, whose Browser section has the rows.
+    /// The menu's Manage logins…: Settings > Grok Bot Embed, the extension's own page with the rows
+    /// (CDXC:Settings 2026-12-10 in the settings catalog's general/tools.rs `grok_web`).
     pub(crate) fn manage_grok_web_logins(&mut self, cx: &mut gpui::Context<Self>) {
-        self.open_gpui_settings_tab_from_new_thread_picker("tools", cx);
+        self.open_gpui_settings_tab_from_new_thread_picker("grokWeb", cx);
     }
 
     fn show_grok_web_login_menu(
@@ -310,7 +324,7 @@ impl GhostexGpuiApp {
         let mut menu = GpuiContextMenu::new();
         for login in saved_logins() {
             menu = menu.menu_with_check(
-                login.name.clone(),
+                shown_login_name(&login),
                 login.id == current.id,
                 Box::new(SelectGrokWebLogin {
                     login_id: login.id.clone(),
@@ -358,7 +372,7 @@ impl GhostexGpuiApp {
                     .truncate()
                     .text_size(px(12.0))
                     .text_color(titlebar_active_text_color())
-                    .child(login.name),
+                    .child(shown_login_name(&login)),
             )
             .child(titlebar_svg_icon(TITLEBAR_ICON_CHEVRON_DOWN, 12.0, muted))
             .on_mouse_down(

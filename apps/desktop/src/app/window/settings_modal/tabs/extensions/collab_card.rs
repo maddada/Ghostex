@@ -5,7 +5,7 @@
 //! an app update brought, and Uninstall ends every share and removes it (it never asks).
 //!
 //! The card reads `/api/extensionComponents` (kept in the store, `refresh_collab_component`, which
-//! the rail also uses to show Settings > Collab only while Collab is installed), every 2 seconds
+//! the rail also uses to show Settings > Shared Chats only while Collab is installed), every 2 seconds
 //! while an install waits or runs and every 15 otherwise.
 //!
 //! SEE-ALSO: server/src/collab_shim/install.rs (install, update, uninstall), server/collab (the
@@ -14,7 +14,8 @@
 //! CDXC:Collab 2026-11-08 DECISION:
 //! User (#495, Q1730): "i'm fine to not include the code of collab in the app unless you enable it in extensions (when enabled, we need to show touch id / auth so we make sure it's the user enabling this feature and installing it not an agent)".
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -150,9 +151,10 @@ impl ExtensionsTab {
                 },
                 _ if component.is_null() => "Checking Collab\u{2026}".to_string(),
                 _ if !can_install => "This build of Ghostex has no Collab component.".to_string(),
-                _ if component["shareHidden"] == true => "Not installed. Share is hidden in chats; installing asks for Touch ID (or your system's equivalent).".to_string(),
-                _ => "Not installed. Chats show Share, which installs it; installing asks for Touch ID (or your system's equivalent)."
-                    .to_string(),
+                _ if component["shareHidden"] == true => {
+                    "Not installed. Share is hidden in chats.".to_string()
+                }
+                _ => "Not installed. Chats show Share, which installs it.".to_string(),
             }
         };
 

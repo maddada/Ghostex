@@ -63,6 +63,8 @@ pub(crate) struct UnopenedPageQueue {
     waiting: VecDeque<UnopenedPage>,
     running: Option<String>,
     tried: HashSet<String>,
+    /// One retry after a failed load or capture. A broken page must not keep starting browsers.
+    retried: HashSet<String>,
     /// Busy retries left for the page at the head of the queue.
     busy_retries: u32,
 }
@@ -180,6 +182,8 @@ fn low_power_mode() -> bool {
 enum Outcome {
     /// Pictured, or found not to need or allow it.
     Done,
+    /// The desktop tried but gxserver still has no usable picture.
+    Failed(&'static str),
     /// Could not start now; try again shortly.
     Busy,
     /// Not now (Low Power Mode); a later draw of the card offers it again.
@@ -195,6 +199,11 @@ impl GhostexGpuiApp {
         message: &serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) {
+        // None taken while Broadcast mode is on (CDXC:ScreenshotMode 2026-12-16 in
+        // native_chat/page_card.rs `page_thumbnail`).
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return;
+        }
         let text = |key: &str| {
             message[key]
                 .as_str()
@@ -205,27 +214,17 @@ impl GhostexGpuiApp {
         let (Some(page_id), Some(url)) = (text("pageId"), text("url")) else {
             return;
         };
-        // A remote session's page is reached through this computer's tunnel to its machine.
-        let (url, remote) = match self
-            .remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(session_id))
-        {
-            None => (url, None),
-            Some(remote_project) => {
-                let Some(target) =
-                    self.gpui_remote_gxserver_request_target(&remote_project.remote_machine_id)
-                else {
-                    return;
-                };
-                match gpui_remote_machine_url(&url, &target) {
-                    GpuiRemoteMachineUrl::Gxserver(url) => (url, Some(target)),
-                    _ => return,
-                }
-            }
+        // A remote session's page is reached through this computer's tunnel to its machine
+        // (shared with Open, Catch up and Export in visual_page_modal_lifecycle.rs).
+        let (url, remote) = match self.resolve_session_visual_page_url(session_id, &url) {
+            crate::app::visual_page_modal_lifecycle::ResolvedVisualPageUrl::Ready {
+                url,
+                remote,
+                ..
+            } => (url, remote),
+            _ => return,
         };
-        let port = remote
-            .as_ref()
-            .map_or_else(gpui_local_gxserver_api_port, |remote| remote.local_port);
-        if crate::app::visual_page_thumbnails::served_page_id(&url, port).as_deref()
+        if crate::app::visual_page_thumbnails::served_page_id(&url, remote.as_ref()).as_deref()
             != Some(page_id.to_ascii_lowercase().as_str())
         {
             return;
@@ -259,12 +258,12 @@ impl GhostexGpuiApp {
         remote: Option<GpuiRemoteGxserverRequestTarget>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let port = remote
-            .as_ref()
-            .map_or_else(gpui_local_gxserver_api_port, |remote| remote.local_port);
-        let Some(page_id) = served_page_id(url, port) else {
+        let Some(page_id) = served_page_id(url, remote.as_ref()) else {
             return;
         };
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return;
+        }
         let offered = QUEUE.with(|queue| {
             let mut queue = queue.borrow_mut();
             queue.tried.remove(&page_id);
@@ -297,6 +296,11 @@ impl GhostexGpuiApp {
     }
 
     fn picture_next_unopened_page(&mut self, cx: &mut gpui::Context<Self>) {
+        // Broadcast mode turned on while pages waited: they wait until it is off and a card asks
+        // again.
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return;
+        }
         // Only an installed runtime is used: nothing is downloaded for a picture.
         let runtime_up = cef::context_initialized();
         if !runtime_up {
@@ -335,17 +339,48 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let outcome =
                 picture_page_unopened(&page, window, light, background, viewport, cx).await;
-            let _ = this.update(cx, |this, cx| {
-                match outcome {
-                    Outcome::Done => QUEUE.with(|queue| queue.borrow_mut().finish(&page.page_id)),
-                    Outcome::NotNow => QUEUE.with(|queue| queue.borrow_mut().forget(&page.page_id)),
-                    Outcome::Busy => {
-                        this.retry_unopened_page_later(page, cx);
-                        return;
+            // The queue outlives its host window. If that window closed while loading, clear
+            // its running slot so other windows can still take pictures.
+            let id = page.page_id.clone();
+            if this
+                .update(cx, |this, cx| {
+                    match outcome {
+                        Outcome::Done => {
+                            QUEUE.with(|queue| queue.borrow_mut().finish(&page.page_id))
+                        }
+                        Outcome::Failed(stage) => {
+                            // CDXC:SessionChat 2026-12-12 WHY:
+                            // A card kept asking for a missing PNG but start_next had already marked it
+                            // tried for the run. Retry once at the back, rechecking visibility and
+                            // server permission. Never log the capability URL or the page's contents.
+                            log::warn!("Live page preview failed during {stage}");
+                            QUEUE.with(|queue| {
+                                let mut queue = queue.borrow_mut();
+                                queue.finish(&page.page_id);
+                                if queue.retried.insert(page.page_id.clone()) {
+                                    queue.tried.remove(&page.page_id);
+                                    queue.offer(page);
+                                }
+                            });
+                        }
+                        Outcome::NotNow => {
+                            QUEUE.with(|queue| queue.borrow_mut().forget(&page.page_id))
+                        }
+                        Outcome::Busy => {
+                            this.retry_unopened_page_later(page, cx);
+                            return;
+                        }
                     }
-                }
-                this.picture_next_unopened_page(cx);
-            });
+                    this.picture_next_unopened_page(cx);
+                })
+                .is_err()
+            {
+                QUEUE.with(|queue| {
+                    let mut queue = queue.borrow_mut();
+                    queue.forget(&id);
+                    queue.clear_waiting();
+                });
+            }
         })
         .detach();
     }
@@ -375,7 +410,7 @@ async fn picture_page_unopened(
     let theme = if light { "light" } else { "dark" };
     let Some(state) = read_picture_state(page.remote.clone(), &page.page_id, Some(theme)).await
     else {
-        return Outcome::Done;
+        return Outcome::Failed("thumbnail lookup");
     };
     let should_picture = if page.force_stale {
         state["stale"] == true && state["gone"] != true
@@ -420,47 +455,53 @@ async fn load_and_picture(
     });
     let created = window.update(cx, |_, window, cx| {
         let parent = cef_parent_native_view(window).map_err(|error| error.to_string())?;
-        let surface = CefSurface::try_new(
-            "ghostex-gpui-visual-page-picture".to_string(),
-            parent,
-            page_url,
-            VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
-            0x0000_0000,
-            false,
-            background,
-            None,
-            false,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(page_loaded),
-            None,
-            None,
-            cx,
-        )?;
-        surface.read(cx).set_background_bounds(
-            gpui::Bounds::new(
-                gpui::point(px(0.0), px(0.0)),
-                gpui::size(px(viewport.0), px(viewport.1)),
-            ),
-            window.scale_factor(),
+        // This hidden surface never gets a GPUI paint to resize its initial 1x1 frame.
+        let frame = gpui::Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(viewport.0), px(viewport.1)),
         );
+        // Made without bringing the main window forward, which would hide the Live page window
+        // the reader just opened (CDXC:FocusRouting 2026-12-16 on `create_without_activating_window`).
+        let scale_factor = window.scale_factor();
+        let surface = cef::create_without_activating_window(|| {
+            CefSurface::try_new(
+                "ghostex-gpui-visual-page-picture".to_string(),
+                parent,
+                page_url,
+                VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
+                0x0000_0000,
+                false,
+                background,
+                None,
+                false,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(page_loaded),
+                None,
+                Some((frame, scale_factor)),
+                cx,
+            )
+        })?;
+        surface
+            .read(cx)
+            .set_background_bounds(frame, window.scale_factor());
         Ok::<_, String>(surface)
     });
     let Ok(Ok(surface)) = created else {
-        return Outcome::Done;
+        return Outcome::Failed("browser creation");
     };
     let timeout = cx.background_executor().timer(LOAD_TIMEOUT);
     let loaded = futures::select! {
         loaded = futures::StreamExt::next(&mut loaded).fuse() => loaded.is_some(),
         _ = timeout.fuse() => false,
     };
-    if loaded {
+    let outcome = if loaded {
         cx.background_executor().timer(SETTLE).await;
-        let _ = capture_and_store_themed_pictures(
+        if capture_and_store_themed_pictures(
             &surface.downgrade(),
             &page.page_id,
             page.remote.clone(),
@@ -468,11 +509,19 @@ async fn load_and_picture(
             light,
             cx,
         )
-        .await;
-    }
+        .await
+        .is_some()
+        {
+            Outcome::Done
+        } else {
+            Outcome::Failed("capture or storage")
+        }
+    } else {
+        Outcome::Failed("page load")
+    };
     // Closes the page's browser.
     let _ = cx.update(|_| drop(surface));
-    Outcome::Done
+    outcome
 }
 
 #[cfg(test)]

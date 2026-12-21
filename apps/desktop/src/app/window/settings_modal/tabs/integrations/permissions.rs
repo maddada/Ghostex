@@ -1,10 +1,10 @@
-//! The Accessibility and Screen Recording rows of SpaceO and Fast Computer & Browser Use in their
+//! The Accessibility and Screen Recording rows of SpaceO and Fast Computer Use in their
 //! tool sections (tool_sections.rs), and the re-checks that keep their status live while the page is
 //! open (the grant flow itself is in helpers/os_cli/tool_permissions.rs).
 
 use super::*;
 use gpui::Subscription;
-use std::time::Instant;
+use web_time::Instant;
 
 const ICON_ACCESSIBILITY: &str = "modals/settings/shield.svg";
 const ICON_SCREEN_RECORDING: &str = "modals/settings/eye.svg";
@@ -199,7 +199,7 @@ impl IntegrationsTab {
         let (active, status) = {
             let store = self.store.read(cx);
             (
-                store.active_tab() == SettingsTabId::Integrations,
+                store.active_tab() == SettingsTabId::ComputerUse,
                 store.host_payload("ghostexCliStatus").cloned(),
             )
         };

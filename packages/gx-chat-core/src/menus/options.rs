@@ -203,7 +203,12 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     );
     // `chat.pendingModelSelection !== undefined && provider !== undefined`: absent means the
     // daemon never carried the field, which is the "cannot queue a model" state.
-    let can_pick_model = !state.session.pending_model_selection.is_absent() && provider.is_some();
+    // Before the first server read/snapshot arrives (`state.messages.snapshot.is_none()`), allow
+    // picking right away so a brand-new session's model picker is immediately interactive; the
+    // outbox holds the pick optimistically and delivers it once the server read confirms support.
+    let can_pick_model = (!state.session.pending_model_selection.is_absent()
+        || state.messages.snapshot.is_none())
+        && provider.is_some();
     let queued_controls = state.session.non_cli_mode
         || matches!(
             catalog.as_ref().map(|catalog| catalog.model_icon.as_str()),
@@ -215,7 +220,10 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         );
     let can_send_key = menus.can_send_key;
     let draft_agents = DraftAgent::list(state.session.available_agents.as_ref());
-    let draft_agent_id = state.session.session_agent_id.clone();
+    let pending_draft_switch = state.menus.draft_agent_switch.as_ref();
+    let draft_agent_id = pending_draft_switch
+        .map(|switch| switch.agent_id.clone())
+        .or_else(|| state.session.session_agent_id.clone());
     // `selectionError: modelSelection.selectionError` (`native-options.ts:112`), which is the
     // pending selection's own `errorMessage` once it has failed (`model-selection.ts:223`). It was
     // hardcoded to `None` here, so the option pill's model menu could never draw the "Not applied"
@@ -273,7 +281,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         agent_chip: None,
         fast: pill_values.fast,
         plan: pill_values.plan,
-        // Screenshot mode names no account (CDXC:ScreenshotMode 2026-11-20 in
+        // Screenshot mode names no account (CDXC:ScreenshotMode 2026-12-16 in
         // apps/desktop/src/app/screenshot_mode.rs).
         account_indicator: account_indicator(accounts.as_ref())
             .filter(|_| !state.core.screenshot_mode),
@@ -329,6 +337,12 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         ));
         option_labels.mode_note = Some(note);
     }
+    // CDXC:SessionChat 2026-12-20 DECISION: Keep the early picker, but never
+    // present the catalog's first model as a confirmed launch choice.
+    let waiting_for_model = state.messages.snapshot.is_none()
+        && catalog
+            .as_ref()
+            .is_some_and(|cat| !values.contains_key(&cat.model.id));
     // Never show "Default", "Default (recommended)", "Auto", "Model", or blank when the agent has
     // a concrete model list: resolve to the agent's concrete default model from the catalog.
     let concrete_default = catalog.as_ref().and_then(|cat| {
@@ -338,7 +352,10 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         .model
         .as_deref()
         .is_some_and(crate::menus::catalog::is_placeholder_model_label);
-    if option_labels.show_model && (option_labels.model.is_none() || model_is_placeholder) {
+    if waiting_for_model && option_labels.show_model {
+        option_labels.model = Some("Model".into());
+        option_labels.model_display = option_labels.model.clone();
+    } else if option_labels.show_model && (option_labels.model.is_none() || model_is_placeholder) {
         if let Some((_, label, _)) = concrete_default {
             option_labels.model_display = Some(crate::menus::catalog::truncate_agent_model_label(
                 &label,
@@ -372,6 +389,24 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
             option_labels.model = Some(draft_agent.name.clone());
             option_labels.model_display = Some(draft_agent.name.clone());
             option_labels.agent_icon = draft_agent.icon.clone();
+        }
+    }
+    // Optimistically reflect an in-flight draft agent switch in the pill before the RPC settles;
+    // a refused switch clears `draft_agent_switch` and restores the server's values.
+    if let Some(switch) = pending_draft_switch {
+        if let Some(draft_agent) = draft_agent {
+            option_labels.agent_icon = draft_agent.icon.clone();
+            if let Some(model) = switch.model.as_deref().filter(|m| !m.trim().is_empty()) {
+                option_labels.model = Some(model.to_string());
+                option_labels.model_display =
+                    Some(crate::menus::catalog::truncate_agent_model_label(
+                        model,
+                        crate::menus::catalog::AGENT_MODEL_LABEL_MAX_CHARS,
+                    ));
+            } else {
+                option_labels.model = Some(draft_agent.name.clone());
+                option_labels.model_display = Some(draft_agent.name.clone());
+            }
         }
     }
     let session_options = SessionOptionsDocument {

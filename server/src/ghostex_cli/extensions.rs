@@ -19,6 +19,8 @@ pub fn extensions_command(args: &[String]) -> CliResult<()> {
         Some("panel") => crate::ghostex_cli::extension_panel::panel_command(&args[1..]),
         Some("message") => crate::ghostex_cli::extension_panel::message_command(&args[1..]),
         Some("open") => open_command(&args[1..]),
+        Some("dev") => dev_command(&args[1..]),
+        Some("logs") => logs_command(&args[1..]),
         Some("builtin" | "built-in") => crate::ghostex_cli::extensions_builtin::run(&args[1..]),
         None | Some("help") | Some("-h") | Some("--help") => {
             println!("{}", crate::ghostex_cli::usage::extensions_usage());
@@ -242,6 +244,86 @@ fn install_local_command(args: &[String]) -> CliResult<()> {
         &flags,
     )?;
     print_mutation_result(&result, &parsed.flags, "Installed")
+}
+
+/// `extensions dev <folder>` / `extensions dev --stop <id>`: runs a script extension's folder in
+/// place (gxserver watches it and reloads on save, extensions/script/service.rs).
+fn dev_command(args: &[String]) -> CliResult<()> {
+    let parsed = parse_args(args);
+    let params = match parsed.flags.text("stop") {
+        Some(id) => {
+            ensure_no_positional_args("extensions dev --stop", &parsed.rest)?;
+            json!({ "stop": id })
+        }
+        None => {
+            let folder = one_required_arg("extensions dev", &parsed.rest)?;
+            let folder = std::fs::canonicalize(PathBuf::from(folder)).map_err(|error| {
+                CliError::Other(format!("Could not open the extension folder: {error}"))
+            })?;
+            json!({ "folder": folder.to_string_lossy() })
+        }
+    };
+    let result = call_gxserver_rpc("/api/devExtension", &params, &parsed.flags)?;
+    if parsed.flags.truthy("json") {
+        print_json(&result);
+        return Ok(());
+    }
+    let text = |key: &str| result.get(key).and_then(Value::as_str).unwrap_or_default();
+    if result.get("stopped").and_then(Value::as_bool) == Some(true) {
+        println!("Stopped running {} from its folder.", text("id"));
+        return Ok(());
+    }
+    println!(
+        "Running {} (Dev) from {}. It reloads when you save; a change that fails to load keeps the last good version.",
+        text("title"),
+        text("folder")
+    );
+    println!(
+        "Console: ghostex extensions logs {id} --follow\nStop: ghostex extensions dev --stop {id}",
+        id = text("id")
+    );
+    Ok(())
+}
+
+/// `extensions logs <id> [--follow] [--json]`: a script extension's console.
+fn logs_command(args: &[String]) -> CliResult<()> {
+    let parsed = parse_args(args);
+    let id = one_required_arg("extensions logs", &parsed.rest)?;
+    let follow = parsed.flags.truthy("follow");
+    let mut last_at = String::new();
+    loop {
+        let result = call_gxserver_rpc("/api/extensionLogs", &json!({ "id": id }), &parsed.flags)?;
+        if parsed.flags.truthy("json") && !follow {
+            print_json(&result);
+            return Ok(());
+        }
+        let lines = result
+            .get("lines")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if lines.is_empty() && !follow {
+            println!("{id} has logged nothing since gxserver started.");
+        }
+        for line in lines {
+            let at = line.get("at").and_then(Value::as_str).unwrap_or_default();
+            if at <= last_at.as_str() {
+                continue;
+            }
+            last_at = at.to_string();
+            if parsed.flags.truthy("json") {
+                println!("{line}");
+                continue;
+            }
+            let level = line.get("level").and_then(Value::as_str).unwrap_or("log");
+            let text = line.get("text").and_then(Value::as_str).unwrap_or_default();
+            println!("{at} {level:<5} {text}");
+        }
+        if !follow {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
 }
 
 fn uninstall_command(args: &[String]) -> CliResult<()> {

@@ -358,6 +358,15 @@ New-Item -ItemType Directory -Force -Path $NativeResources | Out-Null
 Copy-Item (Join-Path $RepoRoot "server/target/release/gxserver.exe") $NativeResources
 Copy-Item (Join-Path $RepoRoot ".dependencies/wmx/target/release/wmx.exe") $NativeResources
 Copy-Item (Join-Path $RepoRoot "apps/tray-helper/target/release/ghostex-tray.exe") $NativeResources
+# The remote screen helper, which gxserver starts from beside itself (helper_binary in
+# server/src/remote_screen/helper.rs). tooling/build-screen-helper.ps1 builds it: the release runs it
+# and windows.ps1 refuses an app without it; a local start ships it once it was built by hand.
+$ScreenHelper = Join-Path $RepoRoot "build/windows-screen-helper"
+if (Test-Path (Join-Path $ScreenHelper "ghostex-screen.exe")) {
+    Copy-Item (Join-Path $ScreenHelper "*") $NativeResources
+} else {
+    Write-Host "Skipping the remote screen helper: tooling/build-screen-helper.ps1 has not built it."
+}
 # CDXC:AgentSkills 2026-09-27 WHY:
 # The native CLI resolves its offline skill catalog next to resources/native.
 # First-run setup must work without a source checkout or a GitHub download.
@@ -488,6 +497,16 @@ if ($OnDemandComponents -or ($WslCodeServerArchive -and (Test-Path $WslCodeServe
         }
         & $GitBash (Join-Path $RepoRoot "tooling/collab/seal-component.sh") "windows-$ReleaseArch" $ComponentManifest
         if ($LASTEXITCODE -ne 0) { throw "Could not record the Collab component" }
+    }
+    # The Storage extension's disk scanner, downloaded when the owner installs Storage
+    # (server/src/storage_extension/install.rs); release builds only (GHOSTEX_STORAGE_SEAL=1).
+    if ($env:GHOSTEX_STORAGE_SEAL -eq "1") {
+        if (!(Test-Path $ComponentManifest)) {
+            New-Item -ItemType Directory -Force -Path $ComponentRoot | Out-Null
+            [IO.File]::WriteAllText($ComponentManifest, '{"components":{}}' + "`n", [Text.UTF8Encoding]::new($false))
+        }
+        & $GitBash (Join-Path $RepoRoot "tooling/storage/seal-component.sh") "windows-$ReleaseArch" $ComponentManifest
+        if ($LASTEXITCODE -ne 0) { throw "Could not record the Storage component" }
     }
     # The language files gxserver downloads when the Language setting picks one
     # (server/src/languages.rs); release builds only (GHOSTEX_LANGUAGES_SEAL=1).

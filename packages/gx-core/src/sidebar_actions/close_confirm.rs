@@ -38,7 +38,7 @@ pub struct CloseConfirmation {
     pub confirm_label: String,
 }
 
-/// The settings key of Settings > Sidebar & Sessions > Confirm before closing a session.
+/// The settings key of Settings > Sessions > Confirm before closing a session.
 pub const CONFIRM_SESSION_CLOSE_SETTING_KEY: &str = "confirmSessionClose";
 
 /// When a close asks first (`confirmSessionClose`).

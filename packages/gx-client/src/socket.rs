@@ -4,15 +4,21 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
+use flate2::{Decompress, FlushDecompress, Status};
 use ghostex_gx_protocol::{
     GXSERVER_EVENTS_PATH, GXSERVER_PROTOCOL_VERSION, GXSERVER_PROTOCOL_VERSION_HEADER,
 };
+#[cfg(unix)]
+use ghostex_paths::socket_waker::write_with_timeout;
 use tungstenite::client::client_with_config;
 use tungstenite::http::Uri;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{ClientRequestBuilder, Error as SocketError, HandshakeError, WebSocket};
 
-use crate::config::{CONNECT_TIMEOUT, MAX_FRAME_BYTES, SOCKET_READ_TIMEOUT, SOCKET_WRITE_TIMEOUT};
+use crate::config::{
+    CONNECT_TIMEOUT, MAX_FRAME_BYTES, SOCKET_BUFFER_BYTES, SOCKET_READ_TIMEOUT,
+    SOCKET_WRITE_TIMEOUT,
+};
 
 pub(crate) type EventSocket = WebSocket<ProgressStream>;
 
@@ -25,6 +31,11 @@ pub(crate) struct ProgressStream {
 }
 
 impl ProgressStream {
+    #[cfg(unix)]
+    pub(crate) fn stream(&self) -> &TcpStream {
+        &self.stream
+    }
+
     pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
         self.stream.set_read_timeout(timeout)
     }
@@ -42,7 +53,14 @@ impl Read for ProgressStream {
 
 impl Write for ProgressStream {
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        self.stream.write(buffer)
+        #[cfg(unix)]
+        {
+            write_with_timeout(&self.stream, buffer, SOCKET_WRITE_TIMEOUT)
+        }
+        #[cfg(not(unix))]
+        {
+            self.stream.write(buffer)
+        }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -81,9 +99,66 @@ impl Endpoint {
     }
 }
 
+/// One socket's raw deflate decoder, matching `server/src/server/link_compression.rs`'s
+/// `FrameDeflater` (raw deflate stream flushed with `Z_SYNC_FLUSH` after every frame).
+pub(crate) struct FrameInflater {
+    decompressor: Decompress,
+}
+
+impl FrameInflater {
+    pub(crate) fn new() -> Self {
+        Self {
+            decompressor: Decompress::new(false),
+        }
+    }
+
+    pub(crate) fn bytes_in(&self) -> u64 {
+        self.decompressor.total_in()
+    }
+
+    pub(crate) fn inflate(&mut self, input: &[u8]) -> Result<String, String> {
+        let mut out = Vec::with_capacity(input.len().saturating_mul(4).max(1024));
+        let mut consumed = 0usize;
+        let mut chunk = [0u8; 16 * 1024];
+        loop {
+            let before_in = self.decompressor.total_in();
+            let before_out = self.decompressor.total_out();
+            let status = self
+                .decompressor
+                .decompress(&input[consumed..], &mut chunk, FlushDecompress::Sync)
+                .map_err(|error| format!("deflate error: {error}"))?;
+            let read_in = (self.decompressor.total_in() - before_in) as usize;
+            let wrote_out = (self.decompressor.total_out() - before_out) as usize;
+            consumed += read_in;
+            if wrote_out > 0 {
+                if out.len().saturating_add(wrote_out) > MAX_FRAME_BYTES {
+                    return Err("inflated event frame exceeded maximum size".to_string());
+                }
+                out.extend_from_slice(&chunk[..wrote_out]);
+            }
+            match status {
+                Status::StreamEnd => break,
+                Status::Ok | Status::BufError => {
+                    if (consumed >= input.len() && wrote_out == 0)
+                        || (read_in == 0 && wrote_out == 0)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        String::from_utf8(out)
+            .map_err(|error| format!("inflated event frame is not UTF-8: {error}"))
+    }
+}
+
 /// Connects and completes the WebSocket handshake. The token travels in the `Authorization`
 /// header so it never appears in a URL; the protocol version travels in its header too, which is
 /// the first place the daemon's exact-match gate looks.
+///
+/// When `deflate` is true (remote machines), appends `encoding=deflate` so daemons with
+/// `linkCompression` send deflated binary frames; older daemons ignore the parameter and send
+/// plain text frames.
 ///
 /// Errors are short fixed descriptions plus, at most, an HTTP status or an OS error: never the
 /// token, and never a response body.
@@ -91,6 +166,8 @@ pub(crate) fn connect(
     endpoint: &Endpoint,
     auth_token: &str,
     handshake_timeout: Duration,
+    use_nonblocking: bool,
+    deflate: bool,
 ) -> Result<EventSocket, String> {
     let address = (endpoint.host.as_str(), endpoint.port)
         .to_socket_addrs()
@@ -108,8 +185,9 @@ pub(crate) fn connect(
     configure(stream.set_read_timeout(Some(handshake_timeout)))?;
     configure(stream.set_write_timeout(Some(SOCKET_WRITE_TIMEOUT)))?;
 
+    let query = if deflate { "?encoding=deflate" } else { "" };
     let uri: Uri = format!(
-        "ws://{}:{}{GXSERVER_EVENTS_PATH}",
+        "ws://{}:{}{GXSERVER_EVENTS_PATH}{query}",
         endpoint.host, endpoint.port
     )
     .parse()
@@ -121,6 +199,8 @@ pub(crate) fn connect(
             GXSERVER_PROTOCOL_VERSION.to_string(),
         );
     let config = WebSocketConfig::default()
+        .read_buffer_size(SOCKET_BUFFER_BYTES)
+        .write_buffer_size(SOCKET_BUFFER_BYTES)
         .max_message_size(Some(MAX_FRAME_BYTES))
         .max_frame_size(Some(MAX_FRAME_BYTES));
     let stream = ProgressStream {
@@ -138,7 +218,12 @@ pub(crate) fn connect(
                 format!("the event stream handshake failed: {error}")
             }
         })?;
-    // From here on a read only blocks briefly, so the thread stays responsive to its host.
-    configure(socket.get_ref().set_read_timeout(Some(SOCKET_READ_TIMEOUT)))?;
+    if use_nonblocking {
+        configure(socket.get_ref().stream.set_nonblocking(true))?;
+    } else {
+        // From here on a read only blocks briefly when `SocketWaker` is unavailable, so the thread
+        // stays responsive to its host.
+        configure(socket.get_ref().set_read_timeout(Some(SOCKET_READ_TIMEOUT)))?;
+    }
     Ok(socket)
 }

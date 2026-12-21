@@ -43,6 +43,16 @@ const RESTORED_RUNTIME_KEYS: &[&str] = &[
     // CDXC:SessionLinks 2026-10-24 DECISION: User: "when i close a session in the sidebar then i restore it it should keep the links". The restored session is a new row, so its links come along with it: `sessionLinks` (the links that joined by themselves or by hand, the pins, the removed ones, which stay removed, and what was last read about each) and work mode's hand-set `workLinks`. Before this the restored session started with none, and only what its branch or transcript named came back.
     "sessionLinks",
     "workLinks",
+    // CDXC:Sessions 2026-12-13 FIX:
+    // GitHub #1604: restoring an archived GBot chat, coordinator thread, or automation chat must
+    // preserve its GBot ownership (`gbot`), pending NeedsYou items (`sessionNeedsYou`),
+    // automation routing (`automationReportsTo`), coordinator origin (`startedByCoordinator`),
+    // and worktree association (`worktreeSession`), while intentionally omitting `archivedMeta`.
+    "gbot",
+    "sessionNeedsYou",
+    "automationReportsTo",
+    "startedByCoordinator",
+    "worktreeSession",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +86,30 @@ impl RestorePreviousSessionRequest {
     }
 }
 
+/// Short-lived database access for restore steps so HTTP handlers can release their pooled
+/// `state.db` checkout before making internal loopback HTTP calls (`open_conversation_http.rs`,
+/// `previous_session_restore_http.rs`).
+pub trait RestoreDbAccess {
+    fn with_db<R>(
+        &self,
+        f: impl FnOnce(&DomainRepository<'_>, &Connection) -> Result<R, DomainStateError>,
+    ) -> Result<R, DomainStateError>;
+}
+
+struct BorrowedRestoreDb<'a> {
+    repository: &'a DomainRepository<'a>,
+    db: &'a Connection,
+}
+
+impl RestoreDbAccess for BorrowedRestoreDb<'_> {
+    fn with_db<R>(
+        &self,
+        f: impl FnOnce(&DomainRepository<'_>, &Connection) -> Result<R, DomainStateError>,
+    ) -> Result<R, DomainStateError> {
+        f(self.repository, self.db)
+    }
+}
+
 /// Restores the session. The closed session's own row is read from `repository` (a legacy
 /// history entry has none), and its coordinator records and model choice move to the new session
 /// in `db`. `call` performs one of this daemon's own endpoints and answers its `result`. Answers
@@ -87,8 +121,25 @@ pub fn restore_previous_session(
     is_user_device: bool,
     call: &dyn Fn(&str, Value) -> Result<Value, DomainStateError>,
 ) -> Result<Value, DomainStateError> {
+    restore_previous_session_with_db(
+        request,
+        &BorrowedRestoreDb { repository, db },
+        is_user_device,
+        call,
+    )
+}
+
+/// Like [`restore_previous_session`], acquiring database access only around local SQLite reads and
+/// writes so no pooled checkout is held while waiting on internal loopback `call` requests.
+pub fn restore_previous_session_with_db(
+    request: &RestorePreviousSessionRequest,
+    db_access: &impl RestoreDbAccess,
+    is_user_device: bool,
+    call: &dyn Fn(&str, Value) -> Result<Value, DomainStateError>,
+) -> Result<Value, DomainStateError> {
     let (project_id, session_id) = (request.project_id.as_str(), request.session_id.as_str());
-    let stored = repository.get_session(project_id, session_id)?;
+    let stored =
+        db_access.with_db(|repository, _| repository.get_session(project_id, session_id))?;
     if !is_user_device {
         if let Some(session) = stored.as_ref() {
             let has_elevated_accept_all = crate::acp::approval::is_accept_all_enabled_value(
@@ -167,31 +218,64 @@ pub fn restore_previous_session(
         ));
     };
     let restored_project = non_empty(session, "projectId").unwrap_or(project_id.to_string());
-    crate::coordinators::carry_coordinator_to_restored_session(
-        db,
-        &(project_id.to_string(), session_id.to_string()),
-        &(restored_project.clone(), restored_id.clone()),
-    )?;
-    crate::agent_model_pins::carry_session_choice(
-        (project_id, session_id),
-        (&restored_project, &restored_id),
-    );
-    // Its own work items and Topic, and what `agents send --with-next` held for it, come along.
-    crate::coordinators::carry_session_work(
-        db,
-        &(project_id.to_string(), session_id.to_string()),
-        &(restored_project.clone(), restored_id.clone()),
-    );
-    crate::session_chat_send::move_held_with_next(
-        db,
-        (project_id, session_id),
-        (&restored_project, &restored_id),
-    );
-    crate::agents::standing_role::carry_standing_role(
-        db,
-        (project_id, session_id),
-        (&restored_project, &restored_id),
-    );
+    let carry_result = db_access.with_db(|repository, db| {
+        crate::coordinators::carry_coordinator_to_restored_session(
+            db,
+            &(project_id.to_string(), session_id.to_string()),
+            &(restored_project.clone(), restored_id.clone()),
+        )?;
+        crate::agent_model_pins::carry_session_choice(
+            (project_id, session_id),
+            (&restored_project, &restored_id),
+        );
+        // Its own work items and Topic, and what `agents send --with-next` held for it, come along.
+        crate::coordinators::carry_session_work(
+            db,
+            &(project_id.to_string(), session_id.to_string()),
+            &(restored_project.clone(), restored_id.clone()),
+        );
+        crate::session_chat_send::move_held_with_next(
+            db,
+            (project_id, session_id),
+            (&restored_project, &restored_id),
+        );
+        crate::agents::standing_role::carry_standing_role(
+            db,
+            (project_id, session_id),
+            (&restored_project, &restored_id),
+        );
+        crate::coordinators::carry_role_addresses_on_restore(
+            db,
+            repository.server_id.as_str(),
+            &(project_id.to_string(), session_id.to_string()),
+            &(restored_project.clone(), restored_id.clone()),
+        );
+        Ok(())
+    });
+    if let Err(error) = carry_result {
+        // Compensate for `/api/createSession` so a post-create DB checkout or carry failure does
+        // not leave an untracked replacement session behind; if cleanup itself fails, preserve the
+        // created session identity in the error so recovery remains possible.
+        if call(
+            "/api/removeSession",
+            json!({
+                "projectId": restored_project,
+                "reason": "restoreCarryFailed",
+                "sessionId": restored_id,
+            }),
+        )
+        .is_err()
+        {
+            return Err(DomainStateError {
+                code: error.code,
+                message: format!(
+                    "{} (replacement session {restored_project}/{restored_id} was created and could not be removed automatically)",
+                    error.message
+                ),
+            });
+        }
+        return Err(error);
+    }
     // A failure here leaves an extra history row and changes nothing else.
     let _ = call(
         "/api/removeSession",
@@ -208,8 +292,7 @@ pub fn restore_previous_session(
     }
     let (restored_threads, threads_not_restored) = restore_threads_closed_with_coordinator(
         &(restored_project, restored_id),
-        repository,
-        db,
+        db_access,
         is_user_device,
         call,
     );
@@ -230,24 +313,34 @@ pub fn restore_previous_session(
 /// sessions' ids and how many could not come back.
 fn restore_threads_closed_with_coordinator(
     coordinator: &crate::coordinators::SessionKey,
-    repository: &DomainRepository<'_>,
-    db: &Connection,
+    db_access: &impl RestoreDbAccess,
     is_user_device: bool,
     call: &dyn Fn(&str, Value) -> Result<Value, DomainStateError>,
 ) -> (Vec<String>, usize) {
-    let Ok(threads) = crate::coordinators::threads_closed_with_coordinator(db, coordinator) else {
+    let Ok(threads) = db_access.with_db(|_, db| {
+        crate::coordinators::threads_closed_with_coordinator(db, coordinator)
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
+    }) else {
         return (Vec::new(), 0);
     };
     let mut restored = Vec::new();
     let mut not_restored = 0;
+    let mut retain_markers: Vec<crate::coordinators::SessionKey> = Vec::new();
     for thread in threads {
-        let still_closed = repository
-            .get_session(&thread.project_id, &thread.session_id)
-            .ok()
-            .flatten()
-            .is_some_and(|session| {
+        let still_closed = match db_access
+            .with_db(|repository, _| repository.get_session(&thread.project_id, &thread.session_id))
+        {
+            Ok(session) => session.is_some_and(|session| {
                 crate::presentation::effective_lifecycle_state(&session) == "stopped"
-            });
+            }),
+            Err(_) => {
+                // Distinguish a DB checkout/read failure from a confirmed open thread: report it
+                // in `threadsNotRestored` and retain its `closedWithCoordinatorAt` marker.
+                not_restored += 1;
+                retain_markers.push((thread.project_id, thread.session_id));
+                continue;
+            }
+        };
         if !still_closed {
             continue;
         }
@@ -256,12 +349,24 @@ fn restore_threads_closed_with_coordinator(
             session_id: thread.session_id,
             reason: "coordinatorRestored".to_string(),
         };
-        match restore_previous_session(&request, repository, db, is_user_device, call) {
+        match restore_previous_session_with_db(&request, db_access, is_user_device, call) {
             Ok(answer) => restored.extend(non_empty(Some(&answer), "sessionId")),
-            Err(_) => not_restored += 1,
+            Err(error) => {
+                not_restored += 1;
+                if error.code == "internalError" {
+                    retain_markers.push((request.project_id, request.session_id));
+                }
+            }
         }
     }
-    let _ = crate::coordinators::clear_threads_closed_with_coordinator(db, coordinator);
+    let _ = db_access.with_db(|_, db| {
+        let _ = crate::coordinators::clear_threads_closed_with_coordinator_except(
+            db,
+            coordinator,
+            &retain_markers,
+        );
+        Ok(())
+    });
     (restored, not_restored)
 }
 

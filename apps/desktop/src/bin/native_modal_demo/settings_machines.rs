@@ -16,10 +16,16 @@
 //! computer goes to the one `GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV` names, and Kubuntu VM's to the one
 //! `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names (each a `cargo xtask test-server` env.sh), through
 //! `ghostex session-chat-rpc agentAccounts`.
+//! `machines-computers` (Accounts on this computer, scripted): Kubuntu VM's Work account is
+//! signed out and marked Not used, so Work's Computers list offers Use here again there.
 //! `machines-extensions` (Extensions, Kubuntu VM picked) and `machines-extensions-open` (Extensions
 //! on this computer with the picker open) send Kubuntu VM's `/api/machineExtensions` to the real test
 //! gxserver `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names, with its token file, as the app's tunnel
 //! to a connected computer does.
+//! `machines-voice-agent` (Voice Agent, Kubuntu VM picked) and `machines-voice-agent-open` (Voice
+//! Agent on this computer with the picker open) send Kubuntu VM's `/api/readVoiceAgent`,
+//! `/api/setVoiceAgentKey` and `/api/setVoiceAgentSettings` to the real test gxserver
+//! `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names.
 //! `machines-memory` and `machines-memory-codex` (Agents on this computer, Claude Code's or Codex's
 //! row open) and `machines-memory-remote` (Agents, Kubuntu VM picked, Claude Code's row open) send
 //! `/api/agentMemory` to the real test gxservers `GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV` and
@@ -59,10 +65,15 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
             json!({ "initialTab": "extensions", "initialMachineId": "remote-1" })
         }
         "machines-extensions-open" => json!({ "initialTab": "extensions" }),
+        "machines-voice-agent" => {
+            json!({ "initialTab": "voiceAgent", "initialMachineId": "remote-1" })
+        }
+        "machines-voice-agent-open" => json!({ "initialTab": "voiceAgent" }),
         "machines-memory" | "machines-memory-codex" => json!({ "initialTab": "agents" }),
         "machines-memory-remote" => {
             json!({ "initialTab": "agents", "initialMachineId": "remote-1" })
         }
+        "machines-computers" => json!({ "initialTab": "accounts" }),
         "machines-accounts-unreachable" => {
             json!({ "initialTab": "accounts", "initialMachineId": "remote-2" })
         }
@@ -86,6 +97,9 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
 
 /// Kubuntu VM's scripted gxserver; the `machines-windows*` states answer as a Windows machine.
 pub(super) fn remote_rpc(state: &str, path: &str, params: &Value) -> Result<Value, String> {
+    if state == "machines-computers" && path == "/api/agentAccounts" {
+        return Ok(super::settings_f1::computers_remote_accounts(params));
+    }
     if state.starts_with("machines-dictation") {
         let story = if state == "machines-dictation-openai" {
             "dictation-openai"
@@ -110,7 +124,7 @@ pub(super) fn remote_rpc(state: &str, path: &str, params: &Value) -> Result<Valu
 
 fn linux_rpc(state: &str, path: &str, params: &Value) -> Result<Value, String> {
     if state == "machines-old" {
-        return Err("Kubuntu VM runs an older Ghostex that can't do this yet. Update Ghostex on Kubuntu VM (Settings > Remote), then try again.".to_string());
+        return Err("Kubuntu VM runs an older Ghostex that can't do this yet. Update Ghostex on Kubuntu VM (Settings > Devices), then try again.".to_string());
     }
     let action = params
         .get("action")
@@ -139,7 +153,7 @@ fn linux_rpc(state: &str, path: &str, params: &Value) -> Result<Value, String> {
             { "id": "gh", "supported": true, "label": "GitHub CLI", "installed": true, "version": "2.60.0", "managed": true, "actions": ["update", "reinstall", "uninstall"], "updateAvailable": true, "latestVersion": "2.62.0" },
             { "id": "glab", "supported": true, "label": "GitLab CLI", "installed": true, "source": "system", "actions": [], "notAnswering": "`glab --version` didn't answer within 5 seconds, so Ghostex stopped it." },
             { "id": "geminiApi", "supported": true, "label": "Gemini API CLI", "description": "Gemini from the shell for any agent, on your own API key.", "installed": false, "actions": ["install"], "installPlan": "Downloads Gemini API CLI from Google's GitHub releases, checks it against the published checksum and puts it in Ghostex's tools folder.", "configure": { "command": "gemini-api configure", "runInTerminal": "geminiApiConfigure" } },
-            { "id": "trycua", "label": "Fast Computer & Browser Use", "supported": true, "installed": true, "version": "0.6.2", "source": "system", "actions": ["update", "reinstall", "uninstall"], "updateAvailable": false, "permissionNote": "Installed, but it can't control that Mac yet. Only someone at that Mac can allow Accessibility and Screen Recording: in Ghostex's Settings > Integrations there, or System Settings > Privacy & Security." },
+            { "id": "trycua", "label": "Fast Computer Use", "supported": true, "installed": true, "version": "0.6.2", "source": "system", "actions": ["update", "reinstall", "uninstall"], "updateAvailable": false, "permissionNote": "Installed, but it can't control that Mac yet. Only someone at that Mac can allow Accessibility and Screen Recording: in Ghostex's Settings > Integrations there, or System Settings > Privacy & Security." },
             { "id": "spaceo", "label": "SpaceO", "supported": true, "installed": false, "actions": ["install"], "installPlan": "Runs SpaceO's official installer from GitHub in the background.", "job": { "id": "spaceo-install", "operation": "install", "status": "failed", "output": "curl: (6) Could not resolve host: raw.githubusercontent.com", "error": "The installer exited with status 6.", "runInTerminal": "toolInstall:spaceo" } }
         ] })),
         ("/api/machineIntegrations", _) => Ok(json!({
@@ -189,6 +203,21 @@ pub(super) fn forward_extensions(params: &Value) -> Result<Value, String> {
         "/api/machineExtensions",
         params,
     )
+}
+
+/// Whether `state` sends Kubuntu VM's voice agent calls to the test gxserver (see the header).
+pub(super) fn forwards_voice_agent(state: &str, path: &str) -> bool {
+    state.starts_with("machines-voice-agent")
+        && matches!(
+            path,
+            "/api/readVoiceAgent" | "/api/setVoiceAgentKey" | "/api/setVoiceAgentSettings"
+        )
+}
+
+/// Kubuntu VM's voice agent `path` on the test gxserver `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV`
+/// names. Blocks, so call it off the main thread.
+pub(super) fn forward_voice_agent(path: &str, params: &Value) -> Result<Value, String> {
+    forward_post("GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV", path, params)
 }
 
 /// Whether `state` sends `/api/agentMemory` to the test gxservers (see the header).

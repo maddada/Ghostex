@@ -4,13 +4,64 @@
 //! Colours are the app's dark-theme values.
 #[path = "../../app/element/count_badge.rs"]
 pub(crate) mod element;
+#[allow(dead_code)]
+#[path = "../../app/native_storage/format.rs"]
+pub(crate) mod storage_format;
+
+/// Settings › Storage writes sizes with the page's own format.rs; the preview reaches no gxserver,
+/// so installing never changes the rail.
+pub(crate) mod native_storage {
+    pub(crate) use super::storage_format as format;
+
+    pub(crate) fn note_storage_installed(_installed: bool, _cx: &gpui::App) {}
+}
+
+/// The Settings preview never opens from a live chat or hosts Codex Web.
+/// Its Accounts rows must not start a session or open a real sign-in page.
+pub(crate) mod claude_web {
+    pub(crate) enum WebPlace {
+        Codex,
+    }
+
+    impl WebPlace {
+        pub(crate) fn enabled(self) -> bool {
+            false
+        }
+    }
+}
+
+pub(crate) mod native_chat {
+    pub(crate) mod state {
+        pub(crate) struct NativeChatConfig {
+            pub(crate) machine_id: String,
+            pub(crate) session_id: String,
+        }
+
+        pub(crate) struct NativeChatView {
+            pub(crate) config: NativeChatConfig,
+            pub(crate) snapshot: std::sync::Arc<serde_json::Value>,
+        }
+
+        impl NativeChatView {
+            pub(crate) fn invoke(&mut self, _: serde_json::Value, _: &mut gpui::Context<Self>) {}
+        }
+    }
+}
 
 /// The chat host's computer icons (`app/gx_chat/session_directory.rs`): the preview has no
 /// computers, so every one wears the plain computer.
+// The Agents Hub editor warms the Files grammars; the preview colours with the bundled ones only.
+pub(crate) mod native_docs {
+    pub(crate) mod grammars {
+        pub(crate) fn register() {}
+    }
+}
+
 pub(crate) mod gx_chat {
+    /// The lineup Ghostex ships, so Settings > Agents' Default model rows draw.
     pub(crate) fn current_model_catalog()
     -> Option<ghostex_gx_chat_core::menus::catalog::AgentModelCatalog> {
-        None
+        ghostex_gx_chat_core::menus::catalog::bundled_agent_model_catalog()
     }
 
     /// Settings > Autopilot's supervisor pickers star models; the preview keeps none.
@@ -72,6 +123,7 @@ pub(crate) mod actions {
 
 pub(crate) mod consts {
     pub(crate) const TITLEBAR_ICON_DOWNLOAD: &str = "titlebar/download.svg";
+    pub(crate) const TITLEBAR_ICON_UPDATE_BUTTON: &str = "titlebar/arrow-down.svg";
     pub(crate) const TITLEBAR_ICON_SETTINGS: &str = "titlebar/settings.svg";
     pub(crate) const TITLEBAR_POPUP_ACTION_ROW_HEIGHT: f32 = 44.0;
     pub(crate) const TITLEBAR_POPUP_ACTION_PREVIEW_TEXT_SIZE: f32 = 11.0;
@@ -86,6 +138,33 @@ pub(crate) mod consts {
 pub(crate) mod helpers {
     use gpui::{FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px, rgb, svg};
     use gpui_component::h_flex;
+
+    /// app/helpers/sidebar/env_and_bridge.rs's agent icons, for the Automate dialog's agent list.
+    #[allow(dead_code)]
+    pub(crate) fn gpui_sidebar_agent_icon(value: Option<&str>) -> Option<&'static str> {
+        match value?.trim().to_ascii_lowercase().as_str() {
+            "claude" => Some("claude"),
+            "codex" => Some("codex"),
+            _ => None,
+        }
+    }
+
+    /// app/helpers/web_runtime_removed.rs: the preview's `browser-runtime-removed` and
+    /// `extensions-browser-removed` states show the built-in browser uninstalled
+    /// (settings_web_runtime.rs).
+    pub(crate) mod web_runtime_removed {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        static REMOVED: AtomicBool = AtomicBool::new(false);
+
+        pub(crate) fn web_runtime_removed() -> bool {
+            REMOVED.load(Ordering::Relaxed)
+        }
+
+        pub(crate) fn set_preview_web_runtime_removed(removed: bool) {
+            REMOVED.store(removed, Ordering::Relaxed);
+        }
+    }
 
     /// The preview sends no analytics (app/helpers/telemetry.rs).
     pub(crate) mod telemetry {
@@ -107,8 +186,48 @@ pub(crate) mod helpers {
     /// `GHOSTEX_NATIVE_MODAL_DEMO_ARTWORK` names an artwork file (a `.webp` from
     /// components/theme-art): then Settings, GBot Settings and the theme editor take their
     /// over-artwork palette, and the backdrop is that picture blurred under the app's three fills.
+    /// app/helpers/space_tint.rs `sidebar_preview_chrome`: the demo has no theme artwork, Space or
+    /// chrome gradient, so Settings > Sidebar's preview takes the default dark or light sidebar.
+    pub(crate) fn sidebar_preview_chrome(
+        _amount: f32,
+        _cx: &mut gpui::App,
+    ) -> (Option<gpui::AnyElement>, Hsla, Hsla) {
+        let light = crate::app::helpers::chrome_uses_light_appearance();
+        let fill = Hsla::from(rgb(if light { 0xf3f3f3 } else { 0x141414 }));
+        (None, fill, fill)
+    }
+
     pub(crate) fn art_window_glass_ready() -> bool {
         demo_frosted_art().is_some()
+    }
+
+    /// app/helpers/settings_backdrop.rs: the preview's Agents Hub opens as a window, so nothing
+    /// resolves one; the type and its panel exist for the shared Hub files.
+    #[allow(dead_code)]
+    #[derive(Clone, Copy)]
+    pub(crate) struct SettingsBackdrop {
+        pub(crate) surface: Hsla,
+        pub(crate) card: Hsla,
+        pub(crate) line: Hsla,
+        pub(crate) light: bool,
+    }
+
+    impl SettingsBackdrop {
+        #[allow(dead_code)]
+        pub(crate) fn panel(&self, radius: f32) -> gpui::Div {
+            use gpui::prelude::*;
+            div()
+                .relative()
+                .overflow_hidden()
+                .rounded(px(radius))
+                .border_1()
+                .border_color(self.line)
+                .bg(self.surface)
+                .children(art_window_glass_backdrop(
+                    gpui::Corners::all(px(radius)),
+                    self.light,
+                ))
+        }
     }
 
     fn demo_frosted_art() -> Option<std::sync::Arc<gpui::RenderImage>> {
@@ -357,6 +476,26 @@ pub(crate) mod helpers {
         chrome_ink()
     }
 
+    /// app/helpers/drag_ghost.rs: the see-through row that follows the pointer (Limits' cards).
+    pub(crate) fn drag_ghost(
+        title: impl Into<gpui::SharedString>,
+        _leading: Option<gpui::AnyElement>,
+        width: Option<gpui::Pixels>,
+        _scale: f32,
+    ) -> gpui::Div {
+        gpui::div()
+            .flex()
+            .items_center()
+            .h(px(34.0))
+            .px(px(10.0))
+            .w(width.unwrap_or(px(240.0)))
+            .rounded(px(5.0))
+            .bg(Hsla::from(chrome_ink()).opacity(0.12))
+            .opacity(0.78)
+            .text_color(chrome_ink())
+            .child(title.into())
+    }
+
     /// app/helpers/titlebar/tooltips_and_popup_geometry.rs.
     pub(crate) fn titlebar_svg_icon(
         path: &'static str,
@@ -393,6 +532,9 @@ pub(crate) mod helpers {
     }
     pub(crate) fn titlebar_update_available_color() -> Hsla {
         titlebar_active_text_color()
+    }
+    pub(crate) fn titlebar_update_quiet_color() -> Hsla {
+        rgb(0xffffff).opacity(0.55).into()
     }
     pub(crate) fn titlebar_button_hover_color() -> Hsla {
         rgb(0xffffff).opacity(0.08).into()
@@ -558,6 +700,10 @@ pub(crate) mod helpers {
 /// Usage's Limits view reads the sidebar's account helpers; the preview's accounts are one copy
 /// each, on this computer, named by their own `name`.
 pub(crate) mod titlebar {
+    #[allow(dead_code)]
+    pub(crate) mod account_readings {
+        include!("../../app/titlebar/account_readings.rs");
+    }
     pub(crate) mod account_usage {
         use serde_json::Value;
 
@@ -587,6 +733,48 @@ pub(crate) mod titlebar {
         pub(crate) fn account_display_name(account: &Value) -> String {
             account["name"].as_str().unwrap_or("").to_string()
         }
+
+        /// The usage pop-up's account: the preview shows names as they are.
+        pub(crate) fn popup_account(account: &Value) -> Value {
+            account.clone()
+        }
+
+        pub(crate) fn account_display_text(value: &str) -> String {
+            value.to_string()
+        }
+
+        /// app/titlebar/account_usage.rs's logos, from the same artwork.
+        pub(crate) fn account_logo_svg(codex: bool) -> &'static str {
+            if codex {
+                include_str!("../../../assets/account-usage/codex.svg")
+            } else {
+                ghostex_gx_core::agent_logo_svg("claude").expect("the Claude agent logo")
+            }
+        }
+
+        /// The preview's accounts are Claude and Codex only.
+        pub(crate) fn usage_only_icon(_provider: &str) -> std::sync::Arc<gpui::Image> {
+            std::sync::Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Svg,
+                account_logo_svg(false).as_bytes().to_vec(),
+            ))
+        }
+    }
+
+    /// app/titlebar/in_window_popup.rs: the preview's usage pop-up is always its own window.
+    pub(crate) mod in_window_popup {
+        pub(crate) fn titlebar_popup_viewport_height(window: &gpui::Window) -> gpui::Pixels {
+            window.viewport_size().height
+        }
+    }
+}
+
+/// The link menu (app/link_menu.rs), which the previews leave out.
+pub(crate) mod link_menu {
+    pub(crate) fn text_view_link_menu()
+    -> impl Fn(&str, gpui::Modifiers, &mut gpui::Window, &mut gpui::App) + Send + Sync + 'static
+    {
+        |_, _, _, _| {}
     }
 }
 
@@ -610,6 +798,33 @@ pub(crate) mod render {
 
 pub(crate) mod window {
     pub(crate) use crate::native_modal_kit;
+
+    /// app/window/popup_frame.rs without its open animation: a preview shows the settled pop-up.
+    pub(crate) mod popup_frame {
+        use gpui::{AnyElement, IntoElement, ParentElement, Styled};
+
+        pub(crate) fn popup_open_frame_held<F>(
+            frame: F,
+            content: impl IntoElement,
+            held: bool,
+            _at_once: bool,
+            _reduce_motion: bool,
+        ) -> AnyElement
+        where
+            F: Styled + ParentElement + IntoElement + 'static,
+        {
+            let frame = frame.child(content);
+            if held {
+                frame.opacity(0.0).into_any_element()
+            } else {
+                frame.into_any_element()
+            }
+        }
+    }
+    /// The kit's controls where the app's own window module re-exports them, for the Automate
+    /// dialog's files (native_modal_demo/automation_dialog.rs).
+    #[allow(unused_imports)]
+    pub(crate) use crate::native_modal_kit::*;
     pub(crate) use crate::round_close_button;
 
     /// Settings previews leave the window position out of saved app state.
@@ -663,18 +878,37 @@ pub(crate) mod window {
 }
 
 /// gxserver's calls (app/gx_store): the demo has no gxserver. Only the onboarding's Import step
-/// asks, and gets the made-up count its drawing shows (24 Claude Code chats in 8 projects, 8 T3
-/// Code chats in 5); every other call goes unanswered.
+pub(crate) mod model {
+    #[derive(Clone, Debug)]
+    pub(crate) struct GpuiRemoteGxserverRequestTarget;
+}
+
+/// The import dialog (app/window/import_chats_modal.rs) and Control Panel
+/// (app/window/coordinator_control.rs) reach gxserver through `gx_rpc`.
 pub(crate) mod gx_store {
     pub(crate) struct GxRpcError {
         pub(crate) message: String,
     }
 
     pub(crate) async fn gx_rpc(
-        _machine_id: Option<&str>,
+        _remote: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
         path: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, GxRpcError> {
+        if path == "/api/coordinatorControlPanel" {
+            let op = params["op"].as_str().unwrap_or_default();
+            if op == "save" {
+                return Ok(serde_json::json!({ "saved": true }));
+            }
+            if let Ok(file_path) = std::env::var("GHOSTEX_DEMO_CONTROL_PANEL_JSON") {
+                if let Ok(raw) = std::fs::read_to_string(file_path.trim()) {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            return Ok(crate::coordinator_control_demo::demo_read_payload());
+        }
         if path != "/api/scanImportableChats" {
             return Err(GxRpcError {
                 message: format!("{path}: the demo has no gxserver"),
@@ -796,5 +1030,90 @@ pub(crate) mod remote_conn {
                 press("check"),
             ))
         }
+    }
+}
+
+/// Low-memory/disk notice refresh (app/computer_load_warning.rs): no-op in the standalone preview.
+#[allow(dead_code)]
+pub(crate) mod computer_load_warning {
+    pub(crate) fn refresh_soon() {}
+}
+
+/// Broadcast mode (app/screenshot_mode.rs): the preview reads no settings, so it is always off.
+#[allow(dead_code)]
+pub(crate) mod screenshot_mode {
+    pub(crate) fn screenshot_mode_on() -> bool {
+        false
+    }
+
+    pub(crate) fn mask_for_screen(text: &str) -> std::borrow::Cow<'_, str> {
+        std::borrow::Cow::Borrowed(text)
+    }
+
+    pub(crate) fn masked_string(text: impl Into<String>) -> String {
+        text.into()
+    }
+
+    pub(crate) fn tooltip(
+        text: impl Into<gpui_component::text::Text>,
+    ) -> gpui_component::tooltip::Tooltip {
+        gpui_component::tooltip::Tooltip::new(text)
+    }
+}
+
+/// Broadcast mode's private values (app/broadcast_known_values.rs): the preview registers none.
+#[allow(dead_code)]
+pub(crate) mod broadcast_known_values {
+    pub(crate) fn contribute(
+        _source: &'static str,
+        _values: impl IntoIterator<Item = ghostex_gx_chat_core::screen_mask::KnownValue>,
+    ) {
+    }
+
+    pub(crate) fn values<'a>(
+        _texts: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<ghostex_gx_chat_core::screen_mask::KnownValue> {
+        Vec::new()
+    }
+}
+
+/// Broadcast mode's covers (app/broadcast_cover.rs): the preview is never broadcasting, so the
+/// Agents Hub's file cover never shows.
+#[allow(dead_code)]
+pub(crate) mod broadcast_cover {
+    #[derive(Clone)]
+    pub(crate) enum CoverKey {
+        File(String),
+    }
+
+    pub(crate) fn broadcast_covers(_key: &CoverKey) -> bool {
+        false
+    }
+
+    pub(crate) fn allow_broadcast_cover_key(_key: CoverKey) {}
+
+    pub(crate) fn secret_file_name(_path: &str) -> bool {
+        false
+    }
+
+    pub(crate) fn broadcast_file_cover_card(
+        _element_id: String,
+        _on_show: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> gpui::AnyElement {
+        gpui::IntoElement::into_any_element(gpui::div())
+    }
+}
+
+/// Settings › Remote's Open screen row asks what the computer still has to allow
+/// (app/remote_screen_state.rs); the preview reaches no gxserver, so only its
+/// `remote-screen-machine-permission` state has something missing.
+pub(crate) mod remote_screen_state {
+    pub(crate) fn remote_screen_permission_hint(_machine_id: &str, name: &str) -> Option<String> {
+        let state = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_STATE").unwrap_or_default();
+        ghostex_gx_protocol::remote_screen::RemoteScreenPermissions {
+            screen_recording: true,
+            accessibility: state != "remote-screen-machine-permission",
+        }
+        .hint(name)
     }
 }

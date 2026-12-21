@@ -176,6 +176,22 @@ fn sentence_case(text: &str) -> String {
     }
 }
 
+/// CDXC:SessionChat 2026-12-21 DECISION: Drop the GPT prefix in chat pills and pickers.
+/// Keep catalog names intact for search, tooltips and model selection.
+pub fn chat_model_label(label: &str) -> &str {
+    let Some(prefix) = label.get(..3) else {
+        return label;
+    };
+    if !prefix.eq_ignore_ascii_case("GPT") {
+        return label;
+    }
+    label[3..]
+        .strip_prefix([' ', '-'])
+        .map(str::trim_start)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(label)
+}
+
 /// `truncateAgentModelLabel`: cuts a long model label for a pill, keeping whole words where it
 /// can and closing with an ellipsis. The full label belongs in the pill's tooltip.
 pub fn truncate_agent_model_label(label: &str, max_chars: usize) -> String {
@@ -659,7 +675,7 @@ fn newest_catalog_model_of<'a>(
 }
 
 /// The concrete default model for `family` from its reported model lineup:
-/// - Claude Code: newest Opus available (today Opus 5.5)
+/// - Claude Code: newest Opus available (today Opus 5.6)
 /// - Codex: newest Sol model available (today GPT 6.2 Sol)
 /// - Antigravity: newest Neon model available (today Gemini 4 Neon)
 /// - Other agents: the lineup's non-placeholder `default: true` row, else its first non-legacy
@@ -697,7 +713,7 @@ pub fn preferred_default_model_fallback(
     family: &str,
 ) -> Option<(&'static str, &'static str, Option<&'static str>)> {
     match canonical_model_family(family) {
-        "claude" => Some(("opus[1m]", "Opus 5.5", Some("high"))),
+        "claude" => Some(("opus[1m]", "Opus 5.6", Some("high"))),
         "codex" => Some(("gpt-6.2-sol", "GPT 6.2 Sol", Some("medium"))),
         "antigravity" => Some(("gemini-4-neon", "Gemini 4 Neon", Some("high"))),
         "cursor" => Some(("composer-2.5", "Composer 2.5", None)),

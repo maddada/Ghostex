@@ -633,13 +633,13 @@ fn render_rename_modal(p: &ModalPalette, compact: bool) -> AnyElement {
                         .border_1()
                         .border_color(hsla(p.focus_border))
                         .bg(hsla(p.raised))
-                        .text_size(px(if compact { 10.0 } else { 14.0 }))
+                        .text_size(px(if compact { 11.0 } else { 14.0 }))
                         .text_color(hsla(p.foreground))
                         .child("Theme glass for all modals"),
                 )
                 .child(
                     div()
-                        .text_size(px(if compact { 9.0 } else { 12.5 }))
+                        .text_size(px(if compact { 11.0 } else { 12.5 }))
                         .text_color(hsla(p.muted))
                         .child("26 / 70"),
                 ),
@@ -928,7 +928,7 @@ fn render_compact_account_card(look: &AccountSwitchCardLook) -> AnyElement {
             .gap(px(3.0))
             .child(
                 div()
-                    .text_size(px(8.5))
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(look.foreground)
                     .child(label),
@@ -955,14 +955,14 @@ fn render_compact_account_card(look: &AccountSwitchCardLook) -> AnyElement {
                         .child(
                             div()
                                 .w(px(24.0))
-                                .text_size(px(8.5))
+                                .text_size(px(11.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(look.muted)
                                 .child(role),
                         )
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(px(11.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(look.foreground)
                                 .child(acct),
@@ -1001,7 +1001,7 @@ fn render_compact_account_card(look: &AccountSwitchCardLook) -> AnyElement {
                 )
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(look.foreground)
                         .child("Switching Claude account"),
@@ -1049,14 +1049,14 @@ fn render_compact_account_card(look: &AccountSwitchCardLook) -> AnyElement {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(8.0))
+                                        .text_size(px(11.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(accent_ink)
                                         .child("1"),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(8.5))
+                                        .text_size(px(11.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(look.foreground)
                                         .child("Switch account"),
@@ -1092,13 +1092,13 @@ fn render_compact_account_card(look: &AccountSwitchCardLook) -> AnyElement {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(8.0))
+                                        .text_size(px(11.0))
                                         .text_color(look.muted)
                                         .child("2"),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(8.5))
+                                        .text_size(px(11.0))
                                         .text_color(look.muted)
                                         .child("Resume"),
                                 ),

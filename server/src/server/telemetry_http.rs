@@ -110,6 +110,7 @@ fn build_telemetry_preview(state: &Arc<AppState>) -> Value {
         crate::telemetry::TelemetryMode::Off => None,
     };
 
+    let mut coordinator_daily: Vec<Value> = Vec::new();
     let (heartbeat, settings_snapshot) = if mode == crate::telemetry::TelemetryMode::Full {
         let install_created_at = read_install_created_at(&state.paths);
         let heartbeat_snapshot =
@@ -134,6 +135,26 @@ fn build_telemetry_preview(state: &Arc<AppState>) -> Value {
                 &crate::telemetry::heartbeat::heartbeat_properties(snapshot),
             )
         });
+
+        // One `coordinator.daily` per open coordinator rides the heartbeat pass (telemetry/task.rs).
+        coordinator_daily = heartbeat_snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .coordinators
+                    .iter()
+                    .filter_map(|coordinator| {
+                        crate::telemetry::build_preview_event(
+                            &state.paths,
+                            &profile_snapshot,
+                            distinct_id.as_deref(),
+                            crate::telemetry::taxonomy::EVENT_COORDINATOR_DAILY,
+                            &crate::telemetry::coordinator_daily_properties(coordinator),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let settings = crate::shared_settings_file::read_shared_settings(&state.paths);
         let facts = super::telemetry_tasks::collect_settings_snapshot_facts(state, false);
@@ -160,6 +181,7 @@ fn build_telemetry_preview(state: &Arc<AppState>) -> Value {
         "weeklyCount": weekly_count,
         "heartbeat": heartbeat,
         "settingsSnapshot": settings_snapshot,
+        "coordinatorDaily": coordinator_daily,
     })
 }
 

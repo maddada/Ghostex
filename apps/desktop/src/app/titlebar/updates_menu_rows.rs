@@ -17,13 +17,14 @@ use crate::app::actions::{
     DismissGpuiTitlebarUpdateFailure, RunGpuiTitlebarUpdateItem, RunGpuiTitlebarUpdates,
 };
 use crate::app::consts::{
-    TITLEBAR_ICON_DOWNLOAD, TITLEBAR_POPUP_MENU_ITEM_PADDING_X, TITLEBAR_POPUP_MENU_ROW_HEIGHT,
-    TITLEBAR_POPUP_MENU_ROW_ICON_SIZE, TITLEBAR_UPDATE_ICON_SIZE,
+    TITLEBAR_ICON_DOWNLOAD, TITLEBAR_ICON_UPDATE_BUTTON, TITLEBAR_POPUP_MENU_ITEM_PADDING_X,
+    TITLEBAR_POPUP_MENU_ROW_HEIGHT, TITLEBAR_POPUP_MENU_ROW_ICON_SIZE, TITLEBAR_UPDATE_ICON_SIZE,
 };
 use crate::app::helpers::{
     titlebar_active_text_color, titlebar_button_hover_color, titlebar_inactive_text_color,
     titlebar_popup_menu_destructive, titlebar_popup_menu_foreground,
     titlebar_popup_standard_menu_row, titlebar_tooltip, titlebar_update_available_color,
+    titlebar_update_quiet_color,
 };
 use crate::app::window::native_modal_kit::modal_spinner;
 
@@ -38,6 +39,7 @@ fn row_content_width(menu_width: f32) -> f32 {
     (menu_width - 2.0 * (MENU_PADDING_X + TITLEBAR_POPUP_MENU_ITEM_PADDING_X)).max(0.0)
 }
 const ICON_FAILED: &str = "titlebar/alert-circle.svg";
+const ICON_LOCK: &str = "titlebar/lock.svg";
 const ICON_DISMISS: &str = "modals/kit/x.svg";
 /// A failure's reason in its tooltip is cut here; the Settings page shows all of it.
 const REASON_MAX_CHARS: usize = 220;
@@ -90,9 +92,11 @@ pub(crate) fn updates_menu_header(
     count: usize,
     failed: usize,
     other_computers: bool,
+    password_line: Option<String>,
     menu_width: f32,
 ) -> impl IntoElement {
     let subtitle: gpui::SharedString = match failed {
+        0 if password_line.is_some() => password_line.unwrap_or_default(),
         0 if other_computers => {
             "Ghostex, the agents you use and what failed, on every computer.".to_string()
         }
@@ -190,6 +194,15 @@ pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement
     let error = text(item, "error").unwrap_or_default().to_string();
     let label: gpui::SharedString = item_label(item).into();
     let label_tooltip = label.clone();
+    // An update that needs the password on its computer, waiting for its click.
+    let needs_password = item["passwordUpdate"] == true && state == "available";
+    let lock_tooltip: gpui::SharedString = format!(
+        "Needs your password on {}. Update opens a terminal there.",
+        text(item, "computerName")
+            .filter(|_| text(item, "computer").is_some_and(|computer| computer != "local"))
+            .unwrap_or("this computer")
+    )
+    .into();
     let row = h_flex()
         .w(px(row_content_width(menu_width)))
         .items_center()
@@ -215,6 +228,25 @@ pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement
                 .items_center()
                 .gap(px(6.0))
                 .when(updating, |this| this.child(row_spinner()))
+                .when(needs_password, |this| {
+                    this.child(
+                        div()
+                            .id(ElementId::Name(format!("updates-lock-{id}").into()))
+                            .flex()
+                            .size(px(16.0))
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                svg()
+                                    .size(px(13.0))
+                                    .path(ICON_LOCK)
+                                    .text_color(titlebar_inactive_text_color()),
+                            )
+                            .tooltip(move |window, cx| {
+                                titlebar_tooltip(lock_tooltip.clone(), window, cx)
+                            }),
+                    )
+                })
                 .when(failed, |this| {
                     this.child(
                         div()
@@ -289,28 +321,74 @@ pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement
     .into_any_element()
 }
 
-/// Update all; it keeps the list open so each row shows its spinner.
-pub(crate) fn updates_menu_update_all_row() -> AnyElement {
-    keep_open_row(
-        "updates-update-all",
-        RunGpuiTitlebarUpdates { update_all: true },
-        titlebar_popup_standard_menu_row(
+/// Update all; it keeps the list open so each row shows its spinner. `terminals`: how many
+/// terminals it opens for updates that need a password (one per computer), said on its right.
+pub(crate) fn updates_menu_update_all_row(terminals: usize) -> AnyElement {
+    let row = h_flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .child(titlebar_popup_standard_menu_row(
             TITLEBAR_ICON_DOWNLOAD,
             TITLEBAR_POPUP_MENU_ROW_ICON_SIZE,
             "Update all".to_string(),
             false,
-        ),
+        ))
+        .when(terminals > 0, |this| {
+            this.child(
+                div()
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_size(px(12.0))
+                    .text_color(titlebar_inactive_text_color())
+                    .child(if terminals == 1 {
+                        "opens 1 terminal".to_string()
+                    } else {
+                        format!("opens {terminals} terminals")
+                    }),
+            )
+        });
+    keep_open_row(
+        "updates-update-all",
+        RunGpuiTitlebarUpdates { update_all: true },
+        row,
     )
     .into_any_element()
 }
 
-/// The top bar button's face while Ghostex itself isn't downloading: a spinner while anything
-/// updates, else the download icon, then the count; red while a failure stands.
+/// The group the top bar's Update button gives its face, so the grey face turns full colour while
+/// the pointer is on the button.
+pub(crate) const UPDATE_BUTTON_GROUP: &str = "ghostex-titlebar-update-button";
+
+/// The count beside the Update button's icon: grey at rest, full colour on hover.
+pub(crate) fn update_button_count(count: usize) -> impl IntoElement {
+    // Text colour is fixed when the text is laid out, so the group hover reaches it only through
+    // the hover state GPUI keeps for an element with an id.
+    div()
+        .id("titlebar-update-button-count")
+        .text_size(px(11.0))
+        .line_height(px(14.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(titlebar_update_quiet_color())
+        .group_hover(UPDATE_BUTTON_GROUP, |this| {
+            this.text_color(titlebar_update_available_color())
+        })
+        .child(count.to_string())
+}
+
+/// The top bar button's face while Ghostex itself isn't downloading: the down arrow and count
+/// for agent and tool updates (grey at rest, full colour on hover; the Ghostex release's face is in
+/// titlebar_buttons_misc.rs), a spinner while anything updates, red while a failure stands.
 pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl IntoElement {
+    let resting = !busy && !failed;
     let color = if failed {
         titlebar_popup_menu_destructive()
-    } else {
+    } else if busy {
         titlebar_update_available_color()
+    } else {
+        titlebar_update_quiet_color()
     };
     h_flex()
         .items_center()
@@ -335,21 +413,31 @@ pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl
                         .path(if failed {
                             ICON_FAILED
                         } else {
-                            TITLEBAR_ICON_DOWNLOAD
+                            TITLEBAR_ICON_UPDATE_BUTTON
                         })
-                        .text_color(color),
+                        .text_color(color)
+                        .when(resting, |this| {
+                            this.group_hover(UPDATE_BUTTON_GROUP, |this| {
+                                this.text_color(titlebar_update_available_color())
+                            })
+                        }),
                 )
             }
         })
         .when(badge > 0, |this| {
-            this.child(
-                div()
-                    .text_size(px(11.0))
-                    .line_height(px(14.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(color)
-                    .child(badge.to_string()),
-            )
+            if resting {
+                this.child(update_button_count(badge).into_any_element())
+            } else {
+                this.child(
+                    div()
+                        .text_size(px(11.0))
+                        .line_height(px(14.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color)
+                        .child(badge.to_string())
+                        .into_any_element(),
+                )
+            }
         })
 }
 

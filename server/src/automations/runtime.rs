@@ -44,6 +44,9 @@ pub(super) struct AutomationDefinitionRecord {
     pub(super) model: Option<String>,
     /// The effort a run's new session starts on (`--effort`); `None` keeps the agent's own.
     pub(super) effort: Option<String>,
+    /// Where settled runs with findings, errors, or questions report (GitHub #1459, Q1068-Q1072).
+    /// `None` keeps existing automations on direct user notifications ("Just me (sidebar)").
+    pub(super) report_to: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -129,6 +132,9 @@ impl AutomationRuntime {
                     _ = interval.tick() => {
                         let _ = runtime.run_scheduler_tick();
                     }
+                    _ = EVENT_KICK.notified() => {
+                        let _ = runtime.run_event_pass();
+                    }
                 }
             }
         });
@@ -138,6 +144,9 @@ impl AutomationRuntime {
         let db = open_gxserver_database(&self.paths).map_err(internal_error)?;
         let repository = DomainRepository::new(&db, self.server_id.as_str());
         recover_running_automation_runs(self, &repository, &db)?;
+        let _ = self.fire_due_reminders(&repository, &db);
+        let _ = refresh_event_listeners(&db);
+        let _ = self.drain_event_triggers(&repository, &db);
         let due = read_due_automations(&db)?;
         for automation in due {
             if automation.owner_bot_id.is_some() || automation.precheck.is_some() {
@@ -153,6 +162,13 @@ impl AutomationRuntime {
             update_automation_next_run_at(&db, &automation.project_id, &automation.id)?;
         }
         Ok(())
+    }
+
+    /// Starts the runs event triggers are waiting on (events.rs), between scheduler ticks.
+    fn run_event_pass(&self) -> Result<(), DomainStateError> {
+        let db = open_gxserver_database(&self.paths).map_err(internal_error)?;
+        let repository = DomainRepository::new(&db, self.server_id.as_str());
+        self.drain_event_triggers(&repository, &db)
     }
 
     /// Starts the watcher that delivers a run's prompt and reads its result. A run that already
@@ -357,7 +373,7 @@ impl AutomationRuntime {
     }
 
     /// Tells the session's open chats that its queue changed, and wakes the queue for it.
-    fn publish_chat_queue(&self, session_project_id: &str, session_id: &str) {
+    pub(super) fn publish_chat_queue(&self, session_project_id: &str, session_id: &str) {
         match self.app_state() {
             Some(state) => crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
                 &state,

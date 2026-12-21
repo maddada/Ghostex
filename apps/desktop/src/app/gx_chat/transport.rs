@@ -72,6 +72,15 @@ impl Transport {
         }
     }
 
+    /// The origin (`http://host:port`) of the gxserver `machine` (`"local"` or a remote id) was
+    /// last given, empty before any.
+    pub(super) fn base_url(&self, machine: &str) -> &str {
+        self.endpoints
+            .get(machine)
+            .map(|endpoint| endpoint.base_url.as_str())
+            .unwrap_or_default()
+    }
+
     /// `Effect::Subscribe`: follows the chat's conversation.
     pub(super) fn follow(&mut self, key: &str, identity: &ChatIdentity, limit: u32) {
         let Some(streams) = self.streams.as_mut() else {
@@ -111,6 +120,13 @@ impl Transport {
         }
     }
 
+    /// Whether `machine_id`'s chat socket is already open and ready to serve subscriptions.
+    pub(super) fn is_connected(&self, machine_id: &str) -> bool {
+        self.streams
+            .as_ref()
+            .is_some_and(|streams| streams.is_connected(machine_id))
+    }
+
     /// The catalog the chat's own computer pushed, when this host adopted one.
     pub(super) fn catalog(&self, identity: &ChatIdentity) -> Option<&Value> {
         self.catalogs.get(machine(identity))
@@ -118,7 +134,7 @@ impl Transport {
 }
 
 /// The machine id the socket is keyed by: `"local"` on this computer.
-fn machine(identity: &ChatIdentity) -> &str {
+pub(super) fn machine(identity: &ChatIdentity) -> &str {
     identity.machine_id.as_deref().unwrap_or(LOCAL_MACHINE_ID)
 }
 
@@ -162,10 +178,9 @@ pub(super) fn receive(world: &mut World, inbound: Inbound) {
     }
 }
 
-/// The newest model catalog this computer has: the last one gxserver pushed (kept in client
-/// storage), else the one bundled with the build. The New Coordinator dialog's model list.
-pub(crate) fn current_model_catalog()
--> Option<ghostex_gx_chat_core::menus::catalog::AgentModelCatalog> {
+/// The raw JSON of the newest model catalog this computer has (the last pushed catalog in client
+/// storage, or `Value::Null` when falling back to the bundled catalog).
+pub(crate) fn current_model_catalog_value() -> Value {
     let record = StorageKey {
         store: MODEL_CATALOG_STORE.to_string(),
         suffix: String::new(),
@@ -174,10 +189,25 @@ pub(crate) fn current_model_catalog()
         .ok()
         .flatten()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|catalog| {
-            ghostex_gx_chat_core::menus::catalog::parse_agent_model_catalog(&catalog)
-        })
+        .unwrap_or(Value::Null)
+}
+
+/// The newest model catalog this computer has: the last one gxserver pushed (kept in client
+/// storage), else the one bundled with the build. The New Coordinator dialog's model list.
+pub(crate) fn current_model_catalog()
+-> Option<ghostex_gx_chat_core::menus::catalog::AgentModelCatalog> {
+    let raw = current_model_catalog_value();
+    ghostex_gx_chat_core::menus::catalog::parse_agent_model_catalog(&raw)
         .or_else(ghostex_gx_chat_core::menus::catalog::bundled_agent_model_catalog)
+}
+
+/// Persists the shared model favorites record written by an in-memory staged `ChatCore`.
+pub(crate) fn write_model_favorites(value: Option<&str>) {
+    let _ = storage::write(
+        &ghostex_gx_chat_core::menus::picker::favorites::model_favorites_key(),
+        value,
+        super::platform::now_millis(),
+    );
 }
 
 /// The starred models every model picker shares (`ghostex.model-favorites`), for pickers outside a

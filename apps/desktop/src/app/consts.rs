@@ -81,6 +81,24 @@ pub(crate) const SIDEBAR_LIST_BOTTOM_FADE_HEIGHT: f32 = 28.0;
 /// Every rail is therefore a 1px reserved layout sibling in its neighbours' neutral border colour, panes leave their own border off the sides that touch a rail, and hovering or dragging shows a 2px accent line. The grab area is the wider invisible strip in `render/resize_rail.rs`. This supersedes the 5px gap rails with a centred 3px hover line.
 pub(crate) const SIDEBAR_DIVIDER_WIDTH: f32 = 1.0;
 
+/// The window frame's lines in dark mode: #1C1E21 with no saturation.
+///
+/// CDXC:Workarea 2026-12-08 DECISION:
+/// User, of the line along the window's top, the line beside the sidebar's menu button and the line round the work area and chat, measured at #1C1E21, #16191B and #2B2B2B: "please make them same color. please remove transparency from these lines so they have consistent color. i like this one #1C1E21 but make it 0 saturation." Every frame line Ghostex draws (the work area card's border, the floating sidebar's edge and border, the rail's divider beside the docked sidebar, the Linux window's frame) takes one opaque colour, #1E1E1E in dark mode and #E5E5E5 in light mode (what the light divider showed over the light work area), under glass, art and opaque themes alike, so it looks the same whatever lies behind it. The Dividers theme role (6% ink in every built-in theme) no longer paints these lines; it still paints the lines between panes. Supersedes, for these lines, the faint see-through glass divider (CDXC:Theming 2026-09-23 on `glass_divider`) and the card's 6% ink border (CDXC:Workarea 2026-11-05 on `WORK_AREA_FRAME_MARGIN`). Asked whether the line along the macOS window's top, which macOS draws itself, should stay or be matched (Q972), the user chose "Try to match it": Ghostex paints `FRAME_LINE_MAC_TOP_UNDERLAY_RGB` under it.
+/// SEE-ALSO: `work_area_frame_border_color` in helpers/work_area_frame.rs, and its web stand-in in apps/gpui-web/src/app/helpers/web.rs.
+pub(crate) const FRAME_LINE_DARK_RGB: u32 = 0x1e1e1e;
+
+/// The window frame's lines in light mode (`FRAME_LINE_DARK_RGB`).
+pub(crate) const FRAME_LINE_LIGHT_RGB: u32 = 0xe5e5e5;
+
+/// macOS, dark mode, outside full screen: the colour of the window's outer point rows and
+/// columns (top, left, right, bottom), under the light edge line macOS draws over them, so the
+/// two mix to about `FRAME_LINE_DARK_RGB`.
+///
+/// CDXC:Workarea 2026-12-09 WHY:
+/// macOS draws its line over the window's own top row as white at about 8.5% (measured on the user's picture: #1D1F21 over #06080B and #1F2023 over #0B0D10, 8% to 9%), so Ghostex cannot make it opaque, only choose what lies under it. Neutral #090909 under 8.5% white comes out at #1E1E1E (#1D1D1D to #1F1F1F across the measured range) over glass, art and opaque themes alike. Light mode and full screen get no such line from macOS, so they paint nothing there.
+pub(crate) const FRAME_LINE_MAC_TOP_UNDERLAY_RGB: u32 = 0x090909;
+
 /// How far a rail's invisible grab strip reaches into each neighbouring pane.
 pub(crate) const RESIZE_RAIL_GRAB_REACH: f32 = 4.0;
 
@@ -226,7 +244,8 @@ User: every header button carries the same corner rounding the Quick Actions spl
 had, so the sidebar toggle, Back/Forward, the reveal-session dot, the ⋯ menu and the two panel
 toggles round their hover and active fills exactly like Start / Open / Commit.
 */
-pub(crate) const TITLEBAR_BUTTON_RADIUS: f32 = 7.0;
+pub(crate) const TITLEBAR_BUTTON_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 
 /*
 CDXC:Titlebar 2026-09-19 DECISION:
@@ -457,6 +476,13 @@ pub(crate) const TITLEBAR_ICON_ROCKET: &str = "titlebar/rocket.svg";
 pub(crate) const TITLEBAR_ICON_GIT_PULL_REQUEST: &str = "titlebar/git-pull-request.svg";
 
 pub(crate) const TITLEBAR_ICON_DOWNLOAD: &str = "titlebar/download.svg";
+
+/// The top bar's Update button: a plain down arrow (CDXC:Updates 2026-12-21 in
+/// app/titlebar/titlebar_buttons_misc.rs).
+pub(crate) const TITLEBAR_ICON_UPDATE_BUTTON: &str = "titlebar/arrow-down.svg";
+
+/// The Update button once a downloaded Ghostex release waits for a restart.
+pub(crate) const TITLEBAR_ICON_RESTART_UPDATE: &str = "titlebar/rotate-clockwise.svg";
 
 pub(crate) const TITLEBAR_ICON_WORLD: &str = "titlebar/world.svg";
 
@@ -809,6 +835,9 @@ pub(crate) const BROWSER_ICON_ANNOTATE: &str = "titlebar/pencil.svg";
 
 pub(crate) const BROWSER_ICON_USER_CIRCLE: &str = "titlebar/user-circle.svg";
 
+/// Lend to Agent (app/browser_tab_lend.rs).
+pub(crate) const BROWSER_ICON_LEND: &str = "titlebar/robot.svg";
+
 pub(crate) const BROWSER_ICON_MICROPHONE: &str = "titlebar/microphone.svg";
 
 pub(crate) const BROWSER_ICON_CAMERA: &str = "titlebar/camera.svg";
@@ -986,7 +1015,7 @@ pub(crate) const COMMAND_PANE_TAB_TITLE_FONT_SIZE: f32 = 11.0;
 
 /*
 CDXC:CommandPane 2026-06-25-13:11:
-Native command tabs reveal the inline close affordance only while the owning tab is hovered. Keep the close frame at the native 20px size, 4px from the trailing edge, flat-cornered, and out of tab flex layout so hover does not remeasure the title.
+Native command tabs reveal the inline close affordance only while the owning tab is hovered. Keep the close frame at the native 20px size, 4px from the trailing edge, with the UI scale's small corner (it was flat until the tabs themselves were rounded, CDXC:DesignSystem 2026-12-08), and out of tab flex layout so hover does not remeasure the title.
 */
 pub(crate) const COMMAND_PANE_TAB_CLOSE_SIZE: f32 = 20.0;
 
@@ -995,7 +1024,8 @@ pub(crate) const COMMAND_PANE_TAB_CLOSE_TRAILING_PADDING: f32 = 4.0;
 pub(crate) const COMMAND_PANE_TAB_CLOSE_TOP_OFFSET: f32 =
     (COMMAND_PANE_TAB_BAR_HEIGHT - COMMAND_PANE_TAB_CLOSE_SIZE) / 2.0;
 
-pub(crate) const COMMAND_PANE_TAB_CLOSE_CORNER_RADIUS: f32 = 0.0;
+pub(crate) const COMMAND_PANE_TAB_CLOSE_CORNER_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 
 /*
 CDXC:CommandPane 2026-06-25-14:01:

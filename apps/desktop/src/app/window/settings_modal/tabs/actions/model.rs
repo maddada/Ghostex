@@ -285,8 +285,8 @@ pub(crate) fn ordered_commands(
 
 /// `createSettingsReorderRequestId`.
 pub(crate) fn reorder_request_id(scope: CommandScope) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .unwrap_or_default();
     let millis = now.as_millis();
     let mut noise = (now.as_nanos() as u64) ^ 0x2545_f491_4f6c_dd1d;

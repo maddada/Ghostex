@@ -4,9 +4,10 @@
 //!
 //! CDXC:Sidebar 2026-12-03 DECISION:
 //! User (28 Nov chat features page, Q5428; "Build now" on 3 Dec): "Unpin, park, snooze or archive
-//! shows a short Undo, also on Cmd+Z outside text fields." The notice is the app's own toast at the
-//! bottom of the window, the one the Inbox's Undo uses (options page Q5881, user's pick: "toast"), shown
-//! for 5 seconds. The reverse of each action is worked out in gx-core (sidebar_actions/undo.rs).
+//! shows a short Undo, also on Cmd+Z outside text fields." The notice is the app's own toast, the
+//! one the Inbox's Undo uses (options page Q5881, user's pick: "toast"), shown for 5 seconds beside
+//! the row the action was on (CDXC:AppModal 2026-12-22 in window/toast/placement.rs). The reverse
+//! of each action is worked out in gx-core (sidebar_actions/undo.rs).
 //!
 //! CDXC:Sidebar 2026-12-03 WHY:
 //! - One gesture can be several actions: Park with a tag is a tag then a park, a multi-selection's
@@ -88,6 +89,8 @@ impl crate::GhostexGpuiApp {
         {
             return;
         }
+        // The toast sits beside the row of the last action it undoes.
+        let row = step.sidebar_session_id.clone();
         let Some((id, title)) = STATE.with(|state| {
             let mut state = state.borrow_mut();
             let merges = state
@@ -119,6 +122,7 @@ impl crate::GhostexGpuiApp {
         let run: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx: &mut gpui::App| {
             let _ = app.update(cx, |app, cx| app.run_sidebar_undo(Some(id), cx));
         });
+        self.app_toast_rows.insert(TOAST_ID.to_string(), row);
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 id: TOAST_ID.to_string(),

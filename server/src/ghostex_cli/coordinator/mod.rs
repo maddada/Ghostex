@@ -2,7 +2,10 @@ mod acknowledge_threads;
 mod board;
 mod coming_pages;
 mod command;
+mod control;
 mod delivery;
+mod handoff;
+mod import;
 mod item;
 mod item_page;
 mod playbook;
@@ -13,6 +16,7 @@ mod sleep_threads;
 mod status;
 mod thread_account;
 mod threads;
+mod upgrade;
 mod usage_room;
 mod work_pick;
 

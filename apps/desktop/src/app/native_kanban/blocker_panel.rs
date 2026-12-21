@@ -150,7 +150,7 @@ impl GhostexGpuiApp {
                             div()
                                 .text_size(px(12.0))
                                 .text_color(p.danger)
-                                .child(message),
+                                .child(crate::app::screenshot_mode::masked_string(message)),
                         )
                     }),
             )
@@ -171,7 +171,7 @@ impl GhostexGpuiApp {
         let (display_id, title, lane) = match ticket {
             Some(ticket) => (
                 ticket.display_id.clone(),
-                ticket.issue.title.clone(),
+                crate::app::screenshot_mode::masked_string(ticket.issue.title.clone()),
                 Some(board_status_label(
                     &ticket.board_status,
                     &self.native_kanban.columns,
@@ -199,7 +199,7 @@ impl GhostexGpuiApp {
             .pl(px(10.0))
             .pr(px(4.0))
             .py(px(4.0))
-            .rounded(px(8.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .bg(p.card)
             .border_1()
             .border_color(p.border)
@@ -292,7 +292,7 @@ impl GhostexGpuiApp {
             .gap(px(8.0))
             .px(px(10.0))
             .py(px(5.0))
-            .rounded(px(8.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -313,7 +313,9 @@ impl GhostexGpuiApp {
                     .truncate()
                     .text_size(px(13.0))
                     .text_color(p.foreground)
-                    .child(ticket.issue.title.clone()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        ticket.issue.title.clone(),
+                    )),
             )
             .child(
                 div()

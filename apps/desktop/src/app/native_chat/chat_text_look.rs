@@ -25,7 +25,7 @@ pub(crate) const PROSE_SIZE: f32 = 14.0;
 pub(crate) const PROSE_LINE_HEIGHT: f32 = 22.75;
 
 /// The user's message bubble, before the zoom.
-pub(crate) const USER_BUBBLE_RADIUS: f32 = 16.0;
+pub(crate) const USER_BUBBLE_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_CHAT;
 pub(crate) const USER_BUBBLE_PADDING: f32 = 12.0;
 
 /// How far the bubble's fill steps off the chat background: toward white in dark mode, toward black

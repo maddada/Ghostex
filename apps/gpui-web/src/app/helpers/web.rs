@@ -120,10 +120,15 @@ pub(crate) fn apply_frosted_tooltip_blur(_window: &gpui::Window) {}
 /// The sidebar's tint over an art theme's artwork (the desktop's `sidebar_glass_tint`).
 pub(crate) fn sidebar_glass_tint() -> gpui::Hsla {
     crate::app::helpers::space_tinted(
-        crate::app::helpers::titlebar_background()
-            .opacity(crate::app::helpers::window_art_sidebar_alpha()),
+        sidebar_glass_base(),
         crate::app::helpers::SpaceTintPart::Chrome,
     )
+}
+
+/// [`sidebar_glass_tint`] before the selected Space's colour (the desktop's `sidebar_glass_base`).
+pub(crate) fn sidebar_glass_base() -> gpui::Hsla {
+    crate::app::helpers::titlebar_background()
+        .opacity(crate::app::helpers::window_art_sidebar_alpha())
 }
 
 /// The work area's tint over an art theme's artwork (the desktop's `workspace_column_background`).
@@ -150,16 +155,6 @@ pub(crate) fn sidebar_chrome_fill(glass: bool, angle: f32) -> gpui::Background {
     } else {
         crate::app::helpers::sidebar_chrome_gradient_fill(angle)
     }
-}
-
-/// The line between the rail and the docked sidebar: the desktop's colour with glass off
-/// (helpers/sidebar/env_and_bridge.rs), or the Dividers theme role when it is set.
-pub(crate) fn sidebar_divider_line_color() -> gpui::Hsla {
-    crate::app::helpers::theme_role_or(
-        "divider",
-        crate::app::helpers::chrome_uses_light_appearance(),
-        crate::app::helpers::chrome_color(0x252525, 0xd4d4d4).into(),
-    )
 }
 
 /// A page has no window glass, so an in-window surface keeps its colour (the desktop's
@@ -329,34 +324,29 @@ pub(crate) fn apply_settings_theme_colours() {
         Ordering::Relaxed,
     );
     crate::app::helpers::refresh_window_art(object);
+    // The panels' slide speed (Settings > Window & Layout), which the floating sidebar slides at.
+    crate::app::panel_motion::refresh_panel_motion_speed(object);
 }
 /// The browser has no remote machine settings to name in a hook-install toast.
 pub(crate) fn gpui_remote_machine_name_from_settings(_machine_id: &str) -> Option<String> {
     None
 }
-/// The browser draws no work area frame and no traffic lights, so the sidebar toggle keeps the edge
-/// strip's x (the desktop's `sidebar_toggle_leading_x` in helpers/work_area_frame.rs adds the
-/// frame's gutter and the macOS lights' reserve).
-pub(crate) fn sidebar_toggle_leading_x(_lights_reserved: bool) -> f32 {
-    crate::app::consts::SIDEBAR_TOGGLE_LEADING_X
+/// A page cuts no terminals out of the work area's tint (the desktop's helpers/terminal_glass.rs), so
+/// the card's notch has nothing to leave out of it.
+pub(crate) fn terminal_glass_leave_out(
+    _window: &gpui::Window,
+    _parts: &[gpui::Bounds<gpui::Pixels>],
+) {
 }
-/// The desktop frame's gutter (helpers/work_area_frame.rs). The browser draws no frame, so the
-/// sidebar never reads it there (`native_sidebar_right_gutter`).
-pub(crate) const WORK_AREA_FRAME_MARGIN: f32 = 6.0;
-/// The desktop card's border and radii (helpers/work_area_frame.rs), for the Floating sidebar card
-/// the browser never draws (`floating_sidebar_layout`).
-pub(crate) const WORK_AREA_FRAME_BORDER: f32 = 1.0;
-pub(crate) const WORK_AREA_FRAME_RADIUS: f32 = 16.5 - WORK_AREA_FRAME_MARGIN;
-pub(crate) const WORK_AREA_FRAME_INNER_RADIUS: f32 =
-    WORK_AREA_FRAME_RADIUS - WORK_AREA_FRAME_BORDER;
-/// The browser draws no work area frame, so the sidebar is never the desktop's floating card
-/// (`windowLayout`, helpers/work_area_frame.rs) and sits flush beside the work area.
-pub(crate) fn floating_sidebar_layout() -> bool {
-    false
-}
-/// The desktop card's hairline (helpers/work_area_frame.rs), unused while the browser draws no card.
-pub(crate) fn work_area_frame_border_color() -> gpui::Hsla {
-    crate::app::helpers::sidebar_divider_line_color()
+
+/// The window's outermost fill (the desktop's `window_shell_background` in helpers/window_glass.rs):
+/// clear over an art theme's artwork, which the page paints itself, the work area's colour otherwise.
+pub(crate) fn window_shell_background() -> gpui::Hsla {
+    if window_glass_active() {
+        gpui::transparent_black()
+    } else {
+        workspace_background_color()
+    }
 }
 
 /// The work area's colour (the desktop's `workspace_background_color` in helpers/project/colors.rs).
@@ -366,4 +356,9 @@ pub(crate) fn workspace_background_color() -> gpui::Hsla {
             as u32,
     )
     .into()
+}
+
+/// Whether a remote machine's SSH tunnel is waiting for its password (desktop `helpers/remote/ssh_connection_share.rs`). The page opens no tunnels.
+pub(crate) fn gpui_remote_ssh_sign_in_needed(_remote_machine_id: &str) -> bool {
+    false
 }

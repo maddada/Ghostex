@@ -327,6 +327,12 @@ fn live_session_rows_with_caller(
             // An explicit RPC refusal (e.g. HTTP 401 for a revoked or invalid session token) will
             // not recover by retrying; only wait out connection/restart errors.
             Err(error @ CliError::Rpc { .. }) => return Err(error),
+            // Codex's sandbox never lets it through, and the error says what to do.
+            Err(error @ CliError::Connection(_))
+                if crate::ghostex_cli::codex_shell::in_sandbox_without_network() =>
+            {
+                return Err(error)
+            }
             Err(error) if Instant::now() >= deadline => {
                 return Err(CliError::Other(format!(
                     "gxserver did not answer, so your own identity for the message header could not be read: {error} It may be restarting; try again in a few seconds."

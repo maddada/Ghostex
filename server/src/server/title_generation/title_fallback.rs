@@ -124,6 +124,9 @@ fn title_fallback_eligible(session: &Value) -> bool {
     title_source.as_deref() == Some("placeholder")
         || is_terminal_auto_working_directory_title(session)
         || is_generic_agent_session_title(Some(agent), read_session_text(session, "title").as_deref())
+        || read_session_text(session, "title")
+            .as_deref()
+            .is_some_and(crate::agents::is_shell_warning_title)
         // Claude names a session only through `custom-title`, so a title the terminal alone set
         // (a relaunch's shell title, #664) is not a name Claude gave it.
         || (agent == "claude"
@@ -134,6 +137,13 @@ fn title_fallback_eligible(session: &Value) -> bool {
 
 /// Names the session if it still needs a name; answers whether to try again on a later prompt.
 async fn run_agent_title_fallback(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    // Off: name nothing now, and try again on a later prompt in case it is turned back on (see
+    // CDXC:SessionTitles 2026-12-09 DECISION on `quick_tasks_off` in title_command.rs).
+    if quick_tasks_off_here(&state.paths)
+        || !background_job_enabled_here(&state.paths, BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY)
+    {
+        return true;
+    }
     let (session, project_path) = {
         let Ok(db) = open_gxserver_database(&state.paths) else {
             return false;

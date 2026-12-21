@@ -22,7 +22,7 @@
 
 Give it the goal once. It keeps every piece of work in the Work panel, sorted by what needs you, what is blocked and what is moving.
 
-![A coordinator starting a thread for each piece of work and reporting back](media/readme/gx-readme-delegate.png)
+![A Live page with three invite designs in tabs, each drawn as the app's real Members page](media/readme/gx-readme-page-invite.png)
 
 **Choices come as Live pages.**
 
@@ -34,7 +34,7 @@ Three options, the recommended one marked. Pick one and the agent gets your answ
 
 "Show me options" gets you three designs drawn at the phone's real size, with how many taps each takes and how long it takes to build.
 
-![A Live page with three plans for splitting work across agents and computers](media/readme/gx-readme-page-offline.png)
+![A coordinator starting a thread for each piece of work and reporting back](media/readme/gx-readme-delegate.png)
 
 **The coordinator hands the work to threads and reports back.**
 
@@ -46,7 +46,7 @@ Each piece gets its own thread in its own worktree, on any agent and any of your
 
 Pages to answer, questions with a recommended answer, blocked work and to-dos. Answer most of them in one click, right from the list.
 
-![A Live page with three invite designs in tabs, each drawn as the app's real Members page](media/readme/gx-readme-page-invite.png)
+![A Live page with three plans for splitting work across agents and computers](media/readme/gx-readme-page-offline.png)
 
 **Plans you can see before they run.**
 
@@ -94,7 +94,7 @@ Projects, coordinators and their threads in one list. Boosts ask the agent to an
 
 Themes, artwork, and how much each screen shows: Chill, Regular or Advanced.
 
-**Also in the box:** an on-demand VS Code editor · remote computers over Easy Connect or SSH · Claude and Codex usage with account switching · worktrees, splits and spaces · automations (scheduled prompts) with menu bar and sound notifications · optional plugins such as the Kanban board.
+**Also in the box:** an on-demand VS Code editor · remote computers over Easy Connect or SSH · Claude and Codex usage with account switching · worktrees, splits and spaces · automations (scheduled prompts) with menu bar and sound notifications · optional extensions such as the Beads board.
 
 ## Works with your agent
 
@@ -132,7 +132,7 @@ winget install --id maddada.Ghostex --exact
 
 The PowerShell [script](tooling/install/install.ps1) downloads the installer for your PC from GitHub, checks it against GitHub's SHA-256 digest, and runs it, so Windows shows no SmartScreen prompt.
 
-Agents run in native PowerShell by default. Prefer Linux? Switch to WSL in Settings → General → Terminal → Windows Environment. Updates arrive automatically.
+Agents run in native PowerShell by default. Prefer Linux? Switch to WSL in Settings → Terminal → Windows environment. Updates arrive automatically.
 
 </details>
 
@@ -153,7 +153,7 @@ chmod +x ghostex-*-linux-x64.AppImage
 ./ghostex-*-linux-x64.AppImage
 ```
 
-ARM64 packages are on the [release page](https://github.com/maddada/Ghostex/releases/latest). To update an AppImage, download the new one and open it. Without FUSE the AppImage says "Cannot mount AppImage": install your distribution's `fuse3` package, or start it with `--appimage-extract-and-run`.
+ARM64 packages are on the [release page](https://github.com/maddada/Ghostex/releases/latest). An AppImage can download and install its own updates from Settings → Updates. Without FUSE the AppImage says "Cannot mount AppImage": install your distribution's `fuse3` package, or start it with `--appimage-extract-and-run`.
 
 Ghostex offers to install Chromium the first time you open the browser or code editor.
 
@@ -163,7 +163,7 @@ Ghostex offers to install Chromium the first time you open the browser or code e
 
 **iPhone:** [Get it on the App Store](https://apps.apple.com/app/id6771707394)
 
-**Android:** [Download the APK](https://github.com/maddada/Ghostex/releases/latest/download/ghostex-android.apk)
+**Android:** [Get it on Google Play](https://play.google.com/store/apps/details?id=io.ghostex) · [Download the APK](https://github.com/maddada/Ghostex/releases/latest/download/ghostex-android.apk)
 
 Pair the phone app with Ghostex on your computer using Easy Connect, or use your existing Tailscale tailnet.
 
@@ -171,7 +171,7 @@ Pair the phone app with Ghostex on your computer using Easy Connect, or use your
 
 Ghostex sends minimal, anonymous usage telemetry (event counts, OS/version, and closed-enum feature usage) through your local `gxserver` to PostHog using a random per-install UUIDv4 to help us continue supporting and building Ghostex. It never sends prompts, replies, code, file paths, project names, credentials, third-party account IDs, custom CLI/tool names, custom extension names, or custom Boost names (unknown agents, local extensions, and custom Boosts report only `"custom"` or bucketed counts). PostHog derives country-only GeoIP on ingest and discards raw client IP addresses. On brand-new installs, nothing leaves your machine until first-run onboarding completes or is skipped, and daily/weekly events are strictly activity-gated so an idle daemon never phones home.
 
-Turning off the analytics switch in Onboarding Step 2 or **Settings > About** (`"analyticsEnabled": false`) stops all usage and feature tracking immediately, discards the full-analytics install ID, and sends only an anonymous weekly active install count using a fresh random UUIDv4 unlinked to the previous ID (only when used that week). Setting `DO_NOT_TRACK=1`, `GHOSTEX_TELEMETRY_DISABLED=1`, or `--no-analytics` stops even that completely (0 events ever). See [ANALYTICS.md](ANALYTICS.md) for the complete list of every event and property, plus **Settings > About > View what's sent** or `GHOSTEX_TELEMETRY_DEBUG=1` to inspect live payloads.
+Turning off the analytics switch on the last setup screen or in **Settings > About** (`"analyticsEnabled": false`) stops all usage and feature tracking immediately, discards the full-analytics install ID, and sends only an anonymous weekly active install count using a fresh random UUIDv4 unlinked to the previous ID (only when used that week). Setting `DO_NOT_TRACK=1`, `GHOSTEX_TELEMETRY_DISABLED=1`, or `--no-analytics` stops even that completely (0 events ever). See [ANALYTICS.md](ANALYTICS.md) for the complete list of every event and property, plus **Settings > About > View what's sent** or `GHOSTEX_TELEMETRY_DEBUG=1` to inspect live payloads.
 
 ## Community
 
@@ -179,7 +179,6 @@ Turning off the analytics switch in Onboarding Step 2 or **Settings > About** (`
 
 ## Ghostex builds on open source work from these projects and communities:
 
-- [T3code](https://github.com/pingdotgg/t3code)
 - [Ghostty](https://github.com/ghostty-org/ghostty) and [Zed / GPUI](https://github.com/zed-industries/zed) for the terminal and native shell
 - [CEF](https://github.com/chromiumembedded/cef) for embedded Chromium panes
 - [Trycua](https://github.com/trycua/cua) for built-in Computer Use
@@ -234,5 +233,9 @@ Ask the agent to create one for you at any time! This and Coordinators are the 2
 ![Pairing the phone app, then sessions and a chat on the phone](media/readme/gx-phone.webp)
 
 </details>
+
+## Credits
+
+- The Storage extension's disk scanner is built on [disktree](https://github.com/tobi/disktree) by Tobi Lütke, MIT License.
 
 Free and open source under the [MIT License](LICENSE).

@@ -257,9 +257,9 @@ impl NativeChatView {
                 .flex_col()
                 .gap(px(1.0 * s))
                 .p(px(4.0 * s))
-                .map(|body| super::cards::SINGLE_LINE_CARD.open_body(body, p))
                 .children(rows)
                 .into_any_element();
+            let body = self.card_fold_body(&key, body, p, cx);
             column = column.child(self.disclosure_body_motion(&key, motion, 0.0, body));
         }
         Some(column.into_any_element())
@@ -376,10 +376,14 @@ impl NativeChatView {
             .h(px(shape.header_height(s)))
             .min_w_0()
             .chat_cursor_pointer()
+            .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), open, cx)
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(toggle_key.clone(), open, row, cx)
+                })
+            })
             .child(tile)
             .child(
                 div()
@@ -468,7 +472,7 @@ impl NativeChatView {
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .text_size(px(9.5 * s))
+                    .text_size(px(11.0 * s))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(p.foreground.opacity(0.75))
                     .child(format!("+{more}")),
@@ -578,13 +582,18 @@ impl NativeChatView {
             } else {
                 super::cards::SINGLE_LINE_CARD.header_height(s)
             }))
-            .when(line, |this| this.rounded(px(8.0 * s)))
+            .when(line, |this| {
+                this.rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
+            })
             .min_w_0()
             .chat_cursor_pointer()
             .hover(move |style| style.bg(hover))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.toggle_marker_disclosure(toggle_key.clone(), open, cx)
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_marker_disclosure(toggle_key.clone(), open, row, cx)
+                })
+            })
             .child(stack)
             .child(title_element)
             .child(div().flex_1())
@@ -601,7 +610,7 @@ impl NativeChatView {
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
                         .text_color(p.muted)
                         .child("\u{b7}"),
                 )
@@ -610,7 +619,7 @@ impl NativeChatView {
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
                         .text_color(p.muted)
                         .child(time),
                 )
@@ -783,12 +792,13 @@ impl NativeChatView {
             .py(px(6.0 * s))
             .min_h(px(34.0 * s))
             .min_w_0()
-            .rounded(px(8.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
             .when(has_detail, |this| {
+                let row = self.current_disclosure_row();
                 this.chat_cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
+                        view.toggle_marker_disclosure(toggle_key.clone(), expanded, row, cx)
                     }))
             })
             .child(tool_icon(entry, ROW_ICON, false, p))

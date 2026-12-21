@@ -1,28 +1,49 @@
 use super::*;
 
-/// CDXC:Browser 2026-09-08 DECISION:
-/// User: replace the three new-tab/split options in the Browser overflow menu with System, Light, and Dark appearance detection, defaulting to System.
+/// CDXC:Browser 2026-12-09 DECISION:
+/// The user: "call them and order them like this: Match theme <- Default ..., Light, Dark" (no System: Ghostex set to System already gives the system look). The Browser overflow menu's Appearance offers exactly Match theme (the default; pages get the look of Ghostex's own light or dark theme), Light and Dark, and a saved System choice loads as Match theme. `System` stays only for app pages that follow the OS. Supersedes the 2026-12-08 four-option menu.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum BrowserPageAppearance {
     #[default]
+    MatchGhostex,
     System,
     Light,
     Dark,
 }
 
 impl BrowserPageAppearance {
-    pub(crate) const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+    pub(crate) const ALL: [Self; 3] = [Self::MatchGhostex, Self::Light, Self::Dark];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Self::MatchGhostex => "Match theme",
             Self::System => "System",
             Self::Light => "Light",
             Self::Dark => "Dark",
         }
     }
 
+    /// The value saved in `gpui-browser-appearance.json`.
+    fn stored_value(self) -> &'static str {
+        match self {
+            Self::MatchGhostex => "ghostex",
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
     pub(crate) fn media_value(self) -> Option<&'static str> {
         match self {
+            Self::MatchGhostex => Some(
+                if crate::app::helpers::CHROME_LIGHT_APPEARANCE
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    "light"
+                } else {
+                    "dark"
+                },
+            ),
             Self::Light => Some("light"),
             Self::Dark => Some("dark"),
             #[cfg(target_os = "macos")]
@@ -37,7 +58,8 @@ impl BrowserPageAppearance {
     }
 }
 
-/// Whether Browser pages are in dark mode: the menu's Light or Dark, or what System resolves to.
+/// Whether Browser pages are in dark mode: the menu's Light or Dark, or what Match theme or
+/// System resolves to.
 /// Outside macOS Chromium reads the desktop's setting itself on System (see `apply_page_color_scheme`),
 /// so this takes the desktop appearance the app reads for its own System theme.
 pub(crate) fn browser_pages_use_dark_mode() -> bool {
@@ -67,7 +89,7 @@ fn load_browser_page_appearance() -> BrowserPageAppearance {
     {
         Some("light") => BrowserPageAppearance::Light,
         Some("dark") => BrowserPageAppearance::Dark,
-        _ => BrowserPageAppearance::System,
+        _ => BrowserPageAppearance::MatchGhostex,
     }
 }
 
@@ -81,7 +103,7 @@ pub(crate) fn set_browser_page_appearance(
     let path = preference_path();
     std::fs::create_dir_all(path.parent().expect("browser appearance state directory"))?;
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-    let value = serde_json::json!({ "appearance": appearance.label().to_ascii_lowercase() });
+    let value = serde_json::json!({ "appearance": appearance.stored_value() });
     std::fs::write(&temporary, value.to_string())?;
     std::fs::rename(&temporary, &path)?;
     BROWSER_PAGE_APPEARANCE.with(|current| current.set(appearance));

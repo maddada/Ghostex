@@ -35,7 +35,7 @@ impl NativeChatView {
             .rounded(px(5.0 * p.scale))
             .hover(|style| style.bg(p.border))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(
                 gpui::svg()
@@ -50,27 +50,43 @@ impl NativeChatView {
         self.submit(if queued { "queue" } else { "send" }, window, cx);
     }
 
-    /// `mode` is `send`, `queue`, `compact`, or `interrupt` for interrupt and send (a send the core
+    /// `mode` is `send`, `sendNow` (the explicit menu override), `queue`, `compact`, or `interrupt` for interrupt and send (a send the core
     /// marks to stop the agent's running turn first).
     ///
     /// CDXC:Drafts 2026-11-25 WHY:
     /// GitHub #754: Enter on a new coordinator's first message sent the guide line plus the typed words under the revision the typed words were already saved at, and gxserver refuses one revision saved with two texts ("Two editors changed the same draft revision"), so the message was not sent. That text goes as the draft's next revision, as the core does for text it rewrites (`composer/send.rs`).
     pub(crate) fn submit(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let requested = mode;
+        let send_now = mode == "sendNow" || (mode == "send" && self.compact_prompt_open());
         let (mode, interrupt) = match mode {
+            "sendNow" => ("send", false),
             "interrupt" => ("send", true),
             mode => (mode, false),
         };
         // One line per send, always kept (send_watch.rs).
         self.log_send(mode, interrupt);
         if !self.composer_ready {
+            // A user who starts typing and presses Enter immediately in a staged new session
+            // should not lose their send while the session binds and `composerInit` lands.
+            let has_content = !self.draft.trim().is_empty()
+                || self.attachments_on_their_way()
+                || (self.draft_coordinator_mode && mode == "send");
+            if has_content {
+                self.held_send = Some(requested.to_owned());
+                cx.notify();
+            }
             return;
         }
         // Pictures whose upload failed go up again, and this send takes them along
         // (composer_attach.rs, issue #618 Q3274 A).
         self.retry_failed_uploads(cx);
+        // A pasted picture's stand-in that nothing uploads any more (a draft kept from an earlier
+        // run) never goes as words alone (composer_attach.rs).
+        if self.refuse_send_for_lost_stand_ins(cx) {
+            return;
+        }
         // A paste whose clipboard is still being read: the message waits for its tile
         // (composer_attach.rs).
-        let requested = if interrupt { "interrupt" } else { mode };
         if self.hold_send_for_attachments(requested, cx) {
             return;
         }
@@ -107,7 +123,7 @@ impl NativeChatView {
             return;
         }
         // Long chats whose prompt cache expired offer to compact first (compact_prompt.rs, Q4396).
-        if self.hold_compact_before_send(mode, interrupt, cx) {
+        if requested != "sendNow" && self.hold_compact_before_send(mode, interrupt, cx) {
             return;
         }
         let next_id = match crate::app::helpers::gpui_random_uuid_string() {
@@ -135,34 +151,22 @@ impl NativeChatView {
         let original_draft = self.draft.clone();
         self.close_maximized(cx);
         self.pending_send = true;
-        let skill_only_start = starting_coordinator && self.draft.trim().is_empty();
+        let opening = self
+            .coordinator_control
+            .as_ref()
+            .and_then(|v| v["firstRequest"].as_str())
+            .unwrap_or("")
+            .trim();
+        let skill_only_start =
+            starting_coordinator && self.draft.trim().is_empty() && opening.is_empty();
         let outgoing_text = if starting_coordinator {
             self.draft_coordinator_mode = false;
             let guide = ghostex_gx_chat_core::composer::skill_invocation::COORDINATOR_GUIDE_LINE;
-            if pending_target.is_none() {
-                let remote = self.config.remote.clone();
-                let project_id = self.config.project_id.clone();
-                let session_id = self.config.session_id.clone();
-                let promote_params = json!({
-                    "projectId": project_id,
-                    "sessionId": session_id,
-                    "goal": "",
-                    "forDraft": true,
-                    "skillOnlyStart": skill_only_start,
-                });
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ =
-                            super::rpc::request(remote, "/api/promoteCoordinator", &promote_params)
-                                .await;
-                    })
-                    .detach();
-            }
-            if skill_only_start {
-                guide.to_string()
-            } else {
-                format!("{guide}\n\n{}", self.draft)
-            }
+            [guide, opening, self.draft.as_str()]
+                .into_iter()
+                .filter(|s| !s.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
         } else {
             self.draft.clone()
         };
@@ -172,6 +176,9 @@ impl NativeChatView {
         let mut submission = json!({"type":mode,"text":outgoing_text,"interrupt":interrupt,
             "sendRequestId":send_request_id,"clearArm":true,
             "draftVersion":{"draftId":self.draft_id,"revision":revision}});
+        if send_now {
+            submission["sendNow"] = json!(true);
+        }
         // The pictures still on their way go where the caret is, as a paste that lands writes
         // them (packages/gx-chat-core/src/composer/attaching.rs).
         if pictures {
@@ -182,6 +189,15 @@ impl NativeChatView {
                 .unwrap_or(self.draft.len());
             submission["caret"] = json!(super::byte_offset_to_utf16_clamped(&self.draft, caret));
             self.paste_tiles.claim_all();
+            // An upload whose stand-in the user deleted before Enter stays out of the message
+            // (composer_attach.rs).
+            let dropped: Vec<u64> = self
+                .uploading_stand_ins
+                .iter()
+                .filter(|(_, token)| !self.has_stand_in(*token))
+                .map(|(paste, _)| *paste)
+                .collect();
+            self.dropped_uploads.extend(dropped);
         }
         self.draft.clear();
         self.draft_id = next_id;
@@ -191,7 +207,9 @@ impl NativeChatView {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
         cx.emit(super::state::NativeChatEvent::DraftState(true));
-        self.follow_tail_for_send(mode);
+        if send_now || interrupt || self.snapshot["sendWillQueue"] != true {
+            self.follow_tail_for_send(mode);
+        }
         if let Some(target) = pending_target
             && let Some(app) = self.config.app.as_ref().and_then(|app| app.upgrade())
         {
@@ -245,6 +263,7 @@ impl NativeChatView {
                 agent_effort,
                 starting_coordinator,
                 skill_only_start,
+                coordinator_control: self.coordinator_control.clone(),
                 send_request_id,
                 submission,
                 original_draft,
@@ -255,6 +274,50 @@ impl NativeChatView {
                     app.gx_store_commit_pending_draft_send(view, pending_send, cx);
                 });
             });
+            return;
+        }
+        if starting_coordinator {
+            // Install the reviewed controls before the agent can read its first instructions.
+            if self.config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && self.config.remote.is_none()
+            {
+                self.restore_failed_pending_send(&send_request_id, &original_draft, true, cx);
+                self.error = Some("Connect to this computer before starting a coordinator.".into());
+                return;
+            }
+            let remote = self.config.remote.clone();
+            let params = json!({"projectId":self.config.project_id,"sessionId":self.config.session_id,"forDraft":true,"skillOnlyStart":skill_only_start,"control":self.coordinator_control});
+            cx.spawn(async move |chat, cx| {
+                let reply = cx
+                    .background_executor()
+                    .spawn(async move {
+                        super::rpc::request(remote, "/api/promoteCoordinator", &params).await
+                    })
+                    .await;
+                let _ = chat.update(cx, |this, cx| match reply {
+                    Err(e) => {
+                        this.restore_failed_pending_send(
+                            &send_request_id,
+                            &original_draft,
+                            true,
+                            cx,
+                        );
+                        this.error = Some(
+                            e["message"]
+                                .as_str()
+                                .unwrap_or("Could not start the coordinator.")
+                                .to_string(),
+                        );
+                    }
+                    Ok(_) => {
+                        this.coordinator_control = None;
+                        this.invoke(submission.clone(), cx);
+                        this.watch_send(send_request_id, submission, cx);
+                        crate::app::native_sidebar::github_star::note_prompt_sent();
+                    }
+                });
+            })
+            .detach();
             return;
         }
         self.invoke(submission.clone(), cx);
@@ -394,17 +457,17 @@ impl NativeChatView {
                 this.child(
                     div()
                         .absolute()
-                        .top(px(0.0))
-                        .right(px(0.0))
-                        .size(px(if dot { 6.0 } else { 12.0 } * p.scale))
+                        .top(px(if dot { 0.0 } else { -1.0 } * p.scale))
+                        .right(px(if dot { 0.0 } else { -1.0 } * p.scale))
+                        .size(px(if dot { 6.0 } else { 14.0 } * p.scale))
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded_full()
                         .bg(p.foreground)
                         .text_color(p.background)
-                        .text_size(px(9.0 * p.scale))
-                        .line_height(px(9.0 * p.scale))
+                        .text_size(px(11.0 * p.scale))
+                        .line_height(px(11.0 * p.scale))
                         .child(badge),
                 )
             })
@@ -433,7 +496,7 @@ impl NativeChatView {
                     "dictate" => Some("toggleDictation"),
                     _ => None,
                 };
-                gpui_component::tooltip::Tooltip::new(label)
+                crate::app::screenshot_mode::tooltip(label)
                     .keys(hotkey_chord(hotkey_id))
                     .build(window, cx)
             })
@@ -612,8 +675,20 @@ impl NativeChatView {
             ghostex_gx_chat_core::questions::notice_tone::is_error_terminal_notice(
                 &self.snapshot["terminalNotice"],
             );
+        // A selection made inside a card maps back to its real text there (selection_bar.rs).
+        let card_scope = |id: &str, parts: &[&str], snapshot: &Value| {
+            let mut scope = serde_json::Map::new();
+            scope.insert("id".into(), Value::String(id.into()));
+            for part in parts {
+                scope.insert((*part).into(), snapshot[*part].clone());
+            }
+            std::sync::Arc::new(Value::Object(scope))
+        };
         let rendered_notice = if approval_in_dock != "notice" {
-            self.render_notice(p, window, cx)
+            self.render_notice(p, window, cx).map(|notice| {
+                let scope = card_scope("card:notice", &["terminalNotice"], &self.snapshot);
+                self.selection_scope_row(&scope, notice, cx)
+            })
         } else {
             None
         };
@@ -676,6 +751,10 @@ impl NativeChatView {
         if let Some(prompt) = (approval_in_dock != "prompt")
             .then(|| self.render_prompt(p, window, cx))
             .flatten()
+            .map(|prompt| {
+                let scope = card_scope("card:prompt", &["prompt", "questionCard"], &self.snapshot);
+                self.selection_scope_row(&scope, prompt, cx)
+            })
         {
             if self.snapshot["prompt"]["kind"] == "question" {
                 // The question replaces the box and the dock, so the status keeps its own bar.
@@ -717,8 +796,10 @@ impl NativeChatView {
         // please". The gaps stay the stack's own.
         let dock_shown = dock.is_some();
         let has_errors = !errors.is_empty();
+        let extension_slots = self.render_chat_extension_slot_strip(p, window, cx);
         footer = footer
             .children(errors)
+            .children(extension_slots)
             .children(dock)
             .children(working_card.take());
         self.sync_files_links_menu(window, cx);
@@ -737,9 +818,11 @@ impl NativeChatView {
         }
         let model = text(&self.snapshot["optionLabels"], "model");
         let effort = text(&self.snapshot["optionLabels"], "options");
-        let measurement = self.composer_measurement(p, window, cx);
+        let measurement = (!collapsed).then(|| self.composer_measurement(p, window, cx));
         let composer_bounds = self.composer_bounds.clone();
         let chat = cx.weak_entity();
+        let watch_suggestions =
+            self.suggestion_popup_open() || self.snapshot["suggestions"]["open"] == true;
         let suggestion_anchor = gpui::canvas(
             move |bounds, _, cx| {
                 // The card's left and right edges under the top of the panels stacked on it, which
@@ -751,7 +834,7 @@ impl NativeChatView {
                     ),
                     _ => bounds,
                 };
-                if composer_bounds.replace(bounds) != bounds {
+                if composer_bounds.replace(bounds) != bounds && watch_suggestions {
                     let chat = chat.clone();
                     cx.defer(move |cx| {
                         let _ = chat.update(cx, |chat, cx| chat.sync_suggestion_window(cx));
@@ -858,6 +941,11 @@ impl NativeChatView {
             })
             .children(first_message_card)
             .children(attachment_previews)
+            .children(if collapsed {
+                None
+            } else {
+                self.secret_tiles(None, p, cx)
+            })
             .children(self.render_queue(p, cx))
             .child(
                 self.with_composer_top_right(
@@ -1017,8 +1105,15 @@ impl NativeChatView {
                     .when(!collapsed && !self.collab_guest(), |this| {
                         this.child(self.render_option_pills(&model, &effort, p, cx))
                     })
+                    // The maximized editor has no top strip.
+                    .when(maximized, |row| {
+                        row.children(
+                            self.control_panel_pill()
+                                .map(|pill| self.chat_pill(&pill, true, p, cx)),
+                        )
+                    })
                     .child(self.render_toolbar(p, cx))
-                    .when(!collapsed, |this| this.child(measurement)),
+                    .children(measurement),
             )
             .when(!maximized, |this| this.child(content_measure));
         // The saved copy's "Updating" line (saved_copy_line.rs).
@@ -1086,7 +1181,7 @@ impl NativeChatView {
                 .min_w_0()
                 .when(!maximized, |this| this.mt(px(lead_in * s)))
                 .child(suggestion_anchor)
-                .rounded(px(22.0 * s))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_CHAT * s))
                 .border_1()
                 .border_color(p.composer_border)
                 // A sidebar session row held over the box shows where its link goes: the box
@@ -1144,6 +1239,23 @@ impl NativeChatView {
         if self.status_line_shown() && !self.collab_guest() {
             footer = footer.child(self.render_context_status(p, cx));
         }
+        // Where the window's toasts sit above this chat (window/toast/placement.rs).
+        let controls_bounds = self.controls_bounds.clone();
+        if maximized {
+            controls_bounds.set(None);
+        } else {
+            footer = footer.child(
+                gpui::canvas(
+                    move |bounds, _, _| controls_bounds.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0(),
+            );
+        }
         // A dock or card disclosure started during this composer render (e.g., expanding the
         // Inbox dock locally while an error banner is shown) needs the next animation frame.
         if self.disclosure_motion.borrow().running() {
@@ -1158,6 +1270,11 @@ impl NativeChatView {
     /// The row the chat box is centred in.
     fn composer_row(&self) -> gpui::Div {
         div().flex().w_full().justify_center().flex_shrink_0()
+    }
+
+    /// The frame the window's toasts sit above: the chat's controls as last laid out.
+    pub(crate) fn toast_anchor_bounds(&self) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.controls_bounds.get()
     }
 }
 

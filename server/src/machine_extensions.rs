@@ -9,7 +9,7 @@
 //!   file holds it, then answers the status.
 //!
 //! CDXC:Extensions 2026-11-21 WHY:
-//! Main Hub's and CLIProxyAPI's switches are user-only: `ghostex settings set` and `updateSettingsPatch` refuse them for every API caller (settings_agent_writable.rs), so a headless server's Main Hub could never be turned on (GitHub #695). GBots' switch is not: agents may turn it on through those routes, as decided on 10 Nov, and it only matters once Main Hub is on; it is here so the picked computer's GBots card works. This route changes only these three, and only for the owner's own apps on this computer's token: the owner session (`gxo_`) or the token file, which is what a desktop connected through Settings > Remote holds here. An agent's session token and a paired phone (it has no Extensions page) reach this handler and are refused here, with a security-log entry. A Collab guest and an extension are stopped earlier by their own allow-lists (collab_shim/registry.rs, the extension registry), with no entry here; this handler would refuse them too. The token file is the same door the user's own terminal uses, so an agent that bypasses its session token to read it is outside what this check can tell apart, as for every other owner-device route. Since 2026-12-03 (the DECISION below) the `ghostex` CLI uses this route too, the token file from a Ghostex pane is refused, and another computer reaches it through its relay.
+//! Main Hub's and CLIProxyAPI's switches are user-only: `ghostex settings set` and `updateSettingsPatch` refuse them for every API caller (settings_agent_writable.rs), so a headless server's Main Hub could never be turned on (GitHub #695). GBots' switch is not: agents may turn it on through those routes, as decided on 10 Nov, and it only matters once Main Hub is on; it is here so the picked computer's GBots card works. This route changes only these three, and only for the owner's own apps on this computer's token: the owner session (`gxo_`) or the token file, which is what a desktop connected through Settings > Devices holds here. An agent's session token and a paired phone (it has no Extensions page) reach this handler and are refused here, with a security-log entry. A Collab guest and an extension are stopped earlier by their own allow-lists (collab_shim/registry.rs, the extension registry), with no entry here; this handler would refuse them too. The token file is the same door the user's own terminal uses, so an agent that bypasses its session token to read it is outside what this check can tell apart, as for every other owner-device route. Since 2026-12-03 (the DECISION below) the `ghostex` CLI uses this route too, the token file from a Ghostex pane is refused, and another computer reaches it through its relay.
 //! SEE-ALSO: packages/settings-catalog/src/built_in_extensions.rs (CDXC:Extensions 2026-11-21), apps/desktop/src/app/remote_conn/settings_rpc.rs, apps/desktop/src/app/window/settings_modal/tabs/extensions/remote_machine.rs.
 //!
 //! CDXC:Extensions 2026-12-03 DECISION:
@@ -26,8 +26,8 @@ use crate::server::AppState;
 
 pub(crate) const MACHINE_EXTENSIONS_ENDPOINT: &str = "/api/machineExtensions";
 
-/// The header a computer's relay sends with a `/api/machineExtensions` call one of the user's own
-/// callers there made (connected_computers/relay.rs). The receiving computer trusts a connected
+/// The header a computer's relay sends with a call to a route [`takes_relayed_user`] names, made by
+/// one of the user's own callers there (connected_computers/relay.rs). The receiving computer trusts a connected
 /// computer's `set` only with it.
 pub(crate) const RELAYED_FROM_USER_HEADER: &str = "x-ghostex-relayed-from-user";
 
@@ -57,7 +57,7 @@ pub(crate) fn may_switch(caller: &Principal) -> bool {
 /// connected computer's call counts only when the owner's app connected it here
 /// (`app_connected`), not only vouched for by its relay: a server link (`ghostex computers add`)
 /// was approved only to link the two computers' agents.
-fn may_switch_with(caller: &Principal, params: &Map<String, Value>) -> bool {
+pub(crate) fn may_switch_with(caller: &Principal, params: &Map<String, Value>) -> bool {
     match caller {
         Principal::Peer { server_id, .. } => {
             params.get(RELAYED_FROM_USER) == Some(&Value::Bool(true))
@@ -67,15 +67,25 @@ fn may_switch_with(caller: &Principal, params: &Map<String, Value>) -> bool {
     }
 }
 
-/// Drops any `relayedFromUser` a caller put in a `/api/machineExtensions` body, then sets it for a
-/// connected computer's call that carries [`RELAYED_FROM_USER_HEADER`] (route_http/dispatch.rs).
+/// The routes a computer's relay vouches for when one of the user's own callers there sent the
+/// call: these switches, setting up a CLIProxyAPI hub (accounts/hub/setup/), and Remote screen's
+/// switch (remote_screen/switch.rs).
+pub(crate) fn takes_relayed_user(path: &str) -> bool {
+    path == MACHINE_EXTENSIONS_ENDPOINT
+        || path == crate::accounts::hub::setup::ENDPOINT
+        || path == crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT
+}
+
+/// Drops any `relayedFromUser` a caller put in the body of a route [`takes_relayed_user`] names,
+/// then sets it for a connected computer's call that carries [`RELAYED_FROM_USER_HEADER`]
+/// (route_http/dispatch.rs).
 pub(crate) fn mark_relayed_from_user(
     caller: &Principal,
     path: &str,
     headers: &axum::http::HeaderMap,
     body: &mut Value,
 ) {
-    if path != MACHINE_EXTENSIONS_ENDPOINT {
+    if !takes_relayed_user(path) {
         return;
     }
     let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) else {
@@ -231,6 +241,52 @@ fn not_saved_here(state: &AppState, patch: &Map<String, Value>) -> (&'static str
     }
 }
 
+/// Saves a user-only switch's `patch` through the app's own settings save (or gxserver's, on a
+/// computer without the app) and waits until the settings file holds it, so the answer is the new
+/// state. Shared with Remote screen's switch (remote_screen/switch.rs).
+pub(crate) async fn save_user_switch(
+    state: &AppState,
+    patch: &Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    let mut payload = Map::new();
+    payload.insert("patch".into(), Value::Object(patch.clone()));
+    payload.insert("source".into(), json!(SETTINGS_SOURCE));
+    if let Err(failure) = crate::server::save_settings_patch(state, payload, SAVE_TIMEOUT_MS).await
+    {
+        let (code, message) = if failure.code == "dependencyUnavailable" {
+            not_saved_here(state, patch)
+        } else {
+            ("internalError", failure.message)
+        };
+        return Err(DomainStateError { code, message });
+    }
+    // The app saves on its own thread: wait until the file says so, so the answer is the new state.
+    let started = Instant::now();
+    let confirmed = loop {
+        let saved = settings(state);
+        let done = patch.iter().all(|(key, value)| {
+            saved
+                .as_ref()
+                .and_then(|settings| settings.get(key))
+                .is_some_and(|saved| saved == value)
+        });
+        if done || started.elapsed() >= CONFIRM_TIMEOUT {
+            break done;
+        }
+        tokio::time::sleep(CONFIRM_POLL).await;
+    };
+    if !confirmed {
+        return Err(DomainStateError {
+            code: "internalError",
+            message: format!(
+                "Ghostex on {} took the change but its settings don't show it yet. Check again in a moment.",
+                crate::connected_computers::this_computer_name()
+            ),
+        });
+    }
+    Ok(())
+}
+
 async fn set(
     state: &AppState,
     caller: &Principal,
@@ -253,48 +309,25 @@ async fn set(
             message: REFUSAL.to_string(),
         });
     }
+    apply(state, &id, on).await?;
+    Ok(status(state))
+}
+
+/// Saves switch `id` as `on` and waits until the settings file says so, with a security-log
+/// entry. The caller has already checked who asked.
+pub(crate) async fn apply(state: &AppState, id: &str, on: bool) -> Result<(), DomainStateError> {
+    let id = id.to_string();
     let patch = switch_patch(&id, on)?;
-    let mut payload = Map::new();
-    payload.insert("patch".into(), Value::Object(patch.clone()));
-    payload.insert("source".into(), json!(SETTINGS_SOURCE));
-    if let Err(failure) = crate::server::save_settings_patch(state, payload, SAVE_TIMEOUT_MS).await
-    {
-        let (code, message) = if failure.code == "dependencyUnavailable" {
-            not_saved_here(state, &patch)
-        } else {
-            ("internalError", failure.message)
-        };
-        audit(&id, on, crate::audit::Outcome::Failed(message.clone()));
-        return Err(DomainStateError { code, message });
-    }
-    // The app saves on its own thread: wait until the file says so, so the answer is the new state.
-    let started = Instant::now();
-    let confirmed = loop {
-        let saved = settings(state);
-        let done = patch.iter().all(|(key, value)| {
-            saved
-                .as_ref()
-                .and_then(|settings| settings.get(key))
-                .is_some_and(|saved| saved == value)
-        });
-        if done || started.elapsed() >= CONFIRM_TIMEOUT {
-            break done;
-        }
-        tokio::time::sleep(CONFIRM_POLL).await;
-    };
-    if !confirmed {
-        let message = format!(
-            "Ghostex on {} took the change but its settings don't show it yet. Check again in a moment.",
-            crate::connected_computers::this_computer_name()
+    if let Err(error) = save_user_switch(state, &patch).await {
+        audit(
+            &id,
+            on,
+            crate::audit::Outcome::Failed(error.message.clone()),
         );
-        audit(&id, on, crate::audit::Outcome::Failed(message.clone()));
-        return Err(DomainStateError {
-            code: "internalError",
-            message,
-        });
+        return Err(error);
     }
     audit(&id, on, crate::audit::Outcome::Done);
-    Ok(status(state))
+    Ok(())
 }
 
 pub(crate) async fn dispatch(

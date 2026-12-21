@@ -28,21 +28,26 @@
 //! apps/desktop/src/app/native_chat/code_block.rs, apps/desktop/src/app/native_chat/mermaid.rs and
 //! apps/mobile/app/src/chat/native/transcript/markdown/parse.ts. Change them together.
 
+mod citations;
+mod references;
+
 use markdown::mdast::Node;
 use markdown::ParseOptions;
+use references::{
+    has_run_link_evidence, link_file_references, link_files_issues_and_colors,
+    mark_issues_and_colors,
+};
 use serde_json::Value;
 
 use crate::composer::reference_pills::markdown_destination;
 use crate::transcript::file_paths::{
-    bare_file_paths, fence_title, file_path_icon_name, resolve_fence_title_file_path,
-    resolve_inline_code_file_path,
+    fence_title, file_path_icon_name, resolve_fence_title_file_path,
 };
 use crate::transcript::file_position::file_position_suffix;
 use crate::transcript::images::{image_source_pairs, ImageRef};
 use crate::transcript::json_text::stringify_pairs;
-use crate::transcript::jsstr::{
-    ascii_lower, decode_uri, is_js_space, js_trim, split_lf, utf16_len, utf16_take,
-};
+use crate::transcript::jsstr::{ascii_lower, decode_uri, is_js_space, js_trim, split_lf};
+use crate::transcript::links::{classify_link_href, plain_local_file_uri_path, LinkTarget};
 
 /// Private-use character: never written by an agent, never rendered.
 pub const NATIVE_MARK: char = '\u{e000}';
@@ -143,6 +148,12 @@ fn image_mark(href: &str, fallback: &str, alt: &str) -> String {
         ImageRef {
             path: None,
             url: Some(destination.to_string()),
+            alt: Some(alt.to_string()),
+        }
+    } else if let Some(path) = plain_local_file_uri_path(href) {
+        ImageRef {
+            path: Some(path),
+            url: None,
             alt: Some(alt.to_string()),
         }
     } else {
@@ -682,7 +693,7 @@ pub(crate) fn bracket_spaced_image_references(markdown: &str) -> std::borrow::Co
 }
 
 /// The byte ranges of every code span and code block in `markdown`.
-fn code_ranges(markdown: &str) -> Vec<(usize, usize)> {
+pub(crate) fn code_ranges(markdown: &str) -> Vec<(usize, usize)> {
     fn walk(node: &Node, found: &mut Vec<(usize, usize)>) {
         if matches!(node, Node::Code(_) | Node::InlineCode(_)) {
             if let Some(position) = node.position() {
@@ -728,239 +739,6 @@ fn composer_image_references(markdown: &str) -> Vec<(usize, usize)> {
         cursor = end;
     }
     found
-}
-
-struct Edit {
-    start: usize,
-    end: usize,
-    text: String,
-}
-
-fn collect_edits(
-    nodes: &[Node],
-    bare: bool,
-    mentions: &[String],
-    commands: bool,
-    markdown: &str,
-    image_references: &[(usize, usize)],
-    edits: &mut Vec<Edit>,
-) {
-    for node in nodes {
-        if let Node::Link(link) = node {
-            // Only this pass writes `ghostex-run:` links (below); one the author wrote becomes its
-            // own text, so no renderer draws a run chip for a command the reader cannot see.
-            if is_run_link_destination(&link.url) {
-                if let Some(position) = node.position() {
-                    let text = match (
-                        link.children.first().and_then(Node::position),
-                        link.children.last().and_then(Node::position),
-                    ) {
-                        (Some(first), Some(last)) => {
-                            markdown[first.start.offset..last.end.offset].to_string()
-                        }
-                        _ => String::new(),
-                    };
-                    edits.push(Edit {
-                        start: position.start.offset,
-                        end: position.end.offset,
-                        text,
-                    });
-                }
-            }
-            continue;
-        }
-        if let Node::Definition(definition) = node {
-            if is_run_link_destination(&definition.url) {
-                if let Some(position) = node.position() {
-                    edits.push(Edit {
-                        start: position.start.offset,
-                        end: position.end.offset,
-                        text: String::new(),
-                    });
-                }
-            }
-            continue;
-        }
-        if matches!(node, Node::LinkReference(_)) {
-            continue;
-        }
-        if matches!(node, Node::Code(_) | Node::Html(_)) {
-            continue;
-        }
-        let span = node
-            .position()
-            .map(|position| (position.start.offset, position.end.offset));
-        if let Node::InlineCode(code) = node {
-            let Some((start, end)) = span else {
-                continue;
-            };
-            let Some(reference) = resolve_inline_code_file_path(&code.value) else {
-                // A command keeps its code look: the span, backticks and all, becomes the text of a
-                // link the renderers draw as the span with its Copy and Paste in terminal buttons
-                // (`run_command.rs`).
-                if let Some(href) = commands
-                    .then(|| crate::transcript::run_command::inline_command_href(&code.value))
-                    .flatten()
-                {
-                    edits.push(Edit {
-                        start,
-                        end,
-                        text: format!("[{}]({href})", &markdown[start..end]),
-                    });
-                }
-                continue;
-            };
-            let target = format!(
-                "{}{}",
-                reference.path,
-                file_position_suffix(reference.position.as_ref())
-            );
-            // The whole span including its backticks becomes the link, so the pill reads as the
-            // path React's chip shows rather than as quoted code.
-            edits.push(Edit {
-                start,
-                end,
-                text: file_link(&target, &target),
-            });
-            continue;
-        }
-        if let Some(children) = node.children() {
-            // `markdown.slice(start ?? 0, 60)` in the TypeScript: an end index, not a length, so a
-            // blockquote past offset 60 tests the empty string. Reproduced rather than corrected.
-            let quoted_alert = matches!(node, Node::Blockquote(_)) && {
-                // `markdown.slice(start ?? 0, 60)`: an END index in UTF-16 code units, not a
-                // length, so a blockquote past offset 60 tests the empty string. The bound is
-                // taken in code units here rather than in bytes, because `&markdown[start..60]`
-                // panics whenever byte 60 falls inside a character.
-                let start = span.map_or(0, |(start, _)| start).min(markdown.len());
-                let before = markdown.get(..start).map_or(0, utf16_len);
-                let head = match 60usize.checked_sub(before) {
-                    Some(units) => utf16_take(markdown.get(start..).unwrap_or(""), units),
-                    None => "",
-                };
-                is_quoted_alert(head)
-            };
-            collect_edits(
-                children,
-                bare && !quoted_alert,
-                mentions,
-                commands,
-                markdown,
-                image_references,
-                edits,
-            );
-            continue;
-        }
-        let Some((start, end)) = span else {
-            continue;
-        };
-        if !bare || !matches!(node, Node::Text(_)) {
-            continue;
-        }
-        // Scanned against the source rather than the node's value: an escape in the text would
-        // otherwise shift every offset after it.
-        let source = &markdown[start..end];
-        for found in bare_file_paths(source) {
-            // An `@` mention is a pill only when gxserver found it on disk (the SessionChat
-            // 2026-10-28 DECISION in server/src/session_chat_mention_paths.rs); an npm scope or a
-            // handle stays text.
-            if found.mention && !mentions.contains(&found.path) {
-                continue;
-            }
-            let from = start + found.start;
-            let to = start + found.end;
-            if image_references
-                .iter()
-                .any(|(reference_start, reference_end)| {
-                    from < *reference_end && to > *reference_start
-                })
-            {
-                continue;
-            }
-            edits.push(Edit {
-                start: from,
-                end: to,
-                text: file_link(&found.path, &found.path),
-            });
-        }
-    }
-}
-
-/// A link destination in the run-command family (`ghostex-run:` and the hover bar's
-/// `ghostex-run-copy:`/`ghostex-run-paste:`), whatever its case.
-///
-/// CDXC:SessionChat 2026-10-25 WHY:
-/// The renderers draw a run chip with Copy and Paste in terminal for any `ghostex-run:` link, so an agent reply could write `[`npm test`](ghostex-run:<other command>%0D)` and have Paste type a hidden command and press Enter (security audit 2026-10-25). Links the author wrote with these destinations are reduced to their text here; only the inline commands this pass recognises become run links, and `run_command::command_from_href` refuses any line break or control character.
-fn is_run_link_destination(url: &str) -> bool {
-    url.trim_start()
-        .get(..RUN_LINK_FAMILY.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(RUN_LINK_FAMILY))
-}
-
-const RUN_LINK_FAMILY: &str = "ghostex-run";
-
-/// Whether the text mentions a run-command destination, which only an author-written link would.
-/// A numeric character reference (`ghostex&#45;run:`) or a backslash escape (`ghostex\-run:`) spells
-/// the scheme only once the parser decodes it, so their raw forms count too (security review
-/// 2026-11-05): the check below then sees the decoded destination.
-fn has_run_link_evidence(markdown: &str) -> bool {
-    let bytes = markdown.as_bytes();
-    bytes
-        .windows(RUN_LINK_FAMILY.len())
-        .any(|window| window.eq_ignore_ascii_case(RUN_LINK_FAMILY.as_bytes()))
-        || bytes
-            .windows(b"ghostex".len())
-            .any(|window| window.eq_ignore_ascii_case(b"ghostex"))
-        || markdown.contains("&#")
-}
-
-/// Turns the file references written into a message into real Markdown links, which is what the
-/// native renderer draws reference pills from.
-///
-/// CDXC:SessionChat 2026-09-19 SEE-ALSO:
-/// resolve_inline_code_file_path in file_paths.rs is the single detection rule: a span that becomes
-/// a file chip in React becomes a pill here, and ordinary code such as `cargo check` or
-/// `chrome_ink().opacity(0.12)` becomes neither.
-fn link_file_references(
-    markdown: &str,
-    bare_paths: bool,
-    mentions: &[String],
-    commands: bool,
-) -> String {
-    let Ok(tree) = markdown::to_mdast(markdown, &ParseOptions::default()) else {
-        return markdown.to_string();
-    };
-    let image_references = if bare_paths {
-        composer_image_references(markdown)
-    } else {
-        Vec::new()
-    };
-    let mut edits: Vec<Edit> = Vec::new();
-    let children = tree.children().map(Vec::as_slice).unwrap_or_default();
-    collect_edits(
-        children,
-        bare_paths,
-        mentions,
-        commands,
-        markdown,
-        &image_references,
-        &mut edits,
-    );
-    // Applied from the back so an earlier edit's offsets stay valid.
-    edits.sort_by_key(|edit| std::cmp::Reverse(edit.start));
-    let mut result = markdown.to_string();
-    for edit in edits {
-        if edit.start > result.len() || edit.end > result.len() {
-            continue;
-        }
-        result = format!(
-            "{}{}{}",
-            &result[..edit.start],
-            edit.text,
-            &result[edit.end..]
-        );
-    }
-    result
 }
 
 /// A single-line backtick span holding a command the chat offers to run (`run_command.rs`).
@@ -1184,6 +962,41 @@ fn literal_windows_prose_paths(markdown: &str) -> String {
     out
 }
 
+/// Fast check for whether `markdown` has any `[$name` link label or bare `$skill-name` /
+/// `$plugin:skill` token that [`literal_skill_dollars`] could escape, keeping ordinary `$5`,
+/// `$HOME`, and `$x^2$` out of `markdown::to_mdast`.
+fn has_skill_dollar_evidence(markdown: &str) -> bool {
+    let bytes = markdown.as_bytes();
+    let mut cursor = 0;
+    while let Some(offset) = markdown[cursor..].find('$') {
+        let at = cursor + offset;
+        cursor = at + 1;
+        let Some(name_end) = skill_name_end(bytes, at + 1) else {
+            continue;
+        };
+        if at > 0 && bytes[at - 1] == b'[' {
+            return true;
+        }
+        let starts_word = at == 0
+            || bytes[at - 1].is_ascii_whitespace()
+            || matches!(bytes[at - 1], b'(' | b'"' | b'\'');
+        if !starts_word {
+            continue;
+        }
+        let skill_like = bytes[at + 1..name_end]
+            .iter()
+            .any(|byte| matches!(byte, b'-' | b':'));
+        let ends_token = bytes.get(name_end).is_none_or(|byte| {
+            byte.is_ascii_whitespace()
+                || matches!(byte, b',' | b';' | b'.' | b'!' | b'?' | b')' | b'"' | b'\'')
+        });
+        if skill_like && ends_token {
+            return true;
+        }
+    }
+    false
+}
+
 /// CDXC:SessionChat 2026-11-08 WHY:
 /// The GPUI Markdown view reads `$…$` as inline maths, so a Codex message holding two skill pills
 /// (`use [$release-notes](…/SKILL.md) and [$review-pr](…/SKILL.md)`) drew everything between the two
@@ -1192,6 +1005,9 @@ fn literal_windows_prose_paths(markdown: &str) -> String {
 /// here so it can never start maths; code, `$5` and real formulas such as `$x^2$` are untouched.
 /// SEE-ALSO: composer/skill_invocation.rs (the `[$name](…)` link Codex receives).
 fn literal_skill_dollars(markdown: &str) -> String {
+    if !has_skill_dollar_evidence(markdown) {
+        return markdown.to_string();
+    }
     let Ok(tree) = markdown::to_mdast(markdown, &ParseOptions::gfm()) else {
         return markdown.to_string();
     };
@@ -1354,7 +1170,18 @@ fn literal_windows_line(line: &str) -> String {
 /// shown next to code ones like this one show the button to send that text to terminal like we do
 /// for commands in the chat transcript". A fence in an ask is judged by the transcript's own rule
 /// (`run_command::fence_command`).
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// For #1530, the user chose to link bare paths in to-do details using the chat's own rule.
 pub fn ask_markdown(markdown: &str) -> String {
+    mark_ask_markdown(markdown, has_path_evidence(markdown))
+}
+
+pub fn ask_title_markdown(markdown: &str) -> String {
+    mark_ask_markdown(markdown, false)
+}
+
+fn mark_ask_markdown(markdown: &str, bare_paths: bool) -> String {
     if markdown.is_empty() {
         return String::new();
     }
@@ -1367,13 +1194,15 @@ pub fn ask_markdown(markdown: &str) -> String {
     };
     let commands = has_inline_code_command_evidence(markdown);
     let fences = markdown.contains("```") || markdown.contains("~~~");
-    let links =
-        commands || has_run_link_evidence(markdown) || has_inline_code_path_evidence(markdown);
+    let links = bare_paths
+        || commands
+        || has_run_link_evidence(markdown)
+        || has_inline_code_path_evidence(markdown);
     if !links && !fences {
         return markdown.to_string();
     }
     let linked = if links {
-        link_file_references(markdown, false, &[], commands)
+        link_file_references(markdown, bare_paths, &[], commands, false)
     } else {
         markdown.to_string()
     };
@@ -1382,6 +1211,23 @@ pub fn ask_markdown(markdown: &str) -> String {
     } else {
         linked
     }
+}
+
+/// Whether the detail gives the reader a clickable local file, for the to-do's content guard.
+pub fn ask_detail_has_file_link(detail: &str) -> bool {
+    fn has_file_link(node: &Node) -> bool {
+        match node {
+            Node::Link(link) => matches!(classify_link_href(&link.url), LinkTarget::File(_)),
+            _ => node
+                .children()
+                .is_some_and(|children| children.iter().any(has_file_link)),
+        }
+    }
+    if !has_path_evidence(detail) {
+        return false;
+    }
+    markdown::to_mdast(&ask_markdown(detail), &ParseOptions::default())
+        .is_ok_and(|tree| has_file_link(&tree))
 }
 
 /// Only the fence headers of `mark_blocks` (a named file, a command's Run), for a Markdown view
@@ -1461,7 +1307,9 @@ pub fn native_markdown_with_mentions(
     let bare_wanted = bare_paths && has_path_evidence(markdown);
     // Commands are offered in what an agent wrote, never in a prompt somebody typed.
     let commands_wanted = !bare_paths && has_inline_code_command_evidence(markdown);
-    let paths_wanted = bare_wanted
+    let citations = !bare_paths && markdown.contains(citations::OPEN);
+    let paths_wanted = citations
+        || bare_wanted
         || commands_wanted
         || has_run_link_evidence(markdown)
         || has_inline_code_path_evidence(markdown);
@@ -1471,44 +1319,66 @@ pub fn native_markdown_with_mentions(
         || markdown.contains('|')
         || has_image_evidence(markdown)
         || (!bare_paths && markdown.contains(crate::transcript::inline_answers::ANSWER_SCHEME));
-    // A `#123` in prose becomes its issue link (`issue_links.rs`), after the file references
-    // (whose links it then leaves alone) and before the block marks (whose JSON it must not touch).
-    let issues_wanted = markdown.contains('#');
+    // A `#123` in prose becomes its issue link (`issue_links.rs`) and a `#ff8800` hex colour gets
+    // its swatch mark (`hex_colors.rs`), after the file references (whose links they leave alone)
+    // and before the block marks (whose JSON they must not touch).
+    let issues_wanted = crate::transcript::issue_links::has_bare_issue_evidence(markdown);
+    let colors_wanted = crate::transcript::hex_colors::has_color_evidence(markdown);
     if !paths_wanted
         && !blocks_wanted
         && !windows_links_wanted
         && !windows_paths_wanted
         && !issues_wanted
+        && !colors_wanted
     {
         return markdown.to_string();
     }
-    let linked = if paths_wanted {
-        link_file_references(markdown, bare_wanted, mentions, commands_wanted)
+    let linked = if !windows_paths_wanted {
+        let linked = if paths_wanted || issues_wanted || colors_wanted {
+            link_files_issues_and_colors(
+                markdown,
+                paths_wanted,
+                bare_wanted,
+                mentions,
+                commands_wanted,
+                citations,
+                issues_wanted,
+                colors_wanted,
+            )
+        } else {
+            markdown.to_string()
+        };
+        // After the inline-code references become links, so theirs keep their backslashes too.
+        if windows_links_wanted
+            || (paths_wanted
+                && linked.contains("](")
+                && (linked.contains(":\\") || linked.contains(":/") || linked.contains("\\\\")))
+        {
+            literal_windows_link_destinations(&linked)
+        } else {
+            linked
+        }
     } else {
-        markdown.to_string()
-    };
-    // After the inline-code references become links, so theirs keep their backslashes too.
-    let linked = if windows_links_wanted || paths_wanted {
-        literal_windows_link_destinations(&linked)
-    } else {
-        linked
-    };
-    let linked = if windows_paths_wanted {
-        literal_windows_prose_paths(&linked)
-    } else {
-        linked
-    };
-    let linked = if issues_wanted {
-        crate::transcript::issue_links::mark_issue_references(&linked).into_owned()
-    } else {
-        linked
-    };
-    // A hex colour in prose, or a code span that names one, carries its swatch's mark
-    // (`hex_colors.rs`); after the issue links, which it leaves alone, and before the block marks.
-    let linked = if issues_wanted {
-        crate::transcript::hex_colors::mark_hex_colors(&linked).into_owned()
-    } else {
-        linked
+        let linked = if paths_wanted {
+            link_file_references(markdown, bare_wanted, mentions, commands_wanted, citations)
+        } else {
+            markdown.to_string()
+        };
+        let linked = if windows_links_wanted
+            || (paths_wanted
+                && linked.contains("](")
+                && (linked.contains(":\\") || linked.contains(":/") || linked.contains("\\\\")))
+        {
+            literal_windows_link_destinations(&linked)
+        } else {
+            linked
+        };
+        let linked = literal_windows_prose_paths(&linked);
+        if issues_wanted || colors_wanted {
+            mark_issues_and_colors(&linked)
+        } else {
+            linked
+        }
     };
     if blocks_wanted {
         mark_blocks(&linked, !bare_paths)

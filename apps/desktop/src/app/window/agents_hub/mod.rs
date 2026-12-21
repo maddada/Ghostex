@@ -1,16 +1,21 @@
-//! Native GPUI Agents Hub, the desktop twin of the React `AgentsHubModal` in
-//! packages/core-ui/agents-hub-modal.tsx (deleted 2026-10-01) and its Agent Sync tab in packages/core-ui/agents-hub-sync/.
+//! Native GPUI Agents Hub: one library of what agents read (instructions, skills, hooks,
+//! subagents and commands, settings files) and Sharing between agents (Agent Sync), drawn from
+//! gxserver's answers so the phone and the web build show the same thing.
 //!
-//! CDXC:AgentLauncher 2026-09-28 DECISION:
-//! User: migrate every React modal to GPUI with GPUI-Kit components, looking and working exactly as now, so the app runs without CEF. The Hub keeps its five tabs (Skills, MDs, Hooks, Configs & MCPs on Cmd/Ctrl+1..4, Agent Sync on Cmd/Ctrl+5), the searchable grouped file list, the file editor with Copy path, Open containing folder, Open in built-in editor, Refresh and Save, and Agent Sync's agent list, overview, per-agent cards and plan sheet, in both appearances and under window glass. It still does not close when clicked away (CDXC:AppModal 2026-09-27).
-//!
-//! CDXC:AgentLauncher 2026-09-28 WHY: Cmd/Ctrl+S saves the open file. Monaco in the React Hub had no save binding; the native editor adds the one every editor has, since it replaces Monaco anyway.
-//! SEE-ALSO: packages/core-ui/styles/agents-hub.css (deleted 2026-11-06), styles/modals-light.css (deleted 2026-11-06) and styles/modals-glass.css (deleted 2026-11-06) (the React tokens mirrored in palette.rs), apps/desktop/src/app/agents_hub_modal_lifecycle.rs (open, commands, answers), apps/desktop/src/app/helpers/agents_hub/ (catalog, file reads and writes, Agent Sync), apps/desktop/src/bin/native_modal_demo/agents_hub.rs (standalone preview).
+//! CDXC:AgentLauncher 2026-12-21 DECISION:
+//! User picked "One library" (Q2129, "Which Agents Hub should I build?") over the tabbed Hub: one page with no tabs that opens on the project you're in, what people change most (instructions and skills) first, and the rest under More. It replaces the 2026-09-28 port's five tabs (Skills, MDs, Hooks, Configs & MCPs, Agent Sync) and their Cmd/Ctrl+1..5; Agent Sync stays whole as Sharing between agents. Home's order is in library_home.rs.
+//! SEE-ALSO: server/src/agents_hub/ (the list and every change it makes), apps/desktop/src/app/agents_hub_modal_lifecycle.rs (open, commands, answers), apps/mobile/app/src/screens/settings/ (the phone's Agents Hub), apps/desktop/src/bin/native_modal_demo/agents_hub.rs (standalone preview).
 //!
 //! The module depends only on gpui, gpui-component, serde and the modal kit, so the preview
 //! binary can include it with `#[path]`.
 mod editor;
-mod files_tab;
+mod library_actions;
+mod library_dialogs;
+mod library_file;
+mod library_home;
+mod library_more;
+mod library_skill;
+mod library_ui;
 mod model;
 mod palette;
 mod plan_sheet;
@@ -21,9 +26,14 @@ mod sync_tab;
 mod widgets;
 mod window;
 
-pub(crate) use model::{AgentsHubCatalog, AgentsHubFileContent, AgentsHubTab};
+pub(crate) use model::AgentsHubTab;
+/// The views and dialogs the preview binary opens directly.
+#[allow(unused_imports)]
+pub(crate) use model::{HubFileTarget, HubView};
 pub(crate) use sync_model::{SyncApplyResult, SyncPlan, SyncReport};
 pub(crate) use window::{
     AGENTS_HUB_MODAL_HEIGHT, AGENTS_HUB_MODAL_WIDTH, AgentsHubModalCommand, AgentsHubModalConfig,
     AgentsHubModalHost, GpuiAgentsHubModalWindow,
 };
+#[allow(unused_imports)]
+pub(crate) use window::{AddStep, HubDialog};

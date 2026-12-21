@@ -14,15 +14,15 @@ use serde_json::Value;
 use super::rpc_types::GxRpcError;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
-/// The desktop's signature; `fetch` here has no time limit of its own, so the limit is not used.
+/// Apply the caller's deadline inside the page task so an expired fetch is aborted.
 #[allow(dead_code)]
 pub(crate) async fn gx_rpc_with_timeout(
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     path: &str,
     params: Value,
-    _timeout: std::time::Duration,
+    timeout: std::time::Duration,
 ) -> Result<Value, GxRpcError> {
-    gx_rpc(remote, path, params).await
+    gx_rpc_inner(remote, path, params, Some(timeout)).await
 }
 
 #[allow(dead_code)] // the first callers arrive with the runtime port's family commits
@@ -30,6 +30,15 @@ pub(crate) async fn gx_rpc(
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     path: &str,
     params: Value,
+) -> Result<Value, GxRpcError> {
+    gx_rpc_inner(remote, path, params, None).await
+}
+
+async fn gx_rpc_inner(
+    remote: Option<GpuiRemoteGxserverRequestTarget>,
+    path: &str,
+    params: Value,
+    timeout: Option<std::time::Duration>,
 ) -> Result<Value, GxRpcError> {
     if remote.is_some() {
         return Err(GxRpcError::transport(
@@ -42,7 +51,21 @@ pub(crate) async fn gx_rpc(
     wasm_bindgen_futures::spawn_local(async move {
         let result = match super::web_transport::current_endpoint() {
             Some(endpoint) => {
-                match super::web_transport::rpc_envelope(&endpoint, &owned_path, params).await {
+                let answer = match timeout {
+                    Some(timeout) => {
+                        super::web_transport::rpc_envelope_with_timeout(
+                            &endpoint,
+                            &owned_path,
+                            params,
+                            timeout,
+                        )
+                        .await
+                    }
+                    None => {
+                        super::web_transport::rpc_envelope(&endpoint, &owned_path, params).await
+                    }
+                };
+                match answer {
                     Ok(result) => Ok(result),
                     Err(error) => Err(GxRpcError {
                         code: error["code"].as_str().map(str::to_string),

@@ -92,11 +92,14 @@ impl GhostexGpuiApp {
         build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let settings = kind.is_settings_modal_entry();
+        let settings = kind.uses_settings_slot();
         self.remove_gpui_app_modal_window_without_focus_restore(cx);
         // A Ghostex page is put aside rather than closed, so opening a second page (or any other
-        // modal) over it loses nothing (app/visual_page_hidden.rs).
-        if !self.hide_visual_page_modal(cx) {
+        // modal) over it loses nothing (app/visual_page_hidden.rs). Onboarding steps aside for
+        // Settings the same way and comes back when it closes (app/onboarding_wrap_up.rs).
+        if settings && self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding) {
+            self.hide_onboarding_for_settings(cx);
+        } else if !self.hide_visual_page_modal(cx) {
             self.remove_native_app_modal_window(cx);
         }
         if settings {
@@ -106,7 +109,7 @@ impl GhostexGpuiApp {
         if kind == GpuiAppModalKind::Settings {
             crate::app::claude_cloud_sign_in_return::hide_claude_sign_in_return_button(cx);
         }
-        let (width, initial_height) = if kind.is_large_panel() {
+        let (width, initial_height) = if kind.is_large_panel() || V::RESIZE_MIN.is_some() {
             let (width, height) = kind.large_panel_size(width, initial_height);
             self.gpui_native_modal_size_on_screen(size(px(width), px(height)), cx)
         } else {
@@ -118,7 +121,12 @@ impl GhostexGpuiApp {
         // Settings window is moved, not resized, and opens where it was left (CDXC:Settings
         // 2026-12-05 DECISION in app/window/settings_modal/shell.rs).
         let movable = kind == GpuiAppModalKind::VisualPage || settings;
-        let resizable = kind == GpuiAppModalKind::VisualPage;
+        let minimum = V::RESIZE_MIN
+            .map(|(w, h)| size(px(w.min(width)), px(h.min(initial_height))))
+            .or_else(|| {
+                (kind == GpuiAppModalKind::VisualPage)
+                    .then_some(crate::app::window::visual_page_modal::frame::MIN_SIZE)
+            });
         // A page window left on another display opens there, placed against that display and
         // shown on it (CDXC:SessionChat 2026-12-01 in app/window/visual_page_modal/frame.rs).
         let mut off_main_display = None;
@@ -136,7 +144,9 @@ impl GhostexGpuiApp {
                         self.main_window_bounds.size,
                     ));
             let screens = frame::Screens::now(main, false, cx);
-            let memory = if settings {
+            let memory = if kind == GpuiAppModalKind::Docs {
+                &frame::DOCS_WINDOW
+            } else if settings {
                 &frame::SETTINGS_WINDOW
             } else {
                 &frame::PAGE_WINDOW
@@ -189,9 +199,8 @@ impl GhostexGpuiApp {
             focus: take_focus,
             icon: gpui_platform_window_icon(),
             show: true,
-            is_resizable: resizable,
-            window_min_size: resizable
-                .then_some(crate::app::window::visual_page_modal::frame::MIN_SIZE),
+            is_resizable: minimum.is_some(),
+            window_min_size: minimum,
             is_minimizable: false,
             display_id: off_main_display.unwrap_or_else(|| {
                 self.main_window_popup_owner()
@@ -223,7 +232,7 @@ impl GhostexGpuiApp {
                 );
                 // An AppKit child of the main window moves with it (CDXC:AppModal 2026-10-04 in
                 // workspace_windows/owned_windows.rs); a no-op elsewhere.
-                if movable {
+                if movable || minimum.is_some() {
                     crate::app::window::visual_page_modal::frame::attach_to_main_window(
                         window,
                         main_window_native_view,
@@ -231,11 +240,11 @@ impl GhostexGpuiApp {
                 } else {
                     attach_gpui_app_modal_window_to_main_window(window, main_window_native_view);
                 }
-                if resizable && let Ok(native) = crate::app::helpers::cef_parent_native_view(window)
+                if let Some(minimum) = minimum && let Ok(native) = crate::app::helpers::cef_parent_native_view(window)
                 {
                     crate::app::ghostex_capture::platform::make_resizable(
                         native as usize,
-                        crate::app::window::visual_page_modal::frame::MIN_SIZE,
+                        minimum,
                     );
                 }
                 /*
@@ -253,7 +262,7 @@ impl GhostexGpuiApp {
                         }
                     })
                     .detach();
-                    if movable && let Some(follow) = ModalWindowFrame::follow_window_moves(window, cx)
+                    if (movable || minimum.is_some()) && let Some(follow) = ModalWindowFrame::follow_window_moves(window, cx)
                     {
                         follow.detach();
                     }
@@ -281,7 +290,7 @@ impl GhostexGpuiApp {
 
     /// The slot that holds a native modal of `kind`: Settings' own, or the one app modal.
     fn native_modal_slot(&self, kind: GpuiAppModalKind) -> Option<&NativeAppModal> {
-        if kind.is_settings_modal_entry() {
+        if kind.uses_settings_slot() {
             self.settings_window.as_ref()
         } else {
             self.native_app_modal.as_ref()
@@ -338,6 +347,7 @@ impl GhostexGpuiApp {
             self.shell_focus,
             &self.command_pane,
         );
+        crate::crash_report::note_ui_open("modal", &format!("{kind:?}"));
         match kind {
             GpuiAppModalKind::ExportTranscriptResult => {
                 self.open_gpui_export_transcript_modal(open_message, cx);
@@ -438,7 +448,7 @@ impl GhostexGpuiApp {
                 self.open_gpui_theme_editor_modal(open_message, cx);
             }
             GpuiAppModalKind::Feedback => {
-                self.open_gpui_feedback_modal(false, cx);
+                self.open_gpui_feedback_modal(true, cx);
             }
             GpuiAppModalKind::ImportChats => {
                 self.open_gpui_import_chats_modal(cx);
@@ -528,12 +538,27 @@ impl GhostexGpuiApp {
         match result {
             Ok(result) => Some(result),
             Err(_) => {
-                if kind.is_settings_modal_entry() {
-                    self.settings_window = None;
-                } else {
-                    self.native_app_modal = None;
-                }
-                self.sync_app_modal_over_chat(cx);
+                // A window that is mid-update (a message from Settings itself arrives inside its
+                // window's update) refuses updates too, so the handle is dropped only if the
+                // window is still unreachable once that update is over.
+                let window = modal.window;
+                let app = cx.weak_entity();
+                cx.defer(move |cx| {
+                    if window.update(cx, |_, _, _| ()).is_ok() {
+                        return;
+                    }
+                    let _ = app.update(cx, |app, cx| {
+                        if app.native_modal_slot(kind).map(|modal| modal.window) != Some(window) {
+                            return;
+                        }
+                        if kind.uses_settings_slot() {
+                            app.settings_window = None;
+                        } else {
+                            app.native_app_modal = None;
+                        }
+                        app.sync_app_modal_over_chat(cx);
+                    });
+                });
                 None
             }
         }
@@ -578,9 +603,12 @@ impl GhostexGpuiApp {
         if self.native_modal_slot(kind).is_none() {
             return;
         }
-        if kind.is_settings_modal_entry() {
+        if kind.uses_settings_slot() {
             self.settings_window = None;
             self.sync_app_modal_over_chat(cx);
+            if self.show_onboarding_hidden_for_settings(cx) {
+                return;
+            }
             // Settings closing while another dialog is up leaves the keyboard with that dialog.
             if self.native_app_modal.is_none() && self.app_modal_window.is_none() {
                 self.restore_keyboard_focus_after_app_modal(cx);
@@ -637,6 +665,9 @@ impl GhostexGpuiApp {
         let Some(modal) = self.native_app_modal.take() else {
             return false;
         };
+        if modal.kind == GpuiAppModalKind::Onboarding {
+            crate::app::onboarding_wrap_up::forget_onboarding_hidden_for_settings();
+        }
         self.sync_app_modal_over_chat(cx);
         self.app_modal_command_return_focus_target = None;
         if modal.kind == GpuiAppModalKind::ExportTranscriptResult {

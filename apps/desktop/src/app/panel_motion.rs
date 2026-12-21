@@ -72,7 +72,8 @@ impl GhostexGpuiApp {
             self.panel_motion.command_pane.reset();
         }
 
-        let sidebar_open = crate::app::model::gpui_sidebar_chrome_visible(self.sidebar_collapsed);
+        let sidebar_open =
+            crate::app::model::gpui_sidebar_chrome_visible(self.sidebar_layout_collapsed());
         let sidebar_extent = self.sidebar_width + crate::app::consts::SIDEBAR_DIVIDER_WIDTH;
         self.panel_motion
             .sidebar
@@ -151,7 +152,7 @@ impl GhostexGpuiApp {
         let band_width = (crate::app::model::command_pane_workspace_width(
             window,
             self.sidebar_width,
-            self.sidebar_collapsed,
+            self.sidebar_layout_collapsed(),
         ) - self.workarea_header_trailing_dock_reserve_at_rest(window))
         .max(0.0);
         (band_width
@@ -205,7 +206,7 @@ impl GhostexGpuiApp {
         let workspace_width = crate::app::model::command_pane_workspace_width(
             window,
             self.sidebar_width,
-            self.sidebar_collapsed,
+            self.sidebar_layout_collapsed(),
         );
         crate::app::model::command_pane_workspace_layout_plan(
             self.command_pane.mode,

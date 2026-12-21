@@ -31,8 +31,9 @@ use super::{
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb, svg,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px, rgb,
+    svg,
 };
 use gpui_component::ElementExt as _;
 use serde_json::{Value, json};
@@ -317,15 +318,6 @@ fn expanded_card_height(row: &Value) -> f32 {
         + 32.0
 }
 
-/// Height reserved for the Q637 Option A "N finished since you looked" bar when visible.
-fn unseen_bar_height(board: &Value) -> f32 {
-    if board["unseenFinishedCount"].as_u64().unwrap_or(0) > 0 {
-        42.0
-    } else {
-        0.0
-    }
-}
-
 /// A card's ⋯ and right-click menu: the core's `menu` (Open, Mention in chat, Tags, Mark done,
 /// Drop), and on a Needs you card its dock row's own actions after Open and Mention: Show in chat,
 /// Mark answered, Dismiss (or Mark as read) and Snooze, which opens its choices
@@ -477,9 +469,10 @@ fn board_groups_empty(board: &Value) -> bool {
 
 /// The board's content height (unscaled): its header, each group's line, an open group's rows
 /// and its "N more" line.
-fn board_height_with<F>(board: &Value, mut enrich_dock: F) -> f32
+fn board_height_with<F, G>(board: &Value, mut enrich_dock: F, mut group_rows: G) -> f32
 where
     F: FnMut(&Value) -> Value,
+    G: FnMut(&str, &Value) -> (Vec<Value>, String),
 {
     // The header (the Work panel has none, only "Nothing open" when no group shows), and room
     // under the last group's line: the panel's own bottom padding cut the last line ("Finished
@@ -491,14 +484,12 @@ where
     } else {
         0.0
     };
-    let mut height = header
-        + 8.0
-        + LIST_BOTTOM
-        + super::work_topic::topic_height(board)
-        + unseen_bar_height(board);
+    let mut height = header + 8.0 + LIST_BOTTOM + super::work_topic::topic_height(board);
     for group in board["groups"].as_array().into_iter().flatten() {
+        let id = text(group, "id");
+        let (rows, more_label) = group_rows(&id, group);
         height += GROUP_HEIGHT;
-        for row in group["rows"].as_array().into_iter().flatten() {
+        for row in &rows {
             height += CARD_GAP
                 + if row["dock"].is_object() {
                     let enriched = enrich_dock(row);
@@ -509,7 +500,7 @@ where
                     CARD_HEIGHT
                 };
         }
-        if !text(group, "moreLabel").is_empty() {
+        if !more_label.is_empty() {
             height += MORE_HEIGHT;
         }
     }
@@ -632,9 +623,14 @@ pub(crate) struct CoordinatorBoardView {
     /// What the row said it was replied to when the panel showed it: a change means a Reply from
     /// the panel was taken, which closes it.
     pub(super) dock_modal_replied: String,
+    /// Whether the open status card's collapsed Details fold (`detailsBody`) is expanded.
+    pub(super) dock_modal_details_open: bool,
     /// The panel's window once open, and while it opens.
     pub(super) dock_modal_window: Option<gpui::AnyWindowHandle>,
     pub(super) dock_modal_opening: bool,
+    /// Read message was pressed on this Being built page, at this time: its panel opens once the
+    /// core says the message is open (being_built_panel.rs), since on the web the core answers later.
+    pub(super) being_built_asked: Option<(String, web_time::Instant)>,
     /// Pending open of the first open ask's details panel after clicking a notification for this
     /// session (dock_ask_modal.rs `request_open_first_ask_details`).
     pub(super) pending_open_ask_details: Option<web_time::Instant>,
@@ -647,6 +643,17 @@ pub(crate) struct CoordinatorBoardView {
     pub(super) catch_up_seq: Option<String>,
     /// Catch up's end card has its close after `closeAfterMs` on the way.
     pub(super) catch_up_closing: bool,
+    /// The Catch up ask whose Snooze lengths show in the card's bar (inbox_catch_up.rs).
+    pub(super) catch_up_snooze: Option<String>,
+    /// The Live page Catch up's centered card shows (catch_up_page.rs, one copy per host).
+    pub(super) catch_up_page: super::catch_up_page::CatchUpPage,
+    /// Catch up's Keep open pin is on: a click on the dimmed window around its card leaves it
+    /// open (inbox_catch_up.rs `catch_up_controls`). Kept across runs while the chat lives.
+    pub(super) catch_up_keep_open: bool,
+    /// The Catch up card (by its row key) whose Details fold is open.
+    pub(super) catch_up_details: Option<String>,
+    /// Where Catch up's ⋯ button was last drawn, which its menu lines up with.
+    pub(super) catch_up_more: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Clears the panel when its window is closed from outside (the main window going away).
     pub(super) dock_modal_closed: Option<gpui::Subscription>,
     /// When each page row last asked its gxserver for its counts (work_cards.rs
@@ -668,6 +675,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(super) inbox_focus: Option<usize>,
     /// Focus handle for the Session Inbox keyboard triage mode.
     pub(super) inbox_focus_handle: Option<gpui::FocusHandle>,
+    /// The Inbox rows held in place while the pointer is over its list (inbox_hold.rs).
+    pub(super) inbox_hold: Option<super::inbox_hold::InboxHold>,
     /// Which Inbox header count chip the pointer is currently over, so hovering a chip never lights
     /// up the collapse bar behind it (Q4680).
     pub(super) dock_count_hovered: Option<&'static str>,
@@ -677,6 +686,63 @@ pub(crate) struct CoordinatorBoardView {
     /// The user explicitly expanded the Inbox dock while an error banner is shown above it; resets
     /// when the error goes away so the dock restores its pre-error state.
     pub(super) dock_peek_over_error: bool,
+    /// Optimistic Inbox header collapse/expand override (`hideWorkDock` / `showWorkDock`), so
+    /// clicking the Inbox header responds on the next frame instead of waiting behind the chat
+    /// host thread's queue.
+    pub(super) dock_hidden_override: Option<OptimisticDockHidden>,
+    /// Optimistic Inbox section fold overrides (`pings`, `statuses`, `beingBuilt`).
+    pub(super) dock_section_overrides: std::collections::HashMap<&'static str, OptimisticToggle>,
+    /// Optimistic Work Items section open/collapsed overrides (`toggleCoordinatorBoardGroup`).
+    pub(super) board_group_open_overrides: std::collections::HashMap<String, OptimisticToggle>,
+    /// Optimistic Work Items section "N more" / "Show fewer" overrides (`coordinatorBoardMore`).
+    pub(super) board_group_expanded_overrides: std::collections::HashMap<String, OptimisticToggle>,
+}
+
+/// One in-flight optimistic UI toggle: shows `target` immediately while `pending_flips` core
+/// transitions are still in flight, then hands control cleanly back to the core's snapshot.
+#[derive(Clone, Debug)]
+pub(super) struct OptimisticToggle {
+    pub(super) target: bool,
+    pub(super) last_core: bool,
+    pub(super) pending_flips: u32,
+    pub(super) updated_at: web_time::Instant,
+}
+
+impl OptimisticToggle {
+    pub(super) fn new(target: bool, core: bool) -> Self {
+        Self {
+            target,
+            last_core: core,
+            pending_flips: 1,
+            updated_at: web_time::Instant::now(),
+        }
+    }
+
+    pub(super) fn flip(&mut self, next_target: bool) {
+        self.target = next_target;
+        self.pending_flips = self.pending_flips.saturating_add(1);
+        self.updated_at = web_time::Instant::now();
+    }
+
+    /// Reconciles against a newly arrived snapshot's core value. Returns `true` when the core
+    /// has caught up and this override can be dropped.
+    pub(super) fn reconcile(&mut self, core: bool) -> bool {
+        if core != self.last_core {
+            self.last_core = core;
+            self.pending_flips = self.pending_flips.saturating_sub(1);
+        }
+        self.pending_flips == 0
+            || (self.target == core
+                && self.updated_at.elapsed() >= std::time::Duration::from_secs(2))
+    }
+}
+
+/// Optimistic Inbox collapse state plus the row keys present when collapsed, so a brand-new row
+/// arriving before the core confirms `hideWorkDock` still auto-opens the Inbox immediately.
+#[derive(Clone, Debug)]
+pub(super) struct OptimisticDockHidden {
+    pub(super) toggle: OptimisticToggle,
+    pub(super) row_keys: Vec<String>,
 }
 
 /// An open card menu: its card, the window point it opened at, whether it shows its Tags, or only
@@ -1043,7 +1109,7 @@ impl NativeChatView {
                         .group_hover(hover_group.clone(), |style| style.opacity(1.0))
                 })
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(label).build(window, cx)
                 })
                 .child(
                     div()
@@ -1375,7 +1441,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.08)).opacity(1.0))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .child(
                 svg()
@@ -1502,7 +1568,7 @@ impl NativeChatView {
                     // The header collapses the column to its strip.
                     .chat_cursor_pointer()
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Collapse").build(window, cx)
+                        crate::app::screenshot_mode::tooltip("Collapse").build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_board_column(&toggle, cx);
@@ -1651,7 +1717,7 @@ impl NativeChatView {
                     .text_size(px(CHIP_SIZE * s))
                     .text_color(p.card_muted)
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(rest.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(rest.clone()).build(window, cx)
                     })
                     .child(format!("+{hidden}")),
             );
@@ -1757,7 +1823,7 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .hover(|style| style.bg(p.foreground.opacity(0.08)))
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Open the thread").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("Open the thread").build(window, cx)
                 })
                 .child(
                     svg()
@@ -2004,8 +2070,16 @@ impl NativeChatView {
             // (work_cards.rs `ask_markdown`).
             let body = text(row, "body");
             if !body.is_empty() {
-                inner =
-                    inner.child(self.ask_markdown(&key, &body, p.card_muted, 13.0, 19.0, p, cx));
+                inner = inner.child(self.ask_markdown(
+                    &key,
+                    &body,
+                    row["realBody"].as_str(),
+                    p.card_muted,
+                    13.0,
+                    19.0,
+                    p,
+                    cx,
+                ));
             }
             // Its latest line (a thread's report or what it is on, an item's note), whole.
             // With item pills on its answers row, the line keeps only what they don't say.
@@ -2097,7 +2171,7 @@ impl NativeChatView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(9.5 * s))
+                                    .text_size(px(11.0 * s))
                                     .text_color(p.foreground.opacity(0.85))
                                     .child(if done { "\u{2713}" } else { "" }),
                             )
@@ -2535,13 +2609,17 @@ impl NativeChatView {
             let widths: Vec<f32> = choices
                 .iter()
                 .map(|answer| {
+                    // A picked answer is its check alone (`work_actions::picked_tooltip`).
+                    if super::work_actions::check_only(answer) {
+                        return Self::tone_button_height();
+                    }
                     super::work_cards::dock_button_width(
                         &text(answer, "label"),
                         false,
-                        answer["recommended"] == true || answer["picked"] == true,
+                        answer["recommended"] == true,
                         p,
                         cx,
-                    )
+                    ) + super::work_actions::answer_info_width(answer)
                 })
                 .collect();
             let reply_width: f32 = replies
@@ -2618,7 +2696,9 @@ impl NativeChatView {
                                     // The chat's render is cached: lay the card out again.
                                     let chat = chat.clone();
                                     cx.defer(move |cx| {
-                                        let _ = chat.update(cx, |_, cx| cx.notify());
+                                        let _ = chat.update(cx, |chat, cx| {
+                                            chat.notify_board_dock(cx);
+                                        });
                                     });
                                 }
                             },
@@ -3138,9 +3218,10 @@ impl NativeChatView {
                             this.insert_board_reference(&text(&command, "reference"), cx);
                         } else if command["type"] == "copyText" {
                             // Copy reference (gx-chat-core `card_menu`).
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                text(&command, "text").to_string(),
-                            ));
+                            crate::app::helpers::gpui_copy_to_clipboard(
+                                gpui::ClipboardItem::new_string(text(&command, "text").to_string()),
+                                cx,
+                            );
                         } else {
                             this.invoke_board_jump(command.clone(), cx);
                             if command["type"] == "openMarkdownLink" {
@@ -3390,14 +3471,14 @@ impl NativeChatView {
     pub(super) fn render_coordinator_board_dock(
         &mut self,
         p: &ChatAppearance,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let frame = self.board.motion.frame();
         self.board.dock_drawn_width = 0.0;
         if !self.board.docked && frame.extent <= 0.0 {
             return None;
         }
-        let board = self.board_value()?.clone();
+        self.board_value()?;
         let s = p.scale;
         self.board.dock_drawn_width = if frame.animating {
             frame.extent.max(0.0)
@@ -3405,12 +3486,37 @@ impl NativeChatView {
             BOARD_WIDTH * s
         };
         let column = div()
-            .id("chat-coordinator-board-dock")
-            .role(gpui::Role::Group)
-            .aria_label(self.board_title())
             .flex_shrink_0()
             .w(px(BOARD_WIDTH * s))
             .h_full()
+            .min_h_0()
+            .child(gpui::AnyView::from(self.board_dock_host.clone()))
+            .into_any_element();
+        Some(if frame.animating {
+            crate::app::panel_motion::clip_panel_horizontally(frame, true, column)
+                .into_any_element()
+        } else {
+            column
+        })
+    }
+
+    fn render_coordinator_board_dock_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let frame = self.board.motion.frame();
+        if !self.board.docked && frame.extent <= 0.0 {
+            return div().into_any_element();
+        }
+        let Some(board) = self.board_value().cloned() else {
+            return div().into_any_element();
+        };
+        let p = ChatAppearance::current(&self.snapshot).on_window_glass(
+            crate::app::helpers::window_glass_active_for(self.main_window),
+        );
+        let s = p.scale;
+        div()
+            .id("chat-coordinator-board-dock")
+            .role(gpui::Role::Group)
+            .aria_label(self.board_title())
+            .size_full()
             .min_h_0()
             .flex()
             .flex_col()
@@ -3424,7 +3530,7 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .px(px(10.0 * s))
                     .pt(px(8.0 * s))
-                    .children(self.board_header(&board, BoardPlace::Docked, p, cx)),
+                    .children(self.board_header(&board, BoardPlace::Docked, &p, cx)),
             )
             .child(
                 div()
@@ -3440,17 +3546,11 @@ impl NativeChatView {
                         &board,
                         BoardPlace::Docked,
                         &self.board.scroll,
-                        p,
+                        &p,
                         cx,
                     )),
             )
-            .into_any_element();
-        Some(if frame.animating {
-            crate::app::panel_motion::clip_panel_horizontally(frame, true, column)
-                .into_any_element()
-        } else {
-            column
-        })
+            .into_any_element()
     }
 
     /// The floating card's content height, capped at most of the pane; its list scrolls.
@@ -3458,7 +3558,14 @@ impl NativeChatView {
         let board = self.board_value()?;
         let scale = ChatAppearance::current(&self.snapshot).scale;
         let pane = f32::from(self.bounds.get().size.height) / scale;
-        let height = board_height_with(board, |row| self.enrich_board_dock(row).0);
+        let height = board_height_with(
+            board,
+            |row| self.enrich_board_dock(row).0,
+            |id, group| {
+                let (rows, more, _) = self.effective_board_group_rows(id, group);
+                (rows, more)
+            },
+        );
         Some(height.min((pane * 0.7).max(220.0)))
     }
 
@@ -3534,7 +3641,6 @@ impl NativeChatView {
                 move |this, _, cx| this.close_work_panel_from_x(place, cx),
             ));
             let topic = self.work_topic_row(board, trailing, p, cx);
-            let unseen_bar = self.unseen_finished_bar(board, p, cx);
             let nothing_open = board_groups_empty(board).then(|| {
                 div()
                     .flex_shrink_0()
@@ -3556,7 +3662,7 @@ impl NativeChatView {
                         line.child(self.board_view_switch(place, p, cx))
                     })
             });
-            if topic.is_none() && unseen_bar.is_none() && nothing_open.is_none() {
+            if topic.is_none() && nothing_open.is_none() {
                 return None;
             }
             return Some(
@@ -3565,7 +3671,6 @@ impl NativeChatView {
                     .flex()
                     .flex_col()
                     .children(topic)
-                    .children(unseen_bar)
                     .children(nothing_open)
                     .into_any_element(),
             );
@@ -3652,103 +3757,6 @@ impl NativeChatView {
                 .flex_col()
                 .child(row)
                 .children(self.work_topic_row(board, Vec::new(), p, cx))
-                .children(self.unseen_finished_bar(board, p, cx))
-                .into_any_element(),
-        )
-    }
-
-    /// Q637 Option A: compact neutral summary bar at the top of the Work panel whenever finished
-    /// items have accumulated since the user last marked them seen.
-    fn unseen_finished_bar(
-        &self,
-        board: &Value,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let count = board["unseenFinishedCount"].as_u64().unwrap_or(0);
-        if count == 0 {
-            return None;
-        }
-        let s = p.scale;
-        let mark_seen = board["markSeenCommand"].clone();
-        let has_mark_seen = mark_seen.is_object();
-        let done_open = board["groups"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|group| group["id"] == "done")
-            .is_some_and(|group| group["open"] == true);
-        Some(
-            div()
-                .id("chat-board-unseen-finished-bar")
-                .flex_shrink_0()
-                .mb(px(6.0 * s))
-                .h(px(34.0 * s))
-                .px(px(10.0 * s))
-                .rounded(px(8.0 * s))
-                .border(px(s))
-                .border_color(p.foreground.opacity(0.1))
-                .bg(p.foreground.opacity(0.04))
-                .flex()
-                .items_center()
-                .gap(px(8.0 * s))
-                .child(
-                    div()
-                        .id("chat-board-unseen-finished-label")
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0 * s))
-                        .text_size(px(12.0 * s))
-                        .chat_cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !done_open {
-                                this.invoke(
-                                    json!({ "type": "toggleCoordinatorBoardGroup", "group": "done" }),
-                                    cx,
-                                );
-                            }
-                        }))
-                        .child(
-                            div()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(p.foreground)
-                                .child(format!("{count} finished")),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_color(p.card_muted)
-                                .child("since you looked"),
-                        ),
-                )
-                .when(has_mark_seen, |bar| {
-                    bar.child(
-                        div()
-                            .id("chat-board-unseen-mark-seen")
-                            .role(gpui::Role::Button)
-                            .flex_shrink_0()
-                            .h(px(22.0 * s))
-                            .px(px(8.0 * s))
-                            .rounded(px(6.0 * s))
-                            .border(px(s))
-                            .border_color(p.foreground.opacity(0.14))
-                            .bg(p.foreground.opacity(0.05))
-                            .flex()
-                            .items_center()
-                            .text_size(px(11.5 * s))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(p.foreground)
-                            .chat_cursor_pointer()
-                            .hover(|style| style.bg(p.foreground.opacity(0.1)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.invoke(mark_seen.clone(), cx);
-                            }))
-                            .child("Mark seen"),
-                    )
-                })
                 .into_any_element(),
         )
     }
@@ -3783,7 +3791,7 @@ impl NativeChatView {
             .text_color(p.foreground)
             .chat_cursor_pointer()
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Show as a list beside the chat")
+                crate::app::screenshot_mode::tooltip("Show as a list beside the chat")
                     .build(window, cx)
             })
             .child(
@@ -3842,7 +3850,7 @@ impl NativeChatView {
                     .text_color(p.foreground)
             })
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(switch_label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(switch_label).build(window, cx)
             })
             .child(
                 svg()
@@ -3897,11 +3905,12 @@ impl NativeChatView {
         }
         for group in &groups {
             let id = text(group, "id");
-            let open = group["open"] == true;
+            let open = self.effective_board_group_open(&id, group);
             let count = group["count"].as_u64().unwrap_or(0);
             let (icon, color) = group_look(&id);
             let icon_color: gpui::Hsla = color.map_or(p.muted, |color| rgb(color).into());
-            let toggle = json!({"type": "toggleCoordinatorBoardGroup", "group": id});
+            let toggle_id = id.clone();
+            let toggle_core_open = group["open"] == true;
             let drop_group = id.clone();
             let drop_fill = p_drop(p);
             let group_focus = self
@@ -3967,7 +3976,9 @@ impl NativeChatView {
                     .when_some(switch.take(), |line, switch| {
                         line.child(div().flex_1()).child(switch)
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| this.invoke(toggle.clone(), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_optimistic_board_group(&toggle_id, toggle_core_open, cx);
+                    })),
             );
             let mut cards = div()
                 .flex()
@@ -3977,38 +3988,39 @@ impl NativeChatView {
             // The docked column's and the floating card's width, less the list's and the card's
             // padding.
             let inner = BOARD_WIDTH - 2.0 * 10.0 - 2.0 * CARD_PAD - 2.0 - BADGE_ROOM;
-            for row in group["rows"].as_array().into_iter().flatten() {
+            let (shown_rows, more, not_shown) = self.effective_board_group_rows(&id, group);
+            for row in &shown_rows {
                 cards = cards.child(self.board_card(row, inner, scroll, &id, p, cx));
             }
             list = list.child(section.child(cards));
-            let more = text(group, "moreLabel");
             if !more.is_empty() {
-                let not_shown = group["notShown"].as_u64().unwrap_or(0);
-                let command = json!({"type": "coordinatorBoardMore", "group": id});
-                list =
-                    list.child(
-                        div()
-                            .id(gpui::SharedString::from(format!("chat-board-more:{id}")))
-                            .role(gpui::Role::Button)
-                            .h(px(MORE_HEIGHT * s))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0 * s))
-                            .pl(px(12.0 * s))
-                            .text_size(px(CHIP_SIZE * s))
-                            .text_color(p.card_muted)
-                            .chat_cursor_pointer()
-                            .hover(|style| style.text_color(p.foreground))
-                            .child(more)
-                            .when(not_shown > 0, |this| {
-                                this.child(div().text_color(p.muted).child(format!(
+                let more_id = id.clone();
+                let core_expanded = text(group, "moreLabel") == "Show fewer";
+                list = list.child(
+                    div()
+                        .id(gpui::SharedString::from(format!("chat-board-more:{id}")))
+                        .role(gpui::Role::Button)
+                        .h(px(MORE_HEIGHT * s))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0 * s))
+                        .pl(px(12.0 * s))
+                        .text_size(px(CHIP_SIZE * s))
+                        .text_color(p.card_muted)
+                        .chat_cursor_pointer()
+                        .hover(|style| style.text_color(p.foreground))
+                        .child(more)
+                        .when(not_shown > 0, |this| {
+                            this.child(
+                                div().text_color(p.muted).child(format!(
                                     "· {not_shown} older in ghostex coordinator board"
-                                )))
-                            })
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)),
-                            ),
-                    );
+                                )),
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_optimistic_board_group_more(&more_id, core_expanded, cx);
+                        })),
+                );
             }
         }
         list.into_any_element()
@@ -4085,7 +4097,7 @@ impl NativeChatView {
                 },
             )
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
             })
             .when_some(icon, |this, icon| {
                 this.child(
@@ -4110,5 +4122,325 @@ impl NativeChatView {
                     }))
             })
             .into_any_element()
+    }
+
+    /// Reconciles optimistic Inbox and Work Items toggle overrides against a newly arrived
+    /// snapshot so once `gx-chat-core` catches up (or auto-opens on a new ping / approval /
+    /// board focus jump) the core's snapshot seamlessly takes over.
+    pub(super) fn reconcile_optimistic_toggles(&mut self, before: &Value) {
+        let dock = &self.snapshot["workDock"];
+        if let Some(ov) = self.board.dock_hidden_override.as_mut() {
+            let core_hidden = dock["hidden"] == true;
+            let caught_up = ov.toggle.reconcile(core_hidden);
+            let auto_open = ov.toggle.target
+                && dock["rows"].as_array().is_some_and(|rows| {
+                    rows.iter().any(|row| {
+                        row["kind"] == "approval"
+                            || !ov
+                                .row_keys
+                                .iter()
+                                .any(|key| key == text(row, "key").as_str())
+                    })
+                });
+            if caught_up || auto_open {
+                self.board.dock_hidden_override = None;
+            }
+        }
+        if !self.board.dock_section_overrides.is_empty() {
+            let section_core = |name: &str| match name {
+                "pings" => dock["pings"]
+                    .is_object()
+                    .then(|| dock["pings"]["folded"] != true),
+                "statuses" => dock["statuses"]
+                    .is_object()
+                    .then(|| dock["statuses"]["folded"] != true),
+                // One kind's own section of Statuses (inbox_statuses.rs `statuses_kind`).
+                kind if kind.starts_with("statuses:") => dock["statuses"]["sections"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|section| {
+                        Some(section["id"].as_str().unwrap_or_default())
+                            == kind.strip_prefix("statuses:")
+                    })
+                    .map(|section| section["folded"] != true),
+                "beingBuilt" => dock["beingBuilt"]
+                    .is_object()
+                    .then(|| dock["beingBuilt"]["open"] == true),
+                _ => None,
+            };
+            self.board
+                .dock_section_overrides
+                .retain(|name, ov| match section_core(name) {
+                    Some(core_open) => !ov.reconcile(core_open),
+                    None => false,
+                });
+        }
+        let board = &self.snapshot["coordinatorBoard"];
+        if board["focus"] != before["coordinatorBoard"]["focus"] && board["focus"].is_object() {
+            let focused_group = text(&board["focus"], "group");
+            if !focused_group.is_empty() {
+                self.board.board_group_open_overrides.remove(&focused_group);
+            } else {
+                // Card jump may open any folded group holding that card.
+                self.board.board_group_open_overrides.clear();
+            }
+        }
+        if !self.board.board_group_open_overrides.is_empty()
+            || !self.board.board_group_expanded_overrides.is_empty()
+        {
+            if let Some(groups) = board["groups"].as_array() {
+                self.board.board_group_open_overrides.retain(|id, ov| {
+                    groups
+                        .iter()
+                        .find(|group| group["id"] == id.as_str())
+                        .is_some_and(|group| !ov.reconcile(group["open"] == true))
+                });
+                self.board.board_group_expanded_overrides.retain(|id, ov| {
+                    groups
+                        .iter()
+                        .find(|group| group["id"] == id.as_str())
+                        .is_some_and(|group| {
+                            if group["open"] != true {
+                                true
+                            } else {
+                                let core_expanded = text(group, "moreLabel") == "Show fewer";
+                                !ov.reconcile(core_expanded)
+                            }
+                        })
+                });
+            } else {
+                self.board.board_group_open_overrides.clear();
+                self.board.board_group_expanded_overrides.clear();
+            }
+        }
+    }
+
+    /// Effective `workDock["hidden"]`, honoring an in-flight optimistic Inbox header toggle.
+    pub(super) fn effective_dock_hidden(&self) -> bool {
+        self.board
+            .dock_hidden_override
+            .as_ref()
+            .map_or(self.snapshot["workDock"]["hidden"] == true, |ov| {
+                ov.toggle.target
+            })
+    }
+
+    /// Collapses or expands the Inbox immediately on the UI thread, while sending `hideWorkDock`
+    /// or `showWorkDock` to `gx-chat-core` in the background.
+    pub(super) fn set_optimistic_dock_hidden(
+        &mut self,
+        target_hidden: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let dock = &self.snapshot["workDock"];
+        let core_hidden = dock["hidden"] == true;
+        let has_approval = dock["rows"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["kind"] == "approval"));
+        if target_hidden && has_approval {
+            self.invoke(json!({ "type": "hideWorkDock" }), cx);
+            return;
+        }
+        let row_keys: Vec<String> = if target_hidden {
+            dock["rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|row| text(row, "key"))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        match self.board.dock_hidden_override.as_mut() {
+            Some(ov) => {
+                if ov.toggle.target != target_hidden {
+                    ov.toggle.flip(target_hidden);
+                }
+                ov.row_keys = row_keys;
+            }
+            None if target_hidden != core_hidden => {
+                self.board.dock_hidden_override = Some(OptimisticDockHidden {
+                    toggle: OptimisticToggle::new(target_hidden, core_hidden),
+                    row_keys,
+                });
+            }
+            None => {}
+        }
+        self.invoke(
+            json!({ "type": if target_hidden { "hideWorkDock" } else { "showWorkDock" } }),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Effective open state of an Inbox section (`pings`, `statuses`, `beingBuilt`).
+    pub(super) fn effective_dock_section_open(
+        &self,
+        section: &'static str,
+        core_open: bool,
+    ) -> bool {
+        self.board
+            .dock_section_overrides
+            .get(section)
+            .map_or(core_open, |ov| ov.target)
+    }
+
+    /// Flips an Inbox section (`pings`, `statuses`, `beingBuilt`) immediately on the UI thread
+    /// and returns the new open state so the caller dispatches the matching core action.
+    pub(super) fn toggle_optimistic_dock_section(
+        &mut self,
+        section: &'static str,
+        core_open: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let next_open = !self.effective_dock_section_open(section, core_open);
+        match self.board.dock_section_overrides.get_mut(section) {
+            Some(ov) => ov.flip(next_open),
+            None => {
+                self.board
+                    .dock_section_overrides
+                    .insert(section, OptimisticToggle::new(next_open, core_open));
+            }
+        }
+        cx.notify();
+        next_open
+    }
+
+    /// Effective open state of a Work Items group, honoring an in-flight optimistic toggle.
+    fn effective_board_group_open(&self, id: &str, group: &Value) -> bool {
+        self.board
+            .board_group_open_overrides
+            .get(id)
+            .map_or(group["open"] == true, |ov| ov.target)
+    }
+
+    /// Effective rows, "N more" / "Show fewer" label, and `notShown` count of a Work Items group,
+    /// using `columnRows` (already present in the snapshot) whenever a toggle is optimistically
+    /// ahead of `gx-chat-core`.
+    fn effective_board_group_rows(&self, id: &str, group: &Value) -> (Vec<Value>, String, u64) {
+        let open = self.effective_board_group_open(id, group);
+        if !open {
+            return (Vec::new(), String::new(), 0);
+        }
+        let core_open = group["open"] == true;
+        let core_expanded = text(group, "moreLabel") == "Show fewer";
+        let expanded = self
+            .board
+            .board_group_expanded_overrides
+            .get(id)
+            .map_or(core_expanded, |ov| ov.target);
+        if open == core_open && expanded == core_expanded {
+            return (
+                group["rows"].as_array().cloned().unwrap_or_default(),
+                text(group, "moreLabel"),
+                group["notShown"].as_u64().unwrap_or(0),
+            );
+        }
+        let limit = ghostex_gx_chat_core::extras::coordinator_board::GROUP_ROWS;
+        let all_rows = group["columnRows"].as_array().cloned().unwrap_or_default();
+        let total = group["count"].as_u64().unwrap_or(all_rows.len() as u64) as usize;
+        let not_shown = if expanded {
+            total.saturating_sub(all_rows.len()) as u64
+        } else {
+            0
+        };
+        let more_label = if all_rows.len() <= limit {
+            String::new()
+        } else if expanded {
+            "Show fewer".to_string()
+        } else {
+            format!("{} more", all_rows.len() - limit)
+        };
+        let rows = if expanded {
+            all_rows
+        } else {
+            all_rows.into_iter().take(limit).collect()
+        };
+        (rows, more_label, not_shown)
+    }
+
+    /// Repaints the docked board column without notifying `NativeChatView` (and thus without
+    /// re-rendering `TranscriptHost`) when the board is docked; falls back to `cx.notify()` for
+    /// floating/columns views that observe `NativeChatView`.
+    fn notify_board_dock(&mut self, cx: &mut Context<Self>) {
+        if self.board.docked {
+            gpui::App::notify(cx, self.board_dock_host.entity_id());
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// Folds or unfolds a Work Items section immediately on the UI thread and dispatches
+    /// `toggleCoordinatorBoardGroup` to `gx-chat-core` in the background.
+    fn toggle_optimistic_board_group(&mut self, id: &str, core_open: bool, cx: &mut Context<Self>) {
+        let current = self
+            .board
+            .board_group_open_overrides
+            .get(id)
+            .map_or(core_open, |ov| ov.target);
+        let next_open = !current;
+        match self.board.board_group_open_overrides.get_mut(id) {
+            Some(ov) => ov.flip(next_open),
+            None => {
+                self.board
+                    .board_group_open_overrides
+                    .insert(id.to_string(), OptimisticToggle::new(next_open, core_open));
+            }
+        }
+        self.invoke(
+            json!({"type": "toggleCoordinatorBoardGroup", "group": id}),
+            cx,
+        );
+        self.notify_board_dock(cx);
+    }
+
+    /// Expands or collapses a Work Items section's "N more" / "Show fewer" immediately on the UI
+    /// thread and dispatches `coordinatorBoardMore` to `gx-chat-core` in the background.
+    fn toggle_optimistic_board_group_more(
+        &mut self,
+        id: &str,
+        core_expanded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self
+            .board
+            .board_group_expanded_overrides
+            .get(id)
+            .map_or(core_expanded, |ov| ov.target);
+        let next_expanded = !current;
+        match self.board.board_group_expanded_overrides.get_mut(id) {
+            Some(ov) => ov.flip(next_expanded),
+            None => {
+                self.board.board_group_expanded_overrides.insert(
+                    id.to_string(),
+                    OptimisticToggle::new(next_expanded, core_expanded),
+                );
+            }
+        }
+        self.invoke(json!({"type": "coordinatorBoardMore", "group": id}), cx);
+        self.notify_board_dock(cx);
+    }
+}
+
+/// Separate view for the docked Work/Board column so wheel-scrolling its list or
+/// toggling local dock state repaints only the board column and never invalidates
+/// `NativeChatView` or re-renders `TranscriptHost`.
+pub(crate) struct CoordinatorBoardDockHost {
+    chat: WeakEntity<NativeChatView>,
+}
+
+impl CoordinatorBoardDockHost {
+    pub(crate) fn new(chat: WeakEntity<NativeChatView>) -> Self {
+        Self { chat }
+    }
+}
+
+impl Render for CoordinatorBoardDockHost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.chat.upgrade() {
+            Some(chat) => chat.update(cx, |chat, cx| chat.render_coordinator_board_dock_body(cx)),
+            None => div().into_any_element(),
+        }
     }
 }

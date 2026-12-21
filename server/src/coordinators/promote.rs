@@ -55,15 +55,19 @@ pub fn promote_session_to_coordinator(
     let skill_only_start = params.get("skillOnlyStart").and_then(Value::as_bool) == Some(true);
     // One writer reservation over the read and both writes, so a hook updating the session in
     // between cannot be overwritten by the row read here.
-    let transaction =
-        Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(sql_error)?;
-    let repository = DomainRepository::new(&transaction, server_id);
+    // A draft move includes promotion in its own transaction so they roll back together.
+    let transaction = db
+        .is_autocommit()
+        .then(|| Transaction::new_unchecked(db, TransactionBehavior::Immediate))
+        .transpose()
+        .map_err(sql_error)?;
+    let repository = DomainRepository::new(db, server_id);
     let session = repository
         .get_session(&project_id, &session_id)?
         .ok_or_else(|| DomainStateError::not_found("That session does not exist."))?;
     let title = session_title_of(&session);
     refuse_ineligible(
-        &transaction,
+        db,
         &repository,
         &session,
         &project_id,
@@ -104,11 +108,26 @@ pub fn promote_session_to_coordinator(
         update.insert("title".to_string(), json!("Coordinator"));
     }
     repository.update_session(&update)?;
-    insert_coordinator(&transaction, &project_id, &session_id, &goal, "")?;
+    insert_coordinator(db, &project_id, &session_id, &goal, "")?;
     let promoted_key = (project_id.clone(), session_id.clone());
-    super::playbook::mark_new_coordinator(&transaction, &promoted_key)?;
-    super::v2_rollout::mark_coordinator_v2(&transaction, &promoted_key)?;
-    transaction.commit().map_err(sql_error)?;
+    if let Some(value) = params.get("control").filter(|v| !v.is_null()) {
+        if !for_draft {
+            return Err(DomainStateError::bad_request(
+                "Initial controls require a draft.",
+            ));
+        }
+        super::control::save(db, &promoted_key, &super::control::validate_create(value)?)?;
+    }
+    super::playbook::mark_new_coordinator(db, &promoted_key)?;
+    let release = super::v2_rollout::stamp_coordinator(
+        db,
+        &promoted_key,
+        super::versions::new_coordinator_generation(),
+    )?;
+    if let Some(transaction) = transaction {
+        transaction.commit().map_err(sql_error)?;
+    }
+    super::versions::report_started(&session, release);
 
     let playbook_message = if for_draft {
         String::new()

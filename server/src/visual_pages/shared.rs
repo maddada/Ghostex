@@ -21,7 +21,7 @@ use super::{
 /// allows same-origin fetch ONLY to the share-proxy itself (`/__gx_share/answers`), plus external
 /// `https:` assets the page itself loads; never allows frames, arbitrary forms, or loopback gxserver.
 pub(crate) const SHARED_PAGE_CONTENT_SECURITY_POLICY: &str =
-    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; connect-src 'self' https:; media-src data: blob: https:; frame-src 'none'; form-action 'self'; base-uri 'none'";
+    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; connect-src 'self' https:; media-src 'self' data: blob: https:; frame-src 'none'; form-action 'self'; base-uri 'none'";
 
 /// A frozen, share-ready snapshot of a single Live page.
 pub(crate) struct SharedPage {
@@ -29,6 +29,7 @@ pub(crate) struct SharedPage {
     pub(crate) title: String,
     pub(crate) html: String,
     pub(crate) answerable: bool,
+    pub(crate) videos: std::collections::HashMap<String, String>,
 }
 
 /// Builds the frozen HTML for sharing Live page `id`. Starts blank (never exposing the owner's
@@ -37,6 +38,7 @@ pub(crate) struct SharedPage {
 pub(crate) fn shared_page(gxserver_state_dir: &Path, id: &str) -> Option<SharedPage> {
     let record = read_record(gxserver_state_dir, id)?;
     let page = read_page(gxserver_state_dir, id)?;
+    let (page, videos) = shared_videos(page)?;
     let title = record
         .get("title")
         .and_then(Value::as_str)
@@ -72,5 +74,52 @@ pub(crate) fn shared_page(gxserver_state_dir: &Path, id: &str) -> Option<SharedP
         title,
         html,
         answerable,
+        videos,
     })
+}
+
+/// Freeze the media allowlist with the page, before adding bootstrap scripts. Give the
+/// recipient share-local addresses only. The original bearer grant must never escape.
+/// Older published posters have the address in href instead of a video src.
+fn shared_videos(page: Vec<u8>) -> Option<(Vec<u8>, std::collections::HashMap<String, String>)> {
+    use super::{
+        prepare::parse_start_tag,
+        videos::{files, scan::media_elements},
+    };
+    let mut videos = std::collections::HashMap::new();
+    let mut html = String::from_utf8(page).ok()?;
+    let mut links = Vec::new();
+    for element in media_elements(&html).into_iter().filter(|m| m.is_video) {
+        links.extend(element.sources.iter().map(|s| s.src.clone()));
+        if let Some(webm) = element.attribute("data-gx-webm") {
+            links.push(webm.to_string())
+        }
+    }
+    for token in super::markup::tokens(&html) {
+        let super::markup::Token::Start(anchor) = token else {
+            continue;
+        };
+        if anchor.name != "a" {
+            continue;
+        }
+        let at = anchor.start;
+        if let Some(tag) = parse_start_tag(&html, at) {
+            if tag.attribute("data-gx-video-tile").is_some() {
+                if let Some(href) = tag.attribute("href") {
+                    links.push(href.to_owned())
+                }
+            }
+        }
+    }
+    links.sort_unstable();
+    links.dedup();
+    for link in links.into_iter().filter(|s| files::is_video_route(s)) {
+        let address = format!("/__gx_share/video/{}", uuid::Uuid::new_v4().simple());
+        html = html.replace(&link, &address);
+        // Don't expose a stale owner URL or make the rest of an old page unshareable.
+        if files::resolve(&link).is_some() {
+            videos.insert(address, link);
+        }
+    }
+    Some((html.into_bytes(), videos))
 }

@@ -175,11 +175,11 @@ impl GhostexGpuiApp {
     pub(crate) fn floating_reveal_left_inset(&self) -> f32 {
         // The rail stays at the window's left edge, so a panel floats beside it (app/sidebar_rail/).
         let rail = self.sidebar_rail_width();
-        if self.sidebar_collapsed && rail > 0.0 {
+        if self.sidebar_layout_collapsed() && rail > 0.0 {
             // Beside the rail the work area card starts at the rail's edge with no gutter
             // (`work_area_frame_left_gutter`), and so does the panel, level with the card.
             rail
-        } else if self.sidebar_collapsed {
+        } else if self.sidebar_layout_collapsed() {
             rail + self
                 .floating_reveal_card_inset(self.floating_reveal_content())
                 .max(FLOATING_REVEAL_LEFT_GAP)
@@ -194,7 +194,7 @@ impl GhostexGpuiApp {
     /// With the rail on, the strip starts right of the rail (`floating_reveal_edge_x`), so it never
     /// covers the rail's buttons (app/sidebar_rail/).
     pub(crate) fn floating_reveal_edge_strip_visible(&self) -> bool {
-        self.sidebar_collapsed
+        self.sidebar_layout_collapsed()
     }
 
     /// Where the strip starts: the window's left edge, or right of the rail when it shows.
@@ -205,7 +205,7 @@ impl GhostexGpuiApp {
     /// The sidebar's left 10px arms the reveal of a folded sessions column while the sidebar is
     /// docked. The sidebar reads its own pointer position; nothing is layered over its rows.
     pub(crate) fn handle_floating_reveal_sidebar_edge_move(&mut self, x: f32) {
-        let armed = !self.sidebar_collapsed
+        let armed = !self.sidebar_layout_collapsed()
             && self.floating_reveal_available().agents_column
             // The sidebar starts right of the rail, when it shows (app/sidebar_rail/).
             && (0.0..FLOATING_REVEAL_EDGE_WIDTH).contains(&(x - self.sidebar_rail_width()));
@@ -219,7 +219,13 @@ impl GhostexGpuiApp {
     }
 
     /// The edge strip has the pointer, in the half that asks for `want`.
+    ///
+    /// CDXC:Sidebar 2026-12-17 WHY:
+    /// User: "i have remote screen in the rail, and i have the sidebar collapsed, when i click on remote screen button it shows this pop up, then when i move my mouse to try hover on the items to select one it just expands the rail and blocks me every time". A rail menu hangs beside the rail, over the left-edge strip, so the pointer crosses the strip on its way to the menu's rows. While a rail menu is open the strip arms nothing, as the rail's own hover reveal already waits (`hold_sidebar_rail_reveal_for_menu`).
     pub(crate) fn arm_floating_reveal_from_strip(&mut self, want: FloatingRevealContent) {
+        if self.sidebar_rail_menu_open() {
+            return;
+        }
         if self.floating_reveal.panel.is_none() {
             self.floating_reveal.want = want;
         }
@@ -258,12 +264,9 @@ impl GhostexGpuiApp {
     }
 
     /// What is folded away and could float back.
-    ///
-    /// CDXC:Workarea 2026-11-25 DECISION:
-    /// User, of the sidebar floating out over the work area on hover while collapsed in the Floating sidebar layout (at its own height and place): "what the is this man fix it like dont change the hight and position just minimzxe an dexpand". In that layout the collapsed sidebar never floats back: the card folds to the rail and Toggle sidebar opens it again in place. The Framed work area layout keeps the floating reveal.
     pub(crate) fn floating_reveal_available(&self) -> FloatingRevealContent {
         FloatingRevealContent {
-            sidebar: self.sidebar_collapsed && !crate::app::helpers::floating_sidebar_layout(),
+            sidebar: self.sidebar_collapsed || self.sidebar_hidden_for_narrow_window,
             agents_column: self.view_panel_maximized(),
         }
     }
@@ -342,25 +345,53 @@ impl GhostexGpuiApp {
             && self.floating_reveal_full_height(content)
     }
 
-    /// The floating sidebar's top row while the panel shows the window's lights at its start: where
-    /// its buttons may start (the docked row's reserve) and how much lower than the docked row's
-    /// the lights sit in the panel (native_sidebar/navigation.rs). None while it shows no lights.
-    /// The lights sit in and down by the work area frame's gutter and so does the panel
+    /// The floating sidebar's top row while the panel shows the window's lights at its start: the
+    /// window x its buttons may start at (the docked row's reserve) and how much lower than the
+    /// docked row's the lights sit in the panel (native_sidebar/navigation.rs). None while it shows
+    /// no lights. The lights sit in and down by the work area frame's gutter and so does the panel
     /// (`floating_reveal_card_inset`), so in the panel they sit at AppKit's own place.
     ///
     /// A panel that joins the rail (`floating_panel_joins_rail`) starts at the window's top, a
-    /// frame gutter above the lights' row, so its row starts that much lower.
+    /// frame gutter above the lights' row, so its row starts that much lower, and its buttons start
+    /// past the lights' tab (`mac_lights_tab_button_x`), as the header's do.
     pub(crate) fn floating_sidebar_lights_row(&self) -> Option<(f32, f32)> {
         let content = self.floating_reveal_content();
         self.floating_reveal_carries_window_controls(content)
             .then(|| {
-                let gutter = if self.floating_panel_joins_rail(content) {
-                    crate::app::helpers::WORK_AREA_FRAME_MARGIN
+                if self.floating_panel_joins_rail(content) {
+                    (
+                        crate::app::helpers::mac_lights_tab_button_x(),
+                        crate::app::helpers::WORK_AREA_FRAME_MARGIN,
+                    )
                 } else {
-                    0.0
-                };
-                (crate::app::helpers::sidebar_toggle_edge_x(true), gutter)
+                    (crate::app::helpers::sidebar_toggle_leading_x(true), 0.0)
+                }
             })
+    }
+
+    /// The step the floating panel carrying `content` takes from its top-left corner around the
+    /// window's lights, in the panel's own coordinates: the tab under the lights that the work area
+    /// card steps around with the sidebar hidden, the same shape at the same place in the window
+    /// (`window_lights_tab`), here from the window's top. Only a panel that joins the rail has one.
+    /// The native panel leaves the step out of its shape (`layoutCornerMask` in
+    /// native/macos/GpuiSidebarReveal.m), so what shows there is the main window's own tab, which it
+    /// paints in the rail's colour whether a panel is open or not (`work_area_card_notch_tab_color`).
+    ///
+    /// CDXC:Titlebar 2026-12-08 DECISION:
+    /// User, on the window top page (Q797 and Q798, "Looks right, build it"), of the floating sidebar and the floating chat the rail's hover opens: the window buttons sat in "a darker box" with its own outline beside the panel. The panel left out the tab the work area card steps around (the Q776 step of the same day), so the window's tab showed there in the rail's darker colour, with the panel's hairline around it. The panel then ran from the rail's edge across the top with no step, showing the lights through its holes (`wantWindowLights:` in native/macos/GpuiSidebarReveal.m), and the main window painted the panel's colour on what the holes and the rail's top slot showed. Superseded by the third decision below.
+    ///
+    /// CDXC:Titlebar 2026-12-08 DECISION:
+    /// User, on the build of the decision above (its corner under the green light pointed at, the floating sidebar open over an art theme): "are u sure it's live now? I see issues still same as before some of them". The main window painted the panel's colour over the rail's top slot too, and under glass the rail left that slot unpainted for it, but the main window's glass and the panel's are composed apart, so the slot came out a shade of its own: a box behind the red and yellow lights. The rail's column then kept the rail's own fill from the window's top down, and only the card's tab, which the panel's hole showed round the green light, took the panel's colour. Superseded by the decision below.
+    ///
+    /// CDXC:Titlebar 2026-12-08 DECISION:
+    /// User, on the floating sidebar corner page (Q806, "B. Rail steps right"; A, one band of the panel's colour across the top, was the recommendation): with a floating panel open from the rail (the floating sidebar, and the floating chat, which shares the corner), the rail's colour steps right under the green button and the panel steps around that tab, so all three window buttons sit on the rail's colour. The main window draws the rail and the tab together, so they can't split into two shades: the tab is the same one it draws with the panel closed (Q775), the rail's fill and glass. No outline round the step: the panel draws no hairline along it (the earlier step had one, the "darker box"), only its right edge line from the work area card's top line down. Glass, art and opaque themes alike; the sidebar-hidden look and the pinned sidebar are unchanged, and full screen, Windows and Linux too. Supersedes both decisions above.
+    pub(crate) fn floating_reveal_lights_tab(
+        &self,
+        content: FloatingRevealContent,
+    ) -> Option<crate::app::element::WorkAreaCardNotch> {
+        self.floating_panel_joins_rail(content).then(|| {
+            crate::app::sidebar_rail::window_lights_tab(self.floating_reveal_left_inset(), 0.0)
+        })
     }
 
     /// macOS, outside full screen: the full-height panel joins the rail as the docked
@@ -387,7 +418,9 @@ impl GhostexGpuiApp {
     /// well (`floating_panel_joins_rail`); in full screen it keeps its place under the header.
     pub(crate) fn floating_reveal_full_height(&self, content: FloatingRevealContent) -> bool {
         let at_window_corner = content.sidebar
-            || (content.agents_column && self.sidebar_collapsed && self.window_lights_in_rail());
+            || (content.agents_column
+                && self.sidebar_layout_collapsed()
+                && self.window_lights_in_rail());
         at_window_corner && self.floating_sidebar_full_height()
     }
 

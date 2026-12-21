@@ -17,8 +17,8 @@ use super::palette::KanbanPalette;
 use crate::app::helpers::titlebar_svg_icon;
 
 pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
-pub(crate) const CONTROL_RADIUS: f32 = 8.0;
-pub(crate) const LANE_RADIUS: f32 = 12.0;
+pub(crate) const CONTROL_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
+pub(crate) const LANE_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 pub(crate) const CARD_RADIUS: f32 = 10.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,7 +42,12 @@ pub(crate) fn kanban_button(
         KanbanButtonKind::Primary => (p.button, p.button.opacity(0.88), p.button_text),
         KanbanButtonKind::Secondary => (p.control, p.control_hover, p.foreground),
         KanbanButtonKind::Ghost => (gpui::transparent_black(), p.control_hover, p.muted),
-        KanbanButtonKind::Danger => (p.danger.opacity(0.12), p.danger.opacity(0.2), p.danger),
+        KanbanButtonKind::Danger => (
+            p.danger.opacity(0.12),
+            p.danger
+                .opacity(0.12 + crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA),
+            p.danger,
+        ),
     };
     let icon_only = label.is_none();
     div()
@@ -88,7 +93,7 @@ pub(crate) fn choice_pill(
         .items_center()
         .h(px(26.0))
         .px(px(10.0))
-        .rounded(px(7.0))
+        .rounded(px(CONTROL_RADIUS))
         .border_1()
         .text_size(px(12.0))
         .cursor_pointer()

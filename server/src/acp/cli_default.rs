@@ -3,7 +3,7 @@
 //! CDXC:NativeApprovals 2026-11-25 DECISION:
 //! Brief (#742, "Off keeps each agent CLI default approval mode"): under Settings > Agents > Agent approvals = Keep default (no `--approval-level` on `ghostex acp-host`), a Native session starts where the agent's own settings start it, the way Terminal-based does. Claude and Codex do it by leaving their own flags out (`driver_claude.rs`, `driver_codex.rs`). The drivers below route every approval through Ghostex so a later Mode-menu pick takes effect at once, so they read the CLI's own setting here and start at the matching level instead of a forced Ask: Antigravity `toolPermission: always-proceed` (its Native host runs under `--cli_dir_name ghostex-acp`, which hides that setting from `agy`), Grok `[ui] permission_mode` (the mode its TUI starts in; `grok agent` alone always starts in ask), Cursor `approvalMode: unrestricted` (its Native host writes a private `cli-config.json`), and Pi, which has no approvals of its own and so runs every tool. The level is never saved on the session, so it follows the CLI's settings on every start until the user picks one in the Mode menu.
 //! SEE-ALSO: server/src/acp/host.rs, server/src/acp/driver_grok/run.rs,
-//! server/src/acp/driver_cursor/mod.rs, server/src/acp/driver_pi/mod.rs,
+//! server/src/acp/driver_pi/mod.rs,
 //! server/src/acp/driver_opencode/approvals.rs (OpenCode keeps its own `permission` rules instead).
 
 use std::fs;
@@ -19,7 +19,6 @@ pub(crate) fn cli_default_level(family: &str) -> Option<AcpApprovalLevel> {
     match family {
         "antigravity" => antigravity_level(),
         "grok" => grok_level(),
-        "cursor" => super::driver_cursor::user_cli_default_level(),
         "pi" => Some(AcpApprovalLevel::FullAccess),
         _ => None,
     }

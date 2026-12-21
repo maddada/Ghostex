@@ -223,7 +223,33 @@ pub fn strip_agent_message_header(text: &str) -> &str {
 /// CDXC:Coordinators 2026-12-06 DECISION:
 /// User (Q618 "use"): replaced the fixed thread rules with the trimmed wording, dropping the retired Parked marker (CDXC:MarkedHandovers 2026-11-05) while keeping every rule and the optional worktree paragraph.
 /// SEE-ALSO: server/src/coordinators/playbook.md "Briefing a thread" (the coordinator picks the notes a thread needs).
+/// Optional per-scope customization applied to a worker thread's brief (`Q1108-Q1110`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WorkerBriefCustom<'a> {
+    pub custom_mode: bool,
+    pub worker_rules: &'a str,
+    pub work_items: bool,
+    pub inbox_and_pages: bool,
+}
+
 pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
+    thread_brief_with_custom(
+        coordinator,
+        &WorkerBriefCustom {
+            custom_mode: false,
+            worker_rules: "",
+            work_items: true,
+            inbox_and_pages: true,
+        },
+        task,
+    )
+}
+
+pub fn thread_brief_with_custom(
+    coordinator: &BriefContext<'_>,
+    custom: &WorkerBriefCustom<'_>,
+    task: &str,
+) -> String {
     let mut brief = task.trim().to_string();
     brief.push_str("\n\n---\n");
     brief.push_str("You are a thread started by a Ghostex coordinator.");
@@ -239,23 +265,56 @@ pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
             "\n\nYou work in your own git worktree. Ghostex renames its temporary ghostex/<id> branch after this thread's title once you start; that is expected, so keep working on whichever branch is checked out.",
         );
     }
+    brief.push_str("\n\n");
+    brief.push_str(crate::agents::PRIVATE_LINK_NOTE);
+    if custom.custom_mode {
+        let rules = if custom.worker_rules.trim().is_empty() {
+            super::customize::MINIMAL_CUSTOM_WORKER_STARTER
+        } else {
+            custom.worker_rules.trim()
+        };
+        brief.push_str("\n\nWorker instructions:\n");
+        brief.push_str(rules);
+        let mut tools = Vec::new();
+        if custom.work_items {
+            tools.push("- Update your work item with `ghostex coordinator item now \"<step>\"` and finish with `ghostex coordinator item done \"<summary>\" --landed main|app|release|phone|posted|none`.");
+        }
+        if custom.inbox_and_pages {
+            tools.push("- Ask the user via `ghostex needs-you add` or publish Live pages via `ghostex show <file.html>`.");
+        }
+        if !tools.is_empty() {
+            brief.push_str("\n\nGhostex tools:\n");
+            brief.push_str(&tools.join("\n"));
+        }
+        return brief;
+    }
     brief.push_str(
         "\n\nMatch your title to your latest task: before starting a different one, run `ghostex coordinator rename-self \"<3 to 6 words>\"` (keep it if the user renamed you).",
     );
     brief.push_str(
         "\n\nRules (v2 self-service):\n\
-- Own your ticket: run `ghostex coordinator item now \"<step>\"` on major shifts, and `ghostex coordinator item done \"<summary>\" --landed main|app|release|phone|none` when finished (omit W<n>; no need to read `--help`; posts one `Done:` note silently to Statuses and auto-resolves unless `--wake` is needed for a merge/blocker).\n\
-- Live pages: unless your brief says draft-only, build v2 pages with `ghostex visual build` (use `tag=\"auto\"` for `<gx-question>`), publish directly via `ghostex show <file.html>` BEFORE calling `item done` (auto-checked in dark+light modes and delivered straight to the user's Inbox; `item done` refuses while a requested page is still unshown unless `--no-page`). Fix any gate refusal before ending your turn.\n\
-- Asking the user: when blocked on or needing a user decision, run `ghostex needs-you add \"<title>\" --detail \"<context>\" --answer A --answer B --recommended A` (add `--holds` if blocked waiting on them). Answers route directly back to you without waking the coordinator.\n\
-- Push notes: after a git push, run `ghostex coordinator note \"<commit> <one line>\"` (updates Being built silently; pass `--wake` only if urgent).\n\
-- Secrets: run `ghostex secret request --label <what> --reason <why>`. Never approve permission/sign-in prompts or type passwords/2FA.\n\
-- Never message the coordinator directly (`agents send`). Keep your final message short (headline, files/commit/PR, proof, caveats/untested) using marked sections (✅ Done, 🧪 Untested, ⚠️ Read this, 🛑 Blocked, 💡 Suggestions). Stop unneeded background waits before ending.\n\
+- Own your ticket: run `ghostex coordinator item now \"<step>\"` on major shifts (middle steps update In progress silently; save screenshots and Finished Live pages for when the whole task is done, passing `--checkpoint` only if the user explicitly asked for a mid-way check-in), and `ghostex coordinator item done \"<plain 1-2 sentence user summary>\" [--headline \"<2-6 word outcome>\"] [--note \"<internal refs/sha>\"] --landed main|app|release|phone|posted|none [--no-status]` when finished (omit W<n>; write what changed and where to see UI changes in plain words, put Q#/W#/R#/commit hashes in `--note` so they stay inside Details, pass `--headline` if the item title is a task instruction; if you already published an open Live page for this task, Ghostex skips posting a duplicate unread Finished card even with `--landed main` and logs any side fix quietly in Recent; when no Live page covers the task, completed work posts one unread card in Finished by default, staying quiet in Recent only for post-answer wrap-ups or `--no-status`; when you posted, sent, emailed, uploaded or shared something for the user (a Slack or Teams post, an email, a file, a ticket comment), finish with `--landed posted --link <url of the post>` so the user gets an unread Finished card with that link; auto-resolves unless `--wake` is needed for a merge/blocker, never pass `--wake` for routine recaps).\n\
+- Live pages: unless your brief says draft-only, build v2 pages with `ghostex visual build` (use `tag=\"auto\"` for `<gx-question>`), publish directly via `ghostex show <file.html>` BEFORE calling `item done` (auto-checked in dark+light modes and delivered straight to the user's Inbox and coordinator chat; `item done` refuses while a requested page is still unshown unless `--no-page`). Include the clickable `[Title](url)` `/visual/<id>` link returned by `ghostex show` in your final report (never a raw local `.html` file path, and do not re-paste the ```visual block on direct publishes). When replacing an older Live page at a different path (including an imported page held by your coordinator), pass `--replaces <page-id|url|file.html>` to `ghostex show` (or retire it via `ghostex page retire <page-id|url|file.html>` / `ghostex question withdraw <Q12-Q19>`). When a page truly is one of these, say so so its Finished card button names it: `ghostex show --purpose preview` (screenshots of your finished implementation), `--purpose report` (findings or results), or at the end `item done --link-purpose approved-design=<url>` (the mockup the user chose) / `--link-purpose request=<url>` (the page where the user asked for this work); otherwise leave it out and the button stays Open Live page. Fix any gate refusal before ending your turn.\n\
+- Asking the user: when blocked on or needing a user decision, run `ghostex needs-you add \"<title>\" --detail \"<context>\" --answer \"<choice 1>\" --answer \"<choice 2>\" --recommended \"<choice 1>\"` (add `--holds` if blocked waiting on them; use the same `--answer`/`--recommended` flags if calling `coordinator item ask`). Always pass real `--answer` choices (<=4 short labels, <=40 chars each) so the Inbox card offers clickable choices/dropdown; never list options only inside `--detail` (both verbs refuse decision titles or option lists without `--answer`; use `--free-text` only for open-ended text, or a Live page for >4 / complex choices). Keep labels short; when one needs explaining, add `--answer-detail \"<label>=<short description>\"` (repeatable, <=200 chars), shown behind an \"i\" on that button. Answers route directly back to you without waking the coordinator.\n\
+- Push notes: after a git push, run `ghostex coordinator note \"<commit> <one line>\"` (updates In progress silently; pass `--wake` only for genuine blockers or user decisions, never routine progress or micro-approvals).\n\
+- Secrets: run `ghostex secret request --label <what> --reason <why>` (Ghostex forwards the card directly into the user's coordinator chat; never ask them to open this worker thread to type it). Never approve permission/sign-in prompts or type passwords/2FA.\n\
+- Never message the coordinator directly (`agents send`). Keep your final message short (headline, files/commit/PR, proof, caveats/untested) using plain headings (Done, Untested, Read this, Blocked, Suggestions) with zero decorative emojis anywhere in reports, titles, or headings. Stop unneeded background waits before ending.\n\
 - Do not merge, push, or delete branches unless asked. Finish all tasks in one turn unless told to report after each.",
     );
     // CDXC:Coordinators 2026-11-20 WHY: user: "people really love screenshots ... when a coordinator has a worker use cua-driver (or test a website, any GUI work), it should tell the worker to take screenshots". The coordinator playbook asks for them in its brief; this line makes the thread do it even when the brief forgot, but only when it already drives a GUI, where they cost nothing.
+    // CDXC:Coordinators 2026-12-09 DECISION: user (W115, Q996 and Q997): "agent sometimes switches me to the tab in order to take screen shot" and "saw agent resize the page out of the bounds of the app just to take screenshot". In Ghostex's own Browser the size is the screenshot's (`ghostex_screenshot` width and height), never the user's page or window, and the page is pictured where it is, in the background.
     brief.push_str(
-        "\n- Only when driving an app or browser: size it to at least 1650x962 points, save screenshots of each UI state (before, each step, after) to `~/.local/share/ghostex/i/` and link them. For desktop apps, include occasional full-desktop shots (`-fullscreen` in the name).",
+        "\n- Only when driving an app or browser: size it to at least 1650x962 points (in Ghostex's own Browser, pass width 1650 and height 962 to `ghostex_screenshot` instead; never resize that page yourself or bring its tab forward), save screenshots of each UI state (before, each step, after) to `~/.local/share/ghostex/i/` and show them as the next line says. For desktop apps, include occasional full-desktop shots (`-fullscreen` in the name).",
     );
+    // CDXC:Coordinators 2026-12-08 DECISION: user: "live page with the pngs please never paste pngs as text here.. ask the coordinator v2 thread to make sure this doesn't happen!!!" (a coordinator had pasted two screenshot paths from another computer into its reply and a ping). Pictures are shown on a Live page with them embedded, never as image paths in text; a thread on another computer builds the page and gives its path for the coordinator's `ghostex show --computer`.
+    // SEE-ALSO: "Pictures go on a Live page" in playbook.md, the briefs chapter of playbook_chapters.md and "When a report arrives" in playbook_v1.md (releases 2.2 and 1.1 in versions.rs).
+    brief.push_str(
+        "\n- Pictures: show any picture the user should see on a Live page with it embedded (`ghostex show`), never as an image path (`.png`, `.jpg`, `.gif`, `.webp`) pasted as text in your report, a `needs-you` detail, a question or a status: the user can't see a picture from a path. On a different computer from the coordinator, build that page and give its full path in your report; the coordinator publishes it with `ghostex show --computer`.",
+    );
+    if !custom.worker_rules.trim().is_empty() {
+        brief.push_str("\n\nCustom worker rules:\n");
+        brief.push_str(custom.worker_rules.trim());
+    }
     brief
 }
 
@@ -605,8 +664,10 @@ mod tests {
         assert!(brief.contains("You work in your own git worktree."));
         assert!(brief.contains("ghostex coordinator rename-self"));
         assert!(brief.contains("ghostex coordinator note"));
-        assert!(brief.contains("Rules:"));
-        assert!(brief.contains("Mark your final report as a handover"));
+        assert!(brief.contains("Rules (v2 self-service):"));
+        assert!(brief.contains(
+            "using plain headings (Done, Untested, Read this, Blocked, Suggestions) with zero decorative emojis"
+        ));
         assert!(!brief.contains("Notes to keep in mind"));
     }
 
@@ -623,6 +684,6 @@ mod tests {
         assert!(!brief.contains("The overall goal"));
         assert!(!brief.contains("Standing instructions"));
         assert!(!brief.contains("git worktree"));
-        assert!(brief.contains("Rules:"));
+        assert!(brief.contains("Rules (v2 self-service):"));
     }
 }

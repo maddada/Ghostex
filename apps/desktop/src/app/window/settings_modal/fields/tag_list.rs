@@ -512,8 +512,8 @@ fn write_custom_tags<V: SettingsPage>(page: &mut V, state: Value, cx: &mut Conte
 }
 
 fn random_token() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let nanos = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or_default();
     let mut value = (nanos as u64) ^ 0x9e37_79b9_7f4a_7c15;
@@ -540,8 +540,8 @@ fn base36(mut value: u128) -> String {
 
 /// `createCustomSessionTag`.
 fn created_catalog(current: Option<&Value>, name: &str, icon: &str, color: &str) -> Value {
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let millis = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or_default();
     let tag_id = format!("custom-{}{}", base36(millis), random_token());
@@ -910,16 +910,11 @@ fn icon_picker_popover<V: SettingsPage>(
             .children(rows)
             .into_any_element()
     };
-    let popup = v_flex()
+    let popup = super::settings_menu_panel(p, v_flex())
         .id("tag-icon-picker")
         .occlude()
         .w(px(240.0))
         .overflow_hidden()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(hsla(p.popup_border))
-        .bg(hsla(p.popup_background))
-        .shadow_lg()
         .font_family(SETTINGS_FONT)
         .on_mouse_down_out(
             cx.listener(move |page: &mut V, event: &MouseDownEvent, _window, cx| {
@@ -1089,6 +1084,7 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                                 .justify_center()
                                 .opacity(0.0)
                                 .group_hover(group, |this| this.opacity(1.0))
+                                .tooltip_stays_on_press()
                                 .tooltip(tooltip_text(description.to_string()))
                                 .child(settings_icon(icon::INFO_CIRCLE, 15.0, muted)),
                         ),

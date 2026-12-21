@@ -407,7 +407,7 @@ fn step(
                 .border_1()
                 .border_color(number_border)
                 .bg(number_bg)
-                .text_size(px(10.5 * s))
+                .text_size(px(11.0 * s))
                 .font_weight(number_weight)
                 .text_color(number_color)
                 .when(state == "done", |this| {

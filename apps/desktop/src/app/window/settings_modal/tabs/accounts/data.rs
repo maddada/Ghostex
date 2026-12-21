@@ -182,6 +182,27 @@ impl Account {
         name
     }
 
+    /// The name as drawn: in Broadcast mode the account's slot ("Account 2"), as the titlebar
+    /// names it (`account_display_name`), since a one-word name ("Acme") is no email, key or
+    /// registered value the screen mask would catch. Saves and edits keep using `name`.
+    pub(crate) fn shown_name(&self) -> String {
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return match self.selector().as_str() {
+                "" => "Account".to_string(),
+                selector => format!("Account {selector}"),
+            };
+        }
+        self.name()
+    }
+
+    /// The plan as drawn: none in Broadcast mode, where usage and plans are hidden.
+    pub(crate) fn shown_plan(&self) -> Option<String> {
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return None;
+        }
+        self.plan()
+    }
+
     pub(crate) fn email(&self) -> String {
         text(&self.raw, "email")
     }
@@ -203,6 +224,12 @@ impl Account {
         self.raw["eligible"].as_bool() == Some(true)
     }
 
+    /// Manual (rigid): chats on it never move to another account (server/src/accounts/model.rs
+    /// `keeps_its_sessions`).
+    pub(crate) fn rigid(&self) -> bool {
+        !self.eligible() && self.raw["rigid"].as_bool() == Some(true)
+    }
+
     /// Why gxserver took this login out of automatic switching (server/src/accounts/disabled.rs).
     pub(crate) fn disabled_reason(&self) -> Option<String> {
         self.raw
@@ -222,12 +249,12 @@ impl Account {
     /// The saved login stopped working (or is missing): the account needs Reconnect. An account
     /// the user turned off never does.
     pub(crate) fn needs_sign_in(&self) -> bool {
-        self.status() != "ready" && !self.user_disabled()
+        !matches!(self.status().as_str(), "ready" | "loading") && !self.user_disabled()
     }
     /// The user turned the account off (the Enabled switch; gxserver's `CDXC:AgentProviders
     /// 2026-10-14` on `SavedAccount::user_disabled`).
     pub(crate) fn user_disabled(&self) -> bool {
-        self.raw["userDisabled"].as_bool() == Some(true)
+        self.raw["userDisabled"].as_bool() == Some(true) || self.raw["status"] == "disabled"
     }
     /// The figure the account list shows: the most used of its headline windows.
     pub(crate) fn tightest_percent(&self) -> Option<f64> {
@@ -280,7 +307,7 @@ impl Account {
     }
 
     pub(crate) fn show_in_titlebar(&self) -> bool {
-        self.raw["showInTitlebar"].as_bool() == Some(true)
+        !self.user_disabled() && self.raw["showInTitlebar"].as_bool() == Some(true)
     }
 
     pub(crate) fn usage_error(&self) -> Option<String> {

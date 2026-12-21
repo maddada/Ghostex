@@ -100,7 +100,10 @@ fn shared_is_empty<T>(list: &std::sync::Arc<Vec<T>>) -> bool {
 /// its own, "You answered “Sidebar picks”" and a short count, that opens onto the card.
 ///
 /// CDXC:SessionChat 2026-11-11 DECISION:
-/// User, of the full "You answered …" card listing every answer to a page under a quiet line: "let's hide this in quiet mode also fam (under a small section by itself basically, can expand it to see this)". In Quiet View an answers card (to a Ghostex page, a form, or a question or ask) is drawn shut as one small line of its own, never merged into the line of machinery since it is something he said: the answered mark, "You answered “<title>”" and a short count ("7 answers", "7 skipped" when all were skipped, or the one answer when there is only one and it is short); a click opens the card in place and another shuts it. With Expand the last turn on, the newest one shows open. His typed messages stay fully shown. Supersedes, for answers cards only, the 2026-11-11 pick that his answers are never hidden. The full view is unchanged.
+/// User, of the full "You answered …" card listing every answer to a page under a quiet line: "let's hide this in quiet mode also fam (under a small section by itself basically, can expand it to see this)". In Quiet View an answers card (to a Ghostex page, a form, or a question or ask) is drawn shut as one small line of its own, never merged into the line of machinery since it is something he said: the answered mark, "You answered “<title>”" and a short count ("7 answers", "7 skipped" when all were skipped, or the one answer when there is only one and it is short); a click opens the card in place and another shuts it. His typed messages stay fully shown. Supersedes, for answers cards only, the 2026-11-11 pick that his answers are never hidden. The full view is unchanged.
+///
+/// CDXC:SessionChat 2026-12-21 DECISION:
+/// User, picking Q2219 B "Checklist" for the receipts: "let's please make it collapsed by default when i answer and not expanded. i don't like when it's expanded and i answered a bunch of questions then it's too large in the transcript". The newest answers line no longer opens with Expand the last turn; only Expand all opens it. The line carries the page's open button (`page`) like the full view's card. Supersedes the 2026-11-11 "With Expand the last turn on, the newest one shows open".
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuietAnswers {
@@ -112,9 +115,12 @@ pub struct QuietAnswers {
     /// "7 answers", "7 skipped", "4 answers · 1 skipped · 1 note" or the one short answer.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub count: String,
-    /// Starts open (`chatQuietViewExpandLast`, the newest answers after the last reply).
+    /// Starts open (Expand all only).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open: bool,
+    /// The answered page to open again (`{url, title, file?}`, the card's `page`), for one page.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub page: Value,
     /// True when submitted by an outside person via a shared Live page link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside: bool,
@@ -242,6 +248,11 @@ fn page_answers(row: &Value) -> Option<QuietAnswers> {
         id,
         open: false,
         outside,
+        page: if cards.len() == 1 {
+            first["page"].clone()
+        } else {
+            Value::Null
+        },
     })
 }
 
@@ -282,6 +293,7 @@ fn turn_answers(turn: &str, questions: &[Value]) -> Option<QuietAnswers> {
         id,
         open: false,
         outside: false,
+        page: Value::Null,
     })
 }
 
@@ -673,6 +685,15 @@ fn coordinator(state: &ChatState) -> bool {
     crate::extras::coordinator_threads::is_coordinator(state.session.coordinator_threads.as_deref())
 }
 
+/// The chat is a coordinator's worker thread (`extras::agent_message_bubbles`).
+fn worker(state: &ChatState) -> bool {
+    crate::extras::agent_message_bubbles::is_worker_thread(
+        &state.transcript_view.session_directory,
+        &state.identity.project_id,
+        &state.identity.session_id,
+    )
+}
+
 /// What the chat would be in without a choice of its own; `None` where Quiet View is unavailable.
 fn default_on(state: &ChatState) -> Option<bool> {
     let settings = state.transcript_view.quiet_view_settings?;
@@ -793,6 +814,7 @@ pub fn document_kept(
         let items = crate::transcript::rows::rows_shared(state, context);
         let inputs = Inputs {
             coordinator: coordinator(state),
+            worker: worker(state),
             working: crate::transcript::foreign::is_working(state),
             expand_last: state
                 .transcript_view
@@ -847,6 +869,9 @@ pub fn document_kept(
 #[derive(Clone, Debug, PartialEq)]
 struct Inputs {
     coordinator: bool,
+    /// A coordinator's worker thread (`extras::agent_message_bubbles`): its messages from other
+    /// agents and its own sends are the conversation, so they stay in view.
+    worker: bool,
     working: bool,
     expand_last: bool,
     /// Calm Quiet View ([`QuietViewSettings::calm`]).
@@ -902,6 +927,63 @@ fn is_report(row: &Value) -> bool {
         || row["systemCard"]["kind"] == "agent-message"
 }
 
+/// An internal Ghostex wake delivered to a coordinator (thread report, thread note, active
+/// pipeline check, version upgrade note, resume/offline note, or `<ghostex-system>`-only prompt).
+/// Never matches ordinary user messages or user answers.
+///
+/// CDXC:Coordinators 2026-12-18 DECISION (Q1125 `hide-internal-turns`):
+/// User picked hiding `ok` and silent internal-wake turns on coordinators so internal traffic
+/// collapses cleanly into Quiet View's counted line instead of leaving visible bubbles in chat.
+fn is_internal_coordinator_wake(row: &Value, inputs: &Inputs) -> bool {
+    if is_report(row) {
+        return true;
+    }
+    if !inputs.coordinator || row["role"] != "user" {
+        return false;
+    }
+    let Some(raw) = row["text"].as_str() else {
+        return false;
+    };
+    super::internal_wake::is_internal_coordinator_wake_text(raw)
+}
+
+/// Short internal acknowledgement text a coordinator emits when a wake needs no chat reply
+/// (`ok`, `ok.`, `okay`, `noted`, `noted.`, `got it`).
+fn is_quiet_ack_text(text: &str) -> bool {
+    let trimmed = text
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .trim()
+        .to_ascii_lowercase();
+    matches!(trimmed.as_str(), "ok" | "okay" | "noted" | "got it")
+}
+
+/// Whether `row` is an assistant message that carries only a quiet acknowledgement (`ok`/`noted`)
+/// with no visible cards, waits, images, plans, or failed sends.
+fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: bool) -> bool {
+    if !inputs.coordinator || !after_internal_wake || row["role"] != "assistant" {
+        return false;
+    }
+    let waits = waits_on_approval(row)
+        || row["id"]
+            .as_str()
+            .is_some_and(|id| inputs.approvals.contains(id))
+        || has(row, "questions")
+        || asks_or_pages(row);
+    if waits
+        || has(row, "images")
+        || has(row, "plans")
+        || asks_in_words(row)
+        || ["apiError", "systemCard", "suppressed", "sideQuestion"]
+            .iter()
+            .any(|key| row[*key].is_object())
+        || not_sent(row).next().is_some()
+    {
+        return false;
+    }
+    row["text"].as_str().is_some_and(is_quiet_ack_text)
+}
+
 /// Whether a row's words hold a form, one-click answers or a page: what asks something of the
 /// user, unlike a picture.
 fn asks_or_pages(row: &Value) -> bool {
@@ -929,6 +1011,9 @@ fn reads(row: &Value, inputs: &Inputs) -> bool {
         || has(row, "questions")
         || asks_or_pages(row);
     if is_report(row) {
+        return waits || (inputs.worker && is_agents_message(row));
+    }
+    if is_internal_coordinator_wake(row, inputs) {
         return waits;
     }
     if waits
@@ -939,6 +1024,7 @@ fn reads(row: &Value, inputs: &Inputs) -> bool {
             .iter()
             .any(|key| row[*key].is_object())
         || not_sent(row).next().is_some()
+        || (inputs.worker && sent_count(list(row, "sentMessages")) > 0)
     {
         return true;
     }
@@ -950,6 +1036,26 @@ fn reads(row: &Value, inputs: &Inputs) -> bool {
         Some("reasoning" | "tool") => false,
         _ => true,
     }
+}
+
+/// A message another session's agent sent this one (not a subagent's reply): what a worker
+/// thread keeps in view.
+///
+/// CDXC:SessionChat 2026-12-09 DECISION:
+/// User, on a coordinator's worker threads: "we need to expand these messages and reports expanded by default so we can see the convo since no user messages there. for regular threads and coordinator threads then we don't do expand them by default we keep same behavor as now exactly pls". In a worker thread's Quiet View a message from another agent (a thread report too) and every message the thread sent stay in view like the user's own messages instead of folding into the counted line; every other chat folds them as before (the decision is on `extras::agent_message_bubbles`).
+fn is_agents_message(row: &Value) -> bool {
+    row["role"] == "user"
+        && row["interAgentMessage"].is_object()
+        && row["interAgentMessage"]["subagent"] != true
+}
+
+/// The places of the messages a list sent that drew a card.
+fn drawn_sends(cards: &[Value]) -> impl Iterator<Item = usize> + '_ {
+    cards
+        .iter()
+        .enumerate()
+        .filter(|(_, card)| card["card"].is_object())
+        .map(|(at, _)| at)
 }
 
 /// The places of a row's messages that were not sent.
@@ -994,8 +1100,9 @@ struct Counts {
     held: Vec<(String, usize)>,
     /// The finished turns' first start and latest end, for "Worked for".
     worked: Option<(Option<i64>, Option<i64>)>,
-    /// A turn whose time the working card shows: the line says "Previous turn" instead.
-    previous_turn: bool,
+    /// A turn whose time the working card shows: the line says its fold's heading instead,
+    /// "Previous turn", or "Worked" in a one-turn chat (`rows::without_worked_time`).
+    previous_turn: Option<&'static str>,
     first_at: Option<i64>,
     last_at: Option<i64>,
 }
@@ -1039,7 +1146,13 @@ impl Counts {
             }
         }
         self.files.extend(tally.changed.iter().cloned());
-        self.previous_turn |= label == "Previous turn";
+        let timed =
+            matches!((tally.started_ms, tally.ended_ms), (Some(start), Some(end)) if end > start);
+        if label == "Previous turn" {
+            self.previous_turn = Some("Previous turn");
+        } else if label == "Worked" && timed && self.previous_turn.is_none() {
+            self.previous_turn = Some("Worked");
+        }
         self.worked = Some(match self.worked {
             None => (tally.started_ms, tally.ended_ms),
             Some((started, ended)) => (started, ended.max(tally.extends_to_ms)),
@@ -1060,11 +1173,15 @@ impl Counts {
         sent: &[Value],
         reply: Option<&crate::document::ProjectedMessage>,
         inputs: &Inputs,
+        after_internal_wake: &mut bool,
     ) -> Option<QuietTurnTail> {
         let mut kept = Vec::new();
         for row in artifacts {
             if is_report(row) {
                 self.reports += 1;
+            }
+            if row["role"] == "user" {
+                *after_internal_wake = is_internal_coordinator_wake(row, inputs);
             }
             self.sent += sent_count(list(row, "sentMessages"));
             if reads(row, inputs) {
@@ -1078,6 +1195,8 @@ impl Counts {
         if let Some(reply) = reply {
             self.sent += sent_count(list(reply, "sentMessages"));
         }
+        let reply_visible =
+            reply.is_some_and(|row| !is_quiet_coordinator_ack(row, inputs, *after_internal_wake));
         let tail = QuietTurnTail {
             turn,
             artifacts: kept,
@@ -1086,8 +1205,12 @@ impl Counts {
             helpers: workflows
                 .iter()
                 .any(crate::transcript::workflow_card::is_helpers_card_id),
-            sends: failed_sends(sent).collect(),
-            reply: reply.is_some(),
+            sends: if inputs.worker {
+                drawn_sends(sent).collect()
+            } else {
+                failed_sends(sent).collect()
+            },
+            reply: reply_visible,
         };
         (!tail.artifacts.is_empty()
             || tail.questions
@@ -1109,9 +1232,21 @@ enum Place {
     Ends(Vec<QuietTurnTail>),
 }
 
-fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
+fn place(
+    item: &TranscriptItem,
+    counts: &mut Counts,
+    inputs: &Inputs,
+    after_internal_wake: &mut bool,
+) -> Place {
     match item {
         TranscriptItem::Message { message } => {
+            if message["role"] == "user" {
+                *after_internal_wake = is_internal_coordinator_wake(message, inputs);
+            }
+            if is_quiet_coordinator_ack(message, inputs, *after_internal_wake) {
+                counts.row(message);
+                return Place::Folds;
+            }
             if reads(message, inputs) {
                 Place::Reads
             } else {
@@ -1140,6 +1275,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
                 sent_messages,
                 final_message.as_ref(),
                 inputs,
+                after_internal_wake,
             ) {
                 Some(tail) => Place::Ends(vec![tail]),
                 None => Place::Folds,
@@ -1165,6 +1301,7 @@ fn place(item: &TranscriptItem, counts: &mut Counts, inputs: &Inputs) -> Place {
                         &turn.sent_messages,
                         turn.final_message.as_ref(),
                         inputs,
+                        after_internal_wake,
                     )
                 })
                 .collect();
@@ -1214,15 +1351,15 @@ fn stretches<'a>(
     context: &ChatContext,
 ) -> (Vec<QuietStretch>, Vec<QuietAnswers>) {
     let mut built: Vec<(QuietStretch, Counts)> = Vec::new();
-    // The answers cards, with the row each is drawn in, and the newest row with a reply.
+    // The answers cards, with the row each is drawn in.
     let mut answers: Vec<(QuietAnswers, usize)> = Vec::new();
-    let mut last_reply: Option<usize> = None;
     let mut open: Option<Open> = None;
     // The row each reply id is drawn in.
     let mut replies: Vec<(String, usize)> = Vec::new();
     let mut length = 0usize;
     let mut turn_rows: Vec<TurnRow> = Vec::new();
     let mut all_items: Vec<&'a TranscriptItem> = Vec::new();
+    let mut after_internal_wake = false;
     for (at, item) in items.enumerate() {
         length = at + 1;
         all_items.push(item);
@@ -1231,15 +1368,12 @@ fn stretches<'a>(
             replies.push((id, at));
         }
         answers.extend(answers_in(item).into_iter().map(|card| (card, at)));
-        if replies_in(item) {
-            last_reply = Some(at);
-        }
         // A row read changes no count, so the counts below are the open line's either way.
         let mut counts = open
             .as_mut()
             .map(|open| std::mem::take(&mut open.counts))
             .unwrap_or_default();
-        let placed = place(item, &mut counts, inputs);
+        let placed = place(item, &mut counts, inputs, &mut after_internal_wake);
         match placed {
             Place::Reads => {
                 if let Some(Open { start, key, .. }) = open.take() {
@@ -1334,15 +1468,12 @@ fn stretches<'a>(
             line
         })
         .collect();
-    // Expand the last turn shows the newest answers card open, when no reply came after it.
-    let newest_answers = answers
-        .iter()
-        .rposition(|(_, row)| last_reply.is_none_or(|reply| *row >= reply));
+    // Answers lines start shut whatever Expand the last turn says (2026-12-21 DECISION on
+    // `QuietAnswers`); Expand all opens them.
     let answers = answers
         .into_iter()
-        .enumerate()
-        .map(|(at, (mut card, _))| {
-            card.open = inputs.all_open || (inputs.expand_last && Some(at) == newest_answers);
+        .map(|(mut card, _)| {
+            card.open = inputs.all_open;
             card
         })
         .collect();
@@ -1361,6 +1492,7 @@ pub(crate) fn summary_work_lines(
 ) -> Vec<QuietStretch> {
     let inputs = Inputs {
         coordinator,
+        worker: false,
         working,
         expand_last,
         calm: false,
@@ -1435,24 +1567,6 @@ fn answers_in(item: &TranscriptItem) -> Vec<QuietAnswers> {
     }
 }
 
-/// Whether a row draws a reply of the agent's.
-fn replies_in(item: &TranscriptItem) -> bool {
-    let words = |row: &crate::document::ProjectedMessage| {
-        row["role"] == "assistant"
-            && row["text"]
-                .as_str()
-                .is_some_and(|text| !text.trim().is_empty())
-    };
-    match item {
-        TranscriptItem::Message { message } => words(message),
-        TranscriptItem::CompletedWork { final_message, .. } => final_message.iter().any(words),
-        TranscriptItem::GroupedWork { turns, .. } => turns
-            .iter()
-            .any(|turn| turn.final_message.iter().any(words)),
-        _ => false,
-    }
-}
-
 fn stretch(key: String, start: usize, end: usize, tail: Option<QuietTail>) -> QuietStretch {
     QuietStretch {
         key,
@@ -1505,8 +1619,8 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
     line.open_text = if line.running {
         "Working".to_string()
     } else if counts.reports == 0 && counts.worked.is_some() {
-        if counts.previous_turn {
-            "Previous turn".to_string()
+        if let Some(heading) = counts.previous_turn {
+            heading.to_string()
         } else {
             let (started, ended) = counts.worked.unwrap_or_default();
             crate::transcript::turns::worked_duration_label(started, ended)
@@ -1533,8 +1647,8 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
             format!("Working \u{b7} {joined} so far")
         }
     } else if counts.reports == 0 && counts.worked.is_some() {
-        let lead = if counts.previous_turn {
-            "Previous turn".to_string()
+        let lead = if let Some(heading) = counts.previous_turn {
+            heading.to_string()
         } else {
             let (started, ended) = counts.worked.unwrap_or_default();
             crate::transcript::turns::worked_duration_label(started, ended)
@@ -1591,6 +1705,7 @@ pub fn closed_rows(
     let items = crate::transcript::rows::rows_shared(state, context);
     let inputs = Inputs {
         coordinator: coordinator(state),
+        worker: worker(state),
         working: crate::transcript::foreign::is_working(state),
         expand_last: state
             .transcript_view

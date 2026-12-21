@@ -40,7 +40,7 @@ pub(crate) fn resolve_agent(binary: &str, install_dirs: &[PathBuf], home: &Path)
 
 /// `path`, or when it is Ghostex's session-bin `codex` wrapper the first other `codex` in the
 /// folders [`resolve`] searched.
-fn past_codex_wrapper(path: String, home: &Path) -> Option<String> {
+pub(crate) fn past_codex_wrapper(path: String, home: &Path) -> Option<String> {
     if !crate::zmx::is_codex_wrapper(Path::new(&path)) {
         return Some(path);
     }

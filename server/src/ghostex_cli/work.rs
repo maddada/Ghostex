@@ -15,8 +15,15 @@ const HELP: &str = include_str!("work_help.txt");
 
 pub(super) fn work_command(args: &[String]) -> CliResult<()> {
     let verb = args.first().map(String::as_str).unwrap_or("help");
-    if matches!(verb, "help" | "-h" | "--help")
-        || args.iter().any(|arg| arg == "--help" || arg == "-h")
+    // Let `work item page --help` / `-h` / `help` reach `item_page::run_item_page`'s `PAGE_HELP`.
+    let is_item_page_help = !args.iter().any(|arg| arg == "--all")
+        && matches!(verb, "item" | "items")
+        && args.get(1).map(String::as_str) == Some("page")
+        && (args.iter().any(|arg| arg == "--help" || arg == "-h")
+            || args.get(2).map(String::as_str) == Some("help"));
+    if !is_item_page_help
+        && (matches!(verb, "help" | "-h" | "--help")
+            || args.iter().any(|arg| arg == "--help" || arg == "-h"))
     {
         print!("{HELP}");
         return Ok(());

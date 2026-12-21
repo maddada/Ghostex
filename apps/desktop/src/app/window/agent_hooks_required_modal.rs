@@ -221,7 +221,7 @@ impl GpuiAgentHooksRequiredModalWindow {
     }
 
     /// `.agent-hooks-required-header`: the surface glow, the 64px logo tile, the
-    /// 18px title and the centered description.
+    /// title (`UI_TEXT_TITLE`) and the centered description.
     fn render_header(&self) -> AnyElement {
         let p = self.palette;
         let brand = self.brand;
@@ -268,8 +268,8 @@ impl GpuiAgentHooksRequiredModalWindow {
             .child(tile)
             .child(
                 div()
-                    .text_size(px(18.0))
-                    .line_height(px(23.4))
+                    .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TITLE))
+                    .line_height(px(19.5))
                     .font_weight(FontWeight::MEDIUM)
                     .child(format!("Connect Ghostex to {}", self.agent_name)),
             )

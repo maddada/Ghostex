@@ -40,6 +40,8 @@ pub struct SideStateChanges {
     pub custom_session_tags: bool,
     #[serde(default)]
     pub extension_panels: bool,
+    #[serde(default)]
+    pub chat_extensions: bool,
 }
 
 impl SideStateChanges {
@@ -49,6 +51,7 @@ impl SideStateChanges {
             || self.spaces
             || self.custom_session_tags
             || self.extension_panels
+            || self.chat_extensions
     }
 }
 
@@ -108,6 +111,70 @@ impl ChangeSummary {
             && !self.focus_changed
             && !self.displayed_changed
             && !self.cloud_boxes_changed
+    }
+
+    /// Narrows this summary to changes that can affect a single unmerged machine lane (used by
+    /// Unified sidebar lanes so deltas on one computer skip rebuilding untouched computers).
+    pub fn for_machine(&self, machine: &MachineId) -> Self {
+        let local = machine.is_local();
+        let keeps_machine = |id: &MachineId| {
+            id == machine || (local && crate::cloud_boxes::is_cloud_box_machine(id))
+        };
+        Self {
+            ignored: self.ignored.clone(),
+            machines_reloaded: self
+                .machines_reloaded
+                .iter()
+                .filter(|id| keeps_machine(id))
+                .cloned()
+                .collect(),
+            projects_changed: self
+                .projects_changed
+                .iter()
+                .filter(|key| key.machine == *machine)
+                .cloned()
+                .collect(),
+            projects_removed: self
+                .projects_removed
+                .iter()
+                .filter(|key| key.machine == *machine)
+                .cloned()
+                .collect(),
+            sessions_changed: self
+                .sessions_changed
+                .iter()
+                .filter(|key| keeps_machine(&key.machine))
+                .cloned()
+                .collect(),
+            sessions_removed: self
+                .sessions_removed
+                .iter()
+                .filter(|key| keeps_machine(&key.machine))
+                .cloned()
+                .collect(),
+            project_order_changed: self
+                .project_order_changed
+                .iter()
+                .filter(|id| *id == machine)
+                .cloned()
+                .collect(),
+            session_order_changed: self
+                .session_order_changed
+                .iter()
+                .filter(|key| key.machine == *machine)
+                .cloned()
+                .collect(),
+            connection_changed: self
+                .connection_changed
+                .iter()
+                .filter(|id| *id == machine)
+                .cloned()
+                .collect(),
+            side_state: self.side_state.clone(),
+            focus_changed: self.focus_changed,
+            displayed_changed: self.displayed_changed,
+            cloud_boxes_changed: local && self.cloud_boxes_changed,
+        }
     }
 
     pub(crate) fn note_project_changed(&mut self, key: ProjectKey) {
@@ -190,6 +257,7 @@ impl ChangeSummary {
         self.side_state.spaces |= other.side_state.spaces;
         self.side_state.custom_session_tags |= other.side_state.custom_session_tags;
         self.side_state.extension_panels |= other.side_state.extension_panels;
+        self.side_state.chat_extensions |= other.side_state.chat_extensions;
         self.focus_changed |= other.focus_changed;
         self.displayed_changed |= other.displayed_changed;
         self.cloud_boxes_changed |= other.cloud_boxes_changed;

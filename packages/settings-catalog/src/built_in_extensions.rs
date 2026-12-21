@@ -37,12 +37,24 @@ pub const READ_ALOUD: &str = "readAloud";
 /// calls while it is off, and the phone learns it from `builtInFeaturesOff`. Dictate is not part
 /// of it.
 pub const VOICE_AGENT: &str = "voiceAgent";
+/// Low memory and disk warnings (the sidebar notice, its bell rows and phone pushes); off by
+/// default. gxserver reports nothing low while it is off (server/src/computer_load.rs).
+pub const COMPUTER_LOAD_WARNINGS: &str = "computerLoadWarnings";
+/// Freefall (a voice and screen agent Ghostex installs and runs: the rail's Freefall button, its
+/// panel, Settings > Freefall). macOS, Linux (Hyprland and sway) and Windows, off by default; gxserver refuses to install or start it
+/// while it is off (server/src/freefall/feature.rs).
+pub const FREEFALL: &str = "freefall";
 /// GBots, Ghostex's own bots under Ask Ghostex AI in Main Hub; off by default. gxserver refuses
 /// `/api/gbots` and `ghostex gbots` while it is off (server/src/gbots/feature.rs).
 pub const GBOTS: &str = "gbots";
 /// Claude (claude.ai in a view opened from a header button, with an account bar to switch
 /// between the saved Claude accounts' sign-ins). Off by default.
 pub const CLAUDE_WEB: &str = "claudeWeb";
+/// Codex Web, opened from the desktop sidebar rail. Off by default.
+pub const CODEX_WEB: &str = "codexWeb";
+
+/// Hermes Web opens the local Hermes Desktop workspace. Off by default.
+pub const HERMES_WEB: &str = "hermesWeb";
 /// Grok (grok.com in the same place as Claude, opened from its own header button, with a bar to
 /// switch between Grok logins, each with its own browser profile). Off by default.
 pub const GROK_WEB: &str = "grokWeb";
@@ -82,7 +94,7 @@ pub const CATCH_ME_UP: &str = "catchMeUp";
 /// refuses `/api/*GhostexApp*`, `/app/<id>` and `ghostex app` while it is off
 /// (server/src/ghostex_apps/feature.rs).
 pub const GHOSTEX_APPS: &str = "ghostexApps";
-/// OS Integration (Settings > OS Integration). Experimental, off by default.
+/// Default Apps (Settings > Default Apps; id `osIntegration`). Experimental, off by default.
 pub const OS_INTEGRATION: &str = "osIntegration";
 /// The Beads view (the view panel's Beads tab, Tree and Board, its Settings > Beads page, its
 /// per-project fields and its Switch to Beads hotkey). A view, not a whole feature, so it is not
@@ -352,6 +364,48 @@ pub fn title(id: &str) -> &'static str {
     entry(id)
         .and_then(|entry| entry.get("title").and_then(J::as_str))
         .unwrap_or("This feature")
+}
+
+/// A built-in extension that takes Settings pages or rows away while it is off: its id, the
+/// Settings pages it owns (`settingsPages`) and its rows on other pages (`settingKeys`).
+pub struct SettingsGate {
+    pub id: &'static str,
+    pub pages: Vec<&'static str>,
+    pub keys: Vec<&'static str>,
+}
+
+/// Every built-in extension that takes Settings pages or rows away while it is off and exists on
+/// `platform`, in catalog order, for a Settings search to say what turning it on would show.
+pub fn settings_gates(platform: Platform) -> Vec<SettingsGate> {
+    GHOSTEX_OFFICIAL_EXTENSIONS
+        .as_array()
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("id").and_then(J::as_str)?;
+            let pages: Vec<&'static str> = strings(entry, "settingsPages").collect();
+            let keys: Vec<&'static str> = strings(entry, "settingKeys").collect();
+            (entry.get("settingsKey").is_some()
+                && (!pages.is_empty() || !keys.is_empty())
+                && available_on(id, platform))
+            .then_some(SettingsGate { id, pages, keys })
+        })
+        .collect()
+}
+
+/// The line under a Settings search result for built-in extension `id` while it is off: what it
+/// is and what turning it on shows (`page`: its own Settings page, else rows on other pages).
+///
+/// CDXC:Settings 2026-12-08 DECISION:
+/// User (Q917 "search hit"): "for searching in settings, when enabling an extension would show something related to the search term then list it". A Settings search that matches the page or rows of an extension that is off (or Collab, not installed) lists one row for that extension, with the button Settings > Extensions has for it (Turn on, Install Collab). The page list and the rows themselves stay hidden until it is on, as before.
+pub fn off_search_line(id: &str, page: bool) -> String {
+    let state =
+        if entry(id).and_then(|entry| entry.get("category")) == Some(&J::Str("experimental")) {
+            "Beta and off"
+        } else {
+            "Off"
+        };
+    let what = if page { "its page" } else { "its settings" };
+    format!("{state}. Turn it on to see {what}.")
 }
 
 /// The one sentence every surface shows when something belongs to a feature that is off.

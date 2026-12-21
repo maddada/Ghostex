@@ -56,26 +56,59 @@ fn outside_answered_tile(p: &ChatAppearance) -> AnyElement {
         .into_any_element()
 }
 
-/// One picked answer as a quiet pill: the card's neutral hairline and a faint fill, the answer in
-/// the foreground's medium type, cut with an ellipsis rather than past the card.
-fn answer_pill(label: String, p: &ChatAppearance) -> AnyElement {
+/// A row's picks, one line each after a muted check, in two columns from four picks on.
+fn answer_checks(labels: Vec<String>, p: &ChatAppearance) -> AnyElement {
+    let s = p.scale;
+    let two = labels.len() >= 4;
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_y(px(3.0 * s))
+        .mt(px(1.0 * s))
+        .w_full()
+        .min_w_0()
+        .children(labels.into_iter().map(|label| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.0 * s))
+                .min_w_0()
+                .map(|line| {
+                    if two {
+                        line.w(gpui::relative(0.5)).pr(px(9.0 * s))
+                    } else {
+                        line.w_full()
+                    }
+                })
+                .child(answer_glyph("titlebar/check.svg", p))
+                .child(answer_words(label, p))
+        }))
+        .into_any_element()
+}
+
+/// The small muted mark before a pick, typed words or a note, set on the first line of its text.
+fn answer_glyph(path: &'static str, p: &ChatAppearance) -> AnyElement {
+    let s = p.scale;
+    svg()
+        .path(path)
+        .flex_shrink_0()
+        .mt(px(3.0 * s))
+        .size(px(13.0 * s))
+        .text_color(p.muted)
+        .into_any_element()
+}
+
+/// An answer's words in the foreground's medium type, wrapping beside its mark.
+fn answer_words(words: String, p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
     div()
-        .flex_shrink_0()
-        .max_w_full()
+        .flex_1()
         .min_w_0()
-        .truncate()
-        .px(px(8.0 * s))
-        .py(px(1.0 * s))
-        .rounded_full()
-        .border(px(s))
-        .border_color(p.foreground.opacity(0.1))
-        .bg(p.foreground.opacity(0.04))
-        .text_size(px(12.5 * s))
-        .line_height(px(18.0 * s))
+        .text_size(px(13.5 * s))
+        .line_height(px(19.0 * s))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(p.foreground)
-        .child(label)
+        .child(words)
         .into_any_element()
 }
 
@@ -91,6 +124,37 @@ fn question_hint(tag: &str, label: &str) -> SharedString {
 /// The green the chat's charts use for good news, which also marks an answered page.
 pub(super) fn answered_color(p: &ChatAppearance) -> Hsla {
     rgb(if p.light { 0x059669 } else { 0x34d399 }).into()
+}
+
+/// Yellow warning accent used to badge Autopilot-submitted answers in the chat.
+fn autopilot_badge_color(p: &ChatAppearance) -> Hsla {
+    rgb(if p.light { 0xca8a04 } else { 0xfacc15 }).into()
+}
+
+/// Readable label text for the yellow Autopilot badge.
+fn autopilot_badge_text(p: &ChatAppearance) -> Hsla {
+    rgb(if p.light { 0x854d0e } else { 0xfef08a }).into()
+}
+
+/// Pill badge shown on cards whose answers came from Ghostex Autopilot (`source="autopilot"`).
+fn autopilot_badge(p: &ChatAppearance) -> AnyElement {
+    let s = p.scale;
+    let accent = autopilot_badge_color(p);
+    div()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .px(px(8.0 * s))
+        .py(px(1.5 * s))
+        .rounded_full()
+        .border(px(s))
+        .border_color(accent.opacity(if p.light { 0.48 } else { 0.45 }))
+        .bg(accent.opacity(if p.light { 0.16 } else { 0.14 }))
+        .text_size(px(11.5 * s))
+        .line_height(px(16.0 * s))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(autopilot_badge_text(p))
+        .child("Answered by Autopilot")
+        .into_any_element()
 }
 
 impl NativeChatView {
@@ -135,6 +199,7 @@ impl NativeChatView {
             .is_object()
             .then(|| self.answers_delivery(&key, delivery, p, cx));
         let outside = answers["outside"] == true;
+        let autopilot = answers["autopilot"] == true;
         if body_only {
             let body = div()
                 .flex()
@@ -146,14 +211,18 @@ impl NativeChatView {
                 .children(note)
                 .into_any_element();
             let card = self.lined_ask_card(div().into_any_element(), Some(body), p);
-            return if outside {
-                let green = answered_color(p);
+            return if outside || autopilot {
+                let accent = if outside {
+                    answered_color(p)
+                } else {
+                    autopilot_badge_color(p)
+                };
                 div()
                     .w_full()
                     .min_w_0()
                     .rounded(px(12.0 * p.scale))
                     .border_l(px(2.5 * p.scale))
-                    .border_color(green.opacity(0.55))
+                    .border_color(accent.opacity(if outside { 0.55 } else { 0.7 }))
                     .child(card)
                     .into_any_element()
             } else {
@@ -174,6 +243,8 @@ impl NativeChatView {
                     .into_any_element(),
             ),
         };
+        let close_key = key.clone();
+        let row = self.current_disclosure_row();
         let card = self.single_line_ask_card(
             head,
             body,
@@ -181,16 +252,24 @@ impl NativeChatView {
                 key: &key,
                 frame: motion,
             }),
+            std::rc::Rc::new(move |this, cx| {
+                this.toggle_marker_disclosure(close_key.clone(), true, row, cx)
+            }),
             p,
+            cx,
         );
-        if outside {
-            let green = answered_color(p);
+        if outside || autopilot {
+            let accent = if outside {
+                answered_color(p)
+            } else {
+                autopilot_badge_color(p)
+            };
             div()
                 .w_full()
                 .min_w_0()
                 .rounded(px(10.0 * p.scale))
                 .border_l(px(2.5 * p.scale))
-                .border_color(green.opacity(0.55))
+                .border_color(accent.opacity(if outside { 0.55 } else { 0.7 }))
                 .child(card)
                 .into_any_element()
         } else {
@@ -213,6 +292,7 @@ impl NativeChatView {
         let s = p.scale;
         let shape = &*SINGLE_LINE_CARD;
         let outside = answers["outside"] == true;
+        let autopilot = answers["autopilot"] == true;
         let by = text(answers, "by");
         let summary = text(answers, "summary");
         let head_label = text(answers, "headLabel");
@@ -221,7 +301,7 @@ impl NativeChatView {
         } else {
             text(answers, "title")
         };
-        let count = if outside {
+        let count = if outside || autopilot {
             summary
         } else {
             match (by.is_empty(), summary.is_empty()) {
@@ -231,6 +311,9 @@ impl NativeChatView {
             }
         };
         let mut trailing: Vec<AnyElement> = Vec::new();
+        if autopilot {
+            trailing.push(autopilot_badge(p));
+        }
         if !count.is_empty() {
             trailing.push(
                 div()
@@ -244,7 +327,7 @@ impl NativeChatView {
             );
         }
         if answers["page"].is_object() {
-            trailing.push(self.answers_open_page(&answers["page"], key, p, cx));
+            trailing.push(self.answers_open_page(&answers["page"], key, false, p, cx));
         }
         let head = div()
             .flex()
@@ -274,6 +357,12 @@ impl NativeChatView {
             } else {
                 "Show shared-link answers"
             }
+        } else if autopilot {
+            if open {
+                "Hide Autopilot answers"
+            } else {
+                "Show Autopilot answers"
+            }
         } else if open {
             "Hide your answers"
         } else {
@@ -286,31 +375,29 @@ impl NativeChatView {
             open || moving,
             p,
         )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let open = this.is_expanded(&toggle_key, default_open);
-            this.anchor_disclosure_toggle(&toggle_key, !open);
-            if open {
-                this.expanded.remove(&toggle_key);
-                this.collapsed.insert(toggle_key.clone());
-            } else {
-                this.collapsed.remove(&toggle_key);
-                this.expanded.insert(toggle_key.clone());
-            }
-            cx.notify();
-        }))
+        .on_click({
+            let row = self.current_disclosure_row();
+            cx.listener(move |this, _, _, cx| {
+                let open = this.is_expanded(&toggle_key, default_open);
+                this.toggle_marker_disclosure(toggle_key.clone(), open, row, cx)
+            })
+        })
         .into_any_element()
     }
 
     /// The small button at the folded line's end that opens the page again, where Settings > Chat >
-    /// Open Ghostex pages in says (the page card's own Open, page_card.rs).
-    fn answers_open_page(
+    /// Open Ghostex pages in says (the page card's own Open, page_card.rs); `compact` beside Quiet
+    /// View's answers line.
+    pub(super) fn answers_open_page(
         &self,
         page: &Value,
         key: &str,
+        compact: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
+        let (box_size, glyph) = if compact { (20.0, 13.0) } else { (26.0, 15.0) };
         let url = text(page, "url");
         let title = text(page, "title");
         let file = page["file"].clone();
@@ -318,11 +405,11 @@ impl NativeChatView {
         div()
             .id(SharedString::from(format!("{key}:open-page")))
             .flex_shrink_0()
-            .size(px(26.0 * s))
+            .size(px(box_size * s))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(7.0 * s))
+            .rounded(px(if compact { 5.0 } else { 7.0 } * s))
             .role(gpui::Role::Button)
             .aria_label("Open the page")
             .chat_cursor_pointer()
@@ -331,14 +418,14 @@ impl NativeChatView {
             .child(
                 svg()
                     .path("titlebar/arrow-up-right.svg")
-                    .size(px(15.0 * s))
+                    .size(px(glyph * s))
                     .text_color(p.muted),
             )
             .managed_tooltip_with(
                 Some(gpui_component::Placement::Top),
                 Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                 |window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Open the page").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("Open the page").build(window, cx)
                 },
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -361,12 +448,14 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// The opened card's rows: each answered question once (one line of question, its picks as quiet
-    /// pills or its words, its note), then one "N skipped" row that opens onto the skipped questions,
-    /// then the reader's own note as a quoted line, last as on the page.
+    /// The opened card's rows: each answered question once (one muted line of question, then each
+    /// pick on its own line after a check, or the reader's own words in quotes after a pencil, then
+    /// its note after a speech mark), the first `foldAfter` of them before "Show N more", then one
+    /// "N skipped" row that opens onto the skipped questions, then the reader's own note last, as on
+    /// the page.
     ///
-    /// CDXC:SessionChat 2026-11-17 DECISION:
-    /// User, of the opened card for a 9-question form skipped with a note: the note was big and bold, every skipped question was crammed into one comma-joined run after "Skipped" with mono Q tags and whole long titles, the links were flattened to plain text, and there was no structure. They picked Q3764 B from ~/.local/share/agent-work/Ghostex/answers-card/page.html ("Answers as pills, skips folded") and Q3765 "Yes, the same look on the phone". The reader's notes box ("Anything else?") leads as "Your note" over a quoted line in normal type (two lines, then More); each answered question shows its question on one muted line with no tag (the tag and the whole question are in its tooltip), then each pick as a quiet neutral pill (the core's `picks`), or the reader's own words in quotes with "Your own answer" when they picked Other, or the answer's words when it is text; skipped questions fold into one "N skipped" row, shut by default, that opens onto one dimmed line each with their links kept. Supersedes, on this card, the 2026-11-13 tags beside each question and the one line of skipped questions. The phone matches (PageAnswersCard.tsx).
+    /// CDXC:SessionChat 2026-12-21 DECISION:
+    /// User picked Q2219 B "Checklist" from ~/.local/share/agent-work/Ghostex/answer-receipts-w791/page.html, adding "let's please make it collapsed by default when i answer and not expanded. i don't like when it's expanded and i answered a bunch of questions then it's too large in the transcript". Each pick is a line of its own after a muted check (two columns from four picks); typed words and Other read as the reader's quoted words after a pencil ("Your own answer" under Other's); a note sits under its answer after a speech mark; after four answered questions the rest wait behind "Show N more"; skipped questions fold into "N skipped" and "Your note" comes last. The card stays shut by default, under Quiet View too (gx-chat-core `quiet_view.rs`). Supersedes the 2026-11-17 quiet pills (Q3764 B) and the rule beside each note. The phone matches (PageAnswersCard.tsx).
     fn answers_rows(
         &self,
         answers: &Value,
@@ -418,10 +507,24 @@ impl NativeChatView {
                 label
             }
         };
-        for (index, row) in rows.iter().enumerate() {
-            if row["skipped"] == true || row["extra"] == true {
-                continue;
-            }
+        let answered: Vec<(usize, &Value)> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row["skipped"] != true && row["extra"] != true)
+            .collect();
+        // Past `foldAfter` answered questions the rest wait behind "Show N more".
+        let more_key = format!("{key}:more");
+        let more_open = self.is_expanded(&more_key, false);
+        let fold_after = answers["foldAfter"]
+            .as_u64()
+            .map_or(answered.len(), |after| after as usize);
+        let folds = answered.len() > fold_after;
+        let shown = if folds && !more_open {
+            fold_after
+        } else {
+            answered.len()
+        };
+        for &(index, row) in answered.iter().take(shown) {
             let question = self.answers_question_line(answers, row, index, p, cx);
             let mut note = text(row, "note");
             // Other's words are the question's note: they are the answer, not a note on it.
@@ -436,45 +539,41 @@ impl NativeChatView {
                     if row["other"] == true && own.is_none() {
                         labels.push("Other".to_string());
                     }
-                    (!labels.is_empty()).then(|| {
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(4.0 * s))
-                            .mt(px(1.0 * s))
-                            .w_full()
-                            .min_w_0()
-                            .children(labels.into_iter().map(|label| answer_pill(label, p)))
-                            .into_any_element()
-                    })
+                    (!labels.is_empty()).then(|| answer_checks(labels, p))
                 }
+                // Typed words read as the reader's own, in quotes after a pencil.
                 None => Some(
                     div()
+                        .flex()
+                        .items_start()
+                        .gap(px(8.0 * s))
+                        .w_full()
                         .min_w_0()
-                        .text_size(px(14.0 * s))
-                        .line_height(px(20.0 * s))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(p.foreground)
-                        .child(text(row, "value"))
+                        .child(answer_glyph("titlebar/pencil.svg", p))
+                        .child(answer_words(
+                            format!("\u{201c}{}\u{201d}", text(row, "value")),
+                            p,
+                        ))
                         .into_any_element(),
                 ),
             };
             let own = own.map(|words| {
                 div()
                     .flex()
-                    .flex_col()
+                    .items_start()
+                    .gap(px(8.0 * s))
                     .w_full()
                     .min_w_0()
+                    .child(answer_glyph("titlebar/pencil.svg", p))
                     .child(
                         div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
                             .min_w_0()
-                            .text_size(px(13.0 * s))
-                            .line_height(px(19.0 * s))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(p.foreground)
-                            .child(format!("\u{201c}{words}\u{201d}")),
+                            .child(answer_words(format!("\u{201c}{words}\u{201d}"), p))
+                            .child(answer_aside(own_answer_label.clone(), false, p)),
                     )
-                    .child(answer_aside(own_answer_label.clone(), false, p))
                     .into_any_element()
             });
             let note = (!note.is_empty())
@@ -486,6 +585,16 @@ impl NativeChatView {
                     .children(own)
                     .children(note),
             );
+            drawn += 1;
+        }
+        if folds {
+            column = column.child(self.answers_more(
+                &more_key,
+                more_open,
+                answered.len() - fold_after,
+                p,
+                cx,
+            ));
             drawn += 1;
         }
         let skipped: Vec<(usize, &Value)> = rows
@@ -530,6 +639,80 @@ impl NativeChatView {
             drawn += 1;
         }
         column.into_any_element()
+    }
+
+    /// "Show N more" under the first answered questions, which opens onto the rest (and reads
+    /// "Show less" while they show).
+    fn answers_more(
+        &self,
+        fold_key: &str,
+        open: bool,
+        hidden: usize,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let toggle_key = fold_key.to_string();
+        div()
+            .id(SharedString::from(format!("{fold_key}:head")))
+            .role(gpui::Role::Button)
+            .aria_label(if open {
+                "Show fewer answers"
+            } else {
+                "Show the other answers"
+            })
+            .aria_expanded(open)
+            .flex()
+            .items_center()
+            .gap(px(4.0 * s))
+            .w_full()
+            .min_w_0()
+            .py(px(7.0 * s))
+            .border_t_1()
+            .border_color(p.foreground.opacity(0.05))
+            .text_size(px(12.5 * s))
+            .line_height(px(18.0 * s))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(p.foreground)
+            .chat_cursor_pointer()
+            .hover(|style| style.opacity(0.8))
+            .child(
+                svg()
+                    .path(if open {
+                        "titlebar/chevron-up.svg"
+                    } else {
+                        "titlebar/chevron-down.svg"
+                    })
+                    .size(px(13.0 * s))
+                    .flex_shrink_0()
+                    .text_color(p.muted),
+            )
+            .child(if open {
+                "Show less".to_string()
+            } else {
+                format!("Show {hidden} more")
+            })
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let open = this.is_expanded(&toggle_key, false);
+                    this.anchor_disclosure_toggle(
+                        &toggle_key,
+                        !open,
+                        row.map(super::disclosure_anchor::DisclosureScope::Row),
+                    );
+                    if open {
+                        this.expanded.remove(&toggle_key);
+                        this.collapsed.insert(toggle_key.clone());
+                    } else {
+                        this.collapsed.remove(&toggle_key);
+                        this.expanded.insert(toggle_key.clone());
+                    }
+                    cx.notify();
+                })
+            })
+            .into_any_element()
     }
 
     /// The skipped questions: one "N skipped" row, shut by default, that opens onto one dimmed line
@@ -584,19 +767,26 @@ impl NativeChatView {
                     .text_color(p.muted),
             )
             .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                let open = this.is_expanded(&toggle_key, false);
-                this.anchor_disclosure_toggle(&toggle_key, !open);
-                if open {
-                    this.expanded.remove(&toggle_key);
-                    this.collapsed.insert(toggle_key.clone());
-                } else {
-                    this.collapsed.remove(&toggle_key);
-                    this.expanded.insert(toggle_key.clone());
-                }
-                cx.notify();
-            }));
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let open = this.is_expanded(&toggle_key, false);
+                    this.anchor_disclosure_toggle(
+                        &toggle_key,
+                        !open,
+                        row.map(super::disclosure_anchor::DisclosureScope::Row),
+                    );
+                    if open {
+                        this.expanded.remove(&toggle_key);
+                        this.collapsed.insert(toggle_key.clone());
+                    } else {
+                        this.collapsed.remove(&toggle_key);
+                        this.expanded.insert(toggle_key.clone());
+                    }
+                    cx.notify();
+                })
+            });
         let mut fold = div().flex().flex_col().w_full().min_w_0().child(head);
         if open {
             let mut list = div().flex().flex_col().w_full().min_w_0().pb(px(4.0 * s));
@@ -654,7 +844,7 @@ impl NativeChatView {
                 Some(gpui_component::Placement::Top),
                 Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                 move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                 },
             )
             .into_any_element()
@@ -706,14 +896,14 @@ impl NativeChatView {
                 Some(gpui_component::Placement::Top),
                 Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                 move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                 },
             )
             .into_any_element()
     }
 
-    /// A note behind a thin rule, two lines until More opens it: muted under its answer, or, for the
-    /// reader's own note on the whole form (`lead`), in the foreground's normal type and with no rule.
+    /// A note, two lines until More opens it: muted after a speech mark under its answer, or, for
+    /// the reader's own note on the whole form (`lead`), in the foreground's normal type.
     fn answers_note(
         &self,
         note: String,
@@ -738,21 +928,27 @@ impl NativeChatView {
             .mt(px(if lead { 1.0 } else { 3.0 } * s))
             .child(
                 div()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.0 * s))
                     .w_full()
                     .min_w_0()
-                    // The reader's own note has no rule beside it; a note under an answer keeps one.
-                    .when(!lead, |text| {
-                        text.pl(px(8.0 * s))
-                            .border_l_2()
-                            .border_color(p.foreground.opacity(0.1))
+                    .when(!lead, |line| {
+                        line.child(answer_glyph("titlebar/message.svg", p))
                     })
-                    .text_size(px(size * s))
-                    .line_height(px(line * s))
-                    .text_color(if lead { p.foreground } else { p.muted })
-                    // GPUI clamps only when the text also asks for an ellipsis (system_cards.rs):
-                    // `line_clamp` alone left the whole note showing, so More and Less looked dead.
-                    .when(long && !open, |text| text.line_clamp(2).text_ellipsis())
-                    .child(note),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(size * s))
+                            .line_height(px(line * s))
+                            .text_color(if lead { p.foreground } else { p.muted })
+                            // GPUI clamps only when the text also asks for an ellipsis
+                            // (system_cards.rs): `line_clamp` alone left the whole note showing,
+                            // so More and Less looked dead.
+                            .when(long && !open, |text| text.line_clamp(2).text_ellipsis())
+                            .child(note),
+                    ),
             )
             .when(long, |column| {
                 column.child(
@@ -771,21 +967,28 @@ impl NativeChatView {
                         .text_color(p.foreground)
                         .hover(|style| style.opacity(0.8))
                         .child(if open { "Less" } else { "More" })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            // Anchored like every other disclosure, so the list measures the
-                            // card again at its new height.
-                            let open = this.is_expanded(&toggle_key, false);
-                            this.anchor_disclosure_toggle(&toggle_key, !open);
-                            if open {
-                                this.expanded.remove(&toggle_key);
-                                this.collapsed.insert(toggle_key.clone());
-                            } else {
-                                this.collapsed.remove(&toggle_key);
-                                this.expanded.insert(toggle_key.clone());
-                            }
-                            cx.notify();
-                        })),
+                        .on_click({
+                            let row = self.current_disclosure_row();
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                // Anchored like every other disclosure, so the list measures the
+                                // card again at its new height.
+                                let open = this.is_expanded(&toggle_key, false);
+                                this.anchor_disclosure_toggle(
+                                    &toggle_key,
+                                    !open,
+                                    row.map(super::disclosure_anchor::DisclosureScope::Row),
+                                );
+                                if open {
+                                    this.expanded.remove(&toggle_key);
+                                    this.collapsed.insert(toggle_key.clone());
+                                } else {
+                                    this.collapsed.remove(&toggle_key);
+                                    this.expanded.insert(toggle_key.clone());
+                                }
+                                cx.notify();
+                            })
+                        }),
                 )
             })
             .into_any_element()

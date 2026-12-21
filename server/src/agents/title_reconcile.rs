@@ -825,7 +825,11 @@ pub(crate) fn agent_metadata_title_source(
     }
 }
 
-pub(crate) fn agent_metadata_title_revision(home_dir: &Path, session: &Value) -> Option<String> {
+pub(crate) fn agent_metadata_title_revision(
+    home_dir: &Path,
+    session: &Value,
+    stat_cache: &mut std::collections::HashMap<PathBuf, Option<(u64, u128)>>,
+) -> Option<String> {
     if crate::acp::session_is_acp(session) {
         if let (Some(project_id), Some(session_id)) = (
             read_text_value(session, "projectId"),
@@ -840,24 +844,24 @@ pub(crate) fn agent_metadata_title_revision(home_dir: &Path, session: &Value) ->
     }
     let mut revisions = Vec::new();
     for path in source.revision_paths() {
-        let Ok(metadata) = fs::metadata(path) else {
+        let entry = stat_cache.entry(path.to_path_buf()).or_insert_with(|| {
+            let metadata = fs::metadata(path).ok()?;
+            let modified_ns = metadata
+                .modified()
+                .ok()
+                .and_then(|modified| {
+                    modified
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .map(|duration| duration.as_nanos())
+                })
+                .unwrap_or_default();
+            Some((metadata.len(), modified_ns))
+        });
+        let Some((len, modified_ns)) = *entry else {
             continue;
         };
-        let modified_ns = metadata
-            .modified()
-            .ok()
-            .and_then(|modified| {
-                modified
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .ok()
-                    .map(|duration| duration.as_nanos())
-            })
-            .unwrap_or_default();
-        revisions.push(format!(
-            "{}:{}:{modified_ns}",
-            path.to_string_lossy(),
-            metadata.len(),
-        ));
+        revisions.push(format!("{}:{len}:{modified_ns}", path.to_string_lossy()));
     }
     (!revisions.is_empty()).then(|| revisions.join("|"))
 }
@@ -1454,6 +1458,7 @@ pub(crate) fn get_codex_session_index_candidate_paths(
     if !roots.iter().any(|root| root == &home_root) {
         roots.push(home_root);
     }
+    roots.extend(crate::resume_lookup::codex_worker_history());
     roots
         .into_iter()
         .map(|root| root.join("session_index.jsonl"))

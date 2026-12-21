@@ -9,7 +9,9 @@
 //! applied back to the modal the way the app rehydrates it.
 //! `dictation`, `dictation-hex-missing`, `dictation-openai` and `voice-agent` are Settings › Dictation and
 //! Voice Agent (settings_voice.rs).
-//! `page-<id>` opens the rail page with that id (`page-connectors`, `page-tools`).
+//! `page-<id>` opens the rail page with that id (`page-connectors`, `page-tools`); with
+//! `GHOSTEX_NATIVE_MODAL_DEMO_CONNECTORS_ENV` the Connectors page talks to a test gxserver
+//! (settings_connectors.rs).
 //! `browser-profiles`, `browser-profiles-edit` and `browser-profiles-delete` are Settings ›
 //! Browser Profiles (settings_browser_profiles.rs).
 //! `agents-advanced` is Settings › Agents scrolled to its open Advanced fold.
@@ -31,6 +33,8 @@ use std::rc::Rc;
 mod settings_browser_profiles;
 #[path = "settings_cloud_boxes.rs"]
 mod settings_cloud_boxes;
+#[path = "settings_connectors.rs"]
+mod settings_connectors;
 #[path = "settings_coordinators.rs"]
 mod settings_coordinators;
 #[path = "settings_e.rs"]
@@ -51,6 +55,8 @@ mod settings_themes;
 mod settings_updates;
 #[path = "settings_voice.rs"]
 mod settings_voice;
+#[path = "settings_web_runtime.rs"]
+mod settings_web_runtime;
 #[path = "settings_workspaces.rs"]
 mod settings_workspaces;
 
@@ -147,7 +153,13 @@ fn sidebar_state(settings: &serde_json::Map<String, Value>) -> Value {
                 "custom-demo0001": { "color": "#59d9ff", "icon": "rocket", "name": "Launch", "tagId": "custom-demo0001" }
             }
         },
-        "hud": { "settings": Value::Object(settings.clone()) },
+        "hud": {
+            "settings": Value::Object(settings.clone()),
+            "projectSettingsProjects": [
+                { "projectId": "P-ghostex", "name": "Ghostex" },
+                { "projectId": "P-acme", "name": "Acme Web" }
+            ]
+        },
         "revision": 1,
         "type": "hydrate",
     });
@@ -158,7 +170,7 @@ fn sidebar_state(settings: &serde_json::Map<String, Value>) -> Value {
 }
 
 thread_local! {
-    /// Answers to posts sent while the window was still opening (Settings > Remote asks for the
+    /// Answers to posts sent while the window was still opening (Settings > Devices asks for the
     /// machines' connection states on its first frame); `open` hands them over once it has the window.
     static EARLY_PAYLOADS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
 }
@@ -231,6 +243,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 for payload in settings_browser_profiles::answers(&message) {
                     deliver(&host_slot, payload, cx);
                 }
+                for payload in settings_web_runtime::answers(&host_state, &message) {
+                    deliver(&host_slot, payload, cx);
+                }
                 for payload in settings_machines::answers(&message) {
                     deliver(&host_slot, payload, cx);
                 }
@@ -272,6 +287,30 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     cx.spawn(async move |cx| {
                         let result = background
                             .spawn(async move { settings_machines::forward_memory(false, &params) })
+                            .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
+                if settings_connectors::forwards(&path) {
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(async move { settings_connectors::forward(&path, &params) })
+                            .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
+                if settings_coordinators::forwards_integrations(&path) {
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(
+                                async move { settings_coordinators::forward_integrations(&params) },
+                            )
                             .await;
                         let _ = cx.update(|cx| reply(result, cx));
                     })
@@ -329,7 +368,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 }
                 if matches!(
                     path.as_str(),
-                    "/api/readSettingsSync" | "/api/setSettingsSyncPrimary" | "/api/autopilot"
+                    "/api/readSettingsSync"
+                        | "/api/setSettingsSyncPrimary"
+                        | "/api/autopilot"
+                        | "/api/titleAgentMenu"
+                        | "/api/agentDefaultModelMenu"
+                        | "/api/readConnectors"
                 ) && std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV").is_some()
                 {
                     let background = cx.background_executor().clone();
@@ -378,6 +422,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 // This computer's Dictation under the machine picker stories.
                 let voice_story = if host_state == "machines-dictation-open" {
                     "dictation"
+                } else if host_state.starts_with("machines-voice-agent") {
+                    "voice-agent"
                 } else {
                     host_state.as_str()
                 };
@@ -437,6 +483,20 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
+                if settings_machines::forwards_voice_agent(&host_state, &path) {
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result =
+                            background
+                                .spawn(async move {
+                                    settings_machines::forward_voice_agent(&path, &params)
+                                })
+                                .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
                 if settings_machines::forwards_extensions(&host_state, &path) {
                     let background = cx.background_executor().clone();
                     cx.spawn(async move |cx| {
@@ -463,6 +523,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 }
                 let result = settings_machines::remote_rpc(&host_state, &path, &params);
                 cx.defer(move |cx| reply(result, cx));
+            }
+            SettingsModalCommand::DefaultAgent { reply, .. } => {
+                cx.defer(move |cx| reply(Default::default(), cx));
             }
             SettingsModalCommand::CopyToClipboard(text) => eprintln!("copy: {text}"),
             SettingsModalCommand::HttpGet { url, reply } => {
@@ -524,8 +587,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         "pick-color" | "theme-terminal-colours" => {
             json!({ "initialTab": "theme", "initialSection": "terminalColours" })
         }
-        // Settings > Security scrolled to its log, unfolded (the bell's deep link).
-        "security-log" => json!({ "initialTab": "security", "initialSection": "log" }),
+        // Settings > Permissions scrolled to its security log, unfolded (the bell's deep link).
+        "security-log" => json!({ "initialTab": "permissions", "initialSection": "log" }),
+        // Settings > Permissions scrolled to Approvals for this computer (the merged Security rows).
+        "permissions-approvals" => {
+            json!({ "initialTab": "permissions", "initialSection": "approvals" })
+        }
         // Settings > About with its Reset all settings? confirmation or telemetry preview open.
         "about-reset-confirm"
         | "about-telemetry-preview"
@@ -569,6 +636,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .or_else(|| settings_cloud_boxes::open_message(&state))
             .or_else(|| settings_secrets::open_message(&state))
             .or_else(|| settings_browser_profiles::open_message(&state))
+            .or_else(|| settings_web_runtime::open_message(&state))
             .or_else(|| settings_grok_bot::open_message(&state))
             .or_else(|| settings_voice::open_message(&state))
             .or_else(|| settings_f2::open_message(&state))
@@ -627,6 +695,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         request,
         sidebar_state: sidebar_state(&settings.borrow()),
         open_forms: serde_json::Value::Null,
+        devices_page: None,
     };
     let width = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH")
         .parse::<f32>()
@@ -906,6 +975,7 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
         request,
         sidebar_state: sidebar_state(&initial),
         open_forms: Value::Null,
+        devices_page: None,
     };
     let host: SettingsModalHost = Rc::new(|command, cx| match command {
         SettingsModalCommand::Close => cx.quit(),
@@ -1071,6 +1141,16 @@ fn orchestrator_playbook_rpc(
                 saved.push("~/.ghostex/coordinators/old-playbooks/all-projects-2026-11-07.md");
             }
         }
+        let custom_mode = state.ends_with("-custom");
+        let mode_str = if custom_mode { "custom" } else { "ghostex" };
+        let summary = if custom_mode {
+            "Custom Coordinator · All projects"
+        } else if !overrides.is_empty() {
+            "Ghostex Coordinator v2 · extra rules"
+        } else {
+            "Ghostex Coordinator v2 · Default"
+        };
+        let guard_default = !custom_mode;
         let mut view = json!({
             "source": if *old { "allProjects" } else { "shipped" },
             "overrides": { "text": overrides.clone() },
@@ -1079,7 +1159,100 @@ fn orchestrator_playbook_rpc(
             } else {
                 json!([])
             },
+            "customize": {
+                "scope": "allProjects",
+                "projectId": Value::Null,
+                "projectName": Value::Null,
+                "customizedProjectIds": ["P-acme"],
+                "mode": mode_str,
+                "inheritsMode": false,
+                "hasProjectOverrides": false,
+                "customCoordinatorPrompt": if custom_mode {
+                    "# Custom Coordinator\n\nAnswer quick questions directly. Spin up worker threads for code changes and summarize results clearly without extra ceremony."
+                } else {
+                    ""
+                },
+                "workerRules": if custom_mode {
+                    "Run cargo check before returning. Keep reports under 6 bullet points."
+                } else {
+                    ""
+                },
+                "extraRules": overrides.clone(),
+                "guards": {
+                    "replyLengthCheck": guard_default,
+                    "replyMaxLines": Value::Null,
+                    "replyMaxChars": Value::Null,
+                    "reminders": guard_default,
+                    "blockSubagents": guard_default,
+                },
+                "features": {
+                    "workItems": true,
+                    "inboxAndPages": true,
+                    "autoHeal": true,
+                },
+                "files": {
+                    "dir": "~/.config/ghostex/coordinator",
+                    "enabled": false,
+                    "exists": false,
+                    "files": [],
+                },
+                "effectivePreview": if custom_mode {
+                    "# Custom Coordinator\n\nAnswer quick questions directly. Spin up worker threads for code changes and summarize results clearly without extra ceremony.\n\n## Ghostex tools\n- Start worker threads with `ghostex coordinator start-thread`\n- Work items enabled\n- Inbox & Live pages enabled"
+                } else {
+                    "## Start & context\n\nRead the board first.\n\n## Starting threads\n\nOne thread per item.\n\n## Automatic handling\n\nMerge when green."
+                },
+                "wordCount": if custom_mode { 42 } else { 1150 },
+                "charCount": if custom_mode { 290 } else { 7100 },
+                "summaryBadge": summary,
+                "starters": {
+                    "minimalCoordinator": "# Custom Coordinator\n\nYou coordinate work for this project. Answer short questions directly, start worker threads (`ghostex coordinator start-thread`) for larger coding or research tasks, and keep replies concise and direct.",
+                    "minimalWorker": "Finish the assigned task cleanly, verify your changes, and return a concise summary of what changed, what you checked, and any caveats."
+                },
+            },
         });
+        // The shipped playbook's overridable sections, so the editor's left rail shows.
+        view["sections"] = json!([
+            {
+                "id": "start",
+                "heading": "Start & context",
+                "defaultText": "Read `ghostex coordinator status` first. Keep replies short and direct.",
+                "text": "Read `ghostex coordinator status` first. Keep replies short and direct.",
+                "overridden": false,
+                "defaultChanged": false
+            },
+            {
+                "id": "threads",
+                "heading": "Starting threads",
+                "defaultText": "Start one worker thread per task with `ghostex coordinator start-thread`.",
+                "text": "Start one worker thread per task with `ghostex coordinator start-thread`. Prefer worktrees for feature branches.",
+                "overridden": state.contains("overrides"),
+                "defaultChanged": false
+            },
+            {
+                "id": "automatic",
+                "heading": "Automatic handling",
+                "defaultText": "Merge green PRs when approved and close finished work items.",
+                "text": "Merge green PRs when approved and close finished work items.",
+                "overridden": false,
+                "defaultChanged": false
+            },
+            {
+                "id": "wake",
+                "heading": "When you wake up",
+                "defaultText": "Check Statuses and Needs you first before replying.",
+                "text": "Check Statuses and Needs you first before replying.",
+                "overridden": false,
+                "defaultChanged": false
+            },
+            {
+                "id": "asking",
+                "heading": "Asking, memory & safety",
+                "defaultText": "Ask once with clickable choices. Never bypass access controls.",
+                "text": "Ask once with clickable choices. Never bypass access controls.",
+                "overridden": false,
+                "defaultChanged": false
+            },
+        ]);
         if path == "/api/setCoordinatorPlaybook" && params.get("retireOldCopies").is_some() {
             view["savedFiles"] = json!(saved);
         }

@@ -76,13 +76,19 @@ pub(crate) fn hold_button(
     colors: ControlColors,
     on_press: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let blue: Hsla = rgba(0x2563ebff).into();
+    // Neutral like the app's primary buttons (CDXC:DesignSystem 2026-12-09 on panel.rs
+    // `state_color`): the ink at the primary fill, one hover wash brighter, pressed while held.
+    let wash = crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA;
     let (fill, hover, foreground): (Hsla, Hsla, Hsla) = match look {
-        HoldLook::Ready => (blue, rgba(0x3b82f6ff).into(), gpui::white()),
+        HoldLook::Ready => (
+            colors.ink.opacity(0.2),
+            colors.ink.opacity(0.2 + wash),
+            colors.text,
+        ),
         HoldLook::Held => (
-            rgba(0x38bdf8ff).into(),
-            rgba(0x38bdf8ff).into(),
-            rgba(0x0b1220ff).into(),
+            colors.ink.opacity(0.32),
+            colors.ink.opacity(0.32),
+            colors.text,
         ),
         HoldLook::Unavailable => (colors.raised, colors.raised, colors.muted.opacity(0.7)),
     };
@@ -99,27 +105,19 @@ pub(crate) fn hold_button(
         .justify_center()
         // The panel's other buttons' radius (`RESOURCE_CONTROL_RADIUS`, which this file can't name
         // because the preview binary compiles it too).
-        .rounded(px(5.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .bg(fill)
         .cursor_default()
         .when(look == HoldLook::Unavailable, |this| {
             this.border_1().border_color(colors.border)
         })
         .when(held, |this| {
-            this.border_2()
-                .border_color(rgba(0x38bdf866))
-                .shadow(vec![gpui::BoxShadow {
-                    color: rgba(0x38bdf840).into(),
-                    offset: gpui::point(px(0.0), px(0.0)),
-                    blur_radius: px(8.0),
-                    spread_radius: px(2.0),
-                    inset: false,
-                }])
+            this.border_2().border_color(colors.ink.opacity(0.24))
         })
         .hover(move |this| this.bg(hover))
         .tooltip(move |window, cx| {
-            use gpui_component::tooltip::{Tooltip, TooltipRow};
-            Tooltip::new(tooltip.label.clone())
+            use gpui_component::tooltip::TooltipRow;
+            crate::app::screenshot_mode::tooltip(tooltip.label.clone())
                 .keys("Space")
                 .when_some(tooltip.hotkey.clone(), |tip, hotkey| {
                     tip.row(TooltipRow::new("While typing").keys(hotkey))
@@ -200,14 +198,14 @@ pub(crate) fn toggle_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .border_1()
         .border_color(border)
         .bg(fill)
         .cursor_default()
         .hover(move |this| this.bg(hover))
         .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
         })
         .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, window, cx| {
             window.prevent_default();
@@ -230,25 +228,24 @@ pub(crate) fn toggle_button(
 
 /// The header's key hint: "Space" while Space would hold Talk, lit while it is held.
 pub(crate) fn keycap(text: &'static str, lit: bool, colors: ControlColors) -> AnyElement {
-    let blue: Hsla = rgba(0x38bdf8ff).into();
     div()
         .flex_none()
         .h(px(16.0))
         .px(px(5.0))
         .flex()
         .items_center()
-        .rounded(px(4.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .border_1()
         .border_b_2()
         .border_color(if lit {
-            blue.opacity(0.7)
+            colors.text.opacity(0.7)
         } else {
             colors.border
         })
-        .when(lit, |this| this.bg(blue.opacity(0.12)))
-        .text_size(px(10.5))
+        .when(lit, |this| this.bg(colors.ink.opacity(0.12)))
+        .text_size(px(11.0))
         .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(if lit { blue } else { colors.muted })
+        .text_color(if lit { colors.text } else { colors.muted })
         .child(text)
         .into_any_element()
 }
@@ -301,7 +298,7 @@ pub(crate) fn status_strip(
                 .bg(colors.ink.opacity(0.06))
                 .text_size(px(12.0))
                 .text_color(colors.text)
-                .child(text)
+                .child(crate::app::screenshot_mode::masked_string(text.to_string()))
                 .into_any_element(),
         ),
     };

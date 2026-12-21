@@ -1,6 +1,6 @@
 //! The built-in web pages that take the sessions column's place (claude_web/takeover.rs): Claude
-//! (claude.ai on the saved Claude accounts' sign-ins, claude_web/accounts.rs) and Grok (grok.com on
-//! Ghostex's own Grok logins, claude_web/grok.rs).
+//! (claude.ai on the saved Claude accounts' sign-ins, claude_web/accounts.rs), Grok (grok.com on
+//! Ghostex's own Grok logins, claude_web/grok.rs), Codex Web and Hermes Web.
 //!
 //! CDXC:Extensions 2026-11-09 DECISION:
 //! User: "let's please add an extension to the app like the claude one ... but this one is to open different grok bot logins". Grok is built the way Claude is, so it reuses Claude's takeover instead of copying it: one of them is on at a time, its sidebar button shows as on, and clicking the other one's button switches to it in place (the layout from before either of them is kept, so turning it off goes back there). Everything else Claude's takeover decided (the hidden panels, the header, opened sessions, showing the sidebar) holds for Grok unchanged.
@@ -11,17 +11,27 @@ use crate::*;
 pub(crate) enum WebPlace {
     Claude,
     Grok,
+    Codex,
+    Hermes,
     /// A link of the sidebar's ⋯ menu (app/custom_links/): one page for whichever link was opened.
     Link,
 }
 
 impl WebPlace {
-    pub(crate) const ALL: [Self; 3] = [Self::Claude, Self::Grok, Self::Link];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Claude,
+        Self::Grok,
+        Self::Codex,
+        Self::Hermes,
+        Self::Link,
+    ];
 
     pub(crate) fn view_id_str(self) -> &'static str {
         match self {
             Self::Claude => CLAUDE_WEB_VIEW_ID,
             Self::Grok => GROK_WEB_VIEW_ID,
+            Self::Codex => CODEX_WEB_VIEW_ID,
+            Self::Hermes => HERMES_WEB_VIEW_ID,
             Self::Link => LINK_WEB_VIEW_ID,
         }
     }
@@ -38,6 +48,8 @@ impl WebPlace {
         match self {
             Self::Claude => "Claude",
             Self::Grok => "Grok Bot",
+            Self::Codex => "Codex Web",
+            Self::Hermes => "Hermes Web",
             Self::Link => "The link",
         }
     }
@@ -46,6 +58,8 @@ impl WebPlace {
         match self {
             Self::Claude => "agent-icons/claude.svg",
             Self::Grok => "agent-icons/grok-build.svg",
+            Self::Codex => "agent-icons/codex.svg",
+            Self::Hermes => "agent-icons/hermes-agent.svg",
             Self::Link => TITLEBAR_ICON_WORLD,
         }
     }
@@ -56,6 +70,8 @@ impl WebPlace {
         match self {
             Self::Claude => settings.claude_web_enabled(),
             Self::Grok => settings.grok_web_enabled(),
+            Self::Codex => settings.codex_web_enabled(),
+            Self::Hermes => settings.hermes_web_enabled(),
             // Needs no extension: it is on while a link is picked (app/custom_links/).
             Self::Link => crate::app::custom_links::custom_link_page_link().is_some(),
         }
@@ -79,6 +95,8 @@ impl WebPlace {
         match self {
             Self::Claude => "claude",
             Self::Grok => "grok",
+            Self::Codex => "codex",
+            Self::Hermes => "hermes",
             Self::Link => "link",
         }
     }
@@ -100,13 +118,21 @@ pub(crate) enum TakeoverPage {
     AllAutomations,
     /// Usage (app/window/usage_window/), from the rail's Usage button, Commands and its hotkey.
     Usage,
+    /// Storage (app/native_storage/), from the rail's Storage button while its scanner is installed.
+    Storage,
+    /// Media Gen (app/native_media_gen/), from the rail's Media Gen button.
+    MediaGen,
 }
 
 impl TakeoverPage {
     pub(crate) fn web(self) -> Option<WebPlace> {
         match self {
             Self::Web(place) => Some(place),
-            Self::AgentsHub | Self::AllAutomations | Self::Usage => None,
+            Self::AgentsHub
+            | Self::AllAutomations
+            | Self::Usage
+            | Self::Storage
+            | Self::MediaGen => None,
         }
     }
 
@@ -117,6 +143,8 @@ impl TakeoverPage {
             Self::AgentsHub => "agentsHub",
             Self::AllAutomations => "allAutomations",
             Self::Usage => "usage",
+            Self::Storage => "storage",
+            Self::MediaGen => "mediaGen",
         }
     }
 
@@ -125,8 +153,10 @@ impl TakeoverPage {
     ///
     /// CDXC:Sidebar 2026-12-05 DECISION:
     /// User: "when i click on usage in the rail please show it in the main chat area without a sidepanel there but keep the sidebar please dont hide the sidebar". Usage alone keeps the sidebar: the side panel and the Commands pane still step aside, the sidebar's toggle only shows or hides the sidebar, and turning Usage off puts the rest back as before. The other pages keep the 2026-11-20 decision above.
+    ///
+    /// Storage and Media Gen are hub pages like Usage, so they keep the sidebar the same way.
     pub(crate) fn keeps_sidebar(self) -> bool {
-        matches!(self, Self::Usage)
+        matches!(self, Self::Usage | Self::Storage | Self::MediaGen)
     }
 
     pub(crate) fn from_slug(slug: &str) -> Option<Self> {
@@ -134,6 +164,8 @@ impl TakeoverPage {
             "agentsHub" => Some(Self::AgentsHub),
             "allAutomations" => Some(Self::AllAutomations),
             "usage" => Some(Self::Usage),
+            "storage" => Some(Self::Storage),
+            "mediaGen" => Some(Self::MediaGen),
             _ => WebPlace::from_slug(slug).map(Self::Web),
         }
     }

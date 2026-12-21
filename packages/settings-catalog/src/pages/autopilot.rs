@@ -26,7 +26,8 @@ fn allowed() -> Section {
         "allowed",
         "While you are away",
         vec![
-            row("autopilotAnswerQuestions", "When it asks a question", "Wait for me, Right away, or after 5, 10 (the default) or 15 minutes without your answer pick each question's recommended choice (a question with none goes to the supervisor)."),
+            row("autopilotAnswerQuestions", "When it asks a question", "Wait for me (the default), Right away, or after 5, 10 or 15 minutes without your answer pick each normal question or Ghostex form's recommended choice (a question with none goes to the supervisor). Separate from Live pages."),
+            row("autopilotAnswerLivePages", "When it shows a Live page", "Wait for me (the default), Right away, or after 5, 10 or 15 minutes without your answer pick each Live page question's recommended choice and badge the answer as Autopilot. Separate from normal questions and Ghostex forms."),
             row("autopilotUseLimitResets", "Use a limit reset when an account hits its limit", "Off by default. When a session Autopilot covers waits on its Claude account's usage limit and no other account has room, Autopilot uses one of that account's limit resets: the soonest-expiring one that clears the limit, once Anthropic confirms the account is at that limit. It waits if the limit lifts on its own within 30 minutes. Each use is in the security log and the bell. Only you can turn it on (agents are refused). Also ghostex autopilot limit-resets on|off."),
         ],
     )
@@ -45,8 +46,8 @@ fn supervisor() -> Section {
         "Advanced",
         vec![
             // CDXC:Autopilot 2026-11-26 SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/autopilot/supervisor_picker.rs (issue #765: any agent, model and effort, and the fallback row).
-            advanced(row("autopilotSupervisor", "Supervisor model", "The agent that wakes for judgment calls: any agent, model and effort from the new session's model picker (Claude Opus 5.5 at medium by default). It runs commands without asking and starts on an account with room.")),
-            advanced(row("autopilotSupervisorFallback", "When it's at its limit", "What the supervisor moves to when its pick is at its usage limit: any agent, model and effort, or Automatic (Opus 5.5 at medium, then GPT 6.1 Sol at high, whichever has room).")),
+            advanced(row("autopilotSupervisor", "Supervisor model", "The agent that wakes for judgment calls: any agent, model and effort from the new session's model picker (Claude Opus 5.6 at medium by default). It runs commands without asking and starts on an account with room.")),
+            advanced(row("autopilotSupervisorFallback", "When it's at its limit", "What the supervisor moves to when its pick is at its usage limit: any agent, model and effort, or Automatic (Opus 5.6 at medium, then GPT 6.1 Sol at high, whichever has room).")),
             advanced(row("autopilotCheckup", "Supervisor check-up", "Off, or every 10 (the default), 20 or 30 minutes, or every hour: Ghostex looks for sessions that seem stuck in ways its rules don't settle (silent after a reload, told to carry on but doing nothing, failing again and again, saying the same thing in a loop, waiting on nothing) and wakes the supervisor only when it finds one, so a quiet check-up costs nothing. Also ghostex autopilot checkup.")),
             advanced(row("autopilotSweep", "Look at every session every", "How often Autopilot sweeps every session it covers, from 1 to 10 minutes (2 by default). A session whose turn ends is looked at right away.")),
         ],

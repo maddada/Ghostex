@@ -90,6 +90,123 @@ pub fn migrate_sidebar_rail_autopilot_once() {
     );
 }
 
+/// Pins GBots on `sidebarRailPins` in an existing settings file, once, when the bots left the
+/// Ghostex AI entry for their own space (CDXC:GBots 2026-12-10 DECISION on
+/// `pin_gbots_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs). Its own marker,
+/// `sidebar-rail-gbots-pinned`.
+pub fn migrate_sidebar_rail_gbots_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths().sidebar_rail_gbots_marker_file(),
+        ghostex_settings_catalog::pin_gbots_on_saved_rail_pins,
+        (
+            "saved rail pins, gbots pinned",
+            "no saved rail pins without gbots",
+        ),
+        "pin GBots on the rail",
+    );
+}
+
+/// Takes Devices off the saved rail pins once, when it moved into Settings (CDXC:RemoteMachines
+/// 2026-12-14 DECISION on `unpin_remote_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs).
+/// Its own marker, `sidebar-rail-devices-unpinned`, so it also reaches a file the 2026-12-13 pin
+/// step already changed; pinning it again afterwards sticks.
+pub fn migrate_sidebar_rail_devices_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths().sidebar_rail_devices_marker_file(),
+        ghostex_settings_catalog::unpin_remote_on_saved_rail_pins,
+        (
+            "saved rail pins, Devices unpinned",
+            "no saved rail pins with Devices",
+        ),
+        "take Devices off the rail",
+    );
+}
+
+/// Pins Remote screen on `sidebarRailPins` in an existing settings file, once, when the button
+/// arrived (CDXC:RemoteScreen 2026-12-14 in gx-core `sidebar_rail.rs`). Its own marker,
+/// `sidebar-rail-remote-screen-pinned`.
+pub fn migrate_sidebar_rail_remote_screen_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths().sidebar_rail_remote_screen_marker_file(),
+        ghostex_settings_catalog::pin_remote_screen_on_saved_rail_pins,
+        (
+            "saved rail pins, remote screen pinned",
+            "no saved rail pins without remote screen",
+        ),
+        "pin Remote screen on the rail",
+    );
+}
+
+/// Pins Freefall on `sidebarRailPins` in an existing settings file, once, when its button arrived
+/// (CDXC:Freefall 2026-12-15 in gx-core `sidebar_rail.rs`); it is drawn only while Freefall is on.
+/// Its own marker, `sidebar-rail-freefall-pinned`.
+pub fn migrate_sidebar_rail_freefall_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths().sidebar_rail_freefall_marker_file(),
+        ghostex_settings_catalog::pin_freefall_on_saved_rail_pins,
+        (
+            "saved rail pins, freefall pinned",
+            "no saved rail pins without freefall",
+        ),
+        "pin Freefall on the rail",
+    );
+}
+
+/// Pins Storage on `sidebarRailPins` in an existing settings file, once, when its button arrived
+/// (CDXC:Storage 2026-12-16 in gx-core `sidebar_rail.rs`); it is drawn only while the Storage
+/// scanner is installed. Its own marker, `sidebar-rail-storage-pinned`, beside the other rail
+/// markers in the state folder.
+pub fn migrate_sidebar_rail_storage_once() {
+    edit_rail_pins_once(
+        sidebar_rail_storage_marker_file(),
+        ghostex_settings_catalog::pin_storage_on_saved_rail_pins,
+        (
+            "saved rail pins, storage pinned",
+            "no saved rail pins without storage",
+        ),
+        "pin Storage on the rail",
+    );
+}
+
+/// The marker of [`migrate_sidebar_rail_storage_once`].
+pub(crate) fn sidebar_rail_storage_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-storage-pinned")
+}
+
+/// Pins Docs on `sidebarRailPins` in an existing settings file, once, when its button arrived
+/// (CDXC:GhostexDocs 2026-12-18 in gx-core `sidebar_rail.rs`). Its own marker,
+/// `sidebar-rail-docs-pinned`, beside the other rail markers in the state folder.
+pub fn migrate_sidebar_rail_docs_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths()
+            .state_dir
+            .join("sidebar-rail-docs-pinned"),
+        ghostex_settings_catalog::pin_docs_on_saved_rail_pins,
+        (
+            "saved rail pins, docs pinned",
+            "no saved rail pins without docs",
+        ),
+        "pin Docs on the rail",
+    );
+}
+
+/// Pins Media Gen on `sidebarRailPins` in an existing settings file, once.
+pub fn migrate_sidebar_rail_media_gen_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths()
+            .state_dir
+            .join("sidebar-rail-media-gen-pinned"),
+        ghostex_settings_catalog::pin_media_gen_on_saved_rail_pins,
+        (
+            "saved rail pins, mediaGen pinned",
+            "no saved rail pins without mediaGen",
+        ),
+        "pin Media Gen on the rail",
+    );
+}
+
 /// Runs `edit` over the settings file once, behind `marker`, writing the file when it changed
 /// something; `notes` are the marker's text when it did and when it did not, `what` the error's.
 fn edit_rail_pins_once(

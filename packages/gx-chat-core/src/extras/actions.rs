@@ -31,6 +31,7 @@ pub fn handle_with_ids(
         | ActionKind::SessionDetailsList
         | ActionKind::SessionDetailsStop
         | ActionKind::SessionDetailsOpen
+        | ActionKind::SessionDetailsReloadConnectors
         | ActionKind::StopBackgroundWork => {
             crate::extras::session_details::actions::handle(state, action, context, next_request_id)
         }
@@ -100,6 +101,13 @@ pub fn handle_with_ids(
             crate::extras::coordinator_board::insert_reference(&action.params)
         }
         ActionKind::ToggleAutopilot => crate::extras::autopilot::toggle(state, next_request_id()),
+        ActionKind::RunChatExtensionAction => {
+            crate::extras::chat_extensions::run(state, action, next_request_id())
+        }
+        ActionKind::ApplyChatExtensionEffects => {
+            crate::extras::chat_extensions::apply_action(state, action, context)
+        }
+        ActionKind::UndoChatExtension => crate::extras::chat_extensions::undo_action(state, action),
         // A relayed card's "Leave it" names its thread (`autopilot_card::relayed_line`).
         ActionKind::LeaveAutopilotCard if !text(action, "sessionId").is_empty() => {
             crate::extras::autopilot_card::leave_relayed(
@@ -113,7 +121,12 @@ pub fn handle_with_ids(
         ActionKind::LeaveAutopilotCard => {
             crate::extras::autopilot_card::leave(state, next_request_id())
         }
-        ActionKind::DismissCoordinatorQuality => crate::extras::coordinator_quality::dismiss(state),
+        ActionKind::SetCoordinatorQualityCollapsed => {
+            crate::extras::coordinator_quality::set_collapsed(state, flag(action, "collapsed"))
+        }
+        ActionKind::SetGbotDeskOpen => {
+            crate::extras::gbot_desk::set_open(state, flag(action, "open"))
+        }
         ActionKind::SetCollabGuest => crate::extras::collab::set_guest(state, action),
         ActionKind::ResolveCollabMessage => {
             crate::extras::collab::resolve(state, action, next_request_id())
@@ -126,6 +139,87 @@ pub fn handle_with_ids(
             text(action, "pageId"),
             next_request_id,
         ),
+        // Live page submit lifecycle (Send to agent, Submit, Skip all, Seen/Archive) from floating
+        // page window, Catch up embedded page, Files view, web, or phone.
+        ActionKind::PageSubmitPending => {
+            let page_id = text(action, "pageId").trim().to_ascii_lowercase();
+            if page_id.is_empty() {
+                return Vec::new();
+            }
+            let seen_only = flag(action, "seenOnly");
+            let at_ms = action.param("atMs").and_then(Value::as_i64);
+            let panels = &mut state.extras.panels;
+            let was_already_answered = panels
+                .pending_page_submits
+                .get(&page_id)
+                .map(|existing| existing.was_already_answered)
+                .unwrap_or_else(|| panels.answered_page_ids.contains(&page_id));
+            panels.pending_page_submits.insert(
+                page_id.clone(),
+                crate::state::PendingPageSubmit {
+                    seen_only,
+                    in_flight: true,
+                    settled: false,
+                    at_ms,
+                    was_already_answered,
+                },
+            );
+            panels.answered_page_ids.insert(page_id);
+            state.core.request_publish();
+            state.core.request_render();
+            Vec::new()
+        }
+        ActionKind::PageSubmitSettled => {
+            let page_id = text(action, "pageId").trim().to_ascii_lowercase();
+            if page_id.is_empty() {
+                return Vec::new();
+            }
+            let panels = &mut state.extras.panels;
+            if let Some(entry) = panels.pending_page_submits.get_mut(&page_id) {
+                entry.in_flight = false;
+                entry.settled = true;
+            } else {
+                panels.pending_page_submits.insert(
+                    page_id.clone(),
+                    crate::state::PendingPageSubmit {
+                        seen_only: flag(action, "seenOnly"),
+                        in_flight: false,
+                        settled: true,
+                        at_ms: None,
+                        was_already_answered: true,
+                    },
+                );
+            }
+            panels.answered_page_ids.insert(page_id);
+            state.core.request_publish();
+            Vec::new()
+        }
+        ActionKind::PageSubmitFailed => {
+            let page_id = text(action, "pageId").trim().to_ascii_lowercase();
+            if page_id.is_empty() {
+                return Vec::new();
+            }
+            let panels = &mut state.extras.panels;
+            if let Some(entry) = panels.pending_page_submits.remove(&page_id) {
+                if !entry.was_already_answered {
+                    panels.answered_page_ids.remove(&page_id);
+                }
+            }
+            state.core.request_publish();
+            state.core.request_render();
+            let error = text(action, "error").trim();
+            if error.is_empty() {
+                Vec::new()
+            } else {
+                vec![Effect::Toast {
+                    level: "error".to_string(),
+                    message: crate::session::error_card::failure_toast_message(
+                        "Answers not sent",
+                        error,
+                    ),
+                }]
+            }
+        }
         ActionKind::JumpToWorkCard => {
             crate::extras::coordinator_board::focus_row(state, text(action, "key"))
         }
@@ -134,7 +228,7 @@ pub fn handle_with_ids(
         ActionKind::SnoozeWorkAsk => {
             let hours = action.param("hours").and_then(Value::as_u64).unwrap_or(1);
             let request_id = next_request_id();
-            vec![snooze_work_ask(
+            snooze_work_ask(
                 state,
                 context,
                 text(action, "key"),
@@ -142,33 +236,53 @@ pub fn handle_with_ids(
                 text(action, "ask"),
                 hours,
                 request_id,
+            )
+            .into_iter()
+            .collect()
+        }
+        // The line at the top of the Work panel, rewritten by the user with a click: shown at once
+        // (work_source.rs `save_topic`).
+        ActionKind::SetWorkTopic => {
+            let words = text(action, "text").to_string();
+            vec![crate::extras::work_source::save_topic(
+                state,
+                &words,
+                next_request_id(),
             )]
         }
-        // The line at the top of the Work panel, rewritten by the user with a click
-        // (server/src/coordinators/session_work.rs `write_topic`).
-        ActionKind::SetWorkTopic => {
-            let request_id = next_request_id();
-            state.extras.panels.board_change_requests.insert(request_id);
-            vec![crate::effect::Effect::SendRpc {
-                request_id,
-                method: crate::wire::ChatRpcMethod::CoordinatorBoard,
-                params: Box::new(serde_json::json!({
-                    "projectId": state.identity.project_id,
-                    "sessionId": state.identity.session_id,
-                    "op": "topic",
-                    "text": text(action, "text").trim(),
-                })),
-            }]
-        }
         // A snoozed work ask back under Needs you now, from the dock's Snoozed row
-        // (server/src/coordinators/work.rs `unsnooze`). It shows there at once: the local mark
-        // wins over gxserver's `snoozedUntil` until the wire agrees (`work_cards::snoozed`).
+        // (server/src/coordinators/work.rs `unsnooze`). Holds until server confirms (no fixed
+        // timer) and rolls back cleanly on RPC failure.
         ActionKind::UnsnoozeWorkAsk => {
-            let request_id = next_request_id();
-            state.extras.panels.board_change_requests.insert(request_id);
             let key = text(action, "key").to_string();
-            let held = context.now_millis() + crate::extras::work_cards::UNSNOOZED_HELD_MS;
-            state.extras.panels.work_snoozed.insert(key, -held);
+            if key.is_empty() {
+                return Vec::new();
+            }
+            if state
+                .extras
+                .panels
+                .work_snoozed
+                .get(&key)
+                .is_some_and(|entry| entry.in_flight && entry.until_ms.is_none())
+            {
+                return Vec::new();
+            }
+            let (version, server_until) = crate::extras::work_cards::ask_snooze_meta(state, &key);
+            let request_id = next_request_id();
+            let previous = state.extras.panels.work_snoozed.insert(
+                key.clone(),
+                crate::state::WorkSnoozeEntry {
+                    op_id: request_id,
+                    until_ms: None,
+                    version,
+                    replaced_server_until: server_until,
+                    in_flight: true,
+                },
+            );
+            state.extras.panels.board_change_requests.insert(
+                request_id,
+                crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, previous },
+            );
             state.core.request_publish();
             vec![crate::effect::Effect::SendRpc {
                 request_id,
@@ -184,12 +298,11 @@ pub fn handle_with_ids(
         }
         // The Inbox's Being built list: open it, close it, Drop or Restart a page (being_built.rs).
         ActionKind::BeingBuilt => {
-            crate::extras::being_built::handle(state, &action.params, &mut next_request_id)
+            crate::extras::being_built::handle(state, context, &action.params, &mut next_request_id)
         }
         // The Inbox's Statuses section: fold it, unfold it, show all or the first few.
         ActionKind::InboxStatuses => {
-            crate::extras::inbox_statuses::handle(state, &action.params);
-            Vec::new()
+            crate::extras::inbox_statuses::handle(state, &action.params, &mut next_request_id)
         }
         // The Inbox's Pings header: fold it, Snooze all, Mark all read (inbox_pings.rs).
         ActionKind::InboxPings => {
@@ -206,7 +319,7 @@ pub fn handle_with_ids(
             crate::extras::needs_you_command::handle_stop(state, action, next_request_id())
         }
         // A dock row's "Show in chat": scrolls to the reply of the turn that asked or changed it,
-        // only because the reader pressed it (work_cards.rs `show_in_chat`).
+        // only because the reader pressed it (work_cards/questions.rs `show_in_chat`).
         ActionKind::ShowInChat => {
             if crate::questions::open_questions::jump_to_row(
                 state,
@@ -219,20 +332,17 @@ pub fn handle_with_ids(
             } else {
                 vec![crate::effect::Effect::Toast {
                     level: "info".to_string(),
-                    message: "That turn isn't loaded in this chat any more.".to_string(),
+                    message:
+                        "That reply isn't loaded. Scroll up to load older messages, then try again."
+                            .to_string(),
                 }]
             }
         }
         // The dock hidden (the phone's x; the computer's header collapses it), and shown again
         // (the phone's Work pill, the computer's header, or something new).
         ActionKind::HideWorkDock => {
-            let keys = crate::extras::work_cards::dock(state, context)["rows"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|row| row["key"].as_str().unwrap_or_default().to_string())
-                .chain(crate::extras::dock_stack::keys(state, context))
-                .collect();
+            let mut keys = crate::extras::work_cards::dock_row_keys(state, context);
+            keys.extend(crate::extras::dock_stack::keys(state, context));
             state.extras.panels.work_dock_hidden = Some(keys);
             state.core.request_publish();
             Vec::new()
@@ -243,8 +353,16 @@ pub fn handle_with_ids(
             Vec::new()
         }
         // Seen on a page, Not needed on a to-do, and Clear Inbox for all of them at once: each
-        // leaves the Inbox as its own Dismiss would (the agent hears of it with its next message),
-        // and the press is kept for its Undo toast (`MarkAllReadUndo`, work_cards.rs `undoToast`).
+        // leaves the Inbox as its own Dismiss would (the agent hears of it with its next message).
+        // Only the bulk presses (Clear Inbox, the Statuses' Mark all read: `undo: true`) are kept
+        // for an Undo toast (`MarkAllReadUndo`, work_cards/dock.rs `undoToast`); one row's Seen or Not
+        // needed shows none and comes back from Recent's Mark as unread (`MarkInboxUnread`).
+        //
+        // CDXC:Coordinators 2026-12-08 DECISION:
+        // User, of the "Marked 1 status seen · Undo" toast: "no need for this one. i want to be
+        // able to mark as unread from "recent" for everything there to bring them back to their
+        // original area tho". A single row's Seen or Not needed shows no toast. Supersedes the
+        // 2026-11-25 Q4918 toast on every press; Q4931's Undo on Clear Inbox stays.
         ActionKind::MarkAllInboxRead => {
             let list = |key: &str| -> Vec<String> {
                 action
@@ -262,7 +380,13 @@ pub fn handle_with_ids(
             let todo_tags = list("todoTags");
             // To-do style statuses (`S3`, extras/inbox_statuses.rs); an older renderer sends none.
             let status_ids = list("statusIds");
-            if page_ids.is_empty() && todo_tags.is_empty() && status_ids.is_empty() {
+            // Pings' Mark all as read and Mark everything as read (extras/inbox_pings.rs).
+            let ping_keys = list("pingKeys");
+            if page_ids.is_empty()
+                && todo_tags.is_empty()
+                && status_ids.is_empty()
+                && ping_keys.is_empty()
+            {
                 return Vec::new();
             }
             let refs: Vec<&str> = page_ids.iter().map(String::as_str).collect();
@@ -293,19 +417,62 @@ pub fn handle_with_ids(
                     seen_statuses.push(id.clone());
                 }
             }
-            if pages.is_empty() && cleared_tags.is_empty() && seen_statuses.is_empty() {
+            let (ping_effects, read_pings) = if ping_keys.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                crate::extras::inbox_pings::mark_keys_read(state, ping_keys, next_request_id())
+            };
+            effects.extend(ping_effects);
+            if (pages.is_empty()
+                && cleared_tags.is_empty()
+                && seen_statuses.is_empty()
+                && read_pings.is_empty())
+                || !flag(action, "undo")
+            {
                 return effects;
             }
-            let label = undo_label(pages.len() + seen_statuses.len(), cleared_tags.len());
+            let label = undo_label(
+                pages.len() + seen_statuses.len(),
+                cleared_tags.len(),
+                read_pings.len(),
+            );
             state.extras.panels.last_mark_all_read = Some(crate::state::MarkAllReadUndo {
                 id: next_request_id(),
                 pages,
                 todo_tags: cleared_tags,
                 status_ids: seen_statuses,
+                ping_keys: read_pings,
                 label,
                 expires_at_ms: context.now_millis() + UNDO_TOAST_MS,
             });
             state.core.request_publish();
+            effects
+        }
+        // Recent's Mark as unread (`markUnread` on its row, extras/recent_answers.rs): the row goes
+        // back to the section it came from, unread, on every client.
+        ActionKind::MarkInboxUnread => {
+            let mut effects = Vec::new();
+            let page_id = text(action, "pageId").trim().to_string();
+            if !page_id.is_empty() {
+                effects.extend(crate::questions::later::mark_unread(state, &page_id));
+            }
+            let status_id = text(action, "statusId").trim().to_string();
+            if !status_id.is_empty() {
+                effects.extend(crate::extras::inbox_statuses::mark_note_seen(
+                    state,
+                    &status_id,
+                    false,
+                    next_request_id(),
+                ));
+            }
+            let tag = text(action, "todoTag").trim().to_string();
+            if !tag.is_empty() {
+                effects.push(crate::extras::needs_you::reopen(
+                    state,
+                    &tag,
+                    next_request_id(),
+                ));
+            }
             effects
         }
         // The toast's Undo: everything that press cleared comes back, and gxserver forgets the
@@ -329,6 +496,11 @@ pub fn handle_with_ids(
                 return Vec::new();
             };
             let mut effects = Vec::new();
+            effects.extend(crate::extras::inbox_pings::mark_keys_unread(
+                state,
+                &undo.ping_keys,
+                next_request_id(),
+            ));
             for (id, name) in &undo.pages {
                 effects.extend(crate::questions::later::restore(state, id, Some(name)));
             }
@@ -342,9 +514,17 @@ pub fn handle_with_ids(
             }
             for tag in &undo.todo_tags {
                 let key = format!("needs-you:{tag}");
-                state.extras.panels.board_answers.remove(&key);
+                let previous_answer = state.extras.panels.board_answers.remove(&key);
+                let previous_version = state.extras.panels.board_answer_versions.remove(&key);
                 let request_id = next_request_id();
-                state.extras.panels.board_change_requests.insert(request_id);
+                state.extras.panels.board_change_requests.insert(
+                    request_id,
+                    crate::state::PendingBoardChange::ReopenTodo {
+                        key,
+                        previous_answer,
+                        previous_version,
+                    },
+                );
                 effects.push(crate::effect::Effect::SendRpc {
                     request_id,
                     method: crate::wire::ChatRpcMethod::CoordinatorBoard,
@@ -418,6 +598,12 @@ pub fn handle_with_ids(
             crate::extras::secret_requests::answer(state, action, next_request_id())
                 .into_iter()
                 .collect()
+        }
+        ActionKind::ComposerCard
+            if action.param("card").and_then(Value::as_str)
+                == Some(crate::extras::chat_extensions::REPLACE_CARD) =>
+        {
+            crate::extras::chat_extensions::card_action(state, action, context)
         }
         ActionKind::ComposerCard => {
             crate::extras::composer_cards::act(state, action, next_request_id())
@@ -559,16 +745,40 @@ pub(crate) fn snooze_work_ask(
     ask: &str,
     hours: u64,
     request_id: u64,
-) -> Effect {
-    state.extras.panels.board_change_requests.insert(request_id);
+) -> Option<Effect> {
+    if key.is_empty() {
+        return None;
+    }
     let until = context.now_millis() + hours as i64 * 3_600_000;
-    state
+    if state
         .extras
         .panels
         .work_snoozed
-        .insert(key.to_string(), until);
+        .get(key)
+        .is_some_and(|entry| entry.in_flight && entry.until_ms.is_some())
+    {
+        return None;
+    }
+    let (version, server_until) = crate::extras::work_cards::ask_snooze_meta(state, key);
+    let previous = state.extras.panels.work_snoozed.insert(
+        key.to_string(),
+        crate::state::WorkSnoozeEntry {
+            op_id: request_id,
+            until_ms: Some(until),
+            version,
+            replaced_server_until: server_until,
+            in_flight: true,
+        },
+    );
+    state.extras.panels.board_change_requests.insert(
+        request_id,
+        crate::state::PendingBoardChange::SnoozeWorkAsk {
+            key: key.to_string(),
+            previous,
+        },
+    );
     state.core.request_publish();
-    Effect::SendRpc {
+    Some(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::CoordinatorBoard,
         params: Box::new(json!({
@@ -579,7 +789,7 @@ pub(crate) fn snooze_work_ask(
             "ask": ask,
             "hours": hours,
         })),
-    }
+    })
 }
 
 /// `command.<name> === true`, which is how every one of these folds is sent.
@@ -602,13 +812,13 @@ fn label(action: &UserAction, name: &str) -> Option<String> {
 }
 
 /// How long a Seen, Not needed or Clear Inbox press can be undone: the renderers show its toast
-/// for the time that is left (work_cards.rs `undoToast`).
-pub(crate) const UNDO_TOAST_MS: i64 = 6_000;
+/// for the time that is left (work_cards/dock.rs `undoToast`).
+pub(crate) const UNDO_TOAST_MS: i64 = 8_000;
 
 /// What the Undo toast says for a press that cleared `pages` statuses (pages that ask nothing and
-/// to-do style statuses) and `todos` to-dos: "Marked 1 status seen", "Marked 2 to-dos not needed",
-/// "Marked 2 statuses seen and 1 to-do not needed".
-fn undo_label(pages: usize, todos: usize) -> String {
+/// to-do style statuses), `todos` to-dos and marked `pings` pings read: "Marked 1 status seen",
+/// "Marked 3 pings read", "Marked 2 statuses seen and 1 to-do not needed".
+fn undo_label(pages: usize, todos: usize, pings: usize) -> String {
     let count = |n: usize, one: &str, many: &str| {
         if n == 1 {
             format!("1 {one}")
@@ -618,9 +828,12 @@ fn undo_label(pages: usize, todos: usize) -> String {
     };
     let pages = (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses")));
     let todos = (todos > 0).then(|| format!("{} not needed", count(todos, "to-do", "to-dos")));
-    match (pages, todos) {
-        (Some(pages), Some(todos)) => format!("Marked {pages} and {todos}"),
-        (Some(one), None) | (None, Some(one)) => format!("Marked {one}"),
-        (None, None) => String::new(),
+    let pings = (pings > 0).then(|| format!("{} read", count(pings, "ping", "pings")));
+    let parts: Vec<String> = [pings, pages, todos].into_iter().flatten().collect();
+    match parts.as_slice() {
+        [] => String::new(),
+        [one] => format!("Marked {one}"),
+        [first, second] => format!("Marked {first} and {second}"),
+        [first, rest @ .., last] => format!("Marked {first}, {} and {last}", rest.join(", ")),
     }
 }

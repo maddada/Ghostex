@@ -127,6 +127,7 @@ impl AgentsTab {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         self.roster_follow_hud(cx);
+        self.ensure_skill_agents(cx);
         let status = self.local_hook_status(cx);
         let loading = self.hook_status_loading;
         let all = self.all_agents(cx);
@@ -339,9 +340,6 @@ impl AgentsTab {
                 .child(settings_icon(icons::GRIP_VERTICAL, 16.0, p.foreground))
                 .into_any_element(),
         );
-        if let Some(target) = agent.retired_for.clone() {
-            return self.render_retired_agent_row(p, agent, grip, &target, cx);
-        }
         let subtitle = if agent.enabled {
             agent
                 .command

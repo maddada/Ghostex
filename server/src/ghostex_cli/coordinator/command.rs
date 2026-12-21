@@ -1,8 +1,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    acknowledge_threads, board, item, playbook, setup, sleep_threads, status as status_parts,
-    threads, usage_room,
+    acknowledge_threads, board, handoff, import, item, playbook, setup, sleep_threads,
+    status as status_parts, threads, upgrade, usage_room,
 };
 use crate::coordinators::{
     coordinator_launcher_family as agent_family,
@@ -21,38 +21,49 @@ use crate::ghostex_cli::{
 /// CDXC:Coordinators 2026-09-30 WHY:
 /// One verb family for everything a coordinator (or a user steering one) does, so the coordinator's playbook can name exact commands and `ghostex coordinator --help` is the one page to read. Messaging and reading threads stay on the existing `ghostex agents send` and `read-session-chat`, which already carry the sender header and reply reference.
 pub(crate) fn run(args: &[String]) -> CliResult<()> {
-    let wants_help = args.is_empty()
-        || args
-            .iter()
-            .any(|arg| arg == "-h" || arg == "--help" || arg == "help");
+    let wants_all_help = args.iter().any(|arg| arg == "--all");
+    // Let `item page --help` / `-h` / `help` reach `item_page::run_item_page`'s dedicated `PAGE_HELP`.
+    let is_item_page_help = !wants_all_help
+        && matches!(args.first().map(String::as_str), Some("item" | "items"))
+        && args.get(1).map(String::as_str) == Some("page")
+        && (args.iter().any(|arg| arg == "-h" || arg == "--help")
+            || args.get(2).map(String::as_str) == Some("help"));
+    let wants_help = !is_item_page_help
+        && (args.is_empty()
+            || args
+                .iter()
+                .any(|arg| arg == "-h" || arg == "--help" || arg == "help"));
     if wants_help {
         let full = include_str!("help.txt");
-        if args.iter().any(|arg| arg == "--all") {
+        if wants_all_help {
             print!("{full}");
-        } else if let Some(command) = args
-            .first()
-            .filter(|arg| !matches!(arg.as_str(), "help" | "-h" | "--help"))
-        {
-            let prefix = format!("  ghostex coordinator {command}");
-            let mut copying = false;
-            for line in full.lines().skip_while(|line| *line != "USAGE").skip(1) {
-                if !line.starts_with(' ') && !line.is_empty() {
-                    break;
-                }
-                if line.starts_with("  ghostex ") {
-                    copying = line.starts_with(&prefix)
-                        && line[prefix.len()..]
-                            .chars()
-                            .next()
-                            .is_none_or(|c| c.is_whitespace());
-                }
-                if copying {
-                    println!("{line}");
-                }
+        } else if let Some((idx, raw_command)) = args.iter().enumerate().find(|(_, arg)| {
+            !matches!(arg.as_str(), "help" | "-h" | "--help") && !arg.starts_with('-')
+        }) {
+            let command = match raw_command.as_str() {
+                "items" => "item",
+                "pages" => "page",
+                other => other,
+            };
+            let sub = args
+                .get(idx + 1)
+                .map(String::as_str)
+                .filter(|arg| !matches!(*arg, "help" | "-h" | "--help") && !arg.starts_with('-'));
+            let lines = sub
+                .map(|sub| usage_lines(full, &format!("  ghostex coordinator {command} {sub}")))
+                .filter(|lines| !lines.is_empty())
+                .unwrap_or_else(|| usage_lines(full, &format!("  ghostex coordinator {command}")));
+            for line in lines {
+                println!("{line}");
+            }
+            if command == "remember" {
+                println!(
+                    "\nSave only rules specific to this project or this user. A rule that should apply to every v2 coordinator is a product fix: hand it to a thread to update the playbook instead of saving it in memory."
+                );
             }
             println!("\nFull reference: ghostex coordinator --help --all.");
         } else {
-            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | make-main | options | list | status | inbox | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen\n  item | board | page | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup\n  <verb> --help shows its usage; --help --all shows the full reference.");
+            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | upgrade | handoff | make-main | options | list | status | inbox | answer | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen | import | withdraw\n  item | board | page | rule | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup | panel\n  <verb> --help shows its usage; --help --all shows the full reference.");
         }
         return Ok(());
     }
@@ -67,6 +78,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "list" => list(&parsed),
         "status" => status(&parsed),
         "inbox" => inbox(&parsed),
+        "answer" => answer(&parsed),
         "suggest" => suggest(&parsed),
         "thread" => status_parts::thread_brief(&parsed, parsed.rest.first().map(String::as_str)),
         "next-tag" => next_tag(&parsed),
@@ -77,6 +89,10 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "rename-self" => threads::rename_self(&parsed),
         "note" => threads::send_note(&parsed),
         "resolve" | "reopen" => threads::set_resolved(&parsed, command == "resolve"),
+        "import" => import::run(&parsed),
+        "handoff" => handoff::run(&parsed),
+        "upgrade" => upgrade::run(&parsed),
+        "withdraw" => withdraw(&parsed),
         "sleep-inactive-threads" => sleep_threads::sleep_inactive_threads(&parsed),
         "acknowledge-threads" => acknowledge_threads::acknowledge_threads(&parsed),
         "item" | "items" => item::item(&args[1..], &parsed),
@@ -86,11 +102,34 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "edit" => edit(&parsed),
         "playbook" => playbook::show(&parsed),
         "set-playbook" => playbook::set(&parsed),
+        "panel" => super::control::panel(&parsed),
+        "rule" | "rules" => super::control::rule(&parsed),
         "setup" => setup::setup(&args[1..]),
         other => Err(CliError::Other(format!(
             "Unknown coordinator command: {other}. See ghostex coordinator --help."
         ))),
     }
+}
+
+fn usage_lines<'a>(full: &'a str, prefix: &str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut copying = false;
+    for line in full.lines().skip_while(|line| *line != "USAGE").skip(1) {
+        if !line.starts_with(' ') && !line.is_empty() {
+            break;
+        }
+        if line.starts_with("  ghostex ") {
+            copying = line.starts_with(prefix)
+                && line[prefix.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| c.is_whitespace());
+        }
+        if copying && !line.is_empty() {
+            out.push(line);
+        }
+    }
+    out
 }
 
 pub(super) fn flag_text(flags: &Flags, key: &str) -> Option<String> {
@@ -151,10 +190,11 @@ pub(crate) fn target_coordinator(parsed: &ParsedArgs) -> CliResult<(Value, Flags
     {
         Some(reference) => resolve_session(&reference, &base),
         None => {
-            let caller = agents::caller().map_err(|error| {
-                CliError::Other(format!(
+            let caller = agents::caller().map_err(|error| match error {
+                CliError::Connection(_) => error,
+                error => CliError::Other(format!(
                     "{error} Outside an agent session, pass --session <ref> (or --coordinator <ref>)."
-                ))
+                )),
             })?;
             let flags = agents::inventory_flags(&base, agents::text(&caller, "globalRef"))?;
             Ok((caller, flags))
@@ -809,6 +849,10 @@ pub(super) fn print_status(view: &Value, all: bool) {
         agents::text(coordinator, "title"),
         agents::text(coordinator, "globalRef")
     );
+    let version = agents::text(coordinator, "version");
+    if !version.is_empty() {
+        println!("Version: Coordinator {version}");
+    }
     if !view["usageRoom"].is_null() {
         usage_room::print(&view["usageRoom"]);
     }
@@ -1099,6 +1143,67 @@ fn update(command: &str, parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
+/// `ghostex coordinator answer "<headline>" --detail "<markdown>" [--link <url|label=url>]
+/// [--details "<markdown>"] [--availability "<pill>"] [--coordinator <ref>] [--json]`:
+/// posts an unread direct answer card in Inbox > Finished without needing a work item
+/// (CDXC:Coordinators 2026-12-18, Q1125 `direct-answer-card`).
+fn answer(parsed: &ParsedArgs) -> CliResult<()> {
+    let raw_title = parsed.rest.join(" ").trim().to_string();
+    let title = if raw_title.is_empty() {
+        flag_text(&parsed.flags, "title").ok_or_else(|| {
+            CliError::Other(
+                "Usage: ghostex coordinator answer \"<short headline>\" --detail \"<markdown>\" [--link <url|label=url>] [--details \"<more>\"] [--json]"
+                    .into(),
+            )
+        })?
+    } else {
+        raw_title
+    };
+    let (coordinator, flags) = target_coordinator(parsed)?;
+    let mut params = serde_json::Map::new();
+    params.insert("projectId".into(), coordinator["projectId"].clone());
+    params.insert("sessionId".into(), coordinator["sessionId"].clone());
+    params.insert("op".into(), json!("status"));
+    params.insert("title".into(), json!(title));
+    for key in ["detail", "details", "link", "availability"] {
+        if let Some(value) = flag_text(&parsed.flags, key) {
+            params.insert(key.into(), json!(value));
+        }
+    }
+    if parsed.flags.truthy("checkpoint") {
+        params.insert("checkpoint".into(), json!(true));
+    }
+    let picture_warning = ["title", "detail", "details"]
+        .iter()
+        .filter_map(|key| params.get(*key).and_then(Value::as_str))
+        .find_map(crate::coordinators::image_path_warning);
+    let reply = call_gxserver_rpc(
+        crate::session_needs_you::SESSION_NEEDS_YOU_ENDPOINT,
+        &Value::Object(params),
+        &flags,
+    )?;
+    if parsed.flags.truthy("json") {
+        print_json(&reply);
+    } else if reply["heldMidstep"] == true {
+        // Same wording as `needs-you status` (needs_you.rs `print_answer`): no card was made.
+        println!(
+            "Updated In progress silently (\"{}\"): held out of Inbox > Finished while {}. Pass --checkpoint only if the user explicitly asked for a mid-task check-in.",
+            agents::text(&reply, "title"),
+            agents::text(&reply, "reason"),
+        );
+    } else {
+        println!(
+            "{} posted to Inbox > Finished: \"{}\".",
+            agents::text(&reply, "id"),
+            agents::text(&reply, "title"),
+        );
+    }
+    if let Some(warning) = picture_warning {
+        eprintln!("{warning}");
+    }
+    Ok(())
+}
+
 /// `ghostex coordinator suggest "<title>" [--detail "<why>"] [--json]`: posts a silent
 /// `Suggestion: <title>` row under Statuses in the coordinator's Inbox (never pings).
 fn suggest(parsed: &ParsedArgs) -> CliResult<()> {
@@ -1132,10 +1237,110 @@ fn suggest(parsed: &ParsedArgs) -> CliResult<()> {
         print_json(&answer);
     } else {
         println!(
-            "{} added under Statuses: \"{}\". Silent; the user marks it Seen.",
+            "{} added under Statuses: \"{}\". Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
             agents::text(&answer, "id"),
             agents::text(&answer, "title"),
         );
+    }
+    Ok(())
+}
+
+/// `ghostex coordinator withdraw <Q12 | Q12-Q19 | page-id | url | file.html>... [--coordinator <ref>] [--json]`:
+/// withdraws any open question (work-item ask, Needs you to-do, imported inline form, chat form,
+/// or published/imported Live page question) and/or retires Live pages held by the coordinator.
+fn withdraw(parsed: &ParsedArgs) -> CliResult<()> {
+    if parsed.rest.is_empty() {
+        return Err(CliError::Other(
+            "Usage: ghostex coordinator withdraw <Q12 | Q12-Q19 | page-id | url | file.html>... [--coordinator <ref>] [--json]"
+                .to_string(),
+        ));
+    }
+    let mut page_refs: Vec<String> = Vec::new();
+    let mut tag_refs: Vec<String> = Vec::new();
+    for token in &parsed.rest {
+        if crate::ghostex_cli::page::looks_like_page_ref(token) {
+            page_refs.push(token.clone());
+        } else {
+            tag_refs.push(token.clone());
+        }
+    }
+    if page_refs.is_empty() {
+        let (coordinator, flags) = target_coordinator(parsed)?;
+        let pid = coordinator["projectId"].as_str().unwrap_or_default();
+        let sid = coordinator["sessionId"].as_str().unwrap_or_default();
+        return crate::ghostex_cli::question::run_withdraw_tags(
+            pid,
+            sid,
+            &tag_refs,
+            &flags,
+            parsed.flags.truthy("json"),
+        );
+    }
+    if tag_refs.is_empty() {
+        return crate::ghostex_cli::page::retire_pages_with_flags(&page_refs, &parsed.flags);
+    }
+    let (coordinator, flags) = target_coordinator(parsed)?;
+    let pid = coordinator["projectId"].as_str().unwrap_or_default();
+    let sid = coordinator["sessionId"].as_str().unwrap_or_default();
+    let q_answer = call_gxserver_rpc(
+        crate::chat_item_quotes::CHAT_QUESTIONS_ENDPOINT,
+        &json!({
+            "projectId": pid,
+            "sessionId": sid,
+            "op": "withdraw",
+            "refs": tag_refs,
+        }),
+        &flags,
+    )?;
+    let p_params = json!({ "pageIds": page_refs });
+    let p_target =
+        crate::ghostex_cli::rpc::resolve_gxserver_server_target(&parsed.flags, &p_params)?;
+    let p_answer = crate::ghostex_cli::rpc::request_gxserver_rpc(
+        &p_target,
+        crate::visual_pages::RETIRE_VISUAL_PAGES_ENDPOINT,
+        &p_params,
+        &parsed.flags,
+    )?;
+    if parsed.flags.truthy("json") {
+        print_json(&json!({ "questions": q_answer, "pages": p_answer }));
+        return Ok(());
+    }
+    crate::ghostex_cli::question::print_withdraw_result(&q_answer);
+    for page in p_answer["retired"].as_array().into_iter().flatten() {
+        let title = page["title"].as_str().unwrap_or("Live page");
+        let id = page["id"].as_str().unwrap_or_default();
+        let via = if page["viaCoordinator"] == true {
+            " (via coordinator)"
+        } else {
+            ""
+        };
+        println!("Retired {title} ({id}){via}: it no longer waits on the reader.");
+    }
+    if let Some(forbidden) = p_answer["forbidden"]
+        .as_array()
+        .filter(|arr| !arr.is_empty())
+    {
+        let reasons: Vec<String> = forbidden
+            .iter()
+            .map(|row| {
+                format!(
+                    "{}: {}",
+                    row["id"].as_str().unwrap_or_default(),
+                    row["reason"].as_str().unwrap_or("forbidden")
+                )
+            })
+            .collect();
+        return Err(CliError::Other(reasons.join("\n")));
+    }
+    if let Some(missing) = p_answer["notFound"]
+        .as_array()
+        .filter(|arr| !arr.is_empty())
+    {
+        let names: Vec<&str> = missing.iter().filter_map(Value::as_str).collect();
+        return Err(CliError::Other(format!(
+            "No such page on this computer: {}",
+            names.join(", ")
+        )));
     }
     Ok(())
 }
@@ -1245,14 +1450,14 @@ fn inbox(parsed: &ParsedArgs) -> CliResult<()> {
         return Ok(());
     }
     println!(
-        "Inbox: {} being built · {} statuses · {} blocked · {} pings",
+        "Inbox: {} in progress · {} statuses · {} blocked · {} pings",
         being_built.len(),
         statuses_combined.len(),
         blocked.len(),
         pings_combined.len(),
     );
     if !being_built.is_empty() {
-        println!("\nBeing built ({}):", being_built.len());
+        println!("\nIn progress ({}):", being_built.len());
         for entry in &being_built {
             let kind = entry["kind"].as_str().unwrap_or("page");
             let state = entry["state"].as_str().unwrap_or("building");

@@ -1,0 +1,1419 @@
+//! `ghostex coordinator import <from-coordinator-ref>`: takes over open work from a v1 (or other)
+//! coordinator into a v2 coordinator without copying standing instructions, memory rules, playbook
+//! overrides, or any "how to work" text.
+//!
+//! Moves:
+//! - Open coming Live pages (`coordinator_coming_pages`, moved before work items so
+//!   `prune_finished_coming_pages` does not drop them).
+//! - Open work items (`coordinator_work_items`, reusing `work_requests::transfer_items_with_options`,
+//!   plus a fallback for any unmigrated open legacy `coordinator_board_items` rows).
+//! - Unresolved local & remote threads (working, waiting, unreported-finished, and item-attached
+//!   sleeping threads by default; `--include-sleeping` adds remaining sleeping/reported-finished
+//!   unresolved threads; `--skip-sleeping` skips sleeping threads; done/closed stay put).
+//! - Standalone open `sessionNeedsYou` to-dos, inline transcript forms, and unseen non-suggestion
+//!   status notes.
+//! - Open Suggestion cards and reminder-type memory notes as **Later** work items (never memory).
+//! - Pending / unread Live pages repointed in place (preserving `/visual/<id>`, drafts, scroll
+//!   position, and `Q<n>` tags unless a tag collides on the destination, in which case asks, waits,
+//!   to-dos, and page HTML remap together through one shared [`TransferTagState`]).
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+
+use super::coming_pages::transfer_open_coming_pages;
+use super::digest::record_coordinator_digest;
+use super::handoff::{
+    find_imported_item, find_orphaned_started_threads, handoff_item_fingerprint,
+    record_imported_item, transfer_supplementary_handoff_state, ReceiptEntry, TransferReceipt,
+};
+use super::panel::refresh_coordinator_panels;
+use super::read_grants::clear_read_grants;
+use super::records::{
+    link_thread, list_threads_for, now_iso, read_coordinator, sql_error, CoordinatorRecord,
+    SessionKey, STARTED_BY_COORDINATOR_KEY,
+};
+use super::remote_threads::{list_remote_threads_for, MovedRemoteThread, RemoteThreadKey};
+use super::state::{
+    classify_thread_session, thread_needs_user_approval, ThreadProgress, ThreadState,
+};
+use super::thread_shelves::keep_thread_under_coordinator;
+use super::v2_rollout::is_coordinator_v2;
+use super::work::{
+    list_work_items, next_item_number, write_work_item, WorkEvent, WorkItem, WorkThread,
+};
+use super::work_requests::{list_archived_items, transfer_items_with_exclusions, TransferTagState};
+use crate::domain::{DomainRepository, DomainStateError};
+use crate::ids::create_global_session_ref;
+use crate::presentation::{effective_lifecycle_state, project_session_title};
+use crate::server::AppState;
+use crate::session_needs_you::{NeedsYouItem, NeedsYouRecord, StatusNote};
+
+pub const IMPORT_COORDINATOR_WORK_ENDPOINT: &str = "/api/importCoordinatorWork";
+
+const MAX_DEST_OPEN_TODOS: usize = 100;
+const MAX_DEST_UNSEEN_STATUSES: usize = 50;
+const LATER_TITLE_MAX_CHARS: usize = 110;
+const PLAYBOOKS_METADATA_KEY: &str = "coordinatorPlaybooks";
+
+/// Options for importing a source coordinator's open work into a destination v2 coordinator.
+#[derive(Clone, Debug, Default)]
+pub struct ImportOptions {
+    pub dry_run: bool,
+    pub include_sleeping: bool,
+    pub skip_sleeping: bool,
+    pub no_page: bool,
+    pub no_note: bool,
+    /// When true (or when `include_sleeping` is true), resolved-but-still-open/sleeping threads
+    /// parked for follow-up are carried across (preserving their resolved state) and every thread
+    /// is explicitly accounted for in `receipt`.
+    pub include_parked: bool,
+    /// Explicit 1-based indices of owner-approved `source.memory` notes to carry over.
+    pub carry_notes: Vec<usize>,
+    /// Attach a compact read-only reference to predecessor notes without copying standing rules.
+    pub carry_notes_ref: bool,
+    /// Optional parent handoff ID used for deterministic deduplication and receipts.
+    pub handoff_id: Option<String>,
+    /// Only the verified source, an owner, or the local upgrade may move pending deliveries.
+    pub transfer_pending: bool,
+}
+
+/// Optional short handover note delivered asynchronously to the old coordinator after DB writes.
+#[derive(Clone, Debug)]
+pub struct OldCoordinatorNote {
+    pub source_key: SessionKey,
+    pub source_running: bool,
+    pub text: String,
+    pub send_request_id: String,
+}
+
+#[derive(Clone, Debug)]
+struct PlannedLaterItem {
+    title: String,
+    detail: String,
+    source_kind: &'static str,
+    source_label: String,
+}
+
+/// Executes (or previews, when `options.dry_run` is true) importing open work from `source_key`
+/// into `dest_key`.
+pub(crate) fn run_coordinator_import(
+    state: &Arc<AppState>,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    source_key: &SessionKey,
+    dest_key: &SessionKey,
+    options: &ImportOptions,
+) -> Result<(Value, Option<OldCoordinatorNote>, Vec<MovedRemoteThread>), DomainStateError> {
+    if !options.dry_run && db.is_autocommit() {
+        let _threads_guard = super::records::CoordinatorThreadsWriteGuard::new();
+        return super::playbook::in_write_transaction(db, |db| {
+            run_coordinator_import(state, db, repository, source_key, dest_key, options)
+        });
+    }
+    if source_key == dest_key {
+        return Err(DomainStateError::bad_request(
+            "Source and destination coordinators are the same session.",
+        ));
+    }
+    let source_coord = read_coordinator(db, &source_key.0, &source_key.1)?.ok_or_else(|| {
+        DomainStateError::not_found(format!(
+            "Source session {} is not a coordinator.",
+            source_key.1
+        ))
+    })?;
+    let _dest_coord = read_coordinator(db, &dest_key.0, &dest_key.1)?.ok_or_else(|| {
+        DomainStateError::not_found(format!(
+            "Destination session {} is not a coordinator.",
+            dest_key.1
+        ))
+    })?;
+    if !is_coordinator_v2(db, dest_key) {
+        return Err(DomainStateError::bad_request(
+            "Coordinator import targets a v2 coordinator; upgrade this coordinator to v2 first.",
+        ));
+    }
+    let source_session = repository
+        .get_session(&source_key.0, &source_key.1)?
+        .ok_or_else(|| {
+            DomainStateError::not_found(format!(
+                "Source coordinator session {} does not exist.",
+                source_key.1
+            ))
+        })?;
+    let dest_session = repository
+        .get_session(&dest_key.0, &dest_key.1)?
+        .ok_or_else(|| {
+            DomainStateError::not_found(format!(
+                "Destination coordinator session {} does not exist.",
+                dest_key.1
+            ))
+        })?;
+
+    let server_id = state.metadata.server_id.as_str();
+    let source_ref = create_global_session_ref(server_id, &source_key.0, &source_key.1);
+    let dest_ref = create_global_session_ref(server_id, &dest_key.0, &dest_key.1);
+    let source_title = session_display_title(&source_session, &source_key.1);
+    let dest_title = session_display_title(&dest_session, &dest_key.1);
+    let source_version = if is_coordinator_v2(db, source_key) {
+        "v2"
+    } else {
+        "v1"
+    };
+    let now = now_iso();
+    let root_dir = &state.paths.root_dir;
+    let base_url = format!("http://127.0.0.1:{}", state.metadata.port);
+
+    // Build shared Q-tag state from every tag already used on the destination so moved tags are
+    // preserved verbatim when free and remapped consistently across asks, waits, to-dos, forms,
+    // and Live pages when colliding.
+    let mut tag_state = build_dest_tag_state(root_dir, db, dest_key)?;
+
+    // Track normalized existing open work-item titles on destination so suggestions and reminder
+    // notes stay idempotent across repeated runs, and filter out source Later items already
+    // shipped on destination or superseded by a newer release (Q1104 `import-hygiene-and-r-remap`).
+    let dest_all_items = list_work_items(db, dest_key)?;
+    let dest_archived = list_archived_items(db, dest_key)?;
+    let source_all_items = list_work_items(db, source_key)?;
+    let mut existing_open_titles: HashSet<String> = dest_all_items
+        .iter()
+        .filter(|it| it.dropped_at.is_none() && it.finished_at.is_none() && it.status != "finished")
+        .map(|it| normalize_title(&it.title))
+        .collect();
+    let mut skip_shipped_later_nums: HashSet<i64> = HashSet::new();
+    let mut skipped_shipped_later: Vec<Value> = Vec::new();
+    for cand in &source_all_items {
+        if cand.dropped_at.is_some() || cand.finished_at.is_some() || cand.for_thread {
+            continue;
+        }
+        if let Some(reason) = super::later_hygiene::already_shipped_reason_for_import(
+            cand,
+            &dest_all_items,
+            &dest_archived,
+            &source_all_items,
+        ) {
+            skip_shipped_later_nums.insert(cand.number);
+            skipped_shipped_later.push(json!({
+                "from": cand.reference(),
+                "title": cand.title,
+                "reason": reason,
+            }));
+            if !options.dry_run {
+                let mut closed = cand.clone();
+                closed.status = "finished".to_string();
+                closed.finished_at = Some(now.clone());
+                closed.user_seen_at = Some(now.clone());
+                closed.waits.clear();
+                closed.now = reason.clone();
+                closed.record("auto-close", format!("Skipped on import: {reason}"), &now);
+                let _ = write_work_item(db, source_key, &closed);
+            }
+        }
+    }
+
+    // 1. Move open coming Live pages FIRST so dropping source work items cannot cause
+    //    `prune_finished_coming_pages` to discard pending pages.
+    let moved_coming_pages = transfer_open_coming_pages(db, source_key, dest_key, options.dry_run)?;
+
+    // 2. Transfer open work items (including finished items that still hold open asks, plus any
+    //    `for_thread` pins holding open asks) via the shared `transfer_items_with_exclusions`.
+    let transfer_outcome = transfer_items_with_exclusions(
+        db,
+        source_key,
+        dest_key,
+        &[],
+        true,
+        options.dry_run,
+        &skip_shipped_later_nums,
+        &mut tag_state,
+        &now,
+    )?;
+    let mut moved_items = transfer_outcome.transferred;
+    let mut attached_threads = transfer_outcome.attached_threads;
+    for row in &moved_items {
+        if let Some(t) = row.get("title").and_then(Value::as_str) {
+            existing_open_titles.insert(normalize_title(t));
+        }
+    }
+
+    // 2b. Ancient v1 fallback: migrate any unmigrated open `coordinator_board_items` row whose
+    //     number does not exist in `coordinator_work_items`.
+    let legacy_items = migrate_legacy_board_items(
+        db,
+        source_key,
+        dest_key,
+        options.dry_run,
+        moved_items.len() as i64,
+        &mut existing_open_titles,
+        &mut attached_threads,
+        &now,
+    )?;
+    moved_items.extend(legacy_items);
+
+    // Unlike a one-off import, a verified handoff also transfers requests
+    // waiting for triage. Reserve numbers above table and inline references.
+    let mut moved_requests = Vec::new();
+    let skipped_unlinked_requests = if options.handoff_id.is_some() {
+        use super::work_requests::{
+            list_user_requests, request_number_of, skip_user_request, unlinked_user_requests,
+        };
+        let mut next = list_user_requests(db, dest_key)?
+            .iter()
+            .map(|r| r.number)
+            .chain(
+                dest_all_items
+                    .iter()
+                    .flat_map(|it| it.requests.iter())
+                    .filter_map(|r| request_number_of(&r.id)),
+            )
+            .max()
+            .unwrap_or(0);
+        for req in unlinked_user_requests(db, source_key, &source_all_items) {
+            next += 1;
+            let target = format!("{dest_ref}:R{next}");
+            if !options.dry_run {
+                db.execute("INSERT INTO coordinator_user_requests(coordinatorProjectId,coordinatorSessionId,requestNumber,text,createdAt,skippedReason) VALUES(?1,?2,?3,?4,?5,'')",
+                    params![dest_key.0,dest_key.1,next,req.text,req.created_at]).map_err(sql_error)?;
+                skip_user_request(
+                    db,
+                    source_key,
+                    req.number,
+                    &format!("Transferred to {target}"),
+                    &now,
+                )?;
+            }
+            moved_requests.push(ReceiptEntry {
+                kind: "userRequest".into(),
+                id: req.reference(),
+                title: format!("Pending request R{}", req.number),
+                state: Some("open".into()),
+                reason: "pendingTriage".into(),
+                owner: dest_ref.clone(),
+                recoverable: true,
+                target_ref: Some(target),
+            });
+        }
+        0
+    } else if !options.dry_run {
+        db.execute(
+            "UPDATE coordinator_user_requests SET skippedReason = ?3, skippedAt = ?4 \
+             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND skippedAt IS NULL",
+            params![
+                source_key.0,
+                source_key.1,
+                format!("Moved to {dest_title} ({dest_ref})"),
+                now
+            ],
+        )
+        .map_err(sql_error)?
+    } else {
+        db.query_row(
+            "SELECT COUNT(*) FROM coordinator_user_requests \
+             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND skippedAt IS NULL",
+            params![source_key.0, source_key.1],
+            |row| row.get::<_, usize>(0),
+        )
+        .unwrap_or(0)
+        .saturating_sub(transfer_outcome.request_map.len())
+    };
+
+    let threads::Transfer {
+        mut receipt,
+        moved_threads,
+        moved_approvals,
+        skipped_sleeping_threads,
+        left_resolved_or_closed_count,
+        mut warnings,
+        moved_remote_threads,
+    } = threads::transfer(
+        db,
+        repository,
+        server_id,
+        source_key,
+        dest_key,
+        &attached_threads,
+        options,
+        &now,
+    )?;
+    receipt.moved.extend(moved_requests);
+
+    // 4. Plan reminder-type memory notes (NEVER rules, NEVER copied into dest.memoryJson).
+    let (reminder_plans, memory_rules_skipped) = classify_coordinator_memories(&source_coord);
+    let skipped_policy = build_skipped_policy(db, &source_coord, source_key, memory_rules_skipped);
+
+    // 5. Discover pending/unread Live pages and unanswered inline transcript forms on source.
+    let source_removed: HashSet<String> =
+        crate::session_chat_open_questions::read_removed_page_ids(db, &source_key.0, &source_key.1)
+            .into_iter()
+            .map(|id| id.to_ascii_lowercase())
+            .collect();
+    let source_retired: HashSet<String> =
+        crate::visual_pages::read_retired_page_ids(db, &source_key.0, &source_key.1)
+            .into_iter()
+            .map(|id| id.to_ascii_lowercase())
+            .collect();
+    let source_resources =
+        crate::session_chat_resources::read_entries(db, &source_key.0, &source_key.1);
+    let source_open_ids: Vec<String> = source_session
+        .pointer("/runtimeSettings/sessionChatOpenQuestions/ids")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let (active_pages, superseded_page_ids) = discover_active_pages(
+        root_dir,
+        db,
+        source_key,
+        &source_removed,
+        &source_retired,
+        &source_resources,
+        &source_open_ids,
+    );
+    let source_linked_ids =
+        crate::session_chat_open_questions::read_linked_page_ids(db, &source_key.0, &source_key.1);
+
+    // Reserve/remap page Q-tags through the shared `tag_state` so pages stay consistent with
+    // transferred asks and waits (zero double-tagging).
+    let mut moved_pages: Vec<Value> = Vec::new();
+    let mut moved_page_ids: Vec<String> = Vec::new();
+    for page in &active_pages {
+        let raw_tags = crate::visual_pages::published_page_summary(
+            root_dir,
+            &page.id,
+            &source_key.0,
+            &source_key.1,
+        )
+        .map(|s| s.tags)
+        .unwrap_or_else(|| {
+            crate::visual_pages::stored_page(root_dir, &page.id)
+                .and_then(|fp| crate::visual_pages::page_question_tags(&fp.html))
+                .unwrap_or_default()
+        });
+        let mut page_remap: HashMap<String, String> = HashMap::new();
+        let mut final_tags: Vec<String> = Vec::new();
+        let mut retagged: Vec<Value> = Vec::new();
+        for raw in &raw_tags {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(q_num) = TransferTagState::parse_q_number(trimmed) {
+                let upper = format!("Q{q_num}");
+                let assigned = tag_state.assign(&upper);
+                if assigned != upper {
+                    page_remap.insert(upper.clone(), assigned.clone());
+                    retagged.push(json!({ "from": upper, "to": assigned }));
+                }
+                if !final_tags.iter().any(|t| t.eq_ignore_ascii_case(&assigned)) {
+                    final_tags.push(assigned);
+                }
+            } else if !final_tags.iter().any(|t| t.eq_ignore_ascii_case(trimmed)) {
+                final_tags.push(trimmed.to_string());
+            }
+        }
+        let kind = if page.awaits_seen || final_tags.is_empty() {
+            "status"
+        } else {
+            "questions"
+        };
+        let url = format!("{base_url}/visual/{}", page.id);
+        if !options.dry_run {
+            if !page_remap.is_empty() {
+                if let Err(err) =
+                    crate::visual_pages::rewrite_stored_page_tags(root_dir, &page.id, &page_remap)
+                {
+                    warnings.push(format!(
+                        "Could not rewrite colliding tags on page \"{}\": {err}",
+                        page.title
+                    ));
+                }
+            }
+            if let Err(err) = crate::visual_pages::repoint_page_session(
+                root_dir,
+                &page.id,
+                &dest_ref,
+                &source_ref,
+            ) {
+                warnings.push(format!(
+                    "Could not repoint page \"{}\" ({}): {err}",
+                    page.title, page.id
+                ));
+                continue;
+            }
+            // Move any cover-linked section pages tied to this page as well.
+            for linked_id in &source_linked_ids {
+                if let Some(lmeta) =
+                    crate::visual_pages::read_import_page_record(root_dir, linked_id)
+                {
+                    if lmeta
+                        .linked_from
+                        .as_deref()
+                        .is_some_and(|parent| parent.eq_ignore_ascii_case(&page.id))
+                    {
+                        let _ = crate::visual_pages::repoint_page_session(
+                            root_dir,
+                            linked_id,
+                            &dest_ref,
+                            &source_ref,
+                        );
+                        crate::session_chat_open_questions::note_linked_page(
+                            state,
+                            &dest_ref,
+                            linked_id,
+                            lmeta.awaits_seen,
+                        );
+                        let _ = crate::session_chat_open_questions::remove_without_refresh(
+                            state,
+                            db,
+                            &source_key.0,
+                            &source_key.1,
+                            linked_id,
+                        );
+                        moved_page_ids.push(linked_id.clone());
+                    }
+                }
+            }
+            crate::session_chat_open_questions::note_published_page(state, db, dest_key, &page.id);
+            let _ = crate::session_chat_open_questions::remove_without_refresh(
+                state,
+                db,
+                &source_key.0,
+                &source_key.1,
+                &page.id,
+            );
+            moved_page_ids.push(page.id.clone());
+        }
+        moved_pages.push(json!({
+            "id": page.id,
+            "title": page.title,
+            "url": url,
+            "kind": kind,
+            "awaitsSeen": page.awaits_seen,
+            "tags": final_tags,
+            "retagged": retagged,
+            "replyToThread": page.reply_to_session_ref,
+        }));
+    }
+
+    // Clear superseded earlier same-file copies on source so removing the newest copy cannot
+    // resurrect an older duplicate back into the old coordinator's Inbox.
+    if !options.dry_run {
+        for sup_id in &superseded_page_ids {
+            let _ = crate::session_chat_open_questions::remove_without_refresh(
+                state,
+                db,
+                &source_key.0,
+                &source_key.1,
+                sup_id,
+            );
+            moved_page_ids.push(sup_id.clone());
+        }
+    }
+
+    // Discover unanswered inline transcript forms (non-page entries in openQuestions/resources).
+    let mut moved_forms: Vec<Value> = Vec::new();
+    let mut form_todos_to_add: Vec<NeedsYouItem> = Vec::new();
+    let mut form_ids_to_clear: Vec<String> = Vec::new();
+    let mut seen_form_ids: HashSet<String> = HashSet::new();
+    for entry in &source_resources {
+        if entry.kind != "form" || entry.status != "waiting" {
+            continue;
+        }
+        let lower = entry.id.to_ascii_lowercase();
+        if source_removed.contains(&lower) || !seen_form_ids.insert(lower) {
+            continue;
+        }
+        let all_tags: Vec<String> = entry.tags.iter().map(|t| tag_state.assign(t)).collect();
+        let primary_tag = all_tags.first().cloned().unwrap_or_else(|| {
+            tag_state.floor = tag_state.floor.saturating_add(1);
+            format!("Q{}", tag_state.floor)
+        });
+        let title = if entry.title.trim().is_empty() {
+            format!(
+                "Open question from {source_title} ({})",
+                all_tags.join(", ")
+            )
+        } else {
+            entry.title.trim().to_string()
+        };
+        let detail = format!(
+            "Moved from an open chat question form on \"{source_title}\" ({source_ref}). Tags: {}.",
+            if all_tags.is_empty() {
+                primary_tag.clone()
+            } else {
+                all_tags.join(", ")
+            }
+        );
+        form_todos_to_add.push(NeedsYouItem {
+            tag: primary_tag.clone(),
+            title: title.clone(),
+            detail,
+            command: String::new(),
+            answers: Vec::new(),
+            recommended: String::new(),
+            answer_details: Default::default(),
+            asked_at: now.clone(),
+            notified: false,
+            snoozed_until: None,
+            kind: "reminder".to_string(),
+        });
+        form_ids_to_clear.push(entry.id.clone());
+        moved_forms.push(json!({
+            "id": entry.id,
+            "tag": primary_tag,
+            "tags": all_tags,
+            "title": title,
+        }));
+    }
+    for oid in &source_open_ids {
+        let lower = oid.to_ascii_lowercase();
+        if is_hex_page_id(oid) || source_removed.contains(&lower) || seen_form_ids.contains(&lower)
+        {
+            continue;
+        }
+        seen_form_ids.insert(lower);
+        form_ids_to_clear.push(oid.clone());
+        let primary_tag = {
+            tag_state.floor = tag_state.floor.saturating_add(1);
+            format!("Q{}", tag_state.floor)
+        };
+        let title = format!("Open question form from {source_title}");
+        form_todos_to_add.push(NeedsYouItem {
+            tag: primary_tag.clone(),
+            title: title.clone(),
+            detail: format!(
+                "Moved from an unanswered question block ({oid}) in \"{source_title}\" ({source_ref}). Read its chat if you need the original choices."
+            ),
+            command: String::new(),
+            answers: Vec::new(),
+            recommended: String::new(),
+            answer_details: Default::default(),
+            asked_at: now.clone(),
+            notified: false,
+            snoozed_until: None,
+            kind: "reminder".to_string(),
+        });
+        moved_forms.push(json!({
+            "id": oid,
+            "tag": primary_tag,
+            "tags": [primary_tag],
+            "title": title,
+        }));
+    }
+
+    // 6. Standalone open `sessionNeedsYou` to-dos, open Suggestion cards (-> Later work items),
+    //    and non-suggestion unseen status notes (-> dest statuses).
+    let mut moved_todos: Vec<Value> = Vec::new();
+    let mut moved_statuses: Vec<Value> = Vec::new();
+    let mut suggestion_plans: Vec<PlannedLaterItem> = Vec::new();
+    let mut needs_you_source_changed: Option<NeedsYouRecord> = None;
+    let mut needs_you_dest_changed: Option<NeedsYouRecord> = None;
+    {
+        let _lock = crate::session_needs_you::write_lock();
+        let fresh_source = repository
+            .get_session(&source_key.0, &source_key.1)?
+            .unwrap_or_else(|| source_session.clone());
+        let fresh_dest = repository
+            .get_session(&dest_key.0, &dest_key.1)?
+            .unwrap_or_else(|| dest_session.clone());
+        let mut src_ny = NeedsYouRecord::of(&fresh_source);
+        let mut dst_ny = NeedsYouRecord::of(&fresh_dest);
+        let mut dst_open_titles: HashSet<String> = dst_ny
+            .open
+            .iter()
+            .map(|it| normalize_title(&it.title))
+            .collect();
+        let mut dst_status_titles: HashSet<String> = dst_ny
+            .statuses
+            .iter()
+            .filter(|st| st.seen_at.is_empty())
+            .map(|st| normalize_title(&st.title))
+            .collect();
+        let mut src_dirty = false;
+        let mut dst_dirty = false;
+
+        // Open to-dos (`NeedsYouItem`)
+        for mut item in src_ny.open.clone() {
+            let norm = normalize_title(&item.title);
+            let old_tag = item.tag.trim().to_ascii_uppercase();
+            let new_tag = if old_tag.is_empty() {
+                tag_state.floor = tag_state.floor.saturating_add(1);
+                format!("Q{}", tag_state.floor)
+            } else {
+                tag_state.assign(&old_tag)
+            };
+            let remapped_from = (!old_tag.is_empty() && new_tag != old_tag).then_some(old_tag);
+            if !dst_open_titles.contains(&norm) && dst_ny.open.len() < MAX_DEST_OPEN_TODOS {
+                item.tag = new_tag.clone();
+                dst_open_titles.insert(norm);
+                dst_ny.open.push(item.clone());
+                dst_dirty = true;
+                moved_todos.push(json!({
+                    "tag": new_tag,
+                    "fromTag": remapped_from,
+                    "title": item.title,
+                    "kind": item.kind,
+                    "answers": item.answers,
+                }));
+            }
+            src_dirty = true;
+        }
+        if !src_ny.open.is_empty() {
+            src_ny.open.clear();
+        }
+
+        // Inline forms materialized as reminder to-dos
+        for form_item in form_todos_to_add {
+            let norm = normalize_title(&form_item.title);
+            if !dst_open_titles.contains(&norm) && dst_ny.open.len() < MAX_DEST_OPEN_TODOS {
+                dst_open_titles.insert(norm);
+                dst_ny.open.push(form_item);
+                dst_dirty = true;
+            }
+        }
+
+        // Unseen statuses: Suggestions -> Later work items; other unseen statuses -> dest statuses.
+        let mut unseen_dest_count = dst_ny
+            .statuses
+            .iter()
+            .filter(|st| st.seen_at.is_empty())
+            .count();
+        for st in &mut src_ny.statuses {
+            if !st.seen_at.is_empty() {
+                continue;
+            }
+            if st.is_suggestion() {
+                suggestion_plans.extend(expand_suggestion_note(st, &source_title));
+                st.seen_at = now.clone();
+                src_dirty = true;
+            } else {
+                let norm = normalize_title(&st.title);
+                if !dst_status_titles.contains(&norm)
+                    && unseen_dest_count < MAX_DEST_UNSEEN_STATUSES
+                {
+                    dst_ny.status_last = dst_ny.status_last.saturating_add(1);
+                    let new_id = format!("S{}", dst_ny.status_last);
+                    let mut cloned = st.clone();
+                    let old_id = cloned.id.clone();
+                    cloned.id = new_id.clone();
+                    cloned.seen_at.clear();
+                    if let Some(old_w) = super::work::item_number_of(&cloned.item) {
+                        if let Some(new_w) = transfer_outcome.num_map.get(&old_w) {
+                            cloned.item = format!("W{new_w}");
+                        }
+                    }
+                    dst_status_titles.insert(norm);
+                    dst_ny.statuses.push(cloned);
+                    unseen_dest_count += 1;
+                    dst_dirty = true;
+                    moved_statuses.push(json!({
+                        "from": old_id,
+                        "to": new_id,
+                        "title": st.title,
+                        "kind": st.kind,
+                        "thread": st.thread,
+                    }));
+                }
+                st.seen_at = now.clone();
+                src_dirty = true;
+            }
+        }
+
+        if tag_state.floor > dst_ny.last {
+            dst_ny.last = tag_state.floor;
+            dst_dirty = true;
+        }
+
+        if !options.dry_run {
+            if src_dirty {
+                crate::session_needs_you::write_record(db, &source_key.0, &source_key.1, &src_ny)?;
+                needs_you_source_changed = Some(src_ny);
+            }
+            if dst_dirty {
+                crate::session_needs_you::write_record(db, &dest_key.0, &dest_key.1, &dst_ny)?;
+                needs_you_dest_changed = Some(dst_ny);
+            }
+        }
+    }
+
+    // 7. Create Later work items for open Suggestion cards and reminder-type memory notes,
+    //    deduplicated against `handoff_imported_items` so retries never duplicate finished or
+    //    retitled reminder items.
+    let mut next_later_num = if options.dry_run {
+        next_item_number(db, dest_key)? + moved_items.len() as i64
+    } else {
+        next_item_number(db, dest_key)?
+    };
+    let mut moved_suggestions: Vec<Value> = Vec::new();
+    let mut moved_reminders: Vec<Value> = Vec::new();
+
+    for plan in suggestion_plans
+        .into_iter()
+        .chain(reminder_plans.into_iter())
+    {
+        let norm = normalize_title(&plan.title);
+        if norm.is_empty() {
+            continue;
+        }
+        let dedupe_kind = if plan.source_kind == "reminder" {
+            "memory_note"
+        } else {
+            "suggestion"
+        };
+        let fp = handoff_item_fingerprint(&[dedupe_kind, &plan.source_label, &norm]);
+        if let Some(existing_ref) = find_imported_item(db, source_key, dest_key, dedupe_kind, &fp) {
+            receipt.already_owned.push(ReceiptEntry {
+                kind: plan.source_kind.to_string(),
+                id: plan.source_label.clone(),
+                title: plan.title.clone(),
+                state: Some("later".to_string()),
+                reason: "alreadyTransferred".to_string(),
+                owner: dest_ref.clone(),
+                recoverable: false,
+                target_ref: Some(existing_ref),
+            });
+            continue;
+        }
+        if existing_open_titles.contains(&norm) {
+            receipt.already_owned.push(ReceiptEntry {
+                kind: plan.source_kind.to_string(),
+                id: plan.source_label.clone(),
+                title: plan.title.clone(),
+                state: Some("later".to_string()),
+                reason: "alreadyPresentOnDestination".to_string(),
+                owner: dest_ref.clone(),
+                recoverable: false,
+                target_ref: None,
+            });
+            continue;
+        }
+        existing_open_titles.insert(norm);
+        let num = next_later_num;
+        next_later_num += 1;
+        let w_ref = format!("W{num}");
+        if !options.dry_run {
+            let item = WorkItem {
+                number: num,
+                title: plan.title.clone(),
+                status: "later".to_string(),
+                // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `separate-reminders`):
+                // Reminder-type memories import with `reason = "reminder"` so they never trigger
+                // the 3-day bug-backlog nag.
+                reason: if plan.source_kind == "reminder" {
+                    "reminder".to_string()
+                } else {
+                    "backlog".to_string()
+                },
+                now: plan.detail.clone(),
+                history: vec![WorkEvent {
+                    at: now.clone(),
+                    kind: "import".to_string(),
+                    text: format!(
+                        "Imported {} from {} ({})",
+                        plan.source_kind, source_title, plan.source_label
+                    ),
+                    status: "later".to_string(),
+                }],
+                created_at: now.clone(),
+                updated_at: now.clone(),
+                ..WorkItem::default()
+            };
+            write_work_item(db, dest_key, &item)?;
+            record_imported_item(
+                db,
+                source_key,
+                dest_key,
+                dedupe_kind,
+                &fp,
+                &w_ref,
+                options.handoff_id.as_deref(),
+            )?;
+        }
+        let row = json!({
+            "to": w_ref,
+            "title": plan.title,
+            "detail": plan.detail,
+            "from": plan.source_label,
+        });
+        receipt.moved.push(ReceiptEntry {
+            kind: plan.source_kind.to_string(),
+            id: plan.source_label,
+            title: plan.title,
+            state: Some("later".to_string()),
+            reason: "importedAsLaterItem".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: Some(w_ref),
+        });
+        if plan.source_kind == "suggestion" {
+            moved_suggestions.push(row);
+        } else {
+            moved_reminders.push(row);
+        }
+    }
+
+    // 7b. Transfer scheduled reminders, armed delayed sends, queued prompts, pending passive
+    //     digests, held `--with-next` notes, and explicitly selected owner-approved notes.
+    let extra = if options.transfer_pending {
+        transfer_supplementary_handoff_state(
+            db,
+            &source_coord,
+            source_key,
+            dest_key,
+            &source_ref,
+            &dest_ref,
+            options,
+        )?
+    } else {
+        Default::default()
+    };
+    receipt.moved.extend(extra.receipt_entries.moved);
+    receipt
+        .already_owned
+        .extend(extra.receipt_entries.already_owned);
+    receipt.skipped.extend(extra.receipt_entries.skipped);
+    receipt.blocked.extend(extra.receipt_entries.blocked);
+
+    // Populate structured receipt rows for moved work items, Live pages, coming pages, to-dos,
+    // forms, statuses, shipped-later skips, and skipped policy items so every artifact has an
+    // explicit reason and owner.
+    for row in &moved_items {
+        receipt.moved.push(ReceiptEntry {
+            kind: "workItem".to_string(),
+            id: row
+                .get("from")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            state: row
+                .get("status")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            reason: "transferredWorkItem".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: row.get("to").and_then(Value::as_str).map(str::to_string),
+        });
+    }
+    for row in &skipped_shipped_later {
+        receipt.skipped.push(ReceiptEntry {
+            kind: "workItem".to_string(),
+            id: row
+                .get("from")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            state: Some("finished".to_string()),
+            reason: row
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("alreadyShipped")
+                .to_string(),
+            owner: dest_ref.clone(),
+            recoverable: false,
+            target_ref: None,
+        });
+    }
+    for row in &moved_pages {
+        let pid = row
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        receipt.moved.push(ReceiptEntry {
+            kind: "livePage".to_string(),
+            id: pid.clone(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Live page")
+                .to_string(),
+            state: Some("active".to_string()),
+            reason: "repointedLivePage".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: row
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or(Some(pid)),
+        });
+    }
+    for row in &moved_coming_pages {
+        receipt.moved.push(ReceiptEntry {
+            kind: "comingPage".to_string(),
+            id: row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Coming page")
+                .to_string(),
+            state: Some("coming".to_string()),
+            reason: "movedComingPage".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: Some(dest_ref.clone()),
+        });
+    }
+    for row in &moved_todos {
+        receipt.moved.push(ReceiptEntry {
+            kind: "todo".to_string(),
+            id: row
+                .get("tag")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            state: Some("open".to_string()),
+            reason: "movedOpenAsk".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: row.get("tag").and_then(Value::as_str).map(str::to_string),
+        });
+    }
+    for row in &moved_forms {
+        receipt.moved.push(ReceiptEntry {
+            kind: "form".to_string(),
+            id: row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            state: Some("open".to_string()),
+            reason: "movedInlineForm".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: Some(dest_ref.clone()),
+        });
+    }
+    for row in &moved_statuses {
+        receipt.moved.push(ReceiptEntry {
+            kind: "status".to_string(),
+            id: row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            title: row
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            state: Some("unseen".to_string()),
+            reason: "movedUnseenStatus".to_string(),
+            owner: dest_ref.clone(),
+            recoverable: true,
+            target_ref: row.get("id").and_then(Value::as_str).map(str::to_string),
+        });
+    }
+    if let Some(policy_obj) = skipped_policy.as_object() {
+        for (policy_key, policy_val) in policy_obj {
+            let skipped_any =
+                policy_val.as_bool() == Some(true) || policy_val.as_u64().is_some_and(|n| n > 0);
+            if skipped_any {
+                receipt.skipped.push(ReceiptEntry {
+                    kind: "policy".to_string(),
+                    id: policy_key.clone(),
+                    title: format!("{policy_key}: {policy_val}"),
+                    state: Some("notCopied".to_string()),
+                    reason: "standingInstructionsNeverCopied".to_string(),
+                    owner: source_ref.clone(),
+                    recoverable: false,
+                    target_ref: None,
+                });
+            }
+        }
+    }
+
+    // Clear moved inline form ids & withdraw moved resource entries on source.
+    if !options.dry_run {
+        for fid in &form_ids_to_clear {
+            let _ = crate::session_chat_open_questions::remove_without_refresh(
+                state,
+                db,
+                &source_key.0,
+                &source_key.1,
+                fid,
+            );
+        }
+        crate::session_chat_open_questions::forget_published_pages(
+            state,
+            db,
+            source_key,
+            &moved_page_ids,
+        );
+        let mut withdraw_ids = moved_page_ids;
+        withdraw_ids.extend(form_ids_to_clear);
+
+        if let Some(ref rec) = needs_you_source_changed {
+            crate::session_needs_you::notify_changed(
+                state,
+                db,
+                repository,
+                &source_key.0,
+                &source_key.1,
+                rec,
+            );
+        }
+        if let Some(ref rec) = needs_you_dest_changed {
+            crate::session_needs_you::notify_changed(
+                state,
+                db,
+                repository,
+                &dest_key.0,
+                &dest_key.1,
+                rec,
+            );
+        }
+        crate::session_chat_open_questions::refresh(state, &source_key.0, &source_key.1, None);
+        crate::session_chat_open_questions::refresh(state, &dest_key.0, &dest_key.1, None);
+        crate::session_chat_resources::mark_entries_withdrawn(
+            db,
+            &source_key.0,
+            &source_key.1,
+            &withdraw_ids,
+        );
+        crate::session_chat_resources::mark_changed();
+        for (pid, sid) in refresh_coordinator_panels(db, repository) {
+            crate::server::republish_session_chat(state, &pid, &sid);
+            let _ = crate::server::schedule_presentation_session_delta(
+                state, db, repository, &pid, &sid,
+            );
+        }
+    }
+
+    let total_moved = receipt
+        .moved
+        .iter()
+        .filter(|r| r.kind == "userRequest")
+        .count()
+        + moved_items.len()
+        + moved_threads.len()
+        + moved_todos.len()
+        + moved_forms.len()
+        + moved_pages.len()
+        + moved_coming_pages.len()
+        + moved_suggestions.len()
+        + moved_reminders.len()
+        + moved_statuses.len()
+        + extra.scheduled_reminders_moved
+        + extra.delayed_sends_moved
+        + extra.queued_prompts_moved
+        + extra.digest_lines_moved
+        + extra.unlinked_pages_moved
+        + extra.held_with_next_moved
+        + extra.selected_notes_moved;
+
+    let counts = json!({
+        "workItems": moved_items.len(),
+        "threads": moved_threads.len(),
+        "approvals": moved_approvals.len(),
+        "todos": moved_todos.len(),
+        "forms": moved_forms.len(),
+        "pages": moved_pages.len(),
+        "comingPages": moved_coming_pages.len(),
+        "suggestions": moved_suggestions.len(),
+        "reminders": moved_reminders.len(),
+        "statuses": moved_statuses.len(),
+        "scheduledReminders": extra.scheduled_reminders_moved,
+        "delayedSends": extra.delayed_sends_moved,
+        "queuedPrompts": extra.queued_prompts_moved,
+        "digestLines": extra.digest_lines_moved,
+        "unlinkedPageReminders": extra.unlinked_pages_moved,
+        "heldWithNext": extra.held_with_next_moved,
+        "selectedNotes": extra.selected_notes_moved,
+        "requestsCopied": transfer_outcome.request_map.len(),
+        "unlinkedRequestsSkipped": skipped_unlinked_requests,
+        "skippedShippedLater": skipped_shipped_later.len(),
+        "skippedSleepingThreads": skipped_sleeping_threads.len(),
+        "leftResolvedOrClosedThreads": left_resolved_or_closed_count,
+        "alreadyOwned": receipt.already_owned.len(),
+        "blocked": receipt.blocked.len(),
+        "totalMoved": total_moved,
+    });
+
+    // 8. Build and publish a single v2 summary Live page on destination unless dry-run / --no-page
+    //    / nothing moved, deduplicating retries via `handoff_imported_items`.
+    let mut summary_page: Option<Value> = None;
+    let summary_fp = handoff_item_fingerprint(&["summary_page", &source_ref, &dest_ref]);
+    if !options.dry_run && !options.no_page && total_moved > 0 {
+        if let Some(existing_page_id) =
+            find_imported_item(db, source_key, dest_key, "summary_page", &summary_fp)
+        {
+            let url = format!("{base_url}/visual/{existing_page_id}");
+            summary_page = Some(json!({
+                "id": existing_page_id,
+                "title": format!("Imported open work from {source_title}"),
+                "url": url,
+                "reused": true,
+            }));
+        } else {
+            let page_title = format!("Imported open work from {source_title}");
+            let raw_html = render_import_summary_html(
+                &page_title,
+                &source_title,
+                &source_ref,
+                source_version,
+                &moved_items,
+                &moved_threads,
+                &moved_approvals,
+                &moved_todos,
+                &moved_forms,
+                &moved_pages,
+                &moved_coming_pages,
+                &moved_suggestions,
+                &moved_reminders,
+                &moved_statuses,
+                &skipped_sleeping_threads,
+                left_resolved_or_closed_count,
+                &skipped_policy,
+                &warnings,
+            );
+            match crate::visual_pages::prepare_page(&raw_html, Path::new("/")) {
+                Ok(prepared) => match crate::visual_pages::publish_page(
+                    state,
+                    &page_title,
+                    &prepared.html,
+                    Some(&dest_ref),
+                    None,
+                    true,
+                ) {
+                    Ok(page_id) => {
+                        record_imported_item(
+                            db,
+                            source_key,
+                            dest_key,
+                            "summary_page",
+                            &summary_fp,
+                            &page_id,
+                            options.handoff_id.as_deref(),
+                        )?;
+                        let url = format!("{base_url}/visual/{page_id}");
+                        summary_page = Some(json!({
+                            "id": page_id,
+                            "title": page_title,
+                            "url": url,
+                        }));
+                    }
+                    Err(err) => {
+                        warnings.push(format!("Could not publish summary Live page: {err:?}"))
+                    }
+                },
+                Err(err) => warnings.push(format!("Could not prepare summary Live page: {err}")),
+            }
+        }
+    }
+
+    // 9. Prepare short handover note for the old coordinator (sent after dropping `db`).
+    //    Uses a deterministic `send_request_id` so retries never double-send the note.
+    let old_note = if !options.dry_run && !options.no_note && total_moved > 0 {
+        let mut parts = Vec::new();
+        if !moved_items.is_empty() {
+            parts.push(plural(moved_items.len(), "work item"));
+        }
+        if !moved_threads.is_empty() {
+            parts.push(plural(moved_threads.len(), "thread"));
+        }
+        if !moved_todos.is_empty() || !moved_forms.is_empty() {
+            parts.push(plural(moved_todos.len() + moved_forms.len(), "open ping"));
+        }
+        if !moved_pages.is_empty() {
+            parts.push(plural(moved_pages.len(), "Live page"));
+        }
+        if !moved_coming_pages.is_empty() {
+            parts.push(plural(moved_coming_pages.len(), "coming page"));
+        }
+        if !moved_suggestions.is_empty() {
+            parts.push(plural(moved_suggestions.len(), "suggestion"));
+        }
+        if !moved_reminders.is_empty() {
+            parts.push(plural(moved_reminders.len(), "reminder"));
+        }
+        if extra.scheduled_reminders_moved > 0 {
+            parts.push(plural(
+                extra.scheduled_reminders_moved,
+                "scheduled reminder",
+            ));
+        }
+        if extra.queued_prompts_moved > 0 {
+            parts.push(plural(extra.queued_prompts_moved, "queued message"));
+        }
+        if extra.selected_notes_moved > 0 {
+            parts.push(plural(extra.selected_notes_moved, "selected note"));
+        }
+        let summary_bits = parts.join(", ");
+        let tail = if skipped_sleeping_threads.is_empty() {
+            "Nothing open remains here; this coordinator can be closed safely."
+        } else {
+            "No active work remains here (only unattached sleeping threads were left behind)."
+        };
+        let note_text = format!(
+            "Ghostex coordinator handover: your open work ({summary_bits}) moved to \"{dest_title}\" ({dest_ref}). {tail} Standing instructions, memory rules and playbook overrides were not copied. No action needed."
+        );
+        let source_running = effective_lifecycle_state(&source_session) == "running";
+        let stable_note_key = options.handoff_id.as_deref().unwrap_or("direct");
+        Some(OldCoordinatorNote {
+            source_key: source_key.clone(),
+            source_running,
+            text: note_text,
+            send_request_id: format!(
+                "coordinator-import-{}-{}-{}",
+                source_key.1, dest_key.1, stable_note_key
+            ),
+        })
+    } else {
+        None
+    };
+
+    let result = json!({
+        "dryRun": options.dry_run,
+        "from": {
+            "projectId": source_key.0,
+            "sessionId": source_key.1,
+            "globalRef": source_ref,
+            "title": source_title,
+            "version": source_version,
+        },
+        "to": {
+            "projectId": dest_key.0,
+            "sessionId": dest_key.1,
+            "globalRef": dest_ref,
+            "title": dest_title,
+        },
+        "counts": counts,
+        "receipt": receipt.to_json(),
+        "workItems": moved_items,
+        "threads": moved_threads,
+        "approvals": moved_approvals,
+        "todos": moved_todos,
+        "forms": moved_forms,
+        "pages": moved_pages,
+        "comingPages": moved_coming_pages,
+        "suggestions": moved_suggestions,
+        "reminders": moved_reminders,
+        "statuses": moved_statuses,
+        "skippedSleepingThreads": skipped_sleeping_threads,
+        "skippedAlreadyShippedLater": skipped_shipped_later,
+        "skippedPolicy": skipped_policy,
+        "tagRemaps": tag_state.remap,
+        "summaryPage": summary_page,
+        "warnings": warnings,
+        "oldCoordinatorNotified": if options.dry_run || options.no_note || total_moved == 0 {
+            "skipped"
+        } else {
+            "pending"
+        },
+    });
+    Ok((result, old_note, moved_remote_threads))
+}
+
+/// Delivers the post-import handover note to the source coordinator without failing the import if
+/// the old coordinator is sleeping, stopped, or headless (falls back to passive digest).
+pub(crate) async fn deliver_old_coordinator_note(
+    state: &Arc<AppState>,
+    note: OldCoordinatorNote,
+) -> &'static str {
+    if note.source_running {
+        let sent = crate::server::send_handover_notice_to_running_source(
+            state,
+            &note.source_key,
+            &note.text,
+            &note.send_request_id,
+        )
+        .await;
+        if sent.is_ok() {
+            return "sent";
+        }
+    }
+    let state_clone = state.clone();
+    let key = note.source_key;
+    let text = note.text;
+    let saved = tokio::task::spawn_blocking(move || {
+        crate::storage::open_gxserver_database(&state_clone.paths)
+            .ok()
+            .map(|db| record_coordinator_digest(&db, &key, &text))
+            .is_some()
+    })
+    .await
+    .unwrap_or(false);
+    if saved {
+        "digest"
+    } else {
+        "skipped"
+    }
+}
+
+// CDXC:Coordinators 2026-12-13 FIX: linking a new thread intentionally clears
+// pending sends and prompt receipts. A handoff changes only the existing owner.
+fn transfer_thread_owner(
+    db: &Connection,
+    source: &SessionKey,
+    dest: &SessionKey,
+    thread: &SessionKey,
+    server: Option<&str>,
+) -> Result<(), DomainStateError> {
+    let table = if server.is_some() {
+        "coordinator_remote_threads"
+    } else {
+        "coordinator_threads"
+    };
+    let server_clause = if server.is_some() {
+        "AND serverId=?8"
+    } else {
+        "AND ?8 IS NULL"
+    };
+    let changed=db.execute(&format!("UPDATE {table} SET coordinatorProjectId=?1, coordinatorSessionId=?2, updatedAt=?3 WHERE projectId=?4 AND sessionId=?5 AND coordinatorProjectId=?6 AND coordinatorSessionId=?7 {server_clause}"),
+      params![dest.0,dest.1,now_iso(),thread.0,thread.1,source.0,source.1,server]).map_err(sql_error)?;
+    if changed != 1 {
+        return Err(DomainStateError::bad_request(
+            "The thread's owner changed. Refresh the handoff.",
+        ));
+    }
+    if server.is_none() {
+        if db.is_autocommit() {
+            super::records::note_coordinator_threads_written();
+        }
+        // Invalidate even an unactivated reservation. A remote thread can
+        // share the same project and session IDs with a local one.
+        crate::coordinators::task_wait::cancel(&thread.0, &thread.1);
+    }
+    Ok(())
+}
+
+#[path = "import/helpers.rs"]
+mod helpers;
+pub use helpers::is_reminder_memory_note;
+use helpers::*;
+#[path = "import/threads.rs"]
+mod threads;

@@ -1,4 +1,5 @@
-//! `POST /api/startFeedbackAgent`: the "Collect more data with an agent" half of Send Bug /
+//! `POST /api/startFeedbackAgent`: the "Collect details with AI to help the developer" half of
+//! Send Bug /
 //! Feedback. gxserver saves the pasted screenshots, writes the agent's instructions, creates the
 //! agent session in the Ghostex config folder's project and starts it, so every client gets the
 //! same flow and only has to open the session it answers with.
@@ -18,10 +19,10 @@ use crate::server::{
     routed_json, schedule_presentation_project_delta, schedule_presentation_session_delta,
     AppState, RoutedResponse,
 };
-use crate::sidebar_hud::sidebar_agent_buttons_from_projects;
 use crate::storage::open_gxserver_database;
 use crate::zmx::{dispatch_zmx_lifecycle_endpoint, ZmxEndpointError, ZmxServerContext};
 
+use super::agent_choice::{feedback_agents, requested_feedback_model, resolve_feedback_agent};
 use super::brief::{new_report_folder, report_steps, save_screenshots, screenshot_lines};
 use super::brief_wait::wait_for_feedback_agent_brief;
 use super::draft::github_username;
@@ -30,7 +31,8 @@ use super::relay::FeedbackImage;
 /// The new session's title in the sidebar.
 const FEEDBACK_AGENT_SESSION_TITLE: &str = "Bug / Feedback";
 
-/// `startFeedbackAgent { message, githubUsername, images: [{ name, dataBase64 }], agentId? }`
+/// `startFeedbackAgent { message, githubUsername, images: [{ name, dataBase64 }], agentId?, model? }`
+/// (no `agentId` runs Default Prompt Agent; `model` is one of the agent's `feedbackAgentOptions`)
 /// answers `{ projectId, sessionId, agentId, agentName, providerStarted }` once the agent has
 /// taken its brief, or `feedbackAgentNotReady` saying why it could not (brief_wait.rs).
 pub(crate) async fn handle_start_feedback_agent_http(
@@ -100,39 +102,14 @@ fn start_feedback_agent(
     })?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
     let projects = repository.list_projects()?;
-    let agents: Vec<Value> = sidebar_agent_buttons_from_projects(&projects)
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|agent| {
-            agent
-                .get("command")
-                .and_then(Value::as_str)
-                .is_some_and(|command| !command.trim().is_empty())
-        })
-        .collect();
+    let agents = feedback_agents(&projects);
     let settings = read_agent_settings(&db)?;
-    let agent = [
-        text("agentId"),
-        settings
-            .get("defaultPromptAgentId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-    ]
-    .iter()
-    .filter(|id| !id.is_empty())
-    .find_map(|id| {
-        agents
-            .iter()
-            .find(|agent| agent.get("agentId").and_then(Value::as_str) == Some(id.as_str()))
-    })
-    .or_else(|| agents.first())
-    .cloned()
-    .ok_or_else(|| {
-        DomainStateError::bad_request("No agent is set up to start. Add one in the Agents Hub.")
-    })?;
+    let agent = resolve_feedback_agent(&agents, &settings, &text("agentId"))
+        .cloned()
+        .ok_or_else(|| {
+            DomainStateError::bad_request("No agent is set up to start. Add one in the Agents Hub.")
+        })?;
+    let model = requested_feedback_model(&agent, &text("model"));
     let agent_id = agent
         .get("agentId")
         .and_then(Value::as_str)
@@ -164,6 +141,9 @@ fn start_feedback_agent(
     create_params.insert("requireLaunchCommand".to_string(), json!(true));
     create_params.insert("title".to_string(), json!(FEEDBACK_AGENT_SESSION_TITLE));
     create_params.insert("launchSettings".to_string(), Value::Object(launch_settings));
+    if let Some(model) = model {
+        create_params.insert("agentModel".to_string(), json!(model));
+    }
     let prompt = feedback_agent_prompt(&message, &username, &report.folder, &image_paths);
     // `firstUserMessage` only names the session; the startup send below delivers the prompt.
     create_params.insert(

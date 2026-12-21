@@ -175,7 +175,7 @@ impl NativeChatView {
                             .text_color(p.foreground)
                             .when(!tooltip.is_empty(), |this| {
                                 this.tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                                    crate::app::screenshot_mode::tooltip(tooltip.clone())
                                         .build(window, cx)
                                 })
                             })
@@ -284,18 +284,20 @@ impl NativeChatView {
                         ),
                 );
             }
-            card = card.child(
-                list(
-                    self.subagent_list.clone(),
-                    cx.processor(|this, index, window, cx| {
-                        let items = this.subagent_items.clone();
-                        this.transcript_item_row(&items, index, false, window, cx)
-                    }),
+            card = card
+                .child(
+                    list(
+                        self.subagent_list.clone(),
+                        cx.processor(|this, index, window, cx| {
+                            let items = this.subagent_items.clone();
+                            this.transcript_item_row(&items, index, false, window, cx)
+                        }),
+                    )
+                    .flex_1()
+                    .min_h_0()
+                    .w_full(),
                 )
-                .flex_1()
-                .min_h_0()
-                .w_full(),
-            );
+                .child(self.row_detail_sync(cx));
         }
         // The line saying the reader cannot write to this agent (the core's `readOnlyNote`:
         // Antigravity's helpers), under the transcript and on one line.
@@ -410,7 +412,7 @@ impl NativeChatView {
             .text_color(p.control_primary)
             .hover(|style| style.text_decoration_1().text_decoration_color(p.muted))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {

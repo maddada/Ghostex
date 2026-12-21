@@ -45,7 +45,8 @@ pub(crate) const HIDE_SIDEBAR_USAGE_MESSAGE_TYPE: &str = "hideSidebarAccountUsag
 /// A meter card's height, before the zoom scale.
 pub(super) const SIDEBAR_USAGE_METER_HEIGHT: f32 = 26.0;
 /// A usage card's corner radius.
-pub(super) const SIDEBAR_USAGE_CARD_RADIUS: f32 = 7.0;
+pub(super) const SIDEBAR_USAGE_CARD_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 
 /// The strip's space above its first row of cards and below its last.
 const SIDEBAR_USAGE_TOP_PADDING: f32 = 10.0;
@@ -79,11 +80,14 @@ pub(super) fn usage_card_fills(light: bool) -> UsageCardFills {
     filled card. The old neutral hover (grey at 0.12) landed within a point of the card on the
     sidebar's dark fill and simply vanished, so each state is a step of the same ink instead.
     */
-    let (ink, rest, hover, open) = if light {
-        (0x000000, 0.05, 0.10, 0.17)
+    // The hover adds the UI scale's one hover wash to the rest fill (CDXC:DesignSystem 2026-12-09
+    // in native_sidebar/appearance.rs).
+    let (ink, rest, open) = if light {
+        (0x000000, 0.05, 0.17)
     } else {
-        (0xffffff, 0.05, 0.11, 0.20)
+        (0xffffff, 0.05, 0.20)
     };
+    let hover = rest + crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA;
     let fill = |opacity: f32| gpui::rgb(ink).opacity(opacity).into();
     UsageCardFills {
         rest: fill(rest),
@@ -441,7 +445,7 @@ impl GhostexGpuiApp {
                             }
                             cx.stop_propagation();
                             let items = serde_json::json!([{
-                                "label": "Hide account usage",
+                                "label": "Hide all usage meters",
                                 "icon": "eye-off",
                                 "command": {
                                     "type": "command",
@@ -514,6 +518,10 @@ impl GhostexGpuiApp {
                     .or_else(|| self.render_native_sidebar_star_request(appearance, cx))
                     .or_else(|| self.render_native_sidebar_connect_phone_entry(appearance, cx)),
             )
+            // Report a bug or send feedback, until its × hides it (feedback_bar.rs).
+            .children(self.render_native_sidebar_feedback_bar(appearance, cx))
+            // A computer short of memory or disk, one row each (bottom_rows.rs).
+            .children(self.render_native_sidebar_computer_load_rows(appearance, cx))
             .children(self.render_native_sidebar_usage(appearance, pinned_meters, window, cx))
             // Where the account tiles were, while screenshot mode hides them.
             .children(self.render_native_sidebar_screenshot_chip(appearance, cx))

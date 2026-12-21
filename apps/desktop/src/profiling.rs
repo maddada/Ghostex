@@ -72,27 +72,33 @@ pub(crate) fn start() {
         return;
     }
     ACTIVE.store(true, Ordering::Relaxed);
-    std::thread::spawn(|| {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(1800) {
-            std::thread::sleep(Duration::from_secs(1));
-            let metrics: Vec<_> = COUNTERS
-                .iter()
-                .zip(NAMES)
-                .map(|(c, name)| {
-                    serde_json::json!({
-                        "name": name,
-                        "count": c.count.swap(0, Ordering::Relaxed),
-                        "totalUs": c.micros.swap(0, Ordering::Relaxed),
-                        "maxUs": c.max_micros.swap(0, Ordering::Relaxed),
-                        "over16ms": c.over_16ms.swap(0, Ordering::Relaxed),
+    if std::thread::Builder::new()
+        .name("ghostex-profiling".into())
+        .spawn(|| {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(1800) {
+                std::thread::sleep(Duration::from_secs(1));
+                let metrics: Vec<_> = COUNTERS
+                    .iter()
+                    .zip(NAMES)
+                    .map(|(c, name)| {
+                        serde_json::json!({
+                            "name": name,
+                            "count": c.count.swap(0, Ordering::Relaxed),
+                            "totalUs": c.micros.swap(0, Ordering::Relaxed),
+                            "maxUs": c.max_micros.swap(0, Ordering::Relaxed),
+                            "over16ms": c.over_16ms.swap(0, Ordering::Relaxed),
+                        })
                     })
-                })
-                .collect();
-            crate::support_logs::append_profile_sample(
-                serde_json::json!({"pid": std::process::id(), "elapsedMs": start.elapsed().as_millis() as u64, "metrics": metrics}),
-            );
-        }
+                    .collect();
+                crate::support_logs::append_profile_sample(
+                    serde_json::json!({"pid": std::process::id(), "elapsedMs": start.elapsed().as_millis() as u64, "metrics": metrics}),
+                );
+            }
+            ACTIVE.store(false, Ordering::Relaxed);
+        })
+        .is_err()
+    {
         ACTIVE.store(false, Ordering::Relaxed);
-    });
+    }
 }

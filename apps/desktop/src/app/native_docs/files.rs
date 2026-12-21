@@ -278,15 +278,15 @@ impl GhostexGpuiApp {
             json!({ "path": folder, "directoryOnly": true, "revision": revision }),
         );
         let folder = folder.to_string();
-        // The row shows "…" while its listing is on the way (`Folder not loaded yet`).
-        if !folder.is_empty() {
+        // The row shows "…" while its first listing is on the way (`Folder not loaded yet`).
+        if !folder.is_empty() && !self.native_docs.loaded_folders.contains(&folder) {
             self.native_docs.folders_loading.insert(folder.clone());
         }
         self.run_docs_files_request(request.to_string(), cx, move |this, response, cx| {
             if this.native_docs.generation != generation {
                 return;
             }
-            this.native_docs.folders_loading.remove(&folder);
+            let was_loading = this.native_docs.folders_loading.remove(&folder);
             if let Some(error) = response["error"].as_str() {
                 if folder.is_empty() {
                     this.native_docs.load_state = Some(DocsLoadState::Error);
@@ -304,19 +304,27 @@ impl GhostexGpuiApp {
                 this.native_docs_notify(cx);
                 return;
             }
-            this.native_docs.folder_errors.remove(&folder);
+            let cleared_error = this.native_docs.folder_errors.remove(&folder).is_some();
             if let Some(revision) = response["revision"].as_str() {
                 this.native_docs
                     .folder_revisions
                     .insert(folder.clone(), revision.to_string());
             }
-            this.native_docs.loaded_folders.insert(folder.clone());
+            let newly_loaded = this.native_docs.loaded_folders.insert(folder.clone());
+            let mut state_changed = was_loading || cleared_error || newly_loaded;
             if folder.is_empty() {
+                if this.native_docs.load_state != Some(DocsLoadState::Ready)
+                    || this.native_docs.error.is_some()
+                {
+                    state_changed = true;
+                }
                 this.native_docs.load_state = Some(DocsLoadState::Ready);
                 this.native_docs.error = None;
             }
             if response["unchanged"].as_bool() == Some(true) {
-                this.native_docs_notify(cx);
+                if state_changed {
+                    this.native_docs_notify(cx);
+                }
                 return;
             }
             let children: Vec<DocsEntry> = response["entries"]

@@ -1,30 +1,31 @@
-//! Settings > Security: this computer's security log (`/api/securityLog`, server/src/audit/),
-//! read when the page opens and every 10 seconds while it is the open page. The log is a fold whose
-//! row says how many entries there are and whether the chain is intact; a broken chain is drawn as
-//! a warning with what broke, folded or not.
+//! The approvals and security log sections at the bottom of Settings > Permissions (formerly the
+//! Security page): Approvals for this computer, What still asks, Ghostex in permission prompts, and
+//! this computer's security log (`/api/securityLog`, server/src/audit/), read when Permissions
+//! opens and every 10 seconds while it is the open page. The log is one row that says how many
+//! entries there are and whether the chain is intact, with Open log for the entries in a dialog; a
+//! broken chain is drawn as a warning with what broke under the row.
 //!
 //! CDXC:Security 2026-11-08 DECISION:
 //! User (Q1724, GitHub #495): an append-only, hash-chained log "in Settings > Security, and a notification for every sensitive action. Who (session, device), what, when; you notice in real time."
+//!
+//! CDXC:Permissions 2026-12-08 DECISION:
+//! User (Q795): merge Security into one Permissions page. These sections moved onto Permissions under their own heading (Approvals for this computer) below what agents may do, and the Security page left the rail; its `security` id opens Permissions (model.rs `from_id`). Supersedes the 2026-12-06 Open Permissions line that kept the two apart (Q711).
 //! SEE-ALSO: server/src/audit/ (the log and its check), packages/settings-catalog/src/pages/security.rs (its search rows), apps/desktop/src/app/gx_store/notifications/commands.rs (a security row in the bell opens this page).
-use super::super::super::native_modal_kit::hsla;
 use super::super::catalog::SettingOption;
-use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
-    ButtonVariant, FieldStates, FoldFrame, FoldRow, ListItemStatus, SettingsPage, settings_button,
-    settings_fold_row, settings_list_item, settings_list_item_wrapped,
-    settings_list_item_wrapped_with_status, settings_note_row, settings_section,
-    settings_segmented, static_note,
+    ButtonVariant, FieldStates, ListItemStatus, LogDialogHandle, RowCardTone, SettingsPage,
+    open_log_dialog, row_card, settings_button, settings_list_item, settings_list_item_wrapped,
+    settings_log_dialog, settings_log_row, settings_note_row, settings_section, settings_segmented,
+    with_row_card,
 };
 use super::super::model::SettingsTabId;
-use super::super::page::{PageBlock, settings_page};
+use super::super::page::PageBlock;
 use super::super::palette::SettingsPalette;
-use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, store_gxserver_rpc};
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Task, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Task,
+    Window, div,
 };
-use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -33,8 +34,12 @@ const REFRESH_EVERY: Duration = Duration::from_secs(10);
 const SHOWN_ENTRIES: u64 = 200;
 const LOG_DESCRIPTION: &str = "The important ones also show in the bell and on your paired phones.";
 
-pub(crate) fn security_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
-    cx.new(|cx| SecurityTab::new(store.clone(), cx)).into()
+/// The sections Settings > Permissions draws at its bottom (`SecurityTab::blocks`).
+pub(super) fn security_sections(
+    store: &Entity<SettingsStore>,
+    cx: &mut App,
+) -> Entity<SecurityTab> {
+    cx.new(|cx| SecurityTab::new(store.clone(), cx))
 }
 
 pub(crate) struct SecurityTab {
@@ -42,13 +47,13 @@ pub(crate) struct SecurityTab {
     fields: FieldStates,
     /// The last `/api/securityLog` `check`: whether the chain is intact and how many entries.
     check: Option<Value>,
-    /// The newest entries, newest first: read only while the log is unfolded.
-    entries: Option<Vec<Value>>,
+    /// The newest entries, newest first: read only while the log's dialog is open.
+    entries: Option<std::sync::Arc<Vec<Value>>>,
     error: Option<String>,
     was_active: bool,
-    /// Whether the log's fold is open. Plain view state: folded each time Settings opens, and
+    /// The log's dialog while it is open. Plain view state: closed each time Settings opens, and
     /// opened by a deep link to the log (the bell's security rows).
-    log_open: bool,
+    log_dialog: Option<LogDialogHandle>,
     _refresh: Option<Task<()>>,
 }
 
@@ -122,7 +127,7 @@ pub(crate) fn entry_detail(entry: &Value) -> String {
 impl SecurityTab {
     fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |page: &mut Self, store, cx| {
-            let active = store.read(cx).active_tab() == SettingsTabId::Security;
+            let active = store.read(cx).active_tab() == SettingsTabId::Permissions;
             if active && !page.was_active {
                 page.reload(cx);
             }
@@ -133,7 +138,7 @@ impl SecurityTab {
         let refresh = cx.spawn(async move |page, cx| {
             loop {
                 let _ = page.update(cx, |page, cx| {
-                    if page.store.read(cx).active_tab() == SettingsTabId::Security {
+                    if page.store.read(cx).active_tab() == SettingsTabId::Permissions {
                         page.reload(cx);
                     }
                 });
@@ -147,13 +152,13 @@ impl SecurityTab {
             entries: None,
             error: None,
             was_active: true,
-            log_open: false,
+            log_dialog: None,
             _refresh: Some(refresh),
         }
     }
 
-    /// Reads the chain check (the folded row's summary and its broken-chain warning), and the
-    /// newest entries too while the log is unfolded.
+    /// Reads the chain check (the row's summary and its broken-chain warning), and the newest
+    /// entries too while the log's dialog is open.
     fn reload(&mut self, cx: &mut Context<Self>) {
         if !self.store.read(cx).request().gxserver_rpc_available {
             self.error = Some("Ghostex's background service is not reachable.".to_string());
@@ -161,7 +166,11 @@ impl SecurityTab {
             return;
         }
         let this = cx.weak_entity();
-        let limit = if self.log_open { SHOWN_ENTRIES } else { 0 };
+        let limit = if self.log_dialog.is_some() {
+            SHOWN_ENTRIES
+        } else {
+            0
+        };
         store_gxserver_rpc(
             &self.store.clone(),
             "/api/securityLog",
@@ -173,8 +182,9 @@ impl SecurityTab {
                         Ok(mut answer) => {
                             page.check = answer.get_mut("check").map(Value::take);
                             if limit > 0 {
-                                page.entries =
-                                    Some(answer["entries"].as_array().cloned().unwrap_or_default());
+                                page.entries = Some(std::sync::Arc::new(
+                                    answer["entries"].as_array().cloned().unwrap_or_default(),
+                                ));
                             }
                             page.error = None;
                         }
@@ -185,36 +195,6 @@ impl SecurityTab {
             },
             cx,
         );
-    }
-
-    /// One line pointing at Settings > Permissions, where what agents may do without asking is.
-    fn permissions_link(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
-        let open = settings_button(
-            p,
-            "security-open-permissions",
-            "Open Permissions",
-            Some("modals/settings/arrow-up-right.svg"),
-            ButtonVariant::Outline,
-            false,
-            None,
-            |page: &mut Self, _window, cx| {
-                page.store.update(cx, |store, cx| {
-                    store.set_active_tab(SettingsTabId::Permissions, cx)
-                });
-            },
-            cx,
-        );
-        h_flex()
-            .w_full()
-            .gap(px(12.0))
-            .items_center()
-            .child(div().flex_1().min_w_0().child(static_note(
-                p,
-                "This page is about who can reach this computer. What agents may do without asking is on Settings > Permissions.",
-                false,
-            )))
-            .child(open)
-            .into_any_element()
     }
 
     /// "Approve with: One click / Touch ID or password" (`approvalsRequirePresence`, off by
@@ -274,14 +254,20 @@ impl SecurityTab {
             div().child(description).into_any_element(),
             Some(control),
         );
-        settings_section(p, "Approvals", None, None, vec![row])
+        settings_section(
+            p,
+            "Approvals for this computer",
+            Some("Who can reach this computer: phones and computers you pair, Easy Connect and Collab guests. Separate from what agents may do above.".into()),
+            None,
+            vec![row],
+        )
     }
 
     /*
-    CDXC:Security 2026-12-06 DECISION:
-    User, of the "Show the security log" switch: "this is not a toggle why tf we show it as toggle?? please make it a collapse instead". The Log section is one fold, folded by default: a "Security log" row with a quiet summary ("2,110 entries, intact") and a chevron, and the whole row opens it; no switch and no Open log button. A broken chain's warning shows under the row even while it is folded. The bell's security rows open the page on the log, unfolded. Supersedes the 2026-11-10 Q2173 switch with Open log beside it (and the store's "only its log shows while Security logs is on"); `securityLogsEnabled` is retired, and a settings file or older client that still has it is ignored.
+    CDXC:Security 2026-12-09 DECISION:
+    User, on the long Settings pages that show a log: "we can move those logs to a pop up modal btw would be fine with me". The Log section is one row, "Activity log" with a quiet summary ("2,110 entries, intact") and Open log, which shows the entries in a dialog (CDXC:Settings 2026-12-09 in fields/log_dialog.rs). A broken chain's warning shows under the row. The bell's security rows open the page with the dialog open. Supersedes the 2026-12-06 fold that unfolded the entries on the page (which itself replaced the 2026-11-10 Q2173 switch); `securityLogsEnabled` stays retired, and a settings file or older client that still has it is ignored.
     */
-    /// The log's fold row, the broken-chain warning, then (unfolded) every entry, newest first.
+    /// The log's row, with the broken-chain warning under it.
     fn log_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
         let check = self.check.as_ref();
         let intact = check.is_some_and(|check| check["intact"].as_bool() == Some(true));
@@ -303,84 +289,134 @@ impl SecurityTab {
                 }
             }
         };
-        let open = self.log_open;
-        let mut rows = vec![settings_fold_row(
+        let row = settings_log_row(
             p,
-            FoldRow {
-                id: "security-log-fold",
-                label: "Security log",
-                open,
-                frame: FoldFrame::SectionRow,
-                trailing: Some(
-                    div()
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
-                        .text_color(hsla(p.muted))
-                        .child(summary)
-                        .into_any_element(),
-                ),
-                held_open: None,
-            },
-            |page: &mut Self, _window, cx| {
-                page.log_open = !page.log_open;
-                if page.log_open {
-                    page.reload(cx);
-                }
+            "security-log-open",
+            "Activity log",
+            summary,
+            |page: &mut Self, window, cx| {
+                page.log_dialog = Some(open_log_dialog(window, cx));
+                page.reload(cx);
                 cx.notify();
             },
             cx,
-        )];
-        if let Some(check) = check.filter(|_| !intact) {
-            // Wrapped: what broke and what to do must be read whole.
-            rows.push(settings_list_item_wrapped_with_status(
+        );
+        // A broken chain is a card under the row, with no Dismiss: it is a security warning.
+        let card = check.filter(|_| !intact).map(|check| {
+            row_card("security-log-changed", RowCardTone::Warning, "The activity log was changed")
+                .body("Something on this computer edited the log after Ghostex wrote it. Check what happened before trusting the entries.")
+                .detail(Some(
+                    check
+                        .pointer("/problem/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("The chain is broken.")
+                        .to_string(),
+                ))
+                .render(p)
+        });
+        settings_section(
+            p,
+            "Activity log",
+            Some(LOG_DESCRIPTION.into()),
+            None,
+            vec![with_row_card(row, card)],
+        )
+    }
+
+    /// The log's dialog: the error and Try again, then every entry, newest first.
+    fn log_dialog(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let handle = self.log_dialog.clone()?;
+        let banner = self.error.clone().map(|error| {
+            let retry = settings_button(
                 p,
-                ListItemStatus::Warning,
-                "The security log was changed",
-                div()
-                    .child(format!(
-                        "{} Something on this computer edited the log after Ghostex wrote it: check what happened before trusting the entries.",
-                        check
-                            .pointer("/problem/message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("The chain is broken.")
-                    ))
-                    .into_any_element(),
+                "security-retry",
+                "Try again",
+                Some("modals/settings/refresh.svg"),
+                ButtonVariant::Outline,
+                false,
                 None,
-            ));
-        }
-        if !open {
-            return settings_section(p, "Log", Some(LOG_DESCRIPTION.into()), None, rows);
-        }
-        let Some(entries) = self.entries.clone() else {
-            if self.error.is_none() {
-                rows.push(settings_note_row(p, "Reading the security log\u{2026}"));
-            }
-            return settings_section(p, "Log", Some(LOG_DESCRIPTION.into()), None, rows);
+                |page: &mut Self, _window, cx| page.reload(cx),
+                cx,
+            );
+            settings_list_item(
+                p,
+                Some(ListItemStatus::Warning),
+                None,
+                "Couldn't read the activity log",
+                Some(
+                    div()
+                        .child(crate::app::screenshot_mode::masked_string(error))
+                        .into_any_element(),
+                ),
+                Some(retry),
+            )
+        });
+        let entries = self.entries.clone();
+        let count = match &entries {
+            None if banner.is_none() => 1,
+            None => 0,
+            Some(list) if list.is_empty() => 1,
+            Some(list) => list.len(),
         };
-        if entries.is_empty() {
-            // In the row inset, as Secrets' notes are, not flush against the card's edges.
-            rows.push(settings_note_row(p, "Nothing yet. Pairing a phone, Easy Connect changes, sharing a chat and the other sensitive actions show here."));
-        }
-        for entry in &entries {
-            let (_, status) = outcome_words(entry["outcome"].as_str().unwrap_or_default());
-            rows.push(settings_list_item(
-                p,
-                Some(status),
-                None,
-                entry["summary"]
-                    .as_str()
-                    .unwrap_or("Sensitive action")
-                    .to_string(),
-                Some(div().child(entry_detail(entry)).into_any_element()),
-                None,
-            ));
-        }
-        settings_section(p, "Log", Some(LOG_DESCRIPTION.into()), None, rows)
+        let palette = *p;
+        Some(settings_log_dialog(
+            p,
+            "security-log-dialog",
+            &handle,
+            "Activity log",
+            Some(LOG_DESCRIPTION.into()),
+            banner,
+            count,
+            move |index, _window, _cx| match &entries {
+                None => settings_note_row(&palette, "Reading the activity log\u{2026}"),
+                Some(list) if list.is_empty() => settings_note_row(
+                    &palette,
+                    "Nothing yet. Pairing a phone, Easy Connect changes, sharing a chat and the other sensitive actions show here.",
+                ),
+                Some(list) => {
+                    let entry = &list[index];
+                    let (_, status) = outcome_words(entry["outcome"].as_str().unwrap_or_default());
+                    settings_list_item(
+                        &palette,
+                        Some(status),
+                        None,
+                        // Broadcast mode masks hosts, devices and codes in the log (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+                        crate::app::screenshot_mode::masked_string(
+                            entry["summary"]
+                                .as_str()
+                                .unwrap_or("Sensitive action")
+                                .to_string(),
+                        ),
+                        Some(
+                            div()
+                                .child(crate::app::screenshot_mode::masked_string(
+                                    entry_detail(entry).to_string(),
+                                ))
+                                .into_any_element(),
+                        ),
+                        None,
+                    )
+                }
+            },
+            None,
+            |page: &mut Self, _window, cx| {
+                page.log_dialog = None;
+                page.entries = None;
+                cx.notify();
+            },
+            window,
+            cx,
+        ))
     }
 
     /*
     CDXC:Security 2026-11-10 DECISION:
-    User (Q2173): Settings > Security shows "What still asks": a short read-only list of what asks for an Approve under today's rule, one line each in the app's own words, and one closing line that everything else works without asking. The lines are `ghostex_gx_protocol::approval::STILL_ASKS`, the same list gxserver's rule reads (server/src/security/policy.rs), so the page can't drift from the code.
+    User (Q2173): Settings > Security (since Q795 Settings > Permissions) shows "What still asks": a short read-only list of what asks for an Approve under today's rule, one line each in the app's own words, and one closing line that everything else works without asking. The lines are `ghostex_gx_protocol::approval::STILL_ASKS`, the same list gxserver's rule reads (server/src/security/policy.rs), so the page can't drift from the code.
     */
     /// "What still asks": one row per line of `approval::STILL_ASKS`, then the closing line.
     fn still_asks_section(&self, p: &SettingsPalette) -> Option<Div> {
@@ -393,17 +429,17 @@ impl SecurityTab {
         settings_section(p, "What still asks", None, None, rows)
     }
 
-    /// A deep link to the log (the bell's security rows) opens its fold.
-    fn open_log_for_deep_link(&mut self, cx: &mut Context<Self>) {
+    /// A deep link to the log (the bell's security rows) opens its dialog.
+    fn open_log_for_deep_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pending = self.store.update(cx, |store, _| {
             store
-                .tracker(SettingsTabId::Security)
+                .tracker(SettingsTabId::Permissions)
                 .borrow()
                 .pending_scroll
                 .clone()
         });
-        if pending.as_deref() == Some("log") && !self.log_open {
-            self.log_open = true;
+        if pending.as_deref() == Some("log") && self.log_dialog.is_none() {
+            self.log_dialog = Some(open_log_dialog(window, cx));
             self.reload(cx);
         }
     }
@@ -467,84 +503,46 @@ fn helper_names_section(p: &SettingsPalette) -> Option<Div> {
     settings_section(p, "Ghostex in permission prompts", None, None, rows)
 }
 
-impl Render for SecurityTab {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (p, search, matching) = {
-            let store = self.store.read(cx);
-            let matching: Vec<SettingsTabId> = if store.is_searching() {
-                rail_pages(store).into_iter().map(|page| page.tab).collect()
-            } else {
-                Vec::new()
-            };
-            (
-                store.palette(),
-                store.tab_search(SettingsTabId::Security),
-                matching,
-            )
+impl SecurityTab {
+    /// The sections, for the Permissions page: each shows while a search matches it, or always
+    /// with no search.
+    pub(super) fn blocks(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<PageBlock> {
+        let search = self.store.read(cx).tab_search(SettingsTabId::Permissions);
+        let shown = |section: &str| {
+            let result = search.section(section);
+            !result.is_searching || result.has_visible()
         };
         let mut blocks: Vec<PageBlock> = Vec::new();
-        if search.tab.is_searching && !search.tab.has_visible() {
-            let store = self.store.clone();
-            blocks.push(PageBlock::plain(render_no_matches(
-                &p,
-                SettingsTabId::Security,
-                &matching,
-                move |tab, _window, cx| store.update(cx, |store, cx| store.set_active_tab(tab, cx)),
-            )));
-            return settings_page(&self.store, SettingsTabId::Security, &p, blocks, cx);
-        }
-        self.open_log_for_deep_link(cx);
-        // CDXC:Permissions 2026-12-06 WHY: Security is where people look for agent permissions, but it only guards who can reach this computer (the user kept it separate, Q711), so its first line points at Settings > Permissions.
-        if !search.tab.is_searching {
-            blocks.push(PageBlock::plain(self.permissions_link(&p, cx)));
-        }
-        if let Some(section) = self.approvals_section(&p, cx) {
+        self.open_log_for_deep_link(window, cx);
+        if shown("approvals")
+            && let Some(section) = self.approvals_section(p, cx)
+        {
             blocks.push(PageBlock::section("approvals", section));
         }
-        if let Some(section) = self.still_asks_section(&p) {
+        if shown("stillAsks")
+            && let Some(section) = self.still_asks_section(p)
+        {
             blocks.push(PageBlock::section("stillAsks", section));
         }
-        if let Some(section) = helper_names_section(&p) {
+        if shown("helperNames")
+            && let Some(section) = helper_names_section(p)
+        {
             blocks.push(PageBlock::section("helperNames", section));
         }
-        if self.log_open {
-            if self.error.as_deref().is_some_and(is_service_unreachable) {
-                blocks.push(PageBlock::plain(service_unreachable_state(
-                    &p,
-                    "security-unreachable",
-                    |page: &mut Self, _window, cx| page.reload(cx),
-                    cx,
-                )));
-            }
-            if let Some(error) = self
-                .error
-                .clone()
-                .filter(|error| !is_service_unreachable(error))
-            {
-                let retry = settings_button(
-                    &p,
-                    "security-retry",
-                    "Try again",
-                    Some("modals/settings/refresh.svg"),
-                    ButtonVariant::Outline,
-                    false,
-                    None,
-                    |page: &mut Self, _window, cx| page.reload(cx),
-                    cx,
-                );
-                blocks.push(PageBlock::plain(
-                    h_flex()
-                        .w_full()
-                        .gap(px(12.0))
-                        .items_center()
-                        .child(div().flex_1().min_w_0().child(static_note(&p, error, true)))
-                        .child(retry),
-                ));
-            }
+        if !shown("log") {
+            return blocks;
         }
-        if let Some(section) = self.log_section(&p, cx) {
+        if let Some(section) = self.log_section(p, cx) {
             blocks.push(PageBlock::section("log", section));
         }
-        settings_page(&self.store, SettingsTabId::Security, &p, blocks, cx)
+        if let Some(dialog) = self.log_dialog(p, window, cx) {
+            blocks.push(PageBlock::plain(dialog));
+        }
+        blocks
     }
 }

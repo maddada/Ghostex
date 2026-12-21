@@ -2,9 +2,9 @@
 //! setup's Agents panel (`/api/agentSignIn`).
 //!
 //! CDXC:Onboarding 2026-11-11 DECISION:
-//! User, on the first-run page (step 15, the agent is missing or signed out), picked "Check install and sign-in during setup": the Agents panel checks that the chosen agent is installed and signed in, says so, and offers the sign-in when it is not, so the first message does not end on a "Sign in to Claude" card. This reads the CLI's own status command (`claude auth status --json`, `codex login status`, `cursor-agent status`, `agy models`) and runs its own login command (`claude auth login`, `codex login`, `cursor-agent login`, `agy acp --login`), whose sign-in page the panel opens; Ghostex never keeps the credential, and a code the page shows goes straight into the login (`send_code`). Agents without a status command answer `signedIn: null` (unknown) and the panel says nothing about them.
+//! User, on the first-run page (step 15, the agent is missing or signed out), picked "Check install and sign-in during setup": the Agents panel checks that the chosen agent is installed and signed in, says so, and offers the sign-in when it is not, so the first message does not end on a "Sign in to Claude" card. This reads the CLI's own status command (`claude auth status --json`, `codex login status`, `agy models`) and runs its own login command (`claude auth login`, `codex login`, `agy acp --login`), whose sign-in page the panel opens; Ghostex never keeps the credential, and a code the page shows goes straight into the login (`send_code`). Agents without a status command answer `signedIn: null` (unknown) and the panel says nothing about them.
 //! WHY: the status read is its own call, not a field of `/api/readAgentHookStatus`: that read runs before every agent launch and takes milliseconds, while a CLI status command can take seconds.
-//! SEE-ALSO: apps/desktop/src/app/window/onboarding/agents.rs (the panel), accounts/default_login.rs (the same `claude auth status` read for cswap's default login), accounts/setup.rs (Settings > Accounts' sign-in of a saved account, which this does not touch).
+//! SEE-ALSO: apps/desktop/src/app/window/onboarding/sign_in.rs (the panel), accounts/default_login.rs (the same `claude auth status` read for cswap's default login), accounts/setup.rs (Settings > Accounts' sign-in of a saved account, which this does not touch).
 
 use std::{
     collections::HashMap,
@@ -75,6 +75,37 @@ pub(crate) struct Start {
     /// ([`IfSignedIn`]).
     pub(crate) if_signed_in: IfSignedIn,
     pub(crate) after_sign_in: Option<AfterSignIn>,
+    /// The person pressed Sign in on another device than this computer (a paired phone, or the
+    /// owner's other desktop): its browser does the signing in ([`Kind`]).
+    pub(crate) from_another_device: bool,
+    /// From another device, Codex's usual sign-in instead of its code sign-in ("Sign in another
+    /// way"): the device pastes the address its last page tried to load.
+    pub(crate) codex_browser: bool,
+}
+
+/// What the person does on the sign-in page, and what the card takes back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// The page finishes by itself on this computer (a localhost return), or polls.
+    Browser,
+    /// The page ends on a code to paste back (Antigravity, Claude Code's printed link).
+    Code,
+    /// Codex's code sign-in: the card shows a one-time code to enter on the page.
+    DeviceCode,
+    /// Codex's usual sign-in finished from another device: the card takes the address of the page
+    /// it ended on (agent_sign_in_address.rs).
+    Address,
+}
+
+impl Kind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Browser => "browser",
+            Self::Code => "code",
+            Self::DeviceCode => "deviceCode",
+            Self::Address => "address",
+        }
+    }
 }
 
 impl Start {
@@ -84,6 +115,8 @@ impl Start {
             switching: false,
             if_signed_in: IfSignedIn::Start,
             after_sign_in: None,
+            from_another_device: false,
+            codex_browser: false,
         }
     }
 }
@@ -147,8 +180,7 @@ fn commands(agent_id: &str) -> Option<SignInCommands> {
             takes_code: true,
             status_asks_account: false,
         },
-        // `codex login` finishes on a localhost page on this computer and `cursor-agent login`
-        // polls its page: neither takes a pasted code.
+        // `codex login` finishes on a localhost page on this computer and takes no pasted code.
         "codex" => SignInCommands {
             executable: "codex",
             status: &["login", "status"],
@@ -156,10 +188,19 @@ fn commands(agent_id: &str) -> Option<SignInCommands> {
             takes_code: false,
             status_asks_account: false,
         },
-        "cursor" => SignInCommands {
-            executable: "cursor-agent",
-            status: &["status"],
+        // CDXC:AgentProviders 2026-12-08 DECISION: Q916 (every Native agent gets the sign-in card). `grok login` (grok 1.0.100: "Sign in to Grok") prints its auth.x.ai page and finishes on a loopback page on this computer, like `codex login`, so it takes no pasted code here (its "Paste the URL here" fallback is for a browser elsewhere). `grok` has no status command: `grok models` prints "You are not authenticated." when signed out, and exits 0 either way.
+        "grok" => SignInCommands {
+            executable: "grok",
+            status: &["models"],
             login: &["login"],
+            takes_code: false,
+            status_asks_account: false,
+        },
+        // CDXC:AgentProviders 2026-12-14 DECISION: Q1508 ("Yes, like Claude and Codex", one account per computer for every agent but Claude and Codex: "i just want to manage logging in using their cli basically if user isn't logged in already"). Settings › Accounts' Add account signs the Copilot CLI in with its own device sign-in, `copilot login --device-code` (Copilot CLI 1.0.121): it prints "To authenticate, visit https://github.com/login/device and enter code XXXX-XXXX", waits, and exits once the code is entered on GitHub; the step shows that code. It has no status command: whether it is signed in is read from its own state file (agent_sign_in_copilot.rs), so `status` is never run.
+        "copilot" => SignInCommands {
+            executable: "copilot",
+            status: &[],
+            login: &["login", "--device-code"],
             takes_code: false,
             status_asks_account: false,
         },
@@ -193,6 +234,55 @@ pub(crate) fn takes_code(agent_id: &str) -> bool {
     commands(agent_id).is_some_and(|commands| commands.takes_code)
 }
 
+/// The login a start runs: its kind, its arguments, and whether the browser it would open on this
+/// computer is turned off (the person signs in on the device that asked).
+///
+/// CDXC:AgentProviders 2026-12-12 DECISION: User picked "That, plus a code sign-in for Codex" (Q1436) after Sign in on their MacBook for a chat on their Arch PC dead-ended: a sign-in pressed on another device than the computer is finished in that device's browser. Antigravity and Claude Code end on a code the device pastes back (Claude's own browser opener is turned off with `BROWSER=true`, as Settings › Accounts does); Codex, whose usual page returns to this computer's localhost, runs its code sign-in (`codex login --device-auth`), whose one-time code the card shows, and "Sign in another way" runs the usual one with the last page's address pasted back (agent_sign_in_address.rs, Q1438).
+fn login_for(
+    agent_id: &str,
+    commands: &SignInCommands,
+    how: &Start,
+) -> (Kind, Vec<&'static str>, bool) {
+    let mut arguments = commands.login.to_vec();
+    match agent_id {
+        "codex" if how.from_another_device && how.codex_browser => (Kind::Address, arguments, true),
+        "codex" if how.from_another_device => {
+            arguments.push("--device-auth");
+            (Kind::DeviceCode, arguments, false)
+        }
+        // The code goes on GitHub's page, which Settings opens itself.
+        "copilot" => (Kind::DeviceCode, arguments, true),
+        _ if commands.takes_code => (Kind::Code, arguments, how.from_another_device),
+        _ => (Kind::Browser, arguments, false),
+    }
+}
+
+/// The code a device sign-in printed for the person to enter on the agent's page.
+fn device_code(agent_id: &str, screen: &str) -> Option<String> {
+    if agent_id == "copilot" {
+        crate::agent_sign_in_copilot::user_code(screen)
+    } else {
+        one_time_code(screen)
+    }
+}
+
+/// The one-time code a Codex code sign-in prints after "Enter this one-time code" (`ABCD-12345`).
+fn one_time_code(screen: &str) -> Option<String> {
+    let after = &screen[screen.find("one-time code")? + "one-time code".len()..];
+    after
+        .split_whitespace()
+        .take(12)
+        .map(|word| word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-'))
+        .find(|word| {
+            (7..=20).contains(&word.len())
+                && word.contains('-')
+                && word
+                    .chars()
+                    .all(|c| c == '-' || c.is_ascii_uppercase() || c.is_ascii_digit())
+        })
+        .map(str::to_string)
+}
+
 /// The login terminal's input, shared by the thread that answers the terminal's queries and
 /// [`send_code`].
 type LoginInput = Arc<Mutex<Box<dyn std::io::Write + Send>>>;
@@ -217,8 +307,12 @@ struct SignIn {
     timed_out: bool,
     /// The login terminal's input, while the login runs.
     input: Option<LoginInput>,
-    /// This sign-in's login takes the page's code (`takes_code` of its agent's commands).
+    /// This sign-in's login takes the page's code (`takes_code` of its agent's commands), or the
+    /// address of its last page ([`Kind::Address`]).
     takes_code: bool,
+    kind: Kind,
+    /// Codex's code sign-in: the one-time code to enter on its page.
+    user_code: Option<String>,
     /// The code went to the login: one per sign-in, since the link that made it is spent.
     code_sent: bool,
     /// What the login's screen said after the code, as one of Ghostex's fixed reasons.
@@ -400,6 +494,24 @@ pub(crate) fn dispatch(
         .to_string();
     let home = state.paths.home_dir.clone();
     let operation = params.get("operation").and_then(Value::as_str);
+    // Copilot's sign-in shows a code to enter on GitHub, which only Settings › Accounts' Add
+    // account draws (accounts/usage_only/cli_login.rs): setup's panel keeps answering "can't tell"
+    // for it, as before Copilot had a sign-in here.
+    if agent_id == "copilot" {
+        return match operation {
+            Some("status" | "check" | "cancel") => Ok(json!({
+                "agentId": agent_id,
+                "signedIn": null,
+                "signingIn": false,
+                "signInUrl": null,
+                "signInFailed": false,
+                "needsUpdate": null,
+            })),
+            _ => Err(bad(
+                "Sign Copilot in from Settings > Accounts > Add account.",
+            )),
+        };
+    }
     // The private profile answers for itself first: off, or on a computer that cannot run it,
     // nothing is started or made (`profile_answer`).
     if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT {
@@ -454,6 +566,26 @@ pub(crate) const SIGN_IN_OPEN: &str = "A sign-in is open. Finish or cancel it fi
 pub(crate) fn start_antigravity_from_settings(home: &Path, how: Start) -> Result<bool, String> {
     antigravity_ready_to_sign_in(home)?;
     start(home, "antigravity", how).map_err(|error| error.message)
+}
+
+/// Settings › Accounts' Add account (accounts/usage_only/cli_login.rs): the agent's sign-in on the
+/// computer's own login, as `/api/agentSignIn` answers it.
+pub(crate) fn accounts_status(home: &Path, agent_id: &str, now: bool) -> Value {
+    status_reading(home, agent_id, now, false)
+}
+
+/// Settings › Accounts' Add account: runs the agent CLI's own login when the CLI reads signed out,
+/// or follows the one that already runs. `Ok(true)` when it reads signed in and nothing started.
+pub(crate) fn start_from_accounts(home: &Path, agent_id: &str) -> Result<bool, String> {
+    let mut how = Start::from(Origin::Settings);
+    if is_antigravity(agent_id) {
+        how.if_signed_in = IfSignedIn::Finish;
+        return start_antigravity_from_settings(home, how);
+    }
+    if reading(home, agent_id, true).signed_in == Some(true) {
+        return Ok(true);
+    }
+    start(home, agent_id, how).map_err(|error| error.message)
 }
 
 /// A running Switch Google account's page and the id its code answers, taken out of a status
@@ -704,7 +836,7 @@ fn sign_in_current(agent_id: &str, id: u64) -> bool {
 /// its threads compare), two status calls at once both ran agy (a lock now holds the read, and a
 /// call that waited reuses the reading made meanwhile), and nothing made the read at login exit
 /// (the exit now drops the kept reading unless it already says signed in).
-/// Claude Code, Codex and Cursor read a local status and are read every time, as before.
+/// Claude Code and Codex read a local status and are read every time, as before.
 fn reading(home: &Path, agent_id: &str, now: bool) -> Reading {
     let asks_account = commands(agent_id).is_some_and(|commands| commands.status_asks_account);
     if !asks_account {
@@ -801,6 +933,8 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
             .filter(|sign_in| sign_in.finished.is_none())
             .map(|sign_in| Running {
                 url: sign_in.url.clone(),
+                kind: sign_in.kind,
+                user_code: sign_in.user_code.clone(),
                 code_sent: sign_in.code_sent,
                 public_id: sign_in.public_id.clone(),
                 origin: sign_in.origin,
@@ -871,14 +1005,16 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
         }
     };
     let signing_in = running.is_some() && (switching || signed_in != Some(true));
-    let (url, code_sent, sign_in_id, origin) = match running {
+    let (url, code_sent, sign_in_id, origin, kind, user_code) = match running {
         Some(running) => (
             running.url,
             running.code_sent,
             Some(running.public_id),
             Some(running.origin.as_str()),
+            Some(running.kind),
+            running.user_code,
         ),
-        None => (None, false, None, None),
+        None => (None, false, None, None, None, None),
     };
     // Every field after `needsUpdate` is newer than the 11.2.1 phones, which read none of them.
     // `signInError` is one of Ghostex's fixed sentences ([`CodeFailure`], [`SWITCH_KEPT_ACCOUNT`]),
@@ -908,12 +1044,17 @@ fn status_reading(home: &Path, agent_id: &str, now: bool, saved_account: bool) -
         "endedSignInId": failed.then_some(ended_id).flatten(),
         // The sign-in that ended failed was Switch Google account ([`hide_switch_from_phone`]).
         "switchEnded": failed && ended_switch,
+        // What the person does on the page ([`Kind`]) and Codex's one-time code for it.
+        "signInKind": signing_in.then(|| kind.map(Kind::as_str)).flatten(),
+        "userCode": signing_in.then_some(user_code).flatten(),
     })
 }
 
 /// A running sign-in as a status read sees it.
 struct Running {
     url: Option<String>,
+    kind: Kind,
+    user_code: Option<String>,
     code_sent: bool,
     public_id: String,
     origin: Origin,
@@ -932,6 +1073,9 @@ pub(crate) enum ChatSignIn {
         url: Option<String>,
         takes_code: bool,
         checking: bool,
+        /// [`Kind::as_str`] of the running login, and Codex's one-time code.
+        kind: Option<String>,
+        user_code: Option<String>,
     },
     /// The login ended still signed out: stopped at the time limit, or it failed or was closed.
     /// `code_failure`: it ended after its code, and why.
@@ -947,8 +1091,13 @@ pub(crate) enum ChatSignIn {
 /// nothing was started, `Ok(false)` once a login runs (a new one, or the one already running). An
 /// agy too old for Ghostex is not signed in to: the error is the update instruction.
 ///
-/// CDXC:Security 2026-12-01 WHY: a chat card's Sign in only signs in a signed-out agent and never joins Switch Google account. Antigravity's is read fresh under the start lock before a new login starts (the kept reading can be minutes old while a sign-in runs): signed in ends the card signed in, unreadable is refused. Claude Code, Codex and Cursor read a local status, every time.
-pub(crate) fn chat_start(home: &Path, agent_id: &str) -> Result<bool, String> {
+/// CDXC:Security 2026-12-01 WHY: a chat card's Sign in only signs in a signed-out agent and never joins Switch Google account. Antigravity's is read fresh under the start lock before a new login starts (the kept reading can be minutes old while a sign-in runs): signed in ends the card signed in, unreadable is refused. Claude Code and Codex read a local status, every time.
+pub(crate) fn chat_start(
+    home: &Path,
+    agent_id: &str,
+    from_another_device: bool,
+    codex_browser: bool,
+) -> Result<bool, String> {
     // Only `agy --version` here: whether agy is signed in is read once, under the start lock.
     if agent_id == "antigravity" {
         antigravity_ready_to_sign_in(home)?;
@@ -956,6 +1105,8 @@ pub(crate) fn chat_start(home: &Path, agent_id: &str) -> Result<bool, String> {
         return Err(message);
     }
     let mut how = Start::from(Origin::Chat);
+    how.from_another_device = from_another_device;
+    how.codex_browser = codex_browser;
     if agent_id == "antigravity" {
         how.if_signed_in = IfSignedIn::Finish;
     } else if chat_signed_in(home, agent_id) == Some(true) {
@@ -1012,6 +1163,7 @@ pub(crate) fn send_code(
             return Err(error);
         }
     }
+    let pasted = code;
     let code = code_from_paste(agent_id, code);
     if code.is_empty() {
         return Err(bad("Paste the code from the sign-in page."));
@@ -1059,6 +1211,29 @@ pub(crate) fn send_code(
             .input
             .clone()
             .ok_or_else(|| bad("This sign-in has stopped. Start it again."))?;
+        // Codex's usual page finished elsewhere: its last page's address goes to the login's own
+        // listener, never into its terminal (agent_sign_in_address.rs).
+        if sign_in.kind == Kind::Address {
+            let page = sign_in.url.clone().unwrap_or_default();
+            let address =
+                crate::agent_sign_in_address::address_to_deliver(pasted, &page).map_err(bad)?;
+            sign_in.code_sent = true;
+            let (id, number) = (agent_id.to_string(), sign_in.id);
+            std::thread::spawn(move || {
+                if crate::agent_sign_in_address::deliver(&address).is_err() {
+                    let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(sign_in) =
+                        sign_ins.get_mut(&id).filter(|sign_in| sign_in.id == number)
+                    {
+                        sign_in.failure = Some(CodeFailure::Refused);
+                        if let Some(mut killer) = sign_in.killer.take() {
+                            let _ = killer.kill();
+                        }
+                    }
+                }
+            });
+            return Ok(());
+        }
         sign_in.code_sent = true;
         input
     };
@@ -1121,6 +1296,12 @@ pub(crate) fn chat_progress(home: &Path, agent_id: &str) -> ChatSignIn {
                 .flatten(),
             takes_code: status["takesCode"] == true,
             checking: status["codeSent"] == true,
+            kind: (!switching)
+                .then(|| status["signInKind"].as_str().map(str::to_string))
+                .flatten(),
+            user_code: (!switching)
+                .then(|| status["userCode"].as_str().map(str::to_string))
+                .flatten(),
         }
     } else if status["signInFailed"] == true {
         ChatSignIn::Ended {
@@ -1174,6 +1355,10 @@ pub(crate) fn read_signed_in(home: &Path, agent_id: &str) -> Option<bool> {
     }
     let commands = commands(agent_id)?;
     let executable = crate::accounts::helpers::probe_executable(home, commands.executable)?;
+    // No status command: the CLI's own state file says who is signed in.
+    if agent_id == "copilot" {
+        return Some(crate::agent_sign_in_copilot::signed_in(home));
+    }
     let mut command = crate::platform::process::background_command(executable);
     command
         .args(commands.status)
@@ -1210,8 +1395,15 @@ fn parse_status(agent_id: &str, success: bool, text: &str) -> Option<bool> {
                 success.then_some(true)
             }
         }
+        "grok" => {
+            if text.to_ascii_lowercase().contains("not authenticated") {
+                Some(false)
+            } else {
+                success.then_some(true)
+            }
+        }
         // `codex login status` prints "Logged in using …" and exits 0, or "Not logged in" and 1.
-        "codex" | "cursor" => {
+        "codex" => {
             let lower = text.to_ascii_lowercase();
             if lower.contains("not logged in") || lower.contains("not authenticated") {
                 Some(false)
@@ -1257,7 +1449,7 @@ fn output_within(mut command: std::process::Command, limit: Duration) -> Option<
 /// hands it to the running one when that has none. Switch Google account is refused while one runs
 /// ([`SIGN_IN_OPEN`]); no other start joins a running Switch, which stays the computer Settings'
 /// ([`SWITCH_ON_COMPUTER`]); and any start is refused while the other Antigravity sign-in runs.
-fn reuse_running(agent_id: &str, how: &mut Start) -> Result<bool, DomainStateError> {
+fn reuse_running(agent_id: &str, how: &mut Start, kind: Kind) -> Result<bool, DomainStateError> {
     let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
     if other_antigravity(agent_id).is_some_and(|other| {
         sign_ins
@@ -1279,6 +1471,11 @@ fn reuse_running(agent_id: &str, how: &mut Start) -> Result<bool, DomainStateErr
     if running.switching {
         return Err(bad(SWITCH_ON_COMPUTER));
     }
+    // A device that can't finish the running login (a Codex page returning to this computer, or
+    // the code sign-in after "Sign in another way") starts its own, which replaces it.
+    if running.kind != kind && (running.kind == Kind::Browser || kind == Kind::Address) {
+        return Ok(false);
+    }
     if running.after_sign_in.is_none() {
         running.after_sign_in = how.after_sign_in.take();
     }
@@ -1294,11 +1491,12 @@ fn start(home: &Path, agent_id: &str, mut how: Start) -> Result<bool, DomainStat
         commands(agent_id).ok_or_else(|| bad("Ghostex can't sign in to this agent from here."))?;
     let executable = crate::accounts::helpers::probe_executable(home, commands.executable)
         .ok_or_else(|| bad(format!("{} isn't installed yet.", commands.executable)))?;
-    let (arguments, takes_code) = (commands.login, commands.takes_code);
+    let (kind, arguments, browser_off) = login_for(agent_id, &commands, &how);
+    let takes_code = matches!(kind, Kind::Code | Kind::Address);
     // Held until this sign-in is the agent's, so a start at the same moment reuses it.
     let lock = start_lock(agent_id);
     let starting = lock.lock().unwrap_or_else(|e| e.into_inner());
-    if reuse_running(agent_id, &mut how)? {
+    if reuse_running(agent_id, &mut how, kind)? {
         return Ok(false);
     }
     if how.if_signed_in == IfSignedIn::Finish && !signed_out_now(home, agent_id)? {
@@ -1314,6 +1512,9 @@ fn start(home: &Path, agent_id: &str, mut how: Start) -> Result<bool, DomainStat
     }
     command.cwd(home);
     command.env("TERM", "xterm-256color");
+    if browser_off {
+        command.env("BROWSER", "true");
+    }
     command.env_remove("CLAUDE_CONFIG_DIR");
     command.env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR");
     command.env_remove("CODEX_HOME");
@@ -1375,6 +1576,8 @@ fn start(home: &Path, agent_id: &str, mut how: Start) -> Result<bool, DomainStat
             timed_out: false,
             input: Some(input.clone()),
             takes_code,
+            kind,
+            user_code: None,
             code_sent: false,
             failure: None,
             origin: how.origin,
@@ -1409,7 +1612,10 @@ fn start(home: &Path, agent_id: &str, mut how: Start) -> Result<bool, DomainStat
                 let _ = input.write_all(&replies);
             }
             let screen = terminal.text();
-            let url = sign_in_url(&reader_id, &screen);
+            let url = sign_in_url(&reader_id, &screen, kind);
+            let user_code = (kind == Kind::DeviceCode)
+                .then(|| device_code(&reader_id, &screen))
+                .flatten();
             let screen_before = std::mem::replace(&mut last_screen, screen.clone());
             let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
             let Some(sign_in) = sign_ins
@@ -1428,6 +1634,9 @@ fn start(home: &Path, agent_id: &str, mut how: Start) -> Result<bool, DomainStat
                 if longer {
                     sign_in.url = Some(url);
                 }
+            }
+            if user_code.is_some() && sign_in.user_code.is_none() {
+                sign_in.user_code = user_code;
             }
             // After the code, only which of Ghostex's fixed reasons the new lines give is kept.
             if sign_in.code_sent {
@@ -1598,14 +1807,15 @@ fn stop(agent_id: &str) {
 }
 
 /// The first sign-in page the login printed, on a host that belongs to the agent's maker.
-fn sign_in_url(agent_id: &str, output: &str) -> Option<String> {
+fn sign_in_url(agent_id: &str, output: &str, kind: Kind) -> Option<String> {
     // Each agent's own sign-in page only: an agent may print other makers' links first (agy
     // starts the MCP servers of the user's own config).
     let google = is_antigravity(agent_id);
     let hosts: &[&str] = match agent_id {
         "claude" => &["claude.com", "claude.ai", "anthropic.com"],
         "codex" => &["openai.com", "chatgpt.com"],
-        "cursor" => &["cursor.com"],
+        "grok" => &["x.ai"],
+        "copilot" => &["github.com"],
         _ => &[],
     };
     output.split_whitespace().find_map(|word| {
@@ -1619,6 +1829,14 @@ fn sign_in_url(agent_id: &str, output: &str) -> Option<String> {
             return (host == "accounts.google.com"
                 && url.query_pairs().any(|(key, _)| key == "state"))
             .then(|| candidate.to_string());
+        }
+        // Codex's usual page, finished from another device: only a whole one, which names where
+        // it returns to and its `state` (agent_sign_in_address.rs).
+        if kind == Kind::Address
+            && !(crate::agent_sign_in_address::takes_address(candidate)
+                && url.query_pairs().any(|(key, _)| key == "state"))
+        {
+            return None;
         }
         hosts
             .iter()
@@ -1641,7 +1859,7 @@ mod tests {
             .iter()
             .all(|wait| Duration::from_secs(*wait) <= ACCOUNT_CHECK_FRESH_FOR));
         assert!(commands("antigravity").is_some_and(|commands| commands.status_asks_account));
-        for agent in ["claude", "codex", "cursor"] {
+        for agent in ["claude", "codex"] {
             assert!(commands(agent).is_some_and(|commands| !commands.status_asks_account));
         }
     }

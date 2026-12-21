@@ -85,40 +85,42 @@ fn a_starred_or_running_older_fable_stays_in_legacy_models() {
     assert_eq!(
         claude_rows(&document, &favorites, "fable", false),
         [
-            "Opus 5.5 ⌥1 ★",
+            "Opus 5.6 ⌥1 ★",
             "Fable 5.2 ⌥2",
-            "Sonnet 5.5 ⌥3",
+            "Sonnet 5.6 ⌥3",
             "Haiku 5.5 ⌥4",
-            "Legacy models (9)",
+            "Legacy models (11)",
         ]
     );
     assert_eq!(
         claude_rows(&document, &[], "opus[1m]", false),
         [
             "Fable 5.2 ⌥1",
-            "Opus 5.5 ⌥2",
-            "Sonnet 5.5 ⌥3",
+            "Opus 5.6 ⌥2",
+            "Sonnet 5.6 ⌥3",
             "Haiku 5.5 ⌥4",
-            "Legacy models (9)",
+            "Legacy models (11)",
         ]
     );
     assert_eq!(
         claude_rows(&document, &favorites, "fable", true),
         [
-            "Opus 5.5 ⌥1 ★",
+            "Opus 5.6 ⌥1 ★",
             "Fable 5.2 ⌥2",
-            "Sonnet 5.5 ⌥3",
+            "Sonnet 5.6 ⌥3",
             "Haiku 5.5 ⌥4",
             "Fable 5.1 ⌥5 ★ legacy",
             "Fable 5 ⌥6 legacy",
-            "Opus 5 ⌥7 legacy",
-            "Opus 4.8 ⌥8 legacy",
-            "Opus 4.7 ⌥9 legacy",
+            "Opus 5.5 ⌥7 legacy",
+            "Opus 5 ⌥8 legacy",
+            "Opus 4.8 ⌥9 legacy",
+            "Opus 4.7 legacy",
             "Opus 4.6 legacy",
+            "Sonnet 5.5 legacy",
             "Sonnet 5 legacy",
             "Sonnet 4.6 legacy",
             "Haiku 4.5 legacy",
-            "Legacy models (9)",
+            "Legacy models (11)",
         ]
     );
 }
@@ -138,20 +140,22 @@ fn a_new_fable_moves_the_last_one_into_legacy_models() {
         claude_rows(&document, &[], "opus[1m]", true),
         [
             "Fable 6 ⌥1",
-            "Opus 5.5 ⌥2",
-            "Sonnet 5.5 ⌥3",
+            "Opus 5.6 ⌥2",
+            "Sonnet 5.6 ⌥3",
             "Haiku 5.5 ⌥4",
             "Fable 5.2 ⌥5 legacy",
             "Fable 5.1 ⌥6 legacy",
             "Fable 5 ⌥7 legacy",
-            "Opus 5 ⌥8 legacy",
-            "Opus 4.8 ⌥9 legacy",
+            "Opus 5.5 ⌥8 legacy",
+            "Opus 5 ⌥9 legacy",
+            "Opus 4.8 legacy",
             "Opus 4.7 legacy",
             "Opus 4.6 legacy",
+            "Sonnet 5.5 legacy",
             "Sonnet 5 legacy",
             "Sonnet 4.6 legacy",
             "Haiku 4.5 legacy",
-            "Legacy models (10)",
+            "Legacy models (12)",
         ]
     );
 }

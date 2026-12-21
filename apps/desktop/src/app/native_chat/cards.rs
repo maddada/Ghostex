@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 pub(super) const TITLE_ROW_GAP: f32 = 10.0;
 
 /// What a one-line card's title keeps on its row ([`SingleLineCard::title_fit`]).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct TitleFit {
     pub show_time: bool,
     pub show_marks: bool,
@@ -16,14 +16,20 @@ pub(super) struct TitleFit {
 
 /// Records a one-line card's title width as painted, under `key` in `rooms` (unscaled), with
 /// `time_room` added back while the time shows, so [`SingleLineCard::title_fit`] reads the room
-/// the title has with the time stepped aside. A new width redraws the chat once. It goes inside
-/// the title, which must be `relative`.
+/// the title has with the time stepped aside. Redraws `notify_target` only when the resulting
+/// [`TitleFit`] differs from `drawn_fit`, avoiding per-row invalidation storms while scrolling.
+/// It goes inside the title, which must be `relative`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn title_room_probe(
     rooms: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     key: String,
     time_room: f32,
+    lead: f32,
+    time: f32,
+    marks: f32,
+    drawn_fit: TitleFit,
     s: f32,
-    chat: gpui::EntityId,
+    notify_target: gpui::EntityId,
 ) -> AnyElement {
     gpui::canvas(
         move |bounds, _, cx| {
@@ -31,7 +37,10 @@ pub(super) fn title_room_probe(
             let mut rooms = rooms.borrow_mut();
             if rooms.get(&key).is_none_or(|was| (was - room).abs() > 0.5) {
                 rooms.insert(key.clone(), room);
-                cx.notify(chat);
+                let next = SINGLE_LINE_CARD.title_fit(Some(room), lead, time, marks);
+                if next != drawn_fit {
+                    cx.notify(notify_target);
+                }
             }
         },
         |_, _, _, _| {},
@@ -44,6 +53,14 @@ pub(super) fn title_room_probe(
 /// The fill a pressable card, or the pressable header of one, takes under the pointer.
 pub(super) fn card_hover_fill(p: &ChatAppearance) -> Hsla {
     p.foreground.opacity(0.04)
+}
+
+/// A one-line card's header, folded or open: every corner rounded, so its hover wash reads as one
+/// rounded row above the opened body rather than the top of a box.
+///
+/// CDXC:SessionChat 2026-12-08 DECISION: User, of an opened "Message to …" card's hover: "make this rounded from 4 corners when hovered (it's not a card header anymore like before)". Since the cards lost their box (the 2026-12-05 decision on `SingleLineCard::shell`) every one-line card's header rounds all four corners while open too. The phone matches (singleLineCard.tsx `SINGLE_LINE_HEADER_RADIUS`).
+pub(super) fn header_corners<E: Styled>(header: E, p: &ChatAppearance) -> E {
+    header.rounded(px((SINGLE_LINE_CARD.radius - 1.0).max(0.0) * p.scale))
 }
 
 /// `packages/gx-chat-core/visual/single-line-card.json`, in unscaled pixels.
@@ -153,7 +170,7 @@ impl SingleLineCard {
     /// hover wash takes. Its border stays one transparent scaled pixel, which `header_height`
     /// leaves room for, so a card is as tall as before it lost its box.
     ///
-    /// CDXC:SessionChat 2026-12-05 DECISION: User, of the cards under "Working" (Edited 1 file, 5 tool calls, Message to "…") at 44px with a 28px icon tile and about 9px between them while the tool calls inside a group were already compact: "i want these to be more compact please ... i see that the tool calls inside are compact enough basically but i want the outer ones to be just as compact basically ... and we need this to apply on phone too". Picked on the options page (arch-pm pages/compact-tool-cards.html): C1 "slim" (Option 1, Slim cards: the inner rows' 36px height, their 22px tile and 14px text, cards 4px apart on an opened line's rail, `RAIL_ROW_GAP` in quiet_view.rs), C2 "without bg" (no fill and no border; an opened card's body sits indented under its header with a thin hairline on its left, `open_body`, so it is still clear what belongs to it; the header keeps the usual hover wash) and C3 "phone same". Every one-line card takes it, keeping the 2026-10-18 rule that they all look alike; the relayed approval keeps its box (`boxed_shell`), as the notices and approvals keep theirs. Supersedes the 44px height, 28px tile, fill and hairline of the 2026-10-18 decision below. The phone matches (singleLineCard.tsx `singleLineShell`).
+    /// CDXC:SessionChat 2026-12-05 DECISION: User, of the cards under "Working" (Edited 1 file, 5 tool calls, Message to "…") at 44px with a 28px icon tile and about 9px between them while the tool calls inside a group were already compact: "i want these to be more compact please ... i see that the tool calls inside are compact enough basically but i want the outer ones to be just as compact basically ... and we need this to apply on phone too". Picked on the options page (arch-pm pages/compact-tool-cards.html): C1 "slim" (Option 1, Slim cards: the inner rows' 36px height, their 22px tile and 14px text, cards 4px apart on an opened line's rail, `RAIL_ROW_GAP` in quiet_view.rs), C2 "without bg" (no fill and no border; an opened card's body sits indented under its header with a thin hairline on its left, `open_body`, so it is still clear what belongs to it; the header keeps the usual hover wash) and C3 "phone same". Every one-line card takes it, keeping the 2026-10-18 rule that they all look alike; waiting approvals keep their box. Supersedes the 44px height, 28px tile, fill and hairline of the 2026-10-18 decision below. The phone matches (singleLineCard.tsx `singleLineShell`).
     pub(super) fn shell<E: Styled>(&self, element: E, p: &ChatAppearance) -> E {
         element
             .rounded(px(self.radius * p.scale))
@@ -162,7 +179,7 @@ impl SingleLineCard {
     }
 
     /// The shell with its box: the input tone's fill and the hairline, for a one-line card that
-    /// waits on the reader (the relayed approval) and keeps standing out from the work around it.
+    /// waits on the reader (the workflow card) and keeps standing out from the work around it.
     pub(super) fn boxed_shell<E: Styled>(&self, element: E, p: &ChatAppearance) -> E {
         element
             .rounded(px(self.radius * p.scale))
@@ -535,7 +552,7 @@ impl NativeChatView {
             .flex_col()
             .border_1()
             .border_color(p.input_border)
-            .rounded(px(12.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
             // CDXC:SessionChat 2026-09-18 WHY:
             // GPUI overflow masks are rectangular, so a square child fill leaked beyond the status card's rounded corners.
             // Paint the outer tone on the rounded shell and round only the inset panel's top corners when a footer supplies the bottom tone.
@@ -554,7 +571,10 @@ impl NativeChatView {
                     .py(px(12.0 * s))
                     .when(has_actions, |panel| {
                         panel
-                            .rounded_t(px((12.0 * s - 1.0).max(0.0)))
+                            .rounded_t(px((crate::app::window::native_modal_kit::UI_RADIUS_PANEL
+                                * s
+                                - 1.0)
+                                .max(0.0)))
                             .bg(panel_color)
                     })
                     .child(header)

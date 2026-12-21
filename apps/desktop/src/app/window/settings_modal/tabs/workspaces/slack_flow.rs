@@ -237,11 +237,14 @@ impl WorkspacesTab {
             ));
             rows.push(self.instructions_row(p, workspace_id, locked, window, cx));
         }
-        let title = if workspace_name.is_empty() {
-            "Team flow".to_string()
-        } else {
-            format!("{workspace_name} · Team flow")
-        };
+        // Broadcast mode leaves the Slack workspace's name out (CDXC:ScreenshotMode 2026-12-16 in
+        // app/screenshot_mode.rs).
+        let title =
+            if workspace_name.is_empty() || crate::app::screenshot_mode::screenshot_mode_on() {
+                "Team flow".to_string()
+            } else {
+                format!("{workspace_name} · Team flow")
+            };
         settings_section(
             p,
             title,

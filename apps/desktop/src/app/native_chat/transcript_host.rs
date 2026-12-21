@@ -2,13 +2,12 @@
 //! composer reuses the rows instead of laying every visible one out again.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
-    WeakEntity, Window, div, list, px,
+    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, list, px,
 };
 
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
-use crate::app::helpers::indicator_animation;
 
 /// CDXC:SessionChat 2026-09-23 WHY:
 /// gpui renders a notified view whole, and a view's redraw dirties its ancestors, so the working strip's pulse, the compaction bar, the composer tween and every spinner in the chat chrome re-laid out the whole transcript per frame; that is what kept the indicators throttled to seven frames per second and made them step.
@@ -26,7 +25,7 @@ impl Render for TranscriptHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.chat.upgrade() {
             Some(chat) => chat.update(cx, |chat, cx| {
-                self.drawn_inset = chat.transcript_inset;
+                self.drawn_inset = chat.transcript_bottom_pad();
                 chat.render_transcript_body(window, cx)
             }),
             None => div().into_any_element(),
@@ -50,15 +49,30 @@ impl NativeChatView {
                     && self.list.item_is_below_viewport(row) != Some(true)
             });
         }
-        let p = ChatAppearance::current(&self.snapshot).on_window_glass(
+        let p = ChatAppearance::current_with_glass(
+            &self.snapshot,
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
+        self.transcript_appearance = Some(p.clone());
         let content = if self.list.item_count() == 0 {
             let state = self.snapshot.clone();
             if self.transcript_loading_stage(&state).is_some() {
                 return self.render_loading_hold(&state, &p, cx);
             }
-            self.render_empty_transcript_region(&state, &p, cx)
+            /*
+            CDXC:SessionChat 2026-12-09 WHY:
+            The welcome (Ask Ghostex AI's card, a new chat's tips) is centred in the room above the chat box and never shrinks, and nothing clipped it: when the box's stack grew (an error card, the chat extension slot strip) or the pane was short, its prompt cards drew down over the stack, which looked like the chat box and its cards left over from another chat. It scrolls in its own room instead, centred while it fits.
+            */
+            div()
+                .id("chat-empty-transcript")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .child(self.render_empty_transcript_region(&state, &p, cx))
+                .into_any_element()
         } else {
             let transcript = list(
                 self.list.clone(),
@@ -67,7 +81,7 @@ impl NativeChatView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .pb(px(self.transcript_inset));
+            .pb(px(self.transcript_bottom_pad()));
             self.scrollable_transcript(transcript, cx)
         };
         self.reveal_transcript(
@@ -78,17 +92,49 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .child(content)
+                .child(self.row_detail_sync(cx))
                 .child(self.answer_hold_sync())
                 .child(self.reply_hold_sync()),
             window,
         )
     }
 
+    /// Bottom padding on the transcript `List`: the difference between expanded and collapsed
+    /// composer outer heights when overlaid (so `margin_bottom + pb == expanded_outer_height`,
+    /// keeping zero hidden rows behind a collapsed composer and invariant layout across
+    /// collapse/expand tweens), or the legacy tween inset when drawn as a flex sibling.
+    pub(super) fn transcript_bottom_pad(&self) -> f32 {
+        if self.composer_overlay_active {
+            (self.composer_expanded_outer_height.get() - self.transcript_overlay_margin_bottom())
+                .max(0.0)
+        } else {
+            self.transcript_inset
+        }
+    }
+
+    /// Bottom margin below `TranscriptHost` when overlaid: the collapsed composer's measured outer
+    /// height (falling back to `expanded_outer - collapse_travel` before the first collapse),
+    /// constant across collapse/expand animations.
+    pub(super) fn transcript_overlay_margin_bottom(&self) -> f32 {
+        if self.composer_overlay_active {
+            let expanded = self.composer_expanded_outer_height.get();
+            let collapsed = self.composer_collapsed_outer_height.get();
+            if collapsed > 0.0 {
+                collapsed.min(expanded).max(0.0)
+            } else {
+                (expanded - self.composer_overlay_travel.get()).max(0.0)
+            }
+        } else {
+            0.0
+        }
+    }
+
     /// The cached transcript view, created on the first draw, marked for drawing again when the
     /// chat was notified for this frame by something other than an indicator frame alone, or when
-    /// the composer inset under the rows moved.
+    /// the transcript's bottom padding changed.
     pub(super) fn render_transcript_host(
         &mut self,
+        animation_only: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -102,9 +148,10 @@ impl NativeChatView {
                 })
             })
             .clone();
-        if !indicator_animation::take_animation_only_render(cx.entity_id())
+        let bottom_pad = self.transcript_bottom_pad();
+        if !animation_only
             && (window.view_was_notified(cx.entity_id())
-                || host.read(cx).drawn_inset != self.transcript_inset)
+                || (host.read(cx).drawn_inset - bottom_pad).abs() >= 0.5)
         {
             window.render_view_this_frame(host.entity_id());
         }

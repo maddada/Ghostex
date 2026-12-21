@@ -1,6 +1,9 @@
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, OnceLock,
+    },
     time::Duration,
 };
 
@@ -108,6 +111,13 @@ pub struct GxserverEventHub {
 
 struct EventHubInner {
     broadcast_tx: broadcast::Sender<EventPayload>,
+    /// Events broadcast so far (`change_count`).
+    broadcasts: AtomicU64,
+    /// Events that can change session/project presentation or tray status (`tray_change_count`).
+    tray_changes: AtomicU64,
+    /// Events that can change what `/api/readPresentationSnapshot` returns
+    /// (`presentation_change_count`). High-frequency chat streaming events do not bump this.
+    presentation_changes: AtomicU64,
     pending_renderer_commands: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     renderer_clients: Mutex<VecDeque<RendererClient>>,
     server_id: String,
@@ -146,6 +156,9 @@ impl GxserverEventHub {
         Self {
             inner: Arc::new(EventHubInner {
                 broadcast_tx,
+                broadcasts: AtomicU64::new(0),
+                tray_changes: AtomicU64::new(0),
+                presentation_changes: AtomicU64::new(0),
                 pending_renderer_commands: Mutex::new(HashMap::new()),
                 renderer_clients: Mutex::new(VecDeque::new()),
                 server_id: server_id.into(),
@@ -154,7 +167,36 @@ impl GxserverEventHub {
     }
 
     pub fn broadcast(&self, event: Value) {
+        self.inner.broadcasts.fetch_add(1, Ordering::Relaxed);
+        if event_affects_tray_status(&event) {
+            self.inner.tray_changes.fetch_add(1, Ordering::Relaxed);
+        }
+        if event_affects_presentation_snapshot(&event) {
+            self.inner
+                .presentation_changes
+                .fetch_add(1, Ordering::Relaxed);
+        }
         let _ = self.inner.broadcast_tx.send(event.into());
+    }
+
+    /// How many events were broadcast so far.
+    #[allow(dead_code)]
+    pub(crate) fn change_count(&self) -> u64 {
+        self.inner.broadcasts.load(Ordering::Relaxed)
+    }
+
+    /// How many session/project events that can change what the tray menu shows were broadcast so
+    /// far. High-frequency chat streaming, settings, and unrelated UI events do not bump this,
+    /// keeping `tray::status`'s cache warm while agents stream.
+    pub(crate) fn tray_change_count(&self) -> u64 {
+        self.inner.tray_changes.load(Ordering::Relaxed)
+    }
+
+    /// How many events that can change what `/api/readPresentationSnapshot` returns were broadcast
+    /// so far. Excludes high-frequency `sessionChat*` streaming frames and non-presentation UI
+    /// notifications so the snapshot cache stays warm while agents stream.
+    pub(crate) fn presentation_change_count(&self) -> u64 {
+        self.inner.presentation_changes.load(Ordering::Relaxed)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<EventPayload> {
@@ -345,6 +387,81 @@ impl RendererCommandError {
             message: format!("Timed out waiting {timeout_ms}ms for renderer command {action}."),
         }
     }
+
+    /// True only when no desktop renderer was attached when the command was dispatched
+    /// (never true for a timeout or disconnect while an attached desktop may still be writing).
+    pub fn is_no_renderer(&self) -> bool {
+        self.message == NO_RENDERER_MESSAGE
+    }
+}
+
+/// Whether a broadcast event can change what `/api/trayStatus` reports (working/needsYou/done
+/// counts, project names, or session titles). High-frequency chat stream frames and unrelated UI
+/// or settings notifications return false so the tray cache stays warm while agents stream.
+fn event_affects_tray_status(event: &Value) -> bool {
+    let Some(kind) = event.get("type").and_then(Value::as_str) else {
+        return true;
+    };
+    if kind.starts_with("sessionChat") {
+        return false;
+    }
+    !matches!(
+        kind,
+        "sharedSettingsChanged"
+            | "agentModelCatalogChanged"
+            | "notificationFeedChanged"
+            | "settingsSyncNote"
+            | "sharingChanged"
+            | "connectorsChanged"
+            | "accountMetersChanged"
+            | "cloudBoxesChanged"
+            | "chatExtensionsChanged"
+            | "extensionPanelsChanged"
+            | "customSessionTagsChanged"
+            | "globalSidebarCommandsChanged"
+            | "sidebarProjectCollectionsChanged"
+            | "sidebarSpacesChanged"
+            | "sidebarWorkspacesChanged"
+            | "workspaceGroupsChanged"
+            | "remoteScreenStateChanged"
+            | "remoteScreenApprovalRequested"
+            | "approvalsChanged"
+            | "switchRequest"
+            | "switchRequestChanged"
+            | "rendererCommand"
+            | "rendererCommandResult"
+    )
+}
+
+/// Whether a broadcast event can affect any field in `/api/readPresentationSnapshot` (sessions,
+/// projects, coordinators, spaces, workspaces, collections, custom tags, chat/sidebar extensions,
+/// settings, or daemon lifecycle). High-frequency chat stream frames (`sessionChat*`) and
+/// unrelated notifications return false so the snapshot cache stays warm during streaming.
+fn event_affects_presentation_snapshot(event: &Value) -> bool {
+    let Some(kind) = event.get("type").and_then(Value::as_str) else {
+        return true;
+    };
+    if kind.starts_with("sessionChat") {
+        return false;
+    }
+    !matches!(
+        kind,
+        "agentModelCatalogChanged"
+            | "notificationFeedChanged"
+            | "settingsSyncNote"
+            | "sharingChanged"
+            | "connectorsChanged"
+            | "accountMetersChanged"
+            | "cloudBoxesChanged"
+            | "remoteScreenStateChanged"
+            | "remoteScreenApprovalRequested"
+            | "approvalsChanged"
+            | "approvalRequestsChanged"
+            | "switchRequest"
+            | "switchRequestChanged"
+            | "rendererCommand"
+            | "rendererCommandResult"
+    )
 }
 
 fn now_iso() -> String {

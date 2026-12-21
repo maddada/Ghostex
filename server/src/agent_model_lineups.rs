@@ -1,4 +1,4 @@
-//! The model lineups gxserver reads from the Antigravity, Codex, Cursor and Grok CLIs themselves, which
+//! The model lineups gxserver reads from the Antigravity, Codex and Grok CLIs themselves, which
 //! take those agents' place in the catalog it serves (`agent_model_catalog.rs`).
 //!
 //! CDXC:AgentProviders 2026-10-17 WHY:
@@ -6,9 +6,7 @@
 //! effort flattened into both (`gemini-4-argon-medium`, `Gemini 4 Argon (Medium)`); a model
 //! listed once is a whole id with no effort slider (`gpt-oss-120b-medium`). `codex debug models`
 //! prints its built-in catalog as JSON, where `visibility: "hide"` marks internal models its
-//! `/model` never lists. `cursor-agent --list-models` prints `<id> - <label>` once per effort,
-//! Fast and Thinking variant, with the label naming the effort unless it is the model's default
-//! ("Claude Opus 5.5 1M" is `claude-opus-5-5-medium`), and needs a login. Grok's is below
+//! `/model` never lists. Grok's is below
 //! `grok_lineup`. Every lineup is keyed by
 //! the model part and carries the picker row text Ghostex types, so screen detection and the
 //! picker drivers read it exactly as they read the published file.
@@ -22,16 +20,9 @@ use std::{
 
 use serde_json::{json, Value};
 
-/// The agents whose lineup comes from their CLI. Claude Code's and Cursor's also read the CLI's
+/// The agents whose lineup comes from their CLI. Claude Code also reads the CLI's
 /// `/model` picker (`agent_model_pickers.rs`).
-pub(crate) const RUNTIME_AGENTS: [&str; 6] = [
-    "antigravity",
-    "claude",
-    "codex",
-    "cursor",
-    "grok",
-    "opencode",
-];
+pub(crate) const RUNTIME_AGENTS: [&str; 5] = ["antigravity", "claude", "codex", "grok", "opencode"];
 
 /// The agents whose lineup gxserver's background pass reads again on a timer.
 ///
@@ -41,7 +32,7 @@ pub(crate) const RUNTIME_AGENTS: [&str; 6] = [
 /// failed (Fable review, finding 1). It is read once per new agy version and when the user clicks
 /// Fetch latest models; a read that fails waits for the next version or a Fetch
 /// (`agent_model_catalog::read_antigravity_lineup_once_per_version`).
-pub(crate) const TIMED_AGENTS: [&str; 5] = ["claude", "codex", "cursor", "grok", "opencode"];
+pub(crate) const TIMED_AGENTS: [&str; 4] = ["claude", "codex", "grok", "opencode"];
 const READ_TIMEOUT: Duration = Duration::from_secs(45);
 /// Every effort the three CLIs name, lowest first.
 const EFFORT_RANK: [&str; 8] = [
@@ -80,7 +71,6 @@ pub(crate) fn read_lineup(agent: &str, cache_dir: &std::path::Path, fresh: bool)
     let (command, args): (&str, &[&str]) = match agent {
         "antigravity" => ("agy", &["models"]),
         "codex" => ("codex", &["debug", "models"]),
-        "cursor" => ("cursor-agent", &["--list-models"]),
         "grok" => ("grok", &["models"]),
         _ => return None,
     };
@@ -91,21 +81,8 @@ pub(crate) fn read_lineup(agent: &str, cache_dir: &std::path::Path, fresh: bool)
         "antigravity" => antigravity_lineup(&output),
         "codex" => codex_lineup(&output),
         "grok" => grok_lineup(&output, &home),
-        _ => cursor_lineup(&output),
+        _ => return None,
     }?;
-    // Cursor's list differs from its picker in order and rows (Q2983).
-    let entry = match agent {
-        "cursor" => match crate::agent_model_pickers::picker_rows(agent, &home, cache_dir, fresh) {
-            Some(picker) => crate::agent_model_pickers::order_by_picker(
-                agent,
-                entry,
-                &picker,
-                crate::agent_model_catalog::published_agent(agent).as_ref(),
-            ),
-            None => entry,
-        },
-        _ => entry,
-    };
     entry
         .get("models")
         .and_then(Value::as_array)
@@ -504,145 +481,6 @@ fn grok_lineup(output: &str, home: &std::path::Path) -> Option<Value> {
     Some(agent_entry(
         "Grok Build",
         json!({ "available": false }),
-        rows,
-    ))
-}
-
-/// The words Cursor's labels add after the model's name: context, effort, Fast and Thinking.
-fn cursor_trailing_word(word: &str) -> Option<bool> {
-    match word {
-        "None" | "Minimal" | "Low" | "Medium" | "High" | "Extra" | "Max" => Some(true),
-        "Fast" | "Thinking" | "No" | "1M" => Some(false),
-        _ => None,
-    }
-}
-
-/// `cursor-agent --list-models`.
-fn cursor_lineup(output: &str) -> Option<Value> {
-    struct Variant {
-        effort: Option<&'static str>,
-        fast: bool,
-        names_effort: bool,
-    }
-    struct Model {
-        base: String,
-        picker_label: String,
-        thinking: bool,
-        variants: Vec<Variant>,
-    }
-    let mut models: Vec<Model> = Vec::new();
-    for line in output.lines() {
-        let line: String = line
-            .chars()
-            .filter(|ch| !matches!(ch, '\u{200b}'..='\u{200d}' | '\u{feff}'))
-            .collect();
-        let Some((id, label)) = line.trim().split_once(" - ") else {
-            continue;
-        };
-        if id.is_empty() || id.contains(char::is_whitespace) {
-            continue;
-        }
-        let mut tokens: Vec<&str> = id.split('-').collect();
-        let fast = tokens.last() == Some(&"fast");
-        if fast {
-            tokens.pop();
-        }
-        let thinking = tokens.contains(&"thinking");
-        tokens.retain(|token| *token != "thinking");
-        let effort = if tokens.ends_with(&["extra", "high"]) {
-            tokens.truncate(tokens.len() - 2);
-            Some("xhigh")
-        } else {
-            let effort = tokens
-                .last()
-                .and_then(|last| EFFORT_RANK.iter().copied().find(|effort| effort == last));
-            if effort.is_some() {
-                tokens.pop();
-            }
-            effort
-        };
-        if tokens.is_empty() {
-            continue;
-        }
-        let base = tokens.join("-");
-        let label = label.replace("(NO ZDR)", "").replace("(default)", "");
-        let mut words: Vec<&str> = label.split_whitespace().collect();
-        let mut names_effort = false;
-        while let Some(effort_word) = words.last().and_then(|word| cursor_trailing_word(word)) {
-            names_effort |= effort_word;
-            words.pop();
-        }
-        words.retain(|word| *word != "1M");
-        let picker_label = words.join(" ");
-        if picker_label.is_empty() {
-            continue;
-        }
-        let variant = Variant {
-            effort,
-            fast,
-            names_effort,
-        };
-        match models.iter_mut().find(|model| model.base == base) {
-            Some(model) => {
-                model.thinking |= thinking;
-                model.variants.push(variant);
-            }
-            None => models.push(Model {
-                base,
-                picker_label,
-                thinking,
-                variants: vec![variant],
-            }),
-        }
-    }
-    let rows = models
-        .into_iter()
-        .map(|model| {
-            let has_efforts = model
-                .variants
-                .iter()
-                .any(|variant| variant.effort.is_some());
-            // The variant whose id names no effort is the model's default level, which Cursor
-            // calls Medium where the others are Low and High.
-            let effort_of = |variant: &Variant| {
-                variant
-                    .effort
-                    .or_else(|| has_efforts.then_some("medium"))
-                    .map(str::to_string)
-            };
-            let efforts = ranked(model.variants.iter().filter_map(effort_of).collect());
-            let default_effort = model
-                .variants
-                .iter()
-                .find(|variant| !variant.fast && !variant.names_effort)
-                .and_then(effort_of);
-            let label = model
-                .picker_label
-                .strip_prefix("Claude ")
-                .unwrap_or(&model.picker_label);
-            let mut row = json!({
-                "value": model.base,
-                "label": label,
-                "pickerLabel": model.picker_label,
-                "efforts": efforts,
-                "fastMode": model.variants.iter().any(|variant| variant.fast),
-            });
-            if let Some(effort) = default_effort {
-                row["defaultEffort"] = json!(effort);
-            }
-            if model.thinking {
-                row["thinking"] = json!(true);
-            }
-            // Cursor printed "Cursor Grok 4.6" in its footer before 2026.09.18.
-            if model.base.starts_with("cursor-") {
-                row["terminalLabels"] = json!([format!("Cursor {}", model.picker_label)]);
-            }
-            row
-        })
-        .collect();
-    Some(agent_entry(
-        "Cursor CLI",
-        json!({ "available": true, "scope": "model" }),
         rows,
     ))
 }

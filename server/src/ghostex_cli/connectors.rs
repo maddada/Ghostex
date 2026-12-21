@@ -31,8 +31,10 @@ pub(super) fn require_connectors() -> CliResult<()> {
     Err(CliError::Other(connectors_off_message()))
 }
 
-/// `ghostex connectors [status] | sign-in [--no-open] | sign-out | refresh | connect <app>
-/// [--no-open] | tools | call <tool> [--args <json>] | rules | rule <tool|all> <ask|allow|never|default>
+/// `ghostex connectors how <service> | setup <service> | check [<service>] | open [<section>] |
+/// guide | [status] | list | add <service|url> [--name <name>] [--no-open] |
+/// reconnect <name> | remove <name> | sign-in [--no-open] | sign-out | refresh | connect <app>
+/// [--no-open] | disconnect <app> | tools | call <tool> [--args <json>] | rules | rule <tool|all> <ask|allow|never|default>
 /// | executor …`, each with `[--workspace name|id]`, and the hidden `mcp` that agent sessions
 /// start.
 pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
@@ -50,16 +52,34 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
     }
     let open = !flags.contains("no-open");
     match subcommand {
-        "status" | "list" | "ls" => call_and_print("/api/readConnectors", params, flags),
+        "status" => {
+            // Asks Composio which apps are connected first, so one disconnected on its dashboard
+            // reads as disconnected without a refresh.
+            params.insert("recheckApps".to_string(), json!("wait"));
+            call_and_print("/api/readConnectors", params, &slow(flags))
+        }
         "sign-in" | "signin" | "login" => {
-            let result = rpc::call_gxserver_rpc("/api/signInComposio", &Value::Object(params), flags)?;
+            let result = rpc::call_gxserver_rpc("/api/signInComposio", &Value::Object(params.clone()), flags)?;
             match result.get("signInUrl").and_then(Value::as_str) {
                 Some(url) => {
-                    println!("Sign in to Composio in your browser:\n{url}");
-                    if open {
-                        open_in_browser(url)?;
-                    }
-                    println!("Then check with: ghostex connectors status");
+                    let tag = super::connectors_setup::hand_to_user(
+                        super::connectors_setup::UserStep {
+                            title: "Sign in to Composio for your agents".to_string(),
+                            url,
+                            code: None,
+                            this_computer_only: true,
+                        },
+                        flags,
+                        open,
+                        &open_in_browser,
+                    )?;
+                    let mut params = params;
+                    params.insert("workspaceId".to_string(), result.get("workspaceId").cloned().unwrap_or(Value::Null));
+                    super::connectors_setup::follow(flags, tag.as_deref(), "ghostex connectors check", &|| {
+                        let all = rpc::call_gxserver_rpc("/api/readConnectors", &Value::Object(params.clone()), flags)?;
+                        Ok((all.pointer("/workspaces/0/composio/signedIn") == Some(&Value::Bool(true)))
+                            .then(|| "Composio is signed in. Connect apps with: ghostex connectors setup <app>".to_string()))
+                    })?;
                 }
                 None => println!("Already signed in to Composio."),
             }
@@ -77,15 +97,36 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
             }
             params.insert("app".to_string(), json!(app));
             let result =
-                rpc::call_gxserver_rpc("/api/connectComposioApp", &Value::Object(params), &slow(flags))?;
+                rpc::call_gxserver_rpc("/api/connectComposioApp", &Value::Object(params.clone()), &slow(flags))?;
+            super::connectors_setup::composio_connect_step(
+                &result,
+                app,
+                params,
+                flags,
+                open,
+                &open_in_browser,
+                &format!("ghostex connectors check {app}"),
+            )
+        }
+        "disconnect" => {
+            let app = rest.join(" ");
+            let app = app.trim();
+            if app.is_empty() {
+                return Err(CliError::Other(
+                    "Name the app: ghostex connectors disconnect <app>, like gmail or linear.".to_string(),
+                ));
+            }
+            params.insert("app".to_string(), json!(app));
+            let result = rpc::call_gxserver_rpc(
+                "/api/disconnectComposioApp",
+                &Value::Object(params),
+                &slow(flags),
+            )?;
             let name = result.get("name").and_then(Value::as_str).unwrap_or(app);
-            if result.get("alreadyConnected").and_then(Value::as_bool) == Some(true) {
-                println!("{name} is already connected.");
-            } else if let Some(url) = result.get("url").and_then(Value::as_str) {
-                println!("Connect {name} in your browser:\n{url}");
-                if open {
-                    open_in_browser(url)?;
-                }
+            if result.get("wasConnected").and_then(Value::as_bool) == Some(false) {
+                println!("{name} wasn't connected.");
+            } else {
+                println!("Disconnected {name}. The workspace's other apps stay connected.");
             }
             Ok(())
         }
@@ -140,11 +181,71 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
             params.insert("rule".to_string(), json!(rule));
             call_and_print("/api/setConnectorRule", params, flags)
         }
+        "map" => call_and_print("/api/readConnectorsMap", params, &slow(flags)),
+        "how" => super::connectors_setup::how(rest, params, flags),
+        "setup" => super::connectors_setup::setup(rest, params, flags, open, &open_in_browser),
+        "check" => super::connectors_setup::check(rest, params, flags),
+        "open" => super::connectors_setup::open(rest, flags),
+        "guide" => super::connectors_setup::guide(),
+        // The Claude logins helper's Check (crate::connectors claude_logins/): which claude.ai
+        // connectors and MCP servers a saved Claude login has, and whether `--service` landed.
+        "check-login" => {
+            let Some(account) = rest.first() else {
+                return Err(CliError::Other(
+                    "Name the Claude login: ghostex connectors check-login <account id> [--service <name>] (ghostex connectors map lists the logins).".to_string(),
+                ));
+            };
+            let mut params = Map::new();
+            params.insert("accountId".to_string(), json!(account));
+            if let Some(service) = flags.string_value("service") {
+                params.insert("service".to_string(), json!(service));
+            }
+            call_and_print("/api/checkClaudeLoginConnectors", params, &slow(flags))
+        }
+        // Session details > Connectors' Reload connectors (crate::connectors reload/).
+        "reload" => {
+            let Some(selector) = rest.first() else {
+                return Err(CliError::Other(
+                    "Name the chat: ghostex connectors reload <session>.".to_string(),
+                ));
+            };
+            let session = super::selector::resolve_cli_session_selector(selector, flags)?;
+            let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+            let params = Map::from_iter([
+                ("projectId".to_string(), json!(text("projectId"))),
+                ("sessionId".to_string(), json!(text("sessionId"))),
+            ]);
+            let result =
+                rpc::call_gxserver_rpc("/api/reloadSessionConnectors", &Value::Object(params), flags)?;
+            match result.get("reload").and_then(Value::as_str) {
+                Some("notRunning") => println!("That chat isn't running; it loads its connectors when it starts again."),
+                _ => println!("Reloading: the agent restarts on its own conversation now if it is idle, else right after its current reply."),
+            }
+            Ok(())
+        }
+        // The main computer for connectors (crate::connectors main_computer/).
+        "main" => match rest.first() {
+            Some(pick) => call_and_print(
+                "/api/setConnectorsMainComputer",
+                Map::from_iter([("pick".to_string(), json!(pick))]),
+                flags,
+            ),
+            None => {
+                let result =
+                    rpc::call_gxserver_rpc("/api/readConnectors", &Value::Object(params), &slow(flags))?;
+                print_json(result.get("connectorsMain").unwrap_or(&Value::Null));
+                Ok(())
+            }
+        },
+        "list" | "ls" => super::connectors_servers::list(params, flags),
+        "add" => super::connectors_servers::add(rest, params, flags, open, &open_in_browser),
+        "reconnect" => super::connectors_servers::reconnect(rest, params, flags, open, &open_in_browser),
+        "remove" | "rm" => super::connectors_servers::remove(rest, params, flags),
         "gh" | "gws" => cli_command(subcommand, rest, params, flags, open),
         "executor" => super::connectors_executor::executor_command(rest, params, flags, open_in_browser),
         "mcp" => super::connectors_mcp::run(),
         other => Err(CliError::Other(format!(
-            "Unknown connectors command \"{other}\". Use status, sign-in, sign-out, refresh, connect, tools, call, rules, rule, gh, gws or executor."
+            "Unknown connectors command \"{other}\". Use how, setup, check, open, guide, status, list, map, check-login, reload, main, add, reconnect, remove, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
         ))),
     }
 }
@@ -172,27 +273,14 @@ fn cli_command(
             print_json(&status);
             Ok(())
         }
-        "sign-in" | "signin" | "login" => {
-            let mut flags = flags.clone();
-            if !flags.contains("timeout") && !flags.contains("timeoutMs") {
-                flags.insert_text("timeout", "60000");
-            }
-            let result =
-                rpc::call_gxserver_rpc("/api/signInConnectorCli", &Value::Object(params), &flags)?;
-            let url = result
-                .get("url")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if let Some(message) = result.get("message").and_then(Value::as_str) {
-                println!("{message}");
-            }
-            println!("{url}");
-            if open && !url.is_empty() {
-                open_in_browser(url)?;
-            }
-            println!("Then check with: ghostex connectors {tool}");
-            Ok(())
-        }
+        "sign-in" | "signin" | "login" => super::connectors_setup::cli_sign_in_step(
+            tool,
+            params,
+            flags,
+            open,
+            &open_in_browser,
+            &format!("ghostex connectors {tool}"),
+        ),
         "sign-out" | "signout" | "logout" => {
             call_and_print("/api/signOutConnectorCli", params, flags)
         }
@@ -226,7 +314,7 @@ fn print_help() {
         .collect();
     println!("{}", lines.join("\n"));
     println!(
-        "\nEvery command takes --workspace name|id (the default workspace without it). How each works: the Connectors part of `ghostex guide features`."
+        "\nFor workspace commands, --workspace name|id selects a workspace. The default is the chat’s own workspace or Personal outside a chat. Executor setup applies to every workspace on the selected computer. See ghostex connectors guide for details."
     );
 }
 

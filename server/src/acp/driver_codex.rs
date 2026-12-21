@@ -28,7 +28,8 @@ use super::host::{
     LIVE_STREAM_MAX_CHARS, POLL_RETRY_DELAY,
 };
 use super::spec::{
-    build_acp_server_argv, is_allowed_connector_env_key, transcript_path_for_session, AcpAgentSpec,
+    account_codex_bin, build_acp_server_argv, is_allowed_connector_env_key,
+    transcript_path_for_session, AcpAgentSpec,
 };
 
 const CODEX_RPC_TIMEOUT: Duration = Duration::from_secs(30);
@@ -73,6 +74,12 @@ mod turn_options;
 
 #[path = "driver_codex_notices.rs"]
 mod notices;
+
+#[path = "driver_codex_recovery.rs"]
+mod recovery;
+
+#[path = "driver_codex_standing_role.rs"]
+mod standing_role;
 
 struct CodexTransport {
     stdin: Mutex<Option<ChildStdin>>,
@@ -544,6 +551,9 @@ fn desired_codex_profile(
 
 struct CodexState {
     thread_id: Option<String>,
+    // Only thread/start in this host, before any turn was attempted, can safely
+    // start over when changing permission profiles. Missing history is not a draft.
+    unprompted: bool,
     thread_path: Option<String>,
     active_turn_id: Option<String>,
     awaiting_turn_start: bool,
@@ -559,6 +569,7 @@ struct CodexState {
     /// overloaded or 5xx retries), and the last such message. Cleared by any sign of progress.
     retry_started_at: Option<Instant>,
     retry_message: Option<String>,
+    recovery: Option<recovery::Recovery>,
     approval_level: AcpApprovalLevel,
     use_cli_default: bool,
     read_only: bool,
@@ -618,6 +629,7 @@ impl CodexState {
     ) -> Self {
         Self {
             thread_id: None,
+            unprompted: false,
             thread_path: None,
             active_turn_id: None,
             awaiting_turn_start: false,
@@ -631,6 +643,7 @@ impl CodexState {
             compacting_started_at: None,
             retry_started_at: None,
             retry_message: None,
+            recovery: None,
             approval_level,
             use_cli_default,
             read_only,
@@ -735,6 +748,11 @@ impl CodexState {
 
     fn snapshot_json(&self) -> Value {
         let transcript_path = self.thread_path.clone().or_else(|| {
+            // A deferred host has no new path to publish. Keep the server's saved
+            // profile path instead of replacing it with a global ID search.
+            if self.child_pid == 0 {
+                return None;
+            }
             self.thread_id
                 .as_deref()
                 .and_then(|id| transcript_path_for_session("codex", id))
@@ -747,9 +765,11 @@ impl CodexState {
             })
         });
         let auth_error = self.last_error.as_ref().and_then(|(code, msg)| {
-            code.as_deref()
+            (code
+                .as_deref()
                 .is_some_and(|c| c.eq_ignore_ascii_case("unauthorized"))
-                .then_some(msg.as_str())
+                || super::startup_error::looks_like_auth_error(msg))
+            .then_some(msg.as_str())
         });
         json!({
             "family": "codex",
@@ -909,6 +929,13 @@ struct CodexProcess {
     child: Child,
     lifetime: super::child_lifetime::ChildLifetime,
     transport: Arc<CodexTransport>,
+}
+
+/// Only an operation on the conversation may bring it out of Codex's archive.
+#[derive(Clone, Copy)]
+enum OpenReason {
+    Maintenance,
+    Continue,
 }
 
 struct CodexSpawnConfig {
@@ -1135,6 +1162,9 @@ struct KeepDefaultPick {
 /// CDXC:AgentSandbox 2026-11-30 WHY:
 /// Security reviews of PR #890 (finding 3) and PR #893 (finding 5): Codex's error for a config it cannot read quotes the file. A parse error quotes the whole line on its second line; a wrong type or an unknown choice puts the value on the first (`invalid type: string "sk-..."`). The text reached the "Chat started read-only" card, the failed-start card and the host's terminal as it came. All three now show the first line only, passed through the filter every other reason shown in the chat goes through.
 fn shown_codex_error(error: &str) -> String {
+    if let Some(reason) = recovery::policy_message(error) {
+        return reason.to_string();
+    }
     crate::session_chat_send_failure::displayable_reason(
         error.split(['\n', '\r']).next().unwrap_or_default(),
     )
@@ -1166,6 +1196,7 @@ fn restart_codex_until_settled(
             child_pid,
             active_transport,
             process_gen,
+            OpenReason::Continue,
         )?;
         if !state
             .lock()
@@ -1298,13 +1329,13 @@ fn codex_signed_out(transport: &CodexTransport) -> bool {
 
 /// Spawn a fresh `codex app-server --stdio` process, run `initialize`/`initialized`, populate
 /// models if needed, and open/resume/fork the thread under the requested profile. Never falls back
-/// to a deny-dropping `sandboxPolicy`: if `thread/resume` fails (other than `"no rollout found"` on
-/// a thread with no turns yet), stops the child and returns `Err`.
+/// to a deny-dropping `sandboxPolicy`: a failed resume stops the child and returns `Err`.
 #[allow(clippy::too_many_arguments)]
 fn spawn_and_init_codex(
     cfg: &CodexSpawnConfig,
     resume_thread_id: Option<&str>,
     fork_session: bool,
+    reason: OpenReason,
     approval_level: AcpApprovalLevel,
     use_cli_default: bool,
     read_only: bool,
@@ -1520,9 +1551,10 @@ fn spawn_and_init_codex(
             family_and_version, is_placeholder_model_value,
         };
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-        if s.current_model
-            .as_deref()
-            .is_none_or(is_placeholder_model_value)
+        if resume_thread_id.is_none()
+            && s.current_model
+                .as_deref()
+                .is_none_or(is_placeholder_model_value)
         {
             let avail = s.available_models.as_array();
             let newest_sol = avail.and_then(|models| {
@@ -1702,6 +1734,8 @@ fn spawn_and_init_codex(
         }
     };
 
+    // Every thread this start opens or resumes also carries the session's standing role.
+    let thread_instr = standing_role::thread_instructions(dev_instr.as_deref());
     let open_fresh_thread = || -> Result<Value, String> {
         let mut start_params = Map::new();
         start_params.insert("cwd".to_string(), json!(cfg.cwd));
@@ -1714,10 +1748,13 @@ fn spawn_and_init_codex(
         } else if !keep_cli_default {
             start_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
         }
-        if let Some(m) = model.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(m) = model
+            .as_deref()
+            .filter(|s| !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(s))
+        {
             start_params.insert("model".to_string(), json!(m));
         }
-        if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(instr) = thread_instr.as_deref() {
             start_params.insert("developerInstructions".to_string(), json!(instr));
         }
         transport.call(
@@ -1727,62 +1764,78 @@ fn spawn_and_init_codex(
         )
     };
 
-    let thread_res = if let Some(resume_id) =
-        resume_thread_id.map(str::trim).filter(|s| !s.is_empty())
-    {
-        let method = if fork_session {
-            "thread/fork"
-        } else {
-            "thread/resume"
-        };
-        let resume_params = || -> Value {
-            let mut req_params = Map::new();
-            req_params.insert("threadId".to_string(), json!(resume_id));
-            req_params.insert("cwd".to_string(), json!(cfg.cwd));
-            // We never read `thread.turns` from this reply (the transcript comes from the rollout
-            // file), and full-history hydration can make a long thread miss `CODEX_RPC_TIMEOUT`.
-            req_params.insert("excludeTurns".to_string(), json!(true));
-            if !keep_cli_default {
-                req_params.insert("approvalPolicy".to_string(), init_approval.clone());
-                req_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
-            }
-            if let Some(config) = thread_config() {
-                req_params.insert("config".to_string(), config);
-            } else if !keep_cli_default {
-                req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
-            }
-            if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
-                req_params.insert("developerInstructions".to_string(), json!(instr));
-            }
-            Value::Object(req_params)
-        };
-        let first = match transport.call(method, resume_params(), CODEX_RPC_TIMEOUT) {
-            // A thread archived in Codex (`codex archive`, or the Codex app) refuses resume and
-            // fork until it is unarchived; the user asked to continue it, so unarchive and retry
-            // once.
-            Err(err) if codex_thread_is_archived_error(&err) => {
-                match transport.call(
-                    "thread/unarchive",
-                    json!({ "threadId": resume_id }),
-                    CODEX_RPC_TIMEOUT,
-                ) {
-                    Ok(_) => transport.call(method, resume_params(), CODEX_RPC_TIMEOUT),
-                    Err(_) => Err(err),
+    let thread_res =
+        if let Some(resume_id) = resume_thread_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let method = if fork_session {
+                "thread/fork"
+            } else {
+                "thread/resume"
+            };
+            let resume_params = || -> Value {
+                let mut req_params = Map::new();
+                req_params.insert("threadId".to_string(), json!(resume_id));
+                // Resume may apply the model without a thread/settings/updated event.
+                if !fork_session {
+                    if let Some(m) = model.as_deref().filter(|m| {
+                        !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(m)
+                    }) {
+                        req_params.insert("model".to_string(), json!(m));
+                    }
                 }
+                req_params.insert("cwd".to_string(), json!(cfg.cwd));
+                // We never read `thread.turns` from this reply (the transcript comes from the rollout
+                // file), and full-history hydration can make a long thread miss `CODEX_RPC_TIMEOUT`.
+                req_params.insert("excludeTurns".to_string(), json!(true));
+                if !keep_cli_default {
+                    req_params.insert("approvalPolicy".to_string(), init_approval.clone());
+                    req_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
+                }
+                if let Some(config) = thread_config() {
+                    req_params.insert("config".to_string(), config);
+                } else if !keep_cli_default {
+                    req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
+                }
+                if let Some(instr) = thread_instr.as_deref() {
+                    req_params.insert("developerInstructions".to_string(), json!(instr));
+                }
+                Value::Object(req_params)
+            };
+            let first = match transport.call(method, resume_params(), CODEX_RPC_TIMEOUT) {
+                Err(err)
+                    if matches!(reason, OpenReason::Continue)
+                        && codex_thread_is_archived_error(&err) =>
+                {
+                    match transport.call(
+                        "thread/unarchive",
+                        json!({ "threadId": resume_id }),
+                        CODEX_RPC_TIMEOUT,
+                    ) {
+                        Ok(reply)
+                            if reply.pointer("/thread/id").and_then(Value::as_str)
+                                == Some(resume_id) =>
+                        {
+                            transport.call(method, resume_params(), CODEX_RPC_TIMEOUT)
+                        }
+                        _ => Err(err),
+                    }
+                }
+                other => other,
+            };
+            match first {
+            Ok(res)
+                if !fork_session
+                    && res.pointer("/thread/id").and_then(Value::as_str) != Some(resume_id) =>
+            {
+                Err(
+                    "Codex did not return the requested conversation. Your message was not sent."
+                        .to_string(),
+                )
             }
             other => other,
-        };
-        match first {
-            Ok(res) => Ok(res),
-            Err(err) if !fork_session && err.to_ascii_lowercase().contains("no rollout found") => {
-                // Thread has never persisted a turn yet: start a fresh thread under the new profile.
-                open_fresh_thread()
-            }
-            Err(err) => Err(err),
         }
-    } else {
-        open_fresh_thread()
-    };
+        } else {
+            open_fresh_thread()
+        };
 
     let thread_res = match thread_res {
         Ok(res) => res,
@@ -2008,20 +2061,26 @@ fn spawn_and_init_codex(
                     resume_thread_id.map(str::to_string)
                 }
             });
+        s.unprompted = resume_thread_id.is_none();
         s.thread_id = tid.clone();
         s.thread_path = thread_res
             .pointer("/thread/path")
             .and_then(Value::as_str)
             .map(str::to_string);
-        if s.current_model
-            .as_deref()
-            .is_none_or(ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value)
+        if let Some(actual) = thread_res
+            .get("model")
+            .and_then(Value::as_str)
+            .filter(|m| !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(m))
         {
-            s.current_model = thread_res
-                .get("model")
-                .and_then(Value::as_str)
-                .filter(|m| !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(m))
-                .map(str::to_string);
+            if s.current_model
+                .as_deref()
+                .is_none_or(ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value)
+                || (!fork_session
+                    && resume_thread_id.is_some()
+                    && thread_res.pointer("/thread/id").and_then(Value::as_str) == resume_thread_id)
+            {
+                s.current_model = Some(actual.to_string());
+            }
         }
         if s.current_effort.is_none() {
             s.current_effort = thread_res
@@ -2121,6 +2180,10 @@ fn interrupt_active_codex_turn(proc_opt: &Option<CodexProcess>, state: &Arc<Mute
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
             if s.working {
                 s.last_turn_interrupted = true;
+                if s.recovery.take().is_some_and(|r| r.waiting()) {
+                    s.working = false;
+                    s.clear_live_turn_output();
+                }
             }
             (s.thread_id.clone(), s.active_turn_id.clone(), s.working)
         };
@@ -2171,6 +2234,7 @@ fn restart_codex_process(
     child_pid: &Arc<AtomicU32>,
     active_transport: &Arc<Mutex<Option<Arc<CodexTransport>>>>,
     process_gen: &Arc<AtomicU64>,
+    reason: OpenReason,
 ) -> Result<(), String> {
     let new_gen = process_gen.fetch_add(1, Ordering::AcqRel) + 1;
     *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -2184,6 +2248,7 @@ fn restart_codex_process(
         s.compacting = false;
         s.compacting_started_at = None;
         s.child_pid = 0;
+        s.recovery = None;
         s.child_exited = false;
         s.fatal_error = None;
         s.last_error = None;
@@ -2193,10 +2258,9 @@ fn restart_codex_process(
         s.file_change_items.clear();
         s.pending_requests.clear();
         s.clear_live_turn_output();
-        s.notices.restart();
         let prof = desired_codex_profile(s.deny_mode, s.approval_level, s.read_only);
         (
-            s.thread_id.clone(),
+            s.thread_id.clone().filter(|_| !s.unprompted),
             s.approval_level,
             s.use_cli_default,
             s.read_only,
@@ -2207,6 +2271,7 @@ fn restart_codex_process(
         cfg,
         resume_id.as_deref(),
         false,
+        reason,
         level,
         use_cli_default,
         read_only,
@@ -2327,10 +2392,9 @@ fn apply_codex_approval_level(
         s.approval_level = desired;
         s.use_cli_default = false;
         s.read_only = effective_read_only;
+        // Reconnecting clients can resend a preference before there is a writer.
         must_restart
-            || proc_opt.is_none()
-            || next_profile != s.active_profile
-            || s.fatal_error.is_some()
+            || (proc_opt.is_some() && (next_profile != s.active_profile || s.fatal_error.is_some()))
     };
 
     if need_reload {
@@ -2342,6 +2406,7 @@ fn apply_codex_approval_level(
             child_pid,
             active_transport,
             process_gen,
+            OpenReason::Maintenance,
         )?;
     }
     Ok(())
@@ -2423,6 +2488,25 @@ fn extract_codex_change_locations(changes: &Value) -> Vec<Value> {
         }
     }
     locations
+}
+
+// CDXC:NativeApprovals 2026-12-20 DECISION:
+// Q2068: Skip permissions accepts Codex tool approvals automatically. Keep real
+// questions and sign-ins, and leave the connector gateway's own rules in force.
+// Codex reserves this marker for its own approvals. Match the empty form too,
+// since a form we cannot render is not necessarily a request for permission.
+fn skip_codex_mcp_approval(state: &CodexState, params: &Value) -> bool {
+    state.approval_level == AcpApprovalLevel::FullAccess
+        && !state.use_cli_default
+        && !state.read_only
+        && params["mode"] == "form"
+        && params["_meta"]["codex_approval_kind"] == "mcp_tool_call"
+        && params["_meta"]["codex_requires_user_input"] != true
+        && params["_meta"]["tool_name"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())
+        && params["url"].is_null()
+        && params["requestedSchema"] == json!({"type": "object", "properties": {}})
 }
 
 /// Build Ghostex question items for a Codex `mcpServer/elicitation/request` (`mode`: `"form"`,
@@ -3060,6 +3144,15 @@ fn spawn_codex_stdout_reader(
                             }
                         }
                         "mcpServer/elicitation/request" => {
+                            let skip = {
+                                let state = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                skip_codex_mcp_approval(&state, &params)
+                            };
+                            if skip {
+                                // One call only. Persisting would also silence later Ask chats.
+                                let _ = t_out.respond(rpc_id, json!({ "action": "accept" }));
+                                return;
+                            }
                             let (fields, questions) = build_mcp_elicitation_questions(&params);
                             let server_name = params
                                 .get("serverName")
@@ -3160,6 +3253,12 @@ fn spawn_codex_stdout_reader(
                         return;
                     }
                 }
+                if method == "mcpServer/startupStatus/updated" {
+                    if let Err(error) = crate::connectors::codex_mcp::record(params) {
+                        eprintln!("Could not update Codex MCP status: {error}");
+                    }
+                    return;
+                }
                 if notices::CodexNotices::handles(method) {
                     let changed = st_out
                         .lock()
@@ -3181,6 +3280,12 @@ fn spawn_codex_stdout_reader(
                         if let Some(tid_str) = tid {
                             if s.ignored_turn_ids.iter().any(|id| id == tid_str) {
                                 return;
+                            }
+                            if s.completed_turn_ids.iter().any(|id| id == tid_str) {
+                                return;
+                            }
+                            if s.recovery.as_ref().is_some_and(|r| r.waiting()) {
+                                s.recovery = None;
                             }
                             s.active_turn_id = Some(tid_str.to_string());
                         }
@@ -3214,79 +3319,71 @@ fn spawn_codex_stdout_reader(
                                 Some((code, msg))
                             });
                         let turn_failed = turn_status == "failed" || turn_error.is_some();
-                        let (stale_turn, orphaned): (bool, Vec<PendingCodexRequest>) = {
+                        let (retrying, orphaned) = {
                             let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
-                            if let Some(done_id) = completed_tid {
-                                push_capped_turn_id(&mut s.completed_turn_ids, done_id.to_string());
-                                if remove_turn_id(&mut s.ignored_turn_ids, done_id) {
-                                    (true, Vec::new())
-                                } else if s
-                                    .active_turn_id
-                                    .as_deref()
-                                    .is_some_and(|active| active != done_id)
+                            if let Some(id) = completed_tid {
+                                if s.completed_turn_ids.iter().any(|done| done == id) {
+                                    return;
+                                }
+                                push_capped_turn_id(&mut s.completed_turn_ids, id.to_string());
+                                if remove_turn_id(&mut s.ignored_turn_ids, id)
+                                    || s.active_turn_id
+                                        .as_deref()
+                                        .is_some_and(|active| active != id)
                                 {
-                                    (true, Vec::new())
-                                } else if s.active_turn_id.is_none() && s.awaiting_turn_start {
-                                    // An untracked old turn completed while a new `turn/start`
-                                    // RPC is in flight (before `turn/started` for the new turn
-                                    // arrived): do not clobber the new turn.
-                                    (true, Vec::new())
-                                } else {
-                                    s.working = false;
-                                    s.compacting = false;
-                                    s.compacting_started_at = None;
-                                    let was_interrupted =
-                                        turn_interrupted || s.last_turn_interrupted;
-                                    if was_interrupted {
-                                        s.last_turn_interrupted = true;
-                                        s.last_error = None;
-                                        s.last_turn_stop_error = None;
-                                    } else if let Some((code, msg)) = turn_error {
-                                        s.last_turn_stop_error = Some(
-                                            code.clone().unwrap_or_else(|| "error".to_string()),
-                                        );
-                                        s.last_error = Some((code, msg));
-                                    } else if turn_failed && s.last_turn_stop_error.is_none() {
-                                        s.last_turn_stop_error = Some("error".to_string());
-                                    } else if !turn_failed && s.last_turn_stop_error.is_none() {
-                                        s.last_error = None;
-                                    }
-                                    s.awaiting_turn_start = false;
-                                    s.active_turn_id = None;
-                                    s.file_change_items.clear();
-                                    s.clear_live_turn_output();
-                                    (false, take_own_thread_requests(&mut s))
+                                    return;
                                 }
-                            } else if s.awaiting_turn_start {
-                                (true, Vec::new())
-                            } else {
-                                s.working = false;
-                                s.compacting = false;
-                                s.compacting_started_at = None;
-                                let was_interrupted = turn_interrupted || s.last_turn_interrupted;
-                                if was_interrupted {
-                                    s.last_turn_interrupted = true;
-                                    s.last_error = None;
-                                    s.last_turn_stop_error = None;
-                                } else if let Some((code, msg)) = turn_error {
-                                    s.last_turn_stop_error =
-                                        Some(code.clone().unwrap_or_else(|| "error".to_string()));
-                                    s.last_error = Some((code, msg));
-                                } else if turn_failed && s.last_turn_stop_error.is_none() {
-                                    s.last_turn_stop_error = Some("error".to_string());
-                                } else if !turn_failed && s.last_turn_stop_error.is_none() {
-                                    s.last_error = None;
-                                }
-                                s.awaiting_turn_start = false;
-                                s.active_turn_id = None;
-                                s.file_change_items.clear();
-                                s.clear_live_turn_output();
-                                (false, take_own_thread_requests(&mut s))
                             }
+                            if (s.awaiting_turn_start && s.active_turn_id.is_none())
+                                || s.recovery.as_ref().is_some_and(|r| r.waiting())
+                            {
+                                return;
+                            }
+                            let interrupted = turn_interrupted || s.last_turn_interrupted;
+                            // Some releases only send the native error code on the preceding error event.
+                            let previous = s.last_error.take();
+                            let failure = match (turn_error, previous) {
+                                (Some((None, message)), Some((code, _))) if turn_failed => {
+                                    Some((code, message))
+                                }
+                                (Some(error), _) => Some(error),
+                                (None, previous) => previous,
+                            };
+                            let retrying = !interrupted
+                                && turn_status == "failed"
+                                && s.working
+                                && !s.compacting
+                                && !s.pending_profile_reload
+                                && completed_tid.is_some()
+                                && completed_tid == s.active_turn_id.as_deref()
+                                && failure.as_ref().is_some_and(|(code, msg)| {
+                                    s.recovery.as_mut().is_some_and(|r| {
+                                        r.schedule(code.as_deref().unwrap_or_default(), msg)
+                                    })
+                                });
+                            s.working = retrying;
+                            if !retrying {
+                                s.recovery = None;
+                            }
+                            s.compacting = false;
+                            s.compacting_started_at = None;
+                            if interrupted || retrying {
+                                s.last_turn_interrupted = interrupted;
+                                s.last_error = None;
+                                s.last_turn_stop_error = None;
+                            } else if let Some((code, msg)) = failure {
+                                s.last_turn_stop_error =
+                                    Some(code.clone().unwrap_or_else(|| "error".to_string()));
+                                s.last_error = Some((code, msg));
+                            } else if turn_failed && s.last_turn_stop_error.is_none() {
+                                s.last_turn_stop_error = Some("error".to_string());
+                            }
+                            s.awaiting_turn_start = false;
+                            s.active_turn_id = None;
+                            s.file_change_items.clear();
+                            s.clear_live_turn_output();
+                            (retrying, take_own_thread_requests(&mut s))
                         };
-                        if stale_turn {
-                            return;
-                        }
                         for req in orphaned {
                             match req.kind {
                                 CodexRequestKind::CommandApproval
@@ -3306,7 +3403,11 @@ fn spawn_codex_stdout_reader(
                                 }
                             }
                         }
-                        println!("[Codex Native] Turn finished.");
+                        if retrying {
+                            println!("[Codex Native] Retrying on the same thread...");
+                        } else {
+                            println!("[Codex Native] Turn finished.");
+                        }
                         let _ = std::io::stdout().flush();
                         act_out.sync();
                     }
@@ -3364,11 +3465,12 @@ fn spawn_codex_stdout_reader(
                                         }
                                     }
                                 }
-                                s.live_tool_label = Some(itype.to_string());
+                                let tool = item.get("tool").and_then(Value::as_str);
+                                s.live_tool_label = Some(tool.unwrap_or(itype).to_string());
                                 s.live_tool_detail = item
                                     .get("command")
-                                    .or_else(|| item.get("tool"))
                                     .and_then(Value::as_str)
+                                    .or(tool)
                                     .map(str::to_string);
                                 s.live_tool_started_at = Some(now_iso_rfc3339());
                             }
@@ -3376,6 +3478,16 @@ fn spawn_codex_stdout_reader(
                     }
                     "item/completed" => {
                         let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                        if params.pointer("/item/type").and_then(Value::as_str)
+                            == Some("userMessage")
+                            && s.active_turn_id.is_some()
+                            && params.get("turnId").and_then(Value::as_str)
+                                == s.active_turn_id.as_deref()
+                        {
+                            if let Some(r) = s.recovery.as_mut() {
+                                r.record_input();
+                            }
+                        }
                         if let Some(item_id) = params
                             .pointer("/item/id")
                             .or_else(|| params.get("itemId"))
@@ -3407,6 +3519,16 @@ fn spawn_codex_stdout_reader(
                         }
                     }
                     "error" => {
+                        if let Some(id) = params.get("turnId").and_then(Value::as_str) {
+                            let s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                            if s.completed_turn_ids.iter().any(|done| done == id)
+                                || s.active_turn_id
+                                    .as_deref()
+                                    .is_some_and(|active| active != id)
+                            {
+                                return;
+                            }
+                        }
                         let will_retry = params
                             .get("willRetry")
                             .and_then(Value::as_bool)
@@ -3439,7 +3561,7 @@ fn spawn_codex_stdout_reader(
                             let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                             s.compacting = false;
                             s.compacting_started_at = None;
-                            if s.working && s.active_turn_id.is_none() {
+                            if s.working && s.active_turn_id.is_none() && s.recovery.is_none() {
                                 s.working = false;
                                 true
                             } else {
@@ -3481,6 +3603,7 @@ fn spawn_codex_stdout_reader(
     });
 }
 
+/// CDXC:AgentProviders 2026-12-13 WHY: Codex 0.177.3 holds an exclusive writer from thread/resume until its app-server exits, even when idle. Restoring the host to show history must neither block ChatGPT's Archive nor unarchive a thread. Send, steer and rewind open it on demand. Fresh sessions and explicit forks still need their new identity immediately.
 pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let cwd_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cwd = cwd_path.to_string_lossy().to_string();
@@ -3500,7 +3623,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let gx_paths = crate::paths::get_gxserver_paths(None);
     let signal_guard = TerminationSignalGuard::install();
 
-    let Some((acp_envs, prog, mut argv)) =
+    let Some((mut acp_envs, prog, mut argv)) =
         build_acp_server_argv(spec, parsed.cli_command.as_deref(), &parsed.profile)
     else {
         let msg = "Invalid Codex Native command.";
@@ -3535,7 +3658,55 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             argv.push(feat);
         }
     }
+    // A coordinator's Codex starts without native subagents (multi_agent / multi_agent_v2) so it
+    // starts Ghostex worker threads instead; worker threads keep their subagents
+    // (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs). Coordinator v2 also drops
+    // unused lean Codex features to slim its context floor (Q1094).
+    if crate::coordinators::launched_as_coordinator() {
+        let disabled = if crate::coordinators::launched_as_v2_coordinator() {
+            crate::agents::coordinator_v2_codex_disabled_features()
+        } else {
+            crate::agents::coordinator_codex_disabled_features()
+        };
+        for feat in disabled {
+            if !argv
+                .windows(2)
+                .any(|pair| pair[0] == "--disable" && pair[1] == feat)
+            {
+                argv.push("--disable".to_string());
+                argv.push(feat);
+            }
+        }
+    }
+    if super::driver_claude::background_compaction_enabled() {
+        let codex_home = acp_envs
+            .iter()
+            .find(|(k, _)| k == "CODEX_HOME")
+            .map(|(_, v)| PathBuf::from(v))
+            .or_else(|| {
+                std::env::var_os("CODEX_HOME")
+                    .filter(|home| !home.is_empty())
+                    .map(PathBuf::from)
+            });
+        argv.extend(
+            crate::agents::codex_lean::codex_background_compaction_flags(codex_home.as_deref()),
+        );
+    }
     argv.extend(crate::connectors::native_connector_tool_args("codex"));
+    // A GBot chat opened through its API gets none: strangers write its messages.
+    if !parsed.profile.gbot_api_chat {
+        argv.extend(crate::ghostex_tools::native_tool_args("codex"));
+    }
+    // Last, so what is read from the normal Codex folder above is, and the flags win.
+    let chat = parsed.resume_session_id.as_deref();
+    if argv.first().is_some_and(|word| word == "run") {
+        for (key, value) in crate::codex_workers::through_account(chat, account_codex_bin()) {
+            acp_envs.retain(|(name, _)| *name != key);
+            acp_envs.push((key, value));
+        }
+    } else {
+        crate::codex_workers::apply(&mut acp_envs, &prog, &mut argv, chat);
+    }
 
     let use_cli_default = parsed.approval_level.is_none() && !parsed.read_only;
     let initial_approval_level = if parsed.read_only {
@@ -3632,33 +3803,46 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let shutting_down = Arc::new(AtomicBool::new(false));
     let child_pid = Arc::new(AtomicU32::new(0));
     let active_transport: Arc<Mutex<Option<Arc<CodexTransport>>>> = Arc::new(Mutex::new(None));
-    let process_gen = Arc::new(AtomicU64::new(1));
+    // A restored host can answer state and preference requests from the saved identity.
+    // Keep generation one (including its sign-in check) for the first actual child.
+    let deferred = parsed
+        .resume_session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && !parsed.fork_session);
+    let process_gen = Arc::new(AtomicU64::new(u64::from(deferred.is_none())));
 
-    let mut proc_opt = match spawn_and_init_codex(
-        &spawn_cfg,
-        parsed.resume_session_id.as_deref(),
-        parsed.fork_session,
-        initial_approval_level,
-        use_cli_default,
-        parsed.read_only,
-        init_profile,
-        &state,
-        &activity,
-        &child_pid,
-        &active_transport,
-        &process_gen,
-        1,
-    ) {
-        Ok(proc) => Some(proc),
-        Err(err) => {
-            eprintln!("{err}");
-            super::host::report_driver_startup_error(
-                endpoint.as_ref(),
-                spec.family,
-                &err,
-                super::startup_error::looks_like_auth_error(&err),
-            );
-            return 1;
+    let mut proc_opt = if let Some(id) = deferred {
+        state.lock().unwrap_or_else(|p| p.into_inner()).thread_id = Some(id.to_owned());
+        None
+    } else {
+        match spawn_and_init_codex(
+            &spawn_cfg,
+            parsed.resume_session_id.as_deref(),
+            parsed.fork_session,
+            OpenReason::Continue,
+            initial_approval_level,
+            use_cli_default,
+            parsed.read_only,
+            init_profile,
+            &state,
+            &activity,
+            &child_pid,
+            &active_transport,
+            &process_gen,
+            1,
+        ) {
+            Ok(proc) => Some(proc),
+            Err(err) => {
+                eprintln!("{err}");
+                super::host::report_driver_startup_error(
+                    endpoint.as_ref(),
+                    spec.family,
+                    &err,
+                    super::startup_error::looks_like_auth_error(&err),
+                );
+                return 1;
+            }
         }
     };
 
@@ -3670,24 +3854,21 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         let ep_sig = endpoint.clone();
         let target_sig = record_target.clone();
         thread::spawn(move || {
-            while !down_sig.load(Ordering::Acquire) {
-                if super::host::termination_requested() {
-                    down_sig.store(true, Ordering::Release);
-                    if let Some(t) = transport_sig
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .take()
-                    {
-                        t.close_stdin();
-                    }
-                    let pid = pid_sig.swap(0, Ordering::AcqRel);
-                    super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
-                    if let Some(ep) = ep_sig.as_ref() {
-                        ep.close_channel();
-                    }
-                    std::process::exit(143);
+            if super::host::wait_for_termination(&down_sig) {
+                down_sig.store(true, Ordering::Release);
+                if let Some(t) = transport_sig
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .take()
+                {
+                    t.close_stdin();
                 }
-                thread::sleep(Duration::from_millis(50));
+                let pid = pid_sig.swap(0, Ordering::AcqRel);
+                super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
+                if let Some(ep) = ep_sig.as_ref() {
+                    ep.close_channel();
+                }
+                std::process::exit(143);
             }
         });
     }
@@ -3727,7 +3908,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let mut reconnecting = false;
     let mut crash_restarts: VecDeque<Instant> = VecDeque::new();
 
-    loop {
+    'host: loop {
         if shutting_down.load(Ordering::Acquire) {
             break;
         }
@@ -3755,6 +3936,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 &child_pid,
                 &active_transport,
                 &process_gen,
+                OpenReason::Maintenance,
             ) {
                 Ok(()) => {
                     println!(
@@ -3769,6 +3951,9 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     break;
                 }
             }
+        }
+        if let Some(proc) = proc_opt.as_ref() {
+            recovery::poll(proc, &state, &activity);
         }
         let stalled_retry_message = {
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -3804,6 +3989,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     &child_pid,
                     &active_transport,
                     &process_gen,
+                    OpenReason::Maintenance,
                 ) {
                     eprintln!("[Codex Native] Failed to restart after stalled retries: {err}");
                 }
@@ -3902,6 +4088,23 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             let id = cmd.get("id").and_then(Value::as_str).unwrap_or_default();
             let kind = cmd.get("kind").and_then(Value::as_str).unwrap_or_default();
             let params = cmd.get("params").cloned().unwrap_or(Value::Null);
+            // The first deferred launch is still startup. A signed-out host must
+            // hand the queued prompt to the normal sign-in flow, then stop polling
+            // (another poll would clear the startup error).
+            let first_open = process_gen.load(Ordering::Acquire) == 0;
+            let mut open_failed = |err: &str| {
+                if first_open {
+                    let auth = super::startup_error::looks_like_auth_error(err);
+                    ep.close_channel();
+                    ep.report_startup_error(spec.family, err, auth);
+                    ep.defer_batched_commands_on_restart(cmd_iter.by_ref());
+                    if auth && matches!(kind, "send" | "steer") {
+                        ep.ack(id, false, Value::Null, Some("ACP_AGENT_RESTARTING"));
+                        return;
+                    }
+                }
+                ep.ack(id, false, Value::Null, Some(err));
+            };
             match kind {
                 "state" => {
                     let snap = state
@@ -3953,6 +4156,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &child_pid,
                             &active_transport,
                             &process_gen,
+                            OpenReason::Maintenance,
                         ) {
                             eprintln!(
                                 "[Codex Native] Warning: could not restart Codex after stop: {err}"
@@ -4247,6 +4451,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                                 &child_pid,
                                 &active_transport,
                                 &process_gen,
+                                OpenReason::Maintenance,
                             ) {
                                 ep.ack(id, false, Value::Null, Some(&err));
                                 continue;
@@ -4269,7 +4474,10 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            ep.ack(id, false, Value::Null, Some(&err));
+                            open_failed(&err);
+                            if first_open {
+                                break 'host;
+                            }
                             continue;
                         }
                     }
@@ -4381,53 +4589,14 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .unwrap_or_else(|p| p.into_inner())
                         .turn_options
                         .add_to_turn(&mut turn_params, model.as_deref(), effort.as_deref());
-                    {
-                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                        s.working = true;
-                        s.compacting = false;
-                        s.compacting_started_at = None;
-                        s.last_turn_interrupted = false;
-                        s.last_turn_stop_error = None;
-                        s.last_error = None;
-                        s.awaiting_turn_start = true;
-                        s.active_turn_id = None;
-                        s.clear_live_turn_output();
-                        s.notices.start_turn();
-                    }
-                    activity.sync();
-                    match proc.transport.call(
-                        "turn/start",
-                        Value::Object(turn_params),
-                        CODEX_RPC_TIMEOUT,
-                    ) {
-                        Ok(res) => {
-                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                            s.awaiting_turn_start = false;
-                            if let Some(new_turn_id) =
-                                res.pointer("/turn/id").and_then(Value::as_str)
-                            {
-                                if !s.completed_turn_ids.iter().any(|c| c == new_turn_id) {
-                                    s.active_turn_id = Some(new_turn_id.to_string());
-                                }
-                            }
-                            drop(s);
-                            activity.sync();
-                            ep.ack(
-                                id,
-                                true,
-                                json!({ "accepted": true, "sessionId": tid }),
-                                None,
-                            );
-                        }
-                        Err(err) => {
-                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                            s.awaiting_turn_start = false;
-                            s.working = false;
-                            s.last_turn_interrupted = true;
-                            drop(s);
-                            activity.sync();
-                            ep.ack(id, false, Value::Null, Some(&err));
-                        }
+                    match recovery::start(proc, &state, &activity, turn_params, false) {
+                        Ok(()) => ep.ack(
+                            id,
+                            true,
+                            json!({ "accepted": true, "sessionId": tid }),
+                            None,
+                        ),
+                        Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
                     }
                 }
                 "rewind" => {
@@ -4437,6 +4606,23 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .map(str::trim)
                         .unwrap_or_default()
                         .to_string();
+                    if !message_id.is_empty() && proc_opt.is_none() {
+                        if let Err(err) = restart_codex_until_settled(
+                            &mut proc_opt,
+                            &spawn_cfg,
+                            &state,
+                            &activity,
+                            &child_pid,
+                            &active_transport,
+                            &process_gen,
+                        ) {
+                            open_failed(&err);
+                            if first_open {
+                                break 'host;
+                            }
+                            continue;
+                        }
+                    }
                     let Some(proc) = proc_opt.as_ref().filter(|_| !message_id.is_empty()) else {
                         ep.ack(id, false, Value::Null, Some("REWIND_NOT_FOUND"));
                         continue;
@@ -4629,6 +4815,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                                 &child_pid,
                                 &active_transport,
                                 &process_gen,
+                                OpenReason::Maintenance,
                             ) {
                                 ep.ack(id, false, Value::Null, Some(&err));
                                 continue;
@@ -4651,7 +4838,10 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            ep.ack(id, false, Value::Null, Some(&err));
+                            open_failed(&err);
+                            if first_open {
+                                break 'host;
+                            }
                             continue;
                         }
                     }
@@ -4764,55 +4954,16 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .unwrap_or_else(|p| p.into_inner())
                         .turn_options
                         .add_to_turn(&mut turn_params, model.as_deref(), effort.as_deref());
-                    {
-                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                        s.working = true;
-                        s.compacting = false;
-                        s.compacting_started_at = None;
-                        s.last_turn_interrupted = false;
-                        s.last_turn_stop_error = None;
-                        s.last_error = None;
-                        s.awaiting_turn_start = true;
-                        s.active_turn_id = None;
-                        s.clear_live_turn_output();
-                        s.notices.start_turn();
-                    }
-                    activity.sync();
                     println!("\r\n[Codex Native] Turn started...");
                     let _ = std::io::stdout().flush();
-                    match proc.transport.call(
-                        "turn/start",
-                        Value::Object(turn_params),
-                        CODEX_RPC_TIMEOUT,
-                    ) {
-                        Ok(res) => {
-                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                            s.awaiting_turn_start = false;
-                            if let Some(new_turn_id) =
-                                res.pointer("/turn/id").and_then(Value::as_str)
-                            {
-                                if !s.completed_turn_ids.iter().any(|c| c == new_turn_id) {
-                                    s.active_turn_id = Some(new_turn_id.to_string());
-                                }
-                            }
-                            drop(s);
-                            activity.sync();
-                            ep.ack(
-                                id,
-                                true,
-                                json!({ "accepted": true, "sessionId": tid }),
-                                None,
-                            );
-                        }
-                        Err(err) => {
-                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                            s.awaiting_turn_start = false;
-                            s.working = false;
-                            s.last_turn_interrupted = true;
-                            drop(s);
-                            activity.sync();
-                            ep.ack(id, false, Value::Null, Some(&err));
-                        }
+                    match recovery::start(proc, &state, &activity, turn_params, false) {
+                        Ok(()) => ep.ack(
+                            id,
+                            true,
+                            json!({ "accepted": true, "sessionId": tid }),
+                            None,
+                        ),
+                        Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
                     }
                 }
                 "switch_to_cli" => {
@@ -4935,4 +5086,79 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     }
     drop(signal_guard);
     0
+}
+
+#[cfg(test)]
+mod codex_mcp_tests {
+    use super::*;
+
+    fn state() -> CodexState {
+        CodexState::new(
+            AcpApprovalLevel::FullAccess,
+            false,
+            false,
+            CodexDenyMode::None,
+            None,
+            None,
+            PathBuf::new(),
+            vec![],
+            None,
+            None,
+        )
+    }
+
+    fn approval(server: &str, tool: &str) -> Value {
+        json!({
+            "serverName": server, "mode": "form",
+            "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": tool, "persist": ["session", "always"]},
+            "requestedSchema": {"type": "object", "properties": {}}
+        })
+    }
+
+    #[test]
+    fn only_explicit_skip_accepts_app_and_gateway_tools() {
+        for params in [
+            approval("codex_apps", "github.merge_pull_request"),
+            approval("ghostex-connectors", "COMPOSIO_MULTI_EXECUTE_TOOL"),
+        ] {
+            let mut s = state();
+            assert!(skip_codex_mcp_approval(&s, &params));
+            for level in [
+                AcpApprovalLevel::Ask,
+                AcpApprovalLevel::AutoEdits,
+                AcpApprovalLevel::Auto,
+            ] {
+                s.approval_level = level;
+                assert!(!skip_codex_mcp_approval(&s, &params));
+            }
+            s.approval_level = AcpApprovalLevel::FullAccess;
+            s.use_cli_default = true;
+            assert!(!skip_codex_mcp_approval(&s, &params));
+            s.use_cli_default = false;
+            s.read_only = true;
+            assert!(!skip_codex_mcp_approval(&s, &params));
+        }
+    }
+
+    #[test]
+    fn skip_preserves_forms_sign_ins_and_unrecognized_requests() {
+        let s = state();
+        for (path, value) in [
+            ("/mode", json!("url")),
+            ("/_meta", Value::Null),
+            ("/_meta/codex_approval_kind", json!("browser_auth")),
+            ("/_meta/tool_name", json!("")),
+            (
+                "/requestedSchema/properties",
+                json!({"answer": {"type":"string"}}),
+            ),
+        ] {
+            let mut params = approval("codex_apps", "github.create_pull_request");
+            *params.pointer_mut(path).unwrap() = value;
+            assert!(!skip_codex_mcp_approval(&s, &params));
+        }
+        let mut params = approval("example", "tool");
+        params["_meta"]["codex_requires_user_input"] = json!(true);
+        assert!(!skip_codex_mcp_approval(&s, &params));
+    }
 }

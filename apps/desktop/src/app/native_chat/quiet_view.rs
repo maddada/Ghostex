@@ -20,7 +20,7 @@ use std::rc::Rc;
 /// The lines of one snapshot, indexed by row.
 #[derive(Default)]
 pub(super) struct QuietLines {
-    lines: Vec<QuietStretch>,
+    pub(super) lines: Vec<QuietStretch>,
     /// The line each row belongs to.
     rows: HashMap<usize, usize>,
     /// The work item lines' own line drawn at the end of a reply's row.
@@ -37,10 +37,17 @@ pub(super) struct QuietLines {
 
 impl QuietLines {
     fn of(snapshot: &Value) -> Self {
-        let lines: Vec<QuietStretch> =
-            serde_json::from_value(snapshot["quietView"]["stretches"].clone()).unwrap_or_default();
-        let answers: Vec<QuietAnswers> =
-            serde_json::from_value(snapshot["quietView"]["answers"].clone()).unwrap_or_default();
+        let quiet_view = &snapshot["quietView"];
+        let lines: Vec<QuietStretch> = quiet_view
+            .get("stretches")
+            .filter(|value| value.is_array())
+            .and_then(|value| serde::Deserialize::deserialize(value).ok())
+            .unwrap_or_default();
+        let answers: Vec<QuietAnswers> = quiet_view
+            .get("answers")
+            .filter(|value| value.is_array())
+            .and_then(|value| serde::Deserialize::deserialize(value).ok())
+            .unwrap_or_default();
         let answers = answers
             .into_iter()
             .map(|card| (card.id.clone(), card))
@@ -322,7 +329,7 @@ fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
 
 impl NativeChatView {
     /// The current snapshot's lines, read once per snapshot.
-    fn quiet_lines(&self) -> Rc<QuietLines> {
+    pub(super) fn quiet_lines(&self) -> Rc<QuietLines> {
         // CDXC:SessionChat 2026-11-11 WHY: keyed by the snapshot it was read from, held weakly
         // (as message_actions.rs `is_final_reply`): a bare address can be taken by a later
         // snapshot once the old one is freed (off the main thread since 2026-11-10, state.rs
@@ -417,7 +424,7 @@ impl NativeChatView {
                 .is_some_and(|same| same.iter().any(|other| *other == line))
         };
         let count = self.list.item_count();
-        let mut rows: Option<std::ops::Range<usize>> = None;
+        let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
         for line in old
             .iter()
             .filter(|line| missing_from(&new_by_key, line))
@@ -428,17 +435,39 @@ impl NativeChatView {
                 continue;
             };
             let after = index(line, "after");
-            let start = line_start.min(after.unwrap_or(line_start));
-            let end = line_end.max(after.map_or(0, |after| after + 1));
-            let span = start.min(count)..end.min(count);
-            rows = match rows {
-                Some(rows) => Some(rows.start.min(span.start)..rows.end.max(span.end)),
-                None => Some(span),
-            };
+            let start = line_start.min(after.unwrap_or(line_start)).min(count);
+            let end = line_end.max(after.map_or(0, |after| after + 1)).min(count);
+            if start < end {
+                spans.push(start..end);
+            }
         }
-        if let Some(rows) = rows.filter(|rows| !rows.is_empty()) {
-            self.list.remeasure_items(rows);
+        if spans.is_empty() {
+            return;
         }
+        spans.sort_unstable_by_key(|span| (span.start, span.end));
+        let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(spans.len());
+        for span in spans {
+            if let Some(prev) = merged.last_mut()
+                && span.start <= prev.end
+            {
+                prev.end = prev.end.max(span.end);
+            } else {
+                merged.push(span);
+            }
+        }
+        for span in merged {
+            self.list.remeasure_items(span);
+        }
+    }
+
+    /// The main-list row span of quiet stretch `key` (`start..end`, including any `after` row),
+    /// or `None` when `key` is not a quiet stretch in the current snapshot.
+    pub(super) fn quiet_stretch_span(&self, key: &str) -> Option<std::ops::Range<usize>> {
+        let lines = self.quiet_lines();
+        let line = lines.lines.iter().find(|line| line.key == key)?;
+        let start = line.start.min(line.after.unwrap_or(line.start));
+        let end = line.end.max(line.after.map_or(0, |after| after + 1));
+        (start < end).then_some(start..end)
     }
 
     /// Whether a work item line under a reply moved into a quiet line.
@@ -511,14 +540,10 @@ impl NativeChatView {
                         p.row_gap() + top_leading(items.get(line.end))
                     };
                     let shift = (below - (TIME_ROW_SLACK + p.row_gap())) / 2.0;
-                    // Opening it reads back the rows of the turns it draws straight on its rail (gx-chat-core
-                    // `QuietStretch::loads`).
-                    let loads = line
-                        .loads
-                        .iter()
-                        .map(|load| serde_json::json!({"type":"loadWork","id":load.id,"work":load.work}))
-                        .collect();
-                    let drawn = self.quiet_view_line(line, open, loads, p, cx);
+                    // Opening it reads back the rows of the turns it draws straight on its rail
+                    // (gx-chat-core `QuietStretch::loads`); serialized lazily on click inside
+                    // `toggle_quiet_line` so scrolling never allocates `loadWork` JSON per row.
+                    let drawn = self.quiet_view_line(line, open, Vec::new(), p, cx);
                     parts.push((balanced_line(drawn, shift, p), 0.0));
                 }
                 let tail = line.tail.as_ref().filter(|tail| tail.row == index);
@@ -623,7 +648,7 @@ impl NativeChatView {
                                 gbot_cards: &[],
                                 workflows: helpers,
                                 plans,
-                                final_message: reply.as_deref(),
+                                final_message: reply.as_ref(),
                             },
                             p,
                             window,
@@ -876,7 +901,7 @@ impl NativeChatView {
 
     /// An answers card drawn shut as its own line (gx-chat-core `transcript/quiet_view.rs`
     /// `QuietAnswers` has the user's words): the question card's icon, "You answered “…”" and its count,
-    /// and the chevron; opened, the card follows it.
+    /// the chevron and, for a page, the button that opens it again; opened, the card follows it.
     pub(super) fn quiet_answers_line(
         &self,
         card: &QuietAnswers,
@@ -903,7 +928,11 @@ impl NativeChatView {
         } else {
             line_icon("titlebar/chat-card-checklist.svg", 13.0, p)
         };
-        self.quiet_line(
+        let open_page = card
+            .page
+            .is_object()
+            .then(|| self.answers_open_page(&card.page, &card.key, true, p, cx));
+        self.quiet_line_with(
             card.key.clone(),
             spoken,
             // The question card's own icon (or emerald user mark for outside shared-link answers).
@@ -913,6 +942,7 @@ impl NativeChatView {
             true,
             None,
             Vec::new(),
+            open_page.into_iter().collect(),
             p,
             cx,
         )

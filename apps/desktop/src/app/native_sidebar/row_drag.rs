@@ -59,7 +59,7 @@ impl RowDragPreview {
                     * scale))
                 .pr(px(6.0 * scale))
                 .gap(px(10.0 * scale))
-                .rounded(px(5.0 * scale))
+                .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                 .bg(appearance.hover)
                 .when(*show_icon, |row| {
                     row.child(match image {
@@ -128,7 +128,15 @@ impl RowDragPreview {
             .when(lock_x, |wrapper| {
                 wrapper.left(self.pointer_x - window.mouse_position().x)
             })
-            .child(row.child(div().flex_1().min_w_0().truncate().child(title.to_owned())))
+            .child(
+                row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(crate::app::screenshot_mode::masked_string(title)),
+                ),
+            )
             .into_any_element()
     }
 }

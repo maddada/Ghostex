@@ -5,6 +5,7 @@
 //!
 //! CDXC:Settings 2026-11-05 DECISION:
 //! The Add account picker signs in the way the reference flow the user chose does: picking a provider opens the browser at once, the pane says it is waiting with Copy link and Open browser, shows a code to type when the provider has one, and closes on the new account when the sign-in is saved; the sidebar's usage strip then pins with it (CDXC:Sidebar 2026-11-05 on `update_titlebar_account_from_ui`).
+//! Since 2026-12-14 (CDXC:Settings in add_wizard.rs, Q1508) this sign-in runs on Add account's second step once the agent's own CLI is signed in, and a new account ends on the "Account added" receipt instead of its pane.
 //! SEE-ALSO: server/src/accounts/usage_only/signin.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
@@ -43,6 +44,27 @@ pub(crate) struct UsageSignIn {
     opened: Option<String>,
     code: String,
     poll: Option<Task<()>>,
+}
+
+impl UsageSignIn {
+    /// A preview state's sign-in (bin/native_modal_demo): the job as gxserver last reported it.
+    pub(crate) fn preview(provider: &str, job: Value) -> Self {
+        Self {
+            provider: provider.to_string(),
+            account_id: None,
+            job: Some(job),
+            starting: false,
+            error: String::new(),
+            opened: None,
+            code: String::new(),
+            poll: None,
+        }
+    }
+
+    /// It is starting, or its job still runs.
+    pub(crate) fn active(&self) -> bool {
+        self.starting || self.job.as_ref().is_some_and(job_active)
+    }
 }
 
 fn job_active(job: &Value) -> bool {
@@ -143,13 +165,19 @@ impl AccountsTab {
         cx.notify();
     }
 
-    /// The account is saved: show it, say Connected, and pin its usage in the sidebar.
+    /// The account is saved: show it (Add account's receipt for a new one), say Connected, and
+    /// pin its usage in the sidebar.
     fn finish_usage_sign_in(&mut self, id: String, cx: &mut Context<Self>) {
         let job_id = self
             .usage_sign_in
             .as_ref()
             .and_then(|flow| flow.job.as_ref())
             .and_then(|job| job["id"].as_str().map(str::to_string));
+        let added = self
+            .usage_sign_in
+            .as_ref()
+            .is_some_and(|flow| flow.account_id.is_none())
+            && matches!(self.pane, Some(Pane::AddUsage(_)));
         self.usage_sign_in = None;
         if let Some(job_id) = job_id {
             super::client::AccountsClient::call(
@@ -159,7 +187,15 @@ impl AccountsTab {
                 cx,
             );
         }
-        self.select_pane(Pane::Account(id.clone()), cx);
+        self.duplicate = None;
+        self.select_pane(
+            if added {
+                Pane::Added(id.clone())
+            } else {
+                Pane::Account(id.clone())
+            },
+            cx,
+        );
         self.mark_connected(id, cx);
     }
 
@@ -316,7 +352,11 @@ impl AccountsTab {
                         false,
                         None,
                         move |page: &mut Self, _window, cx| {
-                            page.start_usage_sign_in(&retry_provider, again.clone(), cx)
+                            if matches!(page.pane, Some(Pane::AddUsage("antigravity"))) {
+                                page.start_cli_login_step("antigravity", cx);
+                            } else {
+                                page.start_usage_sign_in(&retry_provider, again.clone(), cx);
+                            }
                         },
                         cx,
                     ))
@@ -553,60 +593,6 @@ impl AccountsTab {
             .into_any_element()
     }
 
-    /// Add a Cursor, Antigravity or Copilot account: its sign-in, started by the picker.
-    pub(crate) fn render_add_usage_pane(
-        &mut self,
-        p: &SettingsPalette,
-        provider: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let label = provider_label(provider);
-        let flow = self.render_usage_sign_in(p, provider, None, window, cx);
-        v_flex()
-            .w_full()
-            .p(px(DETAIL_INSET))
-            .gap(px(12.0))
-            .child(
-                h_flex()
-                    .gap(px(10.0))
-                    .items_center()
-                    .child(account_logo(p, provider, 20.0))
-                    .child(
-                        div()
-                            .text_size(px(16.0))
-                            .line_height(px(22.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hsla(p.foreground))
-                            .child(if matches!(provider, "antigravity" | "grok") {
-                                format!("Add {label}")
-                            } else {
-                                format!("Sign in to {label}")
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .line_height(px(17.0))
-                    .text_color(hsla(p.muted))
-                    .child(if provider == "antigravity" {
-                        "Ghostex shows the usage of the Antigravity CLI signed in on this computer, in the sidebar and here. It starts the CLI in the background now and then to read it.".to_string()
-                    } else if provider == "grok" {
-                        "Ghostex shows the plan usage of Grok Build signed in on this computer (a Cursor plan moved to Grok Build included), in the sidebar and here. It uses Grok Build's own sign-in and never signs in itself: run `grok login` to change the account.".to_string()
-                    } else {
-                        format!(
-                            "Ghostex shows this account's {label} usage in the sidebar and here. It doesn't run sessions on it."
-                        )
-                    }),
-            )
-            .when(provider == "antigravity", |this| {
-                this.child(antigravity_one_account_note(p))
-            })
-            .child(flow)
-            .into_any_element()
-    }
-
     /// A saved Cursor, Antigravity or Copilot account.
     pub(crate) fn render_usage_account_detail(
         &mut self,
@@ -651,13 +637,14 @@ impl AccountsTab {
                 .enabled(!open),
             );
         } else if provider == "grok" && !account.user_disabled() {
-            // Grok Build's sign-in is its own (`grok login`): Ghostex only looks at it again.
+            // Grok Build's sign-in is its own: Ghostex looks at it again, and its Sign in runs
+            // Grok Build's login (add_wizard.rs).
             let (again_provider, again_id) = (provider.clone(), id.clone());
             menu.push(
                 MenuRow::action("Check Grok Build's sign-in", move |page, cx| {
                     page.start_usage_sign_in(&again_provider, Some(again_id.clone()), cx)
                 })
-                .detail("After `grok login` or after opening Grok Build."),
+                .detail("After signing in to Grok Build again."),
             );
         } else if !account.user_disabled() {
             let (again_provider, again_id) = (provider.clone(), id.clone());
@@ -668,7 +655,11 @@ impl AccountsTab {
         let (toggle_id, enable) = (id.clone(), account.user_disabled());
         menu.push(
             MenuRow::action(
-                if enable { "Turn on" } else { "Turn off" },
+                if enable {
+                    "Resume account"
+                } else {
+                    "Pause account"
+                },
                 move |page, cx| {
                     page.account_request(
                         json!({ "operation": "setEnabled", "id": toggle_id, "enabled": enable }),
@@ -680,8 +671,9 @@ impl AccountsTab {
             .detail(if enable {
                 "Read its usage again."
             } else {
-                "Keep it saved without reading its usage."
-            }),
+                "Hide it from the sidebar and stop usage checks. Keep the login."
+            })
+            .enabled(!busy),
         );
         let remove_id = id.clone();
         menu.push(
@@ -699,7 +691,7 @@ impl AccountsTab {
             cx,
         );
         let tag = if account.user_disabled() {
-            Some(status_tag(p, "Off", TagTone::Off))
+            Some(status_tag(p, "Paused", TagTone::Warning))
         } else if let Some(running) = antigravity_tag {
             Some(status_tag(p, running, TagTone::Plain))
         } else if connected {
@@ -708,14 +700,20 @@ impl AccountsTab {
             Some(status_tag(p, "Needs sign-in", TagTone::Warning))
         } else {
             account
-                .plan()
+                .shown_plan()
                 .map(|plan| status_tag(p, plan, TagTone::Plain))
         };
         let email = account.email();
         let subtitle = if email.is_empty() || email.eq_ignore_ascii_case(&account.name()) {
-            format!("{} · usage only", provider_label(&provider))
+            format!(
+                "{} · limited to 1 account per machine",
+                provider_label(&provider)
+            )
         } else {
-            format!("{} · usage only", account_text(&email, hide))
+            format!(
+                "{} · limited to 1 account per machine",
+                account_text(&email, hide)
+            )
         };
         let mut blocks: Vec<AnyElement> = vec![
             h_flex()
@@ -733,7 +731,6 @@ impl AccountsTab {
                         .border_1()
                         .border_color(hsla(p.hairline))
                         .bg(hsla(p.foreground_alpha(0.03)))
-                        .when(account.user_disabled(), |this| this.opacity(0.35))
                         .child(account_logo(p, &provider, 22.0)),
                 )
                 .child(
@@ -749,7 +746,7 @@ impl AccountsTab {
                                 .line_height(px(22.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child(account_text(&account.name(), hide)),
+                                .child(account_text(&account.shown_name(), hide)),
                         )
                         .child(
                             div()
@@ -782,8 +779,8 @@ impl AccountsTab {
                 )
             } else if provider == "grok" {
                 (
-                    "Grok Build on this computer is signed out or its sign-in expired. Run `grok login` or open Grok Build, then check again.",
-                    "Check again",
+                    "Grok Build on this computer is signed out or its sign-in expired, so Ghostex can't read its usage.",
+                    "Sign in",
                 )
             } else {
                 (
@@ -824,6 +821,9 @@ impl AccountsTab {
                         move |page: &mut Self, _window, cx| {
                             if again_provider == "antigravity" {
                                 page.sign_in_antigravity(&again_id, false, cx)
+                            } else if again_provider == "grok" {
+                                page.select_pane(Pane::AddUsage("grok"), cx);
+                                page.start_cli_login_step("grok", cx);
                             } else {
                                 page.start_usage_sign_in(
                                     &again_provider,
@@ -873,7 +873,7 @@ impl AccountsTab {
                                 div()
                                     .text_size(px(12.0))
                                     .text_color(hsla(p.muted))
-                                    .child(error)
+                                    .child(crate::app::screenshot_mode::masked_string(error))
                             }),
                     )
                     .children(
@@ -993,10 +993,12 @@ impl AccountsTab {
     }
 }
 
-/// One Antigravity account per computer, on the Antigravity entry and on Add Antigravity.
+/// One Antigravity account per computer, on the Antigravity entry and on Add account's Antigravity
+/// step.
 ///
 /// CDXC:AgentProviders 2026-12-01 DECISION:
-/// User (Q330): "we need to explain that we dont support multi account on 1 machine for antigravity". On the approved page they picked Antigravity only (Q337) and no CLIProxyAPI mention (Q336, which Ghostex refuses for an Antigravity login, server/src/accounts/hub/mod.rs), and added: "please mention that using antigravity regularly on ghostex is safe as per the latest google policy (1st Dec 2026)". A quiet note (not a row subtitle, CDXC:Settings 2026-09-09 in fields/row.rs) says exactly that and no more about the policy: one account per computer, regular use in Ghostex is safe as per that policy, switching between several accounts on one computer can get an account banned, and another account belongs on another computer with a coordinator's threads there.
+/// User (Q330): "we need to explain that we dont support multi account on 1 machine for antigravity". On the approved page they picked Antigravity only (Q337) and no CLIProxyAPI mention (Q336, which Ghostex refuses for an Antigravity login, server/src/accounts/hub/mod.rs), and added: "please mention that using antigravity regularly on ghostex is safe as per the latest google policy (1st Dec 2026)". A quiet note (not a row subtitle, CDXC:Settings 2026-09-09 in fields/row.rs) says exactly that and no more about the policy: one account per computer, regular use in Ghostex is safe as per that policy, switching between several accounts on one computer isn't recommended, and another account belongs on another computer with a coordinator's threads there.
+/// Since 2026-12-14 the user approved the reason's new words: switching isn't recommended "since Google doesn't allow it (unlike Claude and Codex, which allow several accounts)", replacing "since it can get an account banned".
 fn antigravity_one_account_note(p: &SettingsPalette) -> AnyElement {
     div()
         .text_size(px(12.0))
@@ -1006,4 +1008,4 @@ fn antigravity_one_account_note(p: &SettingsPalette) -> AnyElement {
         .into_any_element()
 }
 
-const ANTIGRAVITY_ONE_ACCOUNT: &str = "Antigravity works with one account per computer: the one signed in here. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since it can get an account banned. To use another account, sign it in on another computer and run a coordinator's threads there.";
+pub(super) const ANTIGRAVITY_ONE_ACCOUNT: &str = "Antigravity works with one account per computer: the one signed in here. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.";

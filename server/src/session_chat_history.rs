@@ -19,6 +19,30 @@ use crate::session_chat_fork_stitch::{
 };
 use crate::session_chat_tail::SessionChatTailPage;
 
+/// Phones back to 11.2.1 can predate system blocks. Remove only the tagged update
+/// before folding or streaming rows, never the rest of the turn or the raw agent input.
+pub(crate) fn hide_version_updates(messages: &mut Vec<SessionChatMessage>) {
+    messages.retain_mut(|message| {
+        if message.role != SessionChatRole::User {
+            return true;
+        }
+        let mut removed = false;
+        message.blocks.retain_mut(|block| {
+            if let SessionChatBlock::Text { text } = block {
+                if let Some(rest) = crate::coordinators::after_version_update(text) {
+                    removed = true;
+                    if rest.is_empty() {
+                        return false;
+                    }
+                    *text = rest.to_owned();
+                }
+            }
+            true
+        });
+        !removed || !message.blocks.is_empty()
+    });
+}
+
 /// CDXC:SessionChat 2026-09-15 DECISION:
 /// User: older history should arrive collapsed on desktop, web and mobile; fetch the middle work only when expanded, instead of displaying pages of tools before their user prompt arrives.
 /// Scan in bounded chunks and retain summaries while crossing a long turn, so omitted tool payloads do not accumulate in the history response.
@@ -49,9 +73,11 @@ pub(crate) fn read_history(
                     crate::session_chat_local_command::select_session_chat_local_commands(
                         archived, &messages, false, has_more,
                     );
-                let messages = crate::session_chat_local_command::merge_session_chat_local_commands(
-                    messages, &commands,
-                );
+                let mut messages =
+                    crate::session_chat_local_command::merge_session_chat_local_commands(
+                        messages, &commands,
+                    );
+                hide_version_updates(&mut messages);
                 page_value(
                     messages.iter().map(|message| json!(message)).collect(),
                     has_more,
@@ -86,9 +112,10 @@ pub(crate) fn read_history(
             false,
             has_more,
         );
-        let messages = crate::session_chat_local_command::merge_session_chat_local_commands(
+        let mut messages = crate::session_chat_local_command::merge_session_chat_local_commands(
             messages, &commands,
         );
+        hide_version_updates(&mut messages);
         let (mut hop, _) = decode_stitched_cursor(before_offset);
         let mut cursors = Vec::with_capacity(messages.len());
         for message in &messages {
@@ -100,6 +127,23 @@ pub(crate) fn read_history(
                 message.byte_offset.unwrap_or(0),
             ));
         }
+        let has_earlier_same_turn_user: Vec<bool> = messages
+            .iter()
+            .enumerate()
+            .map(|(idx, message)| {
+                message.role == SessionChatRole::User
+                    && message
+                        .turn_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .is_some_and(|tid| {
+                            messages[..idx].iter().rev().take(64).any(|earlier| {
+                                earlier.turn_id.as_deref() == Some(tid) && !hidden_in_chat(earlier)
+                            })
+                        })
+            })
+            .collect();
         for (row_index, (message, row_cursor)) in
             messages.into_iter().zip(cursors).enumerate().rev()
         {
@@ -113,6 +157,7 @@ pub(crate) fn read_history(
             if message.role == SessionChatRole::User
                 && message.byte_offset.is_some()
                 && !hidden_in_chat(&message)
+                && !has_earlier_same_turn_user[row_index]
             {
                 output.extend(turn.finish(Some(message), before));
                 turn = Turn::default();
@@ -143,12 +188,30 @@ pub(crate) fn collapse_snapshot_messages(
     before_offset: u64,
 ) -> Vec<Value> {
     // A row the chat never shows opens no turn there, so it owns no work here either.
+    // CDXC:SessionChat 2026-12-12 DECISION (Q2 `full-quiet-coord`):
+    // A mid-turn Codex user row (worker report, thread note, or steering message) carrying the
+    // same `turn_id` as an earlier row belongs to that turn rather than opening a new one, so
+    // collapsing never promotes mid-turn `commentary` before it into a duplicate reply bubble.
     let prompt: Vec<bool> = messages
         .iter()
-        .map(|message| {
+        .enumerate()
+        .map(|(idx, message)| {
+            let same_turn = message
+                .turn_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some_and(|tid| {
+                    messages[..idx]
+                        .iter()
+                        .rev()
+                        .take(64)
+                        .any(|earlier| earlier.turn_id.as_deref() == Some(tid))
+                });
             message.role == SessionChatRole::User
                 && message.byte_offset.is_some()
                 && !hidden_in_chat(message)
+                && !same_turn
         })
         .collect();
     let Some(detail_start) = messages.iter().enumerate().rposition(|(index, message)| {
@@ -256,8 +319,9 @@ fn unanchored_work(
             false,
             has_more,
         );
-        let chunk =
+        let mut chunk =
             crate::session_chat_local_command::merge_session_chat_local_commands(chunk, &commands);
+        hide_version_updates(&mut chunk);
         for message in chunk.into_iter().rev() {
             if Some(&message.id) == turn.end_id.as_ref() {
                 found = true;
@@ -318,6 +382,9 @@ struct Turn {
     tool_calls: usize,
     deferred: usize,
     final_found: bool,
+    /// Since a final reply that is only a short closing line (gx-chat-core `kept_answer.rs`): the
+    /// calls between it and the row being pushed, so the answer before it stays in view.
+    closing_calls: Option<usize>,
     /// The agent worked or replied after the rows pushed so far, before any user row.
     agent_after: bool,
     /// Since the newest delivery pushed: one of the agent's rows is in view, and otherwise the
@@ -427,6 +494,7 @@ impl Turn {
             });
         let final_reply = reply && !self.final_found;
         self.final_found |= reply;
+        let kept_answer = self.kept_answer(&message, reply, final_reply, &mut row);
         let agent = matches!(
             message.role,
             SessionChatRole::Assistant | SessionChatRole::Reasoning | SessionChatRole::Tool
@@ -465,6 +533,7 @@ impl Turn {
         });
         let keep = preserve
             || final_reply
+            || kept_answer
             || question
             || sent_message
             || plan
@@ -519,6 +588,49 @@ impl Turn {
                 agent_folded: std::mem::take(&mut self.agent_folded),
             });
         }
+    }
+
+    /// Whether `message` is the agent's answer that a short closing line followed, which the chat
+    /// draws in view with that line (CDXC:SessionChat 2026-12-08 in gx-chat-core
+    /// `transcript/kept_answer.rs`, the same rule): rows arrive newest first, so the closing line
+    /// opens the watch and the next reply, or anything but the agent's own work, ends it.
+    fn kept_answer(
+        &mut self,
+        message: &SessionChatMessage,
+        reply: bool,
+        final_reply: bool,
+        row: &mut Option<Option<ChatMessage>>,
+    ) -> bool {
+        use ghostex_gx_chat_core::transcript::kept_answer as rule;
+        if final_reply {
+            self.closing_calls = read_once(row, message)
+                .filter(|chat| rule::is_short_closing(chat))
+                .and_then(rule::calls_before_closing);
+            return false;
+        }
+        let Some(calls) = self.closing_calls else {
+            return false;
+        };
+        let chat = read_once(row, message);
+        if chat.is_some_and(is_hidden_message) {
+            return false;
+        }
+        if reply {
+            self.closing_calls = None;
+            return chat.is_some_and(|chat| {
+                rule::is_answer(chat)
+                    && rule::calls_after_answer(chat)
+                        .is_some_and(|after| calls + after <= rule::CALLS_BETWEEN_MOST)
+            });
+        }
+        self.closing_calls = match message.role {
+            SessionChatRole::Assistant | SessionChatRole::Reasoning | SessionChatRole::Tool => chat
+                .and_then(rule::calls_in)
+                .map(|more| calls + more)
+                .filter(|calls| *calls <= rule::CALLS_BETWEEN_MOST),
+            _ => None,
+        };
+        false
     }
 
     /// The step `message` takes in the chat's tool fold, read off the row as gxserver holds it.
@@ -666,6 +778,7 @@ impl Turn {
     /// there, and a group a run closed among the rows looked past is after it too.
     fn woke(&mut self) {
         self.final_found = false;
+        self.closing_calls = None;
         let run = self.close_run();
         let mut pending = std::mem::take(&mut self.pending);
         let newest = pending.remove(0);

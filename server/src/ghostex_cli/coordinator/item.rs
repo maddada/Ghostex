@@ -62,6 +62,55 @@ fn repeated(args: &[String], name: &str) -> Vec<String> {
     values
 }
 
+/// Whether `--<name>` appeared with no value after it (end of args or followed by another `--`
+/// flag), stopping at `--`.
+fn has_bare_flag(args: &[String], name: &str) -> bool {
+    let flag = format!("--{name}");
+    for (index, arg) in args.iter().enumerate() {
+        if arg == "--" {
+            break;
+        }
+        if *arg == flag
+            && args
+                .get(index + 1)
+                .is_none_or(|next| next.starts_with("--"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Normalizes a `--detach <ref>` argument without failing on closed/deleted threads: bare session
+/// IDs (`G9j3q`) and colon refs (`P2alb:G9j3q`, `S1u:P2alb:G9j3q`) go straight to gxserver; titles
+/// try `thread_ids` and fall back to the raw string.
+fn resolve_detach_ref(raw: &str, flags: &Flags) -> String {
+    let trimmed = raw.trim();
+    let looks_like_session_id = trimmed.starts_with(['G', 'g'])
+        && trimmed.len() >= 2
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if trimmed.is_empty() || trimmed.contains(':') || looks_like_session_id {
+        return trimmed.to_string();
+    }
+    if let Ok(resolved) = thread_ids(trimmed, flags) {
+        let server = agents::text(&resolved, "serverId");
+        let project = agents::text(&resolved, "projectId");
+        let session = agents::text(&resolved, "sessionId");
+        if !session.is_empty() {
+            if !server.is_empty() && !project.is_empty() {
+                return format!("{server}:{project}:{session}");
+            }
+            if !project.is_empty() {
+                return format!("{project}:{session}");
+            }
+            return session.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 /// A switch such as `--done` or `--holds` that swallowed the text after it (`step W3 --done
 /// "Rebuild"`): the switch is on and its text goes back to the positional words.
 fn switch(parsed: &ParsedArgs, name: &str, words: &mut Vec<String>) -> bool {
@@ -127,7 +176,8 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         ("release", "release"),
         ("landed", "landed"),
         ("title", "title"),
-        ("status", "status"),
+        ("headline", "headline"),
+        ("note", "note"),
         ("until", "until"),
         ("every", "every"),
         ("steps", "steps"),
@@ -137,9 +187,21 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         ("request", "request"),
         ("search", "search"),
         ("parent", "parent"),
+        ("target", "target"),
+        ("doneWhen", "doneWhen"),
+        ("scope", "scope"),
     ] {
         if let Some(value) = flag_text(&parsed.flags, flag) {
             params.insert(key.into(), json!(value));
+        }
+    }
+    // `--status` is a string work-item status on `item edit` (`--status parked`), while on
+    // `item done` it is a boolean switch opting a `--landed none` finish into an unread Finished
+    // card (Q1091/Q1093). Keep it out of `params["status"]` for `done` so `switch()` can recover
+    // any positional summary that followed `--status`.
+    if verb != "done" {
+        if let Some(value) = flag_text(&parsed.flags, "status") {
+            params.insert("status".into(), json!(value));
         }
     }
     if parsed.flags.truthy("untested") {
@@ -151,22 +213,6 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     let all = switch(parsed, "all", &mut words);
     let check = switch(parsed, "check", &mut words);
     match verb {
-        "mark-seen" => {
-            params.insert("op".into(), json!("markSeen"));
-            if all || words.is_empty() {
-                params.insert("all".into(), json!(true));
-            } else {
-                params.insert("items".into(), json!(words));
-            }
-            let res = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
-            if json_out {
-                print_json(&res);
-            } else {
-                let count = res["markedCount"].as_u64().unwrap_or(0);
-                println!("Marked {count} finished item(s) as seen.");
-            }
-            return Ok(());
-        }
         "requests" => {
             params.insert("op".into(), json!("requests"));
             params.insert("all".into(), json!(all));
@@ -448,8 +494,12 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             } else if parsed.flags.truthy("later") {
                 params.insert("status".into(), json!("later"));
             }
+            if parsed.flags.truthy("reminder") {
+                params.insert("reminder".into(), json!(true));
+            }
         }
-        "now" | "step" | "ask" | "wait" | "done" | "drop" | "restore" | "edit" | "link" => {
+        "now" | "step" | "ask" | "wait" | "done" | "drop" | "restore" | "edit" | "link"
+        | "scope" => {
             let done = switch(parsed, "done", &mut words);
             let holds = switch(parsed, "holds", &mut words);
             let chore = switch(parsed, "chore", &mut words);
@@ -555,6 +605,16 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                                 "answers".into(),
                                 json!(crate::coordinators::mark_answers(&answers, &recommended)),
                             );
+                        } else if flag_text(&parsed.flags, "recommended").is_some() {
+                            return Err(usage_error(
+                                "--recommended names one of the answers: pass each choice as --answer \"<label>\" too.",
+                            ));
+                        }
+                        // `--answer-detail "<label>=<text>"`, repeated: a short description per
+                        // answer, shown behind an "i" on its button (gxserver checks the labels).
+                        let details = repeated(args, "answer-detail");
+                        if !details.is_empty() {
+                            params.insert("answerDetails".into(), json!(details));
                         }
                     }
                 }
@@ -587,12 +647,62 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                         params.insert("wake".into(), json!(true));
                     }
                     let no_status = switch(parsed, "noStatus", &mut words);
+                    let post_status = switch(parsed, "status", &mut words);
+                    if no_status && post_status {
+                        return Err(usage_error(
+                            "Pass either --status or --no-status, not both.",
+                        ));
+                    }
                     if no_status {
                         params.insert("noStatus".into(), json!(true));
+                    }
+                    if post_status {
+                        params.insert("postStatus".into(), json!(true));
                     }
                     let no_page = switch(parsed, "noPage", &mut words);
                     if no_page {
                         params.insert("noPage".into(), json!(true));
+                    }
+                    let checkpoint = switch(parsed, "checkpoint", &mut words);
+                    if checkpoint {
+                        params.insert("checkpoint".into(), json!(true));
+                    }
+                    // `--link-purpose "<purpose>=<Live page url>"`, repeated: links the page like
+                    // `--link` and says what it is, so the Finished card's button names it
+                    // (server/src/coordinators/link_purpose.rs).
+                    let mut purposes = Vec::new();
+                    for raw in repeated(args, "link-purpose") {
+                        let (purpose, url) = crate::coordinators::parse_link_purpose_arg(&raw)
+                            .map_err(|reason| usage_error(&reason))?;
+                        let mut all: Vec<String> = params
+                            .remove("links")
+                            .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
+                            .unwrap_or_default();
+                        if let Some(Value::String(one)) = params.remove("link") {
+                            all.insert(0, one);
+                        }
+                        if !all.iter().any(|existing| existing == &url) {
+                            all.push(url.clone());
+                        }
+                        if all.len() > 1 {
+                            params.insert("links".into(), json!(all));
+                        } else if let Some(first) = all.first() {
+                            params.insert("link".into(), json!(first));
+                        }
+                        purposes.push(json!({ "url": url, "purpose": purpose.as_str() }));
+                    }
+                    if !purposes.is_empty() {
+                        params.insert("linkPurposes".into(), json!(purposes));
+                    }
+                    let line = words.get(rest_idx).cloned().or(line);
+                    if let Some(line) = line {
+                        params.insert("text".into(), json!(line));
+                    }
+                }
+                "scope" => {
+                    let keep_reviews = switch(parsed, "noRetireReviews", &mut words);
+                    if keep_reviews {
+                        params.insert("retireReviews".into(), json!(false));
                     }
                     let line = words.get(rest_idx).cloned().or(line);
                     if let Some(line) = line {
@@ -603,9 +713,22 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     if switch(parsed, "clearParent", &mut words) {
                         params.insert("clearParent".into(), json!(true));
                     }
+                    if switch(parsed, "reminder", &mut words) {
+                        params.insert("reminder".into(), json!(true));
+                    }
+                    let unlink_req = repeated(args, "unlink-request");
+                    if !unlink_req.is_empty() {
+                        params.insert("unlinkRequest".into(), json!(unlink_req));
+                    }
                     let detach = repeated(args, "detach");
                     if !detach.is_empty() {
-                        params.insert("detach".into(), json!(detach));
+                        let resolved: Vec<String> = detach
+                            .into_iter()
+                            .map(|raw| resolve_detach_ref(&raw, &parsed.flags))
+                            .collect();
+                        params.insert("detach".into(), json!(resolved));
+                    } else if has_bare_flag(args, "detach") {
+                        params.insert("detachAll".into(), json!(true));
                     }
                 }
                 _ => {}
@@ -717,6 +840,33 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         }
         _ => {
             println!("{name} {}", one_line(&item));
+            if agents::text(&item, "statusDelivery") == "held-midstep" {
+                let held: Vec<&str> = item["heldFor"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                println!(
+                    "  Inbox Finished held while remaining step(s) finish: {} (pass --checkpoint only if the user explicitly asked for a mid-way check-in).",
+                    held.join(", ")
+                );
+            }
+            if let Some(closed) = item["autoClosedLater"].as_array().filter(|a| !a.is_empty()) {
+                let refs: Vec<String> = closed
+                    .iter()
+                    .filter_map(|r| {
+                        Some(format!(
+                            "{} ({})",
+                            r.get("ref")?.as_str()?,
+                            r.get("title")?.as_str()?
+                        ))
+                    })
+                    .collect();
+                if !refs.is_empty() {
+                    println!("  Auto-closed covered Later item(s): {}", refs.join("; "));
+                }
+            }
             let warning = agents::text(&item, "warning");
             if !warning.is_empty() {
                 eprintln!("Warning: {warning}");
@@ -1236,9 +1386,34 @@ fn print_check(work: &Value, problems: &[Problem]) {
             0 => "nothing in progress".to_string(),
             moving => format!("{moving} in progress (each on a running thread)"),
         }];
+        let all_needs_have_action = work["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["status"].as_str() == Some("needs"))
+            .all(|row| {
+                row["asks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|ask| ask["open"] == true)
+                    || row["escalatedAsk"]
+                        .as_str()
+                        .is_some_and(|tag| !tag.is_empty())
+                    || row["threads"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|t| t["state"].as_str() == Some("waiting"))
+            });
+        let needs_words = if all_needs_have_action {
+            "need you (each has its ask)"
+        } else {
+            "need you"
+        };
         for (status, words) in [
             ("waiting", "waiting (none due)"),
-            ("needs", "need you (each has its ask)"),
+            ("needs", needs_words),
             ("blocked", "blocked on you"),
         ] {
             if count(status) > 0 {

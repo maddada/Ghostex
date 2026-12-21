@@ -196,6 +196,13 @@ pub(crate) fn gpui_ghostex_folder_stats_error_message(message: &str) -> serde_js
 }
 
 pub(crate) fn gpui_play_completion_sound(sound: &str) -> Result<(), String> {
+    gpui_play_completion_sound_at(sound, SoundVolume::from_settings())
+}
+
+pub(crate) fn gpui_play_completion_sound_at(
+    sound: &str,
+    volume: SoundVolume,
+) -> Result<(), String> {
     /*
     CDXC:Settings 2026-06-24-11:59:
     GPUI sound preview may play only validated bundled completion sound filenames from the app bundle/sidebar resources or the repository media directory used by local GPUI runs. The command never accepts a path from React and falls back to an explicit unsupported status when the sound asset or platform playback command is unavailable.
@@ -204,7 +211,7 @@ pub(crate) fn gpui_play_completion_sound(sound: &str) -> Result<(), String> {
     let Some(sound_path) = gpui_completion_sound_path(file_name) else {
         return Err("Ghostex couldn't find a bundled completion sound asset.".to_string());
     };
-    gpui_spawn_completion_sound_player(&sound_path)
+    gpui_spawn_completion_sound_player(&sound_path, volume)
 }
 
 pub(crate) const GPUI_COPY_SOUND_FILE_NAME: &str = "copy.mp3";
@@ -243,7 +250,7 @@ pub(crate) fn gpui_play_not_moving_sound() {
     let Some(sound_path) = gpui_completion_sound_path(GPUI_NOT_MOVING_SOUND_FILE_NAME) else {
         return;
     };
-    let _ = gpui_spawn_completion_sound_player(&sound_path);
+    let _ = gpui_spawn_completion_sound_player(&sound_path, SoundVolume::from_settings());
 }
 
 /// CDXC:Clipboard 2026-09-15 DECISION:
@@ -264,7 +271,7 @@ pub(crate) fn gpui_play_copy_sound() {
     let Some(sound_path) = gpui_completion_sound_path(GPUI_COPY_SOUND_FILE_NAME) else {
         return;
     };
-    let _ = gpui_spawn_completion_sound_player(&sound_path);
+    let _ = gpui_spawn_completion_sound_player(&sound_path, SoundVolume::from_settings());
 }
 
 /// CDXC:Clipboard 2026-09-22 DECISION:
@@ -410,6 +417,13 @@ pub(crate) fn gpui_deliver_macos_session_attention_notification(
     let Ok(title) = std::ffi::CString::new(candidate.title.as_str()) else {
         return GpuiMacOSNotificationDeliveryResult::Failed;
     };
+    let subtitle = match candidate.subtitle.as_deref() {
+        Some(value) => match std::ffi::CString::new(value) {
+            Ok(value) => Some(value),
+            Err(_) => return GpuiMacOSNotificationDeliveryResult::Failed,
+        },
+        None => None,
+    };
     let Ok(body) = std::ffi::CString::new(candidate.body.as_str()) else {
         return GpuiMacOSNotificationDeliveryResult::Failed;
     };
@@ -424,6 +438,9 @@ pub(crate) fn gpui_deliver_macos_session_attention_notification(
         GhostexGpuiDeliverSessionAttentionNotification(
             session_id.as_ptr(),
             title.as_ptr(),
+            subtitle
+                .as_ref()
+                .map_or(std::ptr::null(), |value| value.as_ptr()),
             body.as_ptr(),
             icon_data_url
                 .as_ref()
@@ -475,10 +492,19 @@ pub(crate) fn gpui_show_linux_session_attention_notification(
     candidate: GpuiSessionAttentionNotificationCandidate,
     cx: &gpui::App,
 ) {
+    let body = match candidate
+        .subtitle
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(subtitle) => format!("{subtitle}\n{}", candidate.body),
+        None => candidate.body,
+    };
     cx.show_system_notification(gpui::SystemNotification {
         tag: candidate.session_id.into(),
         title: candidate.title.into(),
-        body: candidate.body.into(),
+        body: body.into(),
         actions: Vec::new(),
     });
 }
@@ -520,6 +546,10 @@ struct GpuiMenuBarStatusItemShown {
     owner: usize,
     badge: Option<GpuiMenuBarStatusItemState>,
     projects: Vec<GpuiStatusIndicatorProjectState>,
+    /// Broadcast mode's screen mask the titles were sent under (`status_indicator_shown_title`):
+    /// the private values' generation while it is on, so turning it on or off, or a new private
+    /// value, sends the rows again.
+    mask: Option<u64>,
 }
 
 #[cfg(target_os = "macos")]
@@ -565,10 +595,13 @@ fn gpui_menu_bar_status_rows_match(
 pub(crate) fn apply_gpui_menu_bar_status_item(state: &GpuiSidebarSessionStatusIndicatorsState) {
     let owner = state as *const GpuiSidebarSessionStatusIndicatorsState as usize;
     let badge = gpui_menu_bar_status_item_visible_state(state);
+    let mask = crate::app::screenshot_mode::screenshot_mode_on()
+        .then(ghostex_gx_chat_core::screen_mask::known_values_generation);
     let unchanged = GPUI_MENU_BAR_STATUS_ITEM_SHOWN.with_borrow(|shown| {
         shown.as_ref().is_some_and(|shown| {
             shown.owner == owner
                 && shown.badge == badge
+                && shown.mask == mask
                 && (badge.is_none()
                     || gpui_menu_bar_status_rows_match(&shown.projects, &state.projects))
         })
@@ -580,6 +613,7 @@ pub(crate) fn apply_gpui_menu_bar_status_item(state: &GpuiSidebarSessionStatusIn
         *shown = Some(GpuiMenuBarStatusItemShown {
             owner,
             badge,
+            mask,
             projects: if badge.is_some() {
                 state.projects.clone()
             } else {
@@ -727,6 +761,9 @@ pub(crate) fn register_gpui_os_integration_callback_target(
     let pending = GPUI_PENDING_OS_INTEGRATION_URLS.with(|urls| urls.borrow_mut().split_off(0));
     if !pending.is_empty() {
         queue_gpui_os_integration_urls(pending);
+    }
+    if GPUI_PENDING_OS_INTEGRATION_ACTIVATE.with(|pending| pending.replace(false)) {
+        queue_gpui_os_integration_activate();
     }
 }
 

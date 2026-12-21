@@ -130,17 +130,25 @@ fn computers_view(setup: &Setup) -> Vec<Value> {
         .collect()
 }
 
-fn lineup_view(agents: &[Agent]) -> Vec<Value> {
+pub(super) fn lineup_view(agents: &[Agent], thread_rules: bool) -> Vec<Value> {
     agents
         .iter()
         .map(|agent| {
+            // CDXC:Coordinators 2026-12-20 WHY: #1907. Thread rules resolve explicit
+            // Codex picks against all_models (Agent::model). The setup shortlist
+            // groups GPT tiers together, so a newer Astra hides a runnable Sol.
+            let models = if thread_rules && agent.family == "codex" {
+                &agent.all_models
+            } else {
+                &agent.models
+            };
             json!({
                 "agentId": agent.id,
                 "name": agent.name,
                 "family": agent.family,
                 "icon": agent.icon,
                 "defaultModel": agent.main_model().map(|model| model.value.clone()),
-                "models": agent.models.iter().map(|model| json!({
+                "models": models.iter().map(|model| json!({
                     "value": model.value,
                     "label": model.label,
                     "defaultEffort": model.default_effort,
@@ -262,6 +270,7 @@ fn coordinators_view(
             "title": super::session_title_of(&session),
             "project": project,
             "rules": super::guide_read_state(db, repository, &coordinator.key())?,
+            "version": super::coordinator_release(db, &coordinator.key()).to_string(),
         }));
     }
     Ok(rows)
@@ -275,11 +284,18 @@ fn read_view(
     let (setup, stored) = shared_setup(db, &agents)?;
     Ok(json!({
         "setup": setup_view(&setup, stored.as_ref()),
-        "agents": lineup_view(&agents),
+        "agents": lineup_view(&agents, false),
         "lowUsageChoices": LOW_USAGE_CHOICES,
         "computers": computers_view(&setup),
         "coordinators": coordinators_view(db, repository)?,
         "flowPageSeen": super::flow_page_seen(db)?.is_some(),
+        // "Use Coordinator v2" (a settings-file key the phone shows and saves with
+        // `updateSettingsPatch`); a gxserver from before 2026-12-07 answers no such field.
+        "useCoordinatorV2": super::new_coordinator_generation() == super::CoordinatorVersion::V2,
+        // "Continue worker threads after Ghostex closes", the same way (W541).
+        "continueWorkersAfterRestart": super::continue_workers_after_restart(
+            &crate::paths::get_gxserver_paths(None)
+        ),
     }))
 }
 
@@ -315,7 +331,7 @@ fn save(
 /// One change from the page: `{ work: { kind, agent?, model?, effort? } }`, `{ lowUsage }`,
 /// `{ otherAgent }`, `{ weeklyCap }` (a number, or null for none) or
 /// `{ computer: { name, allowed } }`.
-fn apply_change(
+pub(super) fn apply_change(
     db: &Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
@@ -405,8 +421,8 @@ fn apply_change(
 }
 
 /// `/api/readCoordinatorSettings` `{}` answers `{ setup, agents, lowUsageChoices, computers,
-/// coordinators, flowPageSeen }` (`{ flowPage: true }` also writes the How coordinators work page
-/// and adds `flowPagePath`); `/api/setCoordinatorSettings` takes one change (see
+/// coordinators, flowPageSeen, useCoordinatorV2 }` (`{ flowPage: true }` also writes the How
+/// coordinators work page and adds `flowPagePath`); `/api/setCoordinatorSettings` takes one change (see
 /// [`apply_change`]) and answers the same. `/api/tellCoordinatorReread` is routed with the chat
 /// queue (server/route_http/sessions.rs), which [`tell_coordinator_reread`] checks for.
 pub fn handle_coordinator_settings_endpoint(
@@ -492,7 +508,22 @@ pub fn take_first_reply_line(
         return Ok(None);
     }
     let (setup, _) = shared_setup(db, &agents)?;
-    Ok(Some(first_reply_line(&setup)))
+    let local = super::control::config(db, key)?;
+    let hello = if local.rules.is_empty()
+        && local.fallback.agent.is_empty()
+        && local.fallback.computer.is_empty()
+    {
+        first_reply_line(&setup)
+    } else {
+        "I’ll use this coordinator’s Control panel for new work and keep follow-ups with their original worker.".to_string()
+    };
+    // A coordinator converted from v1 adds one line offering to bring back the old one's parts.
+    Ok(Some(
+        match super::v2_rollout::bring_back_line(db, repository, key) {
+            Some(line) => format!("{hello}\n{line}"),
+            None => hello,
+        },
+    ))
 }
 
 /// Moves every coordinator's old setup into the shared one, once. gxserver runs it at start,
@@ -655,7 +686,7 @@ fn differs_from_shared(
                 choice != shared.low || (choice == "switch" && other(&note) != other(shared))
             }
         },
-        // Only Settings > Accounts' "Only when I pick it" enforces these, so a list is kept.
+        // Only Settings > Accounts' Manual modes enforce these, so a list is kept.
         "accounts threads never use" => !note.never_use.is_empty(),
         "computers threads may run on" => {
             let sorted = |list: &Option<Vec<String>>| {

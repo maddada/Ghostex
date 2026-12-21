@@ -243,13 +243,17 @@ fn start_attempt(
     needles: &[String],
 ) -> Result<Attempt, DomainStateError> {
     let now = now_ms();
-    db.execute(
+    // A handoff can commit after routing but before the id is claimed.
+    // Reserve against the same SQLite snapshot as the retirement check.
+    let claimed=db.execute(
         r#"
         INSERT INTO session_chat_send_requests (
           projectId, sessionId, sendRequestId, endpoint, state, needles, response,
           createdAtMs, updatedAtMs
         )
-        VALUES (?1, ?2, ?3, ?4, 'sending', ?5, NULL, ?6, ?6)
+        SELECT ?1, ?2, ?3, ?4, 'sending', ?5, NULL, ?6, ?6
+        WHERE ?4 NOT IN ('/api/sendSessionChatMessage','/api/queueSessionChatPrompt','queuedPromptDelivery')
+        OR NOT EXISTS(SELECT 1 FROM role_handoffs WHERE sourceProjectId=?1 AND sourceSessionId=?2 AND state='committed')
         ON CONFLICT (projectId, sessionId, sendRequestId) DO UPDATE SET
           endpoint = excluded.endpoint, state = 'sending', needles = excluded.needles,
           response = NULL, createdAtMs = excluded.createdAtMs, updatedAtMs = excluded.updatedAtMs
@@ -264,6 +268,13 @@ fn start_attempt(
         ],
     )
     .map_err(sql_error)?;
+    if claimed == 0 {
+        return Err(DomainStateError {
+            code: "targetRetired",
+            message: "The coordinator changed. Retry the same request at the verified successor."
+                .into(),
+        });
+    }
     let (done, waiting) = watch::channel(false);
     in_flight.insert(key.clone(), waiting);
     Ok(Attempt {

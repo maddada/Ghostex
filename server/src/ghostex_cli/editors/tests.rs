@@ -31,20 +31,21 @@ fn select_custom_backend_uses_custom_command_or_default() {
     let env = env_map(&[("GHOSTEX_CUSTOM_PROMPT_EDITOR_COMMAND", "  subl -w  ")]);
     let (selection, warnings) = select("custom", None, &env, true);
     assert_eq!(selection.kind, "custom");
-    assert_eq!(
-        selection.command_args,
-        vec![
-            "/bin/zsh",
-            "-lc",
-            "exec subl -w \"$@\"",
-            "ghostex-prompt-editor",
-            "/tmp/prompt.md"
-        ]
-    );
+    // The command shell is zsh only on macOS; elsewhere it is the user's shell, so the test expects whatever `command_shell` picks.
+    let shell = crate::platform::shell::command_shell();
+    let mut expected = vec![shell.executable.clone()];
+    expected.extend(shell.script_args("exec subl -w \"$@\""));
+    expected.extend([
+        "ghostex-prompt-editor".to_string(),
+        "/tmp/prompt.md".to_string(),
+    ]);
+    assert_eq!(selection.command_args, expected);
     assert!(warnings.is_empty());
 
     let (selection, _) = select("custom", None, &env_map(&[]), true);
-    assert_eq!(selection.command_args[2], "exec code --wait \"$@\"");
+    assert!(selection
+        .command_args
+        .contains(&"exec code --wait \"$@\"".to_string()));
 }
 
 #[test]

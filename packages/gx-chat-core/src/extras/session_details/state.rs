@@ -23,6 +23,8 @@ pub struct SessionDetailsState {
     pub stops: Vec<(u64, String)>,
     /// Background commands asked to stop, until they leave the running list.
     pub stopping: Vec<String>,
+    /// The Connectors card's Reload connectors in flight.
+    pub reload_connectors_request: Option<u64>,
     /// In-flight request for "Stop background work" (all running background work).
     pub stop_all_request: Option<u64>,
     /// Whether "Stop background work" is waiting: for gxserver's answer, then for the stopped

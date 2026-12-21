@@ -17,6 +17,8 @@ pub(crate) enum BrowserToolbarAction {
     ResetMediaPermissions,
     ProfileMenu,
     OpenExternally,
+    /// Lend to Agent (app/browser_tab_lend.rs).
+    LendToAgent,
 }
 
 #[derive(Clone, Debug, Default)]

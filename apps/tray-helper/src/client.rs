@@ -103,6 +103,10 @@ fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
+fn count(value: &Value, key: &str) -> u32 {
+    value.get(key).and_then(Value::as_u64).unwrap_or(0) as u32
+}
+
 fn projects(value: &Value) -> Vec<Project> {
     value
         .get("projects")
@@ -130,6 +134,7 @@ fn projects(value: &Value) -> Vec<Project> {
                                 .collect()
                         })
                         .unwrap_or_default(),
+                    more_sessions: count(project, "moreSessions"),
                 })
                 .collect()
         })
@@ -157,7 +162,10 @@ pub fn fetch(hello: &Hello) -> Snapshot {
                     (!server_id.is_empty() && !name.is_empty()).then(|| Computer {
                         server_id,
                         name,
+                        working: count(computer, "working"),
+                        needs_you: count(computer, "needsYou"),
                         projects: projects(computer),
+                        more_projects: count(computer, "moreProjects"),
                         unavailable: computer
                             .get("unavailable")
                             .and_then(Value::as_str)
@@ -167,15 +175,18 @@ pub fn fetch(hello: &Hello) -> Snapshot {
                 .collect()
         })
         .unwrap_or_default();
-    let count = |key: &str| status.get(key).and_then(Value::as_u64).unwrap_or(0) as u32;
     Snapshot {
         reachable: true,
         version: text(&status, "version"),
-        working: count("working"),
-        needs_you: count("needsYou"),
+        working: count(&status, "working"),
+        needs_you: count(&status, "needsYou"),
         projects: projects(&status),
+        more_projects: count(&status, "moreProjects"),
         computers,
+        more_computers: count(&status, "moreComputers"),
         start_at_login: status.get("startServerAtLogin").and_then(Value::as_bool),
+        // An older gxserver sends none: off.
+        broadcast_mode: status.get("broadcastMode").and_then(Value::as_bool) == Some(true),
         update: status
             .get("update")
             .and_then(Value::as_str)

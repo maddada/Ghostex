@@ -108,7 +108,7 @@ pub(crate) fn old_copies_note_elsewhere(places: &[String]) -> Option<String> {
     old_copies_note(places).map(|note| {
         note.replace(
             "Use Ghostex's Playbook saves it",
-            "Use Ghostex's Playbook in Settings > Coordinators > Coordinator playbook saves it",
+            "Use Ghostex's Playbook in Settings > Coordinators > Customize coordinator saves it",
         )
     })
 }
@@ -235,7 +235,10 @@ pub(crate) fn playbook_view_body(
     };
     let ghostex = match guide {
         None => note(GUIDE_LOADING.to_string(), c.muted),
-        Some(Err(message)) => note(message.clone(), c.destructive),
+        Some(Err(message)) => note(
+            crate::app::screenshot_mode::masked_string(message.clone()),
+            c.destructive,
+        ),
         Some(Ok(text)) => {
             // Headings a step above the 13px text, and inline code as an ink wash chip, so the
             // page reads like the dialog around it in light and dark.
@@ -265,6 +268,7 @@ pub(crate) fn playbook_view_body(
                 text.clone(),
             )
             .parse_synchronously(true)
+            .on_link_secondary_click(crate::app::link_menu::text_view_link_menu())
             .selectable(true)
             .w_full()
             .min_w_0()
@@ -285,11 +289,11 @@ pub(crate) fn playbook_view_body(
             .line_height(px(20.0))
             .text_color(hsla(c.foreground))
             .whitespace_normal()
-            .children(
-                overrides
-                    .lines()
-                    .map(|line| div().min_h(px(20.0)).child(line.to_string())),
-            )
+            .children(overrides.lines().map(|line| {
+                div()
+                    .min_h(px(20.0))
+                    .child(crate::app::screenshot_mode::masked_string(line))
+            }))
             .into_any_element()
     };
     v_flex()
@@ -692,7 +696,9 @@ impl GpuiNewCoordinatorModalWindow {
                                 .text_size(px(13.0))
                                 .line_height(px(18.0))
                                 .text_color(summary_color)
-                                .child(overrides_summary(&info.overrides)),
+                                .child(crate::app::screenshot_mode::masked_string(
+                                    overrides_summary(&info.overrides),
+                                )),
                         )
                         .child(div().flex_shrink_0().w(px(124.0)).child(view))
                         .child(div().flex_shrink_0().w(px(64.0)).child(edit)),

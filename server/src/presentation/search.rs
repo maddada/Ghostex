@@ -81,7 +81,7 @@ pub(crate) fn search_previous_sessions(
     sessions: Vec<Value>,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    search_previous_sessions_with_chat_matches(projects, sessions, params, &[], &|_| false)
+    search_previous_sessions_with_chat_matches(&projects, sessions, params, &[], &|_| false)
 }
 
 /// `search_previous_sessions`, where a closed session whose chat words match the query
@@ -89,7 +89,7 @@ pub(crate) fn search_previous_sessions(
 /// that match as its `chatMatch`. A session `hidden` answers true for is never listed; it still
 /// counts for fork families.
 pub(crate) fn search_previous_sessions_with_chat_matches(
-    projects: Vec<Value>,
+    projects: &[Value],
     sessions: Vec<Value>,
     params: &Map<String, Value>,
     chat_matches: &[Value],
@@ -122,7 +122,7 @@ pub(crate) fn search_previous_sessions_with_chat_matches(
     beside its own continuation forever.
     */
     let families = SessionForkFamilies::build(&sessions);
-    let projects_by_id = search_projects_by_id(&projects);
+    let projects_by_id = search_projects_by_id(projects);
     let mut candidates = sessions
         .into_iter()
         .filter(is_previous_session_history_candidate)
@@ -259,6 +259,12 @@ pub(crate) fn is_previous_session_history_candidate(session: &Value) -> bool {
         .pointer("/runtimeSettings/externalSession")
         .and_then(Value::as_bool)
         == Some(true)
+        || session
+            .pointer(&format!(
+                "/runtimeSettings/{}",
+                crate::cleanup::ARCHIVED_META_KEY
+            ))
+            .is_some_and(|v| !v.is_null())
     {
         return true;
     }

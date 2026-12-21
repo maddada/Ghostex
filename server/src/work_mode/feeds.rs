@@ -577,6 +577,11 @@ pub(crate) fn work_repo_of(cwd: &str) -> Option<String> {
 /// `owner/repo` (lowercased) of a checkout's GitHub remote `remote` (`origin`, `upstream`).
 pub(crate) fn work_remote_repo_of(cwd: &str, remote: &str) -> Option<String> {
     let url = run_git_probe_command(cwd, &["remote", "get-url", remote])?;
+    github_repo_of_remote_url(&url)
+}
+
+/// `owner/repo` (lowercased) of a GitHub remote URL.
+pub(crate) fn github_repo_of_remote_url(url: &str) -> Option<String> {
     let url = url.trim();
     let rest = url
         .split_once("github.com/")

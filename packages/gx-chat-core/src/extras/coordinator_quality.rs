@@ -1,41 +1,41 @@
-//! The note pill a coordinator's chat shows while its model or effort may give a degraded
-//! experience ("You might get a degraded experience."), from the model and effort the chat's
-//! model pill reads (gxserver's `selectedOptions`), so it follows a model or effort change at once.
-//! Its menu hides it for this chat; the hide is kept per session in the `notices` store, under its
-//! own key, so it survives a restart.
+//! The warning pill a coordinator's chat shows while it runs on Low effort or below, which may give a
+//! degraded experience ("You might get a degraded experience."), from the effort the chat's model
+//! pill reads (gxserver's `selectedOptions`), so it follows an effort change at once. Its X folds
+//! it to a small amber "i" icon right after the History pill, and a click on that icon opens it
+//! again; the fold is kept per session in the `notices` store, under its own key, so it survives a
+//! restart.
 //!
 //! CDXC:Coordinators 2026-11-13 WHY:
-//! The pill waits until the chat knows the model (a value the agent reported, the launch flags, or the user's pick) or gxserver has read the agent's screen and found none, and until the hide has been read, so a coordinator on a good model never flashes the warning while its chat starts.
+//! The pill waits until the chat knows the model (a value the agent reported, the launch flags, or the user's pick) or gxserver has read the agent's screen and found none, and until the fold has been read, so a coordinator never flashes the warning while its chat starts.
+//! CDXC:Coordinators 2026-12-07 DECISION:
+//! User, of the warning: "It needs an X. Clicking X collapses it into a small warning 'i' icon in the composer's pills bar, placed right after the History pill. Clicking that icon shows the full warning again." The X replaces the pill's old "Hide for this chat" menu, and a chat that hid the pill that way opens folded. The renderers draw it as the strip's second pill, after History, never folded into the "+N" pill.
 //! SEE-ALSO: packages/gx-protocol/src/coordinator.rs (the user's decision, the rule and its words), apps/desktop/src/app/native_chat/chat_pills.rs (desktop and web), apps/mobile/app/src/chat/native/cards/ChatPills.tsx (the phone), packages/gx-chat-core/src/menus/picker/projection.rs (the model picker's note).
-
-use serde_json::json;
 
 use crate::document::ChatPill;
 use crate::effect::Effect;
 use crate::event::StorageKey;
 use crate::menus::option_catalog::session_option_catalog;
-use crate::menus::option_values::{option_value_label, OptionSource};
-use crate::protocol::{coordinator_model_may_degrade, COORDINATOR_DEGRADED_TEXT};
+use crate::menus::option_values::OptionSource;
+use crate::protocol::{coordinator_effort_may_degrade, COORDINATOR_DEGRADED_TEXT};
 use crate::questions::drafts::NOTICES_STORE;
 use crate::state::ChatState;
 
 /// The pill's id in `chatPills`.
 pub const QUALITY_PILL: &str = "coordinatorQuality";
-/// Its menu row's command.
-pub const DISMISS_COMMAND: &str = "dismissCoordinatorQuality";
+/// The command its X (`collapsed: true`) and its folded icon (`collapsed: false`) send.
+pub const COLLAPSE_COMMAND: &str = "setCoordinatorQualityCollapsed";
 const KEY_PREFIX: &str = "coordinatorQuality:";
-const HIDE_LABEL: &str = "Hide for this chat";
-const ADVICE: &str = "From the model and effort this coordinator runs on.";
+const ADVICE: &str = "This coordinator runs on Low effort. A higher effort works better.";
 
-/// Whether this chat hid the pill: `None` until the stored answer is read.
+/// Whether this chat folded the pill to its icon: `None` until the stored answer is read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CoordinatorQualityState {
-    pub hidden: Option<bool>,
+    pub collapsed: Option<bool>,
     /// The session key the read was asked for.
     pub read_for: Option<String>,
 }
 
-/// Where this session's hide is kept: the `notices` store, apart from its dismissed notice.
+/// Where this session's fold is kept: the `notices` store, apart from its dismissed notice.
 pub fn hidden_key(session_key: &str) -> StorageKey {
     StorageKey {
         store: NOTICES_STORE.to_string(),
@@ -48,7 +48,7 @@ pub fn is_hidden_key(key: &StorageKey) -> bool {
     key.store == NOTICES_STORE && key.suffix.starts_with(KEY_PREFIX)
 }
 
-/// Asks for this coordinator chat's stored hide once per session.
+/// Asks for this coordinator chat's stored fold once per session.
 pub fn read_hidden(state: &mut ChatState) -> Option<Effect> {
     let session_key = state.identity.session_key.clone();
     if session_key.is_empty()
@@ -60,7 +60,7 @@ pub fn read_hidden(state: &mut ChatState) -> Option<Effect> {
         return None;
     }
     state.extras.coordinator_quality = CoordinatorQualityState {
-        hidden: None,
+        collapsed: None,
         read_for: Some(session_key.clone()),
     };
     Some(Effect::ReadStorage {
@@ -68,53 +68,53 @@ pub fn read_hidden(state: &mut ChatState) -> Option<Effect> {
     })
 }
 
-/// Adopts the stored hide for this session.
-pub fn hidden_loaded(state: &mut ChatState, key: &StorageKey, value: Option<&str>) {
+/// Adopts the stored fold for this session (a chat that hid the pill with the old "Hide for this
+/// chat" row kept the same record, so it opens folded).
+pub fn collapsed_loaded(state: &mut ChatState, key: &StorageKey, value: Option<&str>) {
     if *key != hidden_key(&state.identity.session_key) {
         return;
     }
-    state.extras.coordinator_quality.hidden = Some(value.is_some_and(|value| !value.is_empty()));
+    state.extras.coordinator_quality.collapsed = Some(value.is_some_and(|value| !value.is_empty()));
     state.core.request_publish();
 }
 
-/// `dismissCoordinatorQuality`: hides the pill in this chat for good.
-pub fn dismiss(state: &mut ChatState) -> Vec<Effect> {
-    state.extras.coordinator_quality.hidden = Some(true);
+/// `setCoordinatorQualityCollapsed`: the X folds the pill to its icon (`collapsed: true`), a click
+/// on the icon opens it again (`collapsed: false`); kept for this session.
+pub fn set_collapsed(state: &mut ChatState, collapsed: bool) -> Vec<Effect> {
+    state.extras.coordinator_quality.collapsed = Some(collapsed);
+    state.core.request_publish();
     vec![Effect::WriteStorage {
         key: hidden_key(&state.identity.session_key),
-        value: Some("1".to_string()),
+        value: collapsed.then(|| "1".to_string()),
         durable: true,
     }]
 }
 
-/// The pill, on a coordinator whose model or effort may give a degraded experience
-/// ([`coordinator_model_may_degrade`]), until this chat hides it.
+/// The pill, on a coordinator running on Low effort or below ([`coordinator_effort_may_degrade`]),
+/// open or folded to its icon (`collapsed`).
 pub fn pill(state: &ChatState) -> Option<ChatPill> {
     if !crate::extras::coordinator_threads::is_coordinator(
         state.session.coordinator_threads.as_deref(),
-    ) || state.extras.coordinator_quality.hidden != Some(false)
-        || degraded_choice(state).is_none()
-    {
+    ) {
         return None;
     }
+    let collapsed = state.extras.coordinator_quality.collapsed?;
+    degraded_choice(state)?;
     let text = COORDINATOR_DEGRADED_TEXT.to_string();
     Some(ChatPill {
         id: QUALITY_PILL.to_string(),
         label: text.clone(),
-        aria_label: format!("{text}. {ADVICE}"),
+        aria_label: format!("{text} {ADVICE}"),
         meta: ADVICE.to_string(),
-        menu: vec![json!({
-            "label": HIDE_LABEL,
-            "iconPath": "titlebar/eye-off.svg",
-            "command": { "type": DISMISS_COMMAND },
-        })],
+        collapsed: Some(collapsed),
         ..ChatPill::default()
     })
 }
 
-/// The model and effort the chat's model pill reads (`model|effort`) when they may give a
-/// degraded experience ([`coordinator_model_may_degrade`]); `None` on any other choice, and while
-/// the model is not known yet. The pill and the first-message card's confirm line
+/// The model and effort the chat's model pill reads (`model|effort`) when the effort may give a
+/// degraded experience ([`coordinator_effort_may_degrade`]: Low or below, as the user picked it or
+/// the agent reported it, never a default); `None` on any other choice, and while the model is not
+/// known yet. The pill and the first-message card's confirm line
 /// (composer/first_message.rs) both read it.
 pub fn degraded_choice(state: &ChatState) -> Option<String> {
     let catalog =
@@ -134,20 +134,8 @@ pub fn degraded_choice(state: &ChatState) -> Option<String> {
     if model.is_none() && !state.session.screen_probed {
         return None;
     }
-    let label = model.and_then(|_| {
-        catalog.as_ref().and_then(|catalog| {
-            option_value_label(&state.menus.model_catalog, &catalog.model, values)
-        })
-    });
     let effort = known("effort").map(|entry| entry.value.as_str());
-    coordinator_model_may_degrade(
-        model.map(|entry| entry.value.as_str()),
-        label
-            .as_deref()
-            .or(model.and_then(|entry| entry.label.as_deref())),
-        effort,
-    )
-    .then(|| {
+    coordinator_effort_may_degrade(effort).then(|| {
         format!(
             "{}|{}",
             model.map(|entry| entry.value.as_str()).unwrap_or_default(),

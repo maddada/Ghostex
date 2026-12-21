@@ -167,6 +167,7 @@ impl GeneralTab {
             style.is_dark = !chat.light;
             gpui_component::text::TextView::markdown(id, content)
                 .parse_synchronously(true)
+                .on_link_secondary_click(crate::app::link_menu::text_view_link_menu())
                 .min_w_0()
                 .style(style)
                 .text_size(px(14.0))

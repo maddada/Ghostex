@@ -218,7 +218,12 @@ impl NativeChatView {
             .as_array()?
             .iter()
             .find(|row| row["id"] == id)
-            .map(|row| text(row, "prompt"))
+            // The real prompt while Broadcast mode masks the drawn one.
+            .map(|row| {
+                row["realPrompt"]
+                    .as_str()
+                    .map_or_else(|| text(row, "prompt"), str::to_owned)
+            })
             .or_else(|| {
                 ghostex_gx_chat_core::extras::boosts::boost(id)
                     .map(|boost| boost.prompt.to_string())
@@ -343,6 +348,9 @@ impl NativeChatView {
         let active = pill["active"] == true;
         let bounds: Rc<Cell<Bounds<Pixels>>> = self.boost_pill_bounds.clone();
         let measured = bounds.clone();
+        // What Boosts are, from the core (CDXC:ExplainGhostex 2026-12-09 in gx-chat-core
+        // document/panels.rs).
+        let hint = text(pill, "hint");
         Some(
             div()
                 .id(BOOST_TRIGGER)
@@ -366,13 +374,14 @@ impl NativeChatView {
                 .text_color(p.card_muted)
                 .chat_cursor_pointer()
                 .when(active || open, |pill| pill.bg(p.foreground.opacity(0.08)))
-                .hover(|style| style.bg(p.foreground.opacity(0.06)))
+                .hover(|style| {
+                    style.bg(p
+                        .foreground
+                        .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
+                })
                 .when(!open, |pill| {
-                    pill.tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(
-                            "Boosts (*): ask for a Live page, chart, diagram, or browser run in one click",
-                        )
-                        .build(window, cx)
+                    pill.tooltip(move |window, cx| {
+                        crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                     })
                 })
                 .child(
@@ -401,8 +410,13 @@ impl NativeChatView {
         )
     }
 
-    /// The one-time Boost suggestion chip inside the composer's top-right corner: small gold pill
-    /// with sparkles, label, and an x. Clicking the chip opens Boosts and dismisses it; clicking
+    /// The one-time Boost suggestion chip inside the composer's top-right corner: a small neutral
+    /// pill like the strip's Boosts pill, with sparkles, label, and an x.
+    ///
+    /// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Glow and colour: tone these down?" on the
+    /// UI consistency page ("New: Boosts chip: amber fill, amber border, amber text → neutral
+    /// chip"): the hint chip takes the strip pill's hairline, grey text and the one hover wash, no
+    /// gold. Boost chips inside sent messages keep their gold (CDXC:Boosts 2026-11-20 on `accent`). Clicking the chip opens Boosts and dismisses it; clicking
     /// the x dismisses it. Reuses `boosts.hint` and `dismissBoostHint`.
     pub(super) fn boost_hint_chip(
         &self,
@@ -418,7 +432,10 @@ impl NativeChatView {
             return None;
         }
         let s = p.scale;
-        let tone = accent(p.light);
+        let tone = p.card_muted;
+        let wash = p
+            .foreground
+            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA);
         let title = text(hint, "title");
         let body = text(hint, "text");
         let label = if !title.trim().is_empty() {
@@ -454,21 +471,16 @@ impl NativeChatView {
                 .pr(px(4.0 * s))
                 .rounded_full()
                 .border_1()
-                .border_color(tone.opacity(0.38))
-                .bg(tone.opacity(0.1))
+                .border_color(p.foreground.opacity(0.1))
                 .text_size(px(12.0 * s))
                 .line_height(px(16.0 * s))
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
                 .text_color(tone)
                 .chat_cursor_pointer()
-                .hover(move |style| {
-                    style
-                        .bg(tone.opacity(0.16))
-                        .border_color(tone.opacity(0.55))
-                })
+                .hover(move |style| style.bg(wash))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                 })
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
                     cx.stop_propagation();
@@ -491,8 +503,8 @@ impl NativeChatView {
                         .justify_center()
                         .size(px(18.0 * s))
                         .rounded_full()
-                        .text_color(tone.opacity(0.75))
-                        .hover(move |style| style.bg(tone.opacity(0.2)).text_color(tone))
+                        .text_color(tone)
+                        .hover(move |style| style.bg(wash))
                         .child(
                             svg()
                                 .path("titlebar/x.svg")
@@ -757,7 +769,7 @@ impl NativeChatView {
                     .items_end()
                     .px(px(10.0 * s))
                     .pb(px(3.0 * s))
-                    .text_size(px(10.5 * s))
+                    .text_size(px(11.0 * s))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.card_muted.opacity(0.8))
                     .child(label.to_uppercase())
@@ -1326,7 +1338,7 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
     };
     let small = move |label: &'static str, color: Hsla| {
         div()
-            .text_size(px(8.5 * s))
+            .text_size(px(11.0 * s))
             .line_height(px(11.0 * s))
             .text_color(color)
             .child(label)
@@ -1518,6 +1530,84 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                     ),
             )
             .into_any_element(),
+        "image-gen" => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(bar(Some("Image Gen · Media Gen")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .gap(px(5.0 * s))
+                    .p(px(6.0 * s))
+                    .child(
+                        tile()
+                            .border(px(s))
+                            .border_color(tone)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0 * s))
+                                    .child(
+                                        svg()
+                                            .path("titlebar/photo.svg")
+                                            .size(px(11.0 * s))
+                                            .text_color(tone),
+                                    )
+                                    .child(small("Main", p.foreground)),
+                            )
+                            .child(div().flex_1().rounded(px(3.0 * s)).bg(tone.opacity(0.28)))
+                            .child(small("Included / API", tone)),
+                    )
+                    .child(
+                        tile()
+                            .child(small("Fallback", p.card_muted))
+                            .child(line(0.85, 4.0, strong))
+                            .child(line(0.65, 4.0, soft))
+                            .child(div().flex_1())
+                            .child(small("Saved to gallery", p.card_muted)),
+                    ),
+            )
+            .into_any_element(),
+        "video-gen" => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(bar(Some("Video Gen · 5s 720p")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .gap(px(5.0 * s))
+                    .p(px(6.0 * s))
+                    .child(
+                        tile()
+                            .border(px(s))
+                            .border_color(tone)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0 * s))
+                                    .child(
+                                        svg()
+                                            .path("titlebar/movie.svg")
+                                            .size(px(11.0 * s))
+                                            .text_color(tone),
+                                    )
+                                    .child(small("Pick model", p.foreground)),
+                            )
+                            .child(small("Veo 3.1 · ~$0.35", tone))
+                            .child(small("Kling 2.1 · ~$0.25", p.card_muted))
+                            .child(div().flex_1())
+                            .child(small("Respects $5 cap", p.card_muted)),
+                    ),
+            )
+            .into_any_element(),
         "second" => div()
             .size_full()
             .flex()
@@ -1545,7 +1635,7 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                     )
             }))
             .into_any_element(),
-        "map" | "workers" | "swarm" | "worktree" => div()
+        "map" | "lead" | "workers" | "swarm" | "worktree" => div()
             .size_full()
             .flex()
             .flex_col()
@@ -1563,6 +1653,7 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                     .border_color(if kind == "map" { strong } else { tone })
                     .child(small(
                         match kind {
+                            "lead" => "Lead · hands-on",
                             "workers" => "Coordinator",
                             "swarm" => "Swarm · tracker",
                             "worktree" => "main",
@@ -1575,6 +1666,7 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
             .child(
                 div().flex().gap(px(8.0 * s)).children(
                     match kind {
+                        "lead" => vec!["Worker 1", "Worker 2"],
                         "workers" => vec!["Worker 1", "Worker 2", "Worker 3"],
                         "swarm" => vec!["PR #1", "PR #2", "PR #3"],
                         "worktree" => vec!["boost/onboarding"],

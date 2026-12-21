@@ -51,19 +51,19 @@ pub fn load(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         .map(str::to_string);
     let key = (page_id.clone(), theme.clone());
     if action.param("fresh").and_then(Value::as_bool) == Some(true) {
-        state
-            .transcript_view
-            .page_thumbnail_attempts
-            .remove(&key);
+        state.transcript_view.page_thumbnail_attempts.remove(&key);
     }
-    if !is_page_id(&page_id)
-        || state
-            .transcript_view
-            .page_thumbnail_requests
-            .values()
-            .any(|asked| *asked == key)
-    {
+    if !is_page_id(&page_id) {
         return Vec::new();
+    }
+    let mut effects = answered_check(state, &page_id);
+    if state
+        .transcript_view
+        .page_thumbnail_requests
+        .values()
+        .any(|asked| *asked == key)
+    {
+        return effects;
     }
     let request_id = state.core.allocate_request_id();
     state
@@ -71,14 +71,28 @@ pub fn load(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         .page_thumbnail_requests
         .insert(request_id, key);
     let params = match theme {
-        Some(theme) => json!({ "pageId": page_id, "theme": theme }),
-        None => json!({ "pageId": page_id }),
+        Some(theme) => json!({ "pageId": page_id, "theme": theme, "acceptWebp": true }),
+        None => json!({ "pageId": page_id, "acceptWebp": true }),
     };
-    vec![Effect::SendRpc {
+    effects.push(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::ReadVisualPageThumbnail,
         params: Box::new(params),
-    }]
+    });
+    effects
+}
+
+/// A drawn page card also asks the page's gxserver whether it was answered (`readVisualPageSource`
+/// `answered`, kept in `answered_page_ids`), unless this chat already knows it was.
+///
+/// CDXC:SessionChat 2026-12-09 DECISION:
+/// User: "make live pages in the chat that were answered look like they were answered", picking the Answered chip beside the card's buttons (Q1068 "chip"). The chip already showed, but only for answers this chat saw arrive or pages still waiting in the dock, so a page answered from the Inbox or another chat read unanswered. Each card asks once per thumbnail read (the card's first draw and the core's retries), which `load_page_counts` drops while a read for that page is out.
+fn answered_check(state: &mut ChatState, page_id: &str) -> Vec<Effect> {
+    if state.extras.panels.answered_page_ids.contains(page_id) {
+        return Vec::new();
+    }
+    let request_id = state.core.allocate_request_id();
+    crate::extras::work_cards::load_page_counts(state, page_id, || request_id)
 }
 
 /// The answer to a `load`, as the `pageThumbnail` host action; `None` when `request_id` is not one.
@@ -105,13 +119,18 @@ pub fn settle_rpc(
         outcome,
         RpcOutcome::Ok { result } if result.get("backgroundPicture").and_then(Value::as_bool) == Some(true)
     );
-    let (png, captured_at, settled, resolved_theme, transparent) = match outcome {
+    let (png, format, captured_at, settled, resolved_theme, transparent) = match outcome {
         RpcOutcome::Ok { result } => {
             let png = result
                 .get("png")
                 .and_then(Value::as_str)
                 .filter(|png| !png.is_empty())
                 .map(str::to_string);
+            let format = result
+                .get("format")
+                .and_then(Value::as_str)
+                .filter(|format| matches!(*format, "png" | "webp"))
+                .unwrap_or("png");
             let stale = result.get("stale").and_then(Value::as_bool) != Some(false);
             let gone = result.get("gone").and_then(Value::as_bool) == Some(true);
             let resolved_theme = result
@@ -125,19 +144,17 @@ pub fn settle_rpc(
                 .unwrap_or(false);
             (
                 png.clone(),
+                format,
                 result.get("capturedAt").cloned().unwrap_or(Value::Null),
                 gone || (png.is_some() && !stale),
                 resolved_theme,
                 transparent,
             )
         }
-        RpcOutcome::Err { .. } => (None, Value::Null, true, None, false),
+        RpcOutcome::Err { .. } => (None, "png", Value::Null, true, None, false),
     };
     let retry_in_ms = if settled {
-        state
-            .transcript_view
-            .page_thumbnail_attempts
-            .remove(&key);
+        state.transcript_view.page_thumbnail_attempts.remove(&key);
         Value::Null
     } else {
         let attempts = state
@@ -159,6 +176,7 @@ pub fn settle_rpc(
         params: Box::new(json!({
             "pageId": page_id,
             "png": png,
+            "format": format,
             "capturedAt": captured_at,
             "settled": settled,
             "retryInMs": retry_in_ms,

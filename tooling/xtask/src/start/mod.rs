@@ -98,9 +98,15 @@ pub fn run(args: &[String]) -> Res<i32> {
     } else {
         Some(acquire_start_lock("start")?)
     };
-    if !desktop_handoff {
-        check_client_storage()?;
-    }
+    // Run the client-storage TS lint in parallel with the build steps (~0.7s serial savings);
+    // joined inside Start::run before staging/install so a lint failure never installs.
+    let client_storage_check = if !desktop_handoff {
+        Some(std::thread::spawn(|| {
+            check_client_storage().map_err(|error| error.to_string())
+        }))
+    } else {
+        None
+    };
     util::remove_color_disabling_environment();
     util::remove_powershell7_module_paths();
 
@@ -200,19 +206,27 @@ pub fn run(args: &[String]) -> Res<i32> {
         isolated,
     };
     start.opts.verbose = start.log.verbose;
-    start.run()
+    start.run(client_storage_check)
 }
 
 impl Start {
-    fn run(&mut self) -> Res<i32> {
+    fn run(
+        &mut self,
+        client_storage_check: Option<std::thread::JoinHandle<Result<(), String>>>,
+    ) -> Res<i32> {
         if self.opts.install_only {
             return self.install_staged_build();
         }
         let gpui_dir = root().join("apps").join("desktop");
         let require_wsl_runtime =
             env_var("GHOSTEX_WINDOWS_REQUIRE_WSL_RUNTIME").as_deref() != Some("0");
-        let platform_label = if self.is_darwin {
-            format!("{}, {}", configuration(), macos_arch()?)
+        let detected_macos_arch = if self.is_darwin {
+            Some(macos_arch()?)
+        } else {
+            None
+        };
+        let platform_label = if let Some(arch) = &detected_macos_arch {
+            format!("{}, {arch}", configuration())
         } else if self.targets_windows {
             if self.is_wsl {
                 "Windows via WSL2".into()
@@ -265,7 +279,12 @@ impl Start {
                     "GHOSTEX_GPUI_SIGN_TIMESTAMP_FLAG".into(),
                     codesign::timestamp_flag(),
                 ),
-                ("GHOSTEX_MACOS_ARCH".into(), macos_arch()?),
+                (
+                    "GHOSTEX_MACOS_ARCH".into(),
+                    detected_macos_arch
+                        .clone()
+                        .expect("macos_arch resolved on darwin"),
+                ),
             ]);
         }
         // CDXC:Build 2026-11-14 DECISION: Linux local starts get the macOS dev build too (user, Q51 "Both platforms"): ghostex-gpui and gxserver at opt-level 0 with incremental codegen, `--optimized` for opt-level 3; releases keep the plain release profile. Linux reads it in build-linux-rust.sh and through package-remote-linux.mjs --local-start.
@@ -285,7 +304,7 @@ impl Start {
             }
         }
         self.build_env
-            .push(util::kache_incremental_crates_environment());
+            .extend(util::kache_incremental_crates_environment());
         if self.isolated.is_some() {
             self.build_env
                 .push(("GHOSTEX_GPUI_ISOLATED_START".into(), "1".into()));
@@ -408,6 +427,9 @@ impl Start {
         };
         if desktop_rust_build.is_some() {
             build.env("GHOSTEX_GPUI_USE_PREBUILT_RUST", "1");
+            if self.is_darwin {
+                build.env("GHOSTEX_GPUI_USE_PREBUILT_SIDEBAR", "1");
+            }
         }
         if self.targets_windows {
             // CDXC:Build 2026-10-02 WHY: the Windows script compiles every Rust binary with its output hidden, which reads as a hang for several minutes on a cold build; say so, and where to watch it.
@@ -427,6 +449,13 @@ impl Start {
         }
         if !self.app_path.exists() {
             bail!("Built GPUI app is missing at {}.", self.app_path.display());
+        }
+        if let Some(handle) = client_storage_check {
+            match handle.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => bail!("{error}"),
+                Err(_) => bail!("client-storage check thread panicked."),
+            }
         }
         if self.opts.build_only {
             self.log.finish_step();
@@ -583,9 +612,13 @@ impl Start {
         ] {
             for first in read_dir_names(&target_root) {
                 let first_path = target_root.join(&first);
-                incremental_dirs.push(first_path.join("incremental"));
+                for inc_name in ["incremental", "incremental.kache-preserved"] {
+                    incremental_dirs.push(first_path.join(inc_name));
+                }
                 for second in read_dir_names(&first_path) {
-                    incremental_dirs.push(first_path.join(second).join("incremental"));
+                    for inc_name in ["incremental", "incremental.kache-preserved"] {
+                        incremental_dirs.push(first_path.join(&second).join(inc_name));
+                    }
                 }
             }
         }

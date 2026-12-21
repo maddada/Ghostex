@@ -352,7 +352,12 @@ pub(super) fn merge_machines(
                 })
                 .or_else(|| open.first().copied())
         };
-        for project_id in machine.meta.project_order.iter() {
+        for project_id in machine
+            .meta
+            .project_order
+            .iter()
+            .chain(&machine.meta.gbot_order)
+        {
             let (Some(project), Some(members)) = (
                 machine.contexts.get(project_id),
                 machine.membership.get(project_id),
@@ -979,7 +984,9 @@ fn refresh_guest(
         .collect();
     let mut membership = BTreeMap::new();
     let mut contexts = BTreeMap::new();
-    for project_id in &meta.project_order {
+    // Its GBots too, so the GBots space lists every computer's GBots (they all live on the main
+    // computer once moved there: CDXC:GBots 2026-12-10 in gxserver gbots/main_computer/mod.rs).
+    for project_id in meta.project_order.iter().chain(&meta.gbot_order) {
         let members = previous
             .as_ref()
             .filter(|_| !dirty_projects.contains(project_id.as_str()))
@@ -1019,6 +1026,7 @@ fn mergeable(
     project.filter(|project| {
         kind == GroupKind::Project
             && project.bot_profile.is_none()
+            && project.gbot.is_none()
             && !project.is_autopilot
             && project.worktree.is_none()
     })

@@ -8,15 +8,19 @@ WEB_DIR="$REPO_ROOT/apps/desktop/runtime/macos/Web"
 CLI_DIR="$REPO_ROOT/apps/desktop/runtime/macos/CLI"
 GHOSTTY_ROOT="${GHOSTTY_ROOT:-}"
 
-if ! xcrun xcodebuild -version >/dev/null 2>&1; then
-	for developer_dir in \
-		"/Applications/Xcode.app/Contents/Developer" \
-		"/Applications/Xcode-beta.app/Contents/Developer"; do
-		if [[ -x "$developer_dir/usr/bin/xcodebuild" ]]; then
-			export DEVELOPER_DIR="$developer_dir"
-			break
-		fi
-	done
+# Local starts already resolve the active toolchain via xcode-select/rustup and don't invoke
+# xcodebuild here; avoid spawning `xcrun xcodebuild -version` on every local rebuild.
+if [[ "${GHOSTEX_LOCAL_START:-0}" != "1" ]]; then
+	if ! xcrun xcodebuild -version >/dev/null 2>&1; then
+		for developer_dir in \
+			"/Applications/Xcode.app/Contents/Developer" \
+			"/Applications/Xcode-beta.app/Contents/Developer"; do
+			if [[ -x "$developer_dir/usr/bin/xcodebuild" ]]; then
+				export DEVELOPER_DIR="$developer_dir"
+				break
+			fi
+		done
+	fi
 fi
 
 # CDXC:PromptSearch 2026-08-20: zehn is no longer a Zig submodule that this
@@ -473,6 +477,32 @@ build_tray_helper() {
 	TRAY_HELPER_BIN="$output_path"
 }
 
+# Builds the remote screen helper (apps/screen-helper, GPL, its own program) with x264 and Opus
+# linked statically, and stages it with its licence texts for the package's GhostexScreen.app
+# (CDXC:RemoteScreen 2026-12-16 in package-macos-gxserver-bundles.sh). Releases require it; a local
+# start without x264 and Opus from pkg-config skips it and says how to add it.
+build_screen_helper() {
+	local cargo_target stage_dir
+	cargo_target="$(gxserver_rust_cargo_target)"
+	stage_dir="$BUILD_CACHE_DIR/screen-helper"
+	SCREEN_HELPER_BIN=""
+	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]] && ! pkg-config --exists x264 opus 2>/dev/null; then
+		echo "Skipping the remote screen helper: x264 and Opus are not installed (brew install x264 opus pkg-config adds it)." >&2
+		rm -rf "$stage_dir"
+		return 0
+	fi
+	(
+		unset GHOSTEX_COMPONENT_SIGNING_KEY
+		CARGO="$(resolve_gxserver_rust_cargo)" \
+			"$REPO_ROOT/tooling/build-screen-helper.sh" --target "$cargo_target" --dest "$stage_dir"
+	)
+	if ! binary_supports_macos_arch "$stage_dir/ghostex-screen" "$GHOSTEX_MACOS_ARCH"; then
+		echo "Screen helper binary does not contain $GHOSTEX_MACOS_ARCH: $stage_dir/ghostex-screen" >&2
+		exit 1
+	fi
+	SCREEN_HELPER_BIN="$stage_dir/ghostex-screen"
+}
+
 gxserver_rust_package_supports_macos_arch() {
 	local target_dir="$1"
 	local binary_path
@@ -567,13 +597,14 @@ package_gxserver_rust_package() {
 	local rust_bin="$2"
 	local package_version="$3"
 	local tray_bin="$4"
+	local screen_bin="$5"
 	# CDXC:Release 2026-06-22-16:17: Local and release macOS builds no longer keep the deleted gxserver/ TypeScript source tree. Assemble the Rust daemon package directly from server and app-owned tool binaries so `cargo xtask start` never cds into gxserver/ for the default packaged daemon.
 	# CDXC:Build 2026-06-22-23:23: zmx remains required.
 	# CDXC:Release 2026-10-22 WHY: the package no longer ships the TypeScript-era npm package.json, README.md and dist/protocol exports (about 0.2 MB of the download). Nothing reads them: the app, the CLI, `cargo xtask start` and the remote install use only bin/ and build-identity.json, and the Linux remote package dropped the same files on 2026-07-13 (server/package-remote-linux.mjs).
 	# CDXC:RemotePairing 2026-11-04: gxserver and zmx are the main executables of GhostexServer.app and GhostexSessions.app, with bin/ links to them, so macOS keeps their privacy grants across builds (WHY in package-macos-gxserver-bundles.sh).
 	rm -rf "$package_dir"
 	mkdir -p "$package_dir"
-	"$SCRIPT_DIR/package-macos-gxserver-bundles.sh" "$package_dir" "$rust_bin" "$WEB_DIR/bin/zmx" "$package_version" "$tray_bin"
+	"$SCRIPT_DIR/package-macos-gxserver-bundles.sh" "$package_dir" "$rust_bin" "$WEB_DIR/bin/zmx" "$package_version" "$tray_bin" "$screen_bin"
 	write_gxserver_package_build_identity "$package_dir" "$package_version"
 }
 
@@ -801,13 +832,15 @@ package_gxserver_if_needed() {
 		exit 1
 	fi
 	build_tray_helper
+	build_screen_helper
 	package_version="$(gxserver_rust_package_version)"
 	package_digest="$(fingerprint_inputs \
-		--value "gxserver-package-v11-app-bundle-icons" \
+		--value "gxserver-package-v12-screen-helper" \
 		--value "arch=$GHOSTEX_MACOS_ARCH" \
 		--value "version=$package_version" \
 		--value "rust=$(path_identity "$rust_bin")" \
 		--value "tray=$(path_identity "$TRAY_HELPER_BIN")" \
+		--value "screen=$(path_identity "$SCREEN_HELPER_BIN")" \
 		--path "$SCRIPT_DIR/prepare-macos-runtime.sh" \
 		--path "$SCRIPT_DIR/package-macos-gxserver-bundles.sh" \
 		--path "$SCRIPT_DIR/write-macos-icns.py" \
@@ -826,7 +859,7 @@ package_gxserver_if_needed() {
 	fi
 
 	echo "Packaging Rust gxserver with $rust_bin"
-	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version" "$TRAY_HELPER_BIN"
+	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version" "$TRAY_HELPER_BIN" "$SCREEN_HELPER_BIN"
 	rm -rf "$target_dir"
 	cp -R "$package_dir" "$target_dir"
 	write_cache_stamp "gxserver-package-$GHOSTEX_MACOS_ARCH" "$package_digest"
@@ -984,8 +1017,7 @@ EOF
 	fi
 	record_optional_resource_note "Source editor" "code-server checkout was not found"
 fi
-CODE_SERVER_NODE_VERSION="$("$CODE_SERVER_NODE_BIN" -p 'process.version')"
-CODE_SERVER_NODE_MAJOR="$("$CODE_SERVER_NODE_BIN" -p 'process.versions.node.split(".")[0]')"
+IFS='|' read -r CODE_SERVER_NODE_VERSION CODE_SERVER_NODE_MAJOR GXSERVER_NODE_MODULE_VERSION <<<"$("$CODE_SERVER_NODE_BIN" -p 'process.version + "|" + process.versions.node.split(".")[0] + "|" + process.versions.modules')"
 if [[ "$CODE_SERVER_NODE_MAJOR" != "$CODE_SERVER_APP_NODE_MAJOR" ]]; then
 	echo "Ghostex app code-server packaging must use bundled Node.js $CODE_SERVER_APP_NODE_MAJOR, got $CODE_SERVER_NODE_VERSION at $CODE_SERVER_NODE_BIN." >&2
 	exit 1
@@ -993,13 +1025,8 @@ fi
 
 GXSERVER_NODE_BIN="$CODE_SERVER_NODE_BIN"
 GXSERVER_NODE_DIR="$CODE_SERVER_NODE_DIR"
-GXSERVER_NODE_VERSION="$("$GXSERVER_NODE_BIN" -p 'process.version')"
-GXSERVER_NODE_MAJOR="$("$GXSERVER_NODE_BIN" -p 'process.versions.node.split(".")[0]')"
-if [[ "$GXSERVER_NODE_MAJOR" != "$CODE_SERVER_APP_NODE_MAJOR" ]]; then
-	echo "Ghostex app gxserver packaging must use code-server's bundled Node.js $CODE_SERVER_APP_NODE_MAJOR, got $GXSERVER_NODE_VERSION at $GXSERVER_NODE_BIN." >&2
-	exit 1
-fi
-GXSERVER_NODE_MODULE_VERSION="$("$GXSERVER_NODE_BIN" -p 'process.versions.modules')"
+GXSERVER_NODE_VERSION="$CODE_SERVER_NODE_VERSION"
+GXSERVER_NODE_MAJOR="$CODE_SERVER_NODE_MAJOR"
 
 # CDXC:Release 2026-09-15 WHY:
 # The macOS code-server component (VS Code built for darwin-arm64) used to be
@@ -1077,7 +1104,11 @@ package_gxserver_if_needed
 # Since 2026-10-23 it is gxserver itself, linked under the CLI's name (CDXC:Release in server/src/main.rs).
 ln -sfh ../Web/gxserver/bin/gxserver "$CLI_DIR/ghostex"
 ln -sfh "ghostex" "$CLI_DIR/gx"
-stage_remote_gxserver_linux_packages_if_configured
+# Local starts stage Linux gxserver packages directly from build/remote-gxserver-linux/ in
+# build-macos-app.sh and ignore runtime/macos/Web/gxserver-linux-*.
+if [[ "${GHOSTEX_LOCAL_START:-0}" != "1" ]]; then
+	stage_remote_gxserver_linux_packages_if_configured
+fi
 if [[ "$GHOSTEX_ON_DEMAND_ASSETS" == "1" ]]; then
 	stage_code_server_component_asset
 	# Release bundles keep the self-contained runtime, including lib/node, only

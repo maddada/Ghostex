@@ -842,7 +842,9 @@ fn picker_project_row(
                 .text_size(px(12.5))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(c.title)
-                .child(SharedString::from(title)),
+                .child(SharedString::from(
+                    crate::app::screenshot_mode::masked_string(title),
+                )),
         )
         .child(
             div()
@@ -886,7 +888,9 @@ fn target_row(
                 .text_ellipsis()
                 .text_size(px(12.5))
                 .text_color(c.body)
-                .child(SharedString::from(title)),
+                .child(SharedString::from(
+                    crate::app::screenshot_mode::masked_string(title),
+                )),
         )
         .child(
             div()
@@ -1047,7 +1051,7 @@ impl Render for PromptView {
                                 .px(px(4.0))
                                 .rounded(px(4.0))
                                 .bg(rgba(0x000000b3))
-                                .text_size(px(10.0))
+                                .text_size(px(11.0))
                                 .text_color(rgb(0xe8e8e8))
                                 .child(format!("#{number}")),
                         )
@@ -1063,7 +1067,7 @@ impl Render for PromptView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(9.0))
+                                .text_size(px(11.0))
                                 .text_color(rgb(0xe8e8e8))
                                 .cursor_pointer()
                                 .child("✕")

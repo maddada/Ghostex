@@ -3,13 +3,15 @@
 use bytes::Bytes;
 use parking_lot::Mutex;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::mpsc;
 
 pub enum Out {
     Bin(Bytes),
+    /// Sound, sent with `Client::send_audio`.
+    Audio(Bytes),
     Text(String),
 }
 
@@ -23,7 +25,10 @@ pub struct Client {
     pub id: u64,
     pub tx: mpsc::UnboundedSender<Out>,
     pub video: AtomicBool,
-    pub audio: AtomicBool,
+    /// What sound this viewer asked for (`audio_out::OFF`, `OPUS` or `PCM`).
+    pub audio: AtomicU8,
+    /// Sound frames queued and not on the socket yet.
+    pub audio_queued: AtomicU32,
     pub inflight: Mutex<VecDeque<Inflight>>,
     /// Smoothed min RTT (ms), from pings.
     pub min_rtt_ms: AtomicU32,
@@ -52,6 +57,16 @@ pub struct RateEst {
 impl Client {
     pub fn send(&self, m: Out) {
         let _ = self.tx.send(m);
+    }
+
+    /// Queues one sound frame, or drops it while the connection is too slow for the ones before it,
+    /// so sound cannot pile up in front of the picture and the messages.
+    pub fn send_audio(&self, frame: Bytes) {
+        if self.audio_queued.load(Ordering::Relaxed) >= crate::audio_out::MAX_QUEUED {
+            return;
+        }
+        self.audio_queued.fetch_add(1, Ordering::Relaxed);
+        self.send(Out::Audio(frame));
     }
 
     pub fn on_ack(&self, id: u32) {
@@ -311,7 +326,8 @@ impl Hub {
             id: self.next_id.fetch_add(1, Ordering::Relaxed),
             tx,
             video: AtomicBool::new(false),
-            audio: AtomicBool::new(false),
+            audio: AtomicU8::new(crate::audio_out::OFF),
+            audio_queued: AtomicU32::new(0),
             inflight: Mutex::new(VecDeque::new()),
             min_rtt_ms: AtomicU32::new(0),
             delivered: Mutex::new(RateEst {
@@ -345,10 +361,20 @@ impl Hub {
             .collect()
     }
 
+    /// Sends one client the `hello` message. Built under the client lock, as `allow_audio` sends
+    /// its message, so a hello never brings back an older answer about sound.
+    pub fn send_hello(&self, c: &Client) {
+        let _clients = self.clients.lock();
+        c.send(Out::Text(self.hello()));
+    }
+
     /// The `hello` message: current geometry plus the server's settings.
-    pub fn hello(&self) -> String {
+    fn hello(&self) -> String {
         let mut m = self.hello_extra.lock().clone();
         m.insert("t".into(), "hello".into());
+        if !crate::audio_out::allowed() {
+            m.insert("audio".into(), false.into());
+        }
         m.insert("w".into(), self.width.load(Ordering::Relaxed).into());
         m.insert("h".into(), self.height.load(Ordering::Relaxed).into());
         m.insert("stripes".into(), serde_json::json!(*self.stripes.lock()));
@@ -358,8 +384,9 @@ impl Hub {
     /// After the stream restarts (new size): every client needs the new geometry and
     /// a keyframe, and acks for the old stream's frames no longer apply.
     pub fn restart_clients(&self) {
+        let clients = self.clients.lock();
         let hello = self.hello();
-        for c in self.clients.lock().iter() {
+        for c in clients.iter() {
             c.inflight.lock().clear();
             c.started.store(false, Ordering::Relaxed);
             c.needs_keyframe.store(true, Ordering::Relaxed);

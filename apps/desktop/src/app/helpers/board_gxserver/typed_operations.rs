@@ -69,6 +69,9 @@ pub(crate) fn gxserver_post_typed_operation_waiting_out_restart(
     {
         return gxserver_post_typed_operation_across_restart(path, &params, timeout, restart_wait);
     }
+    if let Some(body) = crate::app::owner_security::explain_remove_refusal(path, *status, body) {
+        return Ok((*status, body));
+    }
     answer
 }
 
@@ -108,7 +111,7 @@ pub(crate) fn gxserver_post_typed_operation_across_restart(
             continue;
         }
         if !(dropped && repeatable) || Instant::now() >= restart_deadline {
-            return answer;
+            return super::port_conflict::explain_other_ghostex_copy(answer);
         }
         // The old gxserver may still be closing its port; the next connect waits for the new one.
         std::thread::sleep(Duration::from_millis(250));
@@ -190,6 +193,46 @@ fn gxserver_post_typed_operation_once(
     timeout: Duration,
     restart_wait: Duration,
 ) -> Result<(u16, String), GxserverPostFailure> {
+    match gxserver_post_typed_operation_on_connection(path, params, timeout, restart_wait, true) {
+        // A kept connection gxserver closed just as the request went out: nothing reached it, so
+        // the request goes once more on a new connection (keep_alive.rs).
+        Err(GxserverPostAttempt::KeptConnectionGone) => {
+            gxserver_post_typed_operation_on_connection(path, params, timeout, restart_wait, false)
+        }
+        answer => answer,
+    }
+    .map_err(|attempt| match attempt {
+        GxserverPostAttempt::Failed(failure) => failure,
+        GxserverPostAttempt::KeptConnectionGone => GxserverPostFailure::Dropped(format!(
+            "{GXSERVER_READ_FAILURE_PREFIX}: the connection was closed before an answer arrived."
+        )),
+    })
+}
+
+enum GxserverPostAttempt {
+    Failed(GxserverPostFailure),
+    KeptConnectionGone,
+}
+
+impl From<GxserverPostFailure> for GxserverPostAttempt {
+    fn from(failure: GxserverPostFailure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
+impl From<String> for GxserverPostAttempt {
+    fn from(message: String) -> Self {
+        Self::Failed(message.into())
+    }
+}
+
+fn gxserver_post_typed_operation_on_connection(
+    path: &str,
+    params: &serde_json::Value,
+    timeout: Duration,
+    restart_wait: Duration,
+    use_kept: bool,
+) -> Result<(u16, String), GxserverPostAttempt> {
     /*
     CDXC:ProjectBoard 2026-06-24-11:03:
     GPUI Kanban CEF parity must use the existing gxserver typed-operation boundary for Beads work. Send the same protocol-version envelope and bearer token as the native bridge to localhost only, with no bd subprocess execution, remote fallback, raw request logging, response logging, URL/title inspection, or persisted board payloads.
@@ -208,46 +251,104 @@ fn gxserver_post_typed_operation_once(
     }
     let port = gpui_local_gxserver_api_port();
     let address = format!("{GPUI_GXSERVER_LOCAL_API_HOST}:{port}");
-    let mut stream = connect_local_gxserver(&address, restart_wait)?;
-    // The token goes only to a listener of this account (ghostex_paths::loopback_owner), checked
-    // once the connect waited out a restart: before it the port is free, and whoever takes it
-    // first during that wait is who the connect reaches.
-    ghostex_paths::loopback_owner::check_host_port(GPUI_GXSERVER_LOCAL_API_HOST, port)
-        .map_err(|error| error.to_string())?;
-    // A pairing code or an Approve goes with the app's owner session (CDXC:Security 2026-11-16
-    // in app/owner_security/mod.rs); every other call as before.
-    let token = match crate::app::owner_security::door_token(path, params) {
-        Some(token) => token?,
-        None => read_gpui_gxserver_auth_token()?,
+    let kept = use_kept
+        .then(|| gxserver_take_kept_connection(port))
+        .flatten();
+    let reused = kept.is_some();
+    let mut stream = match kept {
+        Some(stream) => stream,
+        None => {
+            let stream = connect_local_gxserver(&address, restart_wait)?;
+            // The token goes only to a listener of this account (ghostex_paths::loopback_owner),
+            // checked once the connect waited out a restart: before it the port is free, and
+            // whoever takes it first during that wait is who the connect reaches. A kept
+            // connection was checked when it was opened.
+            ghostex_paths::loopback_owner::check_host_port(GPUI_GXSERVER_LOCAL_API_HOST, port)
+                .map_err(|error| error.to_string())?;
+            stream
+        }
     };
-    let owner_token = token.starts_with("gxo_").then(|| token.clone());
+    // A pairing code or an Approve goes with the app's owner session (CDXC:Security 2026-11-16
+    // in app/owner_security/mod.rs); `/api/approvedComputerPair` requires full owner sign-in
+    // (both the full server auth token and an active owner session header); every other call as before.
+    let is_pair_endpoint = path == "/api/approvedComputerPair";
+    let (token, pair_owner_header) = if is_pair_endpoint {
+        let owner = match crate::app::owner_security::door_token(path, params) {
+            Some(token) => Some(token?),
+            None => None,
+        };
+        (read_gpui_gxserver_auth_token()?, owner)
+    } else {
+        let token = match crate::app::owner_security::door_token(path, params) {
+            Some(token) => token?,
+            None => read_gpui_gxserver_auth_token()?,
+        };
+        (token, None)
+    };
+    let owner_token = pair_owner_header
+        .clone()
+        .or_else(|| token.starts_with("gxo_").then(|| token.clone()));
+    // Removing a phone without an owner session: this app proves it is this computer's own
+    // (`with_this_app_proof`, GitHub #1571).
+    let proved = owner_token
+        .is_none()
+        .then(|| crate::app::owner_security::with_this_app_proof(path, params))
+        .flatten();
+    let params = proved.as_ref().unwrap_or(params);
     // CDXC:ServerDaemon 2026-12-05 WHY: setting a time limit fails on a connection that is already gone (macOS can answer EINVAL once the other side closed it), most likely what happened on the MacBook on 2026-12-05 while gxserver was stuck after an update. It said "Could not configure gxserver read timeout.", was not tried again, and its word "timeout" put "Terminal took too long to open" on a chat although nothing had timed out. It is a dropped connection that never carried the request: it goes again, and reads as gxserver not answering.
     let not_sent = |error: std::io::Error| {
         GxserverPostFailure::NotSent(format!(
             "{GXSERVER_READ_FAILURE_PREFIX}: the connection to {address} closed before the request was sent ({error})."
         ))
     };
-    stream.set_read_timeout(Some(timeout)).map_err(not_sent)?;
-    stream.set_write_timeout(Some(timeout)).map_err(not_sent)?;
+    if let Err(error) = stream
+        .set_read_timeout(Some(timeout))
+        .and_then(|()| stream.set_write_timeout(Some(timeout)))
+    {
+        if reused {
+            return Err(GxserverPostAttempt::KeptConnectionGone);
+        }
+        return Err(not_sent(error).into());
+    }
 
     let body = serde_json::json!({
         "protocolVersion": GPUI_GXSERVER_PROTOCOL_VERSION,
         "params": params,
     })
     .to_string();
+    let owner_header_line = pair_owner_header
+        .as_deref()
+        .map(|value| format!("x-ghostex-owner-session: {value}\r\n"))
+        .unwrap_or_default();
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\n{GPUI_GXSERVER_PROTOCOL_HEADER}: {GPUI_GXSERVER_PROTOCOL_VERSION}\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n{owner_header_line}Content-Type: application/json\r\n{GPUI_GXSERVER_PROTOCOL_HEADER}: {GPUI_GXSERVER_PROTOCOL_VERSION}\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let write_error = stream.write_all(request.as_bytes()).err();
 
-    let mut response = Vec::new();
-    let read_error = stream.read_to_end(&mut response).err();
+    let GxserverHttpRead {
+        bytes: response,
+        error: read_error,
+        reusable,
+    } = gxserver_read_http_response(&mut stream);
+    if reused
+        && response.is_empty()
+        && (write_error.is_some()
+            || read_error
+                .as_ref()
+                .map_or(true, gxserver_read_error_is_dropped))
+    {
+        return Err(GxserverPostAttempt::KeptConnectionGone);
+    }
+    if reusable {
+        gxserver_keep_connection(stream, port);
+    }
     if !response.windows(4).any(|window| window == b"\r\n\r\n") {
         if let Some(error) = write_error {
             return Err(GxserverPostFailure::Dropped(format!(
                 "Could not send gxserver request: {error}"
-            )));
+            ))
+            .into());
         }
         if let Some(error) = read_error {
             let message = gxserver_read_failure_message(&address, timeout, &error);
@@ -255,12 +356,14 @@ fn gxserver_post_typed_operation_once(
                 GxserverPostFailure::Dropped(message)
             } else {
                 GxserverPostFailure::Other(message)
-            });
+            }
+            .into());
         }
         if response.is_empty() {
             return Err(GxserverPostFailure::Dropped(format!(
                 "{GXSERVER_READ_FAILURE_PREFIX}: the connection to {address} was closed before an answer arrived."
-            )));
+            ))
+            .into());
         }
     }
     let (status_code, body) = match gxserver_http_answer(&response) {
@@ -269,7 +372,8 @@ fn gxserver_post_typed_operation_once(
             return Err(GxserverPostFailure::Dropped(
                 gxserver_cut_off_message(gxserver_request_is_safe_to_repeat(path, params))
                     .to_string(),
-            ));
+            )
+            .into());
         }
         GxserverHttpAnswer::Unreadable => {
             return Err(GXSERVER_UNREADABLE_ANSWER_MESSAGE.to_string().into());
@@ -277,7 +381,9 @@ fn gxserver_post_typed_operation_once(
     };
     // gxserver no longer knows the owner session (its state was reset): the next call uses the
     // token file and opens a new one.
-    if status_code == 401 {
+    if status_code == 401
+        || (is_pair_endpoint && status_code == 403 && body.contains("Only a signed-in owner"))
+    {
         if let Some(token) = owner_token.as_deref() {
             crate::app::owner_security::forget_owner_token(token);
         }
@@ -744,13 +850,15 @@ pub(crate) fn gxserver_http_answer(response: &[u8]) -> GxserverHttpAnswer {
             .split(',')
             .any(|part| part.trim().eq_ignore_ascii_case("chunked"))
     });
-    let bytes = if chunked {
-        let Ok(text) = std::str::from_utf8(body) else {
-            return GxserverHttpAnswer::Unreadable;
-        };
+    let gzipped = header("content-encoding").is_some_and(|value| {
+        value
+            .split(',')
+            .any(|part| part.trim().eq_ignore_ascii_case("gzip"))
+    });
+    let raw_bytes: std::borrow::Cow<'_, [u8]> = if chunked {
         // gxserver's chunked bodies are well formed: one that does not decode ended early.
-        match gxserver_decode_chunked_http_body(text) {
-            Ok(decoded) => return GxserverHttpAnswer::Whole(status, decoded),
+        match gxserver_decode_chunked_http_body_bytes(body) {
+            Ok(decoded) => std::borrow::Cow::Owned(decoded),
             Err(_) => return GxserverHttpAnswer::CutOff,
         }
     } else if let Some(length) = header("content-length") {
@@ -760,11 +868,23 @@ pub(crate) fn gxserver_http_answer(response: &[u8]) -> GxserverHttpAnswer {
         if body.len() < length {
             return GxserverHttpAnswer::CutOff;
         }
-        &body[..length]
+        std::borrow::Cow::Borrowed(&body[..length])
     } else {
-        body
+        std::borrow::Cow::Borrowed(body)
     };
-    match String::from_utf8(bytes.to_vec()) {
+    let bytes = if gzipped {
+        const MAX_GUNZIP_BYTES: u64 = 64 * 1024 * 1024;
+        let mut decoder =
+            flate2::read::GzDecoder::new(raw_bytes.as_ref()).take(MAX_GUNZIP_BYTES + 1);
+        let mut decoded = Vec::with_capacity(raw_bytes.len().saturating_mul(4).max(1024));
+        if decoder.read_to_end(&mut decoded).is_err() || decoded.len() as u64 > MAX_GUNZIP_BYTES {
+            return GxserverHttpAnswer::Unreadable;
+        }
+        decoded
+    } else {
+        raw_bytes.into_owned()
+    };
+    match String::from_utf8(bytes) {
         Ok(text) => GxserverHttpAnswer::Whole(status, text),
         Err(_) => GxserverHttpAnswer::Unreadable,
     }
@@ -800,7 +920,11 @@ pub(crate) fn gxserver_http_response_body(headers: &str, body: &str) -> Result<S
 }
 
 pub(crate) fn gxserver_decode_chunked_http_body(body: &str) -> Result<String, String> {
-    let bytes = body.as_bytes();
+    let output = gxserver_decode_chunked_http_body_bytes(body.as_bytes())?;
+    String::from_utf8(output).map_err(|_| "Invalid UTF-8 in gxserver response.".to_string())
+}
+
+pub(crate) fn gxserver_decode_chunked_http_body_bytes(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut index = 0;
     let mut output = Vec::new();
     loop {
@@ -816,8 +940,7 @@ pub(crate) fn gxserver_decode_chunked_http_body(body: &str) -> Result<String, St
             .map_err(|_| "Invalid chunked gxserver response size.".to_string())?;
         index = line_end + 2;
         if size == 0 {
-            return String::from_utf8(output)
-                .map_err(|_| "Invalid UTF-8 in gxserver response.".to_string());
+            return Ok(output);
         }
         let chunk_end = index
             .checked_add(size)

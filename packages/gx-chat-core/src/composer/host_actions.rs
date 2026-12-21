@@ -139,9 +139,9 @@ pub fn composer_host_actions() -> Vec<HostAction> {
 pub fn session_supports_fork(state: &crate::state::ChatState) -> bool {
     crate::composer::side_chat::agent_family(state).is_none_or(|agent| match agent.as_str() {
         "codex" | "claude" | "pi" | "empryo" | "copilot" | "grok" | "muse" => true,
-        // OpenCode forks only through its Native host (CDXC:SessionFork in gx-core's
-        // sidebar_menu/capabilities.rs).
-        "opencode" => state.session.non_cli_mode,
+        // OpenCode and Antigravity fork only through their Native hosts (CDXC:SessionFork in
+        // gx-core's sidebar_menu/capabilities.rs).
+        "opencode" | "antigravity" => state.session.non_cli_mode,
         _ => false,
     })
 }

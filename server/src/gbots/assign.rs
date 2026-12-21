@@ -467,6 +467,7 @@ pub(super) fn ask(
     };
     let sender_block = message_sender(state, repository, &sender);
     let body = assignment_text(&assignment, sender_block.is_some());
+    let body = super::memory::with_recall(&state.paths, &bot, &task, &body);
     let message = match &sender_block {
         Some(from) => agent_message(from, &body),
         None => body,
@@ -501,6 +502,7 @@ pub(super) fn ask(
                     purpose: Some(if consult { "consult" } else { "task" }),
                     from: Some(&from),
                     standing: !consult && chat == "standing",
+                    main: false,
                     link,
                     title: None,
                     approval: None,

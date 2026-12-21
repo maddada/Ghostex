@@ -35,17 +35,23 @@ pub(crate) fn is_agent_switch_request_action(action: &str) -> bool {
     )
 }
 
-/// CDXC:SwitchRequests 2026-11-26 DECISION:
-/// User (Q4999, #762): an agent may open a page in the background without the switch toast,
-/// because a background open changes nothing the user is looking at: the page loads in a tab of
-/// the agent's own project that is not shown, focused or announced (`open_browser_url_in_background`
-/// in apps/desktop/src/app/workspace_events.rs). Every other open keeps the toast. To keep that
-/// power narrow the open is pinned to the caller's own project, whatever project, group or folder
-/// its payload named, and it goes into the security log (quietly: no bell, no phone) once the app
-/// answered (`record_agent_open` in browser_agent_limits.rs).
+/// CDXC:SwitchRequests 2026-12-09 DECISION:
+/// User (Q996 = "Agents' pages always open in the background", W115): an agent's page open never
+/// switches the user's view, with or without a toast; the user was pulled to an agent's tab
+/// whenever it opened one to take a screenshot. So every agent session's page open in Ghostex's
+/// Browser is a background open (`open_browser_url_in_background` in
+/// apps/desktop/src/app/workspace_events.rs: a tab of the agent's own project that is not shown,
+/// selected or focused), whether or not it asked for `--background`, and "Let agents open and
+/// switch pages without asking" no longer brings agent pages forward. Then a toast says which site
+/// opened and in which project (`emit_background_open_toast`). Supersedes the 2026-11-26 rule
+/// (Q4999, #762) that kept the Switch toast for opens without `--background`. The open stays
+/// pinned to the caller's own project, whatever project, group or folder its payload named, and
+/// goes into the security log once the app answered (`record_agent_open` in
+/// browser_agent_limits.rs). The one exception is the user's own choice to send agents' pages to
+/// their default browser with opens allowed (`mark_agent_default_browser_open`), which never
+/// touches Ghostex's view.
 ///
-/// Returns true when `payload` is an agent session's background open, pinned in place. Any other
-/// agent page open may be marked for the default browser here (`mark_agent_default_browser_open`).
+/// Returns true when `payload` is now an agent session's background open, pinned in place.
 pub(crate) fn pin_agent_background_browser_open(
     state: &AppState,
     caller: &Principal,
@@ -55,13 +61,19 @@ pub(crate) fn pin_agent_background_browser_open(
     if !matches!(action, "openBrowser" | "openBrowserPane") {
         return false;
     }
-    if payload.get("background") != Some(&Value::Bool(true)) {
+    let Some((project_id, _)) = caller_agent_session(state, caller) else {
         mark_agent_default_browser_open(state, caller, payload);
         return false;
-    }
-    let Some((project_id, _)) = caller_agent_session(state, caller) else {
-        return false;
     };
+    if payload.get("background") != Some(&Value::Bool(true)) {
+        mark_agent_default_browser_open(state, caller, payload);
+        // The user sends agents' pages to their default browser: that keeps its toast (or opens
+        // at once when they allowed it) and never touches Ghostex's view.
+        if agent_pages_open_in_default_browser(state) {
+            return false;
+        }
+        payload.insert("background".to_string(), Value::Bool(true));
+    }
     for key in ["groupId", "projectName", "projectPath"] {
         payload.remove(key);
     }
@@ -74,9 +86,10 @@ pub(crate) fn pin_agent_background_browser_open(
 
 /// CDXC:SwitchRequests 2026-11-26 DECISION:
 /// User (Q5021-Q5022, #762): with "Let agents open and switch pages without asking" on (Settings >
-/// Browser, or the toast's Always), an agent's page open needs no toast: it opens and comes on
-/// screen as if the user had clicked Open. Only page opens: switching chats, projects, settings
-/// and paths still asks. The setting is the user's alone (`agent_denied_key` in the settings
+/// Browser, or the toast's Always), an agent's open needs no toast. Since 2026-12-09 (Q996, see
+/// `pin_agent_background_browser_open`) an agent's page in Ghostex's Browser always opens in the
+/// background, so the setting covers a page sent to the default browser and an extension's view.
+/// Only those opens: switching chats, projects, settings and paths still asks. The setting is the user's alone (`agent_denied_key` in the settings
 /// catalog keeps agents from turning it on). Such an open is still logged, quietly
 /// (`record_agent_open` in browser_agent_limits.rs, #762 follow-up).
 ///
@@ -195,6 +208,7 @@ pub(crate) fn emit_focus_session_toast(
         session_id: target_session_id,
         external_url: None,
         external_browser: None,
+        background_open: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
     broadcast_switch_request(state, &request);
@@ -422,11 +436,85 @@ pub(crate) fn emit_renderer_command_toast(
         session_id,
         external_browser: matches!(action, "openBrowser" | "openBrowserPane")
             .then(|| agent_pages_open_in_default_browser(state)),
+        background_open: None,
         external_url,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
     broadcast_switch_request(state, &request);
     request
+}
+
+/// How long the same agent opening the same site again shows no second toast.
+const BACKGROUND_OPEN_TOAST_QUIET: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// CDXC:SwitchRequests 2026-12-09 DECISION:
+/// User (Q996 note, W115): "show toast saying agent opened xyz in the background in ghostex browser
+/// and in what project (just domain dont mention whole url in the toast)". After an agent's page
+/// opened in the background (`pin_agent_background_browser_open`), every client shows "<agent>
+/// opened <site> in the background" with "Ghostex Browser · <project>" under it and Show, which
+/// opens that tab for the user like any accepted page toast. Only the site's host, never the whole
+/// address. An agent that keeps driving the same site toasts once per `BACKGROUND_OPEN_TOAST_QUIET`.
+pub(crate) fn emit_background_open_toast(
+    state: &AppState,
+    caller_project_id: &str,
+    caller_session_id: &str,
+    action: &str,
+    url: &str,
+) {
+    static RECENT: std::sync::Mutex<
+        Option<std::collections::HashMap<(String, String), std::time::Instant>>,
+    > = std::sync::Mutex::new(None);
+    let host = extract_url_host(url);
+    let key = (
+        caller_session_id.to_string(),
+        host.clone().unwrap_or_default(),
+    );
+    {
+        let mut recent = RECENT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let recent = recent.get_or_insert_with(Default::default);
+        recent.retain(|_, at| at.elapsed() < BACKGROUND_OPEN_TOAST_QUIET);
+        if recent.contains_key(&key) {
+            return;
+        }
+        recent.insert(key, std::time::Instant::now());
+    }
+    let (requester_title, requester_icon) =
+        lookup_requester(state, caller_project_id, caller_session_id);
+    let site = host.unwrap_or_else(|| "a page".to_string());
+    let title = match requester_title.as_deref() {
+        Some(requester) => format!("{requester} opened {site} in the background"),
+        None => format!("An agent opened {site} in the background"),
+    };
+    let subtitle = match lookup_project_name(state, caller_project_id) {
+        Some(project) => format!("Ghostex Browser · {project}"),
+        None => "Ghostex Browser".to_string(),
+    };
+    let mut payload = Map::new();
+    payload.insert("url".to_string(), Value::String(url.to_string()));
+    payload.insert(
+        "projectId".to_string(),
+        Value::String(caller_project_id.to_string()),
+    );
+    payload.insert("reuse".to_string(), Value::String("similar".to_string()));
+    let request = SwitchRequest {
+        id: Uuid::new_v4().to_string(),
+        action: action.to_string(),
+        payload: Value::Object(payload),
+        title,
+        subtitle: Some(subtitle),
+        primary_label: "Show".to_string(),
+        icon: requester_icon.or_else(|| Some("browser".to_string())),
+        requester_title,
+        project_id: Some(caller_project_id.to_string()),
+        session_id: None,
+        external_browser: None,
+        background_open: Some(true),
+        external_url: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    broadcast_switch_request(state, &request);
 }
 
 /// Broadcasts the switch toast for an agent's or an extension's open of an extension's view in
@@ -465,6 +553,7 @@ pub(crate) fn emit_extension_view_toast(
         project_id: Some(project_id.to_string()),
         session_id: None,
         external_browser: None,
+        background_open: None,
         external_url: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };

@@ -30,6 +30,10 @@ pub(crate) enum SessionLinkSource {
     Mentioned,
     /// A person added it.
     User,
+    /// One of the coordinator's threads works on it: Watch picked the coordinator as its watcher
+    /// (`autoWatchPullRequests` = `coordinator`, server/src/server/session_links_auto_watch.rs).
+    /// `via` is the thread's title.
+    Thread,
 }
 
 impl SessionLinkSource {
@@ -41,6 +45,7 @@ impl SessionLinkSource {
             Self::Closes => "closes",
             Self::Mentioned => "mentioned",
             Self::User => "user",
+            Self::Thread => "thread",
         }
     }
 
@@ -52,6 +57,7 @@ impl SessionLinkSource {
             "closes" => Self::Closes,
             "mentioned" => Self::Mentioned,
             "user" => Self::User,
+            "thread" => Self::Thread,
             _ => return None,
         })
     }
@@ -90,6 +96,13 @@ pub(crate) struct StoredSessionLinks {
     /// What each watched PR was last seen as (state, checks, review, conflicts, activity), by
     /// key, so the pass tells the agent only what changed since (session_links_sync.rs).
     pub(crate) watch_seen: Map<String, Value>,
+    /// Keys of PRs Watch turned on by itself (`autoWatchPullRequests`), not a person.
+    pub(crate) watch_auto: Vec<String>,
+    /// Keys of PRs a person switched Watch off for: Watch never turns them on again by itself,
+    /// in this session or any other.
+    pub(crate) watch_declined: Vec<String>,
+    /// When the agent was last told about each watched PR, by key (RFC 3339).
+    pub(crate) watch_sent: Map<String, Value>,
     /// What was last read about each linked link (title, state, checks, review, url, finished),
     /// by key, so the lists show it right after gxserver starts while the pass reads it again.
     pub(crate) read: Map<String, Value>,
@@ -274,8 +287,44 @@ impl StoredSessionLinks {
         } else if !watched && was {
             self.watched.retain(|known| known != key);
             self.watch_seen.remove(key);
+            self.watch_sent.remove(key);
         }
+        self.watch_auto.retain(|known| known != key);
         was != watched
+    }
+
+    /// A person switched Watch on or off: off is remembered (`watch_declined`) so Watch never turns
+    /// it back on by itself; on clears that and makes the watch the person's own.
+    pub(crate) fn set_watched_by_hand(&mut self, key: &str, watched: bool) -> bool {
+        let declined = self.watch_declined.iter().any(|known| known == key);
+        let mut changed = self.set_watched(key, watched);
+        if watched && declined {
+            self.watch_declined.retain(|known| known != key);
+            changed = true;
+        } else if !watched && !declined {
+            self.watch_declined.push(key.to_string());
+            changed = true;
+        }
+        changed
+    }
+
+    /// Watch turned on by itself for one owner (`autoWatchPullRequests`). Returns whether anything
+    /// changed; a PR a person switched off is left alone.
+    pub(crate) fn set_watched_automatically(&mut self, key: &str) -> bool {
+        if self.is_watched(key) || self.is_watch_declined(key) {
+            return false;
+        }
+        self.set_watched(key, true);
+        self.watch_auto.push(key.to_string());
+        true
+    }
+
+    pub(crate) fn is_watch_declined(&self, key: &str) -> bool {
+        self.watch_declined.iter().any(|known| known == key)
+    }
+
+    pub(crate) fn is_watched_automatically(&self, key: &str) -> bool {
+        self.watch_auto.iter().any(|known| known == key)
     }
 
     /// Takes a link off the removed list and puts back the stored link it was, when it had one.
@@ -348,6 +397,9 @@ impl StoredSessionLinks {
             "pinned": self.pinned,
             "watched": self.watched,
             "watchSeen": self.watch_seen,
+            "watchAuto": self.watch_auto,
+            "watchDeclined": self.watch_declined,
+            "watchSent": self.watch_sent,
             "read": self.read,
         })
     }
@@ -412,6 +464,13 @@ pub(crate) fn stored_session_links(session: &Value) -> StoredSessionLinks {
         watched: keys("watched"),
         watch_seen: links
             .get("watchSeen")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default(),
+        watch_auto: keys("watchAuto"),
+        watch_declined: keys("watchDeclined"),
+        watch_sent: links
+            .get("watchSent")
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default(),

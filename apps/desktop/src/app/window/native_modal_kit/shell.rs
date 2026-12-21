@@ -418,11 +418,18 @@ pub(crate) fn modal_corner_close_button<V: 'static>(
     // of the theme chrome. Glass off, unchanged.
     let (rest, hover) = if p.glass {
         let lifted = p.lifted_menu_fill();
-        (lifted, css_mix(p.foreground, 0.08, lifted))
+        (
+            lifted,
+            css_mix(p.foreground, super::scale::UI_HOVER_WASH_ALPHA, lifted),
+        )
     } else {
         (
             css_mix(p.foreground, 0.08, p.solid_surface),
-            css_mix(p.foreground, 0.16, p.solid_surface),
+            css_mix(
+                p.foreground,
+                0.08 + super::scale::UI_HOVER_WASH_ALPHA,
+                p.solid_surface,
+            ),
         )
     };
     let close = div()
@@ -451,13 +458,91 @@ pub(crate) enum ModalCornerCloseReveal {
     Hidden,
 }
 
+const MODAL_CORNER_CLOSE_FADE_IN: std::time::Duration = std::time::Duration::from_millis(140);
+const MODAL_CORNER_CLOSE_FADE_OUT: std::time::Duration = std::time::Duration::from_millis(180);
+
+/// The corner X fading in when the pointer comes near the top and out when it leaves, from
+/// wherever the last fade had got to, so a quick back and forth never jumps.
+///
+/// CDXC:Onboarding 2026-12-12 DECISION:
+/// User, on How Ghostex works: "i also want it to animate nicely please". The X fades in (140ms, ease-out) and out (180ms, ease-in-out) instead of popping, on every app modal so the one X looks the same everywhere. It takes clicks from the first frame of its fade. Reduce Motion shows and hides it at once.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ModalCornerCloseFade {
+    shown: bool,
+    /// The opacity the current fade started from.
+    from: f32,
+    /// When the current fade started; `None` when it was set at once.
+    since: Option<std::time::Instant>,
+}
+
+impl ModalCornerCloseFade {
+    pub(crate) fn set(&mut self, shown: bool, reduce_motion: bool) {
+        if shown == self.shown {
+            return;
+        }
+        let now = std::time::Instant::now();
+        self.from = self.opacity_at(now);
+        self.shown = shown;
+        self.since = (!reduce_motion).then_some(now);
+    }
+
+    fn progress(&self, now: std::time::Instant) -> Option<f32> {
+        let since = self.since?;
+        let duration = if self.shown {
+            MODAL_CORNER_CLOSE_FADE_IN
+        } else {
+            MODAL_CORNER_CLOSE_FADE_OUT
+        };
+        let t = now.saturating_duration_since(since).as_secs_f32() / duration.as_secs_f32();
+        (t < 1.0).then_some(t)
+    }
+
+    fn opacity_at(&self, now: std::time::Instant) -> f32 {
+        let target = if self.shown { 1.0 } else { 0.0 };
+        let Some(t) = self.progress(now) else {
+            return target;
+        };
+        let eased = if self.shown {
+            gpui::ease_out_quint()(t)
+        } else {
+            gpui::ease_in_out(t)
+        };
+        self.from + (target - self.from) * eased
+    }
+
+    /// The X's opacity for this frame, asking for the next one while it fades.
+    pub(crate) fn opacity(&self, window: &mut Window) -> f32 {
+        let now = std::time::Instant::now();
+        if self.progress(now).is_some() {
+            window.request_animation_frame();
+        }
+        self.opacity_at(now)
+    }
+
+    /// The reveal to draw the X with: shown while any of it is visible, so it fades out drawn.
+    pub(crate) fn reveal(opacity: f32) -> ModalCornerCloseReveal {
+        if opacity > 0.0 {
+            ModalCornerCloseReveal::Shown
+        } else {
+            ModalCornerCloseReveal::Hidden
+        }
+    }
+}
+
 const MODAL_CORNER_CLOSE_ICON: &str = "modals/kit/x.svg";
 
 /// The hover-only close button a native app modal's window frame draws in its top-right corner
 /// (window/modal_window_frame.rs).
 pub(crate) trait ModalCornerClose: Render {
+    /// Opt in per view, because a compact dialog and a full editor can share a modal kind.
+    const RESIZE_MIN: Option<(f32, f32)> = None;
     /// Closes the modal the way its Escape key does.
     fn close_from_corner(&mut self, window: &mut Window, cx: &mut Context<Self>);
+
+    /// Most dialogs treat an allowed click outside the same as an explicit close.
+    fn close_on_click_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_from_corner(window, cx);
+    }
 
     /// False while the modal must stay open (first-run onboarding before a project exists) or when
     /// it draws its own close button in that corner.

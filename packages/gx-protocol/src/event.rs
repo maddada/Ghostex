@@ -205,6 +205,11 @@ pub struct SwitchRequest {
     /// from older servers and on other toasts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_browser: Option<bool>,
+    /// The toast only tells the user that an agent opened a page in the background (its Show
+    /// brings that tab forward), so it gets no Always and no External browser switch (W115).
+    /// Absent from older servers and on other toasts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_open: Option<bool>,
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub created_at: String,
 }
@@ -260,9 +265,12 @@ pub enum ServerEvent {
     CustomSessionTagsChanged(CustomSessionTagsChangedFrame),
     /// The whole `extensionPanels` map after a sidebar extension's panel changed.
     ExtensionPanelsChanged(Box<crate::extension_panel::ExtensionPanelsChangedFrame>),
+    /// The whole `chatExtensions` map after a script extension's chat actions or slots changed.
+    ChatExtensionsChanged(Box<crate::chat_extension::ChatExtensionsChangedFrame>),
     GlobalSidebarCommandsChanged(GlobalSidebarCommandsChangedFrame),
     /// No payload and no revision: refetch `/api/readNotificationFeed`.
     NotificationFeedChanged(EventHeader),
+    AccountMetersChanged(EventHeader),
     ConnectorsChanged(ConnectorsChangedFrame),
     SettingsSyncNote(SettingsSyncNoteFrame),
     ApprovalRequestsChanged(Box<ApprovalRequestsChangedFrame>),
@@ -342,7 +350,11 @@ impl ServerEvent {
             Self::ExtensionPanelsChanged(_) => {
                 crate::extension_panel::EXTENSION_PANELS_CHANGED_EVENT_TYPE
             }
+            Self::ChatExtensionsChanged(_) => {
+                crate::chat_extension::CHAT_EXTENSIONS_CHANGED_EVENT_TYPE
+            }
             Self::GlobalSidebarCommandsChanged(_) => "globalSidebarCommandsChanged",
+            Self::AccountMetersChanged(_) => "accountMetersChanged",
             Self::NotificationFeedChanged(_) => "notificationFeedChanged",
             Self::ConnectorsChanged(_) => "connectorsChanged",
             Self::SettingsSyncNote(_) => "settingsSyncNote",
@@ -369,6 +381,7 @@ impl ServerEvent {
             Self::EventStreamReady(header)
             | Self::ServerStarted(header)
             | Self::ServerStopping(header)
+            | Self::AccountMetersChanged(header)
             | Self::NotificationFeedChanged(header) => header,
             Self::ApiRequestHandled(frame) => &frame.header,
             Self::PresentationSnapshot(frame) => &frame.header,
@@ -380,6 +393,7 @@ impl ServerEvent {
             Self::SidebarWorkspacesChanged(frame) => &frame.header,
             Self::CustomSessionTagsChanged(frame) => &frame.header,
             Self::ExtensionPanelsChanged(frame) => &frame.header,
+            Self::ChatExtensionsChanged(frame) => &frame.header,
             Self::GlobalSidebarCommandsChanged(frame) => &frame.header,
             Self::ConnectorsChanged(frame) => &frame.header,
             Self::SettingsSyncNote(frame) => &frame.header,
@@ -440,7 +454,11 @@ impl ServerEvent {
             crate::extension_panel::EXTENSION_PANELS_CHANGED_EVENT_TYPE => {
                 source.read().map(Self::ExtensionPanelsChanged)
             }
+            crate::chat_extension::CHAT_EXTENSIONS_CHANGED_EVENT_TYPE => {
+                source.read().map(Self::ChatExtensionsChanged)
+            }
             "globalSidebarCommandsChanged" => source.read().map(Self::GlobalSidebarCommandsChanged),
+            "accountMetersChanged" => source.read().map(Self::AccountMetersChanged),
             "notificationFeedChanged" => source.read().map(Self::NotificationFeedChanged),
             "connectorsChanged" => source.read().map(Self::ConnectorsChanged),
             "settingsSyncNote" => source.read().map(Self::SettingsSyncNote),

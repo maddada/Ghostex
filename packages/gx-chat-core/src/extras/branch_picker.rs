@@ -209,11 +209,14 @@ pub fn settle_rpc(
                 picker.answer = None;
                 effects.push(Effect::Toast {
                     level: "error".to_string(),
-                    message: if message.chars().any(char::is_alphabetic) {
-                        message.clone()
-                    } else {
-                        "Could not read this folder's branches.".to_string()
-                    },
+                    message: crate::session::error_card::failure_toast_message(
+                        "Branches didn't load",
+                        if message.chars().any(char::is_alphabetic) {
+                            message.as_str()
+                        } else {
+                            ""
+                        },
+                    ),
                 });
             }
         }

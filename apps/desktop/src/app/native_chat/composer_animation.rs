@@ -139,6 +139,11 @@ impl ComposerAnimation {
         self.collapsed
     }
 
+    /// True while a height tween or collapse/expand shape transition is currently in flight.
+    pub(super) fn is_animating(&self) -> bool {
+        self.started.is_some() || self.closing || self.shape_transition
+    }
+
     /// CDXC:SessionChat 2026-09-28 DECISION: User: the collapsed composer shows one line of the draft or placeholder, and the text is never faded; the line animates into place instead. A collapse closes the box over the expanded content, so the lines below the first slide out of view under its edge, and the one-line row takes over when the box lands. An expansion opens the box over the expanded content, revealing them. Supersedes the same day's fade-out/fade-in of the text.
     /// CDXC:SessionChat 2026-09-28 SEE-ALSO: `apps/mobile/app/src/chat/native/composer/useComposerMotion.ts` runs the same sequence on the phone from the same `composer-animation.json`.
     ///

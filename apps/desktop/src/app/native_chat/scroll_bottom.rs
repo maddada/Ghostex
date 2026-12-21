@@ -91,7 +91,10 @@ pub(super) struct ScrollChatToBottom {
 }
 
 #[derive(Default)]
-struct RegisteredShortcuts(HashSet<String>);
+struct RegisteredShortcuts {
+    settings_rev: Option<u64>,
+    shortcuts: HashSet<String>,
+}
 impl gpui::Global for RegisteredShortcuts {}
 
 fn shortcut() -> Option<String> {
@@ -110,13 +113,21 @@ fn shortcut() -> Option<String> {
 }
 
 pub(super) fn register(cx: &mut App) {
-    let Some(shortcut) = shortcut() else { return };
+    let rev = crate::shared_settings::shared_sidebar_settings_snapshot().revision();
+    if cx
+        .try_global::<RegisteredShortcuts>()
+        .is_some_and(|reg| reg.settings_rev == Some(rev))
+    {
+        return;
+    }
     if !cx.has_global::<RegisteredShortcuts>() {
         cx.set_global(RegisteredShortcuts::default());
     }
+    cx.global_mut::<RegisteredShortcuts>().settings_rev = Some(rev);
+    let Some(shortcut) = shortcut() else { return };
     if cx
         .global_mut::<RegisteredShortcuts>()
-        .0
+        .shortcuts
         .insert(shortcut.clone())
     {
         // Bound in the focused field's context too, the way search and zoom are: a binding on
@@ -135,7 +146,58 @@ pub(super) fn register(cx: &mut App) {
     }
 }
 
+/// Leaf view for the floating ↓ "Scroll to bottom" button so showing or hiding it on scroll start
+/// does not notify `NativeChatView` or invalidate `TranscriptHost`.
+pub(crate) struct JumpDownHost {
+    chat: gpui::WeakEntity<NativeChatView>,
+}
+
+impl JumpDownHost {
+    pub(super) fn new(chat: gpui::WeakEntity<NativeChatView>) -> Self {
+        Self { chat }
+    }
+}
+
+impl gpui::Render for JumpDownHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.chat.upgrade() {
+            Some(chat) => chat.update(cx, |chat, cx| {
+                let glass = crate::app::helpers::window_glass_active_in(window);
+                let hosted = glass && crate::app::window::frosted_host::frosted_hosting_active();
+                let p = ChatAppearance::current_with_glass(
+                    &chat.snapshot,
+                    crate::app::helpers::window_glass_active_for(chat.main_window),
+                );
+                let (jump_down, _) = chat.render_jump_down(&p, hosted, cx);
+                jump_down.unwrap_or_else(|| div().into_any_element())
+            }),
+            None => div().into_any_element(),
+        }
+    }
+}
+
 impl NativeChatView {
+    /// Renders the isolated ↓ jump-down button view.
+    pub(super) fn render_jump_down_host(&self) -> AnyElement {
+        gpui::AnyView::from(self.jump_down_host.clone()).into_any_element()
+    }
+
+    /// Notifies only `JumpDownHost` when `scroll_bottom_drawn` flips in overlay mode without
+    /// active row motion, avoiding a full `NativeChatView` / `TranscriptHost` invalidation right
+    /// as scrolling begins.
+    pub(super) fn notify_scroll_bottom_changed(&self, cx: &mut Context<Self>) {
+        if self.composer_overlay_active && self.row_motion.is_empty() {
+            gpui::App::notify(cx, self.jump_down_host.entity_id());
+            if self.working_card_shown()
+                && let Some(host) = &self.composer_host
+            {
+                gpui::App::notify(cx, host.entity_id());
+            }
+        } else {
+            cx.notify();
+        }
+    }
+
     /// Keep a focused question form field at its screen position while transcript rows stream.
     /// The form inputs are the text fields inside the transcript; the session note and docked
     /// question fields live beside the composer and do not move with this list.
@@ -184,6 +246,7 @@ impl NativeChatView {
     pub(super) fn focused_field_hold_sync(&self) -> AnyElement {
         let list = self.list.clone();
         let held = self.transcript_focus_field_top.clone();
+        let stalled = self.transcript_focus_field_stalled.clone();
         let inputs: Vec<_> = self
             .form_inputs
             .values()
@@ -200,15 +263,29 @@ impl NativeChatView {
                         .then(|| state.input_bounds().top())
                 }) else {
                     held.set(None);
+                    stalled.set(None);
                     return;
                 };
                 match held.get() {
                     Some(want) if (top - want).abs() > px(0.5) => {
+                        let scroll_y = list.scroll_px_offset_for_scrollbar().y;
+                        if stalled.get().is_some_and(|(prev_top, prev_y)| {
+                            (prev_top - top).abs() <= px(0.5)
+                                && (prev_y - scroll_y).abs() <= px(0.5)
+                        }) {
+                            return;
+                        }
+                        stalled.set(Some((top, scroll_y)));
                         list.scroll_by(top - want);
                         window.request_animation_frame();
                     }
-                    Some(_) => {}
-                    None => held.set(Some(top)),
+                    Some(_) => {
+                        stalled.set(None);
+                    }
+                    None => {
+                        held.set(Some(top));
+                        stalled.set(None);
+                    }
                 }
             },
         )
@@ -324,20 +401,44 @@ impl NativeChatView {
     }
 
     /// Paints nothing; placed after the list so its prepaint reads the layout this frame just made,
-    /// and redraws the chat when the pill drawn before that layout no longer matches it. That
-    /// layout measured the rows replaced since the one before, so the height they were missing is
-    /// let go here (`SplicedHeight`).
+    /// and redraws the jump-down button (or chat when needed) when the state drawn before that
+    /// layout no longer matches it. That layout measured the rows replaced since the one before,
+    /// so the height they were missing is let go here (`SplicedHeight`).
     pub(super) fn scroll_bottom_sync(&self, cx: &Context<Self>) -> AnyElement {
         let list = self.list.clone();
         let spliced = self.spliced_height.clone();
         let drawn = self.scroll_bottom_drawn.clone();
-        let chat = cx.entity_id();
+        let at_top = self.transcript_at_top.clone();
+        let app = self.config.app.clone();
+        let notify_target = if self.composer_overlay_active && self.row_motion.is_empty() {
+            self.jump_down_host.entity_id()
+        } else {
+            cx.entity_id()
+        };
+        let composer_target = (self.composer_overlay_active
+            && self.row_motion.is_empty()
+            && self.working_card_shown())
+        .then(|| self.composer_host.as_ref().map(|host| host.entity_id()))
+        .flatten();
         let scale = ChatAppearance::current(&self.snapshot).scale;
         gpui::canvas(
             move |_, _, cx| {
                 spliced.laid_out();
-                if transcript_left_bottom(&list, &spliced, scale) != drawn.get() {
-                    cx.notify(chat);
+                let left = transcript_left_bottom(&list, &spliced, scale);
+                if drawn.replace(left) != left {
+                    cx.notify(notify_target);
+                    if let Some(composer_target) = composer_target {
+                        cx.notify(composer_target);
+                    }
+                }
+                let top = list.logical_scroll_top();
+                let now_top = top.item_ix == 0 && top.offset_in_item <= px(0.0);
+                if at_top.replace(now_top) != now_top
+                    && let Some(app) = app.as_ref().and_then(|app| app.upgrade())
+                {
+                    cx.defer(move |cx| {
+                        let _ = app.update(cx, |_, cx| cx.notify());
+                    });
                 }
             },
             |_, _, _, _| {},
@@ -356,13 +457,8 @@ impl NativeChatView {
         // Drawn in the pane over the transcript, the pill keeps the chat box's solid colours: the
         // glass's see-through washes would let the rows read through it. Over an art theme it
         // shows the blurred artwork under that colour (helpers/floating_glass.rs).
-        let p = ChatAppearance::current(&self.snapshot).on_window_glass(hosted);
+        let p = ChatAppearance::current_with_glass(&self.snapshot, hosted);
         let toast = self.pill_toast();
-        self.scroll_bottom_drawn.set(transcript_left_bottom(
-            &self.list,
-            &self.spliced_height,
-            p.scale,
-        ));
         let shown = toast.is_some();
         if hosted {
             let label = toast.map_or_else(String::new, |toast| toast.text);
@@ -431,8 +527,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, bool) {
         let overlay = super::frosted_overlay_window::FrostedOverlay::JumpDown;
-        let shown = self.list.item_count() > 0
-            && transcript_left_bottom(&self.list, &self.spliced_height, p.scale);
+        let shown = self.list.item_count() > 0 && self.scroll_bottom_drawn.get();
         let s = p.scale;
         let button = if glass {
             let shown = shown && !self.frosted_overlay_covered(overlay, cx);
@@ -495,7 +590,7 @@ impl NativeChatView {
             .focus_visible(|style| style.border_color(p.ring))
             .block_mouse_except_scroll()
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                crate::app::screenshot_mode::tooltip(tooltip.clone())
                     .keys(shortcut.clone())
                     .build(window, cx)
             })

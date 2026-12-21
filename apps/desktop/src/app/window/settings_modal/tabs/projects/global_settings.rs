@@ -1,4 +1,4 @@
-//! The sections inside the Projects page's Global settings fold (regions.rs): New projects, Files
+//! The sections inside the Projects page's Global settings fold (regions.rs): New projects, No project, Files
 //! (the Docs folders list) and Global Defaults, the values every project shares.
 use super::super::super::fields::{FieldStates, settings_section, settings_textarea};
 use super::super::super::palette::SettingsPalette;
@@ -20,6 +20,7 @@ impl ProjectsTab {
         let p = *p;
         let global_command = values.string("globalWorktreeCommand");
         let global_docs = values.string("globalDocsDirectory");
+        let global_worktrees_folder = values.string("globalWorktreesFolder");
         let mut sections: Vec<AnyElement> = Vec::new();
 
         // SEE-ALSO: apps/desktop/src/app/remote_conn/clone_job_and_preview.rs hands this folder to the Add Project dialog as This machine's start folder.
@@ -47,6 +48,35 @@ impl ProjectsTab {
                 cx,
             );
             if let Some(section) = settings_section(&p, "New projects", None, None, vec![row]) {
+                sections.push(section.into_any_element());
+            }
+        }
+
+        // CDXC:Projects 2026-12-15 SEE-ALSO: server/src/no_project/project.rs `place_home_cwd` starts new No project chats here (GitHub #1610).
+        if should_show_section(&search.section("noProject"), None) {
+            let input = self.setting_input(
+                &p,
+                "noProjectChatsFolder",
+                &values.string("noProjectChatsFolder"),
+                "~/Scratch",
+                None,
+                None,
+                window,
+                cx,
+            );
+            let row = plain_row(
+                &p,
+                &SharedString::from("no-project-chats-folder"),
+                "No project chats start in",
+                Some(
+                    "Folder new No project chats start in, so the files they make stay together. Made if it's missing. Leave blank to start them in your home folder. Chats you already started keep their folder.",
+                ),
+                None,
+                true,
+                input,
+                cx,
+            );
+            if let Some(section) = settings_section(&p, "No project", None, None, vec![row]) {
                 sections.push(section.into_any_element());
             }
         }
@@ -113,6 +143,31 @@ impl ProjectsTab {
                     settings_textarea(&p, &command_state, 96.0, false, false, window, cx),
                     cx,
                 ),
+                {
+                    let input = self.setting_input(
+                        &p,
+                        "globalWorktreesFolder",
+                        &global_worktrees_folder,
+                        "/data/worktrees",
+                        None,
+                        None,
+                        window,
+                        cx,
+                    );
+                    // CDXC:Worktrees 2026-12-14 SEE-ALSO: server/src/worktree_sessions.rs `worktree_parent_directory` places new worktrees here.
+                    plain_row(
+                        &p,
+                        &SharedString::from("global-worktrees-folder"),
+                        "Worktrees folder",
+                        Some(
+                            "Folder new worktrees are made in, each project in its own subfolder, for example to keep them on a second disk. Worktrees you already have stay where they are. Leave blank to make new worktrees beside the project.",
+                        ),
+                        None,
+                        true,
+                        input,
+                        cx,
+                    )
+                },
                 {
                     let input = self.setting_input(
                         &p,

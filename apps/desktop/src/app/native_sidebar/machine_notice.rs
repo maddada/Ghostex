@@ -98,6 +98,12 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        #[cfg(not(ghostex_web))]
+        if crate::app::gx_store::linked::server(&notice.machine_id).is_some() {
+            // CDXC:RemoteMachines 2026-12-21 DECISION: Keep link notices out of the sidebar
+            // (Q2138). Native chat shows connection errors. There is no SSH target to retry.
+            return div().into_any_element();
+        }
         let content = if notice.busy || notice.collapsed {
             self.render_native_sidebar_machine_pill(notice, appearance, cx)
         } else {
@@ -162,7 +168,7 @@ impl GhostexGpuiApp {
                             .text_size(px(12.5 * scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(appearance.foreground)
-                            .child(notice.title.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(notice.title.clone())),
                     )
                     .child(
                         h_flex()
@@ -171,7 +177,7 @@ impl GhostexGpuiApp {
                             .size(px(20.0 * scale))
                             .mr(px(-4.0 * scale))
                             .justify_center()
-                            .rounded(px(5.0 * scale))
+                            .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                             .cursor_pointer()
                             .hover(|button| button.bg(appearance.hover))
                             .child(titlebar_svg_icon(
@@ -202,7 +208,7 @@ impl GhostexGpuiApp {
                                 super::tooltips::sidebar_style_tooltip(detail.clone(), window, cx)
                             }
                         })
-                        .child(detail),
+                        .child(crate::app::screenshot_mode::masked_string(detail)),
                 )
             })
             .child(
@@ -320,7 +326,9 @@ impl GhostexGpuiApp {
                             }))
                     })
                     .child(mark)
-                    .child(div().min_w_0().truncate().child(notice.title.clone())),
+                    .child(div().min_w_0().truncate().child(
+                        crate::app::screenshot_mode::masked_string(notice.title.clone()),
+                    )),
             )
             .into_any_element()
     }

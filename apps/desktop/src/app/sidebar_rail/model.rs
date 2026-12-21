@@ -79,15 +79,23 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "agentsHub" => "titlebar/users-group.svg",
         "allAutomations" => "titlebar/clock.svg",
         "commands" => "titlebar/bolt.svg",
-        "hermes" => "agent-icons/hermes-agent.svg",
+        "remote" => "titlebar/devices.svg",
+        "remoteScreen" => "titlebar/device-desktop.svg",
+        "hermes" | "hermesWeb" => "agent-icons/hermes-agent.svg",
+        "gbots" => "titlebar/ghost.svg",
         // Autopilot's mark everywhere else (Settings, the chat's pill).
         "autopilot" => "titlebar/plane.svg",
         "claude" => "agent-icons/claude.svg",
         "grok" => "agent-icons/grok-build.svg",
+        "codexWeb" => "agent-icons/codex.svg",
         "voiceCall" => "titlebar/headset.svg",
+        "freefall" => "titlebar/parachute.svg",
         "settings" => "titlebar/settings.svg",
         "theme" => "titlebar/palette.svg",
         "usage" => "titlebar/chart-line.svg",
+        "storage" => "titlebar/database.svg",
+        "mediaGen" => "titlebar/photo.svg",
+        "docs" => "titlebar/book.svg",
         _ => "titlebar/dots.svg",
     }
 }
@@ -117,8 +125,8 @@ pub(crate) fn rail_item_hotkey(key: &str) -> Option<&'static str> {
 pub(crate) fn rail_item_icon_size(key: &str) -> f32 {
     match key {
         "claude" => 15.0,
-        "grok" => 16.0,
-        "hermes" => 18.0,
+        "grok" | "codexWeb" => 16.0,
+        "hermes" | "hermesWeb" => 18.0,
         _ => RAIL_ICON,
     }
 }
@@ -232,6 +240,9 @@ pub(crate) struct SidebarRailState {
     /// The rail armed the reveal, so leaving it disarms what it armed.
     #[cfg(not(ghostex_web))]
     pub(crate) reveal_armed: bool,
+    /// Cached GPUI view hosting the rail column so chat frames replay it instead of rebuilding.
+    pub(super) host: Option<gpui::Entity<super::render::SidebarRailHost>>,
+    pub(super) host_key: Cell<Option<super::render::SidebarRailKey>>,
 }
 
 impl SidebarRailState {

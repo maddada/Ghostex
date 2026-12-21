@@ -34,10 +34,6 @@ impl GhostexGpuiApp {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        // The Floating sidebar layout's card (the rail its left half) holds
-        // the docked sidebar only, never the floating reveal's.
-        let in_card = crate::app::helpers::floating_sidebar_layout()
-            && !IN_FLOATING_REVEAL.with(std::cell::Cell::get);
         if !cx.has_active_drag() {
             self.native_sidebar.drop_command = None;
             self.native_sidebar.drop_memo = None;
@@ -60,6 +56,8 @@ impl GhostexGpuiApp {
         }
         // Its row reports itself again as it lays out this frame.
         self.native_sidebar.main_hub_card_row.set(false);
+        // So do the chat rows a toast may sit beside (window/toast/placement.rs).
+        crate::app::window::toast::sidebar_rows_start(window);
         let Some(snapshot) = self.native_sidebar.snapshot.clone() else {
             return div().size_full().into_any_element();
         };
@@ -144,7 +142,11 @@ impl GhostexGpuiApp {
                 view.revision,
                 window,
             );
-        } else if list_classic && !content.bots_mode && !content.autopilot_mode {
+        } else if list_classic
+            && !content.bots_mode
+            && !content.autopilot_mode
+            && !content.gbots_mode
+        {
             for section in extension_view
                 .sections_top
                 .iter()
@@ -172,6 +174,21 @@ impl GhostexGpuiApp {
         } else {
             None
         };
+        // The panel below the Projects list, in every mode of the list above it (dock.rs).
+        let dock_panel = extension_view.dock.as_ref().map(|dock| {
+            self.note_extension_panel_rendered(
+                &dock.active.extension_id,
+                "sidebar",
+                dock.active.revision,
+                window,
+            );
+            self.render_native_sidebar_extension_dock(
+                dock,
+                (list_insets.left.max(0.0), list_insets.right.max(0.0)),
+                &appearance,
+                cx,
+            )
+        });
         let reveal_scale = appearance.scale;
         // Built once per frame for the Commands row's button and whichever strip can draw: the
         // pinned one and the peek are exclusive (`sidebar_usage_visible`).
@@ -272,30 +289,19 @@ impl GhostexGpuiApp {
             }))
             .size_full()
             .min_h_0()
-            // In the Floating sidebar layout over an artwork the card's frosted glass is the fill,
-            // (`render_sidebar_card`), so no tint stacks on it.
-            .bg(
-                if in_card && crate::app::helpers::window_art_frosted().is_some() {
-                    gpui::transparent_black().into()
-                } else {
-                    crate::app::helpers::sidebar_chrome_fill(appearance.glass, 180.0)
-                },
-            )
-            // The Floating sidebar layout's card rounds the fill on its outer corners: the right two,
-            // the rail being the card's left half (`render_sidebar_card`).
-            .when(in_card, |this| {
-                let radius = px(crate::app::helpers::WORK_AREA_FRAME_INNER_RADIUS);
-                this.rounded_tr(radius).rounded_br(radius)
-            })
+            .bg(crate::app::helpers::sidebar_chrome_fill(
+                appearance.glass,
+                180.0,
+            ))
             .text_color(appearance.foreground)
             .text_size(px(super::appearance::SIDEBAR_TEXT_SIZE * appearance.scale))
             .font_family(crate::ui_fonts::UI_FONT)
             .font_weight(FontWeight::LIGHT)
             .child(self.render_native_sidebar_navigation(&appearance, cx))
-            .child(match unified_header {
+            .child(v_flex().flex_none().w_full().child(match unified_header {
                 Some(header) => header,
                 None => self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx),
-            })
+            }))
             /*
             The list and its bottom fade ramp are one child on purpose: the
             `on_children_prepainted` above measures the sidebar from its fourth
@@ -308,161 +314,185 @@ impl GhostexGpuiApp {
             painted straight over the usage strip and the Commands row below it.
             */
             .child(
-                v_flex()
-                    .relative()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .child(crate::app::element::clip_above(
-                        sticky_clip_top,
-                        v_flex()
-                            .on_children_prepainted(move |_, window, cx| {
-                                view.update(cx, |app, cx| {
-                                    app.update_native_sidebar_scroll(window, cx);
-                                    app.update_native_space_transition(window, cx);
-                                    app.begin_pending_group_rename(appearance_scale, window, cx);
-                                    // The store's own request wins over the publish's.
-                                    //
-                                    // CDXC:Projects 2026-09-21 WHY:
-                                    // `ui.renameRequest` used to be the sidebar page's, carried
-                                    // here on every snapshot. Since M5 piece 7d the CREATE is the
-                                    // store's (a project dropped onto New Group mints the
-                                    // collection in Rust), so the page never learns that collection
-                                    // exists and its snapshot carries nothing. Both are read, newest
-                                    // first, because the page still creates collections from its own
-                                    // menus until that path moves too.
-                                    if let Some(request) =
-                                        app.gx_store_pending_collection_rename().or_else(|| {
-                                            app.native_sidebar.snapshot.as_ref().and_then(
-                                                |snapshot| snapshot.rename_request.clone(),
-                                            )
-                                        })
-                                        && app.native_sidebar.handled_rename
-                                            != Some(request.request_id)
-                                    {
-                                        app.native_sidebar.handled_rename =
-                                            Some(request.request_id);
-                                        cx.defer_in(window, move |app, window, cx| {
-                                            app.begin_native_collection_rename(
-                                                &request.collection_id,
-                                                window,
-                                                cx,
-                                            )
-                                        });
-                                    }
-                                })
-                            })
-                            .id("native-sidebar-scroll")
-                            .w_full()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.native_sidebar.scroll)
-                            .on_scroll(cx.listener(|app, _, _, cx| {
-                                app.native_sidebar.scroll_animation = None;
-                                app.native_sidebar_scroll_wheel_moved(cx);
-                            }))
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|app, event: &gpui::MouseDownEvent, _, cx| {
-                                    app.begin_native_space_mouse_drag(event, cx)
-                                }),
-                            )
-                            .child(
-                                v_flex()
-                                    // Every block but the trailing ungroup drop zone, which is empty list space.
-                                    .on_children_prepainted(move |bounds, _, cx| {
-                                        blocks_view.update(cx, |app, _| {
-                                            app.native_sidebar.space_gesture.set_list_blocks(
-                                                &bounds[..bounds.len().saturating_sub(1)],
-                                            )
-                                        })
-                                    })
-                                    .pl(px(list_insets.left))
-                                    // Docked beside the work area card, the rows' right margins
-                                    // are more than the right inset, so the list reaches into the
-                                    // sidebar's clip by the difference (a negative margin: it is
-                                    // stretched, not `w_full`).
-                                    .map(|column| {
-                                        if list_insets.right >= 0.0 {
-                                            column.w_full().pr(px(list_insets.right))
-                                        } else {
-                                            column.mr(px(list_insets.right))
+                self.wrap_native_sidebar_extension_dock(
+                    dock_panel,
+                    v_flex()
+                        .relative()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .child(crate::app::element::clip_above(
+                            sticky_clip_top,
+                            v_flex()
+                                .on_children_prepainted(move |_, window, cx| {
+                                    view.update(cx, |app, cx| {
+                                        app.update_native_sidebar_scroll(window, cx);
+                                        app.update_native_space_transition(window, cx);
+                                        app.begin_pending_group_rename(
+                                            appearance_scale,
+                                            window,
+                                            cx,
+                                        );
+                                        // The store's own request wins over the publish's.
+                                        //
+                                        // CDXC:Projects 2026-09-21 WHY:
+                                        // `ui.renameRequest` used to be the sidebar page's, carried
+                                        // here on every snapshot. Since M5 piece 7d the CREATE is the
+                                        // store's (a project dropped onto New Group mints the
+                                        // collection in Rust), so the page never learns that collection
+                                        // exists and its snapshot carries nothing. Both are read, newest
+                                        // first, because the page still creates collections from its own
+                                        // menus until that path moves too.
+                                        if let Some(request) =
+                                            app.gx_store_pending_collection_rename().or_else(|| {
+                                                app.native_sidebar.snapshot.as_ref().and_then(
+                                                    |snapshot| snapshot.rename_request.clone(),
+                                                )
+                                            })
+                                            && app.native_sidebar.handled_rename
+                                                != Some(request.request_id)
+                                        {
+                                            app.native_sidebar.handled_rename =
+                                                Some(request.request_id);
+                                            cx.defer_in(window, move |app, window, cx| {
+                                                app.begin_native_collection_rename(
+                                                    &request.collection_id,
+                                                    window,
+                                                    cx,
+                                                )
+                                            });
                                         }
                                     })
-                                    .relative()
-                                    .left(px(space_offset * appearance.scale))
-                                    .opacity(space_opacity)
-                                    .children(unified_list)
-                                    .when_some(extension_mode.as_ref(), |column, view| {
-                                        column.child(self.render_native_sidebar_extension_mode(
-                                            view,
-                                            &appearance,
-                                            cx,
-                                        ))
-                                    })
-                                    .when(
-                                        list_classic
-                                            && !content.bots_mode
-                                            && !content.autopilot_mode,
-                                        |column| {
-                                            column.children(self.render_native_extension_sections(
-                                                &extension_view.sections_top,
+                                })
+                                .id("native-sidebar-scroll")
+                                .w_full()
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.native_sidebar.scroll)
+                                .on_scroll(cx.listener(|app, _, _, cx| {
+                                    app.native_sidebar.scroll_animation = None;
+                                    app.native_sidebar_scroll_wheel_moved(cx);
+                                }))
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|app, event: &gpui::MouseDownEvent, _, cx| {
+                                        app.begin_native_space_mouse_drag(event, cx)
+                                    }),
+                                )
+                                .child(
+                                    v_flex()
+                                        // Every block but the trailing ungroup drop zone, which is empty list space.
+                                        .on_children_prepainted(move |bounds, _, cx| {
+                                            blocks_view.update(cx, |app, _| {
+                                                app.native_sidebar.space_gesture.set_list_blocks(
+                                                    &bounds[..bounds.len().saturating_sub(1)],
+                                                )
+                                            })
+                                        })
+                                        .pl(px(list_insets.left))
+                                        // Docked beside the work area card, the rows' right margins
+                                        // are more than the right inset, so the list reaches into the
+                                        // sidebar's clip by the difference (a negative margin: it is
+                                        // stretched, not `w_full`).
+                                        .map(|column| {
+                                            if list_insets.right >= 0.0 {
+                                                column.w_full().pr(px(list_insets.right))
+                                            } else {
+                                                column.mr(px(list_insets.right))
+                                            }
+                                        })
+                                        .relative()
+                                        .left(px(space_offset * appearance.scale))
+                                        .opacity(space_opacity)
+                                        .children(unified_list)
+                                        .when_some(extension_mode.as_ref(), |column, view| {
+                                            column.child(self.render_native_sidebar_extension_mode(
+                                                view,
                                                 &appearance,
                                                 cx,
                                             ))
-                                        },
-                                    )
-                                    .when(list_classic && content.automations_row, |column| {
-                                        column.child(self.render_native_sidebar_automations_row(
-                                            content.automations_today,
-                                            &appearance,
-                                            cx,
-                                        ))
-                                    })
-                                    .when(
-                                        classic
-                                            && content.order.is_empty()
-                                            && content.machine_notice.is_none(),
-                                        |column| {
-                                            column.child(self.render_native_sidebar_empty(
+                                        })
+                                        .when(
+                                            list_classic
+                                                && !content.bots_mode
+                                                && !content.autopilot_mode
+                                                && !content.gbots_mode,
+                                            |column| {
+                                                column.children(
+                                                    self.render_native_extension_sections(
+                                                        &extension_view.sections_top,
+                                                        &appearance,
+                                                        cx,
+                                                    ),
+                                                )
+                                            },
+                                        )
+                                        .when(list_classic && content.automations_row, |column| {
+                                            column.child(
+                                                self.render_native_sidebar_automations_row(
+                                                    content.automations_today,
+                                                    &appearance,
+                                                    cx,
+                                                ),
+                                            )
+                                        })
+                                        // The rail's GBots space draws its own list
+                                        // (gbots_space.rs).
+                                        .when(list_classic && content.gbots_mode, |column| {
+                                            column.child(self.render_native_gbots_space(
                                                 &content,
                                                 &appearance,
                                                 cx,
                                             ))
-                                        },
-                                    )
-                                    .children(
-                                        content.order.iter().filter(|_| list_classic).filter_map(
-                                            |item| {
-                                                if item.kind == "collection" {
-                                                    content
-                                                        .collections
-                                                        .iter()
-                                                        .find(|collection| {
-                                                            collection.collection_id == item.id
-                                                        })
-                                                        .map(|collection| {
-                                                            self.render_native_collection(
-                                                                collection,
-                                                                &content,
-                                                                &appearance,
-                                                                cx,
-                                                            )
-                                                        })
-                                                } else {
-                                                    content
-                                                        .groups
-                                                        .iter()
-                                                        .find(|group| group.group_id == item.id)
-                                                        .filter(|group| {
-                                                            !session_groups.nests(group)
-                                                        })
-                                                        // A GBot is drawn inside Main Hub's group (gbots_rows.rs).
-                                                        .filter(|group| group.gbot().is_none())
-                                                        .map(|group| {
-                                                            // CDXC:Spaces 2026-10-06 WHY: padding, not a margin, so this block's measured bounds (where a press is a row's and not the empty list space that starts a Space drag) cover the project header's box, which reaches left over its chevron; as a margin, a click on the chevron armed the Space drag and showed the grabbing hand.
-                                                            div()
+                                        })
+                                        .when(
+                                            classic
+                                                && !content.gbots_mode
+                                                && content.order.is_empty()
+                                                && content.machine_notice.is_none(),
+                                            |column| {
+                                                column.child(self.render_native_sidebar_empty(
+                                                    &content,
+                                                    &appearance,
+                                                    cx,
+                                                ))
+                                            },
+                                        )
+                                        .children(
+                                            content
+                                                .order
+                                                .iter()
+                                                .filter(|_| list_classic)
+                                                .filter_map(|item| {
+                                                    if item.kind == "collection" {
+                                                        content
+                                                            .collections
+                                                            .iter()
+                                                            .find(|collection| {
+                                                                collection.collection_id == item.id
+                                                            })
+                                                            .map(|collection| {
+                                                                self.render_native_collection(
+                                                                    collection,
+                                                                    &content,
+                                                                    &appearance,
+                                                                    cx,
+                                                                )
+                                                            })
+                                                    } else {
+                                                        content
+                                                            .groups
+                                                            .iter()
+                                                            .find(|group| group.group_id == item.id)
+                                                            .filter(|group| {
+                                                                !session_groups.nests(group)
+                                                            })
+                                                            // A GBot is drawn inside Main Hub's group (gbots_rows.rs).
+                                                            .filter(|group| group.gbot().is_none())
+                                                            .map(|group| {
+                                                                // CDXC:Spaces 2026-10-06 WHY: padding, not a margin, so this block's measured bounds (where a press is a row's and not the empty list space that starts a Space drag) cover the project header's box, which reaches left over its chevron; as a margin, a click on the chevron armed the Space drag and showed the grabbing hand.
+                                                                div()
                                                             .pl(px(18.0 * appearance.scale))
                                                             .mr(px(5.0 * appearance.scale))
                                                             // About 15pt between a project's last row and the next header (sections.rs, 2026-11-21).
@@ -478,105 +508,113 @@ impl GhostexGpuiApp {
                                                                 ),
                                                             )
                                                             .into_any_element()
-                                                        })
-                                                }
-                                            },
-                                        ),
-                                    )
-                                    .when(
-                                        list_classic
-                                            && !content.bots_mode
-                                            && !content.autopilot_mode,
-                                        |column| {
-                                            column.children(self.render_native_extension_sections(
-                                                &extension_view.sections_bottom,
-                                                &appearance,
-                                                cx,
-                                            ))
-                                        },
-                                    )
-                                    .when(list_classic && content.bots_mode, |column| {
-                                        column.child(
-                                            self.render_native_sidebar_new_bot_row(&appearance, cx),
-                                        )
-                                    })
-                                    .children(
-                                        content.show_all_projects_row.filter(|_| list_classic).map(
-                                            |row| {
-                                                self.render_native_show_all_projects_row(
-                                                    row,
-                                                    &appearance,
-                                                    cx,
-                                                )
-                                            },
-                                        ),
-                                    )
-                                    // A new user's import card under their first projects
-                                    // (an empty list has it under Add Project, empty.rs).
-                                    .when(
-                                        list_classic
-                                            && !content.bots_mode
-                                            && !content.autopilot_mode
-                                            && !content.order.is_empty(),
-                                        |column| {
-                                            column.children(
-                                                self.render_native_sidebar_import_card(
-                                                    &content,
-                                                    &appearance,
-                                                    cx,
-                                                )
-                                                .map(|card| {
-                                                    div()
-                                                        .pl(px(18.0 * appearance.scale))
-                                                        .mr(px(5.0 * appearance.scale))
-                                                        .mb(px(8.0 * appearance.scale))
-                                                        .child(card)
+                                                            })
+                                                    }
                                                 }),
-                                            )
-                                        },
-                                    )
-                                    // The Unified list's cards drag only onto the panes: there
-                                    // the zone would move a session into the classic list's last
-                                    // project.
-                                    .child(
-                                        div()
-                                            .id("native-sidebar-ungroup-drop")
-                                            .h(px(24.0 * appearance.scale))
-                                            .w_full()
-                                            .flex_shrink_0()
-                                            .when(classic, |zone| {
-                                                zone.sidebar_drop_target(
-                                                    "ungroup",
-                                                    String::new(),
-                                                    None,
-                                                    cx,
+                                        )
+                                        .when(
+                                            list_classic
+                                                && !content.bots_mode
+                                                && !content.autopilot_mode
+                                                && !content.gbots_mode,
+                                            |column| {
+                                                column.children(
+                                                    self.render_native_extension_sections(
+                                                        &extension_view.sections_bottom,
+                                                        &appearance,
+                                                        cx,
+                                                    ),
                                                 )
-                                            }),
-                                    ),
-                            ),
-                    ))
-                    .child(self.render_native_sidebar_list_fade(&appearance))
-                    // Beside the scroll view, never inside it (GPUI moves a scrolling element's
-                    // children with its offset).
-                    .child(
-                        crate::app::window::native_modal_kit::app_vertical_scrollbar(
-                            &self.native_sidebar.scroll,
+                                            },
+                                        )
+                                        .when(list_classic && content.bots_mode, |column| {
+                                            column.child(
+                                                self.render_native_sidebar_new_bot_row(
+                                                    &appearance,
+                                                    cx,
+                                                ),
+                                            )
+                                        })
+                                        .children(
+                                            content
+                                                .show_all_projects_row
+                                                .filter(|_| list_classic)
+                                                .map(|row| {
+                                                    self.render_native_show_all_projects_row(
+                                                        row,
+                                                        &appearance,
+                                                        cx,
+                                                    )
+                                                }),
+                                        )
+                                        // A new user's import card under their first projects
+                                        // (an empty list has it under Add Project, empty.rs).
+                                        .when(
+                                            list_classic
+                                                && !content.bots_mode
+                                                && !content.autopilot_mode
+                                                && !content.gbots_mode
+                                                && !content.order.is_empty(),
+                                            |column| {
+                                                column.children(
+                                                    self.render_native_sidebar_import_card(
+                                                        &content,
+                                                        &appearance,
+                                                        cx,
+                                                    )
+                                                    .map(|card| {
+                                                        div()
+                                                            .pl(px(18.0 * appearance.scale))
+                                                            .mr(px(5.0 * appearance.scale))
+                                                            .mb(px(8.0 * appearance.scale))
+                                                            .child(card)
+                                                    }),
+                                                )
+                                            },
+                                        )
+                                        // The Unified list's cards drag only onto the panes: there
+                                        // the zone would move a session into the classic list's last
+                                        // project.
+                                        .child(
+                                            div()
+                                                .id("native-sidebar-ungroup-drop")
+                                                .h(px(24.0 * appearance.scale))
+                                                .w_full()
+                                                .flex_shrink_0()
+                                                .when(classic, |zone| {
+                                                    zone.sidebar_drop_target(
+                                                        "ungroup",
+                                                        String::new(),
+                                                        None,
+                                                        cx,
+                                                    )
+                                                }),
+                                        ),
+                                ),
+                        ))
+                        .child(self.render_native_sidebar_list_fade(&appearance))
+                        // Beside the scroll view, never inside it (GPUI moves a scrolling element's
+                        // children with its offset).
+                        .child(
+                            crate::app::window::native_modal_kit::app_vertical_scrollbar(
+                                &self.native_sidebar.scroll,
+                            )
+                            .id("native-sidebar-scrollbar"),
                         )
-                        .id("native-sidebar-scrollbar"),
-                    )
-                    .when_some(
-                        content.machine_notice.as_ref().filter(|_| classic),
-                        |list, notice| {
-                            list.child(self.render_native_sidebar_machine_notice(
-                                notice,
-                                &appearance,
-                                cx,
-                            ))
-                        },
-                    )
-                    // Actions on their way to gxserver, over the bottom of the list
-                    // (pending_actions.rs).
-                    .children(self.render_native_sidebar_pending_actions(&appearance, cx)),
+                        .when_some(
+                            content.machine_notice.as_ref().filter(|_| classic),
+                            |list, notice| {
+                                list.child(self.render_native_sidebar_machine_notice(
+                                    notice,
+                                    &appearance,
+                                    cx,
+                                ))
+                            },
+                        )
+                        // Actions on their way to gxserver, over the bottom of the list
+                        // (pending_actions.rs).
+                        .children(self.render_native_sidebar_pending_actions(&appearance, cx)),
+                ),
             )
             /*
             The bottom (the usage strip) is one footer

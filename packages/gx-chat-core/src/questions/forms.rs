@@ -1101,13 +1101,31 @@ pub struct FormsInputs {
     page_answers: Stamped<Vec<crate::transcript::page_answers::PageAnswers>>,
     questions: QuestionsInputs,
     queue_prompts: Stamped<Option<Vec<Value>>>,
-    resource_index: Stamped<crate::questions::resource_index::ResourceIndex>,
+    resource_index_stamp: u64,
+    resource_index_forms_digest: u128,
+    modal_withdrawn: bool,
     later_question_ids: Stamped<Vec<String>>,
     removed_question_ids: Stamped<Vec<String>>,
     collab: Stamped<Option<Value>>,
     collab_guest: Stamped<Option<Value>>,
     /// The tags work items ask, which cover a form (`extras::work_cards::card_tags`).
     card_tags: CardTags,
+}
+
+fn forms_digest_of(index: &crate::questions::resource_index::ResourceIndex) -> u128 {
+    if index.is_empty() {
+        0
+    } else {
+        index.view().forms_digest()
+    }
+}
+
+fn modal_withdrawn_of(state: &ChatState) -> bool {
+    state
+        .questions
+        .resource_modal
+        .as_ref()
+        .is_some_and(|modal| crate::questions::resource_modal::is_withdrawn(state, &modal.id))
 }
 
 impl FormsInputs {
@@ -1118,7 +1136,9 @@ impl FormsInputs {
             page_answers: state.transcript_view.page_answers.clone(),
             questions: QuestionsInputs::of(&state.questions),
             queue_prompts: state.session.queue_prompts.clone(),
-            resource_index: state.session.resource_index.clone(),
+            resource_index_stamp: state.session.resource_index.stamp(),
+            resource_index_forms_digest: forms_digest_of(&state.session.resource_index),
+            modal_withdrawn: modal_withdrawn_of(state),
             later_question_ids: state.session.later_question_ids.clone(),
             removed_question_ids: state.session.removed_question_ids.clone(),
             collab: state.session.collab.clone(),
@@ -1139,7 +1159,9 @@ impl FormsInputs {
             page_answers,
             questions,
             queue_prompts,
-            resource_index,
+            resource_index_stamp,
+            resource_index_forms_digest,
+            modal_withdrawn,
             later_question_ids,
             removed_question_ids,
             collab,
@@ -1151,7 +1173,16 @@ impl FormsInputs {
             && page_answers.same_as(&state.transcript_view.page_answers)
             && questions.matches(&state.questions)
             && queue_prompts.same_as(&state.session.queue_prompts)
-            && resource_index.same_as(&state.session.resource_index)
+            && (*resource_index_stamp == state.session.resource_index.stamp() || {
+                let digest = forms_digest_of(&state.session.resource_index);
+                if *resource_index_forms_digest == digest {
+                    *resource_index_stamp = state.session.resource_index.stamp();
+                    true
+                } else {
+                    false
+                }
+            })
+            && *modal_withdrawn == modal_withdrawn_of(state)
             && later_question_ids.same_as(&state.session.later_question_ids)
             && removed_question_ids.same_as(&state.session.removed_question_ids)
             && collab.same_as(&state.session.collab)
@@ -1288,6 +1319,9 @@ fn project_each(state: &ChatState) -> BTreeMap<String, Value> {
                 }
                 object.insert("state".to_string(), json!(phase));
                 object.insert("canSend".to_string(), json!(phase == "open"));
+                // CDXC:SessionChat 2026-12-10 DECISION:
+                // Issue #1526 (the Inbox dock over the chat box squeezed and covered a form in the transcript): the user picked that in the chat a Ghostex form becomes a card you click to open it floating above the chat, as its Inbox row's Answer opens it (the Resources modal, `questions/resource_modal.rs`). The transcript draws a one-line card (title, how many questions, its state pill) that opens the form in that popup; the popup and the Inbox stay where it is answered. An answered form keeps its own one-line fold (the 2026-10-12 decision below), and a form that could not be shown keeps its error card.
+                object.insert("asCard".to_string(), json!(phase != "answered"));
                 if phase == "queued" {
                     let status = queued_answer(state, &form.id)
                         .and_then(|row| row.get("waitReason"))
@@ -1534,6 +1568,7 @@ mod canceled_tests {
                 tags: Vec::new(),
                 by: None,
                 outside: false,
+                autopilot: false,
             });
         assert_eq!(project(&state)[&id]["state"], "queued");
         assert_eq!(project(&state)[&id]["canSend"], false);

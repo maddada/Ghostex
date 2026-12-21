@@ -147,6 +147,11 @@ pub(crate) fn extension_view_refusal(
             "{title} opens in a terminal pane, not in the side panel."
         ));
     }
+    if manifest.kind == Some(ExtensionKind::Script) {
+        return Some(format!(
+            "{title} adds to the chat box, not to the side panel."
+        ));
+    }
     if !manifest.placements.contains(&ExtensionPlacement::View) {
         return Some(format!("{title} has no side panel view."));
     }
@@ -162,7 +167,6 @@ pub(crate) fn extension_view_refusal(
 fn placement_words(placement: Option<ExtensionPlacement>) -> &'static str {
     match placement {
         Some(ExtensionPlacement::View) => "a view",
-        Some(ExtensionPlacement::ChatBar) => "a chat bar panel",
         Some(ExtensionPlacement::Popup) => "a popup",
         Some(ExtensionPlacement::Modal) => "a window",
         None => "nothing",
@@ -477,7 +481,6 @@ mod tests {
         ExtensionStoreEntry {
             enabled: true,
             pinned: false,
-            chat_bar_auto_open: false,
             placement: Some(placement),
             terminal_placement: super::super::ExtensionTerminalPlacement::SplitRight,
             preferences: BTreeMap::new(),
@@ -487,6 +490,7 @@ mod tests {
             sidebar_mode_hidden: false,
             sidebar_sections_hidden: false,
             skill_installed: None,
+            disabled_reason: None,
         }
     }
 
@@ -540,7 +544,7 @@ mod tests {
     fn only_an_enabled_view_placement_opens() {
         let manifest = manifest(
             "mobile-pane",
-            vec![ExtensionPlacement::View, ExtensionPlacement::ChatBar],
+            vec![ExtensionPlacement::View, ExtensionPlacement::Modal],
         );
         assert_eq!(
             extension_view_refusal(&manifest, &entry(ExtensionPlacement::View, vec![])),
@@ -552,9 +556,9 @@ mod tests {
             .unwrap()
             .contains("turned off"));
         assert!(
-            extension_view_refusal(&manifest, &entry(ExtensionPlacement::ChatBar, vec![]))
+            extension_view_refusal(&manifest, &entry(ExtensionPlacement::Modal, vec![]))
                 .unwrap()
-                .contains("set to open as a chat bar panel")
+                .contains("set to open as a window")
         );
         let popup_only = self::manifest("pop", vec![ExtensionPlacement::Popup]);
         assert!(

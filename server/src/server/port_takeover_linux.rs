@@ -79,11 +79,28 @@ impl PortHolder {
         same_user && ghostex_program && self.pid != std::process::id()
     }
 
+    /// Whether it runs on the same `GHOSTEX_HOME` as this one (or neither has one). Another copy
+    /// of Ghostex keeps its own.
+    fn same_home(&self) -> bool {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(environment) = fs::read(format!("/proc/{}/environ", self.pid)) else {
+            return false;
+        };
+        let held = environment
+            .split(|byte| *byte == 0)
+            .find_map(|entry| entry.strip_prefix(b"GHOSTEX_HOME="))
+            .unwrap_or_default();
+        held == std::env::var_os("GHOSTEX_HOME")
+            .unwrap_or_default()
+            .as_bytes()
+    }
+
     /// Ended only when it serves the port or is stuck talking to itself on it. A Ghostex process
     /// whose connection to somewhere else happens to use the port may be a healthy server of
-    /// another profile, so it is only named.
+    /// another profile, so it is only named, and so is another copy of Ghostex, hung or not
+    /// (ghostex_paths::port_conflict).
     fn may_be_ended(&self) -> bool {
-        self.is_ghostex() && self.port_use != PortUse::Connection
+        self.is_ghostex() && self.port_use != PortUse::Connection && self.same_home()
     }
 
     fn details(&self) -> serde_json::Value {
@@ -280,6 +297,10 @@ fn probe_port(paths: &GxserverPaths) -> PortAnswer {
 }
 
 fn port_held_message(port: u16, holder: Option<&PortHolder>) -> String {
+    use ghostex_paths::port_conflict::{port_conflict, PortConflict};
+    if let Some(copy @ PortConflict::OtherCopy { .. }) = port_conflict(port) {
+        return copy.to_string();
+    }
     if let Some(holder) = holder {
         let who = format!(
             "{} (process {}{})",

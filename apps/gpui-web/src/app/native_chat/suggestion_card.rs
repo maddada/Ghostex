@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_chat/suggestion_card.rs

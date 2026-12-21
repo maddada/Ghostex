@@ -22,4 +22,5 @@ interface Navigator {
 interface Window {
 	fps: number;
 	voxlStats: unknown;
+	voxlSound?: { bufferMs: number; gaps: number; drops: number };
 }

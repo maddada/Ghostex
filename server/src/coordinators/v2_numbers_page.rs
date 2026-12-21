@@ -1,6 +1,6 @@
 //! The shipped plain-language "Look at the numbers" Live page for Coordinators v2.
 //!
-//! Opened by the one-time "Meet Coordinators v2" startup notice on desktop, web, and phone
+//! Opened from the "Meet Coordinators v2" modal a v1 coordinator's chip opens
 //! (`/api/openCoordinatorsV2NumbersPage`). Uses pure monochrome neutral tokens, zero em dashes,
 //! zero theme-name mentions, plain everyday words, and real measured before-and-after
 //! trial numbers (with dollar costs explicitly marked as estimates).
@@ -319,7 +319,7 @@ pub fn numbers_page_html() -> &'static str {
 
           <div class="cv2-chart-row">
             <div class="cv2-chart-top">
-              <span class="cv2-chart-name">Active tasks visible in Being built</span>
+              <span class="cv2-chart-name">Active tasks visible in In progress</span>
               <span class="cv2-chart-delta">zero missed active tasks</span>
             </div>
             <div class="cv2-bar-line">
@@ -395,7 +395,7 @@ pub fn numbers_page_html() -> &'static str {
             <span>75 &rarr; 20 (73% less)</span>
           </div>
           <div class="cv2-kv-row">
-            <strong>Active tasks visible in Being built</strong>
+            <strong>Active tasks visible in In progress</strong>
             <span>67% (max 5/10) &rarr; 100% (10/10)</span>
           </div>
           <div class="cv2-kv-row">
@@ -422,7 +422,7 @@ pub fn numbers_page_html() -> &'static str {
         </div>
         <div class="cv2-ba-box after">
           <div class="cv2-ba-label">After (v2)</div>
-          <p>Tasks attach to Being built automatically, clean finishes land quietly in Statuses with 0 coordinator wake-ups, and checked helper Live pages appear in your Inbox immediately (0 sec).</p>
+          <p>Tasks attach to In progress automatically, clean finishes land quietly in Statuses with 0 coordinator wake-ups, and checked helper Live pages appear in your Inbox immediately (0 sec).</p>
         </div>
         <div class="cv2-ba-box">
           <div class="cv2-ba-label">Rulebook before (v1)</div>
@@ -466,7 +466,7 @@ pub fn numbers_page_html() -> &'static str {
     <section class="cv2-section">
       <h2>Moving an existing coordinator to v2</h2>
       <p class="cv2-lead">
-        Existing coordinators stay on v1 until you decide to upgrade them. Click "Upgrade to v2" inside any v1 coordinator's chat toolbar whenever you are ready. If it or any active helper is busy, the upgrade queues automatically and runs the moment they go idle. Your old v1 coordinator stays open as a silenced backup, and your new v2 coordinator starts blank with your standing instructions kept and an import checklist for anything else you want to bring over.
+        Existing coordinators stay on v1 until you decide to upgrade them. Click "Coordinator v2 is out!" above any v1 coordinator's chat box, then "Migrate to Coordinator v2" (or run <code>ghostex coordinator upgrade &lt;ref&gt; [--now]</code>) whenever you are ready. If it or any active helper is busy, the upgrade queues automatically and runs the moment they go idle. Ghostex starts a fresh v2 coordinator, moves v1's open work over without copying v1 standing instructions, memory rules, or playbook overrides, keeps your old v1 open as a silenced backup, and tells v1 to stop taking new work and forward anything new to v2.
       </p>
     </section>
   </gx-page>

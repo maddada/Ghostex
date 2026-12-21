@@ -381,7 +381,7 @@ impl GhostexGpuiApp {
                     GitToastLevel::Error,
                     "Remote Git workflow failed",
                     ToastOptions::described(
-                        "The remote gxserver could not start the selected prompt agent.",
+                        "Ghostex on that computer could not start the agent. Check your default agent in Settings > Agents, then try again.",
                     ),
                     cx,
                 ),
@@ -451,12 +451,12 @@ impl GhostexGpuiApp {
                     (false, false) => (
                         GitToastLevel::Error,
                         terms.workflow_failed_title,
-                        Some("gxserver could not start the selected prompt agent."),
+                        Some("Ghostex could not start the agent. Check your default agent in Settings > Agents, then try again."),
                     ),
                     (false, true) => (
                         GitToastLevel::Error,
                         terms.remote_workflow_failed_title,
-                        Some("The remote gxserver could not start the selected prompt agent."),
+                        Some("Ghostex on that computer could not start the agent. Check your default agent in Settings > Agents, then try again."),
                     ),
                 };
                 let options = description.map(ToastOptions::described).unwrap_or_default();

@@ -11,6 +11,10 @@ use sha2::{Digest, Sha256};
 
 use crate::paths::GxserverPaths;
 
+use super::alert_kinds::{
+    alert_kinds_bytes, alert_kinds_of, apply_alert_kinds, read_alert_kinds, SplitAlertChoices,
+    ALERT_KINDS_FILE_NAME, ALERT_KINDS_TEMP_FILE_NAME,
+};
 use super::limiter::PhoneBudget;
 use super::registration::{is_expo_push_token, is_printable_id, DEVICE_ID_MAX, MACHINE_ID_MAX};
 use super::sounds::{
@@ -41,19 +45,73 @@ pub(crate) enum AlertChoice {
     Off,
 }
 
-/// The phone's Sound, Silent or Off choice for each kind (`alerts` in its registration; CDXC:Notifications
-/// 2026-11-11 in apps/mobile/app/src/notifications/settings.ts).
+impl AlertChoice {
+    /// The more alerting of two choices (`sound` > `silent` > `off`).
+    pub(crate) fn more_alerting(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Sound, _) | (_, Self::Sound) => Self::Sound,
+            (Self::Silent, _) | (_, Self::Silent) => Self::Silent,
+            (Self::Off, Self::Off) => Self::Off,
+        }
+    }
+
+    /// The less alerting of two choices (`off` < `silent` < `sound`).
+    pub(crate) fn less_alerting(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Off, _) | (_, Self::Off) => Self::Off,
+            (Self::Silent, _) | (_, Self::Silent) => Self::Silent,
+            (Self::Sound, Self::Sound) => Self::Sound,
+        }
+    }
+}
+
+/// The phone's Sound, Silent or Off choice for each kind (`alerts` in its registration;
+/// CDXC:Notifications 2026-11-11 in apps/mobile/app/src/notifications/settings.ts and 2026-11-27
+/// in push/message.rs).
+///
+/// Phones that support separate needs-you choices send `approvals`, `questions`, `waiting` and
+/// `workerQuestions`; older phones send `needsYou` alone (leaving the split choices `None`, which
+/// read `needsYou` so existing registrations and older phones behave unchanged). The split
+/// choices are kept in their own file, not in `push-registrations.json` (push/alert_kinds.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct AlertChoices {
-    /// A question, an approval, a wait: the needs-input rows (and the security notice's sound).
+    /// Combined needs-you choice sent by older phones, and kept as the fallback (`sound` > `silent`
+    /// > `off`) alongside the split choices.
     pub(crate) needs_you: AlertChoice,
+    /// An agent waiting for user approval or permission (and the security notice's sound).
+    #[serde(skip)]
+    pub(crate) approvals: Option<AlertChoice>,
+    /// An agent waiting for an answer to a question.
+    #[serde(skip)]
+    pub(crate) questions: Option<AlertChoice>,
+    /// An agent waiting for user input that is neither an approval nor a question.
+    #[serde(skip)]
+    pub(crate) waiting: Option<AlertChoice>,
+    /// Whether a coordinator's worker asking a question also follows `questions` (the more
+    /// alerting of it and `thread_reports` decides).
+    #[serde(skip)]
+    pub(crate) worker_questions: bool,
     /// A finished turn the alert rule lets notify.
     pub(crate) finished: AlertChoice,
     /// An error that ended a turn, a stuck or a blocked session.
     pub(crate) errors: AlertChoice,
-    /// A thread under a coordinator finished a turn (the alert rule keeps it quiet otherwise).
+    /// A coordinator's worker's own news (finished turn, question, stall, error or memory stop).
     pub(crate) thread_reports: AlertChoice,
+}
+
+impl AlertChoices {
+    pub(crate) fn approvals_choice(&self) -> AlertChoice {
+        self.approvals.unwrap_or(self.needs_you)
+    }
+
+    pub(crate) fn questions_choice(&self) -> AlertChoice {
+        self.questions.unwrap_or(self.needs_you)
+    }
+
+    pub(crate) fn waiting_choice(&self) -> AlertChoice {
+        self.waiting.unwrap_or(self.needs_you)
+    }
 }
 
 /// One phone's registration on this computer, keyed by the id the phone uses for this computer.
@@ -109,8 +167,9 @@ pub(crate) struct PendingReceipt {
 }
 
 /// Everything the private file holds: the registrations, each phone's send budget, and the
-/// receipts still to read; and, from its own file (`push-sounds.json`, see push/sounds.rs), the
-/// sound each phone chose for its pushes.
+/// receipts still to read; and, from their own files, the sound each phone chose for its pushes
+/// (`push-sounds.json`, see push/sounds.rs) and the registrations' separate Approvals, Questions
+/// and Waiting choices (`push-alert-kinds.json`, see push/alert_kinds.rs).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PushStoreData {
     pub(crate) registrations: Vec<PushRegistration>,
@@ -175,11 +234,24 @@ fn no_receipts(receipts: &&[PendingReceipt]) -> bool {
     receipts.is_empty()
 }
 
+/// The bytes `push-registrations.json` holds for `data`.
+fn registrations_bytes(data: &PushStoreData) -> Result<Vec<u8>, PushStoreError> {
+    serde_json::to_vec(&StoreFileOut {
+        version: STORE_VERSION,
+        registrations: &data.registrations,
+        budgets: &data.budgets,
+        receipts: &data.receipts,
+    })
+    .map_err(|error| PushStoreError::WriteFailed(error.into()))
+}
+
 #[derive(Debug)]
 pub(crate) enum PushStoreError {
     Unreadable(io::Error),
     Damaged,
     WriteFailed(io::Error),
+    /// The write failed after `push-registrations.json` was already replaced.
+    PartlySaved(io::Error),
 }
 
 impl fmt::Display for PushStoreError {
@@ -197,11 +269,39 @@ impl fmt::Display for PushStoreError {
                 formatter,
                 "The phone push registrations could not be saved ({error}); the previous registrations are unchanged."
             ),
+            Self::PartlySaved(error) => write!(
+                formatter,
+                "The phone push registrations were saved, but not completely ({error}): the previous registrations are already replaced, and a phone's separate Approvals, Questions and Waiting choices may read as its combined Needs you choice until it registers again."
+            ),
         }
     }
 }
 
 impl std::error::Error for PushStoreError {}
+
+impl From<ReplaceError> for PushStoreError {
+    fn from(error: ReplaceError) -> Self {
+        match error {
+            ReplaceError::BeforeRename(error) => Self::WriteFailed(error),
+            ReplaceError::AfterRename(error) => Self::PartlySaved(error),
+        }
+    }
+}
+
+/// Where replacing a file failed: before the rename, the earlier file is still in place and the
+/// temporary file is removed; after it (flushing the folder), the new file is in place.
+enum ReplaceError {
+    BeforeRename(io::Error),
+    AfterRename(io::Error),
+}
+
+impl ReplaceError {
+    fn into_error(self) -> io::Error {
+        match self {
+            Self::BeforeRename(error) | Self::AfterRename(error) => error,
+        }
+    }
+}
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -217,6 +317,8 @@ pub(crate) struct PushRegistrationStore {
     temp_file: PathBuf,
     sounds_file: PathBuf,
     sounds_temp_file: PathBuf,
+    alert_kinds_file: PathBuf,
+    alert_kinds_temp_file: PathBuf,
     _guard: MutexGuard<'static, ()>,
 }
 
@@ -230,6 +332,8 @@ impl PushRegistrationStore {
             temp_file: paths.auth_dir.join(STORE_TEMP_FILE_NAME),
             sounds_file: paths.auth_dir.join(SOUNDS_FILE_NAME),
             sounds_temp_file: paths.auth_dir.join(SOUNDS_TEMP_FILE_NAME),
+            alert_kinds_file: paths.auth_dir.join(ALERT_KINDS_FILE_NAME),
+            alert_kinds_temp_file: paths.auth_dir.join(ALERT_KINDS_TEMP_FILE_NAME),
             _guard: guard,
         }
     }
@@ -256,29 +360,78 @@ impl PushRegistrationStore {
         {
             return Err(PushStoreError::Damaged);
         }
+        let mut registrations = store.registrations;
+        apply_alert_kinds(
+            &mut registrations,
+            &read_alert_kinds(&self.alert_kinds_file),
+        );
         Ok(PushStoreData {
-            registrations: store.registrations,
+            registrations,
             budgets: store.budgets,
             receipts: store.receipts,
             sounds: read_push_sounds(&self.sounds_file),
         })
     }
 
+    /// Serializes `push-registrations.json` and `push-alert-kinds.json` before it touches either
+    /// file (`push-sounds.json`, written first, is compared with the file on disk before it is
+    /// encoded), then replaces `push-registrations.json` before `push-alert-kinds.json`.
+    /// A write that fails before `push-registrations.json` is renamed into place keeps the earlier
+    /// registrations with their separate choices (`WriteFailed`). Once it is renamed, the separate
+    /// choices are written even when flushing the folder failed, so they keep matching the new
+    /// registrations; a failure from the rename on is `PartlySaved`, and a phone whose separate
+    /// choices did not reach `push-alert-kinds.json` reads with its combined Needs you choice until
+    /// it registers again (push/alert_kinds.rs). The sender's budget and receipt changes use
+    /// `write_main_only` instead.
     pub(crate) fn write(&self, data: &PushStoreData) -> Result<(), PushStoreError> {
-        let bytes = serde_json::to_vec(&StoreFileOut {
-            version: STORE_VERSION,
-            registrations: &data.registrations,
-            budgets: &data.budgets,
-            receipts: &data.receipts,
-        })
-        .map_err(|error| PushStoreError::WriteFailed(error.into()))?;
+        let bytes = registrations_bytes(data)?;
+        let alert_kinds = alert_kinds_of(&data.registrations);
+        let alert_kinds_bytes =
+            alert_kinds_bytes(&alert_kinds).map_err(PushStoreError::WriteFailed)?;
         self.write_sounds(data)
             .map_err(PushStoreError::WriteFailed)?;
-        let result = self.replace_file(&self.file, &self.temp_file, &bytes);
-        if result.is_err() {
-            let _ = fs::remove_file(&self.temp_file);
+        let flushed = match self.replace_file(&self.file, &self.temp_file, &bytes) {
+            Ok(()) => Ok(()),
+            Err(ReplaceError::BeforeRename(error)) => {
+                return Err(PushStoreError::WriteFailed(error))
+            }
+            Err(ReplaceError::AfterRename(error)) => Err(error),
+        };
+        let alert_kinds = self.write_alert_kinds(&alert_kinds, alert_kinds_bytes);
+        flushed
+            .and(alert_kinds)
+            .map_err(PushStoreError::PartlySaved)
+    }
+
+    /// Replaces only `push-registrations.json`, for the sender's budget and receipt changes, which
+    /// keep every registration as it is: it neither reads nor writes `push-sounds.json` or
+    /// `push-alert-kinds.json`, so separate choices that cannot be saved never stop a push or a
+    /// receipt. Fails as `write` does (`WriteFailed` before the rename, `PartlySaved` after it).
+    pub(crate) fn write_main_only(&self, data: &PushStoreData) -> Result<(), PushStoreError> {
+        let bytes = registrations_bytes(data)?;
+        self.replace_file(&self.file, &self.temp_file, &bytes)
+            .map_err(PushStoreError::from)
+    }
+
+    /// Writes the registered phones' separate choices (`kinds`, serialized as `bytes`) to their own
+    /// file, only when they changed, and removes it when none is left.
+    fn write_alert_kinds(
+        &self,
+        kinds: &BTreeMap<String, SplitAlertChoices>,
+        bytes: Option<Vec<u8>>,
+    ) -> io::Result<()> {
+        if *kinds == read_alert_kinds(&self.alert_kinds_file) {
+            return Ok(());
         }
-        result.map_err(PushStoreError::WriteFailed)
+        match bytes {
+            None => match fs::remove_file(&self.alert_kinds_file) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+            Some(bytes) => self
+                .replace_file(&self.alert_kinds_file, &self.alert_kinds_temp_file, &bytes)
+                .map_err(ReplaceError::into_error),
+        }
     }
 
     /// Writes the sound choices of the registered phones to their own file, only when they
@@ -298,17 +451,28 @@ impl PushRegistrationStore {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
                 _ => Ok(()),
             },
-            Some(bytes) => {
-                let result = self.replace_file(&self.sounds_file, &self.sounds_temp_file, &bytes);
-                if result.is_err() {
-                    let _ = fs::remove_file(&self.sounds_temp_file);
-                }
-                result
-            }
+            Some(bytes) => self
+                .replace_file(&self.sounds_file, &self.sounds_temp_file, &bytes)
+                .map_err(ReplaceError::into_error),
         }
     }
 
-    fn replace_file(&self, file: &Path, temp_file: &Path, bytes: &[u8]) -> io::Result<()> {
+    /// Replaces `file` with `bytes` through `temp_file`, then flushes the folder.
+    fn replace_file(
+        &self,
+        file: &Path,
+        temp_file: &Path,
+        bytes: &[u8],
+    ) -> Result<(), ReplaceError> {
+        if let Err(error) = self.rename_into_place(file, temp_file, bytes) {
+            let _ = fs::remove_file(temp_file);
+            return Err(ReplaceError::BeforeRename(error));
+        }
+        sync_directory(&self.directory).map_err(ReplaceError::AfterRename)
+    }
+
+    /// Writes and flushes `temp_file`, then renames it over `file`.
+    fn rename_into_place(&self, file: &Path, temp_file: &Path, bytes: &[u8]) -> io::Result<()> {
         create_private_dir(&self.directory)?;
         match fs::remove_file(temp_file) {
             Ok(()) => {}
@@ -328,8 +492,7 @@ impl PushRegistrationStore {
             handle.write_all(bytes)?;
             handle.sync_all()?;
         }
-        fs::rename(temp_file, file)?;
-        sync_directory(&self.directory)
+        fs::rename(temp_file, file)
     }
 }
 

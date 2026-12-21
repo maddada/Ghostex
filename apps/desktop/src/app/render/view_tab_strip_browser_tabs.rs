@@ -120,9 +120,15 @@ impl GhostexGpuiApp {
             .unwrap_or(BrowserTabState::AddressOnly);
         let has_cef_surface = self.browser_surfaces.contains_key(&tab_id);
         let chrome_status = BrowserTabChromeStatus::from_state(state, has_cef_surface);
+        // A page's title can name an account ("Inbox - me@…"), so Broadcast mode masks it
+        // (app/screenshot_mode.rs).
         let title = tab.map_or_else(
             || SharedString::new_static("New Tab"),
-            |tab| SharedString::new(tab.display_title_ref()),
+            |tab| {
+                SharedString::new(crate::app::screenshot_mode::mask_for_screen(
+                    tab.display_title_ref(),
+                ))
+            },
         );
         let profile_id = tab
             .map(|tab| tab.profile_id)
@@ -264,7 +270,7 @@ impl GhostexGpuiApp {
             .size(px(WORKAREA_VIEW_TAB_CLOSE_SIZE))
             .items_center()
             .justify_center()
-            .rounded(px(4.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .cursor_default()
             .when(!is_showing, |this| {
                 this.opacity(0.0)

@@ -1,6 +1,6 @@
 // The Skills flyout of the terminal bar's ⋯ menu: the Ghostex skills the session's agent has
-// installed, each typing its invocation into the agent's input (never Enter), then Configure /
-// Install more (Settings > Integrations > Agent skills). The rule, and the user's decision, live in
+// installed, each typing its invocation into the agent's input (never Enter), then Manage skills
+// (the Agents Hub). The rule, and the user's decision, live in
 // gx-chat-core's `composer/ghostex_skills.rs`, which the chat's More actions menu reads too; the rows
 // come from gxserver's `readSessionChatSkills`, the read the chat's `$` picker makes.
 
@@ -101,7 +101,10 @@ impl GhostexGpuiApp {
             SKILLS_FLYOUT_WIDTH,
         );
         for (index, row) in rows.iter().enumerate() {
-            let label = row["label"].as_str().unwrap_or_default().to_owned();
+            // A status line can carry the read's error (a path); masked like the other flyouts.
+            let label = crate::app::screenshot_mode::masked_string(
+                row["label"].as_str().unwrap_or_default(),
+            );
             let Some(invocation) = row["invocation"].as_str().map(str::to_owned) else {
                 // A status line: loading, nothing installed, or the read failed.
                 flyout = flyout.child(
@@ -114,7 +117,9 @@ impl GhostexGpuiApp {
                 );
                 continue;
             };
-            let description = row["description"].as_str().map(str::to_owned);
+            let description = row["description"]
+                .as_str()
+                .map(crate::app::screenshot_mode::masked_string);
             flyout = flyout.child(
                 v_flex()
                     .id(format!(
@@ -199,9 +204,9 @@ impl GhostexGpuiApp {
                                 hosted_parent,
                                 window,
                                 cx,
-                                |this, window, cx| {
+                                |this, _window, cx| {
                                     this.close_terminal_agent_action_bar_menu(cx);
-                                    this.open_gpui_settings_agent_skills(Some(window), cx);
+                                    this.open_gpui_agents_hub_modal(&json!({}), cx);
                                 },
                             );
                         }),
@@ -211,7 +216,7 @@ impl GhostexGpuiApp {
                         TERMINAL_AGENT_BAR_MENU_ICON_SIZE,
                         terminal_agent_bar_icon_color(),
                     ))
-                    .child("Configure / Install more"),
+                    .child("Manage skills"),
             )
             .into_any_element()
     }
@@ -246,24 +251,6 @@ impl GhostexGpuiApp {
         let typed = format!("{invocation} ");
         view.update(cx, |view, cx| view.paste_text(&typed, cx));
         cx.notify();
-    }
-
-    /// Settings > Integrations, scrolled to Agent skills, where Ghostex's skills are installed.
-    pub(crate) fn open_gpui_settings_agent_skills(
-        &mut self,
-        window: Option<&mut gpui::Window>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let modal = GpuiAppModalKind::Settings;
-        let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
-        let mut open_message = json!({
-            "initialSection": "agentSkills",
-            "initialTab": "integrations",
-            "modal": modal.modal_id(),
-            "type": "open",
-        });
-        open_message["latestSidebarStateMessage"] = sidebar_state_message.clone();
-        self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, window, cx);
     }
 }
 

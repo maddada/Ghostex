@@ -40,6 +40,8 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) work_button_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
+    /// The hidden sidebar floating over the work area (app/floating_reveal/).
+    pub(crate) web_reveal: crate::app::floating_reveal::WebFloatingReveal,
     pub(crate) session_details_dismissed_at: Option<web_time::Instant>,
     pub(crate) sidebar_usage_visible: bool,
     pub(crate) gpui_reduce_motion_enabled: bool,
@@ -76,7 +78,7 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) app_notices: crate::app::notice_modal_host::AppNotices,
     /// The native dialog open over the page, under the desktop's field name so its modal files compile unchanged.
     pub(crate) native_app_modal: Option<crate::app::native_app_modal_lifecycle::NativeAppModal>,
-    /// The desktop's Settings window slot; a page never opens Settings, so it stays empty.
+    /// The Settings window (an overlay canvas, `web_host/settings.rs`), in its own slot as on the desktop.
     pub(crate) settings_window: Option<crate::app::native_app_modal_lifecycle::NativeAppModal>,
     /// The Git menu the header's Git button opens, as the desktop's titlebar holds it (`gx_store/git/hud.rs` writes it).
     pub(crate) titlebar_git_menu_state: Option<crate::app::model::GpuiTitlebarGitMenuState>,
@@ -90,6 +92,14 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) native_beads: Option<Entity<crate::app::native_beads::BeadsView>>,
     pub(crate) beads_open: bool,
     pub(crate) beads_width: f32,
+    /// The Storage page (the desktop's `app/native_storage/`), drawn in the work area while
+    /// `storage_open` (`web_host/storage.rs`).
+    pub(crate) storage_takeover: Option<Entity<crate::app::native_storage::StoragePage>>,
+    pub(crate) storage_open: bool,
+    /// The Media Gen page (the desktop's `app/native_media_gen/`), drawn in the work area while
+    /// `media_gen_open` (`web_host/media_gen.rs`).
+    pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
+    pub(crate) media_gen_open: bool,
     /// The Beads view's Board (the desktop's `app/native_kanban/`; `web_host/kanban.rs`).
     pub(crate) native_kanban: crate::app::native_kanban::state::NativeKanbanState,
     /// Whether the Beads panel shows the Board now, so its poll runs only while it is seen.
@@ -143,6 +153,7 @@ impl GhostexGpuiApp {
             session_details_button_bounds: Rc::default(),
             work_button_bounds: Rc::default(),
             sidebar_rail: Default::default(),
+            web_reveal: Default::default(),
             session_details_dismissed_at: None,
             // Pinned by default, as on the desktop (CDXC:Sidebar 2026-11-03 in shell_layout.rs).
             sidebar_usage_visible: true,
@@ -159,6 +170,10 @@ impl GhostexGpuiApp {
             native_beads: None,
             beads_open: false,
             beads_width: 980.0,
+            storage_takeover: None,
+            storage_open: false,
+            media_gen_takeover: None,
+            media_gen_open: false,
             native_kanban: Default::default(),
             native_kanban_shown: false,
             side_chat_open: None,
@@ -227,6 +242,12 @@ impl GhostexGpuiApp {
         div().into_any_element()
     }
 
+    /// The desktop also leaves the sidebar out while the window is too narrow beside an open view
+    /// (app/sidebar_dispatch/sidebar_divider.rs); the page has no view panel, so only the toggle counts.
+    pub(crate) fn sidebar_layout_collapsed(&self) -> bool {
+        self.sidebar_collapsed
+    }
+
     /// Toggle sidebar at the rail's top (app/sidebar_rail/render.rs): the page has no Claude to
     /// leave, so it only shows or hides the sidebar, as the page header's own toggle does.
     pub(crate) fn toggle_sidebar_from_user(&mut self, cx: &mut Context<Self>) {
@@ -259,7 +280,7 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(open) = self.open_session.as_ref() else {
+        let Some(open) = self.web_visible_session() else {
             return false;
         };
         let Some((_, view)) = self.native_chats.get(open).cloned() else {
@@ -288,7 +309,7 @@ impl GhostexGpuiApp {
         if self.show_terminal {
             return 0;
         }
-        let Some(open) = self.open_session.as_ref() else {
+        let Some(open) = self.web_visible_session() else {
             return 0;
         };
         self.native_chats
@@ -333,7 +354,7 @@ impl GhostexGpuiApp {
 
     /// The shell id of the chat the work area shows, which is the only pane this build has.
     pub(crate) fn focused_agents_or_companion_shell_session_id(&self) -> Option<TerminalSessionId> {
-        let open = self.open_session.as_ref()?;
+        let open = self.web_visible_session()?;
         self.native_chats.get(open).map(|(id, _)| *id)
     }
 
@@ -370,6 +391,8 @@ impl GhostexGpuiApp {
         false
     }
     pub(crate) fn reclaim_gpui_root_for_chrome_input_focus(&mut self) {}
+    /// The page is one canvas: there is no native child view to take the keyboard back from.
+    pub(crate) fn reclaim_gpui_root_for_native_chat_composer(&mut self, _window: &gpui::Window) {}
     pub(crate) fn drop_pending_browser_keyboard_handoff(&mut self) {}
     pub(crate) fn persist_shell_layout_state(&self) {}
     /// Session rows cannot be dragged onto panes here, so there is no pane drag to finish.

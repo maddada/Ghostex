@@ -40,7 +40,7 @@ const ACTION_HEIGHT: f32 = 22.0;
 const TOOLBAR_BUTTON: f32 = 24.0;
 
 fn tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
-    move |window, cx| gpui_component::tooltip::Tooltip::new(text).build(window, cx)
+    move |window, cx| crate::app::screenshot_mode::tooltip(text).build(window, cx)
 }
 
 /// The controls for the caret's table, in the editor's own coordinates (the rows the gutter
@@ -181,12 +181,12 @@ pub(crate) fn render_table_tools(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
                 .when(state.is_none(), |this| this.opacity(0.55))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
                 })
                 .child(svg().path(icon).size(px(14.0)).text_color(text))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -316,7 +316,7 @@ pub(crate) fn render_table_actions(
                     .items_center()
                     .gap(px(2.0))
                     .p(px(1.0))
-                    .rounded(px(7.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .border_1()
                     .border_color(p.border)
                     // CDXC:Theming 2026-11-20 (decision in helpers/chrome_palette.rs): lifted

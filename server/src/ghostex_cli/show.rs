@@ -6,7 +6,7 @@ use std::{
 
 use serde_json::{json, Value};
 
-use crate::ghostex_cli::args::parse_args;
+use crate::ghostex_cli::args::{parse_args, Flags};
 use crate::ghostex_cli::rpc::{
     request_gxserver_rpc, resolve_gxserver_server_target, resolve_local_gxserver_target, CliError,
     CliResult,
@@ -30,6 +30,39 @@ const MIN_SKIP_REASON_CHARS: usize = 10;
 /// User: "both": the chat's native ```visual blocks (charts, stats, tables, text) and HTML pages ship together. A page covers what a block cannot express, such as a UI mockup or a small interactive tool; this verb publishes it and prints the page block the agent pastes into its reply.
 /// CDXC:SessionChat 2026-12-06 DECISION:
 /// User (live-page-guards Q640 "A. Auto-fix safe slips, block broken pages" and Q644): `ghostex show` repairs safe mechanical slips first, then runs the full six-size check plus generic-title and question-placement guards BEFORE publishing (for both local pages and `--computer` remote pages) and refuses to publish or print a chat card when blocking defects remain. `--no-check` is refused so nothing skips the gate silently; `--allow-broken --reason "<why>"` is the rare emergency escape hatch.
+/// Collects repeated single-value `--flag <val>` / `--flag=<val>` entries without swallowing
+/// following positional arguments (like `<file.html>`).
+fn collect_single_value_flag(args: &[String], flag_name: &str) -> CliResult<Vec<String>> {
+    let prefix = format!("{flag_name}=");
+    let mut values = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            break;
+        }
+        if let Some(inline) = arg.strip_prefix(&prefix) {
+            let trimmed = inline.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::Other(format!("{flag_name} requires a value.")));
+            }
+            values.push(trimmed.to_string());
+        } else if arg == flag_name {
+            let Some(next) = args.get(i + 1).filter(|v| !v.starts_with("--")) else {
+                return Err(CliError::Other(format!("{flag_name} requires a value.")));
+            };
+            let trimmed = next.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::Other(format!("{flag_name} requires a value.")));
+            }
+            values.push(trimmed.to_string());
+            i += 1;
+        }
+        i += 1;
+    }
+    Ok(values)
+}
+
 pub fn show_command(args: &[String]) -> CliResult<()> {
     show_command_inner(args, false)
 }
@@ -46,6 +79,30 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         return Ok(());
     }
     let parsed = parse_args(args);
+    let replaces = collect_single_value_flag(args, "--replaces")?;
+    for old_ref in &replaces {
+        if !crate::ghostex_cli::page::looks_like_page_ref(old_ref) {
+            return Err(CliError::Other(format!(
+                "--replaces {old_ref} is not a Live page. Pass a 32-character page id, a /visual/<id> URL, or the old page's HTML file path."
+            )));
+        }
+    }
+    // `--purpose <word>`: what the page is for, so a Finished card linking it names it
+    // (server/src/coordinators/link_purpose.rs). Never guessed: only what the agent declares.
+    let purpose = match collect_single_value_flag(args, "--purpose")?.as_slice() {
+        [] => None,
+        [word] => Some(crate::coordinators::LinkPurpose::parse(word).ok_or_else(|| {
+            CliError::Other(format!(
+                "--purpose \"{word}\" is not one of: {}. Pass it only when the page truly is that; leave it out otherwise.",
+                crate::coordinators::LINK_PURPOSE_WORDS
+            ))
+        })?),
+        _ => {
+            return Err(CliError::Other(
+                "Pass --purpose once.".to_string(),
+            ))
+        }
+    };
     // `parse_args` converts kebab-case flags to camelCase (`--no-check` -> `noCheck`,
     // `--allow-broken` -> `allowBroken`).
     if !shipped_page && (parsed.flags.contains("noCheck") || parsed.flags.contains("no-check")) {
@@ -150,11 +207,21 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         if let Some(refusal) = question_placement_refusal(&page.html) {
             return Err(CliError::Other(refusal));
         }
-        let report = visual_page_check::check_for_show(&page.html).map_err(|error| {
-            CliError::Other(format!(
-                "Publish check could not run: {error}\nFix Chrome availability (set GHOSTEX_CHROME) or for a rare emergency pass --allow-broken --reason \"<why>\"."
-            ))
-        })?;
+        // A page read from another computer is published, and so checked, on this one.
+        let check_flags = match &computer {
+            Some(_) => Flags::default(),
+            None => parsed.flags.clone(),
+        };
+        let report = visual_page_check::check_for_show_from_cli(&page.html, &check_flags).map_err(
+            |error| match error {
+                // Without gxserver the page could not be published either, so skipping the check
+                // is no way out.
+                CliError::Connection(_) => error,
+                error => CliError::Other(format!(
+                    "Publish check could not run: {error}\nGhostex checks pages in Google Chrome, Chromium, Edge or Brave on this computer. For a rare emergency pass --allow-broken --reason \"<why>\"."
+                )),
+            },
+        )?;
         if !report.blocking.is_empty() {
             return Err(CliError::Other(refusal_note(
                 &report.blocking,
@@ -196,6 +263,12 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     if awaits_seen {
         params["awaitsSeen"] = Value::Bool(true);
     }
+    if !replaces.is_empty() {
+        params["replaces"] = json!(replaces);
+    }
+    if let Some(purpose) = purpose {
+        params["purpose"] = json!(purpose.as_str());
+    }
     // A file on another computer is published here, in the chat of the session that runs this.
     let target = match &computer {
         Some(_) => resolve_local_gxserver_target()?,
@@ -219,7 +292,13 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         .filter(|title| !title.is_empty())
         .unwrap_or(title.as_str());
     let url = format!("{}{page_path}", target.base_url.trim_end_matches('/'));
-    let file_name = path
+    // A Windows path read on another computer (`--computer`) splits on either slash.
+    let identity = if computer.is_some() {
+        crate::visual_pages::with_forward_slashes_if_windows_path(&path)
+    } else {
+        path.clone()
+    };
+    let file_name = identity
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -238,12 +317,14 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         title,
         &url,
         &file_name,
-        &source_key(&path),
+        &source_key(&identity),
         popup,
         effective_tags,
         awaits_seen,
     );
     let forwarded_to_coordinator = result.get("forwardedToCoordinator") == Some(&Value::Bool(true));
+    let forwarded_to_lead = result.get("forwardedToLead") == Some(&Value::Bool(true));
+    let auto_surfaced_in_inbox = result.get("autoSurfacedInInbox") == Some(&Value::Bool(true));
     let hint = old_layout_hint(page.current_layout);
     if parsed.flags.truthy("json") {
         let hint = hint
@@ -279,6 +360,11 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         } else {
             format!(",\"fill\":{}", json!(fill))
         };
+        let videos = if page.videos.is_empty() {
+            String::new()
+        } else {
+            format!(",\"videos\":{}", json!(page.videos))
+        };
         let forwarded_json = if forwarded_to_coordinator {
             match result.get("coordinatorRef").and_then(Value::as_str) {
                 Some(cref) if !cref.is_empty() => format!(
@@ -287,6 +373,14 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
                 ),
                 _ => ",\"forwardedToCoordinator\":true".to_string(),
             }
+        } else if forwarded_to_lead {
+            match result.get("leadRef").and_then(Value::as_str) {
+                Some(lref) if !lref.is_empty() => format!(
+                    ",\"forwardedToLead\":true,\"leadRef\":{}",
+                    json_string(lref)
+                ),
+                _ => ",\"forwardedToLead\":true".to_string(),
+            }
         } else {
             String::new()
         };
@@ -294,8 +388,26 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             Some(tags) if !tags.is_empty() => format!(",\"assignedTags\":{}", json!(tags)),
             _ => String::new(),
         };
+        let retired_json = result
+            .get("retired")
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+            .map(|arr| format!(",\"retired\":{}", Value::Array(arr.clone())))
+            .unwrap_or_default();
+        let retire_not_found_json = result
+            .get("retireNotFound")
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+            .map(|arr| format!(",\"retireNotFound\":{}", Value::Array(arr.clone())))
+            .unwrap_or_default();
+        let retire_forbidden_json = result
+            .get("retireForbidden")
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+            .map(|arr| format!(",\"retireForbidden\":{}", Value::Array(arr.clone())))
+            .unwrap_or_default();
         println!(
-            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{forwarded_json}{assigned_json}{hint}{repairs}{skipped}{phone}{picks}{media}{fill}}}",
+            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{videos}{fill}}}",
             json_string(id),
             json_string(title),
             json_string(&url),
@@ -309,7 +421,16 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         if forwarded_to_coordinator {
             let bucket = if awaits_seen { "Statuses" } else { "Pings" };
             eprintln!(
-                "Published \"{title}\" directly to your coordinator's Inbox under {bucket}.\n{hint}No need to ask your coordinator to publish or paste it; user answers route straight back to you."
+                "Published \"{title}\" directly to your coordinator's Inbox under {bucket}: {url}\n{hint}Link [{title}]({url}) in your final report (not the local HTML file path). No need to ask your coordinator to publish or paste it; user answers route straight back to you."
+            );
+        } else if forwarded_to_lead {
+            eprintln!(
+                "Published \"{title}\" directly to your lead's chat: {url}\n{hint}Link [{title}]({url}) in your final report (not the local HTML file path). User answers route straight back to you."
+            );
+        } else if auto_surfaced_in_inbox {
+            let bucket = if awaits_seen { "Statuses" } else { "Pings" };
+            eprintln!(
+                "Published \"{title}\" directly to your Inbox under {bucket}.\n{hint}No need to paste the ```visual block in chat."
             );
         } else {
             eprintln!(
@@ -318,6 +439,43 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         }
         if let Some(tags) = assigned_tags.as_deref() {
             eprintln!("Auto-assigned question tags: {}.", tags.join(", "));
+        }
+        if let Some(retired) = result.get("retired").and_then(Value::as_array) {
+            for item in retired {
+                let old_title = item
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Live page");
+                let old_id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+                let via = if item["viaCoordinator"] == true {
+                    " (via coordinator)"
+                } else {
+                    ""
+                };
+                eprintln!("Retired replaced page \"{old_title}\" ({old_id}){via}.");
+            }
+        }
+        if let Some(missing) = result
+            .get("retireNotFound")
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+        {
+            let names: Vec<&str> = missing.iter().filter_map(Value::as_str).collect();
+            eprintln!("Warning: --replaces page not found: {}.", names.join(", "));
+        }
+        if let Some(forbidden) = result
+            .get("retireForbidden")
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+        {
+            for item in forbidden {
+                let old_id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+                let reason = item
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("forbidden");
+                eprintln!("Warning: could not retire {old_id}: {reason}");
+            }
         }
         if !std::io::stdout().is_terminal() {
             eprintln!(
@@ -336,6 +494,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         }
         if !picks.is_empty() {
             eprintln!("\n{}", picks_note(&picks, file));
+        }
+        if !page.videos.is_empty() {
+            eprintln!("\n{}", page.videos.join("\n"));
         }
         if !media.is_empty() {
             eprintln!("\n{}", media_note(&media));
@@ -413,6 +574,8 @@ struct ShowPage {
     questions: Option<Vec<String>>,
     current_layout: bool,
     repairs: Vec<String>,
+    /// What the video step did (visual_pages/videos/embed.rs), one line each.
+    videos: Vec<String>,
 }
 
 fn local_page(file: &str) -> CliResult<ShowPage> {
@@ -420,10 +583,19 @@ fn local_page(file: &str) -> CliResult<ShowPage> {
     let source = read_source(&path)?;
     let fixed = autofix_page(&source);
     let base_dir = path.parent().unwrap_or(Path::new("/"));
-    let prepared = prepare_page(&fixed.html, base_dir).map_err(CliError::Other)?;
+    let prepared = prepare_page(&fixed.html, base_dir).map_err(|error| {
+        // A page over the limit says what makes it large, biggest first (size_report.rs).
+        if error.contains("the limit is 8 MiB") {
+            let report = crate::visual_pages::size_report(&fixed.html, base_dir, None).lines();
+            CliError::Other(format!("{error}\n{}", report.join("\n")))
+        } else {
+            CliError::Other(error)
+        }
+    })?;
     Ok(ShowPage {
         questions: crate::visual_pages::page_question_tags(&fixed.html),
         current_layout: is_modern_page(&fixed.html),
+        videos: video_lines(&prepared.media),
         html: prepared.html,
         title: prepared.title,
         path,
@@ -431,18 +603,45 @@ fn local_page(file: &str) -> CliResult<ShowPage> {
     })
 }
 
+/// The agent's lines about its page's videos: how many were converted (so it uses WebM next time)
+/// and which show as a thumbnail with a Play link.
+///
+/// CDXC:SessionChat 2026-12-12 DECISION:
+/// User (Live pages Q1412 "A + C"): `ghostex show` says "Converted N videos to WebM in Xs; use WebM next time", with the fast command, so the agent's next page carries WebM and publishes without the wait.
+pub(crate) fn video_lines(report: &crate::visual_pages::MediaReport) -> Vec<String> {
+    let mut lines = Vec::new();
+    if report.converted > 0 {
+        let videos = if report.converted == 1 {
+            "1 video".to_string()
+        } else {
+            format!("{} videos", report.converted)
+        };
+        let took = if report.seconds > 0.0 {
+            format!(" in {:.1}s", report.seconds)
+        } else {
+            " (converted on an earlier publish)".to_string()
+        };
+        lines.push(format!(
+            "Converted {videos} to WebM{took}; use WebM next time: `{}`.",
+            visual_page_media::FAST_CONVERT
+                .replace("{in}", "in.mp4")
+                .replace("{out}", "out.webm")
+        ));
+    }
+    for note in &report.notes {
+        lines.push(format!("Video: {note}"));
+    }
+    lines
+}
+
 /// `--computer <name>`: the file is on that computer, which prepares it (with the images it embeds
 /// from beside it) the way `ghostex show` does there; the page is then published on this one
 /// (visual_pages/forward.rs, CDXC:Coordinators 2026-11-29).
-fn remote_page(
-    flags: &crate::ghostex_cli::args::Flags,
-    computer: &str,
-    file: &str,
-) -> CliResult<ShowPage> {
+fn remote_page(flags: &Flags, computer: &str, file: &str) -> CliResult<ShowPage> {
     let path = PathBuf::from(file);
-    if !path.is_absolute() {
+    if !crate::visual_pages::is_full_path_on_some_computer(file) {
         return Err(CliError::Other(format!(
-            "Give the file's full path on {computer}: ghostex show --computer {computer} /path/to/page.html"
+            "Give the file's full path on {computer}: ghostex show --computer {computer} /path/to/page.html (or C:\\path\\to\\page.html on Windows)"
         )));
     }
     let params = json!({ "file": file });
@@ -493,6 +692,7 @@ fn remote_page(
                     .collect()
             })
             .unwrap_or_default(),
+        videos: Vec::new(),
     })
 }
 
@@ -588,13 +788,7 @@ fn visual_page_block(
 /// card is the page (gx-chat-core transcript/open_questions.rs `settle_askers`). Blocks printed
 /// before carry no source and replace nothing.
 pub(super) fn source_key(path: &Path) -> String {
-    let hash = path
-        .to_string_lossy()
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        });
-    format!("{hash:016x}")
+    crate::visual_pages::source_key_of(&path.to_string_lossy())
 }
 
 pub(super) fn json_string(text: &str) -> String {
@@ -629,7 +823,7 @@ pub(super) fn read_source(path: &Path) -> CliResult<String> {
             usize::try_from(metadata.len()).unwrap_or(usize::MAX),
         )));
     }
-    let bytes = fs::read(path)
+    let bytes = super::named_files::read(path)
         .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
     String::from_utf8(bytes).map_err(|_| {
         CliError::Other(

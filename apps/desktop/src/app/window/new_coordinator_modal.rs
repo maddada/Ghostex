@@ -69,8 +69,8 @@ enum AgentsProblem {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NewCoordinatorAgent {
     pub(crate) agent_id: String,
-    /// "You might get a degraded experience." when the model and effort it starts a
-    /// coordinator on may degrade (gx-protocol `coordinator_model_may_degrade`).
+    /// "You might get a degraded experience." when the effort it starts a coordinator on is Low
+    /// or below (gx-protocol `coordinator_effort_may_degrade`).
     pub(crate) warning: Option<String>,
 }
 

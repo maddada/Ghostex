@@ -43,8 +43,14 @@ EOF
 fi
 
 # codesign rejects resource forks, Finder information (SetFile bundle bit),
-# and similar xattrs. Clear them on the target before any signing pass.
-/usr/bin/xattr -cr "$SIGN_TARGET"
+# and similar xattrs. Release builds sweep the entire target; local starts clear
+# only the outer bundle root here and any target that actually gets re-signed,
+# avoiding a ~1.1 GB recursive xattr walk on unchanged rebuilds.
+if [[ "${GHOSTEX_LOCAL_START:-0}" != "1" ]]; then
+	/usr/bin/xattr -cr "$SIGN_TARGET"
+else
+	/usr/bin/xattr -c "$SIGN_TARGET" 2>/dev/null || true
+fi
 
 if [[ "$CODE_SIGN_IDENTITY" == "-" ]]; then
 	codesign --force --deep --pagesize 16384 --sign - "$SIGN_TARGET"
@@ -133,6 +139,9 @@ sign_code() {
 	local code_path="${!#}" signature_digest
 	if reuse_signature "$code_path"; then
 		return 0
+	fi
+	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
+		/usr/bin/xattr -cr "$code_path" 2>/dev/null || true
 	fi
 	codesign_retrying_timestamp "$@"
 	if [[ -n "$SIGNATURE_CACHE_DIR" ]]; then
@@ -291,7 +300,7 @@ sign_nested_resource_code() {
 	# remote-gxserver packages under the same Web tree are ELF and are skipped
 	# by the Mach-O check.
 	find "$resource_path" \
-		\( -name GhostexServer.app -o -name GhostexSessions.app -o -name GhostexTray.app \) -prune -o \
+		\( -name GhostexServer.app -o -name GhostexSessions.app -o -name GhostexTray.app -o -name GhostexScreen.app \) -prune -o \
 		-type f \
 		\( -perm -111 -o -name '*.node' -o -name '*.dylib' -o -name 'spawn-helper' \) \
 		-print0 | sign_plain_machos_in_parallel
@@ -300,8 +309,8 @@ sign_nested_resource_code() {
 # CDXC:RemotePairing 2026-11-04 WHY: gxserver and zmx are the main executables of GhostexServer.app and GhostexSessions.app (WHY in package-macos-gxserver-bundles.sh), so each bundle is signed as a bundle: that binds its Info.plist, and macOS identifies both programs by the bundle identifier and this Developer ID from then on, whatever their build. Hardened runtime and no entitlements, as the loose programs had. This replaces the 2026-11-03 `--identifier gxserver` / `zmx` pins, which only applied to loose programs.
 sign_gxserver_bundles() {
 	local package_dir="$1" bundle
-	# GhostexTray.app, the tray icon's helper, is signed the same way (CDXC:Tray in package-macos-gxserver-bundles.sh).
-	for bundle in "$package_dir/GhostexSessions.app" "$package_dir/GhostexTray.app" "$package_dir/GhostexServer.app"; do
+	# GhostexTray.app, the tray icon's helper, and GhostexScreen.app, the remote screen helper, are signed the same way (CDXC:Tray and CDXC:RemoteScreen in package-macos-gxserver-bundles.sh).
+	for bundle in "$package_dir/GhostexSessions.app" "$package_dir/GhostexTray.app" "$package_dir/GhostexScreen.app" "$package_dir/GhostexServer.app"; do
 		[[ -d "$bundle" ]] || continue
 		sign_code \
 			--force \
@@ -366,14 +375,26 @@ fi
 
 # CDXC:Build 2026-09-05 WHY:
 # Nested code is signed explicitly above; a recursive outer signing pass signed it a second time and added several seconds per start.
-# Keep deep verification below to validate the complete bundle.
-codesign_retrying_timestamp \
-	--force \
-	--options runtime \
-	--entitlements "$CEF_ENTITLEMENTS" \
-	"$CODE_SIGN_TIMESTAMP_FLAG" \
-	--sign "$CODE_SIGN_IDENTITY" \
-	"$APP_PATH"
+# On local starts, reuse the outer bundle signature too when its recipe digest and strict verification still match (catches any changed binary, plist, or sealed resource).
+if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]] && reuse_signature "$APP_PATH"; then
+	:
+else
+	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
+		/usr/bin/xattr -cr "$APP_PATH" 2>/dev/null || true
+	fi
+	codesign_retrying_timestamp \
+		--force \
+		--options runtime \
+		--entitlements "$CEF_ENTITLEMENTS" \
+		"$CODE_SIGN_TIMESTAMP_FLAG" \
+		--sign "$CODE_SIGN_IDENTITY" \
+		"$APP_PATH"
+	if [[ -n "$SIGNATURE_CACHE_DIR" ]]; then
+		outer_signature_digest="$(signature_fingerprint "$APP_PATH")"
+		[[ -n "$outer_signature_digest" ]]
+		printf '%s\n' "$SIGNATURE_RECIPE:$outer_signature_digest" >"$(signature_stamp_path "$APP_PATH")"
+	fi
+fi
 
 # Local starts skip this: `cargo xtask start` deep-verifies the installed copy right after the sync and re-signs it if that fails.
 if [[ "${GHOSTEX_LOCAL_START:-0}" != "1" ]]; then

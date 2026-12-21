@@ -1,6 +1,10 @@
 use std::{
     collections::HashMap,
-    sync::{OnceLock, mpsc},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -58,16 +62,34 @@ enum Command {
 /// CDXC:Browser 2026-09-09 DECISION:
 /// User: save Browser history across projects and restarts, including page titles and favicons for the history popup.
 /// A separate visit store survives tab closure and back/forward-list truncation; the single database worker preserves navigation/metadata order without disk I/O on the UI thread.
-fn sender() -> &'static mpsc::Sender<Command> {
-    static SENDER: OnceLock<mpsc::Sender<Command>> = OnceLock::new();
-    SENDER.get_or_init(|| {
-        let (sender, receiver) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("browser-history".into())
-            .spawn(move || run_worker(receiver))
-            .expect("start browser history worker");
-        sender
-    })
+///
+/// The worker is started on first use; when its thread cannot start, nothing is kept, so the next
+/// call tries again, and the failure is logged once.
+fn sender() -> Option<mpsc::Sender<Command>> {
+    static SENDER: Mutex<Option<mpsc::Sender<Command>>> = Mutex::new(None);
+    static LOGGED_START_FAILURE: AtomicBool = AtomicBool::new(false);
+    let mut slot = SENDER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(sender) = slot.as_ref() {
+        return Some(sender.clone());
+    }
+    let (sender, receiver) = mpsc::channel();
+    match std::thread::Builder::new()
+        .name("browser-history".into())
+        .spawn(move || run_worker(receiver))
+    {
+        Ok(_) => {
+            *slot = Some(sender.clone());
+            Some(sender)
+        }
+        Err(error) => {
+            if !LOGGED_START_FAILURE.swap(true, Ordering::Relaxed) {
+                eprintln!("Could not start browser history worker: {error}");
+            }
+            None
+        }
+    }
 }
 
 fn run_worker(receiver: mpsc::Receiver<Command>) {
@@ -161,7 +183,7 @@ fn open_database() -> anyhow::Result<Connection> {
     std::fs::create_dir_all(directory)?;
     let db = Connection::open(directory.join("browser-history.sqlite3"))?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
-    db.execute_batch("PRAGMA journal_mode=WAL;
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=524288;
         CREATE TABLE IF NOT EXISTS visits (
             id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, project_name TEXT NOT NULL,
             url TEXT NOT NULL, title TEXT NOT NULL, favicon_url TEXT, remote_machine_id TEXT, visited_at INTEGER NOT NULL
@@ -232,7 +254,10 @@ fn query_visits(
 }
 
 pub(crate) fn record(key: (u64, u64), page: HistoryPage, navigation: bool) {
-    if sender()
+    let Some(sender) = sender() else {
+        return;
+    };
+    if sender
         .send(Command::Record {
             key,
             page,
@@ -245,7 +270,10 @@ pub(crate) fn record(key: (u64, u64), page: HistoryPage, navigation: bool) {
 }
 
 pub(crate) fn import(pages: Vec<HistoryPage>) {
-    if sender().send(Command::Import(pages)).is_err() {
+    let Some(sender) = sender() else {
+        return;
+    };
+    if sender.send(Command::Import(pages)).is_err() {
         eprintln!("Browser history worker stopped");
     }
 }
@@ -257,6 +285,7 @@ pub(crate) async fn query(
 ) -> Result<HistoryQueryResult, String> {
     let (reply, response) = oneshot::channel();
     sender()
+        .ok_or_else(|| "The browser history worker could not start.".to_string())?
         .send(Command::Query {
             project_id,
             query,
@@ -270,6 +299,7 @@ pub(crate) async fn query(
 pub(crate) async fn get(id: i64) -> Result<Option<HistoryPage>, String> {
     let (reply, response) = oneshot::channel();
     sender()
+        .ok_or_else(|| "The browser history worker could not start.".to_string())?
         .send(Command::Get { id, reply })
         .map_err(|e| e.to_string())?;
     response.await.map_err(|e| e.to_string())?

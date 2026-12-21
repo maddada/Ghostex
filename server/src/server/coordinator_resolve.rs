@@ -162,6 +162,11 @@ pub(crate) async fn handle_resolve_coordinator_thread_http(
         inner.insert("sessionId".to_string(), json!(session_id));
         inner.insert("resolved".to_string(), json!(resolved));
         inner.insert("closeSession".to_string(), json!(close_session));
+        // Closes a coordinator with running threads anyway, stopping them (GitHub #1554).
+        inner.insert(
+            "force".to_string(),
+            json!(params.get("force").and_then(Value::as_bool) == Some(true)),
+        );
         coordinator_runtime::handle_coordinator_http(
             state,
             "/api/setCoordinatorThreadResolved",

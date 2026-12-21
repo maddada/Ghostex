@@ -5,7 +5,10 @@
 //! the store with the session lifecycle (M5); the primary agent and the keep-awake runtime are
 //! client storage; the bridge flag is the host's own capability.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+
+use crate::keys::ProjectKey;
 
 /// One agent the launcher offers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -29,6 +32,14 @@ impl LauncherAgent {
         }
         super::account_provider(&self.agent_id, self.icon.as_deref())
     }
+}
+
+/// Another computer's launcher, from that computer's own sidebar HUD: its agents (the ones turned on
+/// there, each marked `cli_missing` by that computer's own check) and its `defaultAgentId`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MachineLauncher {
+    pub agents: Vec<LauncherAgent>,
+    pub default_agent_id: Option<String>,
 }
 
 /// One Saved Action that can sit on a project header.
@@ -56,6 +67,9 @@ pub struct MenuHost {
     /// The HUD's `defaultAgentId`: the user's default agent when it is installed, else the first
     /// installed one. `None` from an older gxserver or when no agent is installed.
     pub default_agent_id: Option<String>,
+    /// Each other computer's launcher, by machine id, once its HUD has been read. A project on
+    /// that computer offers these instead of [`Self::agents`] ([`Self::for_group`]).
+    pub remote_launchers: BTreeMap<String, MachineLauncher>,
     /// The agents the user picked: last anywhere, per project and per Space, and the setting that
     /// says which one a project starts (`agent_choice.rs`).
     pub agent_choices: super::AgentChoices,
@@ -63,6 +77,9 @@ pub struct MenuHost {
     pub global_commands: Vec<HeaderCommand>,
     /// Saved Actions by project id.
     pub project_commands: BTreeMap<String, Vec<HeaderCommand>>,
+    /// The host can keep this computer awake (desktop app on macOS). False on other platforms
+    /// and in a browser.
+    pub keep_awake_supported: bool,
     /// The armed keep-awake duration, when one is running.
     pub keep_awake_minutes: Option<i64>,
     /// The selected machine tab is reachable: always true for the local daemon.
@@ -84,6 +101,32 @@ pub struct MenuHost {
 }
 
 impl MenuHost {
+    /// The host a menu of `group_id`'s project reads: this one for a project of this computer, and
+    /// for a project on another computer this one with that computer's own agents and default.
+    /// A computer whose HUD has not been read yet offers no agents rather than this computer's.
+    ///
+    /// CDXC:AgentLauncher 2026-12-18 WHY: GitHub #1839: a project on a linked computer listed the
+    /// agents of the computer the app runs on, so after Pi was installed here, Pi showed for the
+    /// other computer's project and its launch there failed with "Pi isn't installed". Each
+    /// computer starts its own agents, so its projects list its own launcher rows.
+    /// SEE-ALSO: `apps/desktop/src/app/gx_store/sidebar_menus.rs` (fills `remote_launchers`),
+    /// `apps/desktop/src/app/gx_store/create/agent.rs` (the remote launch and its Install notice).
+    pub fn for_group(&self, group_id: &str) -> Cow<'_, MenuHost> {
+        let Some(machine_id) = ProjectKey::parse_sidebar_group_id(group_id)
+            .and_then(|project| project.machine.remote_id().map(str::to_string))
+        else {
+            return Cow::Borrowed(self);
+        };
+        let launcher = self.remote_launchers.get(&machine_id);
+        Cow::Owned(MenuHost {
+            agents: launcher
+                .map(|launcher| launcher.agents.clone())
+                .unwrap_or_default(),
+            default_agent_id: launcher.and_then(|launcher| launcher.default_agent_id.clone()),
+            ..self.clone()
+        })
+    }
+
     /// The agent a launch at `place` starts: its remembered agent while that agent is still offered,
     /// else the one picked last anywhere, else [`Self::fallback_agent`].
     pub fn primary_agent_at(&self, place: &super::AgentChoicePlace) -> Option<&LauncherAgent> {

@@ -7,14 +7,25 @@ USAGE
                               [--model <m>] [--effort <e>] [--goal <text>]
                               [--task <first message>] [--start] [--json]
   ghostex coordinator promote [<session-ref>] [--goal <text>] [--computer <name>] [--json]
+  ghostex coordinator upgrade [<v1-coordinator-ref>] [--now] [--no-import]
+                              [--include-sleeping | --skip-sleeping] [--no-page] [--no-note]
+                              [--no-start] [--cancel] [--coordinator <ref>] [--computer <name>]
+                              [--json]
   ghostex coordinator make-main <session-ref> [--computer <name>] [--json]
   ghostex coordinator options [--json]
   ghostex coordinator list [--project-id <id>] [--json]
   ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
+  ghostex coordinator answer "<short headline>" --detail "<markdown>" [--link <url|label=url>]
+                              [--details "<markdown>"] [--availability "<pill>"] [--coordinator <ref>] [--json]
+  ghostex coordinator suggest "<short idea>" [--detail "<why>"] [--coordinator <ref>] [--json]
   ghostex coordinator thread <ref>      Brief state and latest report headline
+  ghostex coordinator panel show [--json] [--coordinator <ref>]
+  ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default>]
+                              [--agent <id> --model <id> --effort <level>] [--work <kind>] [--item Wn]
+  ghostex coordinator panel propose --revision <version> --body-file <file|->
   ghostex coordinator start-thread --title <title> (--task <text> | --body-file <path|->)
-                              [--work <large|focused|simple>]
+                              [--work <large|focused|simple>] [--revision <version> --rule <number|default>]
                               [--agent <agent-id> [--allow-hidden]] [--model <m>] [--effort <e>]
                               [--account <number|email|hub> [--user-named] | --max-weekly <percent|off>]
                               [--worktree [--base-branch <branch>]]
@@ -24,44 +35,57 @@ USAGE
   ghostex coordinator page add "<page title>" [--ask "<the user's words>"] [--json]
   ghostex coordinator page list [--json]
   ghostex coordinator page drop <id> [--json]
+  ghostex coordinator page retire <page-id|url|file.html>... [--json]
   ghostex coordinator link <session-ref> [--task <text>] [--coordinator <ref>]
   ghostex coordinator unlink <thread-ref> [--coordinator <ref>] [--json]
   ghostex coordinator rename-self "<title>" [--json]
-  ghostex coordinator note "<commit> <one line>" [--json]
+  ghostex coordinator note "<commit> <one line>" [--wake] [--json]
   ghostex coordinator next-tag [--json] [--coordinator <ref>]
   ghostex coordinator rename <thread-ref> "<title>" [--coordinator <ref>] [--json]
-  ghostex coordinator resolve <thread-ref> [--keep-open] [--json]
+  ghostex coordinator resolve <thread-ref> [--keep-open] [--force] [--json]
   ghostex coordinator reopen <thread-ref> [--json]
+  ghostex coordinator import <from-coordinator-ref> [--dry-run] [--include-sleeping | --skip-sleeping]
+                              [--include-parked] [--carry-notes <1,2>] [--carry-notes-ref]
+                              [--no-page] [--no-note] [--coordinator <ref>] [--json]
+  ghostex coordinator handoff <preview|prepare|transfer|ack|commit|resume|status|list> [...]
+                              [--include-sleeping | --skip-sleeping] [--carry-notes <1,2>]
+                              [--carry-notes-ref] [--computer <name>] [--json]
+  ghostex coordinator withdraw <Q12|Q12-Q19|page-id|url|file.html>... [--coordinator <ref>] [--json]
   ghostex coordinator sleep-inactive-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator acknowledge-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator item list [<W7>] [--all | --check] [--json] [--coordinator <ref>]
   ghostex coordinator item ready [--json] [--coordinator <ref>]
   ghostex coordinator item add "<line of work>" [--from <R12|last>]... [--thread <thread-ref>]... [--now "<line>"]
                               [--later next|held|parked|backlog] [--link <url|path>]...
-                              [--parent <W10>] [--release <name>] [--json]
+                              [--parent <W10>] [--release <name>] [--target "<device|dest>"]
+                              [--done-when "<outcome>"] [--json]
+  ghostex coordinator item scope <W7> "<updated requirements>" [--no-retire-reviews] [--json]
   ghostex coordinator item requests [--all] [--json]
   ghostex coordinator item skip <R12> "<why>" [--json]
   ghostex coordinator item link <W7> --from <R12|last>... [--json]
   ghostex coordinator item search "<words>" [--json]
   ghostex coordinator item transfer <from-coordinator-ref> (<W1>... | --all-open) [--json]
-  ghostex coordinator item page [<W1>... | --turn | --unseen] [--title "<title>"] [--out <file.html>]
-                              [--ping | --no-ping] [--json]
-  ghostex coordinator item mark-seen [<W1>... | --all] [--json]
-  ghostex coordinator item now <W7> "<where it stands>" [--thread <thread-ref>]... [--json]
-  ghostex coordinator item step <W7> ("<step>" [--done] [--chore] | --request <R12> [--done | --undone]) [--json]
-  ghostex coordinator item ask <W7> "<title>" --detail "<what and why>" [--command "<ghostex ...>"]
-                              [--answers "A,B" | --answer "A" --answer "B"] [--recommended B]
-                              [--multiple [--recommended A,B]] [--free-text] [--holds] [--steps <file|url>] [--tag Q12] [--json]
-  ghostex coordinator item ask <W7> (--done <Q12> | --withdraw <Q12>) [--json]
-  ghostex coordinator item wait <W7> [--on <W8|Q12|release|ota|rebuild>]... [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
+  ghostex coordinator item page [<W1>... | --turn] [--title "<title>"] [--out <file.html>]
+                              [--ping] [--json]
+  ghostex coordinator item now [<W7>] "<where it stands>" [--thread <thread-ref>]... [--json]
+  ghostex coordinator item step [<W7>] ("<step>" [--done] [--chore] | --request <R12> [--done | --undone]) [--json]
+  ghostex coordinator item ask [<W7>] "<title>" --detail "<what and why>" [--answer "A" --answer "B"] [--recommended A]
+                              [--answer-detail "A=<short description>"]...
+                              [--answers "A,B"] [--multiple [--recommended A,B]] [--free-text] [--holds]
+                              [--command "<ghostex ...>"] [--steps <file|url>] [--tag Q12] [--json]
+  ghostex coordinator item ask [<W7>] (--done <Q12> | --withdraw <Q12>) [--json]
+  ghostex coordinator item wait [<W7>] [--on <W8|Q12|release|ota|rebuild>]... [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
   ghostex coordinator item delivered <release|ota|rebuild> [<name>] [--json]
-  ghostex coordinator item done <W7> "<what changed>" [--landed main|app|release|phone|none]
-                              [--release <name>] [--link <url|path>] [--final] [--force] [--json]
+  ghostex coordinator item done [<W7>] "<what changed for the user>" [--headline "<2-6 word outcome>"]
+                              [--note "<internal bookkeeping>"] [--landed main|app|release|phone|posted|none]
+                              [--release <name>] [--link <url|path>] [--final] [--force] [--wake]
+                              [--link-purpose request|approved-design|preview|report=<Live page url>]...
+                              [--status | --no-status] [--no-page] [--json]
   ghostex coordinator item drop <W7> [--json]
   ghostex coordinator item restore <W7> [--json]
   ghostex coordinator item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]...
                               [--release <name>] [--parent <W10> | --clear-parent]
-                              [--thread <ref>]... [--detach <ref>]...
+                              [--thread <ref>]... [--detach [<ref>]]...
                               [--untested | --tested] [--json]
   ghostex coordinator board [--all] [--json] [--coordinator <ref>]
   ghostex coordinator board add "<title>" [--group <group>] [--note "<line>"] [--link <url|path>]
@@ -74,6 +98,10 @@ USAGE
   ghostex coordinator board restore <B7|thread-ref> [--json]
   ghostex coordinator remember [--replaces <n[,m]>] <note> [--coordinator <ref>]
   ghostex coordinator forget <number> [--coordinator <ref>]
+  ghostex coordinator rule list [--coordinator <ref>] [--json]
+  ghostex coordinator rule add [--when always|after-merge|after-done|after-approval|before-done|when-unowned]
+                              "<rule text>" [--coordinator <ref>] [--json]
+  ghostex coordinator rule remove <SR1> [--coordinator <ref>] [--json]
   ghostex coordinator set-goal <text> [--coordinator <ref>]
   ghostex coordinator set-instructions (<text> | --body-file <path|->) [--coordinator <ref>]
   ghostex coordinator edit [--goal=<text>] [--instructions=<text>] [--notes-json=<json>]
@@ -133,6 +161,17 @@ WHAT A COORDINATOR IS
   of its chapters (heal, usage, asking, items, briefs, wide, finish,
   memory), which the core names where a coordinator needs one.
 
+CONTROL PANEL
+  Read panel show before each launch. Match the first case by meaning (numbered from 1),
+  otherwise default. Supply --revision and --rule to start-thread. Resolve previews the
+  model, effort and computer without launching. Default means coordinator host, main follows Sync, an id
+  pins a computer. Keep the original thread for follow-ups, including implementation.
+  Reuse the worker on an existing --item Wn, including implementation. Use --new-thread only for a separate assignment or requested handoff.
+  panel show --json includes draft, model ids and efforts. To edit, propose a JSON object
+  containing only changed draft fields. config merges one level, lists replace in full.
+  For example {"config":{"rules":[{"when":"Design","computer":"main"}]}}.
+  Tell the user to review the proposal in Control panel. Never approve a proposal yourself.
+
 CREATE
   create starts a coordinator in your project (--project-id picks another;
   --path <folder> adds that folder as a project, creating it if it doesn't
@@ -145,7 +184,7 @@ CREATE
   defaults to the first configured one, preferring Claude. --model picks its model (a value from
   the agent's model list, such as sonnet or opus[1m]). Without --model or --effort it starts on the
   model and effort you last switched a coordinator of that agent to; until then a Claude
-  coordinator defaults to Opus 5.5 (opus[1m]), every other one to its configured model. --effort defaults to high for Claude, Codex
+  coordinator defaults to Opus 5.6 (opus[1m]), every other one to its configured model. --effort defaults to high for Claude, Codex
   and Antigravity; Cursor and ZCode coordinators take no effort, a DeepSeek Harness coordinator
   takes neither --model nor --effort and starts on its configured model, an OpenCode coordinator's --model
   is provider/model (such as openai/gpt-6.1-terra) and its --effort one of that model's variants,
@@ -161,7 +200,7 @@ CREATE
 
 PROMOTE
   promote makes a session that already exists (of an agent create accepts) an
-  coordinator, keeping its conversation: the sidebar's Advanced > Make
+  coordinator, keeping its conversation: the sidebar's More > Make
   Coordinator does the same. Without <session-ref> it promotes the session it runs in. It never
   restarts or interrupts the agent: Ghostex queues a message that starts with
   the guide line, which reaches the
@@ -236,7 +275,9 @@ THREADS
   needs signing in or is turned off is refused, with the accounts that would work. A
   manual-only account also needs --user-named, only when the user named it. A
   CLIProxyAPI hub's name or host (or `hub` when there is one) starts it On the hub.
-  Without --account, a Claude or Codex thread starts on that agent's usable account
+  Without --account, a thread of the same agent as a coordinator running on a Manual
+  (rigid) account starts on that account (the receipt says so).
+  Otherwise, without --account, a Claude or Codex thread starts on that agent's usable account
   (signed in, automatic, not at a limit) with the most room left: the fuller of
   its 5h and weekly windows decides, then the weekly one. That is when the
   user's Account for new sessions rule (Settings > Accounts) is Auto, Most
@@ -307,6 +348,10 @@ THREADS
   replaces it. Both refuse a thread the user renamed themselves; rename also
   refuses a session that is not this coordinator's thread. Put flags after
   the title.
+  note, run inside a thread after a push, records a one-line progress note
+  silently on v2 coordinators (updating its attached item's In progress line
+  and queuing into the coordinator's passive digest); pass --wake to wake the
+  coordinator right away (v1 coordinators always receive it right away).
   `ghostex agents send <thread-ref> "<text>"` sends a thread a follow-up;
   `ghostex read-session-chat <thread-ref> --last 2 --format text` reads it.
   `ghostex agents create` run by a coordinator also links the new session;
@@ -314,6 +359,9 @@ THREADS
   chats to directly: it sits in the sidebar on its own and reports to nobody.
   resolve marks a finished thread done and closes its session, so it leaves the
   sidebar; it refuses while the thread is working or waiting for an answer.
+  When the thread is itself a coordinator, closing it stops the threads it
+  started, so resolve also refuses while any of them is still running and names
+  them; --force closes it anyway and lists the threads it stopped.
   Mark Thread Done and Reopen Thread on a thread's sidebar menu do the same.
   --keep-open only marks it done: its session stays open under its coordinator
   (a coordinator's threads are never moved to Parked). A closed thread keeps
@@ -329,9 +377,47 @@ THREADS
   opening the coordinator does: their blue dot clears, while a thread waiting
   on a question or approval keeps its dot.
 
-BEING BUILT
+UPGRADE
+  upgrade moves a v1 project coordinator to v2 in one step (the same endpoint
+  the chat's Migrate to Coordinator v2 button calls). It starts a fresh v2
+  coordinator in the same project (transferring the main coordinator label if
+  v1 held it), imports v1's open work with the same data-only rules as import
+  (never copying goal, standing instructions, memory rules, or playbook
+  overrides), leaves v1 open and silenced as "<title> (v1 backup)", sends v1 a
+  message telling it to stop taking new work and forward anything new to v2,
+  and instructs v2 to take only data from v1, never its v1 playbook.
+  If v1 or any active awake thread is working, upgrade queues and runs
+  automatically once idle; pass --now to convert immediately, or --cancel to
+  cancel a queued upgrade. --no-import starts v2 blank without moving open work
+  yet; --include-sleeping / --skip-sleeping / --no-page / --no-note pass
+  through to the import and handover note; --no-start skips launching the new
+  v2 agent immediately (open it in Ghostex to start). Works even while Settings
+  > Coordinators > Use Coordinator v2 is off. Outside a session pass
+  <v1-coordinator-ref> (with --computer <name> for a connected computer); a v1
+  coordinator calling upgrade with no ref upgrades itself.
+
+IMPORT
+  import, run by a v2 coordinator, takes over open work from a v1 (or other)
+  coordinator without copying its goal, standing instructions, memory rules, or
+  playbook overrides. Always preview with --dry-run first.
+  Moves: open work items (steps, links, requests remapped, asks, waits, parent
+  links, plus finished items that still hold open asks), unresolved working,
+  waiting, and unreported-finished threads (plus item-attached sleeping threads;
+  --include-sleeping also moves unattached sleeping and reported-finished
+  threads, --skip-sleeping leaves sleeping threads behind, done and closed
+  threads stay put), standalone open asks/to-dos, unanswered inline question
+  forms, pending/unread Live pages (repointed in place, preserving /visual/<id>
+  and Q tags unless a tag collides on the destination, never retiring the shared
+  page), coming Live pages in In progress, unseen status notes, and open
+  Suggestion cards plus reminder-type memory notes added as Later work items
+  (never into memory).
+  After a real import, leaves a short handover note on the old coordinator
+  (skip with --no-note) and publishes one summary Live page on the new
+  coordinator grouped by kind with links (skip with --no-page).
+
+IN PROGRESS
   The Live pages the user asked for that are not shown yet are listed under
-  "Being built" in the coordinator's Inbox, in the user's words, so they can see
+  "In progress" in the coordinator's Inbox, in the user's words, so they can see
   what is still coming. A thread's page goes on it when start-thread's brief asks
   for a Live page (titled after the thread) or with --page "<page title>"
   (--page-ask "<the user's words>" quotes them; without it the brief's first
@@ -393,6 +479,8 @@ WORK ITEMS
   add starts an item (Later until something moves it; --now or --thread starts
   it In progress unless --later or --status is passed)
   and prints its W number; --thread attaches a thread (repeat it for more).
+  Worker threads may omit <W7> on now, step, ask, wait and done (they act on
+  their own attached item).
   now replaces the line saying where it stands and makes it In progress: never
   append, say where it stands now. In progress means a thread or you are on it
   right now: a line that hands it to the user ("waiting on your try") is
@@ -430,8 +518,10 @@ WORK ITEMS
   or give each with --answer "Too small to read, simplify it"); at most 4
   answers of about 40 characters each (item ask refuses more or longer:
   explain each in --detail, or put choices that need a sentence each on a
-  Live page). A question with choices passes them as --answer, never only
-  in --detail: item ask refuses a description that lists choices ("Option
+  Live page). --answer-detail "<label>=<text>" (repeated, up to 200
+  characters each) adds a short description to one answer, shown behind a
+  small "i" on its button: use it when a short label needs explaining. A
+  question with choices passes them as --answer, never only in --detail: item ask refuses a description that lists choices ("Option
   A", "B:", "Ship now" or "Wait") with no answers; --free-text marks a
   question the user answers in their own words; --multiple
   lets the user tick several of them in its Choices menu and send them
@@ -461,15 +551,39 @@ WORK ITEMS
   The item then comes back as delivered: check it shipped and finish it.
   delivered records that an event happened now, for every coordinator of this
   project, and lists the items it delivered (for rebuild, also any `--landed main`
-  items now in your app). done requires a summary line and where the change landed
-  (`--landed main|app|release|phone|none`, or inferred from phrases like "on main",
-  "in your app", "in release v12.9", "on the phone", or "no code change"); it refuses
-  while an attached thread is still working/waiting or a linked PR is open/draft
-  (pass --force to override), and `item edit --status finished` directs to `item done`.
+  items now in your app). done requires a plain user-facing summary (what changed
+  and where to see UI changes) and where the change landed (`--landed
+  main|app|release|phone|posted|none`, or inferred from phrases like "on main", "in your
+  app", "in release v12.9", "on the phone", or "no code change"). On v2
+  coordinators, done refuses task-instruction titles (pass `--headline "<2 to 6
+  plain words>"` to override) and bare internal refs (`Q#`, `W#`, `R#`, thread
+  IDs, 7+ char commit hashes) in user text; move internal bookkeeping into
+  `--note "<bookkeeping>"` so it stays collapsed inside Details alongside links
+  and `--landed` turns into a plain availability label with one footer action
+  link. It refuses while an attached thread is still working/waiting or a linked
+  PR is open/draft (pass --force to override), and `item edit --status finished`
+  directs to `item done`.
+  From a v2 coordinator's thread, done finishes silently (without waking the
+  coordinator) unless a waiter unblocks, an open parent's last child finishes,
+  an outcome target or confirmed Standing Rule (`after-merge`/`after-done`)
+  triggers, or --wake is passed (for example on a merge or blocker). On v2
+  coordinators, `--landed main|app|release|phone` auto-posts an unread Done
+  card under Finished, and so does `--landed posted`: use it, with `--link <url
+  of the post>`, whenever the work posted, sent, emailed, uploaded or shared
+  something for the user (a Slack or Teams post, an email, a file, a ticket
+  comment); the card reads Posted and its button opens the link, even right
+  after the user answered the ask. When no active Live page covers the task,
+  completed non-code work (or any item with an external link or `--status`)
+  also posts unread in Finished by default; routine `--landed none` triage,
+  handoffs, and answered-page wrap-ups with no external link stay quiet in
+  Inbox > Recent when the user just answered that item's Live page or ask
+  (within 30 minutes). `--no-status` skips posting any status record at all,
+  and inside a thread `--no-page` bypasses the unshown Live page check for
+  draft-only tasks.
   Items finished on `main` show as "in your app after the next rebuild" until rebuilt.
   Re-running done on an already-finished item is idempotent, and a follow-up thread
   that becomes active after done resurfaces the item as In progress (flagged in
-  `item list --check`). Its open questions and tasks for the user stay under Needs you
+  `item list --check`) unless that thread moved on to an open or newer finished item. Its open questions and tasks for the user stay under Needs you
   until they answer or mark them done, or you withdraw them. drop takes it off with everything it asks
   (restore brings it back for 7 days). edit renames it, attaches or detaches threads, or sets its status
   (needs-you, blocked, moving, waiting, later, next, held, parked, backlog,
@@ -530,14 +644,17 @@ BOARD
   deleted after 7 days.
 
 MEMORY AND INSTRUCTIONS
-  remember saves a one-line note (a preference, a decision, a pitfall) in the
-  coordinator's memory; the coordinator passes on the ones a thread needs in
-  its brief. forget removes note <number> as numbered by
-  status. set-goal and set-instructions replace the goal and the standing
-  instructions; an empty value clears them. edit sets any of the goal, the
-  instructions and the whole note list (--notes-json takes a JSON array of
-  strings) in one call, the way the Goal & Instructions and Memory editors on
-  a coordinator's sidebar menu save.
+  remember saves a one-line note in the coordinator's memory for rules specific
+  to this project or this user (local preferences, decisions, pitfalls); the
+  coordinator passes on the ones a thread needs in its brief. Do not use
+  remember for general rules that should apply to every v2 coordinator: those
+  are product fixes that belong in the coordinator playbook (hand them to a
+  thread to change the playbook so everyone gets them in an app update). forget
+  removes note <number> as numbered by status. set-goal and set-instructions
+  replace the goal and the standing instructions; an empty value clears them.
+  edit sets any of the goal, the instructions and the whole note list
+  (--notes-json takes a JSON array of strings) in one call, the way the Goal &
+  Instructions and Memory editors on a coordinator's sidebar menu save.
 
 SETUP
   The setup every coordinator shares lives in Settings > Coordinators, and
@@ -606,10 +723,10 @@ COORDINATOR PLAYBOOK
   Ghostex's playbook. --reset removes one copy without saving it, --off keeps
   it but stops using it, --on uses it again (--project-id <id> or
   --this-project for a project's copy).
-  In the app: the Playbook overrides row of the New Coordinator dialog,
-  Settings > Coordinators > Coordinator playbook, and Playbook overrides… on a
-  coordinator's sidebar menu. View playbook (on a coordinator's sidebar
-  menu, its chat's More actions menu and Settings) shows what guide prints.
+  In the app: Settings > Coordinators > Customize coordinator, and
+  Coordinator > Playbook Overrides… on a coordinator's sidebar menu. View
+  Playbook (Coordinator > View Playbook on that menu, its chat's More actions
+  menu and Settings) shows what guide prints.
 
 STATES
   waiting   a question, an approval or another prompt needs an answer

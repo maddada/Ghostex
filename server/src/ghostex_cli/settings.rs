@@ -160,6 +160,15 @@ pub(super) fn read_settings_file() -> CliResult<Map<String, Value>> {
     ghostex_settings_catalog::permission_level::migrate_permission_level(&mut object);
     // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
     ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
+    // What gxserver holds while the app's file doesn't say it yet (held_settings.rs: the sign-ins
+    // choice, the outside-chats switch, Broadcast mode and its marker), as gxserver reads them, so
+    // a write held with the app closed confirms and `ghostex broadcast status` tells the truth.
+    let paths = crate::paths::get_gxserver_paths(None);
+    if let Ok(Some(Value::Object(held))) =
+        crate::held_settings::with_held(&paths, Some(Value::Object(object.clone())))
+    {
+        object = held;
+    }
     Ok(object)
 }
 
@@ -654,14 +663,33 @@ pub(crate) fn values_equal(left: &Value, right: &Value) -> bool {
     }
 }
 
-fn app_not_running_error(error: CliError, entry: &CatalogEntry) -> CliError {
-    let is_dependency_unavailable = match &error {
+fn is_app_not_running(error: &CliError) -> bool {
+    match error {
         CliError::Rpc { response, .. } => ["error", "code"].iter().any(|field| {
             response.get(*field).and_then(Value::as_str) == Some("dependencyUnavailable")
         }),
         _ => false,
+    }
+}
+
+/// The command found no app to send it to (not one that did not answer in time: that one may
+/// still save it), on this computer's gxserver: the closed-app switch below may then leave the
+/// choice for the next start. Another computer's choice is never saved here.
+fn app_closed_on_this_computer(error: &CliError, flags: &Flags) -> bool {
+    let CliError::Rpc { response, .. } = error else {
+        return false;
     };
-    if is_dependency_unavailable {
+    let no_app = ["message", "error"].iter().any(|field| {
+        response.get(*field).and_then(Value::as_str) == Some(crate::events::NO_RENDERER_MESSAGE)
+    });
+    no_app
+        && is_app_not_running(error)
+        && rpc::resolve_gxserver_server_target(flags, &Value::Null)
+            .is_ok_and(|target| rpc::targets_this_computer(&target))
+}
+
+fn app_not_running_error(error: CliError, entry: &CatalogEntry) -> CliError {
+    if is_app_not_running(&error) {
         CliError::Other(format!(
             "Ghostex desktop app is not running. Open Ghostex and retry, or change \"{}\" in Settings.",
             entry.title
@@ -674,7 +702,12 @@ fn app_not_running_error(error: CliError, entry: &CatalogEntry) -> CliError {
 /// CDXC:Settings 2026-09-09 DECISION:
 /// User: agent settings writes go through the running desktop app (renderer command -> the Settings modal's own save path), not a direct file write, so every save gets the same normalization and fan-out; when the app is not running the command fails instead of writing the file.
 /// SEE-ALSO: packages/gx-core/src/renderer_commands/verbs.rs (`updateSettingsPatch`), apps/desktop/src/app/gx_store/renderer_commands/perform.rs, packages/settings-catalog/src/help/ (the catalog this validates against), server/src/headless_settings.rs (a computer without the desktop app, where gxserver saves the write itself, issue #475).
-fn apply_setting(entry: &CatalogEntry, value: Value, flags: &Flags, verb: &str) -> CliResult<()> {
+pub(super) fn apply_setting(
+    entry: &CatalogEntry,
+    value: Value,
+    flags: &Flags,
+    verb: &str,
+) -> CliResult<()> {
     if !entry.agent_writable {
         return Err(not_writable_error(entry));
     }
@@ -684,16 +717,19 @@ fn apply_setting(entry: &CatalogEntry, value: Value, flags: &Flags, verb: &str) 
         "patch": { entry.key.clone(): value.clone() },
         "source": SETTINGS_UPDATE_SOURCE,
     });
-    send_gxserver_cli_action("updateSettingsPatch", &payload, flags)
-        .map_err(|error| app_not_running_error(error, entry))?;
+    if let Err(error) = send_gxserver_cli_action("updateSettingsPatch", &payload, flags) {
+        if entry.key == WINDOWLESS_WEB_VIEWS_KEY && app_closed_on_this_computer(&error, flags) {
+            return save_windowless_choice_for_next_start(entry, value, previous, flags);
+        }
+        return Err(app_not_running_error(error, entry));
+    }
     let started = Instant::now();
     let mut confirmed = false;
     while started.elapsed() < SETTINGS_WRITE_CONFIRM_TIMEOUT {
         let latest = read_settings_file()?;
-        if latest
-            .get(&entry.key)
-            .is_some_and(|saved| values_equal(saved, &value))
-        {
+        // The value as it reads, its default when the file leaves it out: a setting set back to
+        // its default may be left out (gxserver ends a hold whose value is the file's default).
+        if values_equal(&current_value(entry, &latest).0, &value) {
             confirmed = true;
             break;
         }
@@ -728,6 +764,55 @@ fn apply_setting(entry: &CatalogEntry, value: Value, flags: &Flags, verb: &str) 
     Ok(())
 }
 
+const WINDOWLESS_WEB_VIEWS_KEY: &str = "windowlessWebViews";
+
+/// CDXC:CefRuntime 2026-12-17 DECISION:
+/// User, on the "Windowless web views on by default?" page (Q1773), picked an off switch that works while the app is closed, for a computer where Windowless keeps Ghostex from opening. This one setting is the exception to the 2026-09-09 rule above: with the app closed its choice waits in `ghostex_paths::windowless_pages::pending_choice_file`, and the app saves it through its own settings file at the next start, before it decides how to draw pages (apps/desktop/src/cef/windowless_pages.rs).
+fn save_windowless_choice_for_next_start(
+    entry: &CatalogEntry,
+    value: Value,
+    previous: Value,
+    flags: &Flags,
+) -> CliResult<()> {
+    let Some(enabled) = value.as_bool() else {
+        return Err(not_writable_error(entry));
+    };
+    let path = ghostex_paths::windowless_pages::pending_choice_file(
+        &ghostex_paths::GhostexPaths::resolve().state_dir,
+    );
+    let body = serde_json::to_vec(&json!({ WINDOWLESS_WEB_VIEWS_KEY: enabled }))
+        .expect("a JSON object serializes");
+    path.parent()
+        .map(std::fs::create_dir_all)
+        .transpose()
+        .and_then(|_| std::fs::write(&path, body))
+        .map_err(|error| {
+            CliError::Other(format!(
+                "Ghostex is not running and the choice could not be saved for its next start ({}): {error}",
+                path.to_string_lossy()
+            ))
+        })?;
+    if flags.truthy("json") {
+        print_json(&json!({
+            "ok": true,
+            "key": entry.key,
+            "title": entry.title,
+            "previous": previous,
+            "value": value,
+            "confirmed": false,
+            "appliesAtNextStart": true,
+        }));
+    } else {
+        println!(
+            "{}: {} -> {} (Ghostex is not running; this applies when it next starts)",
+            entry.key,
+            format_value(&previous),
+            format_value(&value)
+        );
+    }
+    Ok(())
+}
+
 fn set_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let key = required_key(&parsed.rest, "set")?;
@@ -753,7 +838,17 @@ fn reset_command(args: &[String]) -> CliResult<()> {
     if !entry.agent_writable {
         return Err(not_writable_error(entry));
     }
-    let default = effective_default(entry).ok_or_else(|| {
+    let default = ghostex_settings_catalog::availability::platform_default(
+        ghostex_settings_catalog::Platform::current(),
+        &entry.key,
+    )
+    .map(|value| ghostex_settings_catalog::ToJson::to_json(value).to_value())
+    .or_else(|| {
+        ghostex_settings_catalog::reset_value(&entry.key)
+            .map(|value| ghostex_settings_catalog::ToJson::to_json(&value).to_value())
+    })
+    .or_else(|| entry.default.clone())
+    .ok_or_else(|| {
         CliError::Other(format!(
             "\"{}\" has no catalog default to reset to.",
             entry.key
@@ -762,7 +857,7 @@ fn reset_command(args: &[String]) -> CliResult<()> {
     apply_setting(entry, default, &parsed.flags, "reset")
 }
 
-fn open_command(args: &[String]) -> CliResult<()> {
+pub(super) fn open_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let key = parsed
         .rest
@@ -798,14 +893,17 @@ fn open_command(args: &[String]) -> CliResult<()> {
     CDXC:Settings 2026-10-05 WHY:
     Settings searches only its own rows. A key the Help catalog adds without one (a supplemental row such as `hideAccountEmails`, or app state) was opened with its title searched, which matched nothing and showed "No settings match your search" over a page that has the setting. Those keys open on their page without a search.
     */
-    let search_query = entry
-        .filter(|entry| {
-            ghostex_settings_catalog::has_search_row(
-                ghostex_settings_catalog::Platform::current(),
-                &entry.key,
-            )
-        })
-        .map(|entry| entry.title.clone());
+    let platform = ghostex_settings_catalog::Platform::current();
+    let search_query = entry.and_then(|entry| {
+        if ghostex_settings_catalog::has_search_row(platform, &entry.key) {
+            return Some(entry.title.clone());
+        }
+        // A built-in extension's switch (`freefallEnabled`) is its card on Settings > Extensions,
+        // whose search row is keyed by the extension's id.
+        let id = ghostex_settings_catalog::built_in_extensions::feature_switched_by(&entry.key)?;
+        ghostex_settings_catalog::has_search_row(platform, id)
+            .then(|| ghostex_settings_catalog::built_in_extensions::title(id).to_string())
+    });
     let mut payload = Map::new();
     payload.insert("tab".into(), json!(tab));
     if let Some(query) = &search_query {

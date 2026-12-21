@@ -363,7 +363,11 @@ pub(super) fn line_list(
                     .line_height(px(17.4))
                     .text_color(color)
                     .child(div().flex_shrink_0().child("•"))
-                    .child(div().min_w_0().child(line.clone()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(crate::app::screenshot_mode::masked_string(line.clone())),
+                    )
             }))
             .into_any_element(),
     )

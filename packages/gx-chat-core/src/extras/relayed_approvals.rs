@@ -77,6 +77,10 @@ fn scope_tooltip(kind: &str, label: &str) -> String {
     if kind == "connector" && label == "Always allow" {
         return "Allows this tool in this thread's workspace from now on, so its agents run it without asking. Change it in Settings > Connectors.".to_string();
     }
+    // A Ghostex command's card (server/src/ghostex_tools/card.rs); its text says what it covers.
+    if kind == "connector" && label == "Always allow in this project" {
+        return "Allows what the card says from every chat in this thread's project, from now on. `ghostex tools allowed` lists what you allowed, and `ghostex tools forget` takes it back.".to_string();
+    }
     if lower.contains("don't ask again") || lower.contains("always") {
         return format!("{label}: applies to that thread's agent from now on, not just this once.");
     }
@@ -93,6 +97,7 @@ pub(crate) struct CardView {
     pub(crate) hide_account_emails: bool,
     pub(crate) now_ms: f64,
     pub(crate) utc_offset_minutes: i32,
+    pub(crate) clock_format: crate::ClockFormat,
 }
 
 impl CardView {
@@ -101,6 +106,7 @@ impl CardView {
             hide_account_emails: state.core.hide_account_emails,
             now_ms: context.now_ms,
             utc_offset_minutes: context.utc_offset_minutes,
+            clock_format: context.clock_format,
         }
     }
 }
@@ -116,6 +122,7 @@ fn decorated_notice(card: &Value, view: CardView) -> Value {
                 view.hide_account_emails,
                 view.now_ms,
                 view.utc_offset_minutes,
+                view.clock_format,
             );
         }
     }
@@ -235,6 +242,33 @@ fn account_choices(card: &Value, view: CardView) -> Vec<Choice> {
     let (ends, mut keep): (Vec<Choice>, Vec<Choice>) = out.into_iter().partition(|choice| {
         choice.answer["kind"] == "stopRecovery" || choice.answer["actionId"] == "dismissUsageLimit"
     });
+    // Switch to the other agent (gxserver relay.rs `switch_agent_offer`): after a same-agent
+    // model with room (Fable to Opus), ahead of the other accounts.
+    if let Some(offer) = card["switchAgent"].as_object() {
+        let label = offer
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let agent = offer
+            .get("agentId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !label.trim().is_empty() && !agent.is_empty() {
+            let at = keep
+                .iter()
+                .take_while(|choice| choice.answer["kind"] == "continueWithModel")
+                .count();
+            keep.insert(
+                at,
+                Choice {
+                    label: format!("Switch to {}", label.trim()),
+                    tone: "secondary",
+                    tooltip: String::new(),
+                    answer: json!({ "kind": "switchAgent", "agentId": agent }),
+                },
+            );
+        }
+    }
     keep.extend(ends);
     for (index, choice) in keep.iter_mut().enumerate() {
         choice.tone = if choice.answer["kind"] == "stopRecovery" {
@@ -526,22 +560,31 @@ fn body_and_cut(card: &Value) -> (CardBody, Vec<crate::questions::approval_text:
     let notice = TerminalNotice::parse(card.get("notice"));
     match kind {
         "connector" => {
-            let question = prompt
+            let asked = prompt
                 .as_ref()
-                .and_then(|prompt| prompt.questions().first())
+                .and_then(|prompt| prompt.questions().first());
+            let question = asked
                 .map(|question| question.question.clone())
                 .unwrap_or_default();
             let (title, arguments) = match question.split_once("\n\n") {
                 Some((title, rest)) => (title.trim().to_string(), rest.trim().to_string()),
                 None => (question.trim().to_string(), String::new()),
             };
+            // A Ghostex command's card has its own tool name (server/src/ghostex_tools/card.rs).
+            let (source, code) = if asked.and_then(|question| question.tool_name.as_deref())
+                == Some("ghostex_command_approval")
+            {
+                ("Ghostex's tools", "Command")
+            } else {
+                ("Connectors", "Arguments")
+            };
             (
                 (
                     "Needs your approval".to_string(),
                     title,
-                    "Connectors · Ghostex's card in that thread".to_string(),
+                    format!("{source} · Ghostex's card in that thread"),
                     arguments,
-                    "Arguments".to_string(),
+                    code.to_string(),
                     Value::Null,
                 ),
                 Vec::new(),
@@ -796,7 +839,7 @@ pub(crate) fn relayed_cards(state: &ChatState) -> Vec<Value> {
 
 /// The cards, open ones first: `[{ key, projectId, sessionId, threadTitle, kind, status, header,
 /// title, source, code, codePreview, codeMore, codeLabel, reason, choices: [{ label, tone,
-/// tooltip }], note, busy, error, settledTone, settledLead, settledText, anchorId }]`.
+/// tooltip }], note, busy, error, settledTone, settledLead, settledText, settledDetail, settledTime, anchorId }]`.
 pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value {
     let view = CardView::of(state, context);
     let cards = relayed_cards(state);
@@ -880,18 +923,35 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                     )
                 })
                 .flatten();
+            let choices = choices_in(card, view);
             let (settled_tone, settled_lead, settled_text) = if status == "open" {
                 ("", String::new(), String::new())
             } else {
                 settled_words(&shown)
             };
+            // CDXC:SessionChat 2026-12-20 DECISION: Show what was allowed and for which
+            // thread on the answered row, with the same local clock as its neighbours.
+            let thread = crate::questions::approval_text::plain_visible_prose(text(card, "title"));
+            let settled_detail = if status == "open" {
+                String::new()
+            } else {
+                [thread.trim(), title_display.preview_text.trim()]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+                    .replace(['\n', '\r'], " ")
+            };
+            let settled_time = crate::jstime::parse_iso_millis_utc(text(card, "settledAt"))
+                .map(|at| crate::transcript::message_time::clock_label(at as i64, context))
+                .unwrap_or_default();
             json!({
                 "key": key,
                 "projectId": text(card, "projectId"),
                 "sessionId": text(card, "sessionId"),
                 // Drawn as plain strings (the card's detail line, a tooltip), so their markers
                 // are written into them.
-                "threadTitle": crate::questions::approval_text::plain_visible_prose(text(card, "title")),
+                "threadTitle": thread,
                 "globalRef": text(card, "globalRef"),
                 "kind": text(card, "kind"),
                 "status": status,
@@ -915,18 +975,24 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 "reasonDisplay": reason_display.filter(|d| d.has_hidden),
                 // When Claude Code blocks it by itself (server/src/session_chat_claude_permission.rs).
                 "autoBlockAt": card["notice"]["autoBlockAt"].clone(),
-                "choices": choices_in(card, view)
-                    .into_iter()
+                "choices": choices
+                    .iter()
                     .map(|choice| json!({
                         "label": crate::questions::approval_text::plain_visible(&choice.label),
                         "tone": choice.tone,
                         "tooltip": crate::questions::approval_text::plain_visible(&choice.tooltip),
+                        "hint": choice_hint(card, choice),
                     }))
                     .collect::<Vec<_>>(),
+                // A usage limit's ways out are drawn as one pick list with Continue
+                // (`pick_list`); older renderers ignore it and draw the buttons.
+                "pickList": pick_list(card, &choices),
                 "note": if autopilot.is_some() { "" } else { ONLY_YOU },
                 "autopilot": autopilot,
                 "busy": busy,
                 "error": local.errors.get(key).cloned().unwrap_or_default(),
+                "settledDetail": settled_detail,
+                "settledTime": settled_time,
                 "settledTone": settled_tone,
                 "settledLead": crate::questions::approval_text::plain_visible(&settled_lead),
                 "settledText": crate::questions::approval_text::plain_visible(&settled_text),
@@ -937,6 +1003,47 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
         })
         .collect();
     Value::Array(cards)
+}
+
+/// Whether a card's choices are drawn as one pick list with a Continue button: a usage limit
+/// with more than one way out.
+///
+/// CDXC:Coordinators 2026-12-09 DECISION: User, picking D ("Pick, then Continue", Q1073) on the
+/// "Usage limit card: 4 options" page: a usage limit's ways out (switch to the other agent, another
+/// account, wait, stop) are rows with a short line each, the first one picked, and one Continue
+/// button acts; "change the width to be wider so that it's better looking on mobile screens".
+/// SEE-ALSO: apps/desktop/src/app/native_chat/relayed_approval.rs, apps/mobile/app/src/chat/native/cards/RelayedApprovalCard.tsx, server/src/coordinators/relay.rs (`switch_agent_offer`).
+fn pick_list(card: &Value, choices: &[Choice]) -> bool {
+    text(card, "kind") == "account" && choices.len() > 1
+}
+
+/// The short line under a pick-list row: what the choice does.
+fn choice_hint(card: &Value, choice: &Choice) -> String {
+    if text(card, "kind") != "account" {
+        return String::new();
+    }
+    let agent = match card["notice"]["accountWait"]["provider"].as_str() {
+        Some("claude") => "Claude",
+        Some("codex") => "Codex",
+        _ => "",
+    };
+    let label = choice.label.to_lowercase();
+    match choice.answer["kind"].as_str().unwrap_or_default() {
+        "switchAgent" => format!(
+            "A new {} thread picks up the work done so far",
+            card["switchAgent"]["label"].as_str().unwrap_or("agent")
+        ),
+        "continueWithModel" => "Same thread, on a model that has room".to_string(),
+        "accountUse" if agent.is_empty() => "Moves this thread to that account".to_string(),
+        "accountUse" => format!("Moves this thread to another {agent} account"),
+        "accountTurnOn" if agent.is_empty() => "Turns that account back on here".to_string(),
+        "accountTurnOn" => format!("Turns that {agent} account back on here"),
+        "acknowledgeLimitWait" => "Continues by itself when the limit resets".to_string(),
+        "stopRecovery" if label.contains("myself") => String::new(),
+        "stopRecovery" => "You continue it yourself".to_string(),
+        "resumeRecovery" => "Tries again now".to_string(),
+        _ => String::new(),
+    }
 }
 
 /// How many cards wait on the user, which the Needs you pill counts.
@@ -954,6 +1061,8 @@ pub fn pill(projected: &Value) -> Option<crate::document::ChatPill> {
     let open = open_count(projected);
     (open > 0).then(|| crate::document::ChatPill {
         supervisor_row: None,
+        collapsed: None,
+        hint: String::new(),
         switch: None,
         menu: Vec::new(),
         id: APPROVALS_PILL.to_string(),
@@ -1022,7 +1131,13 @@ pub fn answer(
         "label": picked.label,
     });
     local.errors.remove(&key);
+    if !label.is_empty() {
+        // Optimistic immediate transition: leaves open Inbox rows and drops counts on the click;
+        // rolled back with an error if gxserver refuses.
+        local.sent.insert(key.clone(), label.clone());
+    }
     local.calls.insert(request_id, (key, label));
+    state.core.request_publish();
     Some(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::AnswerSessionChatPrompt,
@@ -1030,8 +1145,9 @@ pub fn answer(
     })
 }
 
-/// Takes the answer to [`answer`]: applied, the card reads "answered here" until gxserver's frame
-/// says so; refused, the card shows why and stays open. `false` when `request_id` is not one.
+/// Takes the answer to [`answer`]: applied, keeps "answered here" until gxserver's frame says the
+/// card ended; refused, rolls back the optimistic answer so the card returns open with its error.
+/// `false` when `request_id` is not one.
 pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, String>) -> bool {
     let local = &mut state.extras.relayed_approvals;
     let Some((key, label)) = local.calls.remove(&request_id) else {
@@ -1044,26 +1160,48 @@ pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, Str
             local.sent.insert(key, label);
         }
         Err(message) => {
+            local.sent.remove(&key);
             let message = if message.trim().is_empty() {
                 "Could not answer the thread's card. Try again.".to_string()
             } else {
                 message
             };
             local.errors.insert(key, message);
+            state.core.request_publish();
         }
     }
     true
 }
 
-/// Forgets what this client sent for cards gxserver no longer lists open.
+/// Forgets what this client sent for cards gxserver no longer lists open, while preserving any
+/// in-flight call and protecting against older servers that omit `inboxVersion`.
 pub fn receive(state: &mut ChatState) {
     let open: Vec<String> = relayed_cards(state)
         .iter()
         .filter(|card| text(card, "status") == "open")
         .map(|card| text(card, "key").to_string())
         .collect();
+    let has_inbox_version = state.session.server_inbox_version.is_some();
     let local = &mut state.extras.relayed_approvals;
-    local.sent.retain(|key, _| open.contains(key));
+    let in_flight: std::collections::BTreeSet<String> = local
+        .calls
+        .values()
+        .map(|(key, _)| key.clone())
+        .collect();
+    if has_inbox_version {
+        local
+            .sent
+            .retain(|key, _| open.contains(key) || in_flight.contains(key));
+    } else {
+        // Without a server inboxVersion guard, keep settled keys bounded so an out-of-order frame
+        // cannot resurrect an already-answered approval card.
+        const MAX_KEPT: usize = 128;
+        if local.sent.len() > MAX_KEPT {
+            local
+                .sent
+                .retain(|key, _| open.contains(key) || in_flight.contains(key));
+        }
+    }
     local.errors.retain(|key, _| open.contains(key));
     local.autopilot_left.retain(|key| open.contains(key));
 }
@@ -1277,6 +1415,32 @@ mod tests {
         assert_eq!(params["kind"], "terminalChoice");
         assert_eq!(params["choiceIndex"], 2);
         assert_eq!(params["noticeDetectedAt"], "2026-11-05T10:00:00.000Z");
+    }
+
+    #[test]
+    fn settled_rows_use_the_chat_clock_and_keep_arguments_out_of_the_preview() {
+        let mut context = crate::state::ChatContext::default();
+        context.utc_offset_minutes = 240;
+        context.clock_format.hour24 = true;
+        for (status, answer, tone) in [
+            ("answeredHere", "Allow", "good"),
+            ("answeredHere", "Deny", "bad"),
+            ("expired", "", "warn"),
+        ] {
+            let mut raw = connector_card();
+            raw["status"] = json!(status);
+            raw["answer"] = json!(answer);
+            raw["settledAt"] = json!("2026-12-20T16:49:00Z");
+            let state = state_with(json!([raw]));
+            let card = &project(&state, &context)[0];
+            assert_eq!(card["settledTime"], "20:49");
+            assert_eq!(card["settledTone"], tone);
+            assert_eq!(card["settledDetail"], "Outdated deps audit · Allow this agent to run COMPOSIO_REMOTE_BASH_TOOL through Composio?");
+        }
+        let waiting = state_with(json!([connector_card()]));
+        let card = &project(&waiting, &context)[0];
+        assert_eq!(card["open"], true);
+        assert_eq!(card["settledDetail"], "");
     }
 
     #[test]

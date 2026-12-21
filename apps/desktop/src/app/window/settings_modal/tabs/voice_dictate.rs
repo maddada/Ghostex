@@ -20,8 +20,9 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::{
-    ButtonVariant, RowSpec, format_hotkey_label, setting_row, settings_button, settings_segmented,
-    settings_select, toggle_field_with,
+    ButtonVariant, RowCard, RowCardTone, RowSpec, card_inset, format_hotkey_label, row_card,
+    setting_row, settings_button, settings_segmented, settings_select, toggle_field_with,
+    with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
@@ -30,7 +31,7 @@ use super::voice_agent::VoiceAgentTab;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -232,6 +233,12 @@ impl VoiceAgentTab {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut rows = Vec::new();
+        // The last change's failure, inside the Engine row (or the line that stands in for it).
+        let mut action_card = self
+            .dictate
+            .action_error
+            .as_deref()
+            .map(|error| dictate_action_card(error).render(p));
         let ready = self.dictate.answer.is_some();
         if !ready {
             let (text, failed) = match &self.dictate.read_error {
@@ -239,29 +246,24 @@ impl VoiceAgentTab {
                 None => ("Reading Dictate's settings…".to_string(), false),
             };
             if visible(ENGINE) {
-                rows.push(
-                    div()
-                        .px(px(16.0))
-                        .py(px(12.0))
-                        .text_size(px(12.5))
-                        .text_color(hsla(if failed { p.destructive } else { p.muted }))
-                        .child(text)
-                        .into_any_element(),
-                );
+                let line = div()
+                    .px(px(16.0))
+                    .py(px(12.0))
+                    .text_size(px(12.5))
+                    .text_color(hsla(if failed { p.destructive } else { p.muted }))
+                    .child(text)
+                    .into_any_element();
+                rows.push(with_row_card(line, action_card.take()));
             }
         } else {
             if visible(ENGINE) {
-                rows.push(self.engine_row(p, cx));
+                let row = self.engine_row(p, cx);
+                rows.push(with_row_card(row, action_card.take()));
                 if let Some(row) = self.hex_row(p, window, cx) {
                     rows.push(row);
                 }
             }
             if let Some(row) = self.engine_key_row(p, visible, window, cx) {
-                rows.push(row);
-            }
-            if visible(ENGINE)
-                && let Some(row) = self.remote_key_missing_row(p, cx)
-            {
                 rows.push(row);
             }
             if visible(LANGUAGE)
@@ -282,16 +284,9 @@ impl VoiceAgentTab {
         if visible(SPACING) {
             rows.push(self.spacing_row(p, cx));
         }
-        if let Some(error) = &self.dictate.action_error {
-            rows.push(
-                div()
-                    .px(px(16.0))
-                    .py(px(10.0))
-                    .text_size(px(12.5))
-                    .text_color(hsla(p.destructive))
-                    .child(error.clone())
-                    .into_any_element(),
-            );
+        // A search that hides the Engine row still shows the failure, under the rows it found.
+        if let Some(card) = action_card {
+            rows.push(card_inset(card));
         }
         rows
     }
@@ -314,6 +309,7 @@ impl VoiceAgentTab {
         )
     }
 
+    /// The engine picker.
     fn engine_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
         let (title, subtitle, _) = Self::catalog_row(ENGINE).unwrap_or_default();
         let answer = self.dictate.answer.clone().unwrap_or_default();
@@ -352,10 +348,7 @@ impl VoiceAgentTab {
             Some(_) if engine == "hex" => String::new(),
             Some(message) => match answer["engine"]["problem"]["code"].as_str() {
                 // The key row right under this one takes it.
-                Some("noKey" | "keyUnreadable") if self.dictate.machine.is_none() => String::new(),
-                Some("noKey" | "keyUnreadable") => {
-                    format!("{message} Add it in Settings › Dictation on that computer.")
-                }
+                Some("noKey" | "keyUnreadable") => String::new(),
                 _ => message.to_string(),
             },
             None if engine == "superwhisper" => {
@@ -426,7 +419,7 @@ impl VoiceAgentTab {
         Some(setting_row(
             p,
             LANGUAGE,
-            RowSpec::new(title).description(subtitle),
+            RowSpec::new(title).description(subtitle).dependent(),
             None,
             control,
             cx,
@@ -601,6 +594,32 @@ impl VoiceAgentTab {
             control,
             cx,
         )
+    }
+}
+
+/// The error card of the last change that failed (`DictateState::action_error`): a refused Install
+/// Hex or a failed one (hex.rs words them "Hex wasn't installed: …"), Hex that didn't open (the
+/// app's own sentence, voice_agent/hex_install.rs `open_hex`), or a save gxserver refused.
+fn dictate_action_card(error: &str) -> RowCard {
+    let card = |title: &'static str| row_card("dictate-action-error", RowCardTone::Error, title);
+    if let Some(reason) = error.strip_prefix("Hex wasn't installed: ") {
+        if reason == "it wasn't approved." {
+            card("Hex wasn't installed").body("The install wasn't approved.")
+        } else {
+            card("Hex wasn't installed")
+                .body("Try installing it again.")
+                .detail(Some(reason.to_string()))
+        }
+    } else if let Some(reason) = error.strip_prefix("Hex couldn't be opened: ") {
+        card("Hex didn't open")
+            .body("Open it from Applications.")
+            .detail(Some(reason.to_string()))
+    } else if error.starts_with("Hex couldn't be opened") || error.contains("can't open Hex") {
+        card("Hex didn't open").body(error.to_string())
+    } else {
+        card("Couldn't change Dictate")
+            .body("Ghostex couldn't save the change. Try it again.")
+            .detail(Some(error.to_string()))
     }
 }
 

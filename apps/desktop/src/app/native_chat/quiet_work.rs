@@ -276,6 +276,38 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
+        self.quiet_line_with(
+            key,
+            spoken,
+            icons,
+            label,
+            expanded,
+            expandable,
+            open_inner,
+            actions,
+            Vec::new(),
+            p,
+            cx,
+        )
+    }
+
+    /// [`Self::quiet_line`] with buttons of its own right after it (an answers line's open-page
+    /// button), outside the line's own press.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn quiet_line_with(
+        &self,
+        key: String,
+        spoken: String,
+        icons: Vec<AnyElement>,
+        label: StyledText,
+        expanded: bool,
+        expandable: bool,
+        open_inner: Option<String>,
+        actions: Vec<Value>,
+        trailing: Vec<AnyElement>,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let s = p.scale;
         // Shown while open or still turning shut.
         let turn = self.fold_turn(&key, expanded, cx);
@@ -305,18 +337,29 @@ impl NativeChatView {
             .children(icons)
             .child(div().min_w_0().truncate().child(label))
             .when(expandable, |line| {
+                let row = self.current_disclosure_row();
                 line.child(chevron)
                     .chat_cursor_pointer()
                     .hover(|style| style.text_color(p.muted))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_quiet_line(&key, expanded, open_inner.as_deref(), &actions, cx);
+                        this.toggle_quiet_line(
+                            &key,
+                            expanded,
+                            open_inner.as_deref(),
+                            &actions,
+                            row,
+                            cx,
+                        );
                     }))
             });
         div()
             .flex()
+            .items_center()
+            .gap(px(2.0 * s))
             .w_full()
             .min_w_0()
             .child(line)
+            .children(trailing)
             .into_any_element()
     }
 
@@ -329,14 +372,20 @@ impl NativeChatView {
         expanded: bool,
         open_inner: Option<&str>,
         actions: &[Value],
+        row: Option<super::row_details::RowRef>,
         cx: &mut Context<Self>,
     ) {
         self.closing_rail.clear_key(key);
-        self.anchor_disclosure_toggle(key, !expanded);
+        self.anchor_disclosure_toggle(
+            key,
+            !expanded,
+            row.map(super::disclosure_anchor::DisclosureScope::Row),
+        );
         if expanded {
             self.expanded.remove(key);
             self.collapsed.insert(key.to_string());
         } else {
+            self.close_folds_inside(key);
             self.collapsed.remove(key);
             self.expanded.insert(key.to_string());
             if let Some(inner) = open_inner {
@@ -346,6 +395,25 @@ impl NativeChatView {
             }
             for action in actions {
                 self.invoke(action.clone(), cx);
+            }
+            if actions.is_empty() {
+                let loads: Vec<Value> = self
+                    .quiet_lines()
+                    .lines
+                    .iter()
+                    .find(|line| line.key == key)
+                    .map(|line| {
+                        line.loads
+                            .iter()
+                            .map(|load| {
+                                serde_json::json!({"type":"loadWork","id":load.id,"work":load.work})
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for action in loads {
+                    self.invoke(action, cx);
+                }
             }
         }
         cx.notify();
@@ -452,10 +520,16 @@ impl NativeChatView {
                     .child(self.find_label(&format!("tool-preview:{message_id}:{index}"), preview)),
             )
             .when(has_detail, |row| {
+                let disclosure_row = self.current_disclosure_row();
                 row.chat_cursor_pointer()
                     .hover(|style| style.text_color(p.muted))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
+                        view.toggle_marker_disclosure(
+                            toggle_key.clone(),
+                            expanded,
+                            disclosure_row,
+                            cx,
+                        )
                     }))
             });
         // The picture the call opened from disk, at the step's right (gx-chat-core
@@ -714,7 +788,7 @@ impl NativeChatView {
                     gbot_cards: &turn.gbot_cards,
                     workflows: &turn.workflows,
                     plans: &turn.plans,
-                    final_message: turn.final_message.as_deref(),
+                    final_message: turn.final_message.as_ref(),
                 },
                 p,
                 window,

@@ -286,11 +286,10 @@ fn written_picture_paths(text: &str) -> Vec<String> {
 }
 
 impl SeenPictures {
-    /// Read off `messages`' user rows and the digests the chat has (`picture_digests`).
-    pub fn new(
+    /// Collects the normalized picture paths shown in `messages`' user rows.
+    pub fn user_picture_paths(
         messages: &[crate::state::ChatRow],
-        digests: &std::collections::HashMap<String, u64>,
-    ) -> Self {
+    ) -> std::collections::HashSet<String> {
         use ghostex_gx_protocol::{ChatBlock, ChatRole};
         let mut paths = std::collections::HashSet::new();
         for message in messages
@@ -309,6 +308,14 @@ impl SeenPictures {
                 }
             }
         }
+        paths
+    }
+
+    /// Builds `SeenPictures` from already-collected user picture paths and the chat's digests.
+    fn from_paths(
+        paths: std::collections::HashSet<String>,
+        digests: &std::collections::HashMap<String, u64>,
+    ) -> Self {
         let shown_digests = digests
             .iter()
             .filter(|(path, _)| paths.contains(&compared_path(path)))
@@ -319,6 +326,26 @@ impl SeenPictures {
             digests: shown_digests,
             known: Some(digests.clone()),
         }
+    }
+
+    /// Builds `SeenPictures` from the settled prefix's already-collected user picture paths plus
+    /// only the unsettled tail rows, avoiding a full-transcript scan on every streaming delta.
+    pub fn from_prefix_and_tail(
+        prefix_paths: &std::collections::HashSet<String>,
+        tail: &[crate::state::ChatRow],
+        digests: &std::collections::HashMap<String, u64>,
+    ) -> Self {
+        let mut paths = prefix_paths.clone();
+        paths.extend(Self::user_picture_paths(tail));
+        Self::from_paths(paths, digests)
+    }
+
+    /// Read off `messages`' user rows and the digests the chat has (`picture_digests`).
+    pub fn new(
+        messages: &[crate::state::ChatRow],
+        digests: &std::collections::HashMap<String, u64>,
+    ) -> Self {
+        Self::from_paths(Self::user_picture_paths(messages), digests)
     }
 
     /// Whether the picture at `path` is one the user already showed.

@@ -1,10 +1,92 @@
 //! The `coordinators` and `coordinator_threads` rows (migration 0041).
 
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
 use crate::domain::DomainStateError;
+
+static COORDINATOR_THREADS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Number of active/uncommitted writers to `coordinator_threads` (tracked via pooled connection
+/// `update_hook` + `Drop`/`rollback_hook` and [`CoordinatorThreadsWriteGuard`] for explicit
+/// transactions). While non-zero, thread snapshot caches bypass both fast-path reads and cache
+/// admission so another WAL connection can never cache pre-commit rows under a post-write gen.
+static COORDINATOR_THREADS_ACTIVE_WRITERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Monotonic in-process generation bumped whenever `coordinator_threads` is written.
+pub fn coordinator_threads_write_generation() -> u64 {
+    COORDINATOR_THREADS_WRITE_GEN.load(Ordering::Acquire)
+}
+
+pub(crate) fn coordinator_threads_active_writers() -> usize {
+    COORDINATOR_THREADS_ACTIVE_WRITERS.load(Ordering::Acquire)
+}
+
+pub fn note_coordinator_threads_write_started() {
+    COORDINATOR_THREADS_ACTIVE_WRITERS.fetch_add(1, Ordering::AcqRel);
+    COORDINATOR_THREADS_WRITE_GEN.fetch_add(1, Ordering::Release);
+}
+
+pub fn note_coordinator_threads_write_finished() {
+    COORDINATOR_THREADS_WRITE_GEN.fetch_add(1, Ordering::Release);
+    COORDINATOR_THREADS_ACTIVE_WRITERS.fetch_sub(1, Ordering::AcqRel);
+}
+
+pub fn note_coordinator_threads_written() {
+    COORDINATOR_THREADS_WRITE_GEN.fetch_add(1, Ordering::Release);
+}
+
+/// RAII guard for multi-statement transactions that write `coordinator_threads`: keeps
+/// `COORDINATOR_THREADS_ACTIVE_WRITERS` non-zero until dropped strictly after `commit()` (or
+/// rollback), guaranteeing no concurrent WAL reader caches pre-commit thread rows.
+pub struct CoordinatorThreadsWriteGuard;
+
+impl CoordinatorThreadsWriteGuard {
+    pub fn new() -> Self {
+        note_coordinator_threads_write_started();
+        Self
+    }
+}
+
+impl Default for CoordinatorThreadsWriteGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for CoordinatorThreadsWriteGuard {
+    fn drop(&mut self) {
+        note_coordinator_threads_write_finished();
+    }
+}
+
+/// Lightweight coordinator identity and its session's stored `lifecycleState` (`None` if missing).
+#[derive(Clone, Debug)]
+pub struct CoordinatorKeyLifecycle {
+    pub key: SessionKey,
+    pub lifecycle_state: Option<String>,
+}
+
+const OPEN_THREADS_CACHE_MAX_DATABASES: usize = 4;
+const OPEN_THREADS_CACHE_MAX_AGE: Duration = Duration::from_secs(30);
+
+struct CachedOpenThreads {
+    database: String,
+    write_gen: u64,
+    cached_at: Instant,
+    threads: Vec<ThreadRecord>,
+}
+
+fn open_threads_cache() -> &'static Mutex<VecDeque<CachedOpenThreads>> {
+    static CACHE: OnceLock<Mutex<VecDeque<CachedOpenThreads>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
 
 /// A coordinator note never grows past this, so one careless paste cannot swallow the coordinator's memory.
 pub const COORDINATOR_MEMORY_NOTE_MAX_CHARS: usize = 600;
@@ -212,6 +294,33 @@ pub fn read_coordinator(
     .map_err(sql_error)
 }
 
+/// Lightweight list of all coordinators with their session's stored `lifecycleState` (`None` if
+/// the session row no longer exists). Avoids reading `goal`, `instructions`, and `memoryJson` on
+/// every supervisor tick.
+pub fn list_coordinator_keys_with_lifecycle(
+    db: &Connection,
+) -> Result<Vec<CoordinatorKeyLifecycle>, DomainStateError> {
+    let mut statement = db
+        .prepare_cached(
+            "SELECT c.projectId, c.sessionId, s.lifecycleState \
+             FROM coordinators c \
+             LEFT JOIN sessions s ON s.projectId = c.projectId AND s.sessionId = c.sessionId \
+             ORDER BY c.createdAt",
+        )
+        .map_err(sql_error)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(CoordinatorKeyLifecycle {
+                key: (row.get(0)?, row.get(1)?),
+                lifecycle_state: row.get(2)?,
+            })
+        })
+        .map_err(sql_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sql_error)?;
+    Ok(rows)
+}
+
 pub fn list_coordinators(db: &Connection) -> Result<Vec<CoordinatorRecord>, DomainStateError> {
     let mut statement = db
         .prepare(&format!(
@@ -304,6 +413,23 @@ pub fn list_threads(db: &Connection) -> Result<Vec<ThreadRecord>, DomainStateErr
 
 /// The threads that are not resolved, oldest first: the ones the supervisor watches.
 pub fn list_open_threads(db: &Connection) -> Result<Vec<ThreadRecord>, DomainStateError> {
+    let database = db
+        .path()
+        .filter(|path| !path.is_empty())
+        .map(str::to_string);
+    let active_before = coordinator_threads_active_writers();
+    let write_gen = coordinator_threads_write_generation();
+    if let (Some(database), true, 0) = (database.as_deref(), db.is_autocommit(), active_before) {
+        if let Ok(caches) = open_threads_cache().lock() {
+            if let Some(entry) = caches.iter().find(|entry| {
+                entry.database == database
+                    && entry.write_gen == write_gen
+                    && entry.cached_at.elapsed() < OPEN_THREADS_CACHE_MAX_AGE
+            }) {
+                return Ok(entry.threads.clone());
+            }
+        }
+    }
     let mut statement = db
         .prepare_cached(&format!(
             "SELECT {THREAD_COLUMNS} FROM coordinator_threads WHERE resolvedAt IS NULL ORDER BY createdAt"
@@ -314,6 +440,24 @@ pub fn list_open_threads(db: &Connection) -> Result<Vec<ThreadRecord>, DomainSta
         .map_err(sql_error)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(sql_error)?;
+    if let (Some(database), true, 0) = (database, db.is_autocommit(), active_before) {
+        if coordinator_threads_active_writers() == 0
+            && coordinator_threads_write_generation() == write_gen
+        {
+            if let Ok(mut caches) = open_threads_cache().lock() {
+                caches.retain(|entry| entry.database != database);
+                while caches.len() >= OPEN_THREADS_CACHE_MAX_DATABASES {
+                    caches.pop_front();
+                }
+                caches.push_back(CachedOpenThreads {
+                    database,
+                    write_gen,
+                    cached_at: Instant::now(),
+                    threads: rows.clone(),
+                });
+            }
+        }
+    }
     Ok(rows)
 }
 
@@ -364,6 +508,30 @@ pub fn link_thread(
             WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
              AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
             THEN coordinator_threads.resolvedAt ELSE NULL END,
+          closedWithCoordinatorAt = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.closedWithCoordinatorAt ELSE NULL END,
+          reportedPromptKey = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.reportedPromptKey ELSE NULL END,
+          pendingMessage = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.pendingMessage ELSE NULL END,
+          pendingMessageAt = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.pendingMessageAt ELSE NULL END,
+          pendingMessageSendId = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.pendingMessageSendId ELSE NULL END,
+          idleReportedRounds = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.idleReportedRounds ELSE 0 END,
           coordinatorProjectId = excluded.coordinatorProjectId,
           coordinatorSessionId = excluded.coordinatorSessionId,
           updatedAt = excluded.updatedAt
@@ -378,6 +546,7 @@ pub fn link_thread(
         ],
     )
     .map_err(sql_error)?;
+    note_coordinator_threads_written();
     Ok(())
 }
 
@@ -394,6 +563,9 @@ pub fn unlink_thread(
             params![project_id, session_id],
         )
         .map_err(sql_error)?;
+    if removed > 0 {
+        note_coordinator_threads_written();
+    }
     Ok(removed > 0)
 }
 
@@ -417,6 +589,9 @@ pub fn set_thread_resolved(
             params![project_id, session_id, resolved, timestamp],
         )
         .map_err(sql_error)?;
+    if changed > 0 {
+        note_coordinator_threads_written();
+    }
     Ok(changed > 0)
 }
 
@@ -425,15 +600,19 @@ pub fn set_thread_observed_working(
     project_id: &str,
     session_id: &str,
 ) -> Result<(), DomainStateError> {
-    db.execute(
-        r#"
+    let changed = db
+        .execute(
+            r#"
         UPDATE coordinator_threads
         SET observedWorking = 1, updatedAt = ?3
         WHERE projectId = ?1 AND sessionId = ?2 AND observedWorking = 0
         "#,
-        params![project_id, session_id, now_iso()],
-    )
-    .map_err(sql_error)?;
+            params![project_id, session_id, now_iso()],
+        )
+        .map_err(sql_error)?;
+    if changed > 0 {
+        note_coordinator_threads_written();
+    }
     Ok(())
 }
 
@@ -444,15 +623,19 @@ pub fn clear_thread_observed_working(
     project_id: &str,
     session_id: &str,
 ) -> Result<(), DomainStateError> {
-    db.execute(
-        r#"
+    let changed = db
+        .execute(
+            r#"
         UPDATE coordinator_threads
         SET observedWorking = 0, updatedAt = ?3
         WHERE projectId = ?1 AND sessionId = ?2 AND observedWorking = 1
         "#,
-        params![project_id, session_id, now_iso()],
-    )
-    .map_err(sql_error)?;
+            params![project_id, session_id, now_iso()],
+        )
+        .map_err(sql_error)?;
+    if changed > 0 {
+        note_coordinator_threads_written();
+    }
     Ok(())
 }
 
@@ -468,15 +651,19 @@ pub fn clear_thread_observed_working_since_report(
     let Some(reported_at) = reported_at else {
         return Ok(());
     };
-    db.execute(
-        r#"
+    let changed = db
+        .execute(
+            r#"
         UPDATE coordinator_threads
         SET observedWorking = 0, updatedAt = ?4
         WHERE projectId = ?1 AND sessionId = ?2 AND observedWorking = 1 AND reportedAt = ?3
         "#,
-        params![project_id, session_id, reported_at, now_iso()],
-    )
-    .map_err(sql_error)?;
+            params![project_id, session_id, reported_at, now_iso()],
+        )
+        .map_err(sql_error)?;
+    if changed > 0 {
+        note_coordinator_threads_written();
+    }
     Ok(())
 }
 
@@ -490,7 +677,7 @@ pub fn record_thread_report(
     prompt_key: Option<&str>,
 ) -> Result<(), DomainStateError> {
     let timestamp = now_iso();
-    match finished_report {
+    let changed = match finished_report {
         Some(report) => {
             let excerpt: String = report
                 .chars()
@@ -504,10 +691,10 @@ pub fn record_thread_report(
                 "#,
                 params![project_id, session_id, timestamp, excerpt],
             )
-            .map_err(sql_error)?;
+            .map_err(sql_error)?
         }
-        None => {
-            db.execute(
+        None => db
+            .execute(
                 r#"
                 UPDATE coordinator_threads
                 SET reportedPromptKey = ?3, updatedAt = ?4
@@ -515,8 +702,10 @@ pub fn record_thread_report(
                 "#,
                 params![project_id, session_id, prompt_key, timestamp],
             )
-            .map_err(sql_error)?;
-        }
+            .map_err(sql_error)?,
+    };
+    if changed > 0 {
+        note_coordinator_threads_written();
     }
     Ok(())
 }
@@ -534,15 +723,19 @@ pub fn record_thread_note(
         .chars()
         .take(COORDINATOR_THREAD_NOTE_MAX_CHARS)
         .collect();
-    db.execute(
-        r#"
+    let changed = db
+        .execute(
+            r#"
         UPDATE coordinator_threads
         SET lastNote = ?3, lastNoteAt = ?4, updatedAt = ?4
         WHERE projectId = ?1 AND sessionId = ?2
         "#,
-        params![project_id, session_id, excerpt, timestamp],
-    )
-    .map_err(sql_error)?;
+            params![project_id, session_id, excerpt, timestamp],
+        )
+        .map_err(sql_error)?;
+    if changed > 0 {
+        note_coordinator_threads_written();
+    }
     Ok(timestamp)
 }
 
@@ -556,15 +749,19 @@ pub fn set_thread_pending_message(
     sent_at: &str,
     send_id: Option<&str>,
 ) -> Result<(), DomainStateError> {
-    db.execute(
-        r#"
+    let changed = db
+        .execute(
+            r#"
         UPDATE coordinator_threads
         SET pendingMessage = ?3, pendingMessageAt = ?4, pendingMessageSendId = ?6, updatedAt = ?5
         WHERE projectId = ?1 AND sessionId = ?2
         "#,
-        params![project_id, session_id, excerpt, sent_at, now_iso(), send_id],
-    )
-    .map_err(sql_error)?;
+            params![project_id, session_id, excerpt, sent_at, now_iso(), send_id],
+        )
+        .map_err(sql_error)?;
+    if changed > 0 {
+        note_coordinator_threads_written();
+    }
     Ok(())
 }
 
@@ -574,15 +771,19 @@ pub fn drop_thread_pending_message(
     project_id: &str,
     session_id: &str,
 ) -> Result<(), DomainStateError> {
-    db.execute(
-        r#"
+    let changed = db
+        .execute(
+            r#"
         UPDATE coordinator_threads
         SET pendingMessage = NULL, pendingMessageAt = NULL, pendingMessageSendId = NULL, updatedAt = ?3
         WHERE projectId = ?1 AND sessionId = ?2 AND pendingMessageAt IS NOT NULL
         "#,
-        params![project_id, session_id, now_iso()],
-    )
-    .map_err(sql_error)?;
+            params![project_id, session_id, now_iso()],
+        )
+        .map_err(sql_error)?;
+    if changed > 0 {
+        note_coordinator_threads_written();
+    }
     Ok(())
 }
 
@@ -614,6 +815,9 @@ pub fn acknowledge_thread_pending_message(
             params![project_id, session_id, send_id, now_iso()],
         )
         .map_err(sql_error)?;
+    if changed > 0 {
+        note_coordinator_threads_written();
+    }
     Ok(changed > 0)
 }
 
@@ -630,16 +834,20 @@ pub fn mark_thread_working_for_message(
     session_id: &str,
     sent_at: &str,
 ) -> Result<(), DomainStateError> {
-    db.execute(
-        r#"
+    let changed = db
+        .execute(
+            r#"
         UPDATE coordinator_threads
         SET observedWorking = 1, updatedAt = ?4
         WHERE projectId = ?1 AND sessionId = ?2 AND observedWorking = 0
           AND resolvedAt IS NULL AND (reportedAt IS NULL OR reportedAt < ?3)
         "#,
-        params![project_id, session_id, sent_at, now_iso()],
-    )
-    .map_err(sql_error)?;
+            params![project_id, session_id, sent_at, now_iso()],
+        )
+        .map_err(sql_error)?;
+    if changed > 0 {
+        note_coordinator_threads_written();
+    }
     Ok(())
 }
 
@@ -650,14 +858,18 @@ pub fn clear_thread_pending_message(
     session_id: &str,
     sent_at: &str,
 ) -> Result<(), DomainStateError> {
-    db.execute(
-        r#"
+    let changed = db
+        .execute(
+            r#"
         UPDATE coordinator_threads
         SET pendingMessage = NULL, pendingMessageAt = NULL, pendingMessageSendId = NULL, updatedAt = ?4
         WHERE projectId = ?1 AND sessionId = ?2 AND pendingMessageAt = ?3
         "#,
-        params![project_id, session_id, sent_at, now_iso()],
-    )
-    .map_err(sql_error)?;
+            params![project_id, session_id, sent_at, now_iso()],
+        )
+        .map_err(sql_error)?;
+    if changed > 0 {
+        note_coordinator_threads_written();
+    }
     Ok(())
 }

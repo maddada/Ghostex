@@ -1,6 +1,7 @@
 //! How a side chat starts: its marker on the session row, its title, and the agent command
 //! without accept-all.
 
+use ghostex_gx_chat_core::composer::side_chat::SideChatParentRole;
 use serde_json::{json, Value};
 
 /// The runtime setting that makes a session a side chat, holding its main session's id.
@@ -29,6 +30,29 @@ pub(crate) fn parent_of(session: &Value) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
+}
+
+/// What a side chat's main session is: a coordinator, a coordinator's thread, or neither. The
+/// side chat's note says it is not that role (CDXC:SideChats 2026-12-13 in
+/// packages/gx-chat-core/src/composer/side_chat.rs).
+pub(crate) fn parent_role(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    parent_session_id: &str,
+) -> SideChatParentRole {
+    if matches!(
+        crate::coordinators::read_coordinator(db, project_id, parent_session_id),
+        Ok(Some(_))
+    ) {
+        SideChatParentRole::Coordinator
+    } else if matches!(
+        crate::coordinators::read_thread(db, project_id, parent_session_id),
+        Ok(Some(_))
+    ) {
+        SideChatParentRole::Thread
+    } else {
+        SideChatParentRole::Plain
+    }
 }
 
 /// A side chat's name: its first question, cut to fit a tab.
@@ -61,20 +85,6 @@ pub(crate) fn mark_fork_params(params: &mut Value, parent_session_id: &str, ques
             json!("applied"),
         );
         runtime.insert("titleSource".to_string(), json!("user"));
-        if runtime
-            .get(crate::acp::SESSION_NON_CLI_ACTIVE_KEY)
-            .and_then(Value::as_bool)
-            == Some(true)
-            || runtime
-                .get(crate::acp::SESSION_ACP_ACTIVE_KEY)
-                .and_then(Value::as_bool)
-                == Some(true)
-        {
-            runtime.insert(
-                crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
-                json!(crate::acp::AcpApprovalLevel::Ask.as_str()),
-            );
-        }
     }
     if let Some(launch) = params
         .get_mut("launchSettings")
@@ -109,24 +119,20 @@ fn auto_approve_flags(agent_id: &str) -> (&'static [&'static str], &'static [&'s
     }
 }
 
-/// What makes an agent ask before it edits, added after the flags above are gone. Agents without
-/// a permission mode (Pi, Empryo) start as they are; Grok Build and Copilot ask by default.
-fn ask_before_edits_flags(agent_id: &str) -> &'static str {
-    match agent_id {
-        "claude" | "openclaude" => "--permission-mode default",
-        "codex" => "-s workspace-write -a on-request",
-        _ => "",
-    }
-}
-
-/// CDXC:SideChats 2026-11-02 DECISION:
-/// User: a side chat starts in ask-before-edits (Claude Manual, Codex Ask for approval), whatever the main session runs in, because it works in the same folder while the main session may still be editing there. Accept-all is taken off the fork's command, then the agent's ask mode is added.
-pub(crate) fn ask_before_edits_command(command: &str, agent_id: &str) -> String {
-    let mut output = without_auto_approve(command, agent_id);
-    let ask = ask_before_edits_flags(agent_id);
-    if !ask.is_empty() {
+/// CDXC:SideChats 2026-12-14 DECISION:
+/// User (Q1504, "Same as the main chat"): a side chat runs with its main session's permissions, never more. It starts from the main session's own fork command and approval level, and when it wakes it keeps the permission flags it started with (`starting_permissions_command`), whatever the computer's or agent's setting says by then. Supersedes the 2026-11-02 rule that every side chat started in ask-before-edits, which made a coordinator's side chat ask about `git log` while the coordinator itself did not.
+/// `command` (a side chat's wake command) with the permission flags of `start_command` (the
+/// command it started with) in place of its own, so it never wakes with more than it started with.
+pub(crate) fn starting_permissions_command(
+    command: &str,
+    start_command: &str,
+    agent_id: &str,
+) -> String {
+    let (mut output, _) = split_auto_approve(command, agent_id);
+    let (_, flags) = split_auto_approve(start_command, agent_id);
+    for flag in flags {
         output.push(' ');
-        output.push_str(ask);
+        output.push_str(flag);
     }
     output
 }
@@ -135,6 +141,11 @@ pub(crate) fn ask_before_edits_command(command: &str, agent_id: &str) -> String 
 /// the rest kept exactly as written. A read-only coordinator thread
 /// (`coordinators::read_only_thread_command`) adds its own mode after it too.
 pub(crate) fn without_auto_approve(command: &str, agent_id: &str) -> String {
+    split_auto_approve(command, agent_id).0
+}
+
+/// `command` without its permission flags, and those flags (with their values) as written.
+fn split_auto_approve<'a>(command: &'a str, agent_id: &str) -> (String, Vec<&'a str>) {
     let (single, paired) = auto_approve_flags(agent_id);
     // Words with their byte ranges, so what is kept stays exactly as written (quoted paths with
     // spaces included).
@@ -163,7 +174,13 @@ pub(crate) fn without_auto_approve(command: &str, agent_id: &str) -> String {
         };
         if single.contains(&word) || single.iter().chain(paired).any(inline_value) {
             dropped[index] = true;
-        } else if paired.contains(&word) {
+        } else if paired.contains(&word)
+            // A side fork starts from its parent's resolved terminal command.
+            || (agent_id == "codex" && word == "-c"
+                && words.get(index + 1).is_some_and(|&(start, end)| {
+                    command[start..end].trim_matches('\'') == crate::connectors::CODEX_GBOT_CONNECTOR_APPROVAL
+                }))
+        {
             dropped[index] = true;
             if index + 1 < words.len() {
                 dropped[index + 1] = true;
@@ -173,13 +190,50 @@ pub(crate) fn without_auto_approve(command: &str, agent_id: &str) -> String {
         index += 1;
     }
     let mut output = String::with_capacity(command.len() + 40);
+    let mut flags = Vec::new();
     let mut cursor = 0;
     for ((start, end), drop) in words.iter().zip(&dropped) {
         if *drop {
             output.push_str(command[cursor..*start].trim_end());
             cursor = *end;
+            flags.push(&command[*start..*end]);
         }
     }
     output.push_str(&command[cursor..]);
-    output.trim().to_string()
+    (output.trim().to_string(), flags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::starting_permissions_command;
+
+    #[test]
+    fn a_side_chat_wakes_with_the_permissions_it_started_with() {
+        // Started from a main session in Bypass: wakes in Bypass even if the setting now says ask.
+        assert_eq!(
+            starting_permissions_command(
+                "claude --resume abc --permission-mode default",
+                "claude --resume main --fork-session --dangerously-skip-permissions",
+                "claude",
+            ),
+            "claude --resume abc --dangerously-skip-permissions"
+        );
+        // Started from a main session that asks: never wakes with more, whatever the setting.
+        assert_eq!(
+            starting_permissions_command(
+                "codex resume abc --yolo",
+                "codex fork main -s workspace-write -a on-request",
+                "codex",
+            ),
+            "codex resume abc -s workspace-write -a on-request"
+        );
+        assert_eq!(
+            starting_permissions_command(
+                "claude --resume abc --permission-mode auto",
+                "claude --resume main --fork-session",
+                "claude",
+            ),
+            "claude --resume abc"
+        );
+    }
 }

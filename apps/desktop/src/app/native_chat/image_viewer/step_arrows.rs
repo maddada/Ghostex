@@ -16,7 +16,6 @@ use gpui::{
     IntoElement, MouseMoveEvent, ParentElement as _, Pixels, StatefulInteractiveElement as _,
     Styled as _, canvas, div, px, svg,
 };
-use gpui_component::tooltip::Tooltip;
 use std::time::Duration;
 
 /// How close to a side the pointer has to come for that side's arrow to show.
@@ -120,7 +119,9 @@ impl ImageViewerWindow {
                 .when(p.light, |this| this.border_1().border_color(p.border))
                 .chat_cursor_pointer()
                 .hover(move |style| style.bg(surface_hover))
-                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(label).build(window, cx)
+                })
                 // The surround closes the viewer on a press; the arrow keeps it.
                 .on_mouse_down(
                     gpui::MouseButton::Left,

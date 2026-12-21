@@ -10,6 +10,7 @@
 //! shows, glyphs, tones and words), apps/desktop/src/app/gx_store/session_links.rs (what a click
 //! sends), apps/mobile/app/src/chat/native/sessionLinks.ts (the phone's copy of the row rule).
 
+use crate::app::link_menu::LinkMenuExt as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -52,7 +53,11 @@ pub(crate) fn ui_text_width(text_system: &WindowTextSystem, text: &str, size: f3
 /// How wide `session_link_chip_body` draws, unscaled: glyph, gap, label, and a PR's checks mark.
 fn link_chip_width(text_system: &WindowTextSystem, link: &SessionLink, text_size: f32) -> f32 {
     12.0 + 3.0
-        + ui_text_width(text_system, &link.label, text_size)
+        + ui_text_width(
+            text_system,
+            &crate::app::screenshot_mode::masked_string(link.label.clone()),
+            text_size,
+        )
         + if link.checks.is_some() {
             3.0 + 12.0
         } else {
@@ -159,7 +164,9 @@ pub(crate) fn session_link_chip_body(
             12.0 * scale,
             session_link_badge_color(tone),
         ))
-        .child(link.label.clone())
+        .child(crate::app::screenshot_mode::masked_string(
+            link.label.clone(),
+        ))
         .when_some(link.checks_mark(), |chip, (glyph, tone)| {
             chip.child(titlebar_svg_icon(
                 session_link_glyph_icon(glyph),
@@ -184,21 +191,29 @@ fn session_links_badge_body(
     more: usize,
     color: Hsla,
     dashed: bool,
+    watched: bool,
     scale: f32,
 ) -> gpui::Div {
-    let text = if more > 0 {
-        format!("{label}+")
-    } else {
-        label.to_string()
-    };
+    let label = crate::app::screenshot_mode::masked_string(label);
+    let text = if more > 0 { format!("{label}+") } else { label };
     if !dashed {
         return div()
             .flex()
             .flex_shrink_0()
             .items_center()
+            .gap(px(2.0 * scale))
             .text_size(px(super::threads::BADGE_TEXT_SIZE * scale))
             .text_color(color)
             .whitespace_nowrap()
+            // A watched link here: the links list's small eye (issue #1736), before the number so
+            // the right-aligned number stays where it was.
+            .when(watched, |badge| {
+                badge.child(titlebar_svg_icon(
+                    "titlebar/eye-filled.svg",
+                    10.0 * scale,
+                    color.opacity(0.8),
+                ))
+            })
             .child(text);
     }
     div()
@@ -212,7 +227,7 @@ fn session_links_badge_body(
         .border_1()
         .border_dashed()
         .border_color(color.opacity(0.45))
-        .text_size(px(10.5 * scale))
+        .text_size(px(11.0 * scale))
         .text_color(color)
         .child(titlebar_svg_icon("titlebar/link.svg", 10.0 * scale, color))
         .child(text)
@@ -261,7 +276,28 @@ fn offer_on_row(session: &NativeSidebarSession) -> bool {
         .is_some_and(|work| work.offer_cleanup && !super::work_chips::offer_in_banner(session))
 }
 
+/// Read the live flag even for cached rows and delayed hover callbacks. Keep the links
+/// themselves in the store for PR watches and cleanup, and for turning the flag back on.
+pub(crate) fn session_links_visible(is_coordinator: bool) -> bool {
+    !is_coordinator
+        || crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get(SessionLinksDisplay::COORDINATOR_KEY)
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+}
+
 impl GhostexGpuiApp {
+    pub(crate) fn session_links_hidden(&self, key: &ghostex_gx_core::SessionKey) -> bool {
+        self.gx_store
+            .core
+            .presentation()
+            .session(key)
+            .is_some_and(|session| {
+                !session_links_visible(session.coordinator_role.as_deref() == Some("coordinator"))
+            })
+    }
+
     /// A session's links as gxserver last published them.
     pub(crate) fn session_links_of(
         &self,
@@ -290,6 +326,9 @@ impl GhostexGpuiApp {
     /// Whether hovering `session` opens the floating Links card: it has links to show, or it is a
     /// coordinator with merged worktrees waiting in the pop-out.
     pub(crate) fn session_opens_links_card(&self, session: &NativeSidebarSession) -> bool {
+        if !session_links_visible(super::threads::is_coordinator(session)) {
+            return false;
+        }
         self.native_session_links_row(session).hover_card
             || session
                 .details
@@ -337,30 +376,22 @@ impl GhostexGpuiApp {
         let coordinator = super::threads::is_coordinator(session);
         let show_suggested_badge =
             !coordinator && !session.is_chief && !super::threads::is_coordinator_thread(session);
-        let mut row = links.row_for(
+        if !session_links_visible(coordinator) {
+            return SessionLinksRow::default();
+        }
+        links.row_for(
             self.native_session_links_display(),
             selected,
             show_suggested_badge,
-        );
-        // CDXC:SessionLinks 2026-12-01 DECISION: User, pointing at "#975" on a coordinator row:
-        // "pls don't show the linked linear or github etc issue here for coordinators", then
-        // Q5597 "hide-all": a coordinator row never shows its links in the sidebar. No badge
-        // (any tracker, "+N" too) and no links line under the title (Always, Selected session,
-        // Open work only, pinned links included); its computer icon, workers count and status
-        // dot stay, hovering it still opens the links card, and its threads and ordinary
-        // sessions keep their badge and line.
-        if coordinator {
-            row.badge = None;
-            row.line.clear();
-        }
-        row
+        )
     }
 
     /// How many lines the row draws under its title line: its worktree's branch
     /// (threads.rs `worktree_branch_line`) and its links line. A row waiting on a merged PR's
     /// Clean up / Keep draws no links line (`render_native_session_link_line`).
     pub(crate) fn native_session_extra_lines(&self, session: &NativeSidebarSession) -> u8 {
-        let branch = super::threads::worktree_branch_label(session).is_some();
+        let branch = super::threads::worktree_branch_label(session).is_some()
+            || super::threads::thread_project_label(session).is_some();
         let links =
             !offer_on_row(session) && !self.native_session_links_row(session).line.is_empty();
         u8::from(branch) + u8::from(links)
@@ -389,6 +420,7 @@ impl GhostexGpuiApp {
             badge.more,
             color,
             badge.suggested,
+            badge.watched,
             appearance.scale,
         );
         Some(if badge.suggested {
@@ -497,6 +529,7 @@ impl GhostexGpuiApp {
                 .id(format!("native-session-link-{index}-{session_id}"))
                 .role(gpui::Role::Link)
                 .aria_label(link.summary())
+                .link_menu(link.url.clone())
                 .when_some(click, |chip, click| {
                     chip.cursor_pointer()
                         .hover(move |style| {

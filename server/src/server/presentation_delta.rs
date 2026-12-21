@@ -1,7 +1,120 @@
 use super::*;
+use crate::domain::repository::project::{PROJECT_CHANGED_DURING_UPDATE, PROJECT_UPDATE_ATTEMPTS};
+use crate::domain::DomainResult;
 use crate::session_chat_follower::{
     stop_session_chat_follower, sync_session_chat_follower_for_session,
 };
+use crate::sidebar_hud::SidebarAgentRosterUpdate;
+
+/// CDXC:AgentLauncher 2026-12-21 WHY:
+/// Even a pin moves projectsRevision. Rebuild from the original request after a miss,
+/// including the confirmation and any deferred cleanup. Compare with the first read
+/// on every retry so intervening edits never become the baseline for our own write.
+pub(crate) fn save_agent_roster<T>(
+    state: &AppState,
+    repository: &DomainRepository<'_>,
+    prepare: impl Fn(&[Value]) -> DomainResult<T>,
+    roster: impl Fn(&T) -> Option<&SidebarAgentRosterUpdate>,
+    can_retry: impl Fn(&[Value], &[Value]) -> bool,
+) -> DomainResult<T> {
+    let mut original = None;
+    for _ in 0..PROJECT_UPDATE_ATTEMPTS {
+        let revision = repository.projects_revision()?;
+        let projects = repository.sidebar_projects()?;
+        if original
+            .as_deref()
+            .is_some_and(|first| !can_retry(first, &projects))
+        {
+            break;
+        }
+        let mutation = prepare(&projects)?;
+        let Some(update) = roster(&mutation) else {
+            // A sidebar command or a sync whose keys already match.
+            return Ok(mutation);
+        };
+        if try_save_agent_roster(state, repository, &revision, &projects, update)? {
+            return Ok(mutation);
+        }
+        original.get_or_insert(projects);
+    }
+    Err(DomainStateError {
+        code: "conflict",
+        message: PROJECT_CHANGED_DURING_UPDATE.to_string(),
+    })
+}
+
+/// One shared Settings or sync edit. Only visible projects need a delta. A parked
+/// project already has no row in clients and will publish its new settings on restore.
+/// Reserve the revisions with the write so a failed save publishes nothing.
+fn try_save_agent_roster(
+    state: &AppState,
+    repository: &DomainRepository<'_>,
+    revision: &str,
+    projects: &[Value],
+    roster: &SidebarAgentRosterUpdate,
+) -> DomainResult<bool> {
+    use crate::domain::sql_error;
+    let db = repository.connection();
+    let _event_sequence = lock_presentation_event_sequence(state)?;
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql_error)?;
+    let Some(changed) = repository.update_agent_roster(revision, &roster.agents, &roster.order)?
+    else {
+        tx.rollback().map_err(sql_error)?;
+        return Ok(false);
+    };
+    let mut events = Vec::new();
+    for project in projects
+        .iter()
+        .filter(|p| crate::presentation::should_include_presentation_project(p))
+    {
+        let id = value_text(project, "projectId")?;
+        if !changed.contains(&id) {
+            continue;
+        }
+        // Roster edits cannot change a project's path, icon or visibility. No first-sighting
+        // probes or live activity banner refresh are needed.
+        events.push(project_delta_event(
+            state,
+            db,
+            repository,
+            &id,
+            "projectUpdated",
+        )?);
+    }
+    if events.is_empty() && !changed.is_empty() {
+        // Only parked copies changed, but one of them may have supplied the old HUD.
+        events.push(json!({
+            "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+            "revision": increment_presentation_revision(db)?,
+            "serverId": state.metadata.server_id,
+            "type": "globalSidebarCommandsChanged",
+        }));
+    }
+    tx.commit().map_err(sql_error)?;
+    for event in events {
+        state.event_hub.broadcast(event);
+    }
+    Ok(true)
+}
+
+/// Build under the presentation sequencer. Publish only after any transaction commits.
+fn project_delta_event(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    delta_type: &str,
+) -> std::result::Result<Value, DomainStateError> {
+    let delta = build_presentation_project_delta(repository, project_id, delta_type)?;
+    Ok(json!({
+        "delta": delta,
+        "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+        "revision": increment_presentation_revision(db)?,
+        "serverId": state.metadata.server_id,
+        "type": "presentationDelta",
+    }))
+}
 
 pub(crate) fn schedule_presentation_project_delta(
     state: &AppState,
@@ -46,21 +159,15 @@ pub(crate) fn schedule_presentation_project_delta(
         project_icon::ensure_published_project_icon_probed(&project);
         // A new project reaches the sidebar with its repos already on it (multi_repo/cache.rs).
         if crate::presentation::should_include_presentation_project(&project) {
-            if let Some(path) = project.get("path").and_then(Value::as_str) {
-                crate::multi_repo::cache::ensure(path);
+            if let Some(key) = crate::multi_repo::extras::repo_key(&project) {
+                crate::multi_repo::cache::ensure(&key);
             }
         }
     }
     let _event_sequence = lock_presentation_event_sequence(state)?;
-    let delta = build_presentation_project_delta(repository, project_id, delta_type)?;
-    let revision = increment_presentation_revision(db)?;
-    state.event_hub.broadcast(json!({
-        "delta": delta,
-        "protocolVersion": GXSERVER_PROTOCOL_VERSION,
-        "revision": revision,
-        "serverId": state.metadata.server_id.clone(),
-        "type": "presentationDelta",
-    }));
+    state.event_hub.broadcast(project_delta_event(
+        state, db, repository, project_id, delta_type,
+    )?);
     // A project's name or visibility is part of what a phone's banner shows.
     state.live_activity.poke();
     Ok(())
@@ -105,6 +212,7 @@ pub(crate) fn schedule_presentation_session_delta(
     }
     // A session's change may change what a phone's Lock Screen banner shows; the worker reads it soon.
     state.live_activity.poke();
+    crate::chat_search::notify_dirty();
     match repository.get_session(project_id, session_id) {
         Ok(Some(session)) => {
             sync_zmx_title_observer_for_session(state, &session, "presentation-session-delta");
@@ -202,7 +310,171 @@ pub(crate) fn read_presentation_snapshot_in_sequence(
         sessions,
     )?;
     crate::extensions::ext_api::insert_extension_panels_presentation_payload(&mut snapshot, state);
+    crate::extensions::script::service::insert_chat_extensions_presentation_payload(
+        &mut snapshot,
+        state,
+    );
     Ok(snapshot)
+}
+
+pub(crate) fn read_sessions_only_presentation_snapshot_in_sequence(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    server_id: &str,
+    sessions: Vec<Value>,
+) -> std::result::Result<Value, DomainStateError> {
+    let sidebar_v2_selected = session_lifecycle::read_sidebar_v2_selected(&state.paths);
+    let _event_sequence = lock_presentation_event_sequence(state)?;
+    crate::presentation::read_sessions_only_presentation_snapshot(
+        db,
+        server_id,
+        sidebar_v2_selected,
+        sessions,
+    )
+}
+
+/// Reads SQLite's `PRAGMA data_version` so callers can prove no other connection committed between
+/// a pre-sequencer session read and acquiring `presentation_event_sequence`.
+pub(crate) fn read_db_data_version(db: &rusqlite::Connection) -> Option<i64> {
+    db.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+        .ok()
+}
+
+/// Fast-path lookup into the in-memory presentation snapshot cache without acquiring
+/// `list_presentation_sessions()` first; caller must still hold `lock_presentation_event_sequence`.
+pub(crate) fn try_get_cached_full_presentation_snapshot_in_sequence(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    server_id: &str,
+) -> std::result::Result<
+    Option<Arc<crate::presentation::CachedPresentationSnapshot>>,
+    DomainStateError,
+> {
+    let auto_settle_after_days = session_lifecycle::read_sweep_auto_settle_after_days(&state.paths);
+    let sidebar_v2_selected = session_lifecycle::read_sidebar_v2_selected(&state.paths);
+    let sidebar_spaces_enabled = crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths);
+    let _event_sequence = lock_presentation_event_sequence(state)?;
+    let revision = crate::presentation::read_presentation_revision(db)?;
+    let cache_key = crate::presentation::presentation_snapshot_cache_key(
+        db,
+        server_id,
+        revision,
+        auto_settle_after_days,
+        sidebar_v2_selected,
+        sidebar_spaces_enabled,
+        state.event_hub.presentation_change_count(),
+    );
+    Ok(cache_key
+        .as_ref()
+        .and_then(crate::presentation::get_cached_presentation_snapshot))
+}
+
+/// Reads a full presentation snapshot from the in-memory revision cache or builds and caches it.
+///
+/// Caller MUST hold `lock_presentation_event_sequence(state)` across this call (and, for
+/// WebSocket delivery, until the frame is enqueued) so revision and broadcast order stay aligned.
+/// When `prefetched` supplies `(revision_before, data_version_before, total_changes_before, sessions)`
+/// read on the same connection with no local mutations, it is reused on a cache miss only if
+/// `revision`, `PRAGMA data_version` (other connections), and `db.total_changes()` (this
+/// connection, e.g. same-connection repair marker writes) all still match inside the sequencer;
+/// otherwise sessions are re-read cleanly.
+pub(crate) fn read_or_build_cached_full_presentation_snapshot_locked(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    server_id: &str,
+) -> std::result::Result<Arc<crate::presentation::CachedPresentationSnapshot>, DomainStateError> {
+    read_or_build_cached_full_presentation_snapshot_with_prefetched_locked(
+        state, db, server_id, None,
+    )
+}
+
+fn read_or_build_cached_full_presentation_snapshot_with_prefetched_locked(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    server_id: &str,
+    prefetched: Option<(i64, Option<i64>, u64, Vec<Value>)>,
+) -> std::result::Result<Arc<crate::presentation::CachedPresentationSnapshot>, DomainStateError> {
+    let auto_settle_after_days = session_lifecycle::read_sweep_auto_settle_after_days(&state.paths);
+    let sidebar_v2_selected = session_lifecycle::read_sidebar_v2_selected(&state.paths);
+    let sidebar_spaces_enabled = crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths);
+    let revision = crate::presentation::read_presentation_revision(db)?;
+    let cache_key = crate::presentation::presentation_snapshot_cache_key(
+        db,
+        server_id,
+        revision,
+        auto_settle_after_days,
+        sidebar_v2_selected,
+        sidebar_spaces_enabled,
+        state.event_hub.presentation_change_count(),
+    );
+    if let Some(cached) = cache_key
+        .as_ref()
+        .and_then(crate::presentation::get_cached_presentation_snapshot)
+    {
+        return Ok(cached);
+    }
+    let sessions = match prefetched {
+        Some((rev_before, Some(dv_before), changes_before, sessions))
+            if rev_before == revision
+                && read_db_data_version(db) == Some(dv_before)
+                && db.total_changes() == changes_before =>
+        {
+            sessions
+        }
+        _ => DomainRepository::new(db, server_id).list_presentation_sessions()?,
+    };
+    let mut snapshot = read_presentation_snapshot(
+        db,
+        server_id,
+        auto_settle_after_days,
+        sidebar_v2_selected,
+        sidebar_spaces_enabled,
+        sessions,
+    )?;
+    crate::extensions::ext_api::insert_extension_panels_presentation_payload(&mut snapshot, state);
+    crate::extensions::script::service::insert_chat_extensions_presentation_payload(
+        &mut snapshot,
+        state,
+    );
+    let cached = match cache_key {
+        Some(key) => crate::presentation::put_cached_presentation_snapshot(key, snapshot),
+        None => Arc::new(crate::presentation::CachedPresentationSnapshot::new(
+            snapshot,
+        )),
+    };
+    Ok(cached)
+}
+
+pub(crate) fn read_cached_full_presentation_snapshot_in_sequence(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    server_id: &str,
+) -> std::result::Result<Arc<crate::presentation::CachedPresentationSnapshot>, DomainStateError> {
+    let _event_sequence = lock_presentation_event_sequence(state)?;
+    read_or_build_cached_full_presentation_snapshot_locked(state, db, server_id)
+}
+
+pub(crate) fn read_cached_full_presentation_snapshot_in_sequence_with_prefetched(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    server_id: &str,
+    prefetched: Option<(i64, Option<i64>, u64, Vec<Value>)>,
+) -> std::result::Result<Arc<crate::presentation::CachedPresentationSnapshot>, DomainStateError> {
+    let _event_sequence = lock_presentation_event_sequence(state)?;
+    read_or_build_cached_full_presentation_snapshot_with_prefetched_locked(
+        state, db, server_id, prefetched,
+    )
+}
+
+pub(crate) fn warm_presentation_snapshot_cache(state: &AppState) {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let _ = read_cached_full_presentation_snapshot_in_sequence(
+        state,
+        &db,
+        state.metadata.server_id.as_str(),
+    );
 }
 
 pub(crate) fn schedule_stale_activity_presentation_refresh(
@@ -286,7 +558,6 @@ pub(crate) fn sync_zmx_title_observers_for_all_sessions(state: &AppState, reason
         }
         sync_zmx_title_observer_for_session(state, &session, reason);
     }
-    stop_zmx_title_observers_for_stopped_sessions(state, &db, reason);
     let existing_keys = state
         .zmx_title_observers
         .lock()
@@ -297,32 +568,9 @@ pub(crate) fn sync_zmx_title_observers_for_all_sessions(state: &AppState, reason
             stop_zmx_title_observer_by_key(state, &key, "session-no-longer-observable");
         }
     }
-}
-
-/// What `sync_zmx_title_observer_for_session` does for a closed row, which is never observable,
-/// visiting each closed row by its ids instead of hydrating it.
-fn stop_zmx_title_observers_for_stopped_sessions(
-    state: &AppState,
-    db: &rusqlite::Connection,
-    reason: &str,
-) {
-    let Ok(mut statement) =
-        db.prepare("SELECT projectId, sessionId FROM sessions WHERE lifecycleState = 'stopped'")
-    else {
-        return;
-    };
-    let Ok(rows) = statement.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    }) else {
-        return;
-    };
-    for (project_id, session_id) in rows.flatten() {
-        // `read_session_text` skips a blank id, and so does the hydrated walk.
-        if project_id.trim().is_empty() || session_id.trim().is_empty() {
-            continue;
-        }
-        stop_zmx_title_observer(state, project_id.trim(), session_id.trim(), reason);
-    }
+    // Clear any program-status entries for sessions that are stopped or no longer observable
+    // directly from memory instead of scanning every stopped row in SQLite.
+    crate::program_status::forget_program_status_except(&desired_keys);
 }
 
 pub(crate) fn sync_zmx_title_observer_for_session(state: &AppState, session: &Value, reason: &str) {
@@ -399,6 +647,181 @@ pub(crate) fn stop_all_zmx_title_observers(state: &AppState) {
 
 pub(crate) const ZMX_TITLE_OBSERVER_HEALTHY_WATCH_DURATION: Duration = Duration::from_secs(5);
 
+async fn handle_program_status_observation(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    program_status: crate::program_status::ProgramStatusLine,
+) {
+    // Off the async worker: ending a Claude turn can wait for its transcript
+    // (program_status/command_turn.rs). Awaited, so frames stay in order.
+    let (state, project_id, session_id) = (
+        state.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::program_status::ingest_program_status_line(
+            &state,
+            &project_id,
+            &session_id,
+            program_status,
+        );
+    })
+    .await;
+}
+
+async fn handle_zmx_title_observation(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+) {
+    crate::hookless_activity::observe_opencode_terminal_title(project_id, session_id, title);
+    let should_probe_identity = ingest_zmx_title_observation(state, project_id, session_id, title);
+    if should_probe_identity {
+        /*
+        CDXC:SessionIdentity 2026-08-16:
+        A terminal-button row starts without agent identity.
+        Supported CLIs announce themselves through the zmx
+        title stream that gxserver already watches; use that
+        event to run one targeted foreground-process repair
+        off the async worker. This avoids a permanent `ps`
+        poll while still publishing the canonical identity
+        delta as soon as Codex (or another recognized CLI)
+        starts in an existing terminal.
+        */
+        let probe_state = state.clone();
+        let probe_project_id = project_id.to_string();
+        let probe_session_id = session_id.to_string();
+        let _ = tokio::task::spawn_blocking(move || {
+            sync_title_signaled_zmx_process_identity(
+                &probe_state,
+                &probe_project_id,
+                &probe_session_id,
+            )
+        })
+        .await;
+    }
+}
+
+#[cfg(unix)]
+pub(crate) async fn run_zmx_title_observer(
+    state: AppState,
+    project_id: String,
+    session_id: String,
+    zmx_name: String,
+) {
+    use crate::zmx::ipc_frame::{
+        parse_zmx_ipc_header, zmx_ipc_header, ZMX_IPC_HEADER_BYTES, ZMX_IPC_INFO_BYTES,
+        ZMX_IPC_TAG_INFO, ZMX_IPC_TAG_PROGRAM_STATUS, ZMX_IPC_TAG_PROGRAM_STATUS_SUBSCRIBE,
+        ZMX_IPC_TAG_TITLE_OBSERVED, ZMX_IPC_TAG_TITLE_SUBSCRIBE,
+    };
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let mut subscribe_packet = [0_u8; ZMX_IPC_HEADER_BYTES * 3];
+    subscribe_packet[0..ZMX_IPC_HEADER_BYTES]
+        .copy_from_slice(&zmx_ipc_header(ZMX_IPC_TAG_TITLE_SUBSCRIBE, 0));
+    subscribe_packet[ZMX_IPC_HEADER_BYTES..ZMX_IPC_HEADER_BYTES * 2]
+        .copy_from_slice(&zmx_ipc_header(ZMX_IPC_TAG_PROGRAM_STATUS_SUBSCRIBE, 0));
+    subscribe_packet[ZMX_IPC_HEADER_BYTES * 2..ZMX_IPC_HEADER_BYTES * 3]
+        .copy_from_slice(&zmx_ipc_header(ZMX_IPC_TAG_INFO, 0));
+
+    let mut failure_count = 0usize;
+    let mut header = [0_u8; ZMX_IPC_HEADER_BYTES];
+    let mut payload = Vec::new();
+    loop {
+        let socket_path = crate::zmx::zmx_session_socket_path(&zmx_name);
+        let mut stream = match tokio::net::UnixStream::connect(&socket_path).await {
+            Ok(stream) => stream,
+            Err(_) => {
+                failure_count += 1;
+                delay_zmx_title_observer_retry(failure_count).await;
+                continue;
+            }
+        };
+        if stream.write_all(&subscribe_packet).await.is_err() {
+            failure_count += 1;
+            delay_zmx_title_observer_retry(failure_count).await;
+            continue;
+        }
+        let watch_started_at = Instant::now();
+        let mut observed_output = false;
+        let mut program_status_known = false;
+        loop {
+            if stream.read_exact(&mut header).await.is_err() {
+                break;
+            }
+            let Ok((tag, payload_len)) = parse_zmx_ipc_header(&header) else {
+                break;
+            };
+            payload.resize(payload_len, 0);
+            if payload_len > 0 && stream.read_exact(&mut payload).await.is_err() {
+                break;
+            }
+            match tag {
+                ZMX_IPC_TAG_TITLE_OBSERVED => {
+                    observed_output = true;
+                    if let Ok(raw) = std::str::from_utf8(&payload) {
+                        let title = raw.trim();
+                        if !title.is_empty() {
+                            handle_zmx_title_observation(&state, &project_id, &session_id, title)
+                                .await;
+                        }
+                    }
+                }
+                ZMX_IPC_TAG_PROGRAM_STATUS => {
+                    observed_output = true;
+                    program_status_known = true;
+                    if let Some(program_status) =
+                        crate::program_status::parse_program_status_payload(&payload)
+                    {
+                        handle_program_status_observation(
+                            &state,
+                            &project_id,
+                            &session_id,
+                            program_status,
+                        )
+                        .await;
+                    }
+                }
+                ZMX_IPC_TAG_INFO => {
+                    if payload.len() != ZMX_IPC_INFO_BYTES {
+                        break;
+                    }
+                    if !program_status_known {
+                        observed_output = true;
+                        program_status_known = true;
+                        handle_program_status_observation(
+                            &state,
+                            &project_id,
+                            &session_id,
+                            crate::program_status::ProgramStatusLine::Unsupported,
+                        )
+                        .await;
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Release oversized scratch buffers between reconnects.
+        if payload.capacity() > 4096 {
+            payload = Vec::new();
+        }
+        // The daemon is gone or the watch broke; a new watch starts from the
+        // daemon's own snapshot.
+        crate::program_status::end_program_status_watch(&state, &project_id, &session_id);
+        if observed_output
+            || watch_started_at.elapsed() >= ZMX_TITLE_OBSERVER_HEALTHY_WATCH_DURATION
+        {
+            failure_count = 0;
+        }
+        failure_count += 1;
+        delay_zmx_title_observer_retry(failure_count).await;
+    }
+}
+
+#[cfg(not(unix))]
 pub(crate) async fn run_zmx_title_observer(
     state: AppState,
     project_id: String,
@@ -407,7 +830,7 @@ pub(crate) async fn run_zmx_title_observer(
 ) {
     let mut failure_count = 0usize;
     loop {
-        let zmx = match require_bundled_zmx() {
+        let zmx = match crate::toolchain::require_bundled_zmx() {
             Ok(zmx) => zmx,
             Err(_) => {
                 failure_count += 1;
@@ -461,54 +884,18 @@ pub(crate) async fn run_zmx_title_observer(
                     if let Some(program_status) =
                         crate::program_status::parse_program_status_line(&line)
                     {
-                        // Off the async worker: ending a Claude turn can wait for its
-                        // transcript (program_status/command_turn.rs). Awaited, so lines stay in
-                        // order.
-                        let (state, project_id, session_id) =
-                            (state.clone(), project_id.clone(), session_id.clone());
-                        let _ = tokio::task::spawn_blocking(move || {
-                            crate::program_status::ingest_program_status_line(
-                                &state,
-                                &project_id,
-                                &session_id,
-                                program_status,
-                            );
-                        })
+                        handle_program_status_observation(
+                            &state,
+                            &project_id,
+                            &session_id,
+                            program_status,
+                        )
                         .await;
                         continue;
                     }
                     if let Some(title) = parse_zmx_title_line(&line) {
-                        crate::hookless_activity::observe_opencode_terminal_title(
-                            &project_id,
-                            &session_id,
-                            &title,
-                        );
-                        let should_probe_identity =
-                            ingest_zmx_title_observation(&state, &project_id, &session_id, &title);
-                        if should_probe_identity {
-                            /*
-                            CDXC:SessionIdentity 2026-08-16:
-                            A terminal-button row starts without agent identity.
-                            Supported CLIs announce themselves through the zmx
-                            title stream that gxserver already watches; use that
-                            event to run one targeted foreground-process repair
-                            off the async worker. This avoids a permanent `ps`
-                            poll while still publishing the canonical identity
-                            delta as soon as Codex (or another recognized CLI)
-                            starts in an existing terminal.
-                            */
-                            let probe_state = state.clone();
-                            let probe_project_id = project_id.clone();
-                            let probe_session_id = session_id.clone();
-                            let _ = tokio::task::spawn_blocking(move || {
-                                sync_title_signaled_zmx_process_identity(
-                                    &probe_state,
-                                    &probe_project_id,
-                                    &probe_session_id,
-                                )
-                            })
+                        handle_zmx_title_observation(&state, &project_id, &session_id, &title)
                             .await;
-                        }
                     }
                 }
                 Ok(None) => break,
@@ -537,6 +924,7 @@ const ZMX_TITLE_OBSERVER_RETRY_DELAYS_MS: [u64; 6] = [250, 500, 1_000, 2_000, 5_
 
 /// CDXC:SessionTitles 2026-10-06 WHY:
 /// While Windows shuts down, every watcher exits and its replacement can no longer load (0xc0000142, user32 cannot reach the closing desktop). That is not a watch that ended, so the 250 ms retry ladder only kept starting processes that could not run. A watcher Windows could not load waits the longest retry delay instead.
+#[cfg_attr(unix, allow(dead_code))]
 fn zmx_title_watcher_failed_to_load(status: Option<std::process::ExitStatus>) -> bool {
     const LOADER_FAILURES: [u32; 5] = [
         0xC000_0142, // STATUS_DLL_INIT_FAILED

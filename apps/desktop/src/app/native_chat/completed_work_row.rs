@@ -64,7 +64,7 @@ pub(super) struct WorkTail<'a> {
     pub gbot_cards: &'a [Value],
     pub workflows: &'a [Value],
     pub plans: &'a [Value],
-    pub final_message: Option<&'a Value>,
+    pub final_message: Option<&'a ProjectedMessage>,
 }
 
 /// A finished turn's messages and answers that fold into its row (gx-chat-core `folded_cards.rs`),
@@ -186,7 +186,7 @@ impl NativeChatView {
                 gbot_cards,
                 workflows,
                 plans,
-                final_message: final_message.as_deref(),
+                final_message: final_message.as_ref(),
             };
             let log = self.opened_log(item, &id, &folded, p, window, cx);
             return self.flat_turn_row(look, log.unwrap_or_default(), tail, p, window, cx);
@@ -237,7 +237,7 @@ impl NativeChatView {
                 gbot_cards,
                 workflows,
                 plans,
-                final_message: final_message.as_deref(),
+                final_message: final_message.as_ref(),
             },
             p,
             window,
@@ -552,22 +552,45 @@ impl NativeChatView {
                     .child(self.stat_pills(id, &stats, p, cx))
                     .when(expandable, |row| {
                         let id = id.to_string();
-                        let action = deferred
-                            .as_ref()
-                            .filter(|work| work.is_object())
-                            .map(|work| json!({"type":"loadWork","id":turn,"work":work}));
+                        let turn_id = turn.clone();
+                        let has_deferred = deferred.as_ref().is_some_and(Value::is_object);
+                        let in_subagent = self.in_subagent;
+                        let disclosure_row = self.current_disclosure_row();
                         row.chat_cursor_pointer()
+                            .map(|header| super::cards::header_corners(header, p))
                             .hover(|style| style.bg(card_hover_fill(p)))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.anchor_disclosure_toggle(&id, !expanded);
+                                this.anchor_disclosure_toggle(
+                                    &id,
+                                    !expanded,
+                                    disclosure_row
+                                        .map(super::disclosure_anchor::DisclosureScope::Row),
+                                );
                                 if expanded {
                                     this.expanded.remove(&id);
                                     this.collapsed.insert(id.clone());
                                 } else {
                                     this.collapsed.remove(&id);
                                     this.expanded.insert(id.clone());
-                                    if let Some(action) = &action {
-                                        this.invoke(action.clone(), cx);
+                                    if has_deferred {
+                                        let items = if in_subagent {
+                                            &this.subagent_items
+                                        } else {
+                                            &this.items
+                                        };
+                                        let action = items.iter().find_map(|item| match item {
+                                            TranscriptItem::CompletedWork {
+                                                id: item_id,
+                                                deferred: Some(work),
+                                                ..
+                                            } if *item_id == turn_id && work.is_object() => Some(
+                                                json!({"type":"loadWork","id":turn_id,"work":work}),
+                                            ),
+                                            _ => None,
+                                        });
+                                        if let Some(action) = action {
+                                            this.invoke(action, cx);
+                                        }
                                     }
                                 }
                                 cx.notify();
@@ -603,6 +626,9 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         use super::pills_strip::{PILL_GAP, plan_strip};
+        if stats.is_empty() {
+            return div().flex_1().min_w_0().into_any_element();
+        }
         let s = p.scale;
         let card = &*SINGLE_LINE_CARD;
         let icon = stat_icon;
@@ -615,23 +641,22 @@ impl NativeChatView {
         };
         // Every label opens with its count ("7 tool calls"), which is all a short pill keeps.
         let short = |label: &str| label.split(' ').next().unwrap_or(label).to_string();
+        let size = card.pill_text_size();
+        let width = |label: &str, with_icon: bool| {
+            card.pill_width(with_icon, text_width(label, size, p, cx))
+        };
+        let pill_widths: Vec<(f32, f32)> = stats
+            .iter()
+            .map(|(_, label)| (width(label, true), width(&short(label), true)))
+            .collect();
+        let overflow = width(&format!("+{}", stats.len()), false);
         let room = self.stat_room.borrow().get(id).copied();
-        let (hidden, collapsed) = match room {
-            Some(room) => {
-                let size = card.pill_text_size();
-                let width = |label: &str, with_icon: bool| {
-                    card.pill_width(with_icon, text_width(label, size, p, cx))
-                };
-                let pills: Vec<(f32, f32)> = stats
-                    .iter()
-                    .map(|(_, label)| (width(label, true), width(&short(label), true)))
-                    .collect();
-                let overflow = width(&format!("+{}", stats.len()), false);
-                plan_strip(room, &[], &pills, overflow, PILL_GAP)
-            }
+        let drawn_fit = match room {
+            Some(room) => plan_strip(room, &[], &pill_widths, overflow, PILL_GAP),
             // Not painted yet: everything whole, cut at the edge for one frame.
             None => (0, 0),
         };
+        let (hidden, collapsed) = drawn_fit;
         let visible = stats.len() - hidden;
         let mut pills: Vec<AnyElement> = stats[..visible]
             .iter()
@@ -654,7 +679,14 @@ impl NativeChatView {
         }
         let rooms = self.stat_room.clone();
         let key = id.to_string();
-        let chat = cx.entity_id();
+        let notify_target = if !self.in_subagent {
+            self.transcript_host
+                .as_ref()
+                .map(|host| host.entity_id())
+                .unwrap_or_else(|| cx.entity_id())
+        } else {
+            cx.entity_id()
+        };
         div()
             .relative()
             .flex()
@@ -672,7 +704,10 @@ impl NativeChatView {
                         let mut rooms = rooms.borrow_mut();
                         if rooms.get(&key).is_none_or(|was| (was - room).abs() > 0.5) {
                             rooms.insert(key.clone(), room);
-                            cx.notify(chat);
+                            let next = plan_strip(room, &[], &pill_widths, overflow, PILL_GAP);
+                            if next != drawn_fit {
+                                cx.notify(notify_target);
+                            }
                         }
                     },
                     |_, _, _, _| {},

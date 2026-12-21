@@ -300,12 +300,25 @@ async fn forward_remote_pages(
     .unwrap_or((text, None))
 }
 
+/// Idle-cue watch for a remote thread whose last turn ended with an unfinished cue
+/// (`classify_remote_idle_cue`, W181 Q1119 `remote-recovery-parity`).
+#[derive(Clone, Debug)]
+pub(super) struct RemoteIdleWatch {
+    pub(super) since: i64,
+    pub(super) cue: &'static str,
+    pub(super) reported_rounds: u32,
+}
+
 #[derive(Default)]
 pub(super) struct RemoteSupervisorMemory {
     pub(super) not_working_since: HashMap<RemoteThreadKey, i64>,
     pub(super) in_flight: HashSet<RemoteThreadKey>,
     /// Each working thread's output clock (coordinators/remote_stall.rs).
     pub(super) stalls: HashMap<RemoteThreadKey, RemoteStallWatch>,
+    /// Idle-cue watches for remote threads that stopped mid-task (parity with local `IdleWatch`).
+    pub(super) remote_idles: HashMap<RemoteThreadKey, RemoteIdleWatch>,
+    /// Per-coordinator backoff `(failures, retry_after_ms)` after failed remote report sends.
+    pub(super) retry_after: HashMap<(String, String), (u32, i64)>,
     /// When an idle thread's queue there was last read for messages it marked Not sent
     /// (coordinators/remote_undelivered.rs).
     pub(super) queue_checked_at: HashMap<RemoteThreadKey, i64>,
@@ -332,6 +345,13 @@ pub(super) enum RemoteReport {
     TurnEnded {
         due: RemoteStallDue,
     },
+    /// Idle after saying it was waiting or carrying on: round 1 nudges (if `auto_heal`), round 2+
+    /// wakes the coordinator.
+    IdleCue {
+        round: u32,
+        since: i64,
+        cue: &'static str,
+    },
     /// One or more messages its coordinator sent that the other computer's queue marked Not sent,
     /// coalesced into a single report per thread.
     Undelivered(Vec<RemoteUndelivered>),
@@ -345,8 +365,24 @@ pub(super) struct PendingRemoteReport {
     marker: Option<i64>,
 }
 
+struct ComputerPollGuard {
+    in_flight: Arc<Mutex<HashSet<String>>>,
+    server_id: String,
+}
+
+impl Drop for ComputerPollGuard {
+    fn drop(&mut self) {
+        let mut guard = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(&self.server_id);
+    }
+}
+
 pub(crate) fn start_coordinator_remote_runtime(state: Arc<AppState>) {
     let memory = Arc::new(Mutex::new(RemoteSupervisorMemory::default()));
+    let polling_computers: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         let mut clock = crate::ticks::steady_interval(TICK);
@@ -355,13 +391,47 @@ pub(crate) fn start_coordinator_remote_runtime(state: Arc<AppState>) {
                 _ = shutdown.recv() => break,
                 _ = clock.tick() => {}
             }
-            let ticking = state.clone();
-            let ticking_memory = memory.clone();
-            let reports = tokio::task::spawn_blocking(move || tick(&ticking, &ticking_memory))
-                .await
-                .unwrap_or_default();
-            for report in reports {
-                tokio::spawn(deliver(state.clone(), memory.clone(), report));
+            let listing_state = state.clone();
+            let by_computer = tokio::task::spawn_blocking(move || {
+                open_remote_threads_by_computer(&listing_state)
+            })
+            .await
+            .unwrap_or_default();
+            for (server_id, threads) in by_computer {
+                let admitted = {
+                    let mut in_flight = polling_computers
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    in_flight.insert(server_id.clone())
+                };
+                if !admitted {
+                    continue;
+                }
+                let poll_guard = ComputerPollGuard {
+                    in_flight: polling_computers.clone(),
+                    server_id: server_id.clone(),
+                };
+                let task_state = state.clone();
+                let task_memory = memory.clone();
+                tokio::spawn(async move {
+                    let _guard = poll_guard;
+                    let ticking_state = task_state.clone();
+                    let ticking_memory = task_memory.clone();
+                    let reports = tokio::task::spawn_blocking(move || {
+                        tick_computer(
+                            &ticking_state,
+                            &ticking_memory,
+                            &server_id,
+                            threads,
+                            now_ms(),
+                        )
+                    })
+                    .await
+                    .unwrap_or_default();
+                    for report in reports {
+                        tokio::spawn(deliver(task_state.clone(), task_memory.clone(), report));
+                    }
+                });
             }
         }
     });
@@ -371,6 +441,43 @@ pub(crate) fn remote_rpc(computer: &ConnectedComputer, path: &str, params: Value
     remote_rpc_response(computer, path, params, false)
         .filter(|(status, _)| status.is_success())
         .and_then(|(_, envelope)| envelope.get("result").cloned())
+}
+
+/// Best-effort peer sync after a remote thread moves from one local coordinator to another.
+/// Returns `true` when the remote computer answered OK (updated or already pointing at the new
+/// coordinator), and `false` cleanly when offline, waiting, lacking agent access, older (404), or
+/// when the remote session does not carry the previous coordinator ref.
+pub(crate) async fn sync_moved_remote_thread_peer(
+    moved: crate::coordinators::MovedRemoteThread,
+) -> bool {
+    let Some(computer) = crate::connected_computers::find(&moved.key.0)
+        .filter(|computer| computer.agent_access && computer.waiting.is_none())
+    else {
+        return false;
+    };
+    let key = moved.key.clone();
+    let params = json!({
+        "projectId": moved.key.1,
+        "sessionId": moved.key.2,
+        "previousCoordinatorProjectId": moved.previous_coordinator.0,
+        "previousCoordinatorSessionId": moved.previous_coordinator.1,
+        "coordinatorProjectId": moved.coordinator.0,
+        "coordinatorSessionId": moved.coordinator.1,
+    });
+    let synced = tokio::task::spawn_blocking(move || {
+        remote_rpc(
+            &computer,
+            crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT,
+            params,
+        )
+        .is_some()
+    })
+    .await
+    .unwrap_or(false);
+    if synced {
+        crate::coordinators::note_remote_thread_read(&key, None);
+    }
+    synced
 }
 
 /// Remote page answers use the same request ID on every POST, including after a tunnel drops.
@@ -448,6 +555,7 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+#[cfg(test)]
 pub(super) fn tick(
     state: &AppState,
     memory: &Mutex<RemoteSupervisorMemory>,
@@ -455,223 +563,265 @@ pub(super) fn tick(
     tick_at(state, memory, now_ms())
 }
 
-/// One pass at `now` (ms): `tick`, with the clock a test can move.
-pub(super) fn tick_at(
-    state: &AppState,
-    memory: &Mutex<RemoteSupervisorMemory>,
-    now: i64,
-) -> Vec<PendingRemoteReport> {
+fn open_remote_threads_by_computer(state: &AppState) -> BTreeMap<String, Vec<RemoteThreadRecord>> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
-        return Vec::new();
+        return BTreeMap::new();
     };
     let Ok(threads) = list_remote_threads(&db) else {
-        return Vec::new();
+        return BTreeMap::new();
     };
-    let open: Vec<RemoteThreadRecord> = threads
-        .into_iter()
-        .filter(|thread| thread.resolved_at.is_none())
-        .filter(|thread| {
-            super::coordinator_runtime::coordinator_is_open(state, &thread.coordinator_key())
-        })
-        .collect();
-    if open.is_empty() {
-        return Vec::new();
-    }
-    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let mut by_computer: BTreeMap<String, Vec<RemoteThreadRecord>> = BTreeMap::new();
-    for thread in open {
+    for thread in threads {
+        if thread.resolved_at.is_some() {
+            continue;
+        }
+        if !super::coordinator_runtime::coordinator_is_open(state, &thread.coordinator_key()) {
+            continue;
+        }
         by_computer
             .entry(thread.server_id.clone())
             .or_default()
             .push(thread);
     }
-    let Ok(mut guard) = memory.lock() else {
+    by_computer
+}
+
+/// One pass at `now` (ms): `tick`, with the clock a test can move.
+#[cfg(test)]
+pub(super) fn tick_at(
+    state: &AppState,
+    memory: &Mutex<RemoteSupervisorMemory>,
+    now: i64,
+) -> Vec<PendingRemoteReport> {
+    let by_computer = open_remote_threads_by_computer(state);
+    if by_computer.is_empty() {
+        return Vec::new();
+    }
+    if by_computer.len() == 1 {
+        let Some((server_id, threads)) = by_computer.into_iter().next() else {
+            return Vec::new();
+        };
+        return tick_computer(state, memory, &server_id, threads, now);
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = by_computer
+            .into_iter()
+            .map(|(server_id, threads)| {
+                scope.spawn(move || tick_computer(state, memory, &server_id, threads, now))
+            })
+            .collect();
+        let mut reports = Vec::new();
+        for handle in handles {
+            if let Ok(computer_reports) = handle.join() {
+                reports.extend(computer_reports);
+            }
+        }
+        reports
+    })
+}
+
+/// Polls one remote computer's open threads without ever holding `memory` across network or DB I/O.
+fn tick_computer(
+    state: &AppState,
+    memory: &Mutex<RemoteSupervisorMemory>,
+    server_id: &str,
+    threads: Vec<RemoteThreadRecord>,
+    now: i64,
+) -> Vec<PendingRemoteReport> {
+    // A computer that is not connected (or whose Agent access is off) is skipped, not judged:
+    // its threads keep their state until it is back.
+    let computer =
+        crate::connected_computers::find(server_id).filter(|computer| computer.agent_access);
+    // Only this computer's threads (`onlySessions`, route_http/sessions.rs); an older gxserver
+    // sends its whole snapshot, which is searched the same way.
+    let only_sessions: Vec<Value> = threads
+        .iter()
+        .map(|thread| json!({ "projectId": thread.project_id, "sessionId": thread.session_id }))
+        .collect();
+    let snapshot = computer.as_ref().and_then(|computer| {
+        remote_rpc(
+            computer,
+            "/api/readPresentationSnapshot",
+            json!({ "onlySessions": only_sessions, "sessionsOnly": true }),
+        )
+    });
+    let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };
-    let mut reports = Vec::new();
-    for (server_id, threads) in by_computer {
-        // A computer that is not connected (or whose Agent access is off) is skipped, not judged:
-        // its threads keep their state until it is back.
-        let computer =
-            crate::connected_computers::find(&server_id).filter(|computer| computer.agent_access);
-        // Only this computer's threads (`onlySessions`, route_http/sessions.rs); an older gxserver
-        // sends its whole snapshot, which is searched the same way.
-        let only_sessions: Vec<Value> = threads
-            .iter()
-            .map(|thread| json!({ "projectId": thread.project_id, "sessionId": thread.session_id }))
-            .collect();
-        let snapshot = computer.as_ref().and_then(|computer| {
-            remote_rpc(
-                computer,
-                "/api/readPresentationSnapshot",
-                json!({ "onlySessions": only_sessions }),
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let (Some(computer), Some(snapshot)) = (computer, snapshot) else {
+        for thread in &threads {
+            if record_remote_thread_progress(
+                &db,
+                &thread.key(),
+                thread.observed_working,
+                "unreachable",
             )
-        });
-        let (Some(computer), Some(snapshot)) = (computer, snapshot) else {
-            for thread in &threads {
-                if record_remote_thread_progress(
+            .unwrap_or(false)
+            {
+                let (project_id, session_id) = thread.coordinator_key();
+                let _ = schedule_presentation_session_delta(
+                    state,
                     &db,
-                    &thread.key(),
-                    thread.observed_working,
-                    "unreachable",
-                )
-                .unwrap_or(false)
-                {
-                    let (project_id, session_id) = thread.coordinator_key();
-                    let _ = schedule_presentation_session_delta(
-                        state,
-                        &db,
-                        &repository,
-                        &project_id,
-                        &session_id,
-                    );
-                }
-            }
-            continue;
-        };
-        let sessions = snapshot
-            .pointer("/snapshot/sessions")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for thread in threads {
-            let key = thread.key();
-            // A report about it is still on its way (a busy coordinator takes it once idle): only
-            // its card is read meanwhile, so the card in the coordinator's chat stays current.
-            let delivering = guard.in_flight.contains(&key);
-            let session = sessions
-                .iter()
-                .find(|session| {
-                    session.get("projectId").and_then(Value::as_str) == Some(&thread.project_id)
-                        && session.get("sessionId").and_then(Value::as_str)
-                            == Some(&thread.session_id)
-                })
-                .cloned();
-            if let Some(title) = session
-                .as_ref()
-                .and_then(|session| session.get("title"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|title| !title.is_empty())
-            {
-                let _ = crate::coordinators::set_remote_thread_title(&db, &key, title);
-            }
-            let mut observation = observe_remote_session(session.as_ref());
-            // A row missing from the snapshot is closed only once its computer's session list
-            // says so (stopped, or gone); a snapshot can leave out a running session.
-            if session.is_none() {
-                if delivering {
-                    continue;
-                }
-                observation = match confirm_missing_session(&computer, &thread) {
-                    Some(observation) => observation,
-                    None => continue,
-                };
-            }
-            // A working thread's output clock reads its chat and screen there; a turn its
-            // transcript ended and that was reported is finished until its rows move.
-            if !delivering && observation == RemoteObservation::Working {
-                let mut watch = guard
-                    .stalls
-                    .remove(&key)
-                    .unwrap_or_else(|| RemoteStallWatch::new(now));
-                // The reads go over the network: deliveries may take the lock meanwhile.
-                drop(guard);
-                check_remote_stall(&computer, &thread, &mut watch, now);
-                guard = memory.lock().unwrap_or_else(|error| error.into_inner());
-                if watch.finished() {
-                    observation = RemoteObservation::Idle;
-                }
-                guard.stalls.insert(key.clone(), watch);
-            } else if !delivering {
-                guard.stalls.remove(&key);
-            }
-            // The thread's card and wait as its own computer reads them (coordinators/
-            // remote_relay.rs): a thread that computer reads as waiting (a usage limit or a
-            // sign-in its hooks call idle) waits here too, and its card reaches the coordinator's
-            // chat. A computer that answers no read keeps today's "answer it there".
-            // A working agent that asks only on its screen (and Antigravity) is read too, as the
-            // coordinator's own pass probes such a thread here (coordinator_runtime.rs
-            // `refresh_thread_screen_waits`).
-            let agent = session
-                .as_ref()
-                .and_then(|session| session.get("agentId"))
-                .and_then(Value::as_str);
-            let asks_on_screen = observation == RemoteObservation::Working
-                && (crate::session_chat_options::session_chat_questions_only_on_screen(agent)
-                    || agent == Some("antigravity"));
-            if (asks_on_screen
-                || matches!(
-                    observation,
-                    RemoteObservation::Waiting | RemoteObservation::Idle
-                ))
-                && !crate::coordinators::remote_relay_paused(&key)
-                && crate::coordinators::remote_read_due(
-                    &key,
-                    observation == RemoteObservation::Idle,
-                )
-            {
-                let (coordinator_project, coordinator_session) = thread.coordinator_key();
-                // The read goes over the network: deliveries may take the lock meanwhile.
-                drop(guard);
-                let read = remote_rpc(
-                    &computer,
-                    crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT,
-                    json!({
-                        "projectId": thread.project_id,
-                        "sessionId": thread.session_id,
-                        "coordinatorProjectId": coordinator_project,
-                        "coordinatorSessionId": coordinator_session,
-                    }),
+                    &repository,
+                    &project_id,
+                    &session_id,
                 );
-                guard = memory.lock().unwrap_or_else(|error| error.into_inner());
-                if read
-                    .clone()
-                    .or_else(|| crate::coordinators::remote_thread_read(&key))
-                    .is_some_and(|read| read["state"] == "waiting")
-                {
-                    observation = RemoteObservation::Waiting;
-                }
-                match read {
-                    Some(read) => crate::coordinators::note_remote_thread_read(&key, Some(read)),
-                    // A failed read keeps the card it last showed (remote_relay.rs `HOLD_MS`); one
-                    // that never answered is an older computer.
-                    None if crate::coordinators::hold_remote_thread_read(&key) => {}
-                    None => crate::coordinators::pause_remote_relay(&key),
-                }
-            } else if !asks_on_screen
-                && !matches!(
-                    observation,
-                    RemoteObservation::Waiting | RemoteObservation::Idle
-                )
-            {
-                crate::coordinators::note_remote_thread_read(&key, None);
             }
+        }
+        return Vec::new();
+    };
+    let sessions = snapshot
+        .pointer("/snapshot/sessions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut reports = Vec::new();
+    for thread in threads {
+        let key = thread.key();
+        // A report about it is still on its way (a busy coordinator takes it once idle): only
+        // its card is read meanwhile, so the card in the coordinator's chat stays current.
+        let delivering = memory
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .in_flight
+            .contains(&key);
+        let session = sessions
+            .iter()
+            .find(|session| {
+                session.get("projectId").and_then(Value::as_str) == Some(&thread.project_id)
+                    && session.get("sessionId").and_then(Value::as_str) == Some(&thread.session_id)
+            })
+            .cloned();
+        if let Some(title) = session
+            .as_ref()
+            .and_then(|session| session.get("title"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+        {
+            let _ = crate::coordinators::set_remote_thread_title(&db, &key, title);
+        }
+        let mut observation = observe_remote_session(session.as_ref());
+        // A row missing from the snapshot is closed only once its computer's session list
+        // says so (stopped, or gone); a snapshot can leave out a running session.
+        if session.is_none() {
             if delivering {
                 continue;
             }
-            let marker = session.as_ref().and_then(activity_marker_ms);
-            // A thread linked as it was (or reported before 0053) has no time of the other
-            // computer's yet: this pass sets one, from that computer's own clock.
-            if let (None, Some(_), Some(marker)) = (
-                thread.checked_activity_ms,
-                thread.reported_at.as_ref(),
-                marker,
-            ) {
-                let _ = crate::coordinators::record_remote_thread_checked(&db, &key, marker);
+            observation = match confirm_missing_session(&computer, &thread) {
+                Some(observation) => observation,
+                None => continue,
+            };
+        }
+        // A working thread's output clock reads its chat and screen there; a turn its
+        // transcript ended and that was reported is finished until its rows move.
+        if !delivering && observation == RemoteObservation::Working {
+            let mut watch = memory
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .stalls
+                .remove(&key)
+                .unwrap_or_else(|| RemoteStallWatch::new(now));
+            check_remote_stall(&computer, &thread, &mut watch, now);
+            if watch.finished() {
+                observation = RemoteObservation::Idle;
             }
-            crate::coordinators::note_remote_thread_wait(
-                &key,
-                session
-                    .as_ref()
-                    .filter(|_| observation == RemoteObservation::Waiting)
-                    .and_then(remote_wait_kind),
+            memory
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .stalls
+                .insert(key.clone(), watch);
+        } else if !delivering {
+            memory
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .stalls
+                .remove(&key);
+        }
+        // The thread's card and wait as its own computer reads them (coordinators/
+        // remote_relay.rs): a thread that computer reads as waiting (a usage limit or a
+        // sign-in its hooks call idle) waits here too, and its card reaches the coordinator's
+        // chat. A computer that answers no read keeps today's "answer it there".
+        // A working agent that asks only on its screen (and Antigravity) is read too, as the
+        // coordinator's own pass probes such a thread here (coordinator_runtime.rs
+        // `refresh_thread_screen_waits`).
+        let agent = session
+            .as_ref()
+            .and_then(|session| session.get("agentId"))
+            .and_then(Value::as_str);
+        let asks_on_screen = observation == RemoteObservation::Working
+            && (crate::session_chat_options::session_chat_questions_only_on_screen(agent)
+                || agent == Some("antigravity"));
+        if (asks_on_screen
+            || matches!(
+                observation,
+                RemoteObservation::Waiting | RemoteObservation::Idle
+            ))
+            && !crate::coordinators::remote_relay_paused(&key)
+            && crate::coordinators::remote_read_due(&key, observation == RemoteObservation::Idle)
+        {
+            let (coordinator_project, coordinator_session) = thread.coordinator_key();
+            let read = remote_rpc(
+                &computer,
+                crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT,
+                json!({
+                    "projectId": thread.project_id,
+                    "sessionId": thread.session_id,
+                    "coordinatorProjectId": coordinator_project,
+                    "coordinatorSessionId": coordinator_session,
+                }),
             );
-            let mut observed_working = thread.observed_working;
-            let report = match observation {
+            if read
+                .clone()
+                .or_else(|| crate::coordinators::remote_thread_read(&key))
+                .is_some_and(|read| read["state"] == "waiting")
+            {
+                observation = RemoteObservation::Waiting;
+            }
+            match read {
+                Some(read) => crate::coordinators::note_remote_thread_read(&key, Some(read)),
+                // A failed read keeps the card it last showed (remote_relay.rs `HOLD_MS`); one
+                // that never answered is an older computer.
+                None if crate::coordinators::hold_remote_thread_read(&key) => {}
+                None => crate::coordinators::pause_remote_relay(&key),
+            }
+        } else if !asks_on_screen
+            && !matches!(
+                observation,
+                RemoteObservation::Waiting | RemoteObservation::Idle
+            )
+        {
+            crate::coordinators::note_remote_thread_read(&key, None);
+        }
+        if delivering {
+            continue;
+        }
+        let marker = session.as_ref().and_then(activity_marker_ms);
+        // A thread linked as it was (or reported before 0053) has no time of the other
+        // computer's yet: this pass sets one, from that computer's own clock.
+        if let (None, Some(_), Some(marker)) = (
+            thread.checked_activity_ms,
+            thread.reported_at.as_ref(),
+            marker,
+        ) {
+            let _ = crate::coordinators::record_remote_thread_checked(&db, &key, marker);
+        }
+        crate::coordinators::note_remote_thread_wait(
+            &key,
+            session
+                .as_ref()
+                .filter(|_| observation == RemoteObservation::Waiting)
+                .and_then(remote_wait_kind),
+        );
+        let mut observed_working = thread.observed_working;
+        let report = {
+            let mut guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+            match observation {
                 RemoteObservation::Working => {
                     observed_working = true;
                     guard.not_working_since.remove(&key);
+                    guard.remote_idles.remove(&key);
                     guard
                         .stalls
                         .get(&key)
@@ -686,6 +836,7 @@ pub(super) fn tick_at(
                 }
                 RemoteObservation::Waiting => {
                     guard.not_working_since.remove(&key);
+                    guard.remote_idles.remove(&key);
                     Some(RemoteReport::Waiting)
                 }
                 RemoteObservation::Idle
@@ -694,110 +845,135 @@ pub(super) fn tick_at(
                     let since = *guard.not_working_since.entry(key.clone()).or_insert(now);
                     (now - since >= FINISH_STABILITY_MS).then_some(RemoteReport::Finished)
                 }
-                RemoteObservation::Closed => Some(RemoteReport::Closed),
-                RemoteObservation::Idle | RemoteObservation::Sleeping => None,
-            };
-            let report = if matches!(report, Some(RemoteReport::Finished))
-                && session
-                    .as_ref()
-                    .is_some_and(|session| remote_session_agent(session) == Some("opencode"))
-            {
-                // The read goes over the network: deliveries may take the lock meanwhile.
-                drop(guard);
-                let still_running = remote_opencode_turn_running(&computer, &thread);
-                guard = memory.lock().unwrap_or_else(|error| error.into_inner());
-                if still_running {
-                    observed_working = true;
-                    guard.not_working_since.remove(&key);
-                    None
-                } else {
-                    report
+                RemoteObservation::Closed => {
+                    guard.remote_idles.remove(&key);
+                    Some(RemoteReport::Closed)
                 }
-            } else {
-                report
-            };
-            let report = match report {
-                None if observation == RemoteObservation::Idle
-                    && guard.queue_checked_at.get(&key).is_none_or(|checked| {
-                        now - checked >= REMOTE_UNDELIVERED_CHECK_EVERY_MS
-                    }) =>
-                {
-                    guard.queue_checked_at.insert(key.clone(), now);
-                    // The read goes over the network: deliveries may take the lock meanwhile.
-                    drop(guard);
-                    let failed = remote_rpc(
-                        &computer,
-                        "/api/readSessionChatQueue",
-                        json!({ "projectId": thread.project_id, "sessionId": thread.session_id }),
-                    )
-                    .map(|queue| {
-                        let (project_id, session_id) = thread.coordinator_key();
-                        remote_undelivered_messages(
-                            &queue,
-                            &crate::ids::create_global_session_ref(
-                                state.metadata.server_id.as_str(),
-                                &project_id,
-                                &session_id,
-                            ),
+                RemoteObservation::Idle => {
+                    let round_ms = crate::coordinators::idle_round_ms();
+                    guard.remote_idles.get(&key).and_then(|watch| {
+                        let next_round = watch.reported_rounds.saturating_add(1);
+                        let elapsed = now.saturating_sub(watch.since);
+                        (elapsed >= i64::from(next_round) * round_ms).then_some(
+                            RemoteReport::IdleCue {
+                                round: next_round,
+                                since: watch.since,
+                                cue: watch.cue,
+                            },
                         )
                     })
-                    .unwrap_or_default();
-                    guard = memory.lock().unwrap_or_else(|error| error.into_inner());
-                    let unreported: Vec<RemoteUndelivered> = failed
-                        .into_iter()
-                        .filter(|row| {
-                            !guard
-                                .undelivered_reported
-                                .contains(&(key.clone(), row.row_id.clone()))
-                        })
-                        .collect();
-                    (!unreported.is_empty()).then_some(RemoteReport::Undelivered(unreported))
                 }
-                report => report,
-            };
-            if record_remote_thread_progress(
-                &db,
-                &key,
-                observed_working,
-                observation.as_state(observed_working),
-            )
-            .unwrap_or(false)
+                RemoteObservation::Sleeping => None,
+            }
+        };
+        let report = if matches!(report, Some(RemoteReport::Finished))
+            && session
+                .as_ref()
+                .is_some_and(|session| remote_session_agent(session) == Some("opencode"))
+        {
+            let still_running = remote_opencode_turn_running(&computer, &thread);
+            if still_running {
+                observed_working = true;
+                memory
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .not_working_since
+                    .remove(&key);
+                None
+            } else {
+                report
+            }
+        } else {
+            report
+        };
+        let should_check_queue = report.is_none() && observation == RemoteObservation::Idle && {
+            let mut guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+            if guard
+                .queue_checked_at
+                .get(&key)
+                .is_none_or(|checked| now - checked >= REMOTE_UNDELIVERED_CHECK_EVERY_MS)
             {
+                guard.queue_checked_at.insert(key.clone(), now);
+                true
+            } else {
+                false
+            }
+        };
+        let report = if should_check_queue {
+            let failed = remote_rpc(
+                &computer,
+                "/api/readSessionChatQueue",
+                json!({ "projectId": thread.project_id, "sessionId": thread.session_id }),
+            )
+            .map(|queue| {
                 let (project_id, session_id) = thread.coordinator_key();
-                let _ = schedule_presentation_session_delta(
-                    state,
-                    &db,
-                    &repository,
-                    &project_id,
-                    &session_id,
-                );
-            }
-            if let Some(kind) = report {
-                if super::coordinator_compaction::is_holding_reports(&thread.coordinator_key()) {
-                    match &kind {
-                        RemoteReport::Waiting => {}
-                        RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
-                            if guard.held_by_compaction.get(&key) == Some(&marker) {
-                                continue;
-                            }
+                remote_undelivered_messages(
+                    &queue,
+                    &crate::ids::create_global_session_ref(
+                        state.metadata.server_id.as_str(),
+                        &project_id,
+                        &session_id,
+                    ),
+                )
+            })
+            .unwrap_or_default();
+            let guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+            let unreported: Vec<RemoteUndelivered> = failed
+                .into_iter()
+                .filter(|row| {
+                    !guard
+                        .undelivered_reported
+                        .contains(&(key.clone(), row.row_id.clone()))
+                })
+                .collect();
+            (!unreported.is_empty()).then_some(RemoteReport::Undelivered(unreported))
+        } else {
+            report
+        };
+        if record_remote_thread_progress(
+            &db,
+            &key,
+            observed_working,
+            observation.as_state(observed_working),
+        )
+        .unwrap_or(false)
+        {
+            let (project_id, session_id) = thread.coordinator_key();
+            let _ = schedule_presentation_session_delta(
+                state,
+                &db,
+                &repository,
+                &project_id,
+                &session_id,
+            );
+        }
+        if let Some(kind) = report {
+            let mut guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+            if super::coordinator_compaction::is_holding_reports(&thread.coordinator_key()) {
+                match &kind {
+                    RemoteReport::Waiting => {}
+                    RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+                        if guard.held_by_compaction.get(&key) == Some(&marker) {
+                            continue;
                         }
-                        _ => continue,
                     }
-                } else {
-                    guard.held_by_compaction.remove(&key);
+                    _ => continue,
                 }
-                guard.in_flight.insert(key.clone());
-                guard.not_working_since.remove(&key);
-                let mut thread = thread;
-                thread.observed_working = observed_working;
-                reports.push(PendingRemoteReport {
-                    thread,
-                    computer: computer.clone(),
-                    session,
-                    kind,
-                    marker,
-                });
+            } else {
+                guard.held_by_compaction.remove(&key);
             }
+            guard.in_flight.insert(key.clone());
+            guard.not_working_since.remove(&key);
+            drop(guard);
+            let mut thread = thread;
+            thread.observed_working = observed_working;
+            reports.push(PendingRemoteReport {
+                thread,
+                computer: computer.clone(),
+                session,
+                kind,
+                marker,
+            });
         }
     }
     reports
@@ -835,6 +1011,38 @@ fn check_remote_stall(
 
 /// The message a quiet thread on another computer is nudged with, typed there under a send id
 /// that is the same for every try in one quiet stretch, so a retried report never types it twice.
+fn nudge_remote_idle_thread(
+    computer: &ConnectedComputer,
+    thread: &RemoteThreadRecord,
+    since: i64,
+) -> std::result::Result<(), String> {
+    let params = json!({
+        "projectId": thread.project_id,
+        "sessionId": thread.session_id,
+        "text": "You stopped before finishing your task. Carry on from where you left off.",
+        "sendRequestId": format!(
+            "remote-idle-nudge:{}:{}:{}:{}",
+            thread.server_id, thread.project_id, thread.session_id, since
+        ),
+    });
+    remote_rpc(computer, "/api/sendSessionChatMessage", params)
+        .map(|_| ())
+        .ok_or_else(|| format!("{} did not take the message.", computer.name))
+}
+
+fn coordinator_auto_heal_on(state: &AppState, coord_key: &(String, String)) -> bool {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return true;
+    };
+    if let Ok(cfg) = crate::coordinators::control::config(&db, coord_key) {
+        if let Some(enabled) = cfg.auto_heal {
+            return enabled;
+        }
+    }
+    let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::coordinators::coordinator_auto_heal_enabled(&state.paths, &repo, &coord_key.0)
+}
+
 fn nudge_remote_thread(
     computer: &ConnectedComputer,
     thread: &RemoteThreadRecord,
@@ -897,7 +1105,7 @@ fn confirm_missing_session(
     let listed = remote_rpc(
         computer,
         "/api/listSessions",
-        json!({ "projectId": thread.project_id, "includeStopped": true }),
+        json!({ "projectId": thread.project_id, "includeStopped": true, "slim": true }),
     )?;
     let row = listed
         .get("sessions")
@@ -944,8 +1152,19 @@ async fn deliver(
     report: PendingRemoteReport,
 ) {
     let key = report.thread.key();
-    let holding_now =
-        super::coordinator_compaction::is_holding_reports(&report.thread.coordinator_key());
+    let coord_key_for_backoff = report.thread.coordinator_key();
+    let backoff_active = memory
+        .lock()
+        .ok()
+        .and_then(|m| m.retry_after.get(&coord_key_for_backoff).copied())
+        .is_some_and(|(_, retry_at)| now_ms() < retry_at);
+    if backoff_active {
+        if let Ok(mut memory) = memory.lock() {
+            memory.in_flight.remove(&key);
+        }
+        return;
+    }
+    let holding_now = super::coordinator_compaction::is_holding_reports(&coord_key_for_backoff);
     if holding_now
         && !matches!(
             report.kind,
@@ -970,7 +1189,7 @@ async fn deliver(
         },
     });
     let chat = match report.kind {
-        RemoteReport::Closed | RemoteReport::Undelivered(_) => None,
+        RemoteReport::Closed | RemoteReport::Undelivered(_) | RemoteReport::IdleCue { .. } => None,
         _ => tokio::task::spawn_blocking(move || {
             remote_rpc(&computer, "/api/readSessionChat", chat_params)
         })
@@ -992,9 +1211,58 @@ async fn deliver(
         }
     }
     let mut message_id = None;
+    let mut remote_stall_round1_nudged = false;
+    let mut remote_page_forwarded = false;
+    let mut remote_earlier_has_real = false;
     let (body, prompt_key, excerpt) = match report.kind {
+        RemoteReport::IdleCue { round, since, cue } => {
+            let allow_heal = {
+                let s = state.clone();
+                let ck = coord_key_for_backoff.clone();
+                tokio::task::spawn_blocking(move || coordinator_auto_heal_on(&s, &ck))
+                    .await
+                    .unwrap_or(true)
+            };
+            let nudge = if round == 1 && allow_heal {
+                let (computer, thread) = (report.computer.clone(), report.thread.clone());
+                let sent = tokio::task::spawn_blocking(move || {
+                    nudge_remote_idle_thread(&computer, &thread, since)
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+                if sent.is_ok() {
+                    remote_stall_round1_nudged = true;
+                }
+                Some(sent)
+            } else {
+                None
+            };
+            let mins = crate::coordinators::minutes_of(
+                i64::from(round) * crate::coordinators::idle_round_ms(),
+            );
+            let nudge_line = match &nudge {
+                Some(Ok(())) => "Ghostex nudged it to carry on.",
+                Some(Err(_)) => "Ghostex could not nudge it.",
+                None if !allow_heal => "Auto-heal is off; wake coordinator.",
+                None => "Still idle after earlier nudge.",
+            };
+            (
+                format!(
+                    "Ghostex thread report: remote thread idle for {mins} minutes ({cue}). {nudge_line}\nThread ref: {thread_ref}"
+                ),
+                None,
+                String::new(),
+            )
+        }
         RemoteReport::Stalled { due } => {
-            let nudge = if due.round == 1 {
+            let allow_heal = {
+                let s = state.clone();
+                let ck = coord_key_for_backoff.clone();
+                tokio::task::spawn_blocking(move || coordinator_auto_heal_on(&s, &ck))
+                    .await
+                    .unwrap_or(true)
+            };
+            let nudge = if due.round == 1 && allow_heal {
                 let (computer, thread) = (report.computer.clone(), report.thread.clone());
                 let sent = tokio::task::spawn_blocking(move || {
                     nudge_remote_thread(&computer, &thread, &due)
@@ -1002,6 +1270,7 @@ async fn deliver(
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
                 if sent.is_ok() {
+                    remote_stall_round1_nudged = true;
                     if let Ok(mut memory) = memory.lock() {
                         if let Some(watch) = memory.stalls.get_mut(&key) {
                             watch.note_nudged(now_ms());
@@ -1028,8 +1297,7 @@ async fn deliver(
                             Some(Err(error)) => StallNudge::Failed(error),
                             None => StallNudge::Earlier,
                         },
-                        // No red dot or notification here: its row is on the other computer.
-                        stuck: false,
+                        stuck: due.round >= crate::coordinators::THREAD_STUCK_ROUNDS,
                     },
                     &thread_ref,
                 ),
@@ -1086,6 +1354,28 @@ async fn deliver(
                 }
                 return;
             };
+            // GitHub #1525 (CDXC in coordinators/earlier_turns.rs): turns that ended since the
+            // reported reply, other than this newest one, ride along with this report.
+            let earlier_turns: Vec<String> = chat
+                .as_ref()
+                .and_then(|chat| chat.get("messages").and_then(Value::as_array))
+                .map(|messages| {
+                    let rows: Vec<_> = messages
+                        .iter()
+                        .map(crate::coordinators::earlier_turn_row_json)
+                        .collect();
+                    crate::coordinators::earlier_turn_replies_after_id(
+                        &rows,
+                        report.thread.reported_message_id.as_deref(),
+                    )
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|text| reply.1.as_deref().map(str::trim) != Some(text.trim()))
+                .collect();
+            remote_earlier_has_real = earlier_turns
+                .iter()
+                .any(|text| !crate::coordinators::should_hold_finished_text(text));
             message_id = reply.0;
             let (message, page_note) = match reply.1 {
                 Some(text) => {
@@ -1094,6 +1384,7 @@ async fn deliver(
                 }
                 None => (None, None),
             };
+            remote_page_forwarded = page_note.is_some();
             let mut body = report_body(
                 &ThreadReport::Finished {
                     message: message.as_deref(),
@@ -1104,6 +1395,7 @@ async fn deliver(
                 body.push_str("\n\n");
                 body.push_str(&note);
             }
+            let mut body = crate::coordinators::append_earlier_turns(body, &earlier_turns);
             if let Some(due) = stall_due {
                 body.push_str(&format!(
                     "\n\n(Its computer still showed it working: Ghostex read the end of this turn from its transcript after {} without new output. Its hooks there may be missing; `ghostex agent-hooks status --computer {}` shows them.)",
@@ -1239,33 +1531,244 @@ async fn deliver(
             )
         }
     };
-    let message = agent_message(&sender_for(&report), &body);
-    let request_id = format!(
-        "remote-thread:{}:{}:{}:{}",
-        key.0,
-        key.1,
-        key.2,
-        match (&report.kind, stall_due) {
-            (RemoteReport::Stalled { .. }, Some(due)) =>
-                format!("stall:{}:{}", due.quiet_since, due.round),
-            (RemoteReport::Undelivered(rows), _) => format!("undelivered:{}", rows[0].row_id),
-            _ => prompt_key
-                .clone()
-                .or_else(|| message_id.clone())
-                .or_else(|| report.thread.reported_at.clone())
-                .unwrap_or_else(|| "first".to_string()),
+    let sender = sender_for(&report);
+    // CDXC:Coordinators 2026-12-12 DECISION (`Q1095 remote-quiet-finish` & `hold-polling-turns`):
+    // Mirror v2 coordinator quiet-finish and held-polling suppression for remote threads:
+    // (1) round-1 stall nudges stay silent in the passive digest; (2) in-between / polling turns
+    // ("still building", "waiting on CI/TestFlight", no-ops) update the passive digest without
+    // waking the v2 coordinator; (3) follow-up wrap-up turns on a remote thread whose attached
+    // work items are already finished stay silent unless a blocker, error, PR, or page arrived.
+    // v1 coordinators and all substantive finishes on open items keep waking immediately.
+    // A held mid-work reply still moves its item's In progress line, as a local thread's does.
+    let mut held_progress_reply: Option<String> = None;
+    let suppress_digest: Option<String> = {
+        let coord_key = report.thread.coordinator_key();
+        let check_state = state.clone();
+        let coord_is_v2 = tokio::task::spawn_blocking(move || {
+            open_gxserver_database(&check_state.paths)
+                .map(|db| crate::coordinators::is_coordinator_v2(&db, &coord_key))
+                .unwrap_or(false)
+        })
+        .await
+        .unwrap_or(false);
+        if !coord_is_v2 {
+            None
+        } else {
+            match &report.kind {
+                RemoteReport::Stalled { .. } if remote_stall_round1_nudged => Some(format!(
+                    "Nudged quiet remote thread \"{}\" ({thread_ref}); will alert if still quiet next round",
+                    sender.title
+                )),
+                RemoteReport::IdleCue { .. } if remote_stall_round1_nudged => Some(format!(
+                    "Nudged idle remote thread \"{}\" ({thread_ref}); will alert if still idle next round",
+                    sender.title
+                )),
+                RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+                    let has_page = remote_page_forwarded
+                        || body.contains("could not publish a page")
+                        || crate::visual_pages::has_page_blocks(&excerpt);
+                    let urgent = crate::coordinators::report_needs_user_or_blocked(&excerpt)
+                        || super::coordinator_runtime::reply_needs_coordinator_attention(
+                            &excerpt, false,
+                        );
+                    if !has_page
+                        && !urgent
+                        && !remote_earlier_has_real
+                        && !excerpt.trim().is_empty()
+                        && (crate::coordinators::should_hold_finished_text(&excerpt)
+                            || crate::coordinators::still_working_text_holds(&excerpt))
+                    {
+                        held_progress_reply = Some(excerpt.clone());
+                        let headline = crate::coordinators::report_headline(&excerpt, 140);
+                        Some(format!(
+                            "Remote thread \"{}\" still in progress: {headline}",
+                            sender.title
+                        ))
+                    } else if !has_page
+                        && !urgent
+                        && !remote_earlier_has_real
+                        && !crate::coordinators::reply_has_blocker_error_or_pr(&excerpt)
+                    {
+                        let check_state = state.clone();
+                        let coord_key = report.thread.coordinator_key();
+                        let th_key = key.clone();
+                        let all_attached_done = tokio::task::spawn_blocking(move || {
+                            let Ok(db) = open_gxserver_database(&check_state.paths) else {
+                                return None;
+                            };
+                            let items = crate::coordinators::list_work_items(&db, &coord_key)
+                                .unwrap_or_default();
+                            let attached: Vec<_> = items
+                                .iter()
+                                .filter(|it| {
+                                    it.dropped_at.is_none()
+                                        && it.threads.iter().any(|t| {
+                                            t.server_id.eq_ignore_ascii_case(&th_key.0)
+                                                && t.project_id == th_key.1
+                                                && t.session_id == th_key.2
+                                        })
+                                })
+                                .collect();
+                            if attached.is_empty() {
+                                return None;
+                            }
+                            let any_open = attached.iter().any(|it| {
+                                it.finished_at.is_none() && it.status != "finished"
+                            });
+                            if any_open {
+                                return None;
+                            }
+                            attached
+                                .iter()
+                                .max_by_key(|it| it.number)
+                                .map(|it| it.reference())
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        all_attached_done.map(|done_ref| {
+                            let headline = crate::coordinators::report_headline(&excerpt, 120);
+                            if headline.is_empty() {
+                                format!(
+                                    "Remote thread \"{}\" wrapped up after {done_ref} finished",
+                                    sender.title
+                                )
+                            } else {
+                                format!(
+                                    "Remote thread \"{}\" wrapped up after {done_ref} finished: {headline}",
+                                    sender.title
+                                )
+                            }
+                        })
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
         }
-    );
-    let sent = super::coordinator_runtime::send_to_coordinator(
-        &state,
-        &report.thread.coordinator_key(),
-        &message,
-        &request_id,
-    )
-    .await
-    .is_ok();
+    };
+    // Re-read current remote-thread ownership and verify coordinator liveness/handoff right
+    // before delivering so a late in-flight remote report never wakes a closed/retired copy or
+    // reports to the old coordinator after an import/handoff (GitHub #1604).
+    let live_delivery_target = {
+        let check_state = state.clone();
+        let check_key = key.clone();
+        let expected_coord = report.thread.coordinator_key();
+        tokio::task::spawn_blocking(move || {
+            let Ok(db) = open_gxserver_database(&check_state.paths) else {
+                return Some(expected_coord);
+            };
+            let current_coord = crate::coordinators::read_remote_thread(&db, &check_key)
+                .ok()
+                .flatten()
+                .map(|row| row.coordinator_key())?;
+            super::coordinator_runtime::resolve_live_report_target_with_db(
+                &check_state,
+                &db,
+                &current_coord,
+            )
+        })
+        .await
+        .ok()
+        .flatten()
+    };
+    let Some(delivery_coordinator) = live_delivery_target else {
+        if let Ok(mut memory) = memory.lock() {
+            memory.in_flight.remove(&report.thread.key());
+        }
+        return;
+    };
+    let sent = if let Some(line) = suppress_digest {
+        let d_state = state.clone();
+        let d_coord = delivery_coordinator.clone();
+        let d_thread = key.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(db) = open_gxserver_database(&d_state.paths) {
+                if let Some(reply) = held_progress_reply {
+                    let _ = crate::coordinators::note_remote_thread_progress(
+                        &db, &d_coord, &d_thread, &reply,
+                    );
+                }
+                crate::coordinators::record_coordinator_digest(&db, &d_coord, &line);
+            }
+        })
+        .await;
+        true
+    } else {
+        let message = agent_message(&sender, &body);
+        let request_id = format!(
+            "remote-thread:{}:{}:{}:{}",
+            key.0,
+            key.1,
+            key.2,
+            match (&report.kind, stall_due) {
+                (RemoteReport::Stalled { .. }, Some(due)) =>
+                    format!("stall:{}:{}", due.quiet_since, due.round),
+                (RemoteReport::IdleCue { round, since, .. }, _) => format!("idle:{since}:{round}"),
+                (RemoteReport::Undelivered(rows), _) => format!("undelivered:{}", rows[0].row_id),
+                _ => prompt_key
+                    .clone()
+                    .or_else(|| message_id.clone())
+                    .or_else(|| report.thread.reported_at.clone())
+                    .unwrap_or_else(|| "first".to_string()),
+            }
+        );
+        let ok = super::coordinator_runtime::send_to_coordinator(
+            &state,
+            &delivery_coordinator,
+            &message,
+            &request_id,
+        )
+        .await
+        .is_ok();
+        if let Ok(mut memory) = memory.lock() {
+            if ok {
+                memory.retry_after.remove(&coord_key_for_backoff);
+            } else {
+                const BACKOFF_MS: [i64; 4] = [10_000, 20_000, 40_000, 60_000];
+                let entry = memory
+                    .retry_after
+                    .entry(coord_key_for_backoff.clone())
+                    .or_insert((0, 0));
+                let delay = BACKOFF_MS[(entry.0 as usize).min(BACKOFF_MS.len() - 1)];
+                entry.0 = entry.0.saturating_add(1);
+                entry.1 = now_ms() + delay;
+            }
+        }
+        ok
+    };
     let closed = matches!(report.kind, RemoteReport::Closed);
-    let stalled = matches!(report.kind, RemoteReport::Stalled { .. });
+    let stalled = matches!(
+        report.kind,
+        RemoteReport::Stalled { .. } | RemoteReport::IdleCue { .. }
+    );
+    if sent {
+        if let Ok(mut memory) = memory.lock() {
+            match &report.kind {
+                RemoteReport::IdleCue { round, .. } => {
+                    if let Some(watch) = memory.remote_idles.get_mut(&key) {
+                        watch.reported_rounds = (*round).max(watch.reported_rounds);
+                    }
+                }
+                RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+                    if let Some(cue) = crate::coordinators::classify_remote_idle_cue(&excerpt) {
+                        memory.remote_idles.insert(
+                            key.clone(),
+                            RemoteIdleWatch {
+                                since: now_ms(),
+                                cue,
+                                reported_rounds: 0,
+                            },
+                        );
+                    } else {
+                        memory.remote_idles.remove(&key);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     let undelivered_ids: Vec<String> = match &report.kind {
         RemoteReport::Undelivered(rows) => rows.iter().map(|row| row.row_id.clone()).collect(),
         _ => Vec::new(),

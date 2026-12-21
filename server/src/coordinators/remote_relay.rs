@@ -22,6 +22,9 @@ use crate::domain::{DomainRepository, DomainStateError};
 
 /// The worker's computer: a thread's card and wait, for the coordinator on the computer asking.
 pub const READ_REMOTE_THREAD_WAIT_ENDPOINT: &str = "/api/readRemoteThreadWait";
+/// The worker's computer: repoints `remoteCoordinatorThreadOf` when the coordinator computer moves
+/// a remote thread link to another coordinator on that same computer.
+pub const REPOINT_REMOTE_THREAD_ENDPOINT: &str = "/api/repointRemoteCoordinatorThread";
 /// `answerSessionChatPrompt`'s param naming the coordinator and card a user's pick on another
 /// computer answers: `{ coordinator: { projectId, sessionId }, coordinatorTitle, key, label }`.
 pub const PEER_RELAY_PARAM: &str = "peerRelay";
@@ -216,6 +219,87 @@ pub fn read_remote_thread_wait(
         "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(&session),
         "card": card,
     }))
+}
+
+/// `/api/repointRemoteCoordinatorThread`, from the coordinator's computer (`senderServerId`, set
+/// by gxserver from the peer's token): updates `remoteCoordinatorThreadOf` from
+/// `previousCoordinator*` to `coordinator*` when the session here belongs to that previous
+/// coordinator on the calling computer. Idempotent when it already names the new coordinator.
+pub fn repoint_remote_thread(
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+) -> Result<(Value, Option<SessionKey>), DomainStateError> {
+    let sender = text(params, super::SENDER_SERVER_ID_PARAM);
+    if sender.is_empty() {
+        return Err(DomainStateError {
+            code: "forbidden",
+            message:
+                "Only the thread's coordinator computer may update its remote coordinator link."
+                    .to_string(),
+        });
+    }
+    let thread = (text(params, "projectId"), text(params, "sessionId"));
+    let previous = (
+        text(params, "previousCoordinatorProjectId"),
+        text(params, "previousCoordinatorSessionId"),
+    );
+    let next = (
+        text(params, "coordinatorProjectId"),
+        text(params, "coordinatorSessionId"),
+    );
+    if thread.0.is_empty()
+        || thread.1.is_empty()
+        || previous.0.is_empty()
+        || previous.1.is_empty()
+        || next.0.is_empty()
+        || next.1.is_empty()
+    {
+        return Err(DomainStateError::bad_request(
+            "Repointing a remote thread needs projectId, sessionId, previousCoordinatorProjectId, previousCoordinatorSessionId, coordinatorProjectId, and coordinatorSessionId.",
+        ));
+    }
+    let not_a_thread =
+        || DomainStateError::not_found("That session is not a thread of that coordinator.");
+    let session = repository
+        .get_session(&thread.0, &thread.1)?
+        .ok_or_else(not_a_thread)?;
+    let expected_previous =
+        crate::ids::create_global_session_ref(&sender, &previous.0, &previous.1);
+    let next_ref = crate::ids::create_global_session_ref(&sender, &next.0, &next.1);
+    let current = super::remote_coordinator_of_session(&session);
+    if current.as_deref() == Some(next_ref.as_str()) {
+        return Ok((
+            json!({
+                "updated": false,
+                "coordinatorRef": next_ref,
+            }),
+            None,
+        ));
+    }
+    if current.as_deref() != Some(expected_previous.as_str()) {
+        return Err(not_a_thread());
+    }
+    let mut runtime = session
+        .get("runtimeSettings")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    runtime.insert(
+        super::REMOTE_COORDINATOR_THREAD_KEY.to_string(),
+        Value::String(next_ref.clone()),
+    );
+    let mut update = Map::new();
+    update.insert("projectId".to_string(), json!(thread.0));
+    update.insert("sessionId".to_string(), json!(thread.1));
+    update.insert("runtimeSettings".to_string(), Value::Object(runtime));
+    repository.update_session(&update)?;
+    Ok((
+        json!({
+            "updated": true,
+            "coordinatorRef": next_ref,
+        }),
+        Some(thread),
+    ))
 }
 
 /// What the supervisor last read of a thread on another computer

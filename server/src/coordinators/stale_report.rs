@@ -119,6 +119,9 @@ pub fn quiet_report_stale_reason(
     let Some(session) = session else {
         return Some("the thread's session was closed");
     };
+    if super::task_wait::active(session) {
+        return Some("the thread is waiting on its own background task");
+    }
     let state = super::classify_thread_live(Some(session), ThreadProgress::of(thread), now_iso);
     let holds = match report.kind {
         QuietReportKind::Stalled => state == ThreadState::Working,

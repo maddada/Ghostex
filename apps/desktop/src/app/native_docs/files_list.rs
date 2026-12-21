@@ -65,6 +65,7 @@ struct TreeRowsContext {
 /// A folder group's header text: its path, the last folder brighter and kept whole while the
 /// folders before it give way (`folder_groups.rs`).
 fn group_header_label(label: &str, ancestor: bool, p: &DocsPalette) -> AnyElement {
+    let label = crate::app::screenshot_mode::masked_string(label);
     let (before, last) = match label.rsplit_once('/') {
         Some((before, last)) => (Some(format!("{before}/")), last.to_string()),
         None => (None, label.to_string()),
@@ -452,7 +453,7 @@ impl GhostexGpuiApp {
             .items_center()
             .justify_center()
             .size(px(22.0))
-            .rounded(px(5.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .child(super::type_filter::filter_anchor())
@@ -527,7 +528,7 @@ impl GhostexGpuiApp {
                         .items_center()
                         .justify_center()
                         .size(px(20.0))
-                        .rounded(px(4.0))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                         .cursor_pointer()
                         .child(titlebar_svg_icon(
                             "titlebar/x.svg",
@@ -620,7 +621,9 @@ impl GhostexGpuiApp {
                             .truncate()
                             .text_size(px(NAME_SIZE))
                             .font_weight(FontWeight::LIGHT)
-                            .child(document.name.clone()),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                document.name.clone(),
+                            )),
                     )
                     .child(
                         div()
@@ -631,7 +634,7 @@ impl GhostexGpuiApp {
                             .items_center()
                             .justify_center()
                             .size(px(20.0))
-                            .rounded(px(4.0))
+                            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                             .hover(move |style| style.bg(hover_bg))
                             .tooltip(move |window, cx| {
                                 sidebar_style_tooltip(close_label.to_string(), window, cx)
@@ -959,7 +962,7 @@ impl GhostexGpuiApp {
                                 .whitespace_nowrap()
                                 .text_ellipsis_start()
                                 .text_color(p.muted)
-                                .child(root),
+                                .child(crate::app::screenshot_mode::masked_string(root)),
                         ),
                 )
             })
@@ -1136,7 +1139,9 @@ impl GhostexGpuiApp {
                                             .text_size(px(NAME_SIZE))
                                             .font_weight(FontWeight::LIGHT)
                                             .line_height(px(20.0))
-                                            .child(row.name),
+                                            .child(crate::app::screenshot_mode::masked_string(
+                                                row.name,
+                                            )),
                                     )
                                 }
                             }),
@@ -1179,13 +1184,13 @@ impl GhostexGpuiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(4.0))
+                                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                                 // CDXC:Theming 2026-11-20 (decision in helpers/chrome_palette.rs):
                                 // the ink wash under glass, not the near-black #161616.
                                 .bg(p.glass_wash(2.0, p.raised))
                                 .border_1()
                                 .border_color(p.border_strong)
-                                .text_size(px(10.0))
+                                .text_size(px(11.0))
                                 .text_color(p.muted)
                                 .child(note_count.to_string()),
                         )

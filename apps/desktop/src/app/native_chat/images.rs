@@ -84,22 +84,30 @@ const THUMBNAIL_MAX_SOURCE_PIXELS: u64 = 64 * 1024 * 1024;
 /// CDXC:SessionChat 2026-10-23 WHY:
 /// Every picture a chat ever showed used to stay in memory until its chat view was dropped (its file bytes, every shrunk copy, GPUI's full-size decoded copy of each one opened in the preview, and every painted Mermaid diagram, up to 32 MB each), and up to 24 chat views stay warm (`session_chat_prewarm.rs`). The cache now keeps this many bytes per chat (file bytes, the shrunk copies' pixels and the painted diagrams, `mermaid.rs`) and lets the pictures drawn longest ago go first, so scrolling back to one reads and shrinks (or paints) it again. A tile is drawn from its shrunk copy without the file bytes, so those go first; a diagram let go keeps its drawing and is only painted again.
 const CHAT_IMAGE_BUDGET_BYTES: usize = 32 * 1024 * 1024;
-/// What a chat whose pane has been off screen for `HIDDEN_TRIM_DELAY` keeps: the pictures it drew
-/// last, so coming back to it shows them at once.
+/// What a chat whose pane has been off screen for `HIDDEN_TRIM_DELAY` keeps: the shrunk thumbnails
+/// it drew last, up to 2 MB, so switching back soon shows them at once while raw file bytes are
+/// freed promptly across the 24-view warm pool (`session_chat_prewarm.rs`).
 #[cfg_attr(ghostex_web, allow(dead_code))] // the web page never hides a chat pane
-const HIDDEN_CHAT_IMAGE_BUDGET_BYTES: usize = 8 * 1024 * 1024;
-/// A picture drawn this recently is never let go: it is on screen, or was a moment ago, and a
-/// cached transcript can paint it again without asking the cache.
+const HIDDEN_CHAT_IMAGE_BUDGET_BYTES: usize = 2 * 1024 * 1024;
+/// A picture drawn this recently on an active pane is never let go: it is on screen, or was a
+/// moment ago, and a cached transcript can paint it again without asking the cache.
 const RECENTLY_DRAWN: std::time::Duration = std::time::Duration::from_secs(30);
-/// Clicking through sessions and back keeps every picture; a chat left for longer is trimmed. At
-/// least `RECENTLY_DRAWN`, so the trim spares only what was drawn after the pane went away.
+/// Quick back-and-forth clicks within this window keep every picture; a chat left hidden longer is
+/// trimmed down to `HIDDEN_CHAT_IMAGE_BUDGET_BYTES`. Also used as the hidden-pane recent-draw
+/// grace window so views drawn inside the floating sessions panel keep their live pictures.
 #[cfg_attr(ghostex_web, allow(dead_code))] // the web page never hides a chat pane
-const HIDDEN_TRIM_DELAY: std::time::Duration = RECENTLY_DRAWN;
-/// CDXC:Memory 2026-11-12 WHY: up to 24 chat views stay warm (`session_chat_prewarm.rs`, the 2026-09-19 DECISION that clicking back must not show a skeleton), and each hidden one kept up to `HIDDEN_CHAT_IMAGE_BUDGET_BYTES` of pictures however long it stayed hidden, up to about 190 MB across the pool. A chat hidden for `LONG_HIDDEN_TRIM_DELAY` keeps `LONG_HIDDEN_CHAT_IMAGE_BUDGET_BYTES`: its rows and transcript stay as they are (no skeleton), only pictures drawn longest ago are read and shrunk again when shown, as scrolling back to one already does. Clicking through chats within a few minutes keeps the 8 MB tier.
+const HIDDEN_TRIM_DELAY: std::time::Duration = std::time::Duration::from_secs(10);
+/// CDXC:Memory 2026-11-12 WHY: up to 24 chat views stay warm (`session_chat_prewarm.rs`, the
+/// 2026-09-19 DECISION that clicking back must not show a skeleton), so hidden views must not keep
+/// large decoded `RenderImage` / `gpui::Image` caches indefinitely. After `LONG_HIDDEN_TRIM_DELAY`
+/// off screen, all unpinned decoded pictures and Mermaid rasters are released cleanly from CPU RAM
+/// and the GPU texture atlas (`LONG_HIDDEN_CHAT_IMAGE_BUDGET_BYTES = 0`): rows, transcript text,
+/// scroll position, and pinned preview/composer attachments stay intact (no skeleton), and visible
+/// pictures reload cleanly off-thread when shown again.
 #[cfg_attr(ghostex_web, allow(dead_code))] // the web page never hides a chat pane
-const LONG_HIDDEN_TRIM_DELAY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+const LONG_HIDDEN_TRIM_DELAY: std::time::Duration = std::time::Duration::from_secs(2 * 60);
 #[cfg_attr(ghostex_web, allow(dead_code))] // the web page never hides a chat pane
-const LONG_HIDDEN_CHAT_IMAGE_BUDGET_BYTES: usize = 1024 * 1024;
+const LONG_HIDDEN_CHAT_IMAGE_BUDGET_BYTES: usize = 0;
 
 enum ChatImageEntry {
     Loading,
@@ -250,6 +258,10 @@ pub(crate) struct ChatImageCache {
     /// Filmstrip copies at the picture's own shape, keyed like `thumbnails` by the strip's height
     /// and widest frame.
     strip: RefCell<HashMap<(u64, u32, u32), Kept<ChatStripPicture>>>,
+    /// Transcript list rows that requested each picture `source_id`, so completing an image or
+    /// strip thumbnail remeasures only the affected row(s) instead of wiping every measured row
+    /// height in the transcript.
+    row_owners: RefCell<HashMap<u64, Vec<super::row_details::RowRef>>>,
     /// The trim a pane that went off screen waits for (`schedule_hidden_image_trim`); the web
     /// page never hides a chat pane.
     #[cfg_attr(ghostex_web, allow(dead_code))]
@@ -267,13 +279,15 @@ impl ChatImageCache {
     }
 
     /// Lets the pictures drawn longest ago go until the cache and the painted Mermaid diagrams
-    /// (`diagrams`) hold at most `budget` bytes, never one drawn within `RECENTLY_DRAWN`, one the
+    /// (`diagrams`) hold at most `budget` bytes, never one drawn within `recent_grace`, one the
     /// transcript's rows still show (when `on_screen`), or one of `pinned` (the preview's and the
-    /// composer's pictures).
+    /// composer's pictures). When `!on_screen`, raw image file bytes (`Slot::Entry`) are evicted
+    /// before shrunk display tiles so the quick-return budget keeps more visible thumbnails ready.
     fn trim(
         &self,
         budget: usize,
         on_screen: bool,
+        recent_grace: std::time::Duration,
         pinned: &[u64],
         diagrams: &super::mermaid::ChatMermaidCache,
     ) -> ReleasedPictures {
@@ -293,7 +307,7 @@ impl ChatImageCache {
             let bytes = kept.value.bytes();
             total += bytes;
             if bytes > 0 && !pinned.contains(key) {
-                candidates.push((kept.drawn_at, Slot::Entry(*key), bytes));
+                candidates.push((kept.drawn_at, false, Slot::Entry(*key), bytes));
             }
         }
         for (key, kept) in thumbnails.iter() {
@@ -301,7 +315,7 @@ impl ChatImageCache {
                 let bytes = rendered_bytes(shrunk);
                 total += bytes;
                 if !pinned.contains(&key.0) {
-                    candidates.push((kept.drawn_at, Slot::Thumbnail(*key), bytes));
+                    candidates.push((kept.drawn_at, true, Slot::Thumbnail(*key), bytes));
                 }
             }
         }
@@ -310,26 +324,37 @@ impl ChatImageCache {
                 let bytes = rendered_bytes(shrunk);
                 total += bytes;
                 if !pinned.contains(&key.0) {
-                    candidates.push((kept.drawn_at, Slot::Strip(*key), bytes));
+                    candidates.push((kept.drawn_at, true, Slot::Strip(*key), bytes));
                 }
             }
         }
         for (drawn_at, key, bytes) in diagrams.painted() {
             total += bytes;
-            candidates.push((drawn_at, Slot::Diagram(key), bytes));
+            candidates.push((drawn_at, true, Slot::Diagram(key), bytes));
         }
         let mut released = ReleasedPictures::default();
         if total <= budget {
             return released;
         }
-        candidates.sort_by_key(|(drawn_at, ..)| *drawn_at);
-        for (drawn_at, slot, bytes) in candidates {
-            // Both rules spare everything drawn after the first picture they spare.
-            if total <= budget
-                || drawn_at.elapsed() < RECENTLY_DRAWN
+        if on_screen {
+            candidates.sort_by_key(|(drawn_at, ..)| *drawn_at);
+        } else {
+            // Hidden panes shed large raw file entries before shrunk thumbnails so the 2 MB
+            // quick-return tier preserves recently visible tiles; long-hidden (budget 0) sheds all
+            // unpinned items.
+            candidates.sort_by_key(|(drawn_at, is_rendered, ..)| (*is_rendered, *drawn_at));
+        }
+        for (drawn_at, _, slot, bytes) in candidates {
+            if total <= budget {
+                break;
+            }
+            if drawn_at.elapsed() < recent_grace
                 || rows_drawn_at.is_some_and(|rows| drawn_at >= rows)
             {
-                break;
+                if on_screen {
+                    break;
+                }
+                continue;
             }
             total -= bytes;
             match slot {
@@ -363,6 +388,7 @@ impl ChatImageCache {
                 Slot::Diagram(key) => released.rendered.extend(diagrams.take_painted(&key)),
             }
         }
+        self.row_owners.borrow_mut().clear();
         released
     }
 
@@ -384,6 +410,7 @@ impl ChatImageCache {
                 released.rendered.push(shrunk);
             }
         }
+        self.row_owners.borrow_mut().clear();
         released
     }
 
@@ -754,6 +781,7 @@ impl NativeChatView {
         let Some(id) = image_source_id(image) else {
             return ChatImageSource::Unavailable(ChatImageFailure::new("unavailable"));
         };
+        self.note_image_row(id);
         let known = drawn(&self.images.entries, &id, |entry| match entry {
             ChatImageEntry::Ready(image) => ChatImageSource::Bytes(image.clone()),
             ChatImageEntry::Failed(failure) => ChatImageSource::Unavailable(failure.clone()),
@@ -790,7 +818,8 @@ impl NativeChatView {
             // picture by its bytes, up to its size cap); anything it cannot take that way (a
             // session on another computer, a type this build does not decode, a file it may not
             // read) still goes through the core, which also says why a picture is unavailable.
-            let local = self.config.remote.is_none();
+            let local = self.config.remote.is_none()
+                && self.config.machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID;
             let read = cx.background_executor().spawn({
                 let path = path.clone();
                 async move { local.then(|| read_local_picture(&path)).flatten() }
@@ -879,9 +908,13 @@ impl NativeChatView {
     /// is drawn again (and asks for it again) rather than replayed from before.
     pub(super) fn trim_chat_images(&mut self, cx: &mut Context<Self>) {
         let pinned = self.pinned_pictures();
-        let released = self
-            .images
-            .trim(CHAT_IMAGE_BUDGET_BYTES, true, &pinned, &self.mermaid);
+        let released = self.images.trim(
+            CHAT_IMAGE_BUDGET_BYTES,
+            true,
+            RECENTLY_DRAWN,
+            &pinned,
+            &self.mermaid,
+        );
         release_chat_pictures(released, cx);
     }
 
@@ -924,7 +957,13 @@ impl NativeChatView {
                         // Still sparing what was drawn lately: a view can be drawn while its pane
                         // counts as hidden (the floating sessions panel).
                         let pinned = this.pinned_pictures();
-                        let released = this.images.trim(budget, false, &pinned, &this.mermaid);
+                        let released = this.images.trim(
+                            budget,
+                            false,
+                            HIDDEN_TRIM_DELAY,
+                            &pinned,
+                            &this.mermaid,
+                        );
                         if !released.pictures.is_empty() || !released.rendered.is_empty() {
                             release_chat_pictures(released, cx);
                             cx.notify();
@@ -943,6 +982,25 @@ impl NativeChatView {
     #[cfg_attr(ghostex_web, allow(dead_code))] // the web page never hides a chat pane
     pub(super) fn cancel_hidden_image_trim(&mut self) {
         self.images.hidden_trim = None;
+    }
+
+    /// Releases non-essential decoded images and Mermaid diagrams when the warm pool pauses a
+    /// hidden view (20s off screen), sparing pinned preview/composer images and anything drawn
+    /// within `HIDDEN_TRIM_DELAY` (such as a view painted in the floating sessions panel).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn trim_images_for_pause(&mut self, cx: &mut Context<Self>) {
+        let pinned = self.pinned_pictures();
+        let mut released = self.images.trim(
+            LONG_HIDDEN_CHAT_IMAGE_BUDGET_BYTES,
+            false,
+            HIDDEN_TRIM_DELAY,
+            &pinned,
+            &self.mermaid,
+        );
+        released
+            .rendered
+            .extend(self.mermaid.prune_stale(HIDDEN_TRIM_DELAY));
+        release_chat_pictures(released, cx);
     }
 
     /// Lets GPUI drop its full-size decoded copy of each picture a closed preview showed, unless
@@ -1051,6 +1109,82 @@ impl NativeChatView {
         }
     }
 
+    fn note_image_row(&self, key: u64) {
+        let Some(row) = self.detail_rows.borrow().current_row() else {
+            return;
+        };
+        let mut owners = self.images.row_owners.borrow_mut();
+        if owners.len() >= 512 && !owners.contains_key(&key) {
+            owners.clear();
+        }
+        let list = owners.entry(key).or_default();
+        if let Some(existing) = list
+            .iter_mut()
+            .find(|existing| existing.main == row.main && existing.index == row.index)
+        {
+            existing.count = row.count;
+        } else if list.len() < 16 {
+            list.push(row);
+        }
+    }
+
+    fn remeasure_image_rows(&self, key: u64) {
+        let subagent_open = self.snapshot["subagent"].is_object();
+        let owners = self.images.row_owners.borrow();
+        let Some(rows) = owners.get(&key) else {
+            self.list.remeasure();
+            if subagent_open {
+                self.subagent_list.remeasure();
+            }
+            return;
+        };
+        if rows.is_empty() {
+            self.list.remeasure();
+            if subagent_open {
+                self.subagent_list.remeasure();
+            }
+            return;
+        }
+        let main_count = self.list.item_count();
+        let subagent_count = self.subagent_list.item_count();
+        let mut fallback_main = false;
+        let mut fallback_subagent = false;
+        let mut main_rows = Vec::new();
+        let mut subagent_rows = Vec::new();
+        for row in rows {
+            if row.main {
+                if row.count == main_count && row.index < main_count {
+                    main_rows.push(row.index);
+                } else {
+                    fallback_main = true;
+                }
+            } else if subagent_open {
+                if row.count == subagent_count && row.index < subagent_count {
+                    subagent_rows.push(row.index);
+                } else {
+                    fallback_subagent = true;
+                }
+            }
+        }
+        drop(owners);
+        if fallback_main {
+            self.list.remeasure();
+        } else {
+            for row in main_rows {
+                self.list.remeasure_items(row..row + 1);
+            }
+        }
+        if subagent_open {
+            if fallback_subagent {
+                self.subagent_list.remeasure();
+            } else {
+                for row in subagent_rows {
+                    self.subagent_list.remeasure_items(row..row + 1);
+                }
+            }
+        }
+    }
+
     fn store_chat_image(
         &mut self,
         key: u64,
@@ -1068,7 +1202,7 @@ impl NativeChatView {
         if ready {
             self.trim_chat_images(cx);
         }
-        self.list.remeasure();
+        self.remeasure_image_rows(key);
         cx.notify();
     }
 
@@ -1243,7 +1377,7 @@ impl NativeChatView {
         };
         let tooltip = gpui::SharedString::from(format!("{title}: {named}"));
         let tile = tile.tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
         });
         if user {
             /*
@@ -1352,7 +1486,7 @@ impl NativeChatView {
                     .text_color(p.muted)
                     .chat_cursor_pointer()
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                     })
                     .on_click(cx.listener(move |chat, _, _, cx| {
                         cx.stop_propagation();
@@ -1383,7 +1517,10 @@ impl NativeChatView {
     ) -> (ChatImageTile, Option<(u32, u32)>) {
         let device = |logical: f32| (logical * THUMBNAIL_PIXEL_RATIO).ceil().max(1.0) as u32;
         // A shrunk copy is drawn without the picture's bytes, which the cache may have let go.
-        let key = image_source_id(image).map(|id| (id, device(height), device(max_width)));
+        let key = image_source_id(image).map(|id| {
+            self.note_image_row(id);
+            (id, device(height), device(max_width))
+        });
         let whole_size = match key.and_then(|key| {
             drawn(&self.images.strip, &key, |picture| match picture {
                 ChatStripPicture::Ready(shrunk, size) => {
@@ -1435,7 +1572,7 @@ impl NativeChatView {
                 if ready {
                     this.trim_chat_images(cx);
                 }
-                this.list.remeasure();
+                this.remeasure_image_rows(key.0);
                 cx.notify();
             });
         })
@@ -1549,7 +1686,7 @@ impl NativeChatView {
             ));
             return tile
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                 })
                 .child(missing_chip(&named, p))
                 .into_any_element();

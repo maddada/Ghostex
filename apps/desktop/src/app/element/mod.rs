@@ -3,7 +3,16 @@
 pub(crate) mod cef_surface;
 pub(crate) mod clip_above;
 pub(crate) mod count_badge;
+// A windowless web page drawn as a picture (chat extension slots); needs the CEF shell.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) mod offscreen_page;
+// Draws a windowless page's frames and forwards input to it (offscreen_page.rs, cef_surface.rs).
 pub(crate) mod page_cover;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) mod page_frame;
+// A focused windowless page gets its keys before Ghostex's shortcuts (page_frame.rs's pages).
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) mod page_keys;
 pub(crate) mod window_corner_pane;
 pub(crate) mod work_area_frame;
 

@@ -418,7 +418,11 @@ impl GhostexGpuiApp {
     ) {
         match page {
             TakeoverPage::Web(place) => self.toggle_web_place(place, window, cx),
-            TakeoverPage::AgentsHub | TakeoverPage::AllAutomations | TakeoverPage::Usage => {
+            TakeoverPage::AgentsHub
+            | TakeoverPage::AllAutomations
+            | TakeoverPage::Usage
+            | TakeoverPage::Storage
+            | TakeoverPage::MediaGen => {
                 if self.takeover_page_on() == Some(page) {
                     self.turn_claude_off(cx);
                 } else {
@@ -446,6 +450,12 @@ impl GhostexGpuiApp {
         }
         if page != TakeoverPage::Usage {
             self.usage_takeover = None;
+        }
+        if page != TakeoverPage::Storage {
+            self.storage_takeover = None;
+        }
+        if page != TakeoverPage::MediaGen {
+            self.media_gen_takeover = None;
         }
         let mut switched_from = None;
         if let Some(takeover) = self
@@ -525,6 +535,9 @@ impl GhostexGpuiApp {
         self.agents_hub_takeover = None;
         // So is Usage, which asks every computer again (window/usage_window/).
         self.usage_takeover = None;
+        // And Storage, which reads each computer's last scan again (native_storage/).
+        self.storage_takeover = None;
+        self.media_gen_takeover = None;
         self.focus_default_surface_for_active_mode(cx);
         self.reconcile_agents_pane_surfaces(cx);
         self.update_active_mode_cef_child_visibility(cx);
@@ -536,6 +549,12 @@ impl GhostexGpuiApp {
     /// `ghostex` toggle-sidebar): with Claude on and the sidebar hidden, showing it leaves Claude
     /// for where the user was before (the 2026-10-29 decision above). The left-edge peek never comes here.
     pub(crate) fn toggle_sidebar_from_user(&mut self, cx: &mut gpui::Context<Self>) {
+        // A sidebar hidden only because the window is too narrow floats out instead, leaving the
+        // setting alone (CDXC:Workarea 2026-12-10 in sidebar_dispatch/sidebar_divider.rs).
+        if !self.sidebar_collapsed && self.sidebar_hidden_for_narrow_window {
+            self.toggle_floating_sidebar_for_narrow_window(cx);
+            return;
+        }
         if self.claude_on()
             && self.sidebar_collapsed
             && !self

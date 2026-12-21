@@ -43,6 +43,30 @@ pub(crate) struct SyncStore {
     /// The stamp of the primary pick this computer last took over for as the primary
     /// (primary.rs `take_over_when_picked`).
     pub(crate) primary_taken: Option<String>,
+    /// Whether this computer's starting Sync switches were decided (on the first step a gxserver
+    /// with this field ran): new installs start with every switch on, existing ones keep theirs
+    /// and get the one-time offer ([`Self::offer_all_on`]).
+    pub(crate) defaults_decided: bool,
+    /// A new install: every Sync switch it never set reads as on.
+    pub(crate) all_on_by_default: bool,
+    /// An existing install that has not yet answered the "Set things once" card.
+    pub(crate) offer_all_on: bool,
+    /// This computer's own settings-file values from before it followed the main computer.
+    pub(crate) follow_backup: Option<FollowBackup>,
+}
+
+/// This computer's own values that following the main computer replaced, so Settings > Sync can
+/// put them back (CDXC:SettingsSync 2026-12-19 in engine.rs).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct FollowBackup {
+    /// The stamp of the main-computer pick the values were replaced under.
+    pub(crate) pick: String,
+    pub(crate) main_name: String,
+    pub(crate) at_ms: u64,
+    /// Setting → its value here before (`null`: it was never set here).
+    pub(crate) values: BTreeMap<String, Value>,
+    pub(crate) restored_at_ms: Option<u64>,
 }
 
 /// A line for Settings > Sync saying which projects one sync step moved, and when.
@@ -100,6 +124,18 @@ impl SyncStore {
         Ok(stored
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default())
+    }
+
+    /// Whether this computer has ever saved settings sync state (an install older than this one).
+    pub(crate) fn exists(db: &Connection) -> Result<bool, DomainStateError> {
+        db.query_row(
+            "SELECT 1 FROM metadata WHERE key = ?1",
+            [METADATA_KEY],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|row| row.is_some())
+        .map_err(sql_error)
     }
 
     pub(crate) fn save(&self, db: &Connection) -> Result<(), DomainStateError> {

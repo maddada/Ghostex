@@ -225,6 +225,7 @@ impl AutomationRuntime {
             return;
         };
         let Some(bot_id) = automation.owner_bot_id.as_deref() else {
+            deliver_automation_report(&app, &db, &automation, &run);
             return;
         };
         crate::gbots::routine_run_settled(

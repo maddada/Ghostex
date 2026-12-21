@@ -2,6 +2,7 @@
 //! they outlive a cleared chat, a restart and a sleeping session, and every presentation of the
 //! session can count them without reading anything else.
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,11 @@ pub(crate) struct NeedsYouItem {
     /// as an `item ask`'s is. Additive: older clients ignore it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) recommended: String,
+    /// A short description per answer (`--answer-detail`), keyed by its label; every Inbox shows
+    /// it behind an "i" on that answer's button (answer_details.rs). Additive: older clients
+    /// ignore it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) answer_details: BTreeMap<String, String>,
     pub(crate) asked_at: String,
     /// A turn end already alerted about it (`api::turn_ended`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -72,7 +78,7 @@ pub(crate) struct NeedsYouItem {
 /// User: "please in the inbox if a ping comes in that's just a reminder give it a clock icon not a
 /// page/question icon please". gxserver marks a reminder where it makes the ping; no client
 /// guesses from the words. A real page or question keeps its mark.
-/// SEE-ALSO: server/src/coordinators/work.rs (`ask_value`), packages/gx-chat-core/src/extras/work_cards.rs
+/// SEE-ALSO: server/src/coordinators/work.rs (`ask_value`), packages/gx-chat-core/src/extras/work_cards/actions.rs
 /// (`reminder_of`), apps/desktop/src/app/native_chat/work_cards.rs (`row_mark`),
 /// apps/mobile/app/src/chat/native/cards/WorkCards.tsx (the row's mark).
 pub(crate) const REMINDER_KIND: &str = "reminder";
@@ -111,6 +117,8 @@ pub(crate) struct SettledItem {
     pub(crate) answers: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) recommended: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) answer_details: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) asked_at: String,
 }
@@ -130,6 +138,15 @@ pub(crate) struct SettledItem {
 /// pictures and anything that asks.
 /// SEE-ALSO: packages/gx-chat-core/src/extras/inbox_statuses.rs (its rows),
 /// server/src/ghostex_cli/needs_you.rs (`needs-you status`).
+/// A single primary action link on a status card footer (for example `Open PR #1532`).
+/// Additive: older clients ignore it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct StatusAction {
+    pub(crate) label: String,
+    pub(crate) url: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct StatusNote {
@@ -149,6 +166,58 @@ pub(crate) struct StatusNote {
     /// Optional status category (`"done"`, `"suggestion"`, or empty). Additive for older clients.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) kind: String,
+    /// A suggestion's answer from its card ("Do it", or "Replied: <words>"), set with `seen_at`.
+    /// Additive: an older gxserver drops it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) answer: String,
+    /// That answer's message while it is still on its way to the agent (suggestion_answers.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) answer_delivery: Option<AnswerDelivery>,
+    /// The coordinator's work item a `Done:` status reports (`W6`), so its card's Copy reference
+    /// and Reference in chat point at it. Additive: an older gxserver drops it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) item: String,
+    /// Plain-English availability badge (for example `"Ready after next rebuild"`, `"Live in your
+    /// app now"`), replacing raw `"Landed: main"` (Q1088). Additive: older clients ignore it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) availability: String,
+    /// Collapsed technical details Markdown (PR/commit links, work item ref, internal `--note`),
+    /// shown behind a Details toggle (Q1089). Additive: older clients ignore it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) details: String,
+    /// Optional single footer action link (for example `"Open PR #1532"`, Q1089). Additive: older
+    /// clients ignore it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) action: Option<StatusAction>,
+}
+
+impl StatusNote {
+    /// Whether it is a coordinator's suggestion, which its card answers with Do it, Reply or Not now.
+    pub(crate) fn is_suggestion(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("suggestion")
+            || (self.kind.is_empty()
+                && self
+                    .title
+                    .trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("suggestion:"))
+    }
+}
+
+/// A suggestion answer's message on its way to the agent: retried on its own after a failure,
+/// across gxserver restarts, until it lands or the retries run out (`failure`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct AnswerDelivery {
+    pub(crate) message: String,
+    /// The same id on every attempt, so a slow send that did land is never typed twice.
+    pub(crate) request_id: String,
+    pub(crate) attempts: usize,
+    /// Epoch ms of the next attempt.
+    pub(crate) next_at: i64,
+    /// Why the last attempt failed once no retry is left; the user got a ping saying so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) failure: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +273,31 @@ impl NeedsYouRecord {
         at: &str,
         kind: &str,
     ) -> Result<StatusNote, DomainStateError> {
+        self.add_status_inner(title, detail, thread, at, kind, false)
+    }
+
+    /// Adds a status already marked seen at `at` (logged straight into Inbox > Recent without
+    /// creating an unread Finished card, Q1091-Q1092). Never counts against `MAX_UNSEEN_STATUSES`.
+    pub(crate) fn add_seen_status_with_kind(
+        &mut self,
+        title: &str,
+        detail: &str,
+        thread: &str,
+        at: &str,
+        kind: &str,
+    ) -> Result<StatusNote, DomainStateError> {
+        self.add_status_inner(title, detail, thread, at, kind, true)
+    }
+
+    fn add_status_inner(
+        &mut self,
+        title: &str,
+        detail: &str,
+        thread: &str,
+        at: &str,
+        kind: &str,
+        pre_seen: bool,
+    ) -> Result<StatusNote, DomainStateError> {
         let title = title.trim();
         if title.is_empty() {
             return Err(DomainStateError::bad_request(
@@ -226,15 +320,17 @@ impl NeedsYouRecord {
                 "Keep --detail under {MAX_STATUS_DETAIL_CHARS} characters. A longer report belongs on a Live page (`ghostex visual guide`)."
             )));
         }
-        let unseen = self
-            .statuses
-            .iter()
-            .filter(|note| note.seen_at.is_empty())
-            .count();
-        if unseen >= MAX_UNSEEN_STATUSES {
-            return Err(DomainStateError::bad_request(format!(
-                "This session already has {MAX_UNSEEN_STATUSES} unseen statuses. Wait for the user to read them."
-            )));
+        if !pre_seen {
+            let unseen = self
+                .statuses
+                .iter()
+                .filter(|note| note.seen_at.is_empty())
+                .count();
+            if unseen >= MAX_UNSEEN_STATUSES {
+                return Err(DomainStateError::bad_request(format!(
+                    "This session already has {MAX_UNSEEN_STATUSES} unseen statuses. Wait for the user to read them."
+                )));
+            }
         }
         self.status_last += 1;
         let note = StatusNote {
@@ -243,11 +339,36 @@ impl NeedsYouRecord {
             detail: detail.to_string(),
             sent_at: at.to_string(),
             thread: thread.trim().to_string(),
-            seen_at: String::new(),
+            seen_at: if pre_seen {
+                at.to_string()
+            } else {
+                String::new()
+            },
             kind: kind.trim().to_string(),
+            ..StatusNote::default()
         };
         self.statuses.push(note.clone());
+        if pre_seen {
+            self.prune_seen_statuses();
+        }
         Ok(note)
+    }
+
+    fn prune_seen_statuses(&mut self) {
+        // The seen ones beyond what Recent keeps go, oldest first.
+        let seen = self
+            .statuses
+            .iter()
+            .filter(|note| !note.seen_at.is_empty())
+            .count();
+        let mut extra = seen.saturating_sub(SEEN_STATUSES_KEEP);
+        self.statuses.retain(|note| {
+            if extra > 0 && !note.seen_at.is_empty() {
+                extra -= 1;
+                return false;
+            }
+            true
+        });
     }
 
     /// Marks status `id` seen at `at` (`Some`) or unseen again (`None`, the Inbox's Undo). Returns
@@ -265,20 +386,7 @@ impl NeedsYouRecord {
             return false;
         }
         note.seen_at = now;
-        // The seen ones beyond what Recent keeps go, oldest first.
-        let seen = self
-            .statuses
-            .iter()
-            .filter(|note| !note.seen_at.is_empty())
-            .count();
-        let mut extra = seen.saturating_sub(SEEN_STATUSES_KEEP);
-        self.statuses.retain(|note| {
-            if extra > 0 && !note.seen_at.is_empty() {
-                extra -= 1;
-                return false;
-            }
-            true
-        });
+        self.prune_seen_statuses();
         true
     }
 
@@ -322,6 +430,7 @@ impl NeedsYouRecord {
             command: item.command.clone(),
             answers: item.answers.clone(),
             recommended: item.recommended.clone(),
+            answer_details: item.answer_details.clone(),
             asked_at: item.asked_at.clone(),
         });
         let extra = self.settled.len().saturating_sub(SETTLED_KEEP);
@@ -342,7 +451,9 @@ impl NeedsYouRecord {
         true
     }
 
-    /// Restores a recently dismissed to-do back into `open` (Mark all read Undo, Q4685 A).
+    /// Restores a settled to-do back into `open`: a dismissed one (Clear Inbox's Undo, Q4685 A) and,
+    /// from the Inbox's Recent Mark as unread, an answered or done one too (gx-chat-core
+    /// extras/recent_answers.rs, CDXC:Coordinators 2026-12-08).
     pub(crate) fn restore(&mut self, tag: &str) -> bool {
         if self
             .open
@@ -351,11 +462,10 @@ impl NeedsYouRecord {
         {
             return false;
         }
-        let Some(index) = self
-            .settled
-            .iter()
-            .rposition(|item| item.tag.eq_ignore_ascii_case(tag) && item.outcome == "dismissed")
-        else {
+        let Some(index) = self.settled.iter().rposition(|item| {
+            item.tag.eq_ignore_ascii_case(tag)
+                && matches!(item.outcome.as_str(), "dismissed" | "answered" | "done")
+        }) else {
             return false;
         };
         let settled = self.settled.remove(index);
@@ -366,6 +476,7 @@ impl NeedsYouRecord {
             command: settled.command,
             answers: settled.answers,
             recommended: settled.recommended,
+            answer_details: settled.answer_details,
             asked_at: if settled.asked_at.is_empty() {
                 settled.at
             } else {
@@ -433,7 +544,10 @@ pub(crate) fn paste_refusal(
         .find(|verb| **verb == first.as_str() || **verb == two.as_str())?;
     let has_link = detail.contains("http://") || detail.contains("https://");
     let has_code = detail.contains("```") || detail.matches('`').count() >= 2;
-    if has_link || has_code {
+    if has_link
+        || has_code
+        || ghostex_gx_chat_core::transcript::native_markdown::ask_detail_has_file_link(detail)
+    {
         return None;
     }
     let lead = title.split_whitespace().next().unwrap_or(title);
@@ -450,6 +564,9 @@ pub(crate) struct NewItem {
     pub(crate) answers: Vec<String>,
     /// `--recommended`: one of `answers`, starred on its button.
     pub(crate) recommended: String,
+    /// `--answer-detail "<label>=<text>"` values; `checked` turns them into one per answer
+    /// (answer_details.rs) and `add` stores them.
+    pub(crate) answer_details: Vec<String>,
     /// `--free-text`: the user answers in their own words, so a question with no answers stands.
     pub(crate) free_text: bool,
     /// `--holds`: for a coordinator's thread, marks the work item as Blocked until answered.
@@ -483,6 +600,13 @@ impl NewItem {
         if let Some(refusal) = paste_refusal(&title, &self.detail, &self.command, &answers) {
             return Err(DomainStateError::bad_request(refusal));
         }
+        // Never allow `needs-you add` (including worker threads) to create a separate Inbox ping
+        // pointing at a Live page or linking `/visual/<id>`: put the question inside the Live page
+        // itself (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609 in ask_guard.rs).
+        if let Some(refusal) = crate::coordinators::live_page_pointer_refusal(&title, &self.detail)
+        {
+            return Err(DomainStateError::bad_request(refusal));
+        }
         // A decision gets its choices as answer buttons, never typed into --detail (the why is at
         // `decision_title_refusal`).
         if let Some(refusal) =
@@ -492,6 +616,13 @@ impl NewItem {
         }
         if let Some(refusal) =
             crate::coordinators::choices_refusal(&self.detail, &answers, self.free_text)
+        {
+            return Err(DomainStateError::bad_request(refusal));
+        }
+        // Dense walls of text or long explanations belong on a Live page instead of a ping card
+        // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1583 in ask_guard.rs).
+        if let Some(refusal) =
+            crate::coordinators::detail_readability_refusal(&self.detail, "--detail")
         {
             return Err(DomainStateError::bad_request(refusal));
         }
@@ -513,8 +644,12 @@ impl NewItem {
                 answers.join(", ")
             )));
         };
+        let answer_details =
+            super::answer_details::checked_answer_details(&self.answer_details, &answers)
+                .map_err(DomainStateError::bad_request)?;
         Ok(Self {
             title,
+            answer_details: super::answer_details::answer_detail_params(&answer_details),
             detail: self.detail.trim().chars().take(MAX_DETAIL_CHARS).collect(),
             command: self
                 .command
@@ -544,12 +679,16 @@ pub(crate) fn add(
     }
     let number = record.last.max(floor) + 1;
     record.last = number;
+    let answer_details =
+        super::answer_details::checked_answer_details(&new.answer_details, &new.answers)
+            .unwrap_or_default();
     let item = NeedsYouItem {
         tag: format!("Q{number}"),
         title: new.title,
         detail: new.detail,
         command: new.command,
         answers: new.answers,
+        answer_details,
         recommended: new.recommended,
         asked_at: at.to_string(),
         notified: false,
@@ -598,6 +737,12 @@ pub(crate) fn is_snooze_active(until: Option<&str>) -> bool {
 
 /// How many to-dos wait on the user in this session (the pink dot counts them; snoozed ones stay out).
 pub(crate) fn open_count(session: &Value) -> usize {
+    // A to-do whose Inbox ping was marked read (`needs-you:<tag>`) leaves the pink dot's count too
+    // (gx-chat-core extras/inbox_pings.rs, where the decision lives).
+    let read: Vec<String> = crate::session_chat_open_questions::read_ping_keys(session)
+        .into_iter()
+        .filter_map(|key| key.strip_prefix("needs-you:").map(str::to_ascii_uppercase))
+        .collect();
     session
         .pointer(&format!("/runtimeSettings/{RUNTIME_KEY}/open"))
         .and_then(Value::as_array)
@@ -605,6 +750,10 @@ pub(crate) fn open_count(session: &Value) -> usize {
             items
                 .iter()
                 .filter(|item| !is_snooze_active(item.get("snoozedUntil").and_then(Value::as_str)))
+                .filter(|item| {
+                    let tag = item.get("tag").and_then(Value::as_str).unwrap_or_default();
+                    tag.is_empty() || !read.iter().any(|known| known.eq_ignore_ascii_case(tag))
+                })
                 .count()
         })
 }
@@ -658,6 +807,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             if !item.recommended.is_empty() {
                 value["recommended"] = json!(item.recommended);
             }
+            if !item.answer_details.is_empty() {
+                value["answerDetails"] = json!(item.answer_details);
+            }
             if is_snooze_active(item.snoozed_until.as_deref()) {
                 if let Some(until) = &item.snoozed_until {
                     value["snoozedUntil"] = json!(until);
@@ -687,6 +839,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             if !item.answers.is_empty() {
                 value["answers"] = json!(item.answers);
             }
+            if !item.answer_details.is_empty() {
+                value["answerDetails"] = json!(item.answer_details);
+            }
             value
         }).collect::<Vec<_>>(),
         // To-do style statuses (`StatusNote`), unseen and recently seen: the Inbox's Statuses
@@ -703,10 +858,34 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 ("thread", &note.thread),
                 ("seenAt", &note.seen_at),
                 ("kind", &note.kind),
+                ("answer", &note.answer),
+                ("item", &note.item),
+                ("availability", &note.availability),
+                ("details", &note.details),
             ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
                 }
+            }
+            if let Some(action) = note
+                .action
+                .as_ref()
+                .filter(|action| !action.label.trim().is_empty() && !action.url.trim().is_empty())
+            {
+                value["action"] = json!({
+                    "label": action.label,
+                    "url": action.url,
+                });
+            }
+            // This gxserver takes a suggestion's Do it and Reply (`op: "do" | "reply"`), so its
+            // card offers them; an older one never says so and its card keeps Seen.
+            if note.is_suggestion() && note.seen_at.is_empty() {
+                value["answerable"] = json!(true);
+            }
+            // This gxserver takes a Reply on any unseen status (`op: "reply"`,
+            // suggestion_answers.rs), so every status card offers Reply; an older one never says so.
+            if note.seen_at.is_empty() {
+                value["replyable"] = json!(true);
             }
             value
         }).collect::<Vec<_>>(),

@@ -81,6 +81,24 @@ async fn route_http_unboxed(
         .await;
     }
 
+    use crate::visual_pages::computer;
+    if path.starts_with(computer::PREFIX) {
+        return computer::relay(&state, method, &parts.uri, body).await;
+    }
+
+    let (path, linked_port) = if let Some(rest) = path.strip_prefix(computer::PEER) {
+        let Some((visual, port)) = computer::peer_page(&state, &method, rest, &parts.headers)
+        else {
+            return RoutedResponse {
+                endpoint_path: None,
+                response: StatusCode::FORBIDDEN.into_response(),
+            };
+        };
+        (visual.to_owned(), Some(port))
+    } else {
+        (path, None)
+    };
+
     // Before the page itself: `/visual/<id>/scroll` is the page's own scroll position.
     if matches!(method, Method::GET | Method::POST) && crate::visual_pages::is_scroll_route(&path) {
         return crate::visual_pages::page_scroll(state.clone(), method, path, body).await;
@@ -100,6 +118,25 @@ async fn route_http_unboxed(
     if method == Method::GET && crate::visual_pages::is_image_route(&path) {
         let query = parts.uri.query().map(str::to_string);
         return crate::visual_pages::read_page_image(state.clone(), path, query).await;
+    }
+
+    // Capability-scoped media, including HEAD and ranges for playback and seeking.
+    if (method == Method::GET || method == Method::HEAD)
+        && crate::visual_pages::is_video_route(&path)
+    {
+        return crate::visual_pages::serve_page_video(
+            path,
+            parts.headers,
+            method == Method::HEAD,
+            std::sync::Arc::new(|| true),
+        )
+        .await;
+    }
+
+    // `GET /visual/<id>/asset/<hash>` is a picture split out of the page as it is served
+    // (assets.rs).
+    if method == Method::GET && crate::visual_pages::is_asset_route(&path) {
+        return crate::visual_pages::serve_page_asset(state.paths.root_dir.clone(), path).await;
     }
 
     // `GET /visual/<id>/link?href=…` is a link the page wrote to an HTML file beside it, sent to
@@ -122,7 +159,15 @@ async fn route_http_unboxed(
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
         let query = parts.uri.query().map(str::to_string);
-        return crate::visual_pages::serve(state.paths.root_dir.clone(), path, query, host).await;
+        return crate::visual_pages::serve(
+            state.paths.clone(),
+            state.metadata.server_id.as_str().to_string(),
+            path,
+            query,
+            host,
+            linked_port,
+        )
+        .await;
     }
 
     // A Ghostex App and its icon (`/app/<id>`, `/app/<id>/icon`) and its own calls
@@ -150,7 +195,13 @@ async fn route_http_unboxed(
     }
 
     if method == Method::POST && crate::visual_pages::is_answers_route(&path) {
-        return crate::visual_pages::submit_answers(state.clone(), path, body).await;
+        return crate::visual_pages::submit_answers_http(
+            state.clone(),
+            path,
+            parts.headers.clone(),
+            body,
+        )
+        .await;
     }
 
     if method == Method::POST && crate::visual_pages::is_draft_route(&path) {
@@ -173,6 +224,14 @@ async fn route_http_unboxed(
     {
         let query = parts.uri.query().map(str::to_string);
         return crate::connectors::serve_oauth_redirect(state.clone(), query).await;
+    }
+    // The same for a remote MCP server's sign-in (crate::connectors servers/oauth_route.rs).
+    if method == Method::GET
+        && path == crate::connectors::SERVERS_OAUTH_REDIRECT_PATH
+        && crate::connectors::connectors_enabled(&state.paths)
+    {
+        let query = parts.uri.query().map(str::to_string);
+        return crate::connectors::serve_server_oauth_redirect(state.clone(), query).await;
     }
 
     // The GBot API (server/src/gbots/api/): opened only by a GBot's own key, which this handler
@@ -215,21 +274,38 @@ async fn route_http_unboxed(
         CDXC:VoiceMode 2026-11-10 WHY:
         The user's Android voice call from the Sessions list, on his PC, could not see or reach his Mac ("only this computer's sessions are readable"): the voice agent's tools act with the phone's own device token (`voice_agent/loopback.rs`), and this gate let only the token file, session tokens and the owner's session through, so every relayed read answered 401 and the failure hid the Mac from that call for 15 seconds. A paired phone is the owner's device and may do everything (CDXC:Security 2026-11-10 DECISION, option B), so its token passes as that device; the relay judges it like the owner's session (`thread_scope.rs`).
         */
+        // Never accept a desktop door session as general relay authentication.
+        let board = crate::connected_computers::parse_relay_path(&path)
+            .is_some_and(|(_, route)| route == crate::connected_computers::BOARD_ENDPOINT);
         let relay_caller = if is_authorized_headers(&parts.headers, &state.auth_token) {
             Some(Principal::LocalAgent)
         } else {
             bearer_token(&parts.headers).and_then(|token| {
-                state.security.session_tokens.resolve(token).or_else(|| {
-                    state
-                        .device_api_tokens
-                        .entry_for(token)
-                        .map(|entry| Principal::Device {
-                            device_id: entry.device_id.unwrap_or_else(|| {
-                                let hash = hash_device_api_token(token);
-                                format!("token:{}", &hash[..hash.len().min(12)])
-                            }),
-                        })
-                })
+                state
+                    .security
+                    .session_tokens
+                    .resolve(token)
+                    .or_else(|| {
+                        board
+                            .then(|| {
+                                state
+                                    .security
+                                    .session_tokens
+                                    .resolve_door(token, crate::security::now_ms())
+                            })
+                            .flatten()
+                    })
+                    .or_else(|| {
+                        state
+                            .device_api_tokens
+                            .entry_for(token)
+                            .map(|entry| Principal::Device {
+                                device_id: entry.device_id.unwrap_or_else(|| {
+                                    let hash = hash_device_api_token(token);
+                                    format!("token:{}", &hash[..hash.len().min(12)])
+                                }),
+                            })
+                    })
             })
         };
         let Some(relay_caller) = relay_caller else {
@@ -238,7 +314,11 @@ async fn route_http_unboxed(
                 StatusCode::UNAUTHORIZED,
                 rpc_error(
                     "unauthorized",
-                    "Only this computer's own agents can reach its connected computers.",
+                    if board {
+                        "Your sign-in expired. Reopen the card and try again."
+                    } else {
+                        "Only this computer's own agents can reach its connected computers."
+                    },
                     Some(request_id),
                 ),
             );
@@ -254,6 +334,23 @@ async fn route_http_unboxed(
             &relay_caller,
         )
         .await;
+    }
+
+    // Authenticated binary GET `/api/media/file/<id>[?thumb=1]` for Media Gen images & videos.
+    if method == Method::GET && path.starts_with(crate::media::MEDIA_FILE_ROUTE_PREFIX) {
+        let authorized = is_authorized_headers(&parts.headers, &state.auth_token)
+            || bearer_token(&parts.headers).is_some_and(|token| {
+                state.security.session_tokens.resolve(token).is_some()
+                    || state.device_api_tokens.entry_for(token).is_some()
+            });
+        if !authorized {
+            return routed_json(
+                Some(crate::media::MEDIA_FILE_ROUTE_PREFIX.to_string()),
+                StatusCode::UNAUTHORIZED,
+                rpc_error("unauthorized", "Authorization required.", Some(request_id)),
+            );
+        }
+        return crate::media::serve_media_file(state.clone(), &path, parts.uri.query()).await;
     }
 
     let endpoint = endpoint_for(&path);
@@ -378,10 +475,23 @@ async fn route_http_unboxed(
             return crate::connected_computers::peer_refusal(
                 "agentAccessOff",
                 format!(
-                    "{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Remote > Remote machines."
+                    "{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Devices > Saved computers."
                 ),
                 request_id,
             );
+        }
+        Some(PeerAuthorization::Allowed { server_id, .. })
+            if endpoint.path == crate::connected_computers::BOARD_ENDPOINT =>
+        {
+            if !crate::connected_computers::marked_board_request(&endpoint.path, &parts.headers)
+                || !crate::connected_computers::owner_issued(server_id)
+            {
+                return crate::connected_computers::peer_refusal(
+                    "forbidden",
+                    "Only you can change this card from a linked computer.".into(),
+                    request_id,
+                );
+            }
         }
         Some(PeerAuthorization::Allowed { .. })
             if !crate::connected_computers::is_peer_allowed(&endpoint.path) =>
@@ -423,28 +533,67 @@ async fn route_http_unboxed(
     // Chief's own token is the head for this request (chief/head.rs).
     // A door session (the app's, for pairing codes and approvals) only on the door's routes
     // (review M2 in security/policy.rs); everywhere else it is no token at all.
-    let token_principal = bearer_token(&parts.headers)
-        .and_then(|token| {
-            state.security.session_tokens.resolve(token).or_else(|| {
-                crate::security::DOOR_SESSION_ENDPOINTS
-                    .contains(&endpoint.path.as_str())
-                    .then(|| {
-                        state
+    // On `/api/approvedComputerPair`, a bare door session is rejected (401); the desktop app
+    // sends both the full server auth token and its enrolled owner session header
+    // (`OWNER_SESSION_HEADER`), proving both full server access and owner key sign-in.
+    let main_token_ok = is_authorized_headers(&parts.headers, &state.auth_token);
+    let pair_full_owner = (endpoint.path == crate::connected_computers::pairs::ENDPOINT
+        && main_token_ok)
+        .then(|| {
+            let owner_header = parts
+                .headers
+                .get(crate::connected_computers::pairs::OWNER_SESSION_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())?;
+            let principal = state
+                .security
+                .session_tokens
+                .resolve(owner_header)
+                .or_else(|| {
+                    state
+                        .security
+                        .session_tokens
+                        .resolve_door(owner_header, crate::security::now_ms())
+                })?;
+            match &principal {
+                Principal::Owner { device_id } => {
+                    let key_active = state.security.owner_keys.list().is_empty()
+                        || state
                             .security
-                            .session_tokens
-                            .resolve_door(token, crate::security::now_ms())
-                    })
-                    .flatten()
-            })
+                            .listed_owner_keys()
+                            .iter()
+                            .any(|key| &key.device_id == device_id);
+                    key_active.then_some(principal)
+                }
+                _ => None,
+            }
         })
-        .map(|principal| crate::chief::settle_principal(principal, &state.paths));
+        .flatten();
+    let token_principal = pair_full_owner.clone().or_else(|| {
+        bearer_token(&parts.headers)
+            .and_then(|token| {
+                state.security.session_tokens.resolve(token).or_else(|| {
+                    crate::security::DOOR_SESSION_ENDPOINTS
+                        .contains(&endpoint.path.as_str())
+                        .then(|| {
+                            state
+                                .security
+                                .session_tokens
+                                .resolve_door(token, crate::security::now_ms())
+                        })
+                        .flatten()
+                })
+            })
+            .map(|principal| crate::chief::settle_principal(principal, &state.paths))
+    });
     if share.is_some()
         && !crate::collab_shim::registry::GUEST_READ_ENDPOINTS.contains(&endpoint.path.as_str())
     {
         return crate::collab_shim::http::guest_refusal(endpoint.path, request_id);
     }
     if endpoint.requires_auth
-        && !is_authorized_headers(&parts.headers, &state.auth_token)
+        && !main_token_ok
         && caller_token_hash.is_none()
         && token_extension_id.is_none()
         && peer.is_none()
@@ -463,7 +612,7 @@ async fn route_http_unboxed(
     }
 
     let caller = resolve_caller(
-        is_authorized_headers(&parts.headers, &state.auth_token),
+        main_token_ok && pair_full_owner.is_none(),
         token_principal,
         token_extension_id.as_deref(),
         caller_device
@@ -543,10 +692,69 @@ async fn route_http_unboxed(
     } else {
         json!({})
     };
+    // A peer can only reach this endpoint with the sending relay's owner
+    // mark above. Recheck the actual parsed operation here before any handler.
+    if endpoint.path == crate::connected_computers::BOARD_ENDPOINT
+        && matches!(caller, Principal::Peer { .. })
+        && !crate::connected_computers::board_action(&body_json)
+    {
+        return crate::connected_computers::peer_refusal(
+            "forbidden",
+            "This action needs a full connection to the other computer.".into(),
+            request_id,
+        );
+    }
     let mut body_json = body_json;
+    // CDXC:Coordinators 2026-12-13 FIX: a connected computer can relay ordinary workers.
+    // Require the sending relay's own user mark for management, never a body flag.
+    if let Some(params) = body_json.get_mut("params").and_then(Value::as_object_mut) {
+        params.remove("allowWakeRetired");
+    }
+    let op = body_json
+        .pointer("/params/op")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let manages = match endpoint.path.as_str() {
+        "/api/roleAddresses" => !matches!(op, "resolve" | "list" | ""),
+        "/api/roleHandoff" | "/api/cleanup" | "/api/cleanupGrants" => true,
+        "/api/importCoordinatorWork" => ["carryNotes", "carryNotesRef", "handoffId"]
+            .iter()
+            .any(|key| body_json["params"].get(key).is_some()),
+        _ => false,
+    };
+    if manages {
+        if let Principal::Peer { server_id, .. } = &caller {
+            if !crate::connected_computers::owner_issued(server_id)
+                || parts
+                    .headers
+                    .get(crate::coordinators::RELAYED_MANAGEMENT_HEADER)
+                    .is_none_or(|v| v.as_bytes() != b"1")
+            {
+                return crate::connected_computers::peer_refusal(
+                    "forbidden",
+                    "Run this from your own device on a connected computer.".into(),
+                    request_id,
+                );
+            }
+        }
+        if matches!(caller, Principal::LocalAgent) && !caller.is_users_own_caller() {
+            return crate::connected_computers::peer_refusal(
+                "forbidden",
+                "Use the chat's own credentials.".into(),
+                request_id,
+            );
+        }
+    }
     drop_unrelayed_user_send(&caller, &parts.headers, &mut body_json);
     drop_unrelayed_card_answer(&caller, &parts.headers, &mut body_json);
     crate::machine_extensions::mark_relayed_from_user(
+        &caller,
+        &endpoint.path,
+        &parts.headers,
+        &mut body_json,
+    );
+    crate::coordinators::mark_relayed_rename_authority(
         &caller,
         &endpoint.path,
         &parts.headers,
@@ -782,6 +990,10 @@ async fn route_http_unboxed(
         Ok(response) => return response,
         Err(request) => request,
     };
+    let request = match route_browser_tabs_http(request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
     let request = match route_session_links_http(request).await {
         Ok(response) => return response,
         Err(request) => request,
@@ -819,6 +1031,18 @@ async fn route_http_unboxed(
         Err(request) => request,
     };
     let request = match route_connectors_http(request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
+    let request = match route_agents_hub_http(request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
+    let request = match route_ghostex_tools_http(request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
+    let request = match route_media_http(request).await {
         Ok(response) => return response,
         Err(request) => request,
     };
@@ -862,7 +1086,11 @@ fn peer_foreign_ref_keys(caller: &Principal, path: &str) -> &'static [&'static s
     match path {
         crate::coordinators::THREAD_NOTE_ENDPOINT => &["projectId"],
         crate::coordinators::RENAME_THREAD_ENDPOINT
+        | crate::coordinators::RENAME_REMOTE_SESSION_ENDPOINT
         | crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT => &["coordinatorProjectId"],
+        crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT => {
+            &["coordinatorProjectId", "previousCoordinatorProjectId"]
+        }
         "/api/checkAgentSessionWrite" | crate::session_chat_send::HELD_WITH_NEXT_ENDPOINT => {
             &["senderProjectId"]
         }

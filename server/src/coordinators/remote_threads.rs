@@ -25,13 +25,12 @@ fn remote_waits(
 /// Records what the thread `key` waits on (`None`: it waits on nothing).
 pub fn note_remote_thread_wait(key: &RemoteThreadKey, kind: Option<&'static str>) {
     if let Ok(mut waits) = remote_waits().lock() {
-        match kind {
-            Some(kind) => {
-                waits.insert(key.clone(), kind);
-            }
-            None => {
-                waits.remove(key);
-            }
+        let changed = match kind {
+            Some(kind) => waits.insert(key.clone(), kind) != Some(kind),
+            None => waits.remove(key).is_some(),
+        };
+        if changed {
+            super::live::note_live_changed();
         }
     }
 }
@@ -187,6 +186,14 @@ pub fn link_remote_thread(
             WHEN coordinator_remote_threads.coordinatorProjectId = excluded.coordinatorProjectId
              AND coordinator_remote_threads.coordinatorSessionId = excluded.coordinatorSessionId
             THEN coordinator_remote_threads.resolvedAt ELSE NULL END,
+          closedWithCoordinatorAt = CASE
+            WHEN coordinator_remote_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_remote_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_remote_threads.closedWithCoordinatorAt ELSE NULL END,
+          reportedPromptKey = CASE
+            WHEN coordinator_remote_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_remote_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_remote_threads.reportedPromptKey ELSE NULL END,
           coordinatorProjectId = excluded.coordinatorProjectId,
           coordinatorSessionId = excluded.coordinatorSessionId,
           updatedAt = excluded.updatedAt
@@ -438,9 +445,20 @@ pub fn remote_thread_view(thread: &RemoteThreadRecord) -> Value {
 }
 
 /// What an endpoint answered, plus the coordinator whose presentation changed.
+/// A remote thread whose coordinator changed locally, so its peer computer's
+/// `remoteCoordinatorThreadOf` runtime setting can be updated best-effort when reachable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MovedRemoteThread {
+    pub key: RemoteThreadKey,
+    pub previous_coordinator: SessionKey,
+    pub coordinator: SessionKey,
+}
+
 pub struct RemoteThreadEndpointOutput {
     pub result: Value,
     pub changed_coordinator: Option<SessionKey>,
+    pub previous_coordinator: Option<SessionKey>,
+    pub moved_remote: Option<MovedRemoteThread>,
 }
 
 /*
@@ -493,6 +511,8 @@ pub fn handle_remote_thread_endpoint(
                     return Ok(RemoteThreadEndpointOutput {
                         result: json!({ "linked": false }),
                         changed_coordinator: None,
+                        previous_coordinator: None,
+                        moved_remote: None,
                     });
                 }
                 return Err(DomainStateError::not_found(
@@ -500,24 +520,23 @@ pub fn handle_remote_thread_endpoint(
                 ));
             }
             // A thread another coordinator already has stays its thread.
+            let mut previous_coordinator = None;
             if let Some(existing) = read_remote_thread(db, &key)? {
-                if existing.coordinator_key() != coordinator
-                    && !caller.has(crate::security::Capability::ManageAnyThreads)
-                {
-                    return Err(DomainStateError {
-                        code: "forbidden",
-                        message: "That session is already a thread of another coordinator."
-                            .to_string(),
-                    });
+                let existing_coord = existing.coordinator_key();
+                if existing_coord != coordinator {
+                    if !caller.has(crate::security::Capability::ManageAnyThreads) {
+                        return Err(DomainStateError {
+                            code: "forbidden",
+                            message: "That session is already a thread of another coordinator."
+                                .to_string(),
+                        });
+                    }
+                    previous_coordinator = Some(existing_coord);
                 }
             }
-            link_remote_thread(
-                db,
-                &key,
-                &coordinator,
-                &text(params, "task").unwrap_or_default(),
-                &text(params, "title").unwrap_or_default(),
-            )?;
+            let task_text = text(params, "task").unwrap_or_default();
+            let title_text = text(params, "title").unwrap_or_default();
+            link_remote_thread(db, &key, &coordinator, &task_text, &title_text)?;
             // A thread started for a Live page puts it on the user's Being built list
             // (coming_pages.rs), as a thread on this computer does.
             super::coming_pages::note_thread_page(
@@ -525,17 +544,51 @@ pub fn handle_remote_thread_endpoint(
                 &coordinator,
                 Some(&key.0),
                 &(key.1.clone(), key.2.clone()),
-                &text(params, "task").unwrap_or_default(),
+                &task_text,
                 text(params, "page").as_deref(),
                 text(params, "pageAsk").as_deref(),
-                &text(params, "title").unwrap_or_default(),
+                &title_text,
             );
+            // CDXC:Coordinators 2026-12-13 DECISION (W181, Q1119 `remote-recovery-parity`):
+            // Remote threads started by a v2 coordinator auto-attach or auto-create a work item
+            // (reusing matching Later items and forwarding target/parent/doneWhen), matching local
+            // `linkCoordinatorThread`.
+            let started = params
+                .get("startedByCoordinator")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let no_item = params.get("noItem").and_then(Value::as_bool) == Some(true);
+            let auto_item_ref =
+                if started && !no_item && super::v2_rollout::is_coordinator_v2(db, &coordinator) {
+                    super::endpoint::auto_attach_thread_work_item(
+                        db,
+                        &coordinator,
+                        Some(&key.0),
+                        &(key.1.clone(), key.2.clone()),
+                        &title_text,
+                        &task_text,
+                        params,
+                    )
+                } else {
+                    None
+                };
+            let moved_remote = previous_coordinator.as_ref().map(|prev| MovedRemoteThread {
+                key: key.clone(),
+                previous_coordinator: prev.clone(),
+                coordinator: coordinator.clone(),
+            });
+            let mut result = json!({
+                "linked": true,
+                "globalRef": crate::ids::create_global_session_ref(&key.0, &key.1, &key.2),
+            });
+            if let Some(item_ref) = auto_item_ref {
+                result["itemRef"] = json!(item_ref);
+            }
             Ok(RemoteThreadEndpointOutput {
-                result: json!({
-                    "linked": true,
-                    "globalRef": crate::ids::create_global_session_ref(&key.0, &key.1, &key.2),
-                }),
+                result,
                 changed_coordinator: Some(coordinator),
+                previous_coordinator,
+                moved_remote,
             })
         }
         "/api/updateRemoteCoordinatorThread" => {
@@ -564,6 +617,8 @@ pub fn handle_remote_thread_endpoint(
             Ok(RemoteThreadEndpointOutput {
                 result: json!({ "updated": changed, "globalRef": thread.global_ref() }),
                 changed_coordinator: Some(thread.coordinator_key()),
+                previous_coordinator: None,
+                moved_remote: None,
             })
         }
         _ => {
@@ -579,6 +634,8 @@ pub fn handle_remote_thread_endpoint(
             Ok(RemoteThreadEndpointOutput {
                 result: json!({ "threads": threads.iter().map(remote_thread_view).collect::<Vec<_>>() }),
                 changed_coordinator: None,
+                previous_coordinator: None,
+                moved_remote: None,
             })
         }
     }
@@ -589,21 +646,8 @@ mod tests {
     use super::*;
 
     fn db() -> Connection {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!("../storage/migrations/0041_coordinators.sql"))
-            .unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0051_coordinator_remote_threads.sql"
-        ))
-        .unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0052_coordinator_remote_thread_message.sql"
-        ))
-        .unwrap();
-        db.execute_batch(include_str!(
-            "../storage/migrations/0053_coordinator_remote_thread_activity.sql"
-        ))
-        .unwrap();
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::storage::run_gxserver_migrations(&mut db).unwrap();
         db.execute(
             "INSERT INTO coordinators (projectId, sessionId, createdAt, updatedAt) VALUES ('P1', 'G1', 'x', 'x')",
             [],

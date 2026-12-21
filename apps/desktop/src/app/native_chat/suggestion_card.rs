@@ -1,0 +1,78 @@
+//! A coordinator suggestion's floating card foot (dock_ask_modal.rs): Not now as plain text at the
+//! left, Reply and Do it at the right in the card's neutral button look. Reply is every ping's
+//! Reply button (work_actions.rs `reply_answer`): it opens the floating reply box
+//! (reply_popover.rs), which sends the words through the suggestion's own `send`. The buttons and
+//! what they send are the chat core's (gx-chat-core extras/inbox_statuses.rs `suggestion_actions`,
+//! where the user's decision on the reply box is). The GPUI web build compiles this file too.
+//!
+//! CDXC:Coordinators 2026-12-07 SEE-ALSO: the user's decision on the buttons lives in
+//! server/src/session_needs_you/suggestion_answers.rs; the phone draws the same foot
+//! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
+
+use super::{
+    appearance::ChatAppearance, state::NativeChatView, tone_card::ToneButton, transcript::text,
+};
+use crate::app::native_chat::cursor::ChatCursor as _;
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
+};
+use serde_json::Value;
+
+impl NativeChatView {
+    /// The suggestion card's foot for row `key`: what goes at its left and what at its right.
+    pub(super) fn suggestion_foot(
+        &mut self,
+        key: &str,
+        actions: &Value,
+        busy: bool,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> (Vec<AnyElement>, Vec<AnyElement>) {
+        let s = p.scale;
+        let not_now = actions["notNow"]["command"].clone();
+        let not_now_button = div()
+            .id(gpui::SharedString::from(format!(
+                "suggestion-not-now:{key}"
+            )))
+            .role(gpui::Role::Button)
+            .px(px(4.0 * s))
+            .text_color(p.muted)
+            .chat_cursor_pointer()
+            .hover(|style| style.text_color(p.foreground))
+            .child(text(&actions["notNow"], "label"))
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.invoke(not_now.clone(), cx);
+            }))
+            .into_any_element();
+        // Reply stays out of `closes_panel`: its box opens over the card, which closes once the
+        // reply is sent and the suggestion leaves the Inbox.
+        let reply = Self::reply_answer(&actions["reply"], "", busy);
+        let mut right = self.work_answer_buttons(
+            &format!("suggestion:{key}:reply"),
+            std::slice::from_ref(&reply),
+            busy,
+            p,
+            cx,
+        );
+        let do_it = actions["doIt"]["command"].clone();
+        let do_it_button = self
+            .dock_tone_button(
+                gpui::SharedString::from(format!("suggestion-do-it:{key}")),
+                &text(&actions["doIt"], "label"),
+                None,
+                ToneButton::Secondary,
+                None,
+                busy,
+                p,
+            )
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.invoke(do_it.clone(), cx);
+            }))
+            .into_any_element();
+        right.push(self.closes_panel(do_it_button, cx));
+        (vec![self.closes_panel(not_now_button, cx)], right)
+    }
+}

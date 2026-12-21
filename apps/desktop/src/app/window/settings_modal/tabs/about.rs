@@ -536,6 +536,10 @@ fn reset_all(page: &mut AboutTab, cx: &mut Context<AboutTab>) {
     store.update(cx, |store, cx| {
         store.post_message(json!({ "sourceId": "", "type": "setAppIcon" }), cx);
         let mut defaults = settings_catalog().defaults().clone();
+        let spaces = ghostex_settings_catalog::spaces::SWITCH_KEY;
+        if let Some(off) = settings_catalog().reset_value(spaces) {
+            defaults.insert(spaces.to_string(), off);
+        }
         defaults.insert("remoteMachines".to_string(), store.value("remoteMachines"));
         defaults.insert(
             "analyticsEnabled".to_string(),
@@ -786,7 +790,7 @@ impl Render for AboutTab {
                         .gap(px(4.0))
                         .child(
                             div()
-                                .text_size(px(14.0))
+                                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_BODY))
                                 .line_height(px(20.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
@@ -794,7 +798,7 @@ impl Render for AboutTab {
                         )
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_SMALL))
                                 .line_height(px(18.5))
                                 .text_color(hsla(p.muted))
                                 .child(ANALYTICS_TOGGLE_SUBTITLE),
@@ -825,8 +829,8 @@ impl Render for AboutTab {
             blocks.push(PageBlock::plain(privacy_card));
         }
 
-        // About has no Advanced section any more: Faster rendering, its last row, is a switch in
-        // Settings > Extensions > Experimental (CDXC:Extensions 2026-11-09 in the settings catalog).
+        // About has no Advanced section any more (its last row, Faster rendering, was removed on
+        // 2026-12-11).
         if !search.tab.is_searching {
             blocks.push(PageBlock::plain(page_separator(&p)));
             blocks.push(PageBlock::plain(

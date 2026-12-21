@@ -17,6 +17,7 @@ mod collab_card;
 pub(crate) mod data;
 mod delete_view;
 mod detail;
+mod download_failure;
 mod filter_bar;
 mod folder_install;
 mod on_tab;
@@ -294,6 +295,13 @@ impl ExtensionsTab {
     /// The setting gating the entry (`gatedBy`; no entry has one since 2026-11-09) is on;
     /// while it is off the entry is not offered at all (CDXC:Extensions 2026-10-19).
     pub(crate) fn official_gate_open(&self, key: &str, cx: &App) -> bool {
+        // The views drawn in the built-in browser are not offered while it is uninstalled
+        // (CDXC:CefRuntime 2026-12-08 in tabs/general/web_runtime.rs).
+        if data::BUILT_IN_BROWSER_VIEWS.contains(&key)
+            && super::general::web_runtime::built_in_browser_removed()
+        {
+            return false;
+        }
         let store = self.store.read(cx);
         ghostex_settings_catalog::built_in_extensions::gate_open_with(key, |setting| {
             Some(store.bool(setting))
@@ -545,6 +553,34 @@ impl ExtensionsTab {
         self.tab_shown(page_tabs::PageTab::of_category(category), cx)
     }
 
+    /// Whether the user has the built-in browser (the Chromium runtime) uninstalled, read from the
+    /// runtime's row of the component status (plugins_modal.rs).
+    pub(crate) fn built_in_browser_removed(&self, cx: &App) -> bool {
+        self.store
+            .read(cx)
+            .host_payload("pluginSettingsStatus")
+            .and_then(|status| status["plugins"].as_array())
+            .and_then(|plugins| plugins.iter().find(|plugin| plugin["id"] == "cef"))
+            .is_some_and(|runtime| runtime["removed"].as_bool() == Some(true))
+    }
+
+    /// Whether installing catalog entry `name` is refused because it needs the uninstalled
+    /// built-in browser (CDXC:CefRuntime 2026-12-08 in app/helpers/web_runtime_removed.rs). An
+    /// update of an extension already installed is not.
+    pub(crate) fn install_needs_removed_browser(&self, name: &str, cx: &App) -> bool {
+        self.browser.installed_extension(name).is_none()
+            && self.built_in_browser_removed(cx)
+            && self
+                .browser
+                .catalog_entry(name)
+                .is_some_and(|entry| data::needs_built_in_browser(&entry.raw))
+    }
+
+    /// Installs the built-in browser again (the store's button beside the reason above).
+    pub(crate) fn install_built_in_browser(&mut self, cx: &mut Context<Self>) {
+        self.reinstall_plugin("cef", cx);
+    }
+
     /// Opens the install consent for a catalog entry.
     pub(crate) fn open_consent(
         &mut self,
@@ -552,6 +588,9 @@ impl ExtensionsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.install_needs_removed_browser(&name, cx) {
+            return;
+        }
         self.browser.consent = Some(name);
         self.browser.consent_skill = false;
         self.consent_focus.focus(window, cx);
@@ -612,10 +651,8 @@ impl Render for ExtensionsTab {
                     Some(name) => format!(
                         "Showing what Ghostex on {name} runs itself: GBots and CLIProxyAPI. Turning one on here turns it on there."
                     ),
-                    None => {
-                        "Pick a connected remote machine to turn on GBots or CLIProxyAPI there."
-                            .to_string()
-                    }
+                    None => "Pick a connected computer to turn on GBots or CLIProxyAPI there."
+                        .to_string(),
                 },
                 window,
                 cx,

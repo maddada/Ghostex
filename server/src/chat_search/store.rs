@@ -1,6 +1,7 @@
 //! The chat search database: its own SQLite file in gxserver's state folder, so the index can be
 //! dropped and rebuilt at any time and its writes never contend with `state.db`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -50,6 +51,7 @@ fn open_raw(file: &Path) -> rusqlite::Result<Connection> {
     db.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
+         PRAGMA journal_size_limit = 524288;
          PRAGMA temp_store = MEMORY;",
     )?;
     Ok(db)
@@ -118,34 +120,59 @@ pub(super) struct TranscriptRow {
     pub mtime_ms: i64,
 }
 
-pub(super) fn transcript(db: &Connection, path: &str) -> rusqlite::Result<Option<TranscriptRow>> {
-    db.query_row(
-        "SELECT identity, readTo, boundary, size, mtimeMs FROM transcripts WHERE path = ?1",
-        [path],
-        |row| {
-            Ok(TranscriptRow {
-                identity: row.get(0)?,
-                read_to: row.get::<_, i64>(1)?.max(0) as u64,
-                boundary: row.get(2)?,
-                size: row.get::<_, i64>(3)?.max(0) as u64,
-                mtime_ms: row.get(4)?,
-            })
-        },
-    )
+/// Preloads every transcript's stored progress once at indexer startup so idle sweeps check file
+/// metadata in memory without querying SQLite per transcript.
+pub(super) fn load_all_transcripts(
+    db: &Connection,
+) -> rusqlite::Result<HashMap<i64, TranscriptRow>> {
+    let mut statement =
+        db.prepare("SELECT id, identity, readTo, boundary, size, mtimeMs FROM transcripts")?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            TranscriptRow {
+                identity: row.get(1)?,
+                read_to: row.get::<_, i64>(2)?.max(0) as u64,
+                boundary: row.get(3)?,
+                size: row.get::<_, i64>(4)?.max(0) as u64,
+                mtime_ms: row.get(5)?,
+            },
+        ))
+    })?;
+    let mut transcripts = HashMap::new();
+    for row in rows.flatten() {
+        transcripts.insert(row.0, row.1);
+    }
+    Ok(transcripts)
+}
+
+pub(super) fn transcript_by_id(
+    db: &Connection,
+    transcript_id: i64,
+) -> rusqlite::Result<Option<TranscriptRow>> {
+    db.prepare_cached(
+        "SELECT identity, readTo, boundary, size, mtimeMs FROM transcripts WHERE id = ?1",
+    )?
+    .query_row([transcript_id], |row| {
+        Ok(TranscriptRow {
+            identity: row.get(0)?,
+            read_to: row.get::<_, i64>(1)?.max(0) as u64,
+            boundary: row.get(2)?,
+            size: row.get::<_, i64>(3)?.max(0) as u64,
+            mtime_ms: row.get(4)?,
+        })
+    })
     .optional()
 }
 
 pub(super) fn insert_transcript(db: &Connection, path: &str, agent: &str) -> rusqlite::Result<i64> {
-    db.execute(
+    db.prepare_cached(
         "INSERT INTO transcripts (path, agent) VALUES (?1, ?2)
          ON CONFLICT(path) DO UPDATE SET agent = excluded.agent",
-        params![path, agent],
-    )?;
-    db.query_row(
-        "SELECT id FROM transcripts WHERE path = ?1",
-        [path],
-        |row| row.get(0),
-    )
+    )?
+    .execute(params![path, agent])?;
+    db.prepare_cached("SELECT id FROM transcripts WHERE path = ?1")?
+        .query_row([path], |row| row.get(0))
 }
 
 /// Drops every message of a transcript (it was rewritten, or no session reads it any more).
@@ -196,20 +223,20 @@ pub(super) fn save_progress(
     row: &TranscriptRow,
     last_message_at_ms: i64,
 ) -> rusqlite::Result<()> {
-    db.execute(
+    db.prepare_cached(
         "UPDATE transcripts SET identity = ?2, readTo = ?3, boundary = ?4, size = ?5, mtimeMs = ?6,
            lastMessageAtMs = max(lastMessageAtMs, ?7)
          WHERE id = ?1",
-        params![
-            transcript_id,
-            row.identity,
-            row.read_to as i64,
-            row.boundary,
-            row.size as i64,
-            row.mtime_ms,
-            last_message_at_ms,
-        ],
-    )?;
+    )?
+    .execute(params![
+        transcript_id,
+        row.identity,
+        row.read_to as i64,
+        row.boundary,
+        row.size as i64,
+        row.mtime_ms,
+        last_message_at_ms,
+    ])?;
     Ok(())
 }
 

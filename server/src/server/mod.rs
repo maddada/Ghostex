@@ -22,11 +22,9 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::{
-    io::{AsyncBufReadExt, BufReader},
-    process::Command,
-    sync::broadcast,
-};
+#[cfg(not(unix))]
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::{process::Command, sync::broadcast};
 use uuid::Uuid;
 
 use crate::{
@@ -37,12 +35,11 @@ use crate::{
     agents::{
         agent_metadata_title_revision, apply_created_session_identity,
         apply_live_process_session_identity, create_agent_session_params_for_project,
-        default_agent_command, dispatch_agent_endpoint, dispatch_agent_endpoint_with_presence,
-        get_visible_terminal_title, is_terminal_auto_working_directory_title,
-        normalize_agent_hook_event_activity, one_shot_text_job_command, read_agent_settings,
-        read_first_user_input_draft, read_text_from_map,
-        reconcile_agent_metadata_title_for_session, resolve_project_agent_config,
-        terminal_title_indicates_agent_identity, AgentEndpointError,
+        default_agent_command, dispatch_agent_endpoint_with_presence, get_visible_terminal_title,
+        is_terminal_auto_working_directory_title, normalize_agent_hook_event_activity,
+        one_shot_text_job_command, read_agent_settings, read_first_user_input_draft,
+        read_text_from_map, reconcile_agent_metadata_title_for_session,
+        resolve_project_agent_config, terminal_title_indicates_agent_identity, AgentEndpointError,
         FIRST_PROMPT_AUTO_TITLE_ATTEMPT_ID_KEY, FIRST_USER_INPUT_DRAFT_STATUS_KEY,
         FIRST_USER_INPUT_DRAFT_UPDATED_AT_KEY,
     },
@@ -83,7 +80,7 @@ use crate::{
     source_control::{dispatch_source_control_endpoint, SourceControlError},
     storage::{open_gxserver_database, open_gxserver_database_with_busy_timeout},
     terminal_ws::{handle_terminal_socket, TerminalWsState},
-    toolchain::{get_gxserver_tool_statuses, require_bundled_zmx, require_system_bd},
+    toolchain::{get_gxserver_tool_statuses, require_system_bd},
     typed_operations::{
         create_pull_request_for_project, dispatch_typed_operation_endpoint,
         dispatch_worktree_path_operation, typed_operation_log_details, typed_operation_log_level,
@@ -124,6 +121,7 @@ mod app_state;
 mod autopilot_answers;
 mod autopilot_checkup;
 mod autopilot_command_phrases;
+mod autopilot_folder_access;
 mod autopilot_github_check;
 mod autopilot_hard_limits;
 mod autopilot_http;
@@ -133,6 +131,7 @@ mod autopilot_safe_command;
 mod autopilot_terminal_card;
 /// An in-process call of a gxserver endpoint as gxserver itself (no_project/move_chat.rs uses it).
 pub(crate) use autopilot_judge::internal_rpc;
+mod agent_default_model_menu;
 mod autopilot_runtime;
 mod autopilot_supervisor_menu;
 mod autopilot_write_reach;
@@ -149,13 +148,20 @@ mod close_after_done_runtime;
 pub mod commit_message_generation;
 mod coordinator_close;
 mod coordinator_compaction;
+mod coordinator_copy;
 mod coordinator_open_http;
 mod coordinator_remote_note;
 mod coordinator_remote_runtime;
-pub(crate) use coordinator_remote_runtime::{deliver_remote_page_answers, remote_rpc};
+mod coordinator_work_menu;
+mod machine_settings;
+mod title_agent_menu;
+pub(crate) use coordinator_remote_runtime::{
+    deliver_remote_page_answers, remote_rpc, sync_moved_remote_thread_peer,
+};
 mod coordinator_report_retry;
 mod coordinator_resolve;
 mod coordinator_runtime;
+pub(crate) use coordinator_runtime::send_handover_notice_to_running_source;
 mod empty_session_cleanup_runtime;
 mod flagged_card_gate;
 pub(crate) use flagged_card_gate::native_answer_refusal;
@@ -175,15 +181,19 @@ mod memory_guard_runtime;
 mod network_status_runtime;
 pub(crate) mod never_stop;
 mod open_conversation_http;
+mod own_call_card_gate;
 mod peer_http;
 mod phone_link_log;
 pub mod presentation_delta;
 mod previous_session_restore_http;
+pub(crate) use previous_session_restore_http::handle_restore_previous_session_http;
 mod project_docs_http;
 pub mod project_paths;
 mod project_picker;
+pub(crate) mod request_once;
 mod route_http;
 mod security_gates;
+pub(crate) use security_gates::gate as check_routed_send;
 pub(crate) use security_gates::may_write_acp_agent_command;
 #[cfg(target_os = "linux")]
 mod port_takeover_linux;
@@ -191,6 +201,7 @@ mod security_http;
 mod session_auto_sleep_sweep;
 mod session_clear_http;
 mod session_idle_compaction_sweep;
+mod session_links_auto_watch;
 mod session_links_sync;
 mod session_links_watch;
 mod session_native_release_sweep;
@@ -200,20 +211,29 @@ mod session_stall_runtime;
 mod sessions_list_stream;
 mod stall_watch;
 pub(crate) use crate::collab_shim::http::{handle_collab_http, COLLAB_ENDPOINTS};
+pub(crate) use agent_default_model_menu::{
+    handle_agent_default_model_menu_http, AGENT_DEFAULT_MODEL_MENU_ENDPOINT,
+};
 pub(crate) use autopilot_http::{handle_autopilot_http, AUTOPILOT_ENDPOINTS};
 pub(crate) use boosts_http::handle_boosts_http;
 pub(crate) use coordinator_runtime::handle_coordinator_http;
+pub(crate) use coordinator_runtime::notify_after_approval_for_session;
+pub(crate) use coordinator_work_menu::{
+    handle_coordinator_work_menu, COORDINATOR_WORK_MENU_ENDPOINT,
+};
 pub(crate) use http_dispatch::{blocking_section, request_client_address};
 pub(crate) use security_http::approvals_require_presence;
 pub(crate) use security_http::approved_on;
 pub(crate) use security_http::require_owner_presence;
 pub(crate) use security_http::{presence_outcome, presence_outcome_response};
+pub(crate) use title_agent_menu::{handle_title_agent_menu_http, TITLE_AGENT_MENU_ENDPOINT};
 pub mod beads_view_http;
 mod board_start_work_target_http;
 mod session_auto_park;
 mod session_repair_gate;
 pub mod session_state_sync;
 mod shared_settings_watch;
+pub(crate) use shared_settings_watch::subscribe_shared_settings_changes;
 mod shutdown_bounds;
 mod side_chat_http;
 mod sidebar_spaces_switch;
@@ -228,6 +248,7 @@ pub mod title_generation;
 pub(crate) mod title_job_recovery;
 pub mod typed_operation_http;
 mod work_cleanup_threads;
+pub(crate) use work_cleanup_threads::is_idle_thread;
 mod work_mode_sync;
 mod workspaces_switch;
 pub(crate) use workspaces_switch::publish_presentation_snapshot;
@@ -262,8 +283,12 @@ pub(crate) use project_picker::{
     note_recent_location, registered_project_paths,
 };
 use route_http::*;
+pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_refs};
 pub(crate) use session_remove::remove_session_row;
-pub(crate) use session_repair_gate::run_due_repair_passes;
+pub(crate) use session_repair_gate::{
+    all_snapshot_sessions_fresh, has_fresh_full_repair, run_due_full_repair_passes,
+    run_due_repair_passes,
+};
 pub(crate) use session_state_sync::*;
 pub(crate) use side_chat_http::{after_side_chat_start, handle_side_chat_http};
 use stale_server_takeover::*;

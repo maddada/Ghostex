@@ -52,12 +52,12 @@ impl GhostexGpuiApp {
             .map(|project| project.project_id.clone())
     }
 
-    /// No tunnels in a page (`remote_conn/`).
+    /// Connected Cloud Box target in the browser build (`gx_store/cloud_boxes.rs`).
     pub(crate) fn gpui_remote_gxserver_request_target(
         &self,
-        _remote_machine_id: &str,
+        remote_machine_id: &str,
     ) -> Option<GpuiRemoteGxserverRequestTarget> {
-        None
+        crate::app::gx_store::cloud_box_request_target(remote_machine_id)
     }
 
     /// A message for the open app modal: the page's only modals are native dialogs.
@@ -230,18 +230,8 @@ impl GhostexGpuiApp {
         if ghostex_gx_core::session_chat_view_unavailable(&self.gx_store.core, session) {
             return true;
         }
-        let kind = self
-            .gx_store
-            .core
-            .presentation()
-            .loaded(&MachineId::Local)
-            .and_then(|loaded| loaded.server_session(&session.project_id, &session.session_id))
-            .map(|row| row.kind.clone());
-        match kind {
-            Some(ghostex_gx_core::protocol::SessionKind::Terminal) => true,
-            Some(_) => self.show_terminal && preferred != GpuiPreferredAgentInterface::Chat,
-            None => preferred == GpuiPreferredAgentInterface::Terminal,
-        }
+        preferred == GpuiPreferredAgentInterface::Terminal
+            && (self.show_terminal || self.gx_store.core.presentation().session(session).is_none())
     }
 
     /// Whether the store's focus names this session (the desktop's `focus_publish.rs`).

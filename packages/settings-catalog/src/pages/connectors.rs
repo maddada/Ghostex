@@ -1,12 +1,64 @@
 use crate::rows::{row, section, Page, Section};
 
-/// Settings › Connectors, shown only while its switch in Settings > Extensions > Experimental is on.
+/// Settings › Connectors (the Connectors Hub: a home list of the apps agents can use, with an app's,
+/// an agent's, the sign-ins' and the rules' own views), shown only while its switch in Settings >
+/// Extensions > Experimental is on.
 pub(crate) fn page() -> Page {
     Page {
         id: "connectors",
         title: "Connectors",
-        sections: vec![composio(), executor(), rules(), cli_sign_ins()],
+        sections: vec![
+            map(),
+            services(),
+            composio(),
+            executor(),
+            cli_sign_ins(),
+            rules(),
+        ],
     }
+}
+
+pub(crate) fn map() -> Section {
+    section(
+        "map",
+        "Apps your agents use",
+        vec![
+            row(
+                "connectorsMap",
+                "Shared with all agents and Built into your agents",
+                "The apps every agent gets, then each agent with the connectors and servers it has in its own settings. Open an app or an agent to see who can use what. An agent's own copy of an app loads next to the shared one.",
+            ),
+            row(
+                "connectorsFoundInAgents",
+                "Agents' own settings",
+                "The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Share with all agents to connect the service once for every agent.",
+            ),
+        ],
+    )
+}
+
+pub(crate) fn services() -> Section {
+    section(
+        "services",
+        "Connect app",
+        vec![
+            row(
+                "connectorsConnectService",
+                "Connect app",
+                "Connect a service like Linear, Notion, Slack or GitHub. Each app shows the recommended setup, and apps already shared say Added. Any MCP server can be added by its address.",
+            ),
+            row(
+                "composioApps",
+                "Composio apps",
+                "Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents. Disconnect one from its page under Shared with all agents.",
+            ),
+            row(
+                "executorApps",
+                "Executor apps",
+                "The apps the Executor CLI reaches, under Sign-ins; add apps and their accounts in Executor itself.",
+            ),
+        ],
+    )
 }
 
 pub(crate) fn composio() -> Section {
@@ -17,12 +69,7 @@ pub(crate) fn composio() -> Section {
             row(
                 "composioSignIn",
                 "Composio sign-in",
-                "Sign a workspace in to Composio once in your browser, or sign it out.",
-            ),
-            row(
-                "composioApps",
-                "Composio apps",
-                "Connect Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.",
+                "Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Connect app.",
             ),
         ],
     )
@@ -36,12 +83,7 @@ pub(crate) fn executor() -> Section {
             row(
                 "executorCli",
                 "Executor CLI",
-                "The Executor CLI installed on this computer and its one sign-in, which every workspace's agents share: install it, sign in to executor.sh or a self-hosted Executor, or sign out.",
-            ),
-            row(
-                "executorApps",
-                "Executor apps",
-                "The apps the Executor CLI's sign-in reaches; add apps and their accounts in Executor itself.",
+                "Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, pick This computer for a Local Executor without a sign-in, or sign out.",
             ),
             row(
                 "executorOldApps",
@@ -65,7 +107,7 @@ pub(crate) fn rules() -> Section {
             row(
                 "connectorRulesTools",
                 "Rules for one tool",
-                "The tools set to always allow or never run, for example after Always allow on a card.",
+                "The tools set to always allow or never run, for example after Always allow on a card. Open them from Rules for single tools.",
             ),
         ],
     )

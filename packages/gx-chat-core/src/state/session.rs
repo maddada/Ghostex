@@ -20,6 +20,9 @@ pub struct SessionState {
     pub boot_config: Option<crate::event::StartConfig>,
     /// The boot read in flight, so a late answer to a retired one is dropped.
     pub boot_read_request: Option<u64>,
+    /// The window limit already sent via an overlapped `Effect::Subscribe` in `start()`, so
+    /// `boot_read()` skips a duplicate subscribe unless a retained snapshot expanded `limit`.
+    pub boot_subscribed_limit: Option<u32>,
     /// The small cache the sidebar and the chat share, which is what a session switch restores its
     /// account, context usage and status line from.
     pub presentation: crate::session::presentation::PresentationCache,
@@ -40,6 +43,9 @@ pub struct SessionState {
     pub unavailable_modes: Vec<ghostex_gx_protocol::UnavailableMode>,
     /// The Mode menu's "Claude in Chrome" switch, as gxserver keeps it. Absent means unchanged.
     pub claude_chrome: ghostex_gx_protocol::ClaudeChromeSwitch,
+    /// A connectors reload waiting for the reply to end, as gxserver keeps it
+    /// (`extras/composer_cards.rs` draws its card). Absent means unchanged.
+    pub connectors_reload: ghostex_gx_protocol::ConnectorsReload,
     /// True while this session runs through a Non-CLI (ACP) host. Absent means unchanged.
     pub non_cli_mode: bool,
     /// True when this computer's gxserver turns quote pills into plain quotes for the agent
@@ -146,6 +152,7 @@ pub struct SessionState {
     pub side_chat_of: Option<Value>,
     /// The session's secret requests (`extras::secret_requests`); unchanged on omission.
     pub secret_requests: Option<Value>,
+    pub can_attach_secret: bool,
     /// The session's Needs you to-dos (`extras::needs_you`); unchanged on omission.
     pub needs_you: Option<Value>,
     /// The branch this chat last ran on and the folder's now, while they differ
@@ -198,6 +205,9 @@ pub struct SessionState {
     pub account_switch: Tri<Value>,
     /// Ghostex's automatic retry after an API connection or server error. Three-state on the wire.
     pub api_retry: Tri<Value>,
+    /// A switch to another account waiting for the task to finish (`menus/busy_switch.rs`).
+    /// Three-state on the wire.
+    pub account_switch_queued: Tri<Value>,
     /// A model selection waiting on the agent. Three-state on the wire.
     pub pending_model_selection: Tri<Value>,
     /// A new coordinator's first message waiting for Start (`composer/first_message.rs`).
@@ -211,6 +221,10 @@ pub struct SessionState {
     pub server_queue_prompts: Option<Vec<Value>>,
     /// Highest server queue version observed so older snapshots cannot resurrect deleted prompts.
     pub server_queue_version: Option<u64>,
+    /// Highest server `(epoch, inbox_version)` observed so out-of-order frames cannot resurrect
+    /// answered, dismissed, snoozed, or seen Inbox items.
+    pub server_inbox_epoch: i64,
+    pub server_inbox_version: Option<u64>,
     /// Monotonic counter bumped whenever authoritative server queue state updates.
     pub queue_revision: u64,
     /// The latest synced composer draft. Unchanged on omission; a clear is an explicit empty
@@ -230,6 +244,7 @@ impl Default for SessionState {
             boot_config: None,
             presentation: Default::default(),
             boot_read_request: None,
+            boot_subscribed_limit: None,
             server_status: ChatStatus::Loading,
             error: None,
             lifecycle: None,
@@ -238,6 +253,7 @@ impl Default for SessionState {
             later_question_ids: Default::default(),
             unavailable_modes: Vec::new(),
             claude_chrome: Default::default(),
+            connectors_reload: Default::default(),
             non_cli_mode: false,
             quote_pills: false,
             switch_to_native_queued: false,
@@ -280,6 +296,7 @@ impl Default for SessionState {
             side_chats: None,
             side_chat_of: None,
             secret_requests: None,
+            can_attach_secret: false,
             needs_you: None,
             branch_change: None,
             session_work: Default::default(),
@@ -299,11 +316,14 @@ impl Default for SessionState {
             working_started_at_ms: None,
             account_switch: Tri::Absent,
             api_retry: Tri::Absent,
+            account_switch_queued: Tri::Absent,
             pending_model_selection: Tri::Absent,
             first_message: Tri::Absent,
             queue_prompts: Default::default(),
             server_queue_prompts: None,
             server_queue_version: None,
+            server_inbox_epoch: 0,
+            server_inbox_version: None,
             queue_revision: 0,
             synced_draft: None,
             synced_draft_revision: 0,

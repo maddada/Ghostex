@@ -70,8 +70,24 @@ fn checked_host(host: &str) -> Result<String, String> {
     Ok(url.origin().ascii_serialization())
 }
 
+// Serialize starting a hosted login with the owner's choice. A hosted
+// request cannot pass its preflight while a local pin is being written.
+fn change_guard() -> std::sync::MutexGuard<'static, ()> {
+    static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    CHANGING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Starts `executor login` (to `host`, else hosted Executor) and returns its page and code.
 pub(crate) fn sign_in(host: Option<&str>) -> Result<Value, String> {
+    let _change = change_guard();
+    if matches!(
+        super::local::choice(),
+        super::local::Choice::Pinned | super::local::Choice::Unreadable
+    ) {
+        return Err("Local Executor is selected or its choice cannot be read. Only the owner can stop local use before a hosted login.".into());
+    }
     let found = cli::find()
         .filter(|found| found.usable())
         .ok_or("Install the Executor CLI first, then sign in.")?;
@@ -92,6 +108,7 @@ pub(crate) fn sign_in(host: Option<&str>) -> Result<Value, String> {
     let refused = std::cell::RefCell::new(None::<String>);
     let started = run_login(
         "The Executor CLI",
+        "The Executor CLI didn't show a sign-in link. Try again, or sign in from a terminal.",
         command,
         login_key(),
         |lines| {
@@ -110,11 +127,43 @@ pub(crate) fn sign_in(host: Option<&str>) -> Result<Value, String> {
         },
     )
     .map_err(|error| match refused.take() {
+        // A Local Executor (`executor serve` on this computer) has no device sign-in, and the
+        // CLI's own words ("Update it to a release with device sign-in") send people to an update
+        // that never helps (#1508).
+        Some(_) if host.as_deref().is_some_and(on_this_computer) => "This Executor runs on this computer and has no sign-in, so updating it won't help. Pick This computer instead of Self-hosted…, and Ghostex uses it without signing in.".to_string(),
         Some(reason) => format!("The Executor CLI couldn't sign in: {reason}"),
         None => error,
     })?;
     status::notify_changed();
     Ok(json!({ "url": started.url, "code": started.code }))
+}
+
+/// Whether a checked host (an origin) is this computer's own address.
+fn on_this_computer(host: &str) -> bool {
+    url::Url::parse(host).is_ok_and(|url| {
+        matches!(url.host(), Some(url::Host::Domain("localhost")))
+            || matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+            || matches!(url.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback())
+    })
+}
+
+/// Picks This computer (a Local Executor, no sign-in) for agents' Executor tools, or forgets it.
+/// The relay restarts, so the next call reaches the new place.
+pub(crate) fn use_this_computer(local: bool) -> Result<(), String> {
+    let _change = change_guard();
+    if local {
+        if signing_in() {
+            return Err("Finish the pending Executor sign-in first.".into());
+        }
+        super::local::check_service(false)?;
+        cli::find()
+            .filter(|found| found.usable())
+            .ok_or("Install the Executor CLI first, then pick This computer.")?;
+    }
+    super::local::choose(local)?;
+    super::relay::stop();
+    status::refresh_now();
+    Ok(())
 }
 
 /// Stops a waiting `executor login`.
@@ -125,7 +174,21 @@ pub(crate) fn cancel_sign_in() {
 
 /// `executor logout`: the CLI forgets its sign-in, for Ghostex and every other harness.
 pub(crate) fn sign_out() -> Result<(), String> {
+    let _change = change_guard();
     stop_login(&login_key());
+    // This computer has nothing to sign out of: forgetting the choice is its Sign out.
+    let choice = super::local::choice();
+    if choice == super::local::Choice::Unreadable {
+        return Err("Cannot read the Executor choice. Nothing was signed out.".into());
+    }
+    if choice == super::local::Choice::Pinned
+        || (choice == super::local::Choice::Legacy && status::snapshot().signed_in().is_none())
+    {
+        super::local::choose(false)?;
+        super::relay::stop();
+        status::refresh_now();
+        return Ok(());
+    }
     let found = cli::find()
         .filter(|found| found.usable())
         .ok_or("The Executor CLI isn't installed on this computer.")?;

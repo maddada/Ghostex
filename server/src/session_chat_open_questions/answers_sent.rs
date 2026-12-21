@@ -22,7 +22,7 @@ const SENT_LIMIT: usize = 200;
 static SENT_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The forms and pages marked answered by a send.
-pub(super) fn sent_ids(
+pub(crate) fn sent_ids(
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
@@ -62,6 +62,8 @@ pub(crate) fn mark(
         if write_id_list(state, &db, project_id, session_id, SENT_KEY, &sent).is_err() {
             return Vec::new();
         }
+        crate::session_chat_resources::invalidate_cache();
+        crate::session_chat_queue::bump_inbox_version(project_id, session_id);
         marked
     };
     refresh_soon(state, project_id, session_id);
@@ -90,17 +92,24 @@ pub(crate) fn take_back(state: &AppState, project_id: &str, session_id: &str, id
         {
             return;
         }
+        crate::session_chat_resources::invalidate_cache();
+        crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     }
     refresh_soon(state, project_id, session_id);
 }
 
-/// [`refresh`] on a thread of its own, so a caller that holds a send or a queue never waits on the
-/// transcript read, and never holds its own locks while the ledger's are taken.
+/// [`refresh`] on a bounded blocking worker, so a caller that holds a send or a queue never waits on
+/// the transcript read, and never holds its own locks while the ledger's are taken.
 pub(crate) fn refresh_soon(state: &AppState, project_id: &str, session_id: &str) {
     let (state, project_id, session_id) = (
         state.clone(),
         project_id.to_string(),
         session_id.to_string(),
     );
-    std::thread::spawn(move || refresh(&state, &project_id, &session_id, None));
+    let work = move || refresh(&state, &project_id, &session_id, None);
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(work);
+    } else {
+        std::thread::spawn(work);
+    }
 }

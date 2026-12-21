@@ -13,10 +13,12 @@ use crate::paths::GxserverPaths;
 use super::account::{self, with_live};
 use super::http::clip;
 use super::names::pretty_name;
-use super::tools::call_tool;
+use super::tools::{call_tool, candidate_apps, connected_apps};
 use super::ComposioConnectStart;
 
-const MANAGE_CONNECTIONS: &str = "COMPOSIO_MANAGE_CONNECTIONS";
+pub(super) const MANAGE_CONNECTIONS: &str = "COMPOSIO_MANAGE_CONNECTIONS";
+/// A recheck sooner than this after the last one reuses its answer.
+const RECHECK_AFTER: Duration = Duration::from_secs(10);
 const WATCH_EVERY: Duration = Duration::from_secs(4);
 const WATCH_FOR: Duration = Duration::from_secs(10 * 60);
 
@@ -149,6 +151,63 @@ pub(super) fn list_connected(
         })
         .cloned()
         .collect())
+}
+
+/// Asks Composio again which apps are connected (one `COMPOSIO_MANAGE_CONNECTIONS` list, no tool
+/// list) and announces a change, so an app connected or disconnected on Composio's own dashboard
+/// shows up without a manual refresh.
+///
+/// CDXC:Connectors 2026-12-09 WHY:
+/// The app list was asked about only once per gxserver run (or on Check apps), so an app disconnected on Composio's dashboard stayed "connected" in Settings and `ghostex connectors status` until a manual refresh (issue #1509). Opening Settings > Connectors rechecks in the background and the CLI's status rechecks before answering; other reads (session details, gbots) stay off the network.
+pub(crate) fn recheck_connected(paths: &GxserverPaths, workspace: &str) -> Result<(), String> {
+    with_live(paths, workspace, |live| {
+        live.connections_checked_at = Some(Instant::now())
+    });
+    let mut before = connected_apps(paths, workspace);
+    let connected = list_connected(paths, workspace, &candidate_apps(paths, workspace))?;
+    with_live(paths, workspace, |live| {
+        live.connected = connected.clone();
+        live.connections_known = true;
+    });
+    account::remember_apps(paths, workspace, &connected);
+    let mut after = connected;
+    before.sort();
+    after.sort();
+    if before != after {
+        account::notify_changed(workspace);
+    }
+    Ok(())
+}
+
+/// `recheck_connected` on a background thread, unless one runs, the workspace isn't signed in,
+/// its first full refresh hasn't happened yet (that one asks too), or it was asked in the last
+/// few seconds.
+pub(crate) fn recheck_connected_soon(paths: &GxserverPaths, workspace: &str) {
+    if !account::signed_in(paths, workspace) {
+        return;
+    }
+    let start = with_live(paths, workspace, |live| {
+        let due = live.listed
+            && !live.connections_check_running
+            && live
+                .connections_checked_at
+                .is_none_or(|at| at.elapsed() >= RECHECK_AFTER);
+        if due {
+            live.connections_check_running = true;
+        }
+        due
+    });
+    if !start {
+        return;
+    }
+    let paths = paths.clone();
+    let workspace = workspace.to_string();
+    std::thread::spawn(move || {
+        let _ = recheck_connected(&paths, &workspace);
+        with_live(&paths, &workspace, |live| {
+            live.connections_check_running = false
+        });
+    });
 }
 
 /// Creates a connect link for an app; `already_connected` when it is live.

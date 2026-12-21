@@ -16,9 +16,11 @@
 //! (the rows' command chip), server/src/ghostex_cli/needs_you.rs (the verbs),
 //! server/src/agents/ghostex_note.rs (`NEEDS_YOU_NOTE`).
 
+mod answer_details;
 mod api;
 mod runner;
 mod store;
+mod suggestion_answers;
 mod thread;
 
 /// User-visible name of the group for items awaiting user action (one constant per codebase).
@@ -26,16 +28,24 @@ pub(crate) const ASKS_GROUP_NAME: &str = "Pings";
 /// Full name of the Inbox dock in tooltips and notifications.
 pub(crate) const INBOX_FULL_NAME: &str = "Session Inbox";
 
+pub(crate) use answer_details::checked_answer_details;
 pub(crate) use api::{
-    add_auto_status_note, add_ghostex_item, add_ghostex_reminder, add_question_item,
-    drop_ghostex_item, ghostex_item_open, handle_needs_you_request, highest_tag, hold_tags,
-    insert_needs_you, needs_you_identity, reserve_tag, route_board_answer, settle_chat_answers,
-    todo_pill_answers, todo_question, todo_tag_state, todo_tags, turn_ended, update_ghostex_item,
+    add_auto_status_note, add_auto_status_note_with_extras, add_ghostex_item,
+    add_ghostex_question_item, add_question_item, changed as notify_changed, drop_ghostex_item,
+    ghostex_item_open, handle_needs_you_request, highest_tag, hold_tags, insert_needs_you,
+    needs_you_identity, reserve_tag, route_board_answer, settle_chat_answers,
+    settle_done_statuses_for_page, todo_pill_answers, todo_question, todo_tag_state, todo_tags,
+    turn_ended, update_ghostex_item, withdraw_todos_with, StatusNoteExtras,
     SESSION_NEEDS_YOU_ENDPOINT,
 };
 pub(crate) use runner::handle_board_command_op;
+pub(crate) use store::NewItem;
 pub(crate) use store::{
     had_open_since as had_open_todo_since, open_count, open_or_recent_todo_tags, paste_refusal,
-    snooze_ended, NeedsYouRecord,
+    snooze_ended, write as write_record, write_lock, NeedsYouItem, NeedsYouRecord, StatusAction,
+    StatusNote,
 };
-pub(crate) use thread::{forward_answer, thread_ask_of};
+pub(crate) use suggestion_answers::resume as resume_suggestion_answers;
+pub(crate) use thread::{
+    add_for_thread_with, forward_answer, thread_ask_of, ThreadAsk, ThreadAskOptions,
+};

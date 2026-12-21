@@ -144,6 +144,47 @@ pub(crate) fn gpui_log_remote_gxserver_install_probe(
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn gpui_remote_managed_gxserver_package_update_from_combined_probe(
+    config: &GpuiRemoteMachineConfig,
+    target: Option<&GpuiRemoteInstallTarget>,
+    probe_stdout: &str,
+) -> Result<Option<GpuiRemoteManagedPackageUpdate>, GpuiRemoteGxserverConnectResult> {
+    let Some(target) = target else {
+        if config.reinstall_package {
+            return Err(GpuiRemoteGxserverConnectResult::without_connection(
+                GpuiRemoteGxserverConnectState::InstallFailed,
+                "Could not identify the remote operating system before updating gxserver.",
+            ));
+        }
+        return Ok(None);
+    };
+    let expected_identity = gpui_bundled_remote_gxserver_package_build_identity(target);
+    if probe_stdout.contains("__GHOSTEX_REMOTE_BUILD_IDENTITY_MISSING__") {
+        if config.reinstall_package {
+            if probe_stdout.contains("__GHOSTEX_REMOTE_APP_OWNED__") {
+                return Err(GpuiRemoteGxserverConnectResult::without_connection(
+                    GpuiRemoteGxserverConnectState::UnsupportedRemotePlatform,
+                    "That computer runs the Ghostex app's own background service, not a remote gxserver package. Update Ghostex on that computer, or use its Update button here when a newer version is available.",
+                ));
+            }
+            return Err(GpuiRemoteGxserverConnectResult::without_connection(
+                GpuiRemoteGxserverConnectState::UnsupportedRemotePlatform,
+                "This machine's gxserver was not installed as a managed remote package, so it cannot be updated from here. Update Ghostex on that machine instead.",
+            ));
+        }
+        return Ok(None);
+    }
+    Ok(
+        gpui_remote_managed_package_update_from_probe(probe_stdout, expected_identity.as_deref())
+            .or_else(|| {
+                config
+                    .reinstall_package
+                    .then_some(GpuiRemoteManagedPackageUpdate::Requested)
+            }),
+    )
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn gpui_remote_managed_gxserver_package_update(
     config: &GpuiRemoteMachineConfig,
     execution_target: &GpuiRemoteExecutionTarget,
@@ -162,12 +203,20 @@ pub(crate) fn gpui_remote_managed_gxserver_package_update(
         }
         return Ok(None);
     }
-    let target_probe = gpui_run_remote_ssh_in_execution_target(
-        config,
-        execution_target,
-        gpui_remote_platform_probe_command_for(execution_target),
-        GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
-    );
+    let target_probe = if matches!(execution_target, GpuiRemoteExecutionTarget::PosixHost) {
+        gpui_run_remote_ssh_posix_sh(
+            config,
+            gpui_remote_platform_probe_command_for(execution_target),
+            GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
+        )
+    } else {
+        gpui_run_remote_ssh_in_execution_target(
+            config,
+            execution_target,
+            gpui_remote_platform_probe_command_for(execution_target),
+            GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
+        )
+    };
     let Some(target) = (target_probe.exit_code == 0)
         .then(|| gpui_extract_remote_install_target(target_probe.stdout.as_str()))
         .flatten()
@@ -181,12 +230,21 @@ pub(crate) fn gpui_remote_managed_gxserver_package_update(
         return Ok(None);
     };
     let expected_identity = gpui_bundled_remote_gxserver_package_build_identity(&target);
-    let installed_identity = gpui_run_remote_ssh_in_execution_target(
-        config,
-        execution_target,
-        gpui_remote_managed_gxserver_build_identity_command(),
-        GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
-    );
+    let installed_identity = if matches!(execution_target, GpuiRemoteExecutionTarget::PosixHost) {
+        gpui_run_remote_ssh_posix_sh_for_ghostex_env(
+            config,
+            gpui_remote_managed_gxserver_build_identity_command(),
+            GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
+            Some(3),
+        )
+    } else {
+        gpui_run_remote_ssh_in_execution_target(
+            config,
+            execution_target,
+            gpui_remote_managed_gxserver_build_identity_command(),
+            GPUI_REMOTE_GXSERVER_INSTALL_PROBE_TIMEOUT,
+        )
+    };
     if installed_identity.exit_code != 0 {
         if config.reinstall_package {
             if installed_identity

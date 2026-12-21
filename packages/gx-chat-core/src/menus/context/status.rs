@@ -6,6 +6,7 @@
 //! that into `null` rather than a placeholder.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::menus::context::usage::{
     format_context_percentage, format_context_tokens, resolve_context_meter_usage, ContextUsage,
@@ -354,6 +355,10 @@ pub struct ContextDetailStatus {
     pub pr: Option<PullRequestInfo>,
     /// The first line of Settings > Agents > Claude Code > Chat > Status line command (Claude only).
     pub status_command: Option<String>,
+    /// `status_command`'s colours and text styles, as gxserver sends them (`[{text, fg?, bg?,
+    /// bold?, dim?, italic?, underline?}]`); absent when the line has none. Kept as JSON so a
+    /// malformed list never fails the whole status (server/src/agent_hooks/statusline_styles.rs).
+    pub status_command_spans: Option<Value>,
     // The chat's own additions.
     pub codex: Option<CodexStatus>,
     pub cursor: Option<CursorStatus>,
@@ -428,6 +433,10 @@ pub struct ClaudeStatus {
     pub pr: Option<PullRequestInfo>,
     /// The first line of Settings > Agents > Claude Code > Chat > Status line command (Claude only).
     pub status_command: Option<String>,
+    /// `status_command`'s colours and text styles, as gxserver sends them (`[{text, fg?, bg?,
+    /// bold?, dim?, italic?, underline?}]`); absent when the line has none. Kept as JSON so a
+    /// malformed list never fails the whole status (server/src/agent_hooks/statusline_styles.rs).
+    pub status_command_spans: Option<Value>,
 }
 
 /// `cursorCommonStatus`: Cursor's values under the Claude field names the shared rows read.
@@ -498,6 +507,7 @@ pub fn resolve_context_detail_status(
                     current_dir: claude.current_dir,
                     pr: claude.pr,
                     status_command: claude.status_command,
+                    status_command_spans: claude.status_command_spans,
                     ..ContextDetailStatus::default()
                 },
                 None => ContextDetailStatus::default(),

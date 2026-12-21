@@ -202,6 +202,29 @@ pub fn markdown_reference(href: &str, label: &str) -> Option<Value> {
     Some(Value::Object(entry))
 }
 
+/// How much of `address`, a bare address cut before wide punctuation, GFM still links, trimmed as
+/// GFM trims an address that ends at a space, or `None` when it is no address once shortened. The
+/// native renderer cuts the same way (`gfm_bare_link_len` in gpui-component's
+/// text/format/markdown.rs), so the address a click opens is the one drawn as the link.
+pub(crate) fn bare_link_len(address: &str) -> Option<usize> {
+    if !address.ends_with(|character: char| character.is_ascii_punctuation()) {
+        return Some(address.len());
+    }
+    let mut options = markdown::ParseOptions::default();
+    options.constructs.gfm_autolink_literal = true;
+    let Ok(markdown::mdast::Node::Root(root)) = markdown::to_mdast(address, &options) else {
+        return None;
+    };
+    let Some(markdown::mdast::Node::Paragraph(paragraph)) = root.children.first() else {
+        return None;
+    };
+    let Some(markdown::mdast::Node::Link(link)) = paragraph.children.first() else {
+        return None;
+    };
+    let position = link.position.as_ref()?;
+    (position.start.offset == 0).then_some(position.end.offset)
+}
+
 /// `[?!.,:*_~]+$` removed.
 fn strip_autolink_trailing(url: &str) -> &str {
     url.trim_end_matches(|character| "?!.,:*_~".contains(character))
@@ -248,7 +271,7 @@ pub(crate) fn ends_bare_link(character: char) -> bool {
 /// character after it, as in `见 https://example.com。` or `https://example.com。我们`) is
 /// punctuation, and the address before it is linked (re-check of #762). The native renderer
 /// applies the same rule (`ends_in_host` in gpui-component's text/format/markdown.rs).
-fn ends_in_host(address: &str, end: char, after: Option<char>) -> bool {
+pub(crate) fn ends_in_host(address: &str, end: char, after: Option<char>) -> bool {
     if !matches!(end, '\u{3002}' | '\u{FF0E}' | '\u{FF61}') || dot_ends_sentence(after) {
         return false;
     }

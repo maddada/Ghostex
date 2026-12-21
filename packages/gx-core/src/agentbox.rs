@@ -169,7 +169,8 @@ fn valid_provider_id(id: &str) -> bool {
 }
 
 /// Whether a session can never show Chat View, whatever its agent's Default Agent View says: an
-/// agentbox session's agent runs in its box, so no transcript exists where Ghostex reads one.
+/// ordinary terminal has no agent, and an agentbox session's agent runs in its box, so no
+/// transcript exists where Ghostex reads one.
 ///
 /// CDXC:AgentBox 2026-10-01 WHY:
 /// This is the one rule every client asks before it puts a session on its chat surface (the
@@ -188,10 +189,10 @@ fn valid_provider_id(id: &str) -> bool {
 /// is the desktop's rule).
 pub fn session_chat_view_unavailable(core: &Core, session: &SessionKey) -> bool {
     core.presentation().session(session).is_some_and(|session| {
-        session
-            .claude_cloud
-            .as_ref()
-            .is_some_and(|cloud| !matches!(cloud.state.as_str(), "draft" | "starting" | "failed"))
+        session.kind == crate::protocol::SessionKind::Terminal
+            || session.claude_cloud.as_ref().is_some_and(|cloud| {
+                !matches!(cloud.state.as_str(), "draft" | "starting" | "failed")
+            })
             || session
                 .agentbox
                 .as_ref()

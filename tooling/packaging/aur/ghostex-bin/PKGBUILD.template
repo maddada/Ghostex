@@ -13,7 +13,7 @@ pkgname=ghostex-bin
 pkgver=@PKGVER@
 pkgrel=1
 pkgdesc="Ghostty-based desktop workspace for AI agent CLIs, with persistent terminals, browser panes, and a built-in IDE"
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url="https://ghostex.dev"
 license=('MIT')
 # Mirrors the Depends list of the official .deb (tooling/release-gpui/linux-deb.sh),
@@ -65,14 +65,14 @@ install="ghostex-bin.install"
 # Arch expects the MIT license text installed, and the release tarball carries
 # none, so it is the release tag's own LICENSE. The AUR repository's LICENSE is
 # the 0BSD license of this packaging (Alp's) and is never touched by the publisher.
-source=(
-  "ghostex-${pkgver}-LICENSE::https://raw.githubusercontent.com/maddada/Ghostex/v${pkgver}/LICENSE"
-  "https://github.com/maddada/Ghostex/releases/download/v${pkgver}/ghostex-${pkgver}-linux-x64.tar.zst"
-)
-sha256sums=(
-  '@LICENSE_SHA256@'
-  '@SHA256@'
-)
+# Each architecture downloads its own release tarball (x64 and arm64 hold the same
+# opt/ and usr/ tree), so package() needs no per-architecture branch.
+source=("ghostex-${pkgver}-LICENSE::https://raw.githubusercontent.com/maddada/Ghostex/v${pkgver}/LICENSE")
+source_x86_64=("https://github.com/maddada/Ghostex/releases/download/v${pkgver}/ghostex-${pkgver}-linux-x64.tar.zst")
+source_aarch64=("https://github.com/maddada/Ghostex/releases/download/v${pkgver}/ghostex-${pkgver}-linux-arm64.tar.zst")
+sha256sums=('@LICENSE_SHA256@')
+sha256sums_x86_64=('@SHA256_X86_64@')
+sha256sums_aarch64=('@SHA256_AARCH64@')
 
 package() {
   # The release tarball is already a prefix-preserving tree (opt/, usr/) and the

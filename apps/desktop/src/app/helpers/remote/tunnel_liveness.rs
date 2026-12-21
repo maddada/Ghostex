@@ -47,6 +47,8 @@ pub(crate) enum GpuiRemoteHealthProbe {
     /// Nothing listens on the tunnel port, the connection was reset, or the far side answered
     /// without a healthy status (SSH closes a forwarded connection it cannot open on the remote).
     Refused,
+    /// A gxserver there refused this tunnel's token (HTTP 401).
+    TokenRefused,
     /// The probe was sent and nothing came back in time: a slow or stalled link.
     NoAnswer,
 }
@@ -86,7 +88,7 @@ impl GpuiRemoteTunnelLiveness {
                 *self = Self::default();
                 GpuiRemoteTunnelVerdict::Live
             }
-            GpuiRemoteHealthProbe::Refused => {
+            GpuiRemoteHealthProbe::Refused | GpuiRemoteHealthProbe::TokenRefused => {
                 self.unanswered_in_a_row = 0;
                 self.refused_in_a_row = self.refused_in_a_row.saturating_add(1);
                 if self.refused_in_a_row >= TUNNEL_REFUSED_PROBES_TO_DROP {
@@ -201,18 +203,17 @@ fn gpui_remote_health_probe_io_failure(kind: ErrorKind) -> GpuiRemoteHealthProbe
 }
 
 pub(crate) fn gpui_remote_health_probe_from_response(response: &str) -> GpuiRemoteHealthProbe {
-    let healthy = response
+    let status = response
         .lines()
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|status| status.parse::<u16>().ok())
-        .is_some_and(|status| (200..300).contains(&status));
-    if healthy {
-        GpuiRemoteHealthProbe::Healthy(gpui_remote_gxserver_capabilities_from_health_response(
-            response,
-        ))
-    } else {
-        GpuiRemoteHealthProbe::Refused
+        .and_then(|status| status.parse::<u16>().ok());
+    match status {
+        Some(200..300) => GpuiRemoteHealthProbe::Healthy(
+            gpui_remote_gxserver_capabilities_from_health_response(response),
+        ),
+        Some(401) => GpuiRemoteHealthProbe::TokenRefused,
+        _ => GpuiRemoteHealthProbe::Refused,
     }
 }
 
@@ -346,7 +347,7 @@ mod tests {
         let port = slow_server(Duration::ZERO, "HTTP/1.1 401 Unauthorized\r\n\r\n");
         assert!(matches!(
             gpui_remote_health_probe(port, "t", GPUI_REMOTE_GXSERVER_HEALTH_TIMEOUT),
-            GpuiRemoteHealthProbe::Refused
+            GpuiRemoteHealthProbe::TokenRefused
         ));
         // Nothing listening.
         let unused = TcpListener::bind("127.0.0.1:0").unwrap();

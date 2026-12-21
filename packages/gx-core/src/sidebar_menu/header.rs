@@ -74,6 +74,7 @@ pub fn project_header_actions(
     host: &MenuHost,
 ) -> Vec<MenuItem> {
     let group_id = group.group_id;
+    let host = &*host.for_group(group_id);
     let Some(project) = group.project else {
         return vec![MenuItem::row(
             "Create a Terminal",
@@ -256,9 +257,15 @@ pub fn project_header_rows(
         };
     }
     let worktree = if project.worktree.is_some() {
-        let provider = group
-            .git_remote_origin_url
-            .and_then(ghostex_gx_protocol::git_provider::detect_provider_from_remote_url)
+        // gxserver's `gitProvider` decides (it knows self-hosted GitLab hosts); the URL is read
+        // only for an older gxserver that does not send it.
+        let provider = project
+            .git_provider
+            .or_else(|| {
+                group
+                    .git_remote_origin_url
+                    .and_then(ghostex_gx_protocol::git_provider::detect_provider_from_remote_url)
+            })
             .unwrap_or_default();
         MenuItem::row(
             provider.terms().create_short_label,
@@ -355,6 +362,7 @@ pub fn agent_launcher_items_with_accounts(
     host: &MenuHost,
     accounts: Option<&AccountsState>,
 ) -> Vec<MenuItem> {
+    let host = &*host.for_group(group_id);
     let primary_id = host
         .primary_agent_at(place)
         .map(|agent| agent.agent_id.as_str());
@@ -461,7 +469,7 @@ pub const NEW_ORCHESTRATOR_BENEFITS: &str = "Recommended
 • The main way Ghostex itself is built
 • You talk to one agent and the work gets done
 • It keeps improving as it saves memories about your project
-• Needs a very good model, e.g. Opus 5.5 at high or xhigh";
+• Needs a very good model, e.g. Opus 5.6 at high or xhigh";
 
 /// `providerFor`: only Claude and Codex have an account switcher.
 pub(crate) fn account_provider(agent_id: &str, icon: Option<&str>) -> Option<&'static str> {

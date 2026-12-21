@@ -1,0 +1,1622 @@
+//! A single, revision-checked editor for a draft or running coordinator.
+use super::native_modal_kit::*;
+use super::settings_modal::{
+    catalog::SettingOption,
+    fields::{self, ButtonVariant, RowSpec},
+    page::CONTENT_GUTTER,
+    palette::SettingsPalette,
+    rail, shell,
+};
+use crate::app::{gx_store::gx_rpc, model::GpuiRemoteGxserverRequestTarget};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
+};
+use gpui::{KeyDownEvent, ScrollHandle};
+use gpui_component::{
+    h_flex,
+    input::{InputEvent, TextareaState},
+    v_flex,
+};
+use serde_json::{Value, json};
+use std::{collections::HashMap, rc::Rc};
+const TABS: [&str; 8] = [
+    "Thread rules",
+    "Goal & instructions",
+    "Memory",
+    "Playbook",
+    "First message",
+    "Worker prompt",
+    "Tools & checks",
+    "Preview",
+];
+const CHECKS: [(&str, &str); 6] = [
+    ("workItems", "Work items"),
+    ("inboxAndPages", "Inbox and Live pages"),
+    ("autoHeal", "Automatic recovery"),
+    ("reminders", "Follow-up reminders"),
+    ("replyLengthCheck", "Check reply length"),
+    ("blockSubagents", "Keep work in Ghostex threads"),
+];
+pub(crate) enum PanelAction {
+    Close,
+    Launch(Value),
+    Ask(String),
+}
+type Host = Rc<dyn Fn(PanelAction, &mut App)>;
+type Choices = Vec<(String, String)>;
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().into()
+}
+fn rows(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+fn pick(v: &Value, k: &str, key: &Value) -> Value {
+    rows(v)
+        .iter()
+        .find(|r| &r[k] == key)
+        .cloned()
+        .unwrap_or_default()
+}
+fn effective<'a>(c: &'a Value, d: &'a Value, k: &str) -> &'a Value {
+    if c[k].is_null() || k == "mode" && c[k] == "" {
+        &d[k]
+    } else {
+        &c[k]
+    }
+}
+fn summary(v: &Value) -> String {
+    match v {
+        Value::Null => "Inherit".into(),
+        Value::String(s) if s.is_empty() => "Default".into(),
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => {
+            if *b {
+                "On".into()
+            } else {
+                "Off".into()
+            }
+        }
+        _ => v.to_string(),
+    }
+}
+const STANDING_TRIGGERS: [(&str, &str); 6] = [
+    ("always", "Always"),
+    ("after-merge", "After merge to main"),
+    ("after-done", "After any task finishes"),
+    ("after-approval", "After your approval"),
+    ("before-done", "Before marking done"),
+    ("when-unowned", "When a task sits unowned"),
+];
+
+fn trigger_label(raw: &str) -> &'static str {
+    STANDING_TRIGGERS
+        .iter()
+        .find(|(k, _)| *k == raw)
+        .map(|(_, label)| *label)
+        .unwrap_or("Always")
+}
+
+fn next_trigger(raw: &str) -> &'static str {
+    let idx = STANDING_TRIGGERS
+        .iter()
+        .position(|(k, _)| *k == raw)
+        .unwrap_or(0);
+    STANDING_TRIGGERS[(idx + 1) % STANDING_TRIGGERS.len()].0
+}
+
+fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, String)>) {
+    if a == b {
+        return;
+    }
+    if a.get("computer").is_some() || b.get("computer").is_some() {
+        let describe = |v: &Value| {
+            if v.is_null() {
+                return "No case".to_string();
+            }
+            let mut parts: Vec<_> = ["when", "agent", "model", "effort", "computer"]
+                .into_iter()
+                .map(|k| text(&v[k]))
+                .filter(|s| !s.is_empty())
+                .collect();
+            if text(&v["agent"]).is_empty() {
+                parts.push("Default model".into())
+            }
+            if text(&v["computer"]).is_empty() {
+                parts.push("Inherited computer".into())
+            }
+            parts.join("  ·  ")
+        };
+        out.push((
+            path.trim()
+                .trim_start_matches("config  ")
+                .replace("rules #", "Case ")
+                .replace("fallback", "Everything else"),
+            describe(a),
+            describe(b),
+        ));
+        return;
+    }
+    if a.is_object() && b.is_object() {
+        let mut keys = std::collections::BTreeSet::new();
+        for v in [a, b] {
+            keys.extend(v.as_object().unwrap().keys())
+        }
+        for k in keys {
+            changes(&format!("{path}  {k}"), &a[k], &b[k], out)
+        }
+    } else if a.is_array() || b.is_array() {
+        for i in 0..rows(a).len().max(rows(b).len()) {
+            changes(&format!("{path} #{}", i + 1), &a[i], &b[i], out)
+        }
+    } else if a.is_object() || b.is_object() {
+        changes(
+            path,
+            &if a.is_object() { a.clone() } else { json!({}) },
+            &if b.is_object() { b.clone() } else { json!({}) },
+            out,
+        )
+    } else {
+        let trimmed = path.trim();
+        if trimmed.contains("standingRules") {
+            if trimmed.ends_with("  id")
+                || trimmed.ends_with("  confirmTag")
+                || trimmed.ends_with("  createdAt")
+                || trimmed.ends_with("  confirmedAt")
+            {
+                return;
+            }
+            if trimmed.ends_with("  confirmed") {
+                if !a.is_boolean() || !b.is_boolean() {
+                    return;
+                }
+                let fmt_status = |v: &Value| {
+                    if v == &Value::Bool(true) {
+                        "Active".to_string()
+                    } else {
+                        "Pending confirm".to_string()
+                    }
+                };
+                let label = trimmed
+                    .replace("standingRules", "Standing rule")
+                    .replace("  confirmed", " · Status");
+                out.push((label, fmt_status(a), fmt_status(b)));
+                return;
+            }
+            let fmt = |v: &Value| {
+                if v.is_null() {
+                    "None".to_string()
+                } else if trimmed.ends_with("  when") {
+                    trigger_label(v.as_str().unwrap_or("always")).to_string()
+                } else {
+                    summary(v)
+                }
+            };
+            let label = trimmed
+                .replace("standingRules", "Standing rule")
+                .replace("  when", " · Trigger")
+                .replace("  text", " · Rule");
+            out.push((label, fmt(a), fmt(b)));
+            return;
+        }
+        out.push((
+            trimmed.trim_start_matches("config  ").into(),
+            summary(a),
+            summary(b),
+        ))
+    }
+}
+
+pub(crate) struct ControlPanel {
+    p: SettingsPalette,
+    host: Host,
+    remote: Option<GpuiRemoteGxserverRequestTarget>,
+    ids: Value,
+    initial: Option<Value>,
+    focus: FocusHandle,
+    groups: ScrollHandle,
+    pages: ScrollHandle,
+    scroll: ScrollHandle,
+    last_page: [usize; 3],
+    stacked: bool,
+    data: Value,
+    draft: Value,
+    tab: usize,
+    edit: String,
+    screen: &'static str,
+    busy: bool,
+    error: String,
+    proposal: bool,
+    aux: Value,
+    inputs: HashMap<String, Entity<TextareaState>>,
+    subscriptions: Vec<Subscription>,
+    fields: fields::FieldStates,
+}
+impl ControlPanel {
+    pub(crate) fn new(
+        p: ModalPalette,
+        host: Host,
+        remote: Option<GpuiRemoteGxserverRequestTarget>,
+        ids: Value,
+        initial: Option<Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let mut this = Self {
+            p: SettingsPalette::resolve(&p),
+            host,
+            remote,
+            ids,
+            initial,
+            focus,
+            groups: ScrollHandle::new(),
+            pages: ScrollHandle::new(),
+            scroll: ScrollHandle::new(),
+            last_page: [0, 3, 6],
+            stacked: false,
+            data: Value::Null,
+            draft: Value::Null,
+            tab: 0,
+            edit: String::new(),
+            screen: "",
+            busy: false,
+            error: String::new(),
+            proposal: false,
+            aux: json!({"name":"","section":"","test":"fallback","preview":"Coordinator"}),
+            inputs: HashMap::new(),
+            subscriptions: vec![],
+            fields: fields::FieldStates::default(),
+        };
+        this.request("read", cx);
+        this
+    }
+    fn fresh(&self) -> bool {
+        self.ids["sessionId"] == ""
+    }
+    fn reset(&mut self) {
+        self.inputs.clear();
+        self.subscriptions.clear();
+        self.fields.close_select();
+        self.error.clear()
+    }
+    fn request(&mut self, op: &'static str, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error.clear();
+        let mut q = self.ids.clone();
+        q["op"] = json!(op);
+        q["revision"] = self.data["revision"].clone();
+        q["proposalId"] = self.data["pending"]["id"].clone();
+        q["draft"] = self.draft.clone();
+        q["name"] = self.aux["name"].clone();
+        let remote = self.remote.clone();
+        cx.spawn(async move |view, cx| {
+            let res = gx_rpc(remote, "/api/coordinatorControlPanel", q).await;
+            let _ = view.update(cx, |this, cx| {
+                this.busy = false;
+                match res {
+                    Err(e) => {
+                        this.error = e.message;
+                        this.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                    }
+                    Ok(v) => match op {
+                        "read" => {
+                            this.data = v;
+                            if let Some(d) = &this.initial {
+                                this.data["draft"] = d.clone()
+                            }
+                            this.draft = this.data["draft"].clone();
+                            this.screen = "";
+                            this.edit.clear();
+                            this.proposal = false;
+                            this.reset()
+                        }
+                        "dismiss" => {
+                            this.data["pending"] = json!({});
+                            if this.proposal {
+                                this.draft = this.data["draft"].clone();
+                                this.proposal = false;
+                            }
+                            this.screen = "";
+                            this.reset()
+                        }
+                        "saveProfile" => {
+                            this.data["profiles"] = v["profiles"].clone();
+                            this.draft["config"]["profile"] = json!(text(&this.aux["name"]).trim());
+                            this.screen = "";
+                            this.reset()
+                        }
+                        "preview" => {
+                            this.aux["guide"] = v["guide"].clone();
+                            this.aux["worker"] = v["worker"].clone()
+                        }
+                        "validate" => (this.host)(PanelAction::Launch(v["draft"].clone()), cx),
+                        _ => (this.host)(PanelAction::Close, cx),
+                    },
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    fn field(
+        &mut self,
+        path: &str,
+        default: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if !self.inputs.contains_key(path) {
+            let input = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(2, 9)
+                    .default_value(default)
+            });
+            let key = path.to_string();
+            self.subscriptions.push(cx.subscribe_in(
+                &input,
+                window,
+                move |this, input, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let value = json!(input.read(cx).value().to_string());
+                        if let Some(k) = key.strip_prefix('@') {
+                            this.aux[k] = value
+                        } else if let Some(id) = key.strip_prefix("/config/sections/") {
+                            this.draft["config"]["sections"][id] = value
+                        } else if let Some(v) = this.draft.pointer_mut(&key) {
+                            *v = value
+                        }
+                        cx.notify();
+                    }
+                },
+            ));
+            self.inputs.insert(path.into(), input);
+        }
+        fields::settings_textarea(
+            &self.p,
+            &self.inputs[path],
+            64.,
+            false,
+            self.busy,
+            window,
+            cx,
+        )
+    }
+    fn btn(
+        &self,
+        id: &'static str,
+        label: &str,
+        primary: bool,
+        f: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // Intrinsic width even when this action sits in a stretched vertical stack.
+        h_flex()
+            .flex_shrink_0()
+            .child(fields::settings_button(
+                &self.p,
+                id,
+                label.to_string(),
+                None,
+                if primary {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Outline
+                },
+                self.busy,
+                None,
+                move |this, _, cx| {
+                    f(this, cx);
+                    cx.notify()
+                },
+                cx,
+            ))
+            .into_any_element()
+    }
+    fn go(&mut self, s: &'static str) {
+        self.screen = s;
+        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.reset()
+    }
+    fn note(&self, t: impl Into<String>) -> gpui::Div {
+        div()
+            .text_size(px(13.))
+            .line_height(px(18.85))
+            .text_color(hsla(self.p.muted))
+            .child(t.into())
+    }
+    fn menu(
+        &mut self,
+        id: &'static str,
+        items: Choices,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.p;
+        let value = if items.iter().any(|item| item.0 == value) {
+            value
+        } else {
+            format!("{value} · unavailable")
+        };
+        let options: Vec<_> = items
+            .into_iter()
+            .map(|(value, label)| SettingOption { value, label })
+            .collect();
+        fields::settings_select(
+            self,
+            &p,
+            id,
+            &options,
+            &value,
+            None,
+            self.busy,
+            None,
+            move |this, v, _, cx| {
+                match id {
+                    "navigation" => {
+                        if let Ok(index) = v.parse::<usize>() {
+                            this.navigate(index, cx);
+                        }
+                        return;
+                    }
+                    "profile" if v == "@" => {}
+                    k if CHECKS.iter().any(|p| p.0 == k) => {
+                        this.draft["config"][k] = match v.as_str() {
+                            "inherit" => Value::Null,
+                            "on" => json!(true),
+                            _ => json!(false),
+                        }
+                    }
+                    "profile" => {
+                        this.draft["config"] = this.data["profiles"][v].clone();
+                        this.screen = "";
+                        this.edit.clear()
+                    }
+                    "section" | "test" | "preview" => this.aux[id] = json!(v),
+                    "mode" => this.draft["config"]["mode"] = json!(v),
+                    _ => {
+                        if let Some(r) = this.draft.pointer_mut(&this.edit) {
+                            r[id] = json!(v);
+                            if id == "agent" {
+                                r["model"] = json!("")
+                            }
+                            if id == "agent" || id == "model" {
+                                r["effort"] = json!("")
+                            }
+                        }
+                    }
+                }
+                this.reset();
+                cx.notify()
+            },
+            window,
+            cx,
+        )
+    }
+    fn option_row(
+        &mut self,
+        id: &'static str,
+        label: &'static str,
+        items: Choices,
+        value: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let trigger = self.menu(id, items, value, w, cx);
+        let control = div()
+            .w_full()
+            .min_w_0()
+            .when(!self.stacked, |d| d.w(px(fields::CONTROL_LANE_WIDTH)))
+            .child(trigger);
+        fields::editor_row(
+            &self.p,
+            id,
+            RowSpec::new(label).stacked(self.stacked),
+            control.into_any_element(),
+        )
+    }
+
+    fn machines(&self, inherit: bool) -> Choices {
+        let m = &self.data["computers"];
+        let name = |v: &Value| {
+            let r = pick(&m["rows"], "id", v);
+            if r.is_null() {
+                if v.is_null() {
+                    "Not set".into()
+                } else {
+                    format!("{} · offline", text(v))
+                }
+            } else {
+                format!(
+                    "{}{}",
+                    text(&r["name"]),
+                    if r["available"] == true {
+                        ""
+                    } else {
+                        " · unavailable"
+                    }
+                )
+            }
+        };
+        let mut items = vec![];
+        if inherit {
+            items.push(("".into(), "Use Everything else".into()))
+        }
+        items.push((
+            "default".into(),
+            format!("Default computer · {}", name(&m["host"])),
+        ));
+        items.push((
+            "main".into(),
+            format!("Main machine · {}", name(&m["main"])),
+        ));
+        items.extend(
+            rows(&m["rows"])
+                .iter()
+                .map(|r| (text(&r["id"]), format!("Pin to {}", name(&r["id"])))),
+        );
+        items
+    }
+    fn choice(&self, r: &Value) -> (String, String) {
+        let fb = &self.draft["config"]["fallback"];
+        let model = if text(&r["agent"]).is_empty() { fb } else { r };
+        let a = pick(&self.data["agents"], "agentId", &model["agent"]);
+        let m = pick(&a["models"], "value", &model["model"]);
+        let name = if text(&model["agent"]).is_empty() {
+            "Shared work settings".into()
+        } else if text(&model["model"]).is_empty() {
+            text(&a["name"])
+        } else if m.is_null() {
+            format!("{} · unavailable", text(&model["model"]))
+        } else {
+            text(&m["label"])
+        };
+        let mut id = text(&r["computer"]);
+        if id.is_empty() {
+            id = text(&fb["computer"])
+        }
+        if id.is_empty() {
+            id = "default".into()
+        }
+        (
+            format!("{name}  {}", text(&model["effort"])),
+            self.machines(false)
+                .into_iter()
+                .find(|p| p.0 == id)
+                .map(|p| p.1)
+                .unwrap_or_else(|| format!("{id} · unavailable")),
+        )
+    }
+
+    fn rules(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let mut body = v_flex().w_full().min_w_0().flex_shrink_0().gap_3();
+        let cfg = self.draft["config"].clone();
+        let rules = rows(&cfg["rules"]);
+        if self.screen == "try" {
+            let mut options: Choices = rules
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (i.to_string(), format!("{}  {}", i + 1, text(&r["when"]))))
+                .collect();
+            options.push(("fallback".into(), "Everything else".into()));
+            options.push(("follow".into(), "Implement the approved design".into()));
+            let key = text(&self.aux["test"]);
+            body=body.child(self.note("Choose the first case that fits. The coordinator makes this choice for new tasks.")).child(self.menu("test",options,key.clone(),w,cx));
+            if key == "follow" {
+                body=body.child("Continue with the original designer in the same thread. If unavailable, keep the work waiting until you choose a replacement.")
+            } else {
+                let r = key
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| rules.get(i))
+                    .unwrap_or(&cfg["fallback"]);
+                let (m, c) = self.choice(r);
+                body = body.child(format!("{m}  ·  {c}")).child(self.note(
+                    "A one-time pick takes priority. The target checks availability before launch.",
+                ))
+            }
+            return body
+                .child(self.btn("list", "Back to rules", false, |t, _| t.go(""), cx))
+                .into_any_element();
+        }
+        if !self.edit.is_empty() {
+            let fallback = self.edit.ends_with("fallback");
+            let r = self.draft.pointer(&self.edit).unwrap().clone();
+            let i = self
+                .edit
+                .rsplit('/')
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap_or(0);
+            if !fallback {
+                body = body.child("When the task is about").child(self.field(
+                    &format!("{}/when", self.edit),
+                    text(&r["when"]),
+                    w,
+                    cx,
+                ))
+            } else {
+                body = body.child("Everything else")
+            }
+            let agents = &self.data["agents"];
+            let a = pick(agents, "agentId", &r["agent"]);
+            let m = pick(&a["models"], "value", &r["model"]);
+            let mut opts = vec![(
+                "".into(),
+                if fallback {
+                    "Shared work settings".into()
+                } else {
+                    "Use Everything else".into()
+                },
+            )];
+            opts.extend(
+                rows(agents)
+                    .iter()
+                    .map(|a| (text(&a["agentId"]), text(&a["name"]))),
+            );
+            let mut picks = vec![self.option_row("agent", "Agent", opts, text(&r["agent"]), w, cx)];
+            if !a.is_null() {
+                let mut opts = vec![("".into(), "Agent default".into())];
+                opts.extend(
+                    rows(&a["models"])
+                        .iter()
+                        .map(|v| (text(&v["value"]), text(&v["label"]))),
+                );
+                picks.push(self.option_row("model", "Model", opts, text(&r["model"]), w, cx));
+                if !rows(&m["efforts"]).is_empty() {
+                    let mut opts = vec![("".into(), "Model default".into())];
+                    opts.extend(
+                        rows(&m["efforts"])
+                            .iter()
+                            .map(|v| (text(&v["value"]), text(&v["label"]))),
+                    );
+                    picks.push(self.option_row(
+                        "effort",
+                        "Effort",
+                        opts,
+                        text(&r["effort"]),
+                        w,
+                        cx,
+                    ));
+                }
+            }
+            let mut machine = text(&r["computer"]);
+            if fallback && machine.is_empty() {
+                machine = "default".into()
+            }
+            picks.push(self.option_row(
+                "computer",
+                "Computer",
+                self.machines(!fallback),
+                machine,
+                w,
+                cx,
+            ));
+            body=body.children(fields::settings_section(&p,"",None,None,picks)).child(self.note("Default follows this coordinator. Main follows Ghostex. A pinned computer stays fixed."));
+            let mut actions = h_flex().flex_wrap().gap_2();
+            if !fallback {
+                for (id, label, step) in [("up", "Move up", -1), ("down", "Move down", 1)] {
+                    if let Some(j) = i.checked_add_signed(step).filter(|j| *j < rules.len()) {
+                        actions = actions.child(self.btn(
+                            id,
+                            label,
+                            false,
+                            move |t, _| {
+                                t.draft["config"]["rules"]
+                                    .as_array_mut()
+                                    .unwrap()
+                                    .swap(i, j);
+                                t.edit = format!("/config/rules/{j}");
+                                t.reset()
+                            },
+                            cx,
+                        ))
+                    }
+                }
+                actions = actions.child(self.btn(
+                    "remove",
+                    "Remove",
+                    false,
+                    move |t, _| {
+                        t.draft["config"]["rules"].as_array_mut().unwrap().remove(i);
+                        t.edit.clear();
+                        t.go("")
+                    },
+                    cx,
+                ))
+            }
+            return body
+                .child(actions.child(div().flex_1()).child(self.btn(
+                    "back",
+                    "Back to rules",
+                    false,
+                    |t, _| {
+                        t.edit.clear();
+                        t.go("")
+                    },
+                    cx,
+                )))
+                .into_any_element();
+        }
+        let mut bar = h_flex().flex_wrap().gap_2().child(self.btn(
+            "add",
+            "+ Add case",
+            false,
+            |t, _| {
+                let rules = t.draft["config"]["rules"].as_array_mut().unwrap();
+                t.edit = format!("/config/rules/{}", rules.len());
+                rules.push(json!({"when":"","agent":"","model":"","effort":"","computer":""}));
+                t.reset()
+            },
+            cx,
+        ));
+        if !self.fresh() {
+            bar = bar.child(self.btn("ask", "Ask agent", false, |t, _| t.go("ask"), cx))
+        }
+        body = body.child(bar.child(div().flex_1()).child(self.btn(
+            "try",
+            "Try thread",
+            false,
+            |t, _| t.go("try"),
+            cx,
+        )));
+        let mut list = Vec::new();
+        for (i, r) in rules.iter().chain([&cfg["fallback"]]).enumerate() {
+            let (model, computer) = self.choice(r);
+            let last = i == rules.len();
+            let label = if last {
+                "Everything else".into()
+            } else {
+                format!("{:02}   {}", i + 1, text(&r["when"]))
+            };
+            let detail = format!("{model}  ·  {computer}");
+            list.push(
+                div()
+                    .id(("case", i))
+                    .w_full()
+                    .role(gpui::Role::Button)
+                    .aria_label(label.clone())
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hsla(ui_hover_wash(p.foreground))))
+                    .child(fields::settings_list_item_wrapped(
+                        &p,
+                        label,
+                        div().child(detail).into_any_element(),
+                        Some(fields::muted_icon(&p, fields::icon::CHEVRON_RIGHT, 16.)),
+                    ))
+                    .on_press(cx, move |t, _, cx| {
+                        if t.busy {
+                            return;
+                        }
+                        t.edit = if last {
+                            "/config/fallback".into()
+                        } else {
+                            format!("/config/rules/{i}")
+                        };
+                        t.go("");
+                        cx.notify()
+                    })
+                    .into_any_element(),
+            );
+        }
+        body.children(fields::settings_section(&p, "", None, None, list))
+            .child(
+                self.note(
+                    "First match wins for new work. Follow-ups stay with their original worker.",
+                ),
+            )
+            .child(self.note("Unavailable picks wait for you. No automatic substitutions."))
+            .into_any_element()
+    }
+    fn editor(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let d = self.data["defaults"].clone();
+        let c = self.draft["config"].clone();
+        let mut body = v_flex().w_full().min_w_0().flex_shrink_0().gap_3();
+        match self.screen {
+            "saveAs" => return body.child("Profile name")
+                  .child(self.field("@name",text(&self.aux["name"]),w,cx))
+                  .child(self.note("Copies rules, prompts and checks. Goal, instructions, standing rules, memory and first message stay private."))
+                  .child(self.btn("save-profile","Save profile",true,|t,cx|t.request("saveProfile",cx),cx))
+                  .into_any_element(),
+            "ask" => {
+                if self.draft!=self.data["draft"]||self.data["pending"]["id"].is_string(){
+                    return body.child("Review or discard the current changes first.").into_any_element()
+                }
+                return body.child("What should your coordinator change?")
+                .child(self.field("@ask",text(&self.aux["ask"]),w,cx))
+                .child(self.note("Try “For performance work use the Main machine.” You can edit the message in chat before sending."))
+                .child(self.btn("chat","Add to chat",true,|t,cx|{
+                    let ask=text(&t.aux["ask"]);
+                    if ask.trim().is_empty(){t.error="Describe your change first.".into();return}
+                    (t.host)(PanelAction::Ask(ask),cx)
+                },cx)).into_any_element()
+            }
+            "review" => {
+                let mut diff=vec![];
+                changes("",&self.data["draft"],&self.draft,&mut diff);
+                body=body.child(self.note(if self.proposal{"Proposed by your coordinator. Nothing has been applied."}else{"Only this coordinator will change."}));
+                for (k,a,b) in diff{
+                    body=body.child(v_flex().rounded_md().bg(hsla(p.raised)).p_3().gap_1().child(k)
+                       .child(self.note(format!("Before   {a}")))
+                       .child(div().text_color(p.modal.success).child(format!("After      {b}"))));
+                }
+                return body.into_any_element()
+            }
+            _=>{}
+        }
+        match self.tab {
+            0 => return self.rules(w, cx),
+            1 => {
+                let goal = self.field("/goal", text(&self.draft["goal"]), w, cx);
+                let instructions =
+                    self.field("/instructions", text(&self.draft["instructions"]), w, cx);
+                body = body.children(fields::settings_section(
+                    &p,
+                    "",
+                    None,
+                    None,
+                    vec![
+                        fields::editor_row(&p, "goal", RowSpec::new("Goal").wide(), goal),
+                        fields::editor_row(
+                            &p,
+                            "instructions",
+                            RowSpec::new("Standing instructions").wide(),
+                            instructions,
+                        ),
+                    ],
+                ))
+            }
+            2 => {
+                // CDXC:Coordinators 2026-12-13 DECISION (W181, Live page `7b9c504139d87808eceab3da55adc9a1`):
+                // Standing rules live inside the existing Memory page (zero new Control panel tab).
+                body = body.child(self.note(
+                    "Private to this coordinator. Profiles never include standing rules or memory.",
+                ));
+                let mut rule_rows = Vec::new();
+                for (i, r) in rows(&self.draft["standingRules"].clone())
+                    .iter()
+                    .enumerate()
+                {
+                    let when_key = r["when"].as_str().unwrap_or("always").to_string();
+                    let pending = r["confirmed"] == false;
+                    let input =
+                        self.field(&format!("/standingRules/{i}/text"), text(&r["text"]), w, cx);
+                    let trigger_btn = fields::settings_button(
+                        &p,
+                        ("sr-when", i),
+                        format!("When: {}", trigger_label(&when_key)),
+                        None,
+                        ButtonVariant::Outline,
+                        self.busy,
+                        None,
+                        move |t: &mut Self, _, cx| {
+                            if let Some(arr) = t.draft["standingRules"].as_array_mut() {
+                                if let Some(obj) = arr.get_mut(i).and_then(Value::as_object_mut) {
+                                    let cur =
+                                        obj.get("when").and_then(Value::as_str).unwrap_or("always");
+                                    obj.insert("when".to_string(), json!(next_trigger(cur)));
+                                }
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    );
+                    let remove = fields::settings_icon_button(
+                        &p,
+                        ("delete-rule", i),
+                        fields::icon::TRASH,
+                        16.,
+                        32.,
+                        ButtonVariant::Ghost,
+                        Some("Remove standing rule".into()),
+                        self.busy,
+                        move |t: &mut Self, _, cx| {
+                            if let Some(arr) = t.draft["standingRules"].as_array_mut() {
+                                if i < arr.len() {
+                                    arr.remove(i);
+                                }
+                            }
+                            t.reset();
+                            cx.notify();
+                        },
+                        cx,
+                    );
+                    let header = h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(h_flex().items_center().gap_2().child(trigger_btn).when(
+                            pending,
+                            |d| {
+                                d.child(
+                                    div()
+                                        .rounded_sm()
+                                        .bg(hsla(p.raised))
+                                        .border_1()
+                                        .border_color(hsla(p.hairline))
+                                        .px_2()
+                                        .py(px(2.))
+                                        .text_size(px(11.))
+                                        .text_color(hsla(p.muted))
+                                        .child("Pending confirm"),
+                                )
+                            },
+                        ))
+                        .child(remove);
+                    rule_rows.push(fields::card_inset(
+                        v_flex().w_full().gap_2().child(header).child(input),
+                    ));
+                }
+                body = body.children(fields::settings_section(
+                    &p,
+                    "Standing rules",
+                    None,
+                    None,
+                    rule_rows,
+                ));
+                body = body
+                    .child(self.btn(
+                        "add-rule",
+                        "+ Add standing rule",
+                        false,
+                        |t, _| {
+                            if !t.draft["standingRules"].is_array() {
+                                t.draft["standingRules"] = json!([]);
+                            }
+                            t.draft["standingRules"].as_array_mut().unwrap().push(json!({
+                                "id": "",
+                                "when": "always",
+                                "text": "",
+                                "confirmed": true,
+                            }));
+                        },
+                        cx,
+                    ))
+                    .child(self.note(
+                        "Prompt your coordinator in chat to add rules at any time. Hard safety guards (real running UI approval before merge, serial health-checked restarts, sign-in checks, Autopilot draft-only) always stay enforced.",
+                    ));
+
+                let mut notes = Vec::new();
+                for (i, v) in rows(&self.draft["memory"].clone()).iter().enumerate() {
+                    let input = self.field(&format!("/memory/{i}"), text(v), w, cx);
+                    let remove = fields::settings_icon_button(
+                        &p,
+                        ("delete-note", i),
+                        fields::icon::TRASH,
+                        16.,
+                        32.,
+                        ButtonVariant::Ghost,
+                        Some("Remove memory".into()),
+                        self.busy,
+                        move |t: &mut Self, _, cx| {
+                            t.draft["memory"].as_array_mut().unwrap().remove(i);
+                            t.reset();
+                            cx.notify()
+                        },
+                        cx,
+                    );
+                    notes.push(fields::card_inset(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().child(input))
+                            .child(remove),
+                    ));
+                }
+                body = body.children(fields::settings_section(
+                    &p,
+                    "Memory notes",
+                    None,
+                    None,
+                    notes,
+                ));
+                body = body.child(self.btn(
+                    "note",
+                    "+ Add memory",
+                    false,
+                    |t, _| {
+                        t.draft["memory"].as_array_mut().unwrap().push(json!(""));
+                    },
+                    cx,
+                ));
+            }
+            3 => {
+                let mut rows_for_mode = vec![self.option_row(
+                    "mode",
+                    "Coordinator mode",
+                    vec![
+                        ("".into(), format!("Inherit · {}", text(&d["mode"]))),
+                        ("ghostex".into(), "Ghostex".into()),
+                        ("custom".into(), "Custom coordinator".into()),
+                    ],
+                    text(&c["mode"]),
+                    w,
+                    cx,
+                )];
+                if effective(&c, &d, "mode") == "custom" {
+                    body = body
+                        .children(fields::settings_section(&p, "", None, None, rows_for_mode))
+                        .child(fields::settings_section_heading(
+                            &p,
+                            "Custom prompt",
+                            None,
+                            None,
+                        ))
+                        .child(self.field(
+                            "/config/customPrompt",
+                            text(effective(&c, &d, "customPrompt")),
+                            w,
+                            cx,
+                        ))
+                        .child(self.btn(
+                            "custom-reset",
+                            "Use inherited prompt",
+                            false,
+                            |t, _| {
+                                t.draft["config"]["customPrompt"] = Value::Null;
+                                t.reset()
+                            },
+                            cx,
+                        ))
+                } else {
+                    let options: Choices = rows(&d["sections"])
+                        .iter()
+                        .map(|s| (text(&s["id"]), text(&s["label"])))
+                        .collect();
+                    if let Some(first) = options.first() {
+                        if self.aux["section"] == "" {
+                            self.aux["section"] = json!(first.0)
+                        }
+                        let id = text(&self.aux["section"]);
+                        let s = pick(&d["sections"], "id", &json!(id));
+                        let value = if c["sections"][&id].is_null() {
+                            text(&s["body"])
+                        } else {
+                            text(&c["sections"][&id])
+                        };
+                        rows_for_mode.push(self.option_row(
+                            "section",
+                            "Section",
+                            options,
+                            id.clone(),
+                            w,
+                            cx,
+                        ));
+                        body = body
+                            .children(fields::settings_section(&p, "", None, None, rows_for_mode))
+                            .child(self.field(&format!("/config/sections/{id}"), value, w, cx))
+                            .child(self.btn(
+                                "restore",
+                                "Restore section",
+                                false,
+                                move |t, _| {
+                                    t.draft["config"]["sections"]
+                                        .as_object_mut()
+                                        .unwrap()
+                                        .remove(&id);
+                                    t.reset()
+                                },
+                                cx,
+                            ));
+                    } else {
+                        body = body.children(fields::settings_section(
+                            &p,
+                            "",
+                            None,
+                            None,
+                            rows_for_mode,
+                        ));
+                    }
+                    body = body
+                        .child(fields::settings_section_heading(
+                            &p,
+                            "Additional rules",
+                            None,
+                            None,
+                        ))
+                        .child(self.field(
+                            "/config/extraRules",
+                            text(effective(&c, &d, "extraRules")),
+                            w,
+                            cx,
+                        ))
+                        .child(self.btn(
+                            "extra-reset",
+                            "Use inherited rules",
+                            false,
+                            |t, _| {
+                                t.draft["config"]["extraRules"] = Value::Null;
+                                t.reset()
+                            },
+                            cx,
+                        ));
+                }
+            }
+            4 => {
+                body = body
+                    .child(self.note("Required start instruction"))
+                    .child(text(&d["firstLine"]));
+                if self.fresh() {
+                    body = body
+                        .child("First request · sent before the text in chat")
+                        .child(self.field(
+                            "/firstRequest",
+                            text(&self.draft["firstRequest"]),
+                            w,
+                            cx,
+                        ))
+                } else {
+                    body = body
+                        .child(
+                            self.note("Already sent. Edit standing instructions for future work."),
+                        )
+                        .child(text(&self.draft["firstRequest"]))
+                }
+            }
+            5 => {
+                body = body
+                    .child(self.note("Applies to new worker threads."))
+                    .child(self.field(
+                        "/config/workerRules",
+                        text(effective(&c, &d, "workerRules")),
+                        w,
+                        cx,
+                    ))
+                    .child(self.btn(
+                        "worker-reset",
+                        "Use inherited prompt",
+                        false,
+                        |t, _| {
+                            t.draft["config"]["workerRules"] = Value::Null;
+                            t.reset()
+                        },
+                        cx,
+                    ))
+            }
+            6 => {
+                let mut checks = Vec::new();
+                for (k, label) in CHECKS {
+                    let value = if c[k].is_null() {
+                        "inherit"
+                    } else if c[k] == true {
+                        "on"
+                    } else {
+                        "off"
+                    };
+                    checks.push(self.option_row(
+                        k,
+                        label,
+                        vec![
+                            ("inherit".into(), format!("Inherit · {}", summary(&d[k]))),
+                            ("on".into(), "On".into()),
+                            ("off".into(), "Off".into()),
+                        ],
+                        value.into(),
+                        w,
+                        cx,
+                    ));
+                }
+                body = body.children(fields::settings_section(&p, "", None, None, checks));
+            }
+            _ => {
+                body = body.child(self.menu(
+                    "preview",
+                    vec![
+                        ("Coordinator".into(), "Coordinator".into()),
+                        ("Worker".into(), "Worker".into()),
+                    ],
+                    text(&self.aux["preview"]),
+                    w,
+                    cx,
+                ));
+                if self.aux["preview"] == "Worker" {
+                    body = body.child(text(&self.aux["worker"]))
+                } else {
+                    body = body
+                        .child(text(&self.draft["goal"]))
+                        .child(text(&self.draft["instructions"]))
+                        .child(text(&self.aux["guide"]))
+                }
+            }
+        }
+        body.into_any_element()
+    }
+}
+impl fields::SelectOwner for ControlPanel {
+    fn select_fields(&mut self) -> &mut fields::FieldStates {
+        &mut self.fields
+    }
+}
+impl ModalCornerClose for ControlPanel {
+    const RESIZE_MIN: Option<(f32, f32)> = Some((470., 400.));
+    fn keeps_open_on_click_away(&self, _: &Window, _: &App) -> bool {
+        true
+    }
+    fn close_from_corner(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.busy {
+            (self.host)(PanelAction::Close, cx)
+        }
+    }
+}
+
+const GROUPS: [(&str, &str, std::ops::Range<usize>); 3] = [
+    ("Coordinator", "titlebar/coordinator-crown.svg", 0..3),
+    ("Instructions", "modals/settings/book.svg", 3..6),
+    ("Advanced", "modals/settings/settings.svg", 6..8),
+];
+const PAGE_ICONS: [&str; 8] = [
+    "modals/settings/adjustments-horizontal.svg",
+    "modals/settings/file-text.svg",
+    "modals/settings/note.svg",
+    "modals/settings/book.svg",
+    "modals/settings/message-circle.svg",
+    "modals/settings/terminal-2.svg",
+    "modals/settings/shield-check.svg",
+    "modals/settings/eye.svg",
+];
+
+impl ControlPanel {
+    #[allow(dead_code)]
+    pub(crate) fn set_initial_tab(&mut self, index: usize) {
+        if let Some(group) = GROUPS
+            .iter()
+            .position(|(_, _, range)| range.contains(&index))
+        {
+            self.last_page[group] = index;
+            self.tab = index;
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn open_review_with_draft(&mut self, draft: Value, cx: &mut Context<Self>) {
+        self.draft = draft;
+        self.go("review");
+        cx.notify();
+    }
+
+    fn navigate(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(group) = GROUPS
+            .iter()
+            .position(|(_, _, range)| range.contains(&index))
+        else {
+            return;
+        };
+        self.last_page[group] = index;
+        self.tab = index;
+        self.edit.clear();
+        self.go("");
+        if index == 7 {
+            self.request("preview", cx)
+        }
+        cx.notify()
+    }
+
+    fn page_label(&self, index: usize) -> String {
+        if index == 2 {
+            let count =
+                rows(&self.draft["memory"]).len() + rows(&self.draft["standingRules"]).len();
+            if count > 0 {
+                return format!("Memory ({count})");
+            }
+        }
+        TABS[index].to_owned()
+    }
+
+    // CDXC:CoordinatorControl 2026-12-12 DECISION: "copy how settings looks" including the
+    // sidebar. Use the same navigation and surface directly, with local draft destinations.
+    fn navigation(&self, cx: &Context<Self>) -> AnyElement {
+        let mut groups = Vec::new();
+        let mut pages = Vec::new();
+        for (i, (title, icon, range)) in GROUPS.into_iter().enumerate() {
+            let selected = range.contains(&self.tab);
+            groups.push(rail::rail_group(
+                &self.p,
+                title,
+                title,
+                title,
+                icon,
+                selected,
+                None,
+                bind_press(cx, move |panel, _, cx| {
+                    panel.navigate(panel.last_page[i], cx)
+                }),
+            ));
+            if selected {
+                pages.push(rail::rail_heading(&self.p, title));
+                for index in range {
+                    pages.push(
+                        rail::rail_page(
+                            &self.p,
+                            TABS[index],
+                            &self.page_label(index),
+                            PAGE_ICONS[index],
+                            self.tab == index && self.screen != "review",
+                            false,
+                            bind_press(cx, move |panel, _, cx| panel.navigate(index, cx)),
+                        )
+                        .into_any_element(),
+                    )
+                }
+            }
+        }
+        rail::rail_columns(&self.p, groups, pages, true, &self.groups, &self.pages)
+    }
+}
+
+impl Render for ControlPanel {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        let width = f32::from(w.viewport_size().width);
+        let short = f32::from(w.viewport_size().height) < 540.;
+        // In a narrow window the same destinations fit in a keyboard-accessible picker.
+        let compact = width < rail::RAIL_WIDTH + 510.;
+        self.stacked = width
+            - if compact {
+                0.
+            } else {
+                rail::RAIL_WIDTH + shell::BODY_PADDING
+            }
+            < 610.;
+        let nav = if compact {
+            div().into_any_element()
+        } else {
+            self.navigation(cx)
+        };
+        let gutter = if self.stacked { 8. } else { CONTENT_GUTTER };
+        let column = || {
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .pl(px(gutter))
+                .pr(px(gutter + shell::BODY_PADDING))
+        };
+        let dirty = self.data["draft"] != self.draft;
+        let pending = self.data["pending"]["id"].is_string() && !self.proposal;
+        let mut actions = h_flex().gap_2().flex_wrap().min_w_0();
+        let mut content = column().gap_3().pb_3();
+        let mut footer = h_flex().gap_2().flex_wrap().justify_end().min_w_0();
+        if self.data.is_object() {
+            if self.screen != "review" {
+                let profiles: Choices = self.data["profiles"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|m| m.keys())
+                    .map(|k| (k.clone(), k.clone()))
+                    .collect();
+                if !profiles.is_empty() {
+                    let mut current = text(&self.draft["config"]["profile"]);
+                    let mut items = profiles;
+                    if current.is_empty() {
+                        current = "@".into();
+                        items.insert(0, (current.clone(), "Load profile".into()))
+                    }
+                    actions = actions.child(
+                        div()
+                            .w(px(if self.stacked {
+                                154.
+                            } else {
+                                fields::SELECT_WIDTH
+                            }))
+                            .min_w_0()
+                            .child(self.menu("profile", items, current, w, cx)),
+                    )
+                }
+                actions = actions.child(self.btn(
+                    "save-as",
+                    "Save as…",
+                    false,
+                    |t, _| t.go("saveAs"),
+                    cx,
+                ));
+            }
+            let title = match self.screen {
+                "review" => "Review changes",
+                "saveAs" => "Save as profile",
+                "try" => "Try a thread",
+                "ask" => "Ask agent",
+                _ => TABS[self.tab],
+            };
+
+            if compact && self.screen != "review" {
+                let choices = (0..TABS.len())
+                    .map(|i| (i.to_string(), self.page_label(i)))
+                    .collect();
+                content =
+                    content.child(self.menu("navigation", choices, self.tab.to_string(), w, cx));
+            }
+            if !compact || !self.screen.is_empty() {
+                content = content.child(fields::settings_section_heading(&p, title, None, None));
+            }
+            if pending {
+                let stale = self.data["pending"]["revision"] != self.data["revision"];
+                let mut line = h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(self.note(if stale {
+                        "Outdated proposal"
+                    } else {
+                        "Agent edit waiting"
+                    }))
+                    .child(div().flex_1());
+                if !stale && !dirty {
+                    line = line.child(self.btn(
+                        "review-proposal",
+                        "Review edit",
+                        true,
+                        |t, _| {
+                            t.draft = t.data["pending"]["draft"].clone();
+                            t.proposal = true;
+                            t.go("review")
+                        },
+                        cx,
+                    ))
+                }
+                content = content.child(line.child(self.btn(
+                    "dismiss",
+                    "Dismiss edit",
+                    false,
+                    |t, cx| t.request("dismiss", cx),
+                    cx,
+                )));
+            }
+
+            content = content.child(self.editor(w, cx));
+            if self.screen == "review" {
+                footer = footer
+                    .child(self.btn("back-review", "Back", false, |t, _| t.go(""), cx))
+                    .child(self.btn(
+                        "apply",
+                        if self.fresh() {
+                            "Use for launch"
+                        } else {
+                            "Apply changes"
+                        },
+                        true,
+                        |t, cx| t.request(if t.fresh() { "validate" } else { "save" }, cx),
+                        cx,
+                    ))
+            } else if self.screen == "saveAs" || self.screen == "ask" {
+                footer = footer.child(self.btn("cancel", "Cancel", false, |t, _| t.go(""), cx))
+            } else if dirty || self.proposal {
+                footer = footer.child(self.btn(
+                    "discard",
+                    "Discard draft",
+                    false,
+                    |t, _| {
+                        t.draft = t.data["draft"].clone();
+                        t.edit.clear();
+                        t.proposal = false;
+                        t.go("")
+                    },
+                    cx,
+                ));
+                if !pending {
+                    footer = footer.child(self.btn(
+                        "review",
+                        "Review changes",
+                        true,
+                        |t, _| t.go("review"),
+                        cx,
+                    ))
+                }
+            } else {
+                footer = footer.child(self.btn(
+                    "done",
+                    "Done",
+                    false,
+                    |t, cx| (t.host)(PanelAction::Close, cx),
+                    cx,
+                ))
+            }
+        }
+
+        let status = if self.busy {
+            "Working…"
+        } else if self.fresh() {
+            "New coordinator"
+        } else {
+            "Running coordinator"
+        };
+        let title =
+            fields::settings_section_heading(&p, "Control panel", Some(status.into()), None);
+        let header = h_flex()
+            .w_full()
+            .flex_wrap()
+            .justify_between()
+            .gap_2()
+            .child(div().min_w(px(150.)).flex_1().child(title))
+            .child(actions);
+        let header = column().flex_shrink_0().pb_3().child(header);
+        let mut top = v_flex().w_full().flex_shrink_0();
+        if !self.error.is_empty() {
+            top = top.child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_color(hsla(p.destructive))
+                            .child(crate::app::screenshot_mode::masked_string(
+                                self.error.clone(),
+                            )),
+                    )
+                    .child(self.btn(
+                        "reload",
+                        "Discard and reload",
+                        false,
+                        |t, cx| t.request("read", cx),
+                        cx,
+                    )),
+            );
+        }
+        let messages = column().child(top);
+        let footnote = if self.fresh() {
+            "Applies when you start this coordinator."
+        } else {
+            "This coordinator only · Active work continues."
+        };
+        let bottom = column().pt_2().flex_shrink_0().child(
+            h_flex()
+                .w_full()
+                .gap_2()
+                .flex_wrap()
+                .pt_3()
+                .border_t_1()
+                .border_color(hsla(p.hairline))
+                .child(self.note(footnote).flex_1().min_w(px(150.)))
+                .child(footer),
+        );
+        let mut fixed = v_flex().flex_1().min_w_0().h_full();
+        let mut scroller = v_flex().w_full().flex_shrink_0();
+        if short {
+            scroller = scroller.child(header)
+        } else {
+            fixed = fixed.child(header)
+        }
+        scroller = scroller.child(messages).child(content);
+        let body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(
+                div()
+                    .id("control-body")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(scroller),
+            )
+            .child(modal_edge_scrollbar(&self.scroll));
+        shell::settings_surface("coordinator-controls", &p)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "escape" {
+                    if this.fields.open_select.is_some() {
+                        this.fields.close_select();
+                        cx.notify()
+                    } else {
+                        this.close_from_corner(w, cx)
+                    }
+                }
+            }))
+            .child(shell::settings_layout(nav, fixed.child(body).child(bottom)))
+    }
+}

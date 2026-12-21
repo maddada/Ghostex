@@ -4,7 +4,10 @@
 //! Hard security rule: NEVER point a tunnel at gxserver (`127.0.0.1:58744`). Every share binds
 //! its own ephemeral `127.0.0.1:0` listener that serves ONLY:
 //! - For a Live page: the one frozen page HTML at `/` (and `/index.html`) plus the narrow
-//!   `POST /__gx_share/answers` endpoint for that single page id. Every other path returns 404.
+//!   `POST /__gx_share/answers` endpoint for that single page id.
+//! CDXC:Sharing 2026-12-12 DECISION:
+//! Q12 adds GET/HEAD for this snapshot’s own videos only. No generic forwarding to
+//! gxserver, no original media grants in the shared markup. Every other path stays 404.
 //! - For a localhost port: HTTP and WebSocket reverse-proxying strictly to `127.0.0.1:<port>`,
 //!   ignoring visitor `Host` headers for routing and stripping spoofed forwarding headers.
 //! Both kinds enforce expiry and optional passcode cookies with brute-force lockout.
@@ -60,6 +63,7 @@ pub(crate) enum ShareProxyTarget {
         page_id: String,
         title: String,
         html: Arc<String>,
+        videos: std::collections::HashMap<String, String>,
         answerable: bool,
     },
     Port {
@@ -79,7 +83,7 @@ struct ProxyState {
     app_state: Arc<AppState>,
     target: ShareProxyTarget,
     expires_at_ms: Option<i64>,
-    stopped: AtomicBool,
+    stopped: Arc<AtomicBool>,
     passcode: Option<Mutex<PasscodeState>>,
     answer_timestamps: Mutex<VecDeque<Instant>>,
 }
@@ -136,11 +140,11 @@ pub(crate) async fn spawn_share_proxy(
         app_state,
         target,
         expires_at_ms,
-        stopped: AtomicBool::new(false),
+        stopped: stopped.clone(),
         passcode: passcode_state,
         answer_timestamps: Mutex::new(VecDeque::new()),
     });
-    let stopped_flag = stopped.clone();
+
     let state_for_stop = state.clone();
 
     let router = Router::new().fallback(move |req: Request| {
@@ -154,7 +158,6 @@ pub(crate) async fn spawn_share_proxy(
             .with_graceful_shutdown(async move {
                 let _ = shutdown_rx.await;
                 state_for_stop.stopped.store(true, Ordering::SeqCst);
-                stopped_flag.store(true, Ordering::SeqCst);
             })
             .await;
     });
@@ -213,9 +216,23 @@ async fn handle_request(state: Arc<ProxyState>, req: Request) -> Response<Body> 
         ShareProxyTarget::Page {
             page_id,
             html,
+            videos,
             answerable,
             ..
         } => {
+            if method == Method::GET || method == Method::HEAD {
+                if let Some(source) = videos.get(&path) {
+                    let gate = state.clone();
+                    return crate::visual_pages::serve_page_video(
+                        source.clone(),
+                        req.headers().clone(),
+                        method == Method::HEAD,
+                        Arc::new(move || !is_expired_or_stopped(&gate)),
+                    )
+                    .await
+                    .response;
+                }
+            }
             if method == Method::GET && (path == "/" || path == "/index.html") {
                 let mut res = Response::new(Body::from(html.as_str().to_owned()));
                 *res.status_mut() = StatusCode::OK;

@@ -224,6 +224,11 @@ impl GhostexGpuiApp {
             Some(name) => format!("{tooltip}\nOn {name}"),
             None => tooltip,
         };
+        // A thread under a coordinator of another project says which project it works in.
+        let tooltip = match super::threads::thread_project_label(session) {
+            Some(project) => format!("{tooltip}\nIn project {project}"),
+            None => tooltip,
+        };
         // A worktree session its parent project lists says which worktree (`worktree_badge`).
         let tooltip = match session.details.get("worktree") {
             Some(worktree) => {
@@ -260,17 +265,20 @@ impl GhostexGpuiApp {
         // `SessionRow::is_worker`): its coordinator's row shows what needs the user.
         let hides_status = session.hides_status;
         let worker_working_dot = hides_status && session.worker_working_dot;
-        let question = !hides_status
-            && session.details.get("hasQuestion").and_then(Value::as_bool) == Some(true);
+        let optimistic_pings = super::status::OptimisticSidebarPings::get(&session.session_id, cx);
+        let server_pending_questions = session
+            .details
+            .get("pendingQuestionCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let server_has_question =
+            session.details.get("hasQuestion").and_then(Value::as_bool) == Some(true);
+        let effective_pending_questions = optimistic_pings.unwrap_or(server_pending_questions);
+        let question =
+            !hides_status && optimistic_pings.map_or(server_has_question, |count| count > 0);
         let question_fill = super::status::pending_question_fill(
             &hud["settings"],
-            !hides_status
-                && session
-                    .details
-                    .get("pendingQuestionCount")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0)
-                    > 0,
+            !hides_status && effective_pending_questions > 0,
         );
         let failed = !hides_status
             && (session.model_selection_failed || session.program_status_failed || session.stuck);
@@ -313,9 +321,12 @@ impl GhostexGpuiApp {
         };
         let bold_title = coordinator_title
             && hud["settings"]["sessionsBoldCoordinatorTitle"].as_bool() == Some(true);
+        // A computer's name stays (OrcDev: "computer names stay"); a session's title, which a shell
+        // or an agent can set to a host or a path, is masked in Broadcast mode
+        // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
         let display_label = match &machine_fold_child {
             Some((label, _)) => label.clone(),
-            None => session.title().to_owned(),
+            None => crate::app::screenshot_mode::masked_string(session.title()),
         };
         let row_aria_label = match &machine_fold_child {
             Some((label, _)) => format!("{} on {label}", session.title()),
@@ -387,7 +398,7 @@ impl GhostexGpuiApp {
                 .items_center()
                 .h(px(17.0 * scale))
                 .px(px(5.0 * scale))
-                .rounded(px(5.0 * scale))
+                .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                 .border_1()
                 .border_color(chrome_ink().opacity(if expanded { 0.20 } else { 0.12 }))
                 .when(expanded, |chip| chip.bg(chrome_ink().opacity(0.08)))
@@ -519,7 +530,7 @@ impl GhostexGpuiApp {
                 .aria_label(row_aria_label)
                 .aria_description(a11y_description)
                 .aria_selected(focused)
-                .relative().h(px(card_height * scale)).w_full().min_w_0().flex().flex_col().rounded(px(5.0 * scale))
+                .relative().h(px(card_height * scale)).w_full().min_w_0().flex().flex_col().rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                 .cursor_default()
                 .when(stale, |row| row.opacity(0.55))
                 .when(dim_sleeping && !stale, |row| row.opacity(0.5))
@@ -543,6 +554,7 @@ impl GhostexGpuiApp {
                 .child(self.render_native_session_identity(session, icon, hovered, appearance, cx))
                 .children(super::threads::thread_apart_mark(session, appearance))
                 .child(div().id(format!("native-session-title-{session_id}")).flex_1().min_w_0().h_full().flex().items_center().child(title_with_rename_shake(div().min_w_0().truncate().when_some(title_color, |title, color| title.text_color(color)).when(bold_title, |title| title.font_weight(gpui::FontWeight::SEMIBOLD)).child(display_label), &session_id, session.rename_failed_at.as_deref(), scale)).when(session_tooltips && self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag(), |row| row.managed_discrete_tooltip_with_placement(tooltip_span.placement(), appearance.tooltip_delay, move |window, cx| super::tooltips::sidebar_tooltip(tooltip.clone(), tooltip_span, scale, window, cx))))
+                .children(super::decorations::queue_badge(session, scale))
                 // CDXC:Sidebar 2026-10-29 DECISION: User: "please swap the order of these 2 things (the threads one for orchestrator with the link tag)". The links badge comes before a coordinator's workers badge; the phone's SessionRow.tsx follows.
                 // The computer's icon leads the badges, so the badges after it never move when it
                 // shows on hover (CDXC:RemoteMachines 2026-11-25 above). When hover buttons replace
@@ -602,21 +614,23 @@ impl GhostexGpuiApp {
                     if mode == "focus" { app.close_sidebar_extension_view(window, cx); }
                     app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "sessionId": session_id, "mode": mode}), cx);
                     if mode == "focus" {
-                        let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
-                        app.reveal_floating_sessions(cx);
-                        // Option-click (Alt on Windows and Linux) opens it in its own window too
-                        // (app/session_popup/).
-                        if modifiers.alt {
-                            app.open_session_popup_for_row(&session_id, cx);
+                        let is_pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
+                            .is_some_and(|key| ghostex_gx_core::is_pending_session_id(&key.session_id));
+                        if !is_pending {
+                            let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
+                            app.reveal_floating_sessions(cx);
+                            // Option-click (Alt on Windows and Linux) opens it in its own window too
+                            // (app/session_popup/).
+                            if modifiers.alt {
+                                app.open_session_popup_for_row(&session_id, cx);
+                            }
                         }
                     }
                 }))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     if !selected { app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "mode": "clear", "sessionId": context_id}), cx); }
-                    // Chief of Staff's row starts its menu with its own items (chief.rs).
-                    let menu = app.native_sidebar_session_menu_with_chief(&context_session, context_session.details.get("menu").unwrap_or(&Value::Null));
-                    Self::show_native_sidebar_context_menu(&menu, app.native_sidebar.session_card_bounds.get(&context_id).copied(), event.position, scale, window, cx);
+                    Self::show_native_sidebar_context_menu(context_session.details.get("menu").unwrap_or(&Value::Null), app.native_sidebar.session_card_bounds.get(&context_id).copied(), event.position, scale, window, cx);
                 }))
                 .map(|row| self.sidebar_focus_stop(row, super::focus_order::session_stop_key(&session.session_id), super::focus_order::SidebarStopPlace::List, appearance, cx)))
             .into_any_element()

@@ -119,6 +119,12 @@ pub fn is_space_logo(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
 }
 
+/// The icon id of a Space drawn as a plain tile of its colour, with no icon.
+///
+/// CDXC:Spaces 2026-12-09 DECISION:
+/// User (issue #1351, "all now"): besides an uploaded logo, a Space can drop its icon and fill its tile with its colour ("Colour only: drop the icon and fill the Space's tile with its colour, so the Space row shows coloured tiles"). It is one more choice in the Space editor's icon list, stored in the existing `icon` field, so it syncs like any icon and gxserver needs nothing new. An older desktop draws no mark in such a tile and an older phone draws its default Space icon; neither breaks. A logo still wins over it.
+pub const SPACE_COLOR_TILE_ICON: &str = "colorTile";
+
 /// Spaces: saved sidebar filters. An empty Space is valid and kept.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

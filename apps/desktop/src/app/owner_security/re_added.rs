@@ -5,7 +5,7 @@
 /*
 CDXC:Security 2026-11-20 FIX:
 The user removed M7-Desktop from the Mac and added it again (17 Nov, now through Easy Connect), and from then on the Mac could approve nothing there: pasting M7-Desktop's code on m7-arch showed only "M7-Desktop asks for your approval … Approve it in Ghostex on …" with no Approve anywhere the user looked. Each connected computer's owner key is named after this app's machine id for it (review round 2, R2-1 in `owner_key_for`), so the new entry had a key M7-Desktop never enrolled, and the old entry's pin (`owner-session-pins.json`, its machine id → S8g) refused the new entry's signature even once that key would be let in ("that server id is another machine's"). The user (11.12.0): "When a computer is re-added with the same server id, the Mac keeps approving: carry the old entry's enrolled approver key over (or let the old key sign) … nothing auto-approves". So a removed entry's pin and key go to an entry of the same computer: (1) its pin blocks that entry no more, and goes when that entry pins the server id; (2) its key, where that computer still lists it, is one more old key for the unlock card (`old_key_unlock_offer`): only on the user's Approve of that card it signs that one waiting request for the new key (`/api/approveWithOwnerKey`, never the legacy door session), under every check the old shared key has (a full registration pass, no other connected machine with that id, Touch ID where this Mac asks for it). The new key is let in door-only and the old one retired there.
-Fable 5.2's review (finding 1, the user's 1A): any entry not pinned yet could answer with a removed entry's id and get its pin and key, so an agent on a connected computer B holding A's token file could make B answer as A, and one click later this app's door sessions for A went through B. An entry now takes a removed entry's pin and key only when the server id it first registered with (kept by this app, `computer-first-server-ids.json`, from its own registration) is that id: B, which first registered as itself, is refused when it answers as A. The removed entry's name is kept with it, and the card says from this app's own record that this Mac managed that server before as that name, instead of "was added again", which B's swap would have read as. Finding 2: only Settings > Remote entries (`remote-` ids) count as removed, never a Cloud Box (`cloudbox:`), which that list never holds.
+Fable 5.2's review (finding 1, the user's 1A): any entry not pinned yet could answer with a removed entry's id and get its pin and key, so an agent on a connected computer B holding A's token file could make B answer as A, and one click later this app's door sessions for A went through B. An entry now takes a removed entry's pin and key only when the server id it first registered with (kept by this app, `computer-first-server-ids.json`, from its own registration) is that id: B, which first registered as itself, is refused when it answers as A. The removed entry's name is kept with it, and the card says from this app's own record that this Mac managed that server before as that name, instead of "was added again", which B's swap would have read as. Finding 2: only Settings > Devices entries (`remote-` ids) count as removed, never a Cloud Box (`cloudbox:`), which that list never holds.
 */
 
 use std::collections::{BTreeMap, HashSet};
@@ -14,10 +14,10 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// What this app's id for a Settings > Remote entry starts with.
+/// What this app's id for a Settings > Devices entry starts with.
 const REMOTE_ENTRY_PREFIX: &str = "remote-";
 
-/// The server id an entry first registered with, and its name in Settings > Remote (kept current
+/// The server id an entry first registered with, and its name in Settings > Devices (kept current
 /// while it answers with that id, and kept once the entry is removed).
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -116,7 +116,11 @@ fn first_registration(machine_id: &str) -> Option<FirstRegistration> {
     with_first_ids(|ids| ids.and_then(|ids| ids.get(machine_id).cloned()))
 }
 
-/// The machine ids in Settings > Remote now; `None` when the settings say nothing about remote
+pub(crate) fn first_server_id(machine_id: &str) -> Option<String> {
+    first_registration(machine_id).map(|first| first.server_id)
+}
+
+/// The machine ids in Settings > Devices now; `None` when the settings say nothing about remote
 /// machines (not read yet), so nothing counts as removed.
 pub(super) fn configured_machine_ids() -> Option<HashSet<String>> {
     let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
@@ -129,14 +133,14 @@ pub(super) fn configured_machine_ids() -> Option<HashSet<String>> {
     )
 }
 
-/// Whether `machine_id` is a Settings > Remote entry that is no longer there (never a Cloud Box).
+/// Whether `machine_id` is a Settings > Devices entry that is no longer there (never a Cloud Box).
 fn is_removed(machine_id: &str, configured: Option<&HashSet<String>>) -> bool {
     machine_id.starts_with(REMOTE_ENTRY_PREFIX)
         && configured.is_some_and(|ids| !ids.contains(machine_id))
 }
 
 /// Whether entry `machine_id`, which first registered with `first_server_id`, may take over removed
-/// entry `removed`'s pin and key for `server_id`: `removed` is gone from Settings > Remote, and
+/// entry `removed`'s pin and key for `server_id`: `removed` is gone from Settings > Devices, and
 /// `machine_id` first registered with `server_id`.
 pub(super) fn takes_over_with(
     first_server_id: Option<&str>,

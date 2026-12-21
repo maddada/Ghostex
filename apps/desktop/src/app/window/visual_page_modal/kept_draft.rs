@@ -10,10 +10,11 @@
 //! The page cannot keep a copy itself (it is sandboxed with an opaque origin, so its storage throws), and its last save at quit (`__flush`) has nowhere to go while the link to a remote page's computer is down. The copy carries the edit time, so gxserver keeps a later edit made elsewhere (the phone) over this older copy (store.rs `store_draft`). A page served by a gxserver from before `__pendingAt` gets the time it was read instead, which is never earlier than its edit.
 //! SEE-ALSO: packages/client-storage/catalog.ts (`visualPageKeptDrafts`), apps/mobile/app/src/chat/native/cards/pageDrafts.ts (the phone keeps the same draft on its side), app/modals/modal_messages_and_toasts.rs `flush_gpui_quit_persistence` (the quit asks every page window to save before the links close).
 
-use super::GpuiVisualPageModalWindow;
+use super::{GpuiVisualPageModalWindow, open_timing};
 use crate::app::element::CefSurface;
 use crate::app::gx_store::{
-    RecordRead, RecordStore, RecordWrite, read_record_raw, remove_record, write_record,
+    RecordRead, RecordStore, RecordWrite, read_record_raw, remove_record, scan_record_raw,
+    write_record,
 };
 use futures::FutureExt as _;
 use gpui::{AsyncApp, BackgroundExecutor, Context, Task, WeakEntity, Window};
@@ -37,6 +38,8 @@ const KEPT_DRAFT_PREFIX: &str = "ghostex.visualPage.keptDraft.";
 
 /// How often an open page is asked what it has not saved yet.
 pub(crate) const READ_EVERY: Duration = Duration::from_secs(2);
+/// How often a hidden page with an unsaved offline draft checks whether its retry landed.
+const HIDDEN_RETRY_READ_EVERY: Duration = Duration::from_secs(10);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long a page waits for a copy from before to be sent before it loads anyway.
 const SEND_TIMEOUT: Duration = Duration::from_secs(3);
@@ -90,6 +93,62 @@ fn read_kept(key: &str) -> Option<String> {
         Ok(RecordRead::Payload(raw)) => Some(raw),
         _ => None,
     }
+}
+
+/// Which pages have a kept copy on disk, held in memory so a page without one opens without
+/// waiting for the client storage.
+///
+/// CDXC:SessionChat 2026-12-08 WHY:
+/// Every page window open held its page until a background read of the client storage said whether a copy was kept (`send_kept_draft_first`), which took 44 to 211 ms on every open and 3 to 9 s while a large write held the storage. Nearly every page has no copy, so the window now asks this index first: it is read once from the storage (one prefix scan) and kept up to date by this file's own writes and removals, the only writers of these keys. A key it lists that is gone only costs the old wait; a key it misses never happens, because a write adds its key before the scan's result is merged in.
+#[derive(Default)]
+struct KeptIndex {
+    /// The scan of the storage has been merged in.
+    loaded: bool,
+    keys: std::collections::HashSet<String>,
+}
+
+static KEPT_INDEX: std::sync::LazyLock<std::sync::Mutex<KeptIndex>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn with_index<R>(f: impl FnOnce(&mut KeptIndex) -> R) -> R {
+    let mut index = KEPT_INDEX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    f(&mut index)
+}
+
+/// `Some(false)` when the index is loaded and has no copy for `key`; `None` while it is not loaded.
+fn index_has(key: &str) -> Option<bool> {
+    with_index(|index| index.loaded.then(|| index.keys.contains(key)))
+}
+
+/// Reads every kept key once (off the app's thread) and merges them into the index.
+fn load_index() {
+    if with_index(|index| index.loaded) {
+        return;
+    }
+    let Ok(found) = scan_record_raw(KEPT_DRAFTS, KEPT_DRAFT_PREFIX, now_ms()) else {
+        return;
+    };
+    with_index(|index| {
+        index.keys.extend(found.into_iter().map(|(key, _)| key));
+        index.loaded = true;
+    });
+}
+
+/// Starts loading the index in the background, so the first page window opened after the app
+/// started does not wait for it either.
+pub(crate) fn warm_kept_index(background: &BackgroundExecutor) {
+    if with_index(|index| index.loaded) {
+        return;
+    }
+    background.spawn(async { load_index() }).detach();
+}
+
+fn index_remove(key: &str) {
+    with_index(|index| {
+        index.keys.remove(key);
+    });
 }
 
 /// `(the page id of the page that answered, what it said)`.
@@ -182,14 +241,20 @@ fn post_kept(url: &str, body: &str) -> bool {
 pub(crate) async fn send_kept(key: String, page_url: String, background: BackgroundExecutor) {
     background
         .spawn(async move {
+            load_index();
+            if index_has(&key) == Some(false) {
+                return;
+            }
             let Some(raw) = read_kept(&key) else {
+                index_remove(&key);
                 return;
             };
             // Nothing else writes the copy while its page has not loaded.
             if post_kept(&draft_url(&page_url), &raw)
                 && read_kept(&key).as_deref() == Some(raw.as_str())
+                && remove_record(&key).is_ok()
             {
-                let _ = remove_record(&key);
+                index_remove(&key);
             }
         })
         .await;
@@ -240,7 +305,9 @@ impl PageCopy {
                     let key = self.key.clone();
                     background
                         .spawn(async move {
-                            let _ = remove_record(&key);
+                            if remove_record(&key).is_ok() {
+                                index_remove(&key);
+                            }
                         })
                         .await;
                     self.written = None;
@@ -257,6 +324,8 @@ impl PageCopy {
                 let key = self.key.clone();
                 let stored = background
                     .spawn(async move {
+                        // Listed before the write, so a scan merging in meanwhile never drops it.
+                        with_index(|index| index.keys.insert(key.clone()));
                         matches!(
                             write_record(KEPT_DRAFTS, &key, &raw, now_ms()),
                             Ok(RecordWrite::Stored | RecordWrite::Unchanged)
@@ -297,6 +366,11 @@ impl GpuiVisualPageModalWindow {
         let Some(key) = self.kept.key.clone() else {
             return;
         };
+        // No copy kept for this page: it loads at once (`KeptIndex`).
+        if index_has(&key) == Some(false) {
+            open_timing::mark("noKeptDraft");
+            return;
+        }
         self.kept.sending = true;
         let sent = send_kept(key, self.url.clone(), cx.background_executor().clone());
         cx.spawn_in(window, async move |this, cx| {
@@ -311,35 +385,103 @@ impl GpuiVisualPageModalWindow {
         .detach();
     }
 
-    /// Reads what the page has not saved yet every `READ_EVERY` while the window lives.
+    /// Reads what the page has not saved yet every `READ_EVERY` while the window is shown. Once
+    /// hidden, takes one final read (in case a remote link dropped right before hide), then pauses
+    /// completely unless an unsaved offline draft is still waiting to land.
     pub(super) fn watch_pending_draft(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.kept.key.clone() else {
             return;
         };
         self.kept.copy = Some(PageCopy::new(key));
+        self.spawn_pending_draft_watch(cx);
+    }
+
+    /// Resumes watching for unsaved drafts when a hidden page window is shown again.
+    pub(super) fn resume_pending_draft_watch(&mut self, cx: &mut Context<Self>) {
+        if self.kept.copy.is_some() && self.kept._watch.is_none() {
+            self.spawn_pending_draft_watch(cx);
+        }
+    }
+
+    fn spawn_pending_draft_watch(&mut self, cx: &mut Context<Self>) {
         self.kept._watch = Some(cx.spawn(async move |this, cx| {
+            let mut hidden_checked = false;
             loop {
-                cx.background_executor().timer(READ_EVERY).await;
-                let Ok(surface) = this.read_with(cx, |this, _| {
-                    this.surface.as_ref().map(|surface| surface.downgrade())
+                let Ok(wait) = this.read_with(cx, |this, _| {
+                    if this.hidden && hidden_checked {
+                        HIDDEN_RETRY_READ_EVERY
+                    } else {
+                        READ_EVERY
+                    }
                 }) else {
                     return;
                 };
+                cx.background_executor().timer(wait).await;
+                let Ok((hidden, surface)) = this.read_with(cx, |this, _| {
+                    (
+                        this.hidden,
+                        this.surface.as_ref().map(|surface| surface.downgrade()),
+                    )
+                }) else {
+                    return;
+                };
+                if !hidden {
+                    hidden_checked = false;
+                }
                 let Some(surface) = surface else {
+                    if hidden {
+                        let _ = this.update(cx, |this, _| {
+                            if this.hidden {
+                                this.kept._watch = None;
+                            }
+                        });
+                        return;
+                    }
                     continue;
                 };
-                let Some((_, draft)) = read_page(&surface, cx).await else {
-                    continue;
-                };
-                let Ok(Some(mut copy)) = this.update(cx, |this, _| this.kept.copy.take()) else {
-                    return;
-                };
-                copy.take(draft, cx.background_executor()).await;
-                if this
-                    .update(cx, |this, _| this.kept.copy = Some(copy))
-                    .is_err()
-                {
-                    return;
+                if let Some((_, draft)) = read_page(&surface, cx).await {
+                    let Ok(Some(mut copy)) = this.update(cx, |this, _| this.kept.copy.take())
+                    else {
+                        return;
+                    };
+                    copy.take(draft, cx.background_executor()).await;
+                    let has_unsaved = copy.written.is_some();
+                    let stop = this
+                        .update(cx, |this, _| {
+                            this.kept.copy = Some(copy);
+                            let pause = this.hidden && !has_unsaved;
+                            if pause {
+                                this.kept._watch = None;
+                            }
+                            pause
+                        })
+                        .unwrap_or(true);
+                    if stop {
+                        return;
+                    }
+                    if hidden {
+                        hidden_checked = true;
+                    }
+                } else if hidden {
+                    // Page couldn't answer while hidden; pause if no unsaved draft is held.
+                    let stop = this
+                        .update(cx, |this, _| {
+                            let has_unsaved = this
+                                .kept
+                                .copy
+                                .as_ref()
+                                .is_some_and(|copy| copy.written.is_some());
+                            let pause = this.hidden && !has_unsaved;
+                            if pause {
+                                this.kept._watch = None;
+                            }
+                            pause
+                        })
+                        .unwrap_or(true);
+                    if stop {
+                        return;
+                    }
+                    hidden_checked = true;
                 }
             }
         }));

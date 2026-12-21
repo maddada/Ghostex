@@ -1,6 +1,7 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -295,6 +296,24 @@ impl PlatformShell {
         vec![self.command_flag(true).to_string(), script.to_string()]
     }
 
+    /// CDXC:SessionTitles 2026-12-08 WHY:
+    /// Interactive one-shot jobs load the user's shell startup files (`.zshrc`, `.bashrc`, PowerShell profile) so user PATH and aliases work, but those startup files can print multi-line warnings to stdout (for example oh-my-zsh's insecure-directories notice and its directory listing) before the job's command runs. Wrapping the script with a unique marker printed right before `script` runs lets `extract_interactive_command_stdout` discard everything the shell printed during startup while keeping stdin and the command's exit status intact.
+    /// SEE-ALSO: `strip_terminal_escapes`, `generate_first_prompt_session_title` (server/title_generation/title_command.rs), `run_commit_message_generation_agent` (server/commit_message_generation.rs) and `run_agent` (session_chat_catch_up.rs).
+    pub fn interactive_command_output_args(&self, script: &str) -> (Vec<String>, String) {
+        static NEXT_MARKER: AtomicU64 = AtomicU64::new(1);
+        let seq = NEXT_MARKER.fetch_add(1, Ordering::Relaxed);
+        let marker = format!("__GHOSTEX_CMD_STDOUT_{}_{}__", std::process::id(), seq);
+        #[cfg(windows)]
+        let wrapped = if matches!(self.kind, PlatformShellKind::PowerShell) {
+            format!("[Console]::Out.WriteLine(\"`n{marker}\")\n{script}")
+        } else {
+            format!("printf '\\n%s\\n' '{marker}'\n{script}")
+        };
+        #[cfg(not(windows))]
+        let wrapped = format!("printf '\\n%s\\n' '{marker}'\n{script}");
+        (self.interactive_script_args(&wrapped), marker)
+    }
+
     /*
     CDXC:Zmx 2026-09-01:
     Probe and snapshot pipelines only invoke the bundled zmx binary, `ps`, and
@@ -459,4 +478,100 @@ fn powershell_script_args(script: &str, profileless: bool) -> Vec<String> {
         ),
     );
     args
+}
+
+/// CDXC:SessionTitles 2026-12-08 WHY:
+/// One-shot jobs run through `interactive_script_args` load the user's interactive startup files, and those can print terminal codes to stdout before the agent's answer (iTerm2 shell integration writes `ESC ] 1337;RemoteHost=user@host BEL`), so Generate Name returned that code as the title (GitHub #1410). Whoever reads such a job's stdout removes the codes first: CSI, OSC (ending at BEL or `ESC \`), DCS, SOS, PM, APC, two-byte escapes and other control characters, keeping line breaks and turning tabs into spaces.
+/// SEE-ALSO: the title job (server/title_generation/title_command.rs), Catch me up (session_chat_catch_up.rs), commit messages (server/commit_message_generation.rs) and the Chat Status Line command (agent_hooks/statusline_styles.rs, which keeps colours).
+pub fn strip_terminal_escapes(output: &str) -> String {
+    strip_escapes(output, false)
+}
+
+/// [`strip_terminal_escapes`], except that SGR sequences (`ESC [ <digits ; :> m`) stay as they
+/// are, for a reader that draws the colours (the Chat Status Line command,
+/// agent_hooks/statusline_styles.rs).
+pub fn strip_terminal_escapes_keeping_sgr(output: &str) -> String {
+    strip_escapes(output, true)
+}
+
+fn strip_escapes(output: &str, keep_sgr: bool) -> String {
+    let mut text = String::with_capacity(output.len());
+    let mut chars = output.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                // CSI: parameters up to a final byte in @..~.
+                Some('[') => {
+                    let mut params = String::new();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            let sgr = c == 'm'
+                                && params
+                                    .chars()
+                                    .all(|c| c.is_ascii_digit() || c == ';' || c == ':');
+                            if keep_sgr && sgr {
+                                text.push_str("\u{1b}[");
+                                text.push_str(&params);
+                                text.push('m');
+                            }
+                            break;
+                        }
+                        params.push(c);
+                    }
+                }
+                // OSC ends at BEL or ESC \; DCS, SOS, PM and APC only at ESC \.
+                Some(kind @ (']' | 'P' | 'X' | '^' | '_')) => {
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' && kind == ']' {
+                            break;
+                        }
+                        if c == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                // `ESC ( B` and the like: intermediate bytes, then one final byte.
+                Some(' '..='/') => {
+                    for c in chars.by_ref() {
+                        if !(' '..='/').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\n' => text.push('\n'),
+            '\t' => text.push(' '),
+            c if !c.is_control() => text.push(c),
+            _ => {}
+        }
+    }
+    text
+}
+
+/// Strips terminal escapes and discards any shell-startup lines printed before the marker from
+/// [`PlatformShell::interactive_command_output_args`].
+pub fn extract_interactive_command_stdout(output: &str, marker: &str) -> String {
+    let cleaned = strip_terminal_escapes(output);
+    if marker.is_empty() {
+        return cleaned;
+    }
+    let mut search_from = 0usize;
+    while let Some(offset) = cleaned[search_from..].find(marker) {
+        let start = search_from + offset;
+        let end = start + marker.len();
+        let at_line_start = start == 0 || cleaned.as_bytes()[start - 1] == b'\n';
+        let after = &cleaned[end..];
+        if at_line_start {
+            if let Some(rest) = after.strip_prefix('\n') {
+                return rest.to_string();
+            }
+            if after.is_empty() {
+                return String::new();
+            }
+        }
+        search_from = end;
+    }
+    cleaned
 }

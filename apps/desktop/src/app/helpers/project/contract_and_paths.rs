@@ -4,7 +4,7 @@
 // parsing helpers and workspace/settings state path resolution. See
 // docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use std::{env, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use crate::app::helpers::*;
 use crate::*;
@@ -342,26 +342,16 @@ pub(crate) fn project_editor_auto_sleep_duration(
 }
 
 pub(crate) fn native_chrome_settings_path() -> PathBuf {
-    if let Ok(override_path) = env::var("ghostex_SETTINGS_PATH")
-        && !override_path.trim().is_empty()
-    {
-        return PathBuf::from(override_path);
-    }
+    shared_settings::ghostex_storage_paths()
+        .width_files()
+        .remove(0)
+}
 
-    let Some(home) = env::var_os("HOME") else {
-        return PathBuf::from("settings.json");
-    };
-    let app_support = PathBuf::from(home).join("Library/Application Support");
-    let candidates = [
-        app_support.join("com.madda.ghostex.host/state/settings.json"),
-        app_support.join("dev.maddada.ghostex/dev/state/settings.json"),
-        app_support.join("com.ghostex.host/state/settings.json"),
-    ];
-    candidates
+pub(crate) fn native_chrome_width(key: &str) -> Option<f32> {
+    shared_settings::ghostex_storage_paths()
+        .width_files()
         .iter()
-        .find(|path| path.exists())
-        .cloned()
-        .unwrap_or_else(|| candidates[0].clone())
+        .find_map(|file| read_json_number_field(file, key))
 }
 
 pub(crate) fn ghostex_state_root() -> PathBuf {

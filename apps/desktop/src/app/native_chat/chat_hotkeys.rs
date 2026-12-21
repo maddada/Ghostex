@@ -174,6 +174,16 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// The Inbox row highlighted for keyboard triage, if any.
+    pub(crate) fn inbox_focus(&self) -> Option<usize> {
+        self.board.inbox_focus
+    }
+
+    /// Highlights an Inbox row (run_inbox_action clamps it to the rows shown).
+    pub(crate) fn set_inbox_focus(&mut self, index: usize) {
+        self.board.inbox_focus = Some(index);
+    }
+
     /// Focus Session Inbox hotkey (Cmd+Shift+I / Ctrl+Shift+I by default): expands the Inbox if
     /// folded, moves keyboard focus to its rows, and highlights the first row for triage.
     pub(crate) fn focus_inbox_from_hotkey(
@@ -181,13 +191,13 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let dock = &self.snapshot["workDock"];
-        let has_rows = dock["rows"].as_array().is_some_and(|rows| !rows.is_empty());
+        // The pings the Inbox draws: beside the docked Work panel, not the ones it lists.
+        let has_rows = !self.inbox_rows_shown().0.is_empty();
         if !has_rows {
             return false;
         }
-        if dock["hidden"] == true {
-            self.invoke(serde_json::json!({"type": "showWorkDock"}), cx);
+        if self.effective_dock_hidden() {
+            self.set_optimistic_dock_hidden(false, cx);
         }
         if self.board.dock_error_active {
             self.board.dock_peek_over_error = true;

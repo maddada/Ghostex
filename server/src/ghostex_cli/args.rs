@@ -279,7 +279,7 @@ pub fn read_body_file(path: &str, what: &str) -> Result<String, String> {
             .map_err(|error| format!("Could not read the {what} from standard input: {error}"))?;
         text
     } else {
-        std::fs::read_to_string(path)
+        super::named_files::read_to_string(std::path::Path::new(path))
             .map_err(|error| format!("Could not read {what} file {path}: {error}"))?
     };
     Ok(match text.strip_prefix('\u{feff}') {

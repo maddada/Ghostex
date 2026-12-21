@@ -138,7 +138,6 @@ impl GhostexGpuiApp {
         }
         for handle in [
             self.app_modal_window.map(Into::into),
-            self.app_toast_window.map(Into::into),
             self.titlebar_popup_window.map(Into::into),
             self.native_app_modal
                 .as_ref()

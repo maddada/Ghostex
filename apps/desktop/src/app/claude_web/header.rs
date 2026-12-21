@@ -71,7 +71,7 @@ impl GhostexGpuiApp {
     /// The sidebar's top row stands in for the hidden sidebar: Claude is on and nothing else draws
     /// that row (the peek draws its own in its window).
     fn claude_header_draws_sidebar_row(&self) -> bool {
-        self.claude_on() && self.sidebar_collapsed
+        self.claude_on() && self.sidebar_layout_collapsed()
     }
 
     /// The header's leading half while Claude is on, in place of the breadcrumb.

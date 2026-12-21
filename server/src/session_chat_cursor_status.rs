@@ -25,8 +25,7 @@ use crate::agent_hooks::statusline::{
 use crate::domain::DomainRepository;
 use crate::session_chat_options::{SessionChatContextUsage, SessionChatDetectedSelection};
 use crate::session_git_status::{
-    cached_session_git_status, effective_session_git_cwd, probe_git_status_with,
-    run_git_probe_command, SessionGitStatus,
+    cached_session_git_status, effective_session_git_cwd, probe_git_folder_fast, SessionGitStatus,
 };
 
 const GIT_TTL: Duration = Duration::from_secs(30);
@@ -181,14 +180,12 @@ fn session_git_status(cwd: &str) -> Option<SessionGitStatus> {
             return status.clone();
         }
     }
-    let status = probe_git_status_with(&|args| run_git_probe_command(cwd, args)).map(|probe| {
-        SessionGitStatus {
-            branch: probe.branch,
-            additions: probe.additions,
-            deletions: probe.deletions,
-            pull_request: None,
-            updated_at: chrono::Utc::now().to_rfc3339(),
-        }
+    let status = probe_git_folder_fast(cwd).map(|probe| SessionGitStatus {
+        branch: probe.branch,
+        additions: probe.additions,
+        deletions: probe.deletions,
+        pull_request: None,
+        updated_at: chrono::Utc::now().to_rfc3339(),
     });
     probes
         .lock()

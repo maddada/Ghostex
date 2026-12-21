@@ -36,6 +36,7 @@
 mod data;
 mod limits;
 mod limits_accounts;
+mod limits_drag;
 mod limits_resets;
 mod render;
 mod saved;
@@ -96,6 +97,9 @@ pub(crate) struct UsageWindowRoot {
     generation: u64,
     /// The app's account limits, copied when Usage draws.
     pub(crate) accounts: Vec<Value>,
+    /// The Limits cards' saved order (the app's `titlebar_limits_order`), None while this computer
+    /// can't save one, which leaves the cards where they are.
+    pub(crate) limits_order: Option<Vec<String>>,
     /// Accounts whose limits Try again is reading (their `titlebarKey`).
     pub(crate) retrying: BTreeSet<String>,
     /// Limits' reset lists: which are open, the one asking "Use this reset now?" and the claims.
@@ -110,6 +114,10 @@ pub(crate) struct UsageWindowRoot {
     last_answers: BTreeMap<(String, i64), Saved>,
     /// The Update buttons as last drawn (`update_buttons_shown`).
     update_buttons_seen: Vec<(String, String, bool)>,
+    /// Bumped whenever `computers`, `chosen_computers`, `hidden_agents` or `metric` changes so
+    /// `render` reuses the last aggregated `data::View` across hover and scroll frames.
+    view_revision: u64,
+    cached_view: Option<(u64, std::rc::Rc<data::View>)>,
 }
 
 impl UsageWindowRoot {
@@ -130,6 +138,7 @@ impl UsageWindowRoot {
             hovered_bucket: None,
             generation: 0,
             accounts: Vec::new(),
+            limits_order: None,
             retrying: BTreeSet::new(),
             resets: limits_resets::ResetState::default(),
             limits_fit: Default::default(),
@@ -137,11 +146,34 @@ impl UsageWindowRoot {
             reading_list_hovered: false,
             last_answers: BTreeMap::new(),
             update_buttons_seen: Vec::new(),
+            view_revision: 0,
+            cached_view: None,
         }
     }
 
+    pub(crate) fn invalidate_view(&mut self) {
+        self.view_revision = self.view_revision.wrapping_add(1);
+        self.cached_view = None;
+    }
+
+    pub(crate) fn cached_or_build_view(&mut self) -> std::rc::Rc<data::View> {
+        if let Some((revision, view)) = &self.cached_view
+            && *revision == self.view_revision
+        {
+            return view.clone();
+        }
+        let view = std::rc::Rc::new(data::build(
+            &self.computers,
+            &self.chosen_computers,
+            &self.hidden_agents,
+            self.metric,
+        ));
+        self.cached_view = Some((self.view_revision, view.clone()));
+        view
+    }
+
     /// The computers to ask: this one, then each connected computer (not a connection back to
-    /// this one, whose records are this computer's), named as in Settings > Remote.
+    /// this one, whose records are this computer's), named as in Settings > Devices.
     fn current_computers(
         &self,
         cx: &gpui::App,
@@ -230,6 +262,7 @@ impl UsageWindowRoot {
         for (computer, target) in targets {
             self.ask(computer.id, target, params.clone(), generation, cx);
         }
+        self.invalidate_view();
         cx.notify();
     }
 
@@ -259,6 +292,7 @@ impl UsageWindowRoot {
                     if let Some(computer) = this.computers.iter_mut().find(|c| c.id == id) {
                         if computer.saved.is_none() {
                             computer.saved = Some(saved);
+                            this.invalidate_view();
                         }
                     }
                 }
@@ -333,6 +367,7 @@ impl UsageWindowRoot {
                                 .spawn(async move { saved::write(&id, days, &saved) })
                                 .detach();
                         }
+                        this.invalidate_view();
                     }
                     cx.notify();
                     scanning
@@ -361,7 +396,10 @@ impl UsageWindowRoot {
     }
 
     pub(crate) fn set_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
-        self.metric = metric;
+        if self.metric != metric {
+            self.metric = metric;
+            self.invalidate_view();
+        }
         if metric == Metric::Limits {
             // Its computer and agent choices are not shown on Limits.
             self.computer_menu = false;
@@ -398,11 +436,13 @@ impl UsageWindowRoot {
         if !self.chosen_computers.remove(id) {
             self.chosen_computers.insert(id.to_string());
         }
+        self.invalidate_view();
         cx.notify();
     }
 
     pub(crate) fn choose_all_computers(&mut self, cx: &mut Context<Self>) {
         self.chosen_computers = self.computers.iter().map(|c| c.id.clone()).collect();
+        self.invalidate_view();
         cx.notify();
     }
 
@@ -410,6 +450,7 @@ impl UsageWindowRoot {
         if !self.hidden_agents.remove(agent) {
             self.hidden_agents.insert(agent.to_owned());
         }
+        self.invalidate_view();
         cx.notify();
     }
 
@@ -424,6 +465,7 @@ impl UsageWindowRoot {
         };
         if let Some(computer) = self.computers.iter_mut().find(|c| c.id == id) {
             computer.state = ComputerState::Loading;
+            self.invalidate_view();
         }
         let params = json!({
             "operation": "usageSummary",
@@ -437,7 +479,7 @@ impl UsageWindowRoot {
     }
 
     /// The Update button of a connected computer whose Ghostex is too old to count, from the same
-    /// answer Settings > Remote's Update button reads; none for this computer, or when that
+    /// answer Settings > Devices's Update button reads; none for this computer, or when that
     /// computer cannot be updated from here.
     pub(crate) fn update_button(&self, computer: &Computer) -> Option<UpdateButton> {
         if computer.this_computer {
@@ -480,7 +522,7 @@ impl UsageWindowRoot {
     }
 
     /// Update on a computer whose Ghostex is too old: checks for or installs its update as
-    /// Settings > Remote does; the row shows the progress, and Refresh counts it once updated.
+    /// Settings > Devices does; the row shows the progress, and Refresh counts it once updated.
     pub(crate) fn update_computer(&mut self, id: &str, op: &'static str, cx: &mut Context<Self>) {
         let mut command = serde_json::Map::new();
         command.insert("op".into(), json!(op));
@@ -669,8 +711,53 @@ impl UsageWindowRoot {
     /// The app's account limits, for the Limits view (titlebar/account_usage.rs keeps them fresh).
     fn sync_accounts(&mut self, cx: &gpui::App) {
         if let Some(app) = self.app.upgrade() {
-            self.accounts = app.read(cx).titlebar_accounts.clone();
+            let app = app.read(cx);
+            if self.accounts != app.titlebar_accounts {
+                self.accounts = app.titlebar_accounts.clone();
+            }
+            if self.limits_order != app.titlebar_limits_order {
+                self.limits_order = app.titlebar_limits_order.clone();
+            }
         }
+    }
+
+    /// A Limits card dropped on another (limits_drag.rs): drawn in its new place at once and saved
+    /// on this computer's gxserver, which keeps it for every client (`setLimitsOrder`).
+    pub(crate) fn save_limits_order(&mut self, shown: Vec<String>, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let saved = self.limits_order.clone().unwrap_or_default();
+        let order = limits_drag::merged_order(&saved, &shown);
+        self.limits_order = Some(order.clone());
+        app.update(cx, |app, _| app.titlebar_limits_order = Some(order));
+        cx.notify();
+        let app = app.downgrade();
+        cx.spawn(async move |_, cx| {
+            let params = json!({"operation": "setLimitsOrder", "order": shown});
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    gpui_gxserver_rpc_result("/api/agentAccounts", &params, Duration::from_secs(30))
+                })
+                .await;
+            // gxserver's answer is the order every client now reads; a refusal puts back the
+            // order it still has on the next accounts read.
+            let _ = app.update(cx, |app, cx| match result {
+                Ok(answer) => {
+                    if let Some(keys) = answer["limitsOrder"].as_array() {
+                        app.titlebar_limits_order = Some(
+                            keys.iter()
+                                .filter_map(|key| key.as_str().map(str::to_string))
+                                .collect(),
+                        );
+                        cx.notify();
+                    }
+                }
+                Err(_) => app.refresh_titlebar_accounts(cx),
+            });
+        })
+        .detach();
     }
 
     /// A reset the user confirmed on a Limits card: claimed on the computer that owns the account,
@@ -745,7 +832,8 @@ impl GhostexGpuiApp {
                     return;
                 }
                 let limits_changed = root.metric == Metric::Limits
-                    && root.accounts != app.read(cx).titlebar_accounts;
+                    && (root.accounts != app.read(cx).titlebar_accounts
+                        || root.limits_order != app.read(cx).titlebar_limits_order);
                 let buttons = if root.metric == Metric::Limits {
                     Vec::new()
                 } else {

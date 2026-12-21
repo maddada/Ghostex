@@ -454,7 +454,7 @@ impl GhostexGpuiApp {
                                         .border_1()
                                         .border_color(border)
                                         .font_family(MONO_FONT)
-                                        .text_size(px(10.5))
+                                        .text_size(px(11.0))
                                         .text_color(muted)
                                         .child(SharedString::from(mode_label)),
                                 )

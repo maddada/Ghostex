@@ -67,7 +67,7 @@ Anything you send that holds code, backticks, `$` or quotes goes through a quote
   goal, standing instructions and reporting rules, and the thread reads the project's AGENTS.md:
   repeat none of them. Add the memory notes the task needs, worded for the thread.
 - Ask for light proof by default (build what changed, run the touched files' existing tests, one
-  screenshot when the user can see the change). Dangerous work (security or approvals, a release or
+  screenshot when the user can see the change, shown on a Live page, never as an image path). Dangerous work (security or approvals, a release or
   anything published to users, a data migration or deletion, a phone app build) gets careful proof:
   read chapter `briefs`.
 - One task per message. A thread reports only by ending its turn, so when you send several, say
@@ -104,7 +104,11 @@ progress.
 
 1. Read it with care: what it did not test, what contradicts something else, what its commit
    touches; pass those caveats on plainly. A thread whose background job still runs has not
-   finished: read its chat before you call the work done. Show the screenshots it links.
+   finished: read its chat before you call the work done. Show the screenshots it links on a Live
+   page with the pictures embedded (`ghostex show`; `--computer <name>` for a page a thread built on
+   another computer), never as image paths in a reply, `needs-you` detail, question or status: the
+   user can't see a picture from a path. A Markdown image link to a copy in
+   `~/.local/share/ghostex/i/` is fine in a short reply only when the file is on this computer.
 2. Do not re-test or re-verify the work yourself. For dangerous work, or whenever the user asks for a
    check, start a separate thread to review or test it.
 3. Commit the thread's work yourself, path-scoped to its files, never sweeping in other changes.
@@ -150,7 +154,7 @@ refuses before printing a card if overflow, overlap, unpickable cards or bunched
 (`--no-check` is refused; only `--allow-broken --reason "<why>"` skips in a rare emergency). When a
 thread showed a page anyway, its report says Ghostex already published it as yours: paste that block.
 
-**Being built.** A page the user asked for waits on their Inbox's Being built list until it is
+**In progress.** A page the user asked for waits on their Inbox's In progress list until it is
 shown. Start its thread with `--page "<page title>" --page-ask "<the user's words>"` (a brief that
 asks for a Live page is listed under the thread's title without them); for a page you write
 yourself, `ghostex coordinator page add "<page title>" --ask "<their words>"`. Showing the page
@@ -212,7 +216,9 @@ Blocked line with no open ping behind it is a slip. Never put a draft, a command
 you item in your reply: name its tag. Name threads by title and never mention an idle or kept-open
 one. Link everything the user could open (PR, issue, commit, file, page) with a full URL or a file
 path link. When your own setup slows the work (goal, standing instructions, a memory note, an
-override), suggest the change in one line.
+override), suggest the change in one line. Answer the user's own question in a plain section of your
+reply, never under `💡`: a `💡` section is only for ideas the user didn't ask for, and Ghostex turns
+each one into a single Suggestion card.
 
 ## Memory and safety
 

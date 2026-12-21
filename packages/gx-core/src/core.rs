@@ -1,7 +1,8 @@
 //! The top-level state machine: events in, state plus effects out.
 
 use ghostex_gx_protocol::{
-    EventParseError, PresentationSnapshot, ServerEvent, GXSERVER_PROTOCOL_VERSION,
+    EventParseError, PresentationSession, PresentationSnapshot, ServerEvent,
+    GXSERVER_PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -69,6 +70,22 @@ pub enum Intent {
     UnhideSession {
         session: SessionKey,
     },
+    /// Local-first open: show a pending row in the sidebar before gxserver confirms creation.
+    StagePendingSession {
+        session: SessionKey,
+        row: Box<PresentationSession>,
+        expires_at_ms: u64,
+        focus: bool,
+    },
+    /// Replace a staged pending row's temporary key with the real key returned by gxserver.
+    PromotePendingSession {
+        from: SessionKey,
+        to: SessionKey,
+    },
+    /// Remove a staged pending row (create failed, cancelled, or closed before response).
+    RemovePendingSession {
+        session: SessionKey,
+    },
     /// Local-first close to recent.
     HideProject {
         project: ProjectKey,
@@ -130,6 +147,8 @@ pub enum Event {
     /// The result of an HTTP `readPresentationSnapshot`.
     SnapshotRead {
         machine: MachineId,
+        /// A computer link knows the server from its registration, without a stream handshake.
+        server_id: String,
         snapshot: Box<PresentationSnapshot>,
     },
     /// The result of an HTTP `listProjects`: the full domain project rows.
@@ -189,6 +208,8 @@ pub enum Effect {
     /// A `cloudBoxesChanged` frame without a row: read this computer's `/api/cloudBoxes` `list`
     /// again and hand it back as [`Event::CloudBoxesListed`].
     RefetchCloudBoxes,
+    /// Re-read visible usage after a saved account changed on any connected computer.
+    AccountMetersChanged { machine: MachineId },
     /// `connectorsChanged`: an open Settings › Connectors page reads `/api/readConnectors` again.
     ConnectorsChanged { machine: MachineId },
     /// `remoteScreenStateChanged` from a computer's gxserver: this computer's drives the
@@ -241,8 +262,13 @@ pub enum Effect {
         agent_name: Option<String>,
     },
     /// The user saw an orchestrator with threads that may have finished unseen: ask its machine
-    /// (`/api/acknowledgeCoordinatorThreads`) to mark their finished turns seen.
-    AcknowledgeCoordinatorThreads { session: SessionKey },
+    /// (`/api/acknowledgeCoordinatorThreads`) to mark their finished turns seen. `on_screen` is
+    /// true when nobody asked: a thread finished while the orchestrator was the focused session,
+    /// which the host performs only while somebody is there to see it (`user_presence`).
+    AcknowledgeCoordinatorThreads {
+        session: SessionKey,
+        on_screen: bool,
+    },
     /// A live delta moved a session of this computer into unacknowledged attention: play the
     /// configured sound (`needsYouSound` when `needs_you` is true, else `completionSound`) unless
     /// the user turned it off.
@@ -292,6 +318,9 @@ pub struct Core {
     presentation: PresentationStore,
     cloud_boxes: crate::cloud_boxes::CloudBoxes,
     focus: FocusState,
+    /// Optimistically staged pending row currently highlighted in the sidebar, kept separate from
+    /// [`FocusState`] so workspace tab reconciliation never sees a synthetic pending session id.
+    pending_focus: Option<SessionKey>,
     tabs_generation: u64,
     attention: crate::attention::AttentionTracker,
 }
@@ -307,6 +336,10 @@ impl Core {
 
     pub fn focus(&self) -> &FocusState {
         &self.focus
+    }
+
+    pub fn pending_focus(&self) -> Option<&SessionKey> {
+        self.pending_focus.as_ref()
     }
 
     /// Home gxserver's Cloud Boxes registry, as this client last read it.
@@ -421,11 +454,18 @@ impl Core {
             Event::Frame { machine, frame } => {
                 self.handle_frame(&machine, *frame, now_ms, &mut output)
             }
-            Event::SnapshotRead { machine, snapshot } => {
+            Event::SnapshotRead {
+                machine,
+                server_id,
+                snapshot,
+            } => {
                 report_skipped_rows(&machine, &snapshot, &mut output);
-                output.changes =
-                    self.presentation
-                        .apply_snapshot(&machine, "", *snapshot, SnapshotOrigin::Read);
+                output.changes = self.presentation.apply_snapshot(
+                    &machine,
+                    &server_id,
+                    *snapshot,
+                    SnapshotOrigin::Read,
+                );
             }
             Event::DomainProjectsRead { machine, projects } => {
                 output.changes = self.presentation.set_domain_projects(&machine, projects);
@@ -469,6 +509,18 @@ impl Core {
     /// rather than two copies, because a seed that skipped either would leave focus naming a row
     /// nobody holds and a tab strip drawing a list that moved.
     fn settle_after_change(&mut self, output: &mut Output) {
+        if let Some(pending) = self.pending_focus.as_ref() {
+            let still_pending = self
+                .presentation
+                .machine(&pending.machine)
+                .is_some_and(|entry| {
+                    entry.is_pending_session(&pending.project_id, &pending.session_id)
+                });
+            if !still_pending {
+                self.pending_focus = None;
+                output.changes.focus_changed = true;
+            }
+        }
         // Focus can only fall out of step with the store when something changed.
         if !output.changes.is_empty() {
             let focus = self.focus.reconcile(&self.presentation);
@@ -579,6 +631,16 @@ impl Core {
                     output,
                 )
             }
+            ServerEvent::ChatExtensionsChanged(frame) => {
+                let frame = *frame;
+                self.handle_side_state(
+                    machine,
+                    &frame.header.server_id,
+                    None,
+                    SideStateUpdate::ChatExtensions(frame.chat_extensions),
+                    output,
+                )
+            }
             ServerEvent::CustomSessionTagsChanged(frame) => self.handle_side_state(
                 machine,
                 &frame.header.server_id,
@@ -597,6 +659,11 @@ impl Core {
             }
             ServerEvent::NotificationFeedChanged(_) => {
                 output.effects.push(Effect::RefetchNotificationFeed {
+                    machine: machine.clone(),
+                });
+            }
+            ServerEvent::AccountMetersChanged(_) => {
+                output.effects.push(Effect::AccountMetersChanged {
                     machine: machine.clone(),
                 });
             }
@@ -731,6 +798,16 @@ impl Core {
                     output.changes = ChangeSummary::ignored(IgnoredReason::UnknownTarget);
                     return;
                 }
+                if crate::overlay::is_pending_session_id(&session.session_id) {
+                    if self.pending_focus.as_ref() != Some(&session) {
+                        self.pending_focus = Some(session);
+                        output.changes.focus_changed = true;
+                    }
+                    return;
+                }
+                if self.pending_focus.take().is_some() {
+                    output.changes.focus_changed = true;
+                }
                 let focus = self
                     .focus
                     .focus_session(&self.presentation, session, visible, now_ms);
@@ -742,6 +819,9 @@ impl Core {
                     output.changes = ChangeSummary::ignored(IgnoredReason::UnknownTarget);
                     return;
                 }
+                if self.pending_focus.take().is_some() {
+                    output.changes.focus_changed = true;
+                }
                 let focus = self.focus.focus_project(project, now_ms);
                 self.note_focus(focus, output);
             }
@@ -750,6 +830,9 @@ impl Core {
                 if loaded && self.presentation.project(&project).is_none() {
                     output.changes = ChangeSummary::ignored(IgnoredReason::UnknownTarget);
                     return;
+                }
+                if self.pending_focus.take().is_some() {
+                    output.changes.focus_changed = true;
                 }
                 let focus = self.focus.focus_subgroup(project, group_id, now_ms);
                 self.note_focus(focus, output);
@@ -772,10 +855,59 @@ impl Core {
                 self.note_focus(focus, output);
             }
             Intent::HideSession { session } => {
+                let cleared_pending_focus = self.pending_focus.as_ref() == Some(&session);
+                if cleared_pending_focus {
+                    self.pending_focus = None;
+                }
                 output.changes = self.presentation.hide_session(&session);
+                if cleared_pending_focus {
+                    output.changes.focus_changed = true;
+                }
             }
             Intent::UnhideSession { session } => {
                 output.changes = self.presentation.unhide_session(&session);
+            }
+            Intent::StagePendingSession {
+                session,
+                row,
+                expires_at_ms,
+                focus,
+            } => {
+                output.changes =
+                    self.presentation
+                        .stage_pending_session(&session, *row, expires_at_ms);
+                if focus && output.changes.ignored.is_none() {
+                    let is_pending =
+                        self.presentation
+                            .machine(&session.machine)
+                            .is_some_and(|entry| {
+                                entry.is_pending_session(&session.project_id, &session.session_id)
+                            });
+                    if is_pending {
+                        self.pending_focus = Some(session);
+                        output.changes.focus_changed = true;
+                    }
+                }
+            }
+            Intent::PromotePendingSession { from, to } => {
+                output.changes = self.presentation.promote_pending_session(&from, &to);
+                if self.pending_focus.as_ref() == Some(&from) {
+                    let moved = self.presentation.machine(&to.machine).is_some_and(|entry| {
+                        entry.is_pending_session(&to.project_id, &to.session_id)
+                    });
+                    self.pending_focus = moved.then_some(to);
+                    output.changes.focus_changed = true;
+                }
+            }
+            Intent::RemovePendingSession { session } => {
+                let cleared_pending_focus = self.pending_focus.as_ref() == Some(&session);
+                if cleared_pending_focus {
+                    self.pending_focus = None;
+                }
+                output.changes = self.presentation.remove_pending_session(&session);
+                if cleared_pending_focus {
+                    output.changes.focus_changed = true;
+                }
             }
             Intent::HideProject { project } => {
                 output.changes = self.presentation.hide_project(&project);

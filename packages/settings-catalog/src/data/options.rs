@@ -618,7 +618,7 @@ pub const GHOSTTY_THEME_SETTING_OPTIONS: &[Opt] = &[
 ];
 
 pub const KEEP_AWAKE_DURATION_OPTIONS: &[NumOpt] = &[
-    num_opt("Until turned off", 0.0),
+    num_opt("Indefinitely", 0.0),
     num_opt("2 hours", 120.0),
     num_opt("5 hours", 300.0),
 ];
@@ -699,18 +699,20 @@ pub const SESSION_CHAT_THEME_OPTIONS: &[Opt] = &[
 
 /// CDXC:SessionTitles 2026-09-11 WHY:
 /// Pi is a title-generation agent because it ships a non-interactive print mode (`pi -p`) that was verified against the real binary, and a machine with only that CLI used to be stuck with the Codex default, which is not installed there (GitHub issue #125).
-/// CDXC:AgentProviders 2026-11-27 DECISION: User (Q5212, "Remove it"): Antigravity is no longer a Title Generation Agent (titles and Catch me up). `agy -p` is a model call on the user's account outside ACP; a saved Antigravity pick reads as the default.
+/// CDXC:AgentProviders 2026-11-27 DECISION: User (Q5212, "Remove it"): Antigravity is no longer a Title Generation Agent (the Quick tasks model since 2026-12-09: titles and Catch me up). `agy -p` is a model call on the user's account outside ACP; a saved Antigravity pick reads as the default.
 
 /// The values are sidebar agent ids, not executables, because settings and gxserver resolve the command through the sidebar agent registry.
 /// SEE-ALSO: server/src/server/title_generation/title_command.rs (normalize_title_generation_agent, build_title_generation_command).
 pub const SESSION_TITLE_GENERATION_AGENT_OPTIONS: &[Opt] = &[
+    opt("Automatic", "auto"),
     opt("Codex", "codex"),
-    opt("Cursor CLI", "cursor"),
     opt("Claude", "claude"),
     opt("Grok Build", "grok"),
     opt("Pi Agent", "pi"),
     opt("Empryo", "empryo"),
     opt("Custom", "custom"),
+    // CDXC:SessionTitles 2026-12-09 SEE-ALSO: `quick_tasks_off` in server/src/server/title_generation/title_command.rs, where the user's decision is.
+    opt("Off", "off"),
 ];
 
 /// CDXC:Spaces 2026-09-11 DECISION:
@@ -739,6 +741,23 @@ pub const PROJECT_SESSION_ORDER_OPTIONS: &[Opt] = &[
 
 /// Park idle sessions after (session_auto_park.rs in gxserver). CDXC:Sessions 2026-12-03 DECISION in
 /// server/src/server/session_auto_park.rs.
+/// How long an unmerged worktree Ghostex made stays unused before Auto clean worktrees takes it
+/// (Settings > Storage, `storageWorktreeIdleDays`).
+pub const STORAGE_WORKTREE_IDLE_DAYS_OPTIONS: &[Opt] = &[
+    opt("14 days", "14"),
+    opt("30 days", "30"),
+    opt("60 days", "60"),
+    opt("90 days", "90"),
+];
+
+/// How long a worktree stays unopened before its build output is cleared (Settings > Storage,
+/// `storageBuildOutputIdleDays`).
+pub const STORAGE_BUILD_OUTPUT_IDLE_DAYS_OPTIONS: &[Opt] = &[
+    opt("7 days", "7"),
+    opt("14 days", "14"),
+    opt("30 days", "30"),
+];
+
 pub const AUTO_PARK_IDLE_OPTIONS: &[Opt] = &[
     opt("Never", "never"),
     opt("3 days", "3"),
@@ -761,7 +780,7 @@ pub const PINNED_SESSION_ORDER_OPTIONS: &[Opt] = &[
 ];
 
 /// CDXC:Sidebar 2026-10-30 DECISION:
-/// User: keep today's sidebar exactly as it is and call it "Project sidebar"; the new one is "Unified sidebar". They switch in Settings › Sidebar, and the Project sidebar is the default. On 2026-11-11 the user also asked for it in first-run setup ("add unified sidebar as an optoin", the Workspace panel's Unified sidebar switch, apps/desktop/src/app/window/onboarding/workspace.rs), which writes the same key; the default is unchanged.
+/// User: keep today's sidebar exactly as it is and call it "Project sidebar"; the new one is "Unified sidebar". They switch in Settings › Sidebar, and the Project sidebar is the default. On 2026-11-11 the user also asked for it in first-run setup ("add unified sidebar as an optoin"); the onboarding v2 brief (2026-12-09, "only what's needed") removed that Workspace panel, so only Settings › Sidebar switches it now. The default is unchanged.
 pub const SIDEBAR_VIEW_OPTIONS: &[Opt] = &[
     opt("Project sidebar", "project"),
     opt("Unified sidebar", "unified"),
@@ -809,6 +828,12 @@ pub const MARKED_HANDOVERS_STYLE_OPTIONS: &[Opt] = &[
     opt("Coloured labels", "labels"),
     opt("Thin left rule", "rule"),
     opt("Coloured badge", "badge"),
+];
+
+/// What a plain pick in a chat's model picker does (`chatModelPickScope`), in the Settings control's order.
+pub const CHAT_MODEL_PICK_SCOPE_OPTIONS: &[Opt] = &[
+    opt("Make it the default", "default"),
+    opt("This chat only", "session"),
 ];
 
 /// What an Inbox row's reply arrow does (`chatInboxReplyArrow`), in the Settings control's order.
@@ -880,17 +905,19 @@ pub const SESSION_LINK_OPEN_TARGET_OPTIONS: &[Opt] = &[
     opt("System Default Browser", "external"),
 ];
 
+/// Who watches a PR or merge request by itself (`autoWatchPullRequests`, issue #1736;
+/// server/src/server/session_links_auto_watch.rs).
+pub const AUTO_WATCH_PULL_REQUESTS_OPTIONS: &[Opt] = &[
+    opt("Off", "off"),
+    opt("Owning session", "session"),
+    opt("Its coordinator", "coordinator"),
+];
+
 /// How Windows blurs Desktop and windows behind the glass; Windows draws that blur and has no radius to set.
 pub const WINDOW_GLASS_WINDOWS_BLUR_OPTIONS: &[Opt] = &[
     opt("Acrylic", "acrylic"),
     opt("Plain blur", "plain"),
     opt("Off", "off"),
-];
-
-/// The window's layout (CDXC:Workarea 2026-11-25 in apps/desktop/src/app/helpers/work_area_frame.rs).
-pub const WINDOW_LAYOUT_OPTIONS: &[Opt] = &[
-    opt("Framed work area", "framedWorkArea"),
-    opt("Floating sidebar", "floatingSidebar"),
 ];
 
 /// How an artwork is drawn behind the window (CDXC:Theming 2026-11-25 in apps/desktop/src/app/helpers/window_art.rs).

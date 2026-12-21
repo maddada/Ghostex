@@ -5,7 +5,7 @@ use crate::paths::GxserverPaths;
 use super::probing::{normalize_environment_path, unique_path_bufs};
 
 pub(crate) const NOTIFY_HOOK_MARKER: &str = "ghostex-gxserver-agent-notify-hook-marker";
-pub(crate) const NOTIFY_HOOK_VERSION: usize = 12;
+pub(crate) const NOTIFY_HOOK_VERSION: usize = 14;
 pub(crate) const STATUSLINE_HOOK_MARKER: &str = "ghostex-gxserver-agent-statusline-hook-marker";
 pub(crate) const STATUSLINE_HOOK_VERSION: usize = 4;
 pub(crate) const OPENCODE_PLUGIN_MARKER: &str = "ghostex-opencode-session-plugin-marker";
@@ -58,10 +58,6 @@ pub(crate) const HOOK_DEFINITIONS: &[HookDefinition] = &[
         cli_command: "claude",
     },
     HookDefinition {
-        agent_id: "cursor",
-        cli_command: "cursor-agent",
-    },
-    HookDefinition {
         agent_id: "kiro",
         cli_command: "kiro-cli",
     },
@@ -95,7 +91,7 @@ pub(crate) const HOOK_DEFINITIONS: &[HookDefinition] = &[
     },
     HookDefinition {
         agent_id: "rovodev",
-        cli_command: "acli",
+        cli_command: "rovo",
     },
     HookDefinition {
         agent_id: "hermes-agent",
@@ -132,6 +128,33 @@ pub(crate) const HOOK_DEFINITIONS: &[HookDefinition] = &[
     HookDefinition {
         agent_id: "devin",
         cli_command: "devin",
+    },
+];
+
+/// Agents Ghostex supports that take no hook from it: the agent check reports only whether their
+/// CLI is installed (`notRequired` or `cliMissing`), and hook install, repair and uninstall pass
+/// them by.
+///
+/// CDXC:AgentHooks 2026-12-09 WHY: with no row in the check, a client could not tell whether these
+/// CLIs were installed: setup's More agents showed no Installed line for them and Next installed
+/// them again, and Settings > Agents could not say they were missing. The CLI is found the same way
+/// as every other agent's (on PATH, or in its install catalog folders).
+pub(crate) const CHECK_ONLY_AGENTS: &[HookDefinition] = &[
+    HookDefinition {
+        agent_id: "fx",
+        cli_command: "fx",
+    },
+    HookDefinition {
+        agent_id: "muse",
+        cli_command: "muse",
+    },
+    HookDefinition {
+        agent_id: "freebuff",
+        cli_command: "freebuff",
+    },
+    HookDefinition {
+        agent_id: "dsh",
+        cli_command: "dsh-tui",
     },
 ];
 

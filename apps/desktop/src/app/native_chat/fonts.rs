@@ -41,14 +41,23 @@ pub(crate) fn register(cx: &App) {
     });
 }
 
-thread_local! {
-    /// Label widths by the text system's font generation, font, weight and size (in pixels; both
-    /// as bits) and text.
-    static LABEL_WIDTHS: std::cell::RefCell<std::collections::HashMap<(usize, String, u32, u32, String), f32>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+struct LabelWidthBucket {
+    generation: usize,
+    font: String,
+    weight_bits: u32,
+    size_bits: u32,
+    widths: std::collections::HashMap<String, f32>,
 }
 
-/// Past this many kept widths the cache starts over, so labels that came and went do not pile up.
+thread_local! {
+    /// Label widths grouped by `(font_generation, font, weight, size)` so cache hits look up
+    /// `&str` directly without allocating `String` keys on every call.
+    static LABEL_WIDTHS: std::cell::RefCell<Vec<LabelWidthBucket>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Past this many kept widths across buckets the cache starts over, so labels that came and went
+/// do not pile up.
 const LABEL_WIDTHS_KEPT: usize = 4096;
 
 /// How wide `label` is, in pixels, in `font` at `weight` and `size` pixels on one line.
@@ -73,14 +82,20 @@ pub(crate) fn label_width(
     if label.is_empty() {
         return 0.0;
     }
-    let key = (
-        cx.text_system().font_generation(),
-        font.to_owned(),
-        weight.0.to_bits(),
-        size.to_bits(),
-        label.to_owned(),
-    );
-    if let Some(width) = LABEL_WIDTHS.with_borrow(|widths| widths.get(&key).copied()) {
+    let generation = cx.text_system().font_generation();
+    let weight_bits = weight.0.to_bits();
+    let size_bits = size.to_bits();
+    if let Some(width) = LABEL_WIDTHS.with_borrow(|buckets| {
+        buckets
+            .iter()
+            .find(|b| {
+                b.generation == generation
+                    && b.weight_bits == weight_bits
+                    && b.size_bits == size_bits
+                    && b.font == font
+            })
+            .and_then(|b| b.widths.get(label).copied())
+    }) {
         return width;
     }
     let system = gpui::WindowTextSystem::new(cx.text_system().clone());
@@ -96,11 +111,29 @@ pub(crate) fn label_width(
         .shape_line(label.to_owned().into(), gpui::px(size), &[run], None)
         .width
         .as_f32();
-    LABEL_WIDTHS.with_borrow_mut(|widths| {
-        if widths.len() >= LABEL_WIDTHS_KEPT {
-            widths.clear();
+    LABEL_WIDTHS.with_borrow_mut(|buckets| {
+        let total: usize = buckets.iter().map(|b| b.widths.len()).sum();
+        if total >= LABEL_WIDTHS_KEPT {
+            buckets.clear();
         }
-        widths.insert(key, width);
+        if let Some(bucket) = buckets.iter_mut().find(|b| {
+            b.generation == generation
+                && b.weight_bits == weight_bits
+                && b.size_bits == size_bits
+                && b.font == font
+        }) {
+            bucket.widths.insert(label.to_owned(), width);
+        } else {
+            let mut widths = std::collections::HashMap::new();
+            widths.insert(label.to_owned(), width);
+            buckets.push(LabelWidthBucket {
+                generation,
+                font: font.to_owned(),
+                weight_bits,
+                size_bits,
+                widths,
+            });
+        }
     });
     width
 }

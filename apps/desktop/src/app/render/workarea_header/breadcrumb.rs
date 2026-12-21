@@ -79,7 +79,11 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|snapshot| snapshot.project_icon_data_url.as_deref())
             .and_then(gpui_project_icon_image_from_data_url);
-        let session_title = self.workarea_header_session_title();
+        // Titles shells and agents set can hold a host, a path or a key: Broadcast mode masks them
+        // where they are drawn (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+        let session_title = self
+            .workarea_header_session_title()
+            .map(crate::app::screenshot_mode::masked_string);
         // Narrow drops the project half of the breadcrumb, and so does the chat's where pill naming
         // the project, but never leaves the header nameless: with no focused session the project
         // name is all there is to show.
@@ -101,21 +105,32 @@ impl GhostexGpuiApp {
         // With the card stepping around the macOS lights in the rail's top slot
         // (`work_area_card_notch`), the band starts at the step's edge
         // (render/workarea_header/band.rs), so the row keeps the bell at its window x, a few points
-        // past the tab. While the sidebar slides open the step narrows as the card moves right, and
-        // the row holds that x until the card's own edge padding passes it.
+        // past the tab (`mac_lights_tab_button_x`). While the sidebar slides open the step
+        // narrows as the card moves right, and the row holds that x until the card's own edge
+        // padding passes it.
         let leading_inset = match self.work_area_card_notch() {
-            Some(notch) => (sidebar_toggle_leading_x(true)
+            Some(notch) => (mac_lights_tab_button_x()
                 - self.sidebar_rail_width()
                 - self.work_area_frame_left_gutter(false)
                 - self.work_area_card_notch_full_width())
             .max(WORKAREA_HEADER_EDGE_PADDING + WORK_AREA_FRAME_BORDER - notch.width)
             .max(0.0),
+            // The Floating sidebar layout draws no step, but the floating panel's buttons start
+            // past the lights' tab there too (`mac_lights_tab_button_x`), so the bell keeps the
+            // same x past the tab, clear of the lights while the panel is open.
+            None if self.sidebar_layout_collapsed() && self.window_lights_in_rail() => {
+                (mac_lights_tab_button_x()
+                    - self.sidebar_rail_width()
+                    - self.work_area_frame_left_gutter(false)
+                    - WORK_AREA_FRAME_BORDER)
+                    .max(WORKAREA_HEADER_EDGE_PADDING)
+            }
             // Inside the work area frame's card the header starts one gutter plus the card's 1pt
             // border in from the window's edge, so the inset drops by both and the toggles land at
             // the window x `sidebar_toggle_leading_x` gives.
             // The rail stays left of the card when the sidebar hides (app/sidebar_rail/), and the
             // card starts at its edge with no gutter (`work_area_frame_left_gutter`).
-            None if self.sidebar_collapsed => {
+            None if self.sidebar_layout_collapsed() => {
                 (sidebar_toggle_leading_x(self.window_controls_reserved())
                     - self.sidebar_rail_width()
                     - self.work_area_frame_left_gutter(false)
@@ -138,7 +153,7 @@ impl GhostexGpuiApp {
             // (the rail has no bell by default; CDXC:Sidebar 2026-11-20 in
             // native_sidebar/navigation.rs), and Toggle sidebar is the rail's top button instead
             // (CDXC:Sidebar 2026-11-21 in app/sidebar_rail/render.rs).
-            .when(self.sidebar_collapsed, |this| {
+            .when(self.sidebar_layout_collapsed(), |this| {
                 let bell = self.workarea_header_rail_bell(window, cx);
                 // The window's traffic lights show here through the floating sidebar, so the
                 // toggles under them draw nothing meanwhile (`window_lights_over_header`).
@@ -216,7 +231,9 @@ impl GhostexGpuiApp {
                                 .text_ellipsis()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(titlebar_project_text_color())
-                                .child(self.project_name.clone()),
+                                .child(crate::app::screenshot_mode::masked_string(
+                                    self.project_name.clone(),
+                                )),
                         )
                     })
                     .when(show_separator, |this| {

@@ -2,6 +2,9 @@ use anyhow::Result;
 use gpui::{Bounds, Pixels};
 use std::rc::Rc;
 
+/// See cef/shell/docked_devtools.rs.
+pub const DEFAULT_DEVTOOLS_FRACTION: f32 = 0.4;
+
 pub fn prepare_application() {}
 
 pub fn initialize(_cx: &gpui::App) -> Result<()> {
@@ -91,6 +94,12 @@ pub enum BrowserPageMetadataEvent {
 
 pub type BrowserPageMetadataHandler = Rc<dyn Fn(BrowserPageMetadataEvent)>;
 
+#[derive(Clone)]
+pub struct BrowserFindCallbacks {
+    pub requested: Rc<dyn Fn()>,
+    pub result: Rc<dyn Fn(i32, i32, bool)>,
+}
+
 pub type PageFirstPaintHandler = Rc<dyn Fn()>;
 
 /// Plain Rust shared with the native app; see `app/helpers/web_bridge_types.rs`.
@@ -141,6 +150,11 @@ pub type BrowserMediaAccessHandler = Rc<dyn Fn(BrowserMediaAccessRequest)>;
 pub enum BrowserSiteRequest {
     OpenExternalApp(BrowserExternalAppRequest),
     LocalNetworkAccess(BrowserLocalNetworkAccessRequest),
+    OpenInSystemPlayer(BrowserSystemPlayerRequest),
+}
+
+pub struct BrowserSystemPlayerRequest {
+    pub url: String,
 }
 
 pub struct BrowserExternalAppRequest {
@@ -243,7 +257,7 @@ pub type PageBridgeAnswer = futures::channel::oneshot::Receiver<Option<String>>;
 pub struct CefBrowser;
 
 impl CefBrowser {
-    pub fn install_page_bridge_script(&self, _script: &str) -> bool {
+    pub fn install_page_bridge_script(&self, _script: &str, _reader: uuid::Uuid) -> bool {
         false
     }
 
@@ -251,7 +265,7 @@ impl CefBrowser {
         false
     }
 
-    pub fn wait_for_page_messages(&self) -> Option<PageBridgeAnswer> {
+    pub fn wait_for_page_messages(&self, _reader: uuid::Uuid) -> Option<PageBridgeAnswer> {
         None
     }
 
@@ -381,6 +395,8 @@ impl CefBrowser {
 
     pub fn stop_finding(&self, _clear_selection: bool) {}
 
+    pub fn set_find_callbacks(&self, _callbacks: Option<BrowserFindCallbacks>) {}
+
     pub fn zoom_level(&self) -> f64 {
         0.0
     }
@@ -391,11 +407,40 @@ impl CefBrowser {
 
     pub fn reset_zoom(&self) {}
 
+    pub fn set_zoom_level(&self, _level: f64) {}
+
     pub fn toggle_dev_tools(&self) {}
+
+    pub fn dev_tools_docked(&self) -> bool {
+        false
+    }
+
+    pub fn dev_tools_bounds(&self) -> Option<Bounds<Pixels>> {
+        None
+    }
+
+    pub fn place_dev_tools(&self, _bounds: Bounds<Pixels>, _scale_factor: f32) {}
+
+    pub fn dev_tools_bounds_differ(&self, _bounds: Bounds<Pixels>, _scale_factor: f32) -> bool {
+        false
+    }
+
+    pub fn set_dev_tools_motion_hidden(&self, _hidden: bool, _fade_in: std::time::Duration) {}
+
+    pub fn dev_tools_native_view(&self) -> Option<*mut std::ffi::c_void> {
+        None
+    }
+
+    pub fn on_dev_tools_change(&self, _handler: std::rc::Rc<dyn Fn()>) {}
 }
 
 pub(crate) fn move_native_views_between_windows(
     _from: *mut std::ffi::c_void,
     _to: *mut std::ffi::c_void,
 ) {
+}
+
+/// No CEF pages here, so no agent holds a page's size (cef/shell/agent_page_size.rs).
+pub fn agent_holds_page_size(_browser_id: i32) -> bool {
+    false
 }

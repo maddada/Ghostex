@@ -5,7 +5,7 @@
 //! goes to the clipboard too) and Delete; the search field filters by text.
 //!
 //! CDXC:VoiceMode 2026-10-20 DECISION:
-//! User: "i want to have a history area at the bototm of the settings voice page that lets you see all that you transcribed and be able to recover stuff you dismissed and be able to play old recordings or download them or transcribe them and get text into your clipboard. recover basically sends that voice recording to the api to get you the text basically (wasn't send because u dismissed)". The look follows Wispr Flow's history (rows grouped by day, the time on the left, actions on hover, a search field). Recordings stay until the user deletes them.
+//! User: "i want to have a history area at the bototm of the settings voice page that lets you see all that you transcribed and be able to recover stuff you dismissed and be able to play old recordings or download them or transcribe them and get text into your clipboard. recover basically sends that voice recording to the api to get you the text basically (wasn't send because u dismissed)". The look follows Wispr Flow's history (rows grouped by day, the time on the left, actions on hover, a search field). Recordings stay for 60 days, or until the user deletes them (Q1712, 2026-12-16 in server/src/voice_agent/recordings.rs).
 
 use super::super::super::native_modal_kit::*;
 use super::super::fields::notice::settings_notice_colors;
@@ -14,6 +14,7 @@ use super::super::fields::{
 };
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_copy_to_clipboard, store_gxserver_rpc};
+use super::voice_agent_player::RecordingPlayer;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -23,7 +24,6 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -46,7 +46,7 @@ pub(crate) struct DictationHistory {
     confirm_delete: Option<String>,
     /// A row's own note (a download saved, a failure), by id.
     notes: std::collections::HashMap<String, (bool, String)>,
-    playing: Option<(String, Arc<Mutex<std::process::Child>>)>,
+    playing: Option<(String, RecordingPlayer)>,
     _poll: Option<Task<()>>,
     _search_subscription: gpui::Subscription,
     search_task: Option<Task<()>>,
@@ -219,7 +219,7 @@ impl DictationHistory {
         cx.notify();
     }
 
-    /// Plays a recording with macOS's own `afplay`; pressing again (or another Play) stops it.
+    /// Plays a recording; pressing again (or another Play) stops it.
     fn toggle_play(&mut self, id: String, path: String, cx: &mut Context<Self>) {
         let same = self
             .playing
@@ -229,57 +229,46 @@ impl DictationHistory {
         if same {
             return;
         }
-        let child = std::process::Command::new("/usr/bin/afplay")
-            .arg(&path)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-        match child {
-            Ok(child) => {
-                let child = Arc::new(Mutex::new(child));
-                self.playing = Some((id, child.clone()));
+        self.notes.remove(&id);
+        match RecordingPlayer::start(std::path::Path::new(&path)) {
+            Ok(player) => {
+                self.playing = Some((id, player));
                 self._poll = Some(cx.spawn(async move |this, cx| {
                     loop {
                         cx.background_executor()
                             .timer(Duration::from_millis(300))
                             .await;
-                        let finished = child
-                            .lock()
-                            .map(|mut child| !matches!(child.try_wait(), Ok(None)))
-                            .unwrap_or(true);
-                        if finished {
-                            let _ = this.update(cx, |this, cx| {
-                                if this
-                                    .playing
-                                    .as_ref()
-                                    .is_some_and(|(_, playing)| Arc::ptr_eq(playing, &child))
-                                {
-                                    this.playing = None;
-                                    cx.notify();
-                                }
-                            });
+                        let goes_on = this.update(cx, |this, cx| {
+                            let ended = match &this.playing {
+                                Some((_, player)) => player.ended(),
+                                None => return false,
+                            };
+                            let Some(result) = ended else {
+                                return true;
+                            };
+                            if let (Some((id, _)), Err(error)) = (this.playing.take(), result) {
+                                this.notes.insert(id, (false, cant_play(&error)));
+                            }
+                            cx.notify();
+                            false
+                        });
+                        if !matches!(goes_on, Ok(true)) {
                             break;
                         }
                     }
                 }));
             }
             Err(error) => {
-                self.notes
-                    .insert(id, (false, format!("Couldn't play the recording: {error}")));
+                self.notes.insert(id, (false, cant_play(&error)));
             }
         }
         cx.notify();
     }
 
     fn stop_playing(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, child)) = self.playing.take()
-            && let Ok(mut child) = child.lock()
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
         self._poll = None;
+        // Dropping the player stops it.
+        self.playing = None;
         cx.notify();
     }
 
@@ -328,6 +317,8 @@ impl DictationHistory {
             .map(str::trim)
             .filter(|text| !text.is_empty());
         let busy = self.busy.contains(&id) || status == "transcribing";
+        // Only gxserver's look at the disk says so; one that doesn't look leaves the buttons.
+        let audio_gone = item["audioKept"].as_bool() == Some(false);
         let time = chrono::DateTime::from_timestamp_millis(created_at)
             .map(|at| at.with_timezone(&chrono::Local).format("%H:%M").to_string())
             .unwrap_or_default();
@@ -335,6 +326,14 @@ impl DictationHistory {
         let group: SharedString = format!("dictation-row-{id}").into();
         let (body, action): (AnyElement, Option<(&'static str, bool)>) = if busy {
             (muted(p, "Transcribing…"), None)
+        } else if audio_gone && text.is_none() {
+            (
+                muted(
+                    p,
+                    "The recording's audio file is gone, so it can't be transcribed.",
+                ),
+                None,
+            )
         } else if status == "dismissed" && text.is_none() {
             (
                 muted(p, "This transcription was dismissed."),
@@ -348,7 +347,9 @@ impl DictationHistory {
                 div()
                     .text_size(px(13.0))
                     .text_color(hsla(p.destructive))
-                    .child(format!("Transcription failed: {reason}"))
+                    .child(crate::app::screenshot_mode::masked_string(format!(
+                        "Transcription failed: {reason}"
+                    )))
                     .into_any_element(),
                 Some(("Try again", true)),
             )
@@ -357,7 +358,10 @@ impl DictationHistory {
                 div()
                     .text_size(px(13.5))
                     .text_color(hsla(p.foreground))
-                    .child(text.to_string())
+                    // Broadcast mode masks keys, emails, hosts and the other private values a
+                    // dictation can hold; Copy keeps the real text (CDXC:ScreenshotMode
+                    // 2026-12-16 in app/screenshot_mode.rs).
+                    .child(crate::app::screenshot_mode::masked_string(text.to_string()))
                     .into_any_element(),
                 None,
             )
@@ -401,7 +405,7 @@ impl DictationHistory {
         }
         let hover_actions = {
             let mut row = h_flex().gap(px(6.0)).flex_shrink_0();
-            {
+            if !audio_gone {
                 let (id, path) = (id.clone(), path.clone());
                 row = row.child(small(
                     if playing { "Stop" } else { "Play" },
@@ -410,7 +414,7 @@ impl DictationHistory {
                     cx,
                 ));
             }
-            {
+            if !audio_gone {
                 let (id, path) = (id.clone(), path.clone());
                 row = row.child(small(
                     "Download",
@@ -430,7 +434,7 @@ impl DictationHistory {
                     Box::new(move |_, _, cx| store_copy_to_clipboard(&store, text.clone(), cx)),
                     cx,
                 ));
-            } else if action.is_none() && !busy {
+            } else if action.is_none() && !busy && !audio_gone {
                 let id = id.clone();
                 row = row.child(small(
                     "Transcribe",
@@ -503,6 +507,10 @@ impl DictationHistory {
     }
 }
 
+fn cant_play(error: &str) -> String {
+    format!("Couldn't play the recording: {error}")
+}
+
 fn muted(p: &SettingsPalette, text: &'static str) -> AnyElement {
     div()
         .text_size(px(13.0))
@@ -518,9 +526,7 @@ fn clock(duration_ms: u64) -> String {
 }
 
 fn dirs_downloads() -> std::path::PathBuf {
-    std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .map(|home| home.join("Downloads"))
+    Some(ghostex_paths::user_home_dir().join("Downloads"))
         .filter(|path| path.is_dir())
         .unwrap_or_else(std::env::temp_dir)
 }
@@ -546,10 +552,10 @@ impl Render for DictationHistory {
         let p = self.store.read(cx).palette();
         let megabytes = self.total_bytes as f64 / 1_000_000.0;
         let summary = if self.count == 0 {
-            "Every dictation is kept here, on this computer, until you delete it.".to_string()
+            "Every dictation is kept here, on this computer, for 60 days.".to_string()
         } else {
             format!(
-                "{} recording{} · {megabytes:.1} MB on this computer, kept until you delete them (about 0.3 MB a minute).",
+                "{} recording{} · {megabytes:.1} MB on this computer, kept for 60 days.",
                 self.count,
                 if self.count == 1 { "" } else { "s" }
             )
@@ -651,16 +657,5 @@ impl Render for DictationHistory {
                 )))
             })
             .pb(px(8.0))
-    }
-}
-
-impl Drop for DictationHistory {
-    fn drop(&mut self) {
-        if let Some((_, child)) = self.playing.take()
-            && let Ok(mut child) = child.lock()
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
     }
 }

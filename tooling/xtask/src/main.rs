@@ -3,12 +3,14 @@
 
 mod agentation;
 mod codesign;
+mod coordinator_versions;
 mod format;
 mod gxserver;
 mod help;
 mod http;
 mod isolated;
 mod linux_desktop;
+mod min_text_size;
 mod mobile_chat_wasm;
 mod rebuild;
 mod remote_build;
@@ -59,7 +61,7 @@ Web build
                           build the web app and serve it with `ghostex web` on :4173
 
 Checks and generators
-  typecheck               root gate (storage lint, Help files, tsc, release scripts, formatting)
+  typecheck               root gate (storage lint, Help files, coordinator versions, tsc, release scripts, formatting)
   format                  format every app-owned file (cargo fmt per crate, oxfmt; tooling/format/scope.json)
   format-check            fail when an app-owned file is not formatted (part of typecheck)
   desktop-typecheck       apps/desktop/tsconfig.json (CEF entry modules, Files embed page)

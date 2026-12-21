@@ -81,9 +81,7 @@ fn title_command_for_agent(agent_id: &str) -> &'static str {
 }
 
 /// `SESSION_TITLE_GENERATION_AGENT_OPTIONS` (no Antigravity since 2026-11-27, Q5212).
-const TITLE_GENERATION_AGENTS: [&str; 7] = [
-    "codex", "cursor", "claude", "grok", "pi", "empryo", "custom",
-];
+const TITLE_GENERATION_AGENTS: [&str; 6] = ["codex", "claude", "grok", "pi", "empryo", "custom"];
 
 impl GhostexGpuiApp {
     /// The agents the HUD lists.
@@ -357,7 +355,7 @@ impl GhostexGpuiApp {
                             ghostex_gx_core::git_menu::GitToastLevel::Warning,
                             "Remote agent prompt failed",
                             super::toasts::ToastOptions::described(
-                                "The remote gxserver could not start that agent session or deliver its prompt.",
+                                "The agent didn't start on that computer. Try again.",
                             ),
                             cx,
                         );

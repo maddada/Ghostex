@@ -13,7 +13,11 @@ impl Scanner {
 
     pub(super) fn scan_grok(&mut self) {
         let base = self.path(".grok/sessions");
-        for project_dir in read_dir_sorted(&base) {
+        let project_dirs = read_dir_sorted(&base);
+        if project_dirs.is_empty() {
+            return;
+        }
+        for project_dir in project_dirs {
             for session_dir in read_dir_sorted(&project_dir) {
                 let Some(dir_name) = session_dir
                     .file_name()
@@ -22,28 +26,65 @@ impl Scanner {
                 else {
                     continue;
                 };
-                let Some(summary) = read_all(&session_dir.join("summary.json")) else {
+                let summary_path = session_dir.join("summary.json");
+                let Ok(summary_stat) = fs::metadata(&summary_path) else {
                     continue;
                 };
-                let mut info = parse_grok_summary(&summary, &dir_name);
                 let chat = session_dir.join("chat_history.jsonl");
                 let Ok(stat) = fs::metadata(&chat) else {
                     continue;
                 };
+                self.file_cache.mark_live(&chat);
+                let combined_stamp = super::file_cache::stat_stamp(&stat).and_then(|(cs, cm)| {
+                    let (ss, sm) = super::file_cache::stat_stamp(&summary_stat)?;
+                    Some((cs.wrapping_add(ss), cm ^ sm))
+                });
+                if let Some((size, mtime_ns)) = combined_stamp {
+                    if let Some(cached) = self.file_cache.get_records(&chat, size, mtime_ns) {
+                        self.records.extend(cached);
+                        continue;
+                    }
+                }
+                let Some(summary) = read_all(&summary_path) else {
+                    continue;
+                };
+                let mut info = parse_grok_summary(&summary, &dir_name);
                 let Some(data) = read_all(&chat) else {
                     continue;
                 };
                 if info.ts == 0 {
                     info.ts = mtime_seconds(&stat);
                 }
+                let start = self.records.len();
                 self.parse_grok_chat_history(&data, &info);
+                if let Some((size, mtime_ns)) = combined_stamp {
+                    self.file_cache
+                        .put_records(&chat, size, mtime_ns, &self.records[start..]);
+                }
             }
+        }
+        if self.scope.is_all() {
+            self.file_cache.prune_missing = true;
         }
     }
 
     /// Parse Grok chat history JSONL from `~/.grok/sessions/*/*/chat_history.jsonl`.
     pub fn parse_grok_chat_history(&mut self, data: &[u8], info: &GrokInfo) {
         for line in data.split(|&b| b == b'\n') {
+            if line.is_empty() {
+                continue;
+            }
+            if line.len() > 256 {
+                let head = &line[..128];
+                let tail = &line[line.len() - 128..];
+                let maybe_user = contains(head, b"\"type\":\"user\"")
+                    || contains(head, b"\"type\": \"user\"")
+                    || contains(tail, b"\"type\":\"user\"")
+                    || contains(tail, b"\"type\": \"user\"");
+                if !maybe_user {
+                    continue;
+                }
+            }
             let Some(v) = parse_line(line) else { continue };
             if string_field(&v, "type") != Some("user") {
                 continue;

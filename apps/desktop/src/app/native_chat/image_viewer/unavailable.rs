@@ -145,6 +145,8 @@ impl ImageViewerWindow {
         } else {
             copy_path.clone()
         };
+        // The path opens and copies as it is; Broadcast mode masks what is drawn of it.
+        let shown_path = crate::app::screenshot_mode::masked_string(shown_path);
         let (folder, file) = split_path(&shown_path);
         let name = if file.is_empty() {
             text(image, "label")
@@ -229,7 +231,7 @@ impl ImageViewerWindow {
             .bg(p.input.opacity(0.5))
             .when(!shown_path.is_empty(), |block| {
                 block.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(full_path.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(full_path.clone()).build(window, cx)
                 })
             })
             .child(

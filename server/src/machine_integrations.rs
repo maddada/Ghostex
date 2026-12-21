@@ -1,6 +1,7 @@
 //! `POST /api/machineIntegrations`: the integrations of the machine this gxserver runs on, as
 //! Settings > Integrations shows them for a picked machine: its platform, the `ghostex` command its
-//! new terminals run, and every bundled agent skill with Install and Uninstall. Its
+//! new terminals run, and every bundled agent skill with Install and Uninstall, the agents that can
+//! see it and Fix (`linkSkill`) for one that can't. Its
 //! `addCliFolderToPath` action writes the line that puts ~/.local/bin on PATH into the user's
 //! shell startup file (Settings > Integrations' Repair).
 //!
@@ -42,6 +43,23 @@ pub(crate) async fn dispatch(
         "uninstallSkill" => {
             let skill = skill_param(params)?;
             uninstall_skill(paths.agent_config_home_dir(), &skill)?;
+            status(paths).await
+        }
+        // Fix beside an agent that can't see an installed skill (agent_skills_readers.rs).
+        "linkSkill" => {
+            let skill = skill_param(params)?;
+            let agent = params
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string();
+            let home = paths.agent_config_home_dir().to_path_buf();
+            tokio::task::spawn_blocking(move || {
+                crate::agent_skills_readers::link_skill_for_reader(&home, &skill, &agent)
+            })
+            .await
+            .map_err(internal)??;
             status(paths).await
         }
         "addCliFolderToPath" => {
@@ -104,9 +122,12 @@ fn catalog_skill(skill: &str) -> Option<Value> {
     .cloned()
 }
 
-/// The skills' state as the desktop reads its own (`~/.agents/skills/<name>/SKILL.md`).
+/// The skills' state as the desktop reads its own (`~/.agents/skills/<name>/SKILL.md`), and each
+/// agent on this computer with whether it can see the skill (`agents`, agent_skills_readers.rs;
+/// a gxserver from before it sends none).
 fn skill_rows(home: &Path, platform: &str) -> Vec<Value> {
     let canonical = home.join(CANONICAL_AGENT_SKILLS_DIR);
+    let readers = crate::agent_skills_readers::skill_readers(home);
     listed_skill_names()
         .into_iter()
         .map(|skill| {
@@ -121,6 +142,7 @@ fn skill_rows(home: &Path, platform: &str) -> Vec<Value> {
                 "name": text("name"),
                 "description": text("description"),
                 "installed": canonical.join(skill).join("SKILL.md").is_file(),
+                "agents": crate::agent_skills_readers::skill_reader_rows(home, &readers, skill),
                 "unavailableReason": skill_unavailable_reason(skill, platform),
             })
         })
@@ -412,6 +434,44 @@ mod tests {
         assert!(home.join(".gemini/skills/ghostex/SKILL.md").is_file());
         // Uninstalling what is not there succeeds.
         uninstall_skill(&home, "ghostex").expect("uninstall again");
+    }
+
+    #[tokio::test]
+    async fn rovo_dev_sees_the_shared_copy_and_uninstall_takes_the_old_rovodev_link() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source = tempfile::tempdir().expect("source");
+        write_skill(&source.path().join("ghostex"), "ghostex");
+        let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let home = paths.agent_config_home_dir().to_path_buf();
+        // The Rovo CLI keeps its files in ~/.rovo; ~/.rovodev is the old Rovo Dev CLI's.
+        fs::create_dir_all(home.join(".rovo")).expect("rovo home");
+        install_skill_from(&paths, "ghostex", &source.path().to_string_lossy(), false)
+            .await
+            .expect("install");
+        let row = skill_rows(&home, "linux")
+            .into_iter()
+            .find(|row| row["skillName"] == "ghostex")
+            .expect("ghostex row");
+        let rovo_dev = row["agents"]
+            .as_array()
+            .expect("agents")
+            .iter()
+            .find(|agent| agent["id"] == "rovodev")
+            .cloned()
+            .expect("Rovo Dev is listed");
+        assert_eq!(rovo_dev["canSee"], true);
+        // It reads ~/.agents/skills itself, so its own folders get nothing.
+        assert!(fs::symlink_metadata(home.join(".rovo/skills/ghostex")).is_err());
+        assert!(!home.join(".rovodev").exists());
+        // A link an older Ghostex made in the old CLI's folder goes with the skill.
+        let old_link = home.join(".rovodev/skills/ghostex");
+        crate::agent_skills::link_skill_into_agent_root(
+            &home.join(CANONICAL_AGENT_SKILLS_DIR).join("ghostex"),
+            &old_link,
+        )
+        .expect("old link");
+        uninstall_skill(&home, "ghostex").expect("uninstall");
+        assert!(fs::symlink_metadata(&old_link).is_err());
     }
 
     #[tokio::test]

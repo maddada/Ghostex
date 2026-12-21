@@ -1,8 +1,8 @@
 //! The rail's items in the web build: what a page can open. The desktop's are in
 //! apps/desktop/src/app/sidebar_rail/host.rs; a page has no Claude or Grok embed, no Hubs, no
-//! side panel views and no bell, so those items do not apply here. Nor do Settings and Theme: a
-//! page opens no Settings window, Theme editor or Usage window, so the rail's gear, its Usage
-//! button and those ⋯ rows stay out.
+//! side panel views and no bell, so those items do not apply here. Settings and the Theme editor
+//! open as overlay canvases (web_host/settings.rs); a page has no Usage window, so the rail's Usage
+//! button stays out. Docs opens the docs site in a new tab. Storage draws in the work area (web_host/storage.rs).
 
 use gpui::Window;
 use serde_json::json;
@@ -11,20 +11,14 @@ use crate::GhostexGpuiApp;
 use crate::app::sidebar_rail::RailItemState;
 
 impl GhostexGpuiApp {
-    /// The page never floats the sidebar, so resting on the rail opens nothing (the desktop's
-    /// `sidebar_rail_reveal_hover`).
-    pub(crate) fn sidebar_rail_reveal_hover(
-        &mut self,
-        _top_half: Option<bool>,
-        _cx: &mut gpui::Context<Self>,
-    ) {
-    }
-
-    pub(crate) fn sidebar_rail_item_state(&self, key: &str, _cx: &gpui::App) -> RailItemState {
+    pub(crate) fn sidebar_rail_item_state(&self, key: &str, cx: &gpui::App) -> RailItemState {
         let snapshot = self.native_sidebar.snapshot.as_ref();
         let mut state = RailItemState::default();
         match key {
-            "search" => state.available = true,
+            // Devices opens in Settings, a window over the page, never shown as on.
+            // Docs opens ghostex.dev/docs in a new tab: a page has no Docs window (CDXC:GhostexDocs
+            // 2026-12-18 in server/src/docs_site/mod.rs).
+            "search" | "settings" | "theme" | "remote" | "docs" => state.available = true,
             "mainHub" => {
                 state.available = true;
             }
@@ -32,10 +26,27 @@ impl GhostexGpuiApp {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.bots_enabled);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.bots_mode);
             }
+            // The GBots space (CDXC:GBots 2026-12-10 in gx-core sidebar_view/gbots.rs).
+            "gbots" => {
+                state.available = snapshot.is_some_and(|snapshot| snapshot.gbots_available);
+                state.showing = snapshot.is_some_and(|snapshot| snapshot.gbots_mode);
+            }
             "autopilot" => {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.autopilot_available);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.autopilot_mode);
                 state.dot = snapshot.is_some_and(|snapshot| snapshot.autopilot_needs_you);
+            }
+            // Shown while the Storage scanner is installed (CDXC:Storage 2026-12-16 in gx-core
+            // sidebar_rail.rs) or its page is open; the page draws it in the work area
+            // (web_host/storage.rs).
+            "storage" => {
+                state.showing = self.storage_open;
+                state.available =
+                    crate::app::native_storage::storage_installed_here(cx) || state.showing;
+            }
+            "mediaGen" => {
+                state.available = true;
+                state.showing = self.media_gen_open;
             }
             _ => {}
         }
@@ -45,6 +56,7 @@ impl GhostexGpuiApp {
     pub(crate) fn run_sidebar_rail_item(
         &mut self,
         key: &'static str,
+        _press: Option<gpui::Point<gpui::Pixels>>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -60,8 +72,17 @@ impl GhostexGpuiApp {
                 window,
                 cx,
             ),
+            "settings" => {
+                self.open_app_modal_from_bridge(json!({ "modal": "settings", "type": "open" }), cx)
+            }
+            "theme" => self.open_web_theme_editor_modal(cx),
+            "remote" => self.toggle_remote_from_rail(window, cx),
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
+            "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
+            "storage" => self.web_toggle_storage(cx),
+            "mediaGen" => self.web_toggle_media_gen(cx),
+            "docs" => crate::app::helpers::gpui_open_external_url("https://ghostex.dev/docs", cx),
             _ => {}
         }
     }

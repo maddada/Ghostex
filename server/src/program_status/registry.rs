@@ -535,6 +535,28 @@ pub(crate) fn forget_program_status(project_id: &str, session_id: &str) -> bool 
         .is_some()
 }
 
+/// Forgets every tracked session whose `"{project_id}/{session_id}"` key is not in
+/// `keep_observer_keys`. Avoids scanning thousands of stopped session rows in SQLite just to clear
+/// in-memory entries that were never tracked.
+pub(crate) fn forget_program_status_except(keep_observer_keys: &std::collections::HashSet<String>) {
+    let keep = |key: &String| {
+        key.split_once('\u{0}')
+            .is_some_and(|(project_id, session_id)| {
+                keep_observer_keys.contains(&format!("{project_id}/{session_id}"))
+            })
+    };
+    if let Ok(mut waiting) = antigravity_background_waits().lock() {
+        if !waiting.is_empty() {
+            waiting.retain(keep);
+        }
+    }
+    if let Ok(mut reg) = registry().lock() {
+        if !reg.is_empty() {
+            reg.retain(|key, _| keep(key));
+        }
+    }
+}
+
 /// CDXC:SessionStatus 2026-10-15 DECISION:
 /// User (Q120): "how about we do something merges both? so we use 7501 to make ghostex itself better". Detection stays in charge and a program's OSC 7501 report is one more, trusted signal: it adds error, the blocked kind, its message and progress; blocked and done show at once; the more urgent signal wins a disagreement; subagent fleets and compaction still keep a session working.
 /// CDXC:SessionStatus 2026-10-23 DECISION:

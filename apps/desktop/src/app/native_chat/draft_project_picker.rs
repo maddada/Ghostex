@@ -10,7 +10,10 @@
 
 use super::{appearance::ChatAppearance, option_menu, reply_popover, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
-use ghostex_gx_core::unified_sidebar::{UnifiedProjectChoice, filter_project_choices};
+use ghostex_gx_core::unified_sidebar::{
+    ProjectPickerRow, UnifiedChoiceWorktree, UnifiedProjectChoice, add_listed_worktrees,
+    project_picker_row_of, project_picker_rows,
+};
 use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -44,6 +47,8 @@ const TICK: f32 = 13.0;
 const TEXT: f32 = 13.0;
 const DETAIL_TEXT: f32 = 11.5;
 const CARD_RADIUS: f32 = 10.0;
+/// A worktree row sits under its project's row, this much further in, before the zoom.
+const WORKTREE_INDENT: f32 = 16.0;
 /// The gap between the card and the chip it opens from.
 const CHIP_GAP: f32 = 6.0;
 /// A press on the chip that closed the open card (it took key status from it) is the chip's own
@@ -127,9 +132,18 @@ impl DraftListKind {
 }
 
 /// What a pick does: move the draft to a project on a machine, or run a tray row's command.
+#[derive(Clone)]
 enum Pick {
     Project(UnifiedProjectChoice, usize),
+    /// A worktree row: its project, on the machine its row is on, and the worktree.
+    Worktree(UnifiedProjectChoice, UnifiedChoiceWorktree),
     Command(Value),
+}
+
+/// The name a typed search matches: the row's real label while Broadcast mode masks the drawn one
+/// (`realLabel`, gx-chat-core `transcript/screen_mask.rs`), so a branch is found by its own name.
+fn matched_label(row: &Value) -> Option<&str> {
+    row["realLabel"].as_str().or_else(|| row["label"].as_str())
 }
 
 /// The rows of `rows` whose label holds `query` anywhere, ignoring case. A `createFrom` row (This
@@ -143,17 +157,14 @@ fn matching_rows(rows: &[Value], query: &str) -> Vec<Value> {
         .filter(|row| row.get("createFrom").is_none())
         .filter(|row| {
             query.is_empty()
-                || row["label"]
-                    .as_str()
+                || matched_label(row)
                     .unwrap_or_default()
                     .to_lowercase()
                     .contains(&query)
         })
         .cloned()
         .collect();
-    let exact = matching
-        .iter()
-        .any(|row| row["label"].as_str() == Some(typed));
+    let exact = matching.iter().any(|row| matched_label(row) == Some(typed));
     if let Some(create) = rows.iter().find(|row| row.get("createFrom").is_some()) {
         // Only a create row whose `command` is an object: `value["key"] = ..` panics on a
         // string or a list.
@@ -195,8 +206,9 @@ fn section_starts(rows: &[Value]) -> Vec<bool> {
 const SECTION_HEIGHT: f32 = 24.0;
 
 impl ProjectPickerCard {
-    fn rows(&self) -> Vec<UnifiedProjectChoice> {
-        filter_project_choices(&self.choices, &self.query)
+    /// The projects that match the search, each with its worktrees under it.
+    fn rows(&self) -> Vec<ProjectPickerRow> {
+        project_picker_rows(&self.choices, &self.query)
     }
 
     /// The list's rows that match the search.
@@ -350,7 +362,10 @@ impl NativeChatView {
     /// Quietly fetches `/api/draftWorktree` for a pending target project on the same computer so
     /// the setup bar shows that project's real branches and worktrees before Send.
     fn prewarm_pending_target_tray(&mut self, target_project_id: String, cx: &mut Context<Self>) {
-        if self.config.session_id.is_empty() {
+        if self.config.session_id.is_empty()
+            || (self.config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && self.config.remote.is_none())
+        {
             return;
         }
         let generation = self.pending_target_tray_generation;
@@ -376,8 +391,10 @@ impl NativeChatView {
                     return;
                 }
                 // Guard against older gxservers that ignore `targetProjectId` and return the
-                // original project's tray instead.
-                if let Some(name) = answer["projectName"].as_str().map(str::trim)
+                // original project's tray instead. A worktree project's answer (`worktreeName`)
+                // comes from a gxserver that reads the target, and names its parent project.
+                if answer["worktreeName"].is_null()
+                    && let Some(name) = answer["projectName"].as_str().map(str::trim)
                     && !name.is_empty()
                     && !target.label.is_empty()
                     && name != target.label
@@ -428,6 +445,11 @@ impl NativeChatView {
                 "targetProjectId": target.project_id,
                 "folderBranch": request,
             });
+            if self.config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+                && self.config.remote.is_none()
+            {
+                return true;
+            }
             let remote = self.config.remote.clone();
             let target_project_id = target.project_id.clone();
             cx.spawn(async move |chat, cx| {
@@ -476,12 +498,17 @@ impl NativeChatView {
                     "targetProjectId": target.project_id,
                     "remember": Value::Object(remember),
                 });
-                let remote = self.config.remote.clone();
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ = super::rpc::request(remote, "/api/draftWorktree", &params).await;
-                    })
-                    .detach();
+                if self.config.machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID
+                    || self.config.remote.is_some()
+                {
+                    let remote = self.config.remote.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ =
+                                super::rpc::request(remote, "/api/draftWorktree", &params).await;
+                        })
+                        .detach();
+                }
             }
         }
         cx.notify();
@@ -608,12 +635,10 @@ impl NativeChatView {
             return app.read(cx).gx_store_no_project_choice(machine_id);
         }
         let choices = app.read(cx).gx_store_project_choices();
-        let mut choice = choices.into_iter().find(|choice| {
-            choice
-                .machines
-                .iter()
-                .any(|machine| machine.machine_id == machine_id && machine.project_id == project_id)
-        })?;
+        // A worktree project is its repository's row too (CDXC:Worktrees 2026-12-08).
+        let mut choice = choices
+            .into_iter()
+            .find(|choice| choice.holds(machine_id, project_id))?;
         choice.selected = choice
             .machines
             .iter()
@@ -671,7 +696,7 @@ impl NativeChatView {
         let Some(app) = self.config.app.as_ref().and_then(|app| app.upgrade()) else {
             return;
         };
-        let choices = app.read(cx).gx_store_project_choices();
+        let mut choices = app.read(cx).gx_store_project_choices();
         let machines_of = if machines {
             let Some(choice) = self.draft_choice(cx) else {
                 return;
@@ -684,16 +709,41 @@ impl NativeChatView {
             let (m, p) = self.effective_draft_target();
             (m.to_string(), p.to_string())
         };
+        // The chat's own worktree list goes under its project too: it has the worktrees that are
+        // no project yet, which only a pick in that list can run the chat in.
+        let tray = self.effective_draft_tray().unwrap_or(Value::Null);
+        let listed: Vec<UnifiedChoiceWorktree> = tray["worktrees"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|worktree| {
+                Some(UnifiedChoiceWorktree {
+                    project_id: String::new(),
+                    // Matched with the sidebar's own names, so the real one (Broadcast mode
+                    // masks only what is drawn).
+                    label: worktree["realName"]
+                        .as_str()
+                        .or_else(|| worktree["name"].as_str())?
+                        .to_owned(),
+                    branch: worktree["branch"]
+                        .as_str()
+                        .filter(|branch| !branch.is_empty())
+                        .map(str::to_owned),
+                    key: Some(worktree["worktreeKey"].as_str()?.to_owned()),
+                })
+            })
+            .collect();
+        add_listed_worktrees(&mut choices, &machine_id, &project_id, listed);
+        let rows = project_picker_rows(&choices, "");
         let highlighted = match &machines_of {
             Some(choice) => choice.selected,
-            None => choices
-                .iter()
-                .position(|choice| {
-                    choice.machines.iter().any(|machine| {
-                        machine.machine_id == machine_id && machine.project_id == project_id
-                    })
-                })
-                .unwrap_or(0),
+            None => {
+                let picked_key = (tray["mode"] == "existingWorktree")
+                    .then(|| tray["worktreeKey"].as_str())
+                    .flatten();
+                project_picker_row_of(&rows, &machine_id, &project_id, picked_key).unwrap_or(0)
+            }
         };
         let appearance = ChatAppearance::current(&self.snapshot);
         let width = match &machines_of {
@@ -708,21 +758,40 @@ impl NativeChatView {
                 &appearance,
                 window,
             ),
-            None => card_width(
-                choices.iter().map(|choice| {
-                    (
-                        choice.label.as_str(),
-                        (!choice.has_sessions).then_some("No sessions"),
-                    )
-                }),
-                false,
-                &appearance,
-                window,
-            ),
+            None => {
+                let projects = card_width(
+                    rows.iter().filter(|row| row.worktree.is_none()).map(|row| {
+                        (
+                            row.choice.label.as_str(),
+                            (!row.choice.has_sessions).then_some("No sessions"),
+                        )
+                    }),
+                    false,
+                    &appearance,
+                    window,
+                );
+                // A worktree row also takes its indent and its branch icon.
+                let nested = rows.iter().any(|row| row.worktree.is_some());
+                let worktrees = if !nested {
+                    0.0
+                } else {
+                    card_width(
+                        rows.iter()
+                            .filter_map(|row| row.worktree.as_ref())
+                            .map(|worktree| (worktree.label.as_str(), worktree.branch.as_deref())),
+                        false,
+                        &appearance,
+                        window,
+                    ) + (WORKTREE_INDENT + 12.0 + ROW_GAP) * appearance.scale
+                };
+                projects
+                    .max(worktrees)
+                    .min(CARD_MAX_WIDTH * appearance.scale)
+            }
         };
         let rows = machines_of
             .as_ref()
-            .map_or(choices.len(), |choice| choice.machines.len());
+            .map_or(rows.len(), |choice| choice.machines.len());
         let chip = if machines {
             self.draft_machine_chip_bounds.get()
         } else {
@@ -948,6 +1017,7 @@ impl NativeChatView {
         row: &UnifiedProjectChoice,
         chip: usize,
         picked_machine: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.pending_target_move_in_flight {
@@ -970,6 +1040,16 @@ impl NativeChatView {
                     entry.project_id == current_project_id && entry.machine_id == current_machine_id
                 }));
         if same {
+            // The project's own row while one of its worktrees is picked in the Existing list:
+            // back to the project's own folder.
+            let tray = self.effective_draft_tray().unwrap_or(Value::Null);
+            if !picked_machine
+                && tray["mode"] == "existingWorktree"
+                && machine.project_id == current_project_id
+            {
+                let command = serde_json::json!({ "type": "setDraftWorktree", "mode": "folder" });
+                self.handle_action(&super::actions::NativeChatAction { command }, window, cx);
+            }
             return;
         }
         let is_main_hub = row.repo_key == "no-project"
@@ -992,6 +1072,55 @@ impl NativeChatView {
             },
             cx,
         );
+    }
+
+    /// A worktree row: the chat moves to the worktree's own project, or, for a worktree that is
+    /// no project yet, picks it in the chat's Existing worktree list (gxserver makes it a project
+    /// when the first message is sent).
+    fn pick_draft_worktree(
+        &mut self,
+        row: &UnifiedProjectChoice,
+        worktree: &UnifiedChoiceWorktree,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending_target_move_in_flight {
+            return;
+        }
+        if let Some(key) = worktree.key.as_deref() {
+            let command = serde_json::json!({
+                "type": "setDraftWorktree",
+                "mode": "existingWorktree",
+                "worktreeKey": key,
+            });
+            self.handle_action(&super::actions::NativeChatAction { command }, window, cx);
+            return;
+        }
+        let Some(machine) = row.selected_machine().filter(|machine| machine.connected) else {
+            return;
+        };
+        let (current_machine_id, current_project_id) = self.effective_draft_target();
+        if machine.machine_id == current_machine_id && worktree.project_id == current_project_id {
+            return;
+        }
+        self.set_pending_draft_target(
+            super::state::PendingDraftTarget {
+                repo_key: row.repo_key.clone(),
+                machine_id: machine.machine_id.clone(),
+                project_id: worktree.project_id.clone(),
+                label: row.label.clone(),
+                is_main_hub: false,
+            },
+            cx,
+        );
+    }
+}
+
+/// What picking a row of the project list does.
+fn row_pick(row: &ProjectPickerRow) -> Pick {
+    match &row.worktree {
+        Some(worktree) => Pick::Worktree(row.choice.clone(), worktree.clone()),
+        None => Pick::Project(row.choice.clone(), row.choice.selected),
     }
 }
 
@@ -1128,7 +1257,7 @@ impl ProjectPickerCard {
         }
         let rows = self.rows();
         if let Some(row) = rows.get(self.highlighted) {
-            self.close(Some(Pick::Project(row.clone(), row.selected)), cx);
+            self.close(Some(row_pick(row)), cx);
         }
     }
 
@@ -1172,7 +1301,10 @@ impl ProjectPickerCard {
                     chat.focus_composer_from_hotkey(window, cx);
                     match pick {
                         Some(Pick::Project(row, chip)) => {
-                            chat.pick_draft_project(&row, chip, picked_machine, cx);
+                            chat.pick_draft_project(&row, chip, picked_machine, window, cx);
+                        }
+                        Some(Pick::Worktree(row, worktree)) => {
+                            chat.pick_draft_worktree(&row, &worktree, window, cx);
                         }
                         Some(Pick::Command(command)) => chat.handle_action(
                             &super::actions::NativeChatAction { command },
@@ -1412,20 +1544,46 @@ impl Render for ProjectPickerCard {
             .enumerate()
             .map(|(index, row)| {
                 let on = index == highlighted;
-                let pick_row = row.clone();
-                let note = (!row.has_sessions).then(|| {
+                let pick = row_pick(row);
+                let (label, note, aria) = match &row.worktree {
+                    Some(worktree) => (
+                        worktree.label.clone(),
+                        worktree.branch.clone(),
+                        match &worktree.branch {
+                            Some(branch) => format!(
+                                "{}, worktree of {}, on {branch}",
+                                worktree.label, row.choice.label
+                            ),
+                            None => format!("{}, worktree of {}", worktree.label, row.choice.label),
+                        },
+                    ),
+                    None => (
+                        row.choice.label.clone(),
+                        (!row.choice.has_sessions).then(|| "No sessions".to_owned()),
+                        row.choice.label.clone(),
+                    ),
+                };
+                let nested = row.worktree.is_some();
+                // A long branch name gives way before the worktree's name does.
+                let note = note.map(|note| {
                     div()
-                        .flex_shrink_0()
+                        .flex_shrink(1.0)
+                        .min_w_0()
+                        .max_w(px(180.0 * s))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
                         .text_size(px(11.5 * s))
                         .text_color(p.muted)
-                        .child("No sessions")
+                        .child(crate::app::screenshot_mode::masked_string(note))
                 });
                 div()
                     .id(("chat-draft-project-row", index))
                     .role(gpui::Role::Button)
-                    .aria_label(row.label.clone())
+                    .aria_label(aria)
                     .min_h(px(ROW_HEIGHT * s))
-                    .px(px(8.0 * s))
+                    .pr(px(8.0 * s))
+                    .pl(px((8.0 + if nested { WORKTREE_INDENT } else { 0.0 }) * s))
                     .flex()
                     .items_center()
                     .gap(px(8.0 * s))
@@ -1435,6 +1593,15 @@ impl Render for ProjectPickerCard {
                     .chat_cursor_pointer()
                     .when(on, |row| row.bg(wash))
                     .hover(move |style| style.bg(wash))
+                    .when(nested, |line| {
+                        line.child(
+                            svg()
+                                .path("titlebar/git-branch.svg")
+                                .size(px(12.0 * s))
+                                .flex_shrink_0()
+                                .text_color(p.muted),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -1442,13 +1609,13 @@ impl Render for ProjectPickerCard {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(row.label.clone()),
+                            // The sidebar's own names are real; Broadcast mode masks them here.
+                            .child(crate::app::screenshot_mode::masked_string(label)),
                     )
                     .children(note)
                     .on_click(cx.listener(move |card, _, _, cx| {
                         cx.stop_propagation();
-                        let chip = pick_row.selected;
-                        card.close(Some(Pick::Project(pick_row.clone(), chip)), cx);
+                        card.close(Some(pick.clone()), cx);
                     }))
                     .into_any_element()
             })

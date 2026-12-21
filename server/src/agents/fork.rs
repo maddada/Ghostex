@@ -23,7 +23,7 @@ pub(crate) fn fork_session(
 }
 
 /// A fork, or with `side_chat_question` a side chat of the session (server/src/side_chats/): the
-/// same fork, hidden from the session lists, started in ask-before-edits and named after its
+/// same fork, hidden from the session lists, with the session's permissions and named after its
 /// question.
 pub(crate) fn fork_session_as(
     repository: &DomainRepository<'_>,
@@ -118,10 +118,9 @@ fn fork_session_with(
             );
         }
     }
+    // A side chat runs the main session's own fork command and approval level (CDXC:SideChats
+    // 2026-12-14 in server/src/side_chats/launch.rs).
     let mut plan = build_agent_fork_plan(&project, &source_session, &settings);
-    if side_chat_question.is_some() {
-        side_chat_plan(&mut plan);
-    }
     let claude_fork_id = match at_message {
         Some(_) => Some(at_message_plan(&mut plan)?),
         None => None,
@@ -314,6 +313,7 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
         connector_envs,
         append_system_prompt_file,
         developer_instructions,
+        full_gbot_connectors: false,
         gbot_chat: plan.get("acpGbotChat").and_then(Value::as_bool) == Some(true),
         gbot_api_chat: plan.get("acpGbotApiChat").and_then(Value::as_bool) == Some(true),
         gbot_computer_use_off: plan.get("acpGbotComputerUseOff").and_then(Value::as_bool)
@@ -335,6 +335,20 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
                     .collect()
             })
             .unwrap_or_default(),
+        project_extra_folders: plan
+            .get("acpProjectExtraFolders")
+            .and_then(Value::as_array)
+            .map(|folders| {
+                folders
+                    .iter()
+                    .filter_map(|folder| folder.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        claude_config_dir: (fam == "claude")
+            .then(|| plan.get("acpClaudeConfigDir").and_then(Value::as_str))
+            .flatten()
+            .map(str::to_string),
         custom_agent: plan
             .get("acpCustomAgent")
             .and_then(Value::as_str)
@@ -399,71 +413,14 @@ fn at_message_plan(plan: &mut Value) -> Result<String, DomainStateError> {
     Ok(fork_id)
 }
 
-/// The fork's command in ask-before-edits (`side_chats::ask_before_edits_command`), and the
-/// startup text that types it.
-fn side_chat_plan(plan: &mut Value) {
-    let agent_id = plan
-        .get("agentId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    if plan.get("acpFork").and_then(Value::as_bool) == Some(true) {
-        if let Some(fam) = plan
-            .get("acpFamily")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-        {
-            let cli_cmd = plan
-                .get("runtimeCommand")
-                .or_else(|| plan.get("baseCommand"))
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let reference = plan
-                .get("acpForkReference")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let read_only = plan
-                .get("acpReadOnly")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let acp_model = plan
-                .get("acpModel")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let acp_effort = plan
-                .get("acpEffort")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let profile = acp_profile_from_plan(plan, &fam);
-            let command = crate::acp::spec::build_acp_host_launch_command_with_profile(
-                &fam,
-                cli_cmd.as_deref(),
-                reference.as_deref(),
-                Some(crate::acp::AcpApprovalLevel::Ask),
-                &[],
-                acp_model.as_deref(),
-                acp_effort.as_deref(),
-                true,
-                read_only,
-                &profile,
-            );
-            plan["acpApprovalLevel"] = json!(crate::acp::AcpApprovalLevel::Ask.as_str());
-            plan["primaryCommand"] = json!(command);
-            plan["displayCommand"] = json!(command);
-            plan["startupText"] = json!(as_atuin_ignored_shell_input(&command));
-            return;
-        }
-    }
-    let Some(command) = plan
-        .get("primaryCommand")
-        .and_then(Value::as_str)
-        .map(|command| crate::side_chats::ask_before_edits_command(command, &agent_id))
-    else {
-        return;
-    };
-    plan["primaryCommand"] = json!(command);
-    plan["displayCommand"] = json!(command);
-    plan["startupText"] = json!(as_atuin_ignored_shell_input(&command));
+/// A Native conversation id that is safe to put on the fork's host command line.
+fn is_safe_native_fork_reference(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && !id.contains("..")
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
 }
 
 pub(crate) fn build_agent_fork_plan(
@@ -471,7 +428,12 @@ pub(crate) fn build_agent_fork_plan(
     session: &Value,
     settings: &Map<String, Value>,
 ) -> Value {
-    let resume_plan = build_agent_resume_plan(project, session, settings);
+    let resume_plan = super::resume_plan::resume_plan_for(
+        project,
+        session,
+        settings,
+        super::resume_plan::ResumeTarget::Fork,
+    );
     let agent_id = resume_plan.get("agentId").and_then(Value::as_str);
     let runtime_command = resume_plan.get("runtimeCommand").and_then(Value::as_str);
     let exact_reference = object_field(session, "runtimeSettings")
@@ -547,6 +509,7 @@ pub(crate) fn build_agent_fork_plan(
             connector_envs: crate::connectors::project_cli_env_for_acp_resume(project),
             append_system_prompt_file,
             developer_instructions,
+            full_gbot_connectors: false,
             gbot_chat: is_gbot_chat(source_runtime),
             gbot_api_chat: is_gbot_api_chat(source_runtime),
             gbot_computer_use_off: super::gbot_computer_use(source_runtime) == Some(false),
@@ -558,6 +521,8 @@ pub(crate) fn build_agent_fork_plan(
             hermes_profile: None,
             kiro_agent: None,
             claude_add_dirs: super::resume_plan::session_claude_add_dirs(project, session, fam),
+            project_extra_folders: super::extra_folders::launch_extra_folders_opening_db(project),
+            claude_config_dir: super::resume_plan::session_claude_config_dir(project, session, fam),
             custom_agent: read_text_value(session, "agentId").and_then(|agent_id| {
                 super::launch_plan::native_custom_agent(project, &agent_id, fam)
             }),
@@ -626,6 +591,31 @@ pub(crate) fn build_agent_fork_plan(
                     &profile,
                 )
             }),
+        // Grok Build (`_x.ai/session/fork`, acp/driver_grok/process.rs) and Antigravity (ACP
+        // `session/fork`, acp/host.rs) copy the conversation in their Native hosts. A Native Grok
+        // chat must not reach the terminal Grok arm below, which would start a Terminal fork.
+        (Some(family @ ("grok" | "antigravity")), Some(command)) if is_acp_source => {
+            exact_reference
+                .clone()
+                .filter(|id| is_safe_native_fork_reference(id))
+                .map(|reference| {
+                    acp_fork_family = Some(family.to_string());
+                    acp_fork_reference = Some(reference.clone());
+                    let profile = build_fork_profile(family);
+                    crate::acp::spec::build_acp_host_launch_command_with_profile(
+                        family,
+                        Some(command),
+                        Some(&reference),
+                        source_acp_level,
+                        &[],
+                        acp_model.as_deref(),
+                        acp_effort.as_deref(),
+                        true,
+                        source_read_only,
+                        &profile,
+                    )
+                })
+        }
         // Muse Code copies the conversation itself (MSP `session/fork`, `driver_muse`).
         (Some("muse"), Some(command)) if is_acp_source => exact_reference
             .clone()
@@ -769,6 +759,13 @@ pub(crate) fn build_agent_fork_plan(
                 json!(profile.claude_add_dirs),
             );
         }
+        if !profile.project_extra_folders.is_empty() {
+            plan.insert(
+                "acpProjectExtraFolders".to_string(),
+                json!(profile.project_extra_folders),
+            );
+        }
+        insert_optional_string(&mut plan, "acpClaudeConfigDir", profile.claude_config_dir);
         insert_optional_string(&mut plan, "acpCustomAgent", profile.custom_agent);
     }
     if let Some(command) = primary_command {
@@ -954,6 +951,16 @@ pub(crate) fn create_agent_fork_session_params(
                     crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
                     json!(level),
                 );
+                // A copy keeps a level the source's own start would keep, and otherwise follows
+                // the level settings as the source does (acp/approval.rs `saved_level_counts`).
+                for key in [
+                    crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
+                    crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
+                ] {
+                    if let Some(mark) = source_session.pointer(&format!("/runtimeSettings/{key}")) {
+                        runtime.insert(key.to_string(), mark.clone());
+                    }
+                }
             }
             if plan.get("acpReadOnly").and_then(Value::as_bool) == Some(true)
                 || crate::coordinators::is_read_only_thread(

@@ -16,8 +16,241 @@ use crate::session_self_heal::{
 
 const TICK: Duration = Duration::from_secs(3);
 
+struct CachedHealCandidate {
+    key: SessionKey,
+    zmx_name: String,
+    session: Value,
+}
+
+struct SelfHealTickCache {
+    db_path: String,
+    server_id: String,
+    db_stamp: crate::presentation::DbFileStamp,
+    presentation_changes: u64,
+    sessions_write_gen: u64,
+    presentation_rev_gen: u64,
+    presentation_revision: i64,
+    running_index_stamp: (i64, Option<String>),
+    candidates: Vec<CachedHealCandidate>,
+    by_key: HashMap<SessionKey, usize>,
+    pending_gave_up: HashMap<SessionKey, (i64, GiveUpReason)>,
+    had_active_heal_notice: bool,
+    initialized: bool,
+}
+
+impl SelfHealTickCache {
+    fn new() -> Self {
+        Self {
+            db_path: String::new(),
+            server_id: String::new(),
+            db_stamp: crate::presentation::DbFileStamp::read(""),
+            presentation_changes: 0,
+            sessions_write_gen: 0,
+            presentation_rev_gen: 0,
+            presentation_revision: -1,
+            running_index_stamp: (0, None),
+            candidates: Vec::new(),
+            by_key: HashMap::new(),
+            pending_gave_up: HashMap::new(),
+            had_active_heal_notice: false,
+            initialized: false,
+        }
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct HealProviderFields {
+    provider: Option<String>,
+    lifecycle_state: Option<String>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct HealLaunchFields {
+    icon: Option<String>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct HealRuntimeFields {
+    session_persistence_provider: Option<String>,
+    draft_status: Option<String>,
+    agentbox: Option<Value>,
+    non_cli_mode: Option<bool>,
+    acp_mode: Option<bool>,
+    acp_family: Option<String>,
+    account_switch: Option<Value>,
+    agent_name: Option<String>,
+    agent_activity: Option<Value>,
+    session_chat_fleet_detected_at: Option<String>,
+    session_chat_compacting_detected_at: Option<String>,
+    session_chat_screen_approval_detected_at: Option<String>,
+    session_chat_prompt: Option<Value>,
+}
+
+fn load_heal_candidates(
+    db: &rusqlite::Connection,
+) -> std::result::Result<(Vec<CachedHealCandidate>, HashMap<SessionKey, usize>), DomainStateError> {
+    let mut statement = db
+        .prepare_cached(
+            "SELECT projectId, sessionId, kind, zmxName, agentId, lifecycleState, \
+                    providerStateJson, launchSettingsJson, runtimeSettingsJson \
+             FROM sessions \
+             WHERE lifecycleState = 'running' AND kind = 'agent' \
+             ORDER BY updatedAt DESC, projectId ASC, sessionId ASC",
+        )
+        .map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite self-heal query error: {error}"),
+        })?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
+            ))
+        })
+        .map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite self-heal query error: {error}"),
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite self-heal row error: {error}"),
+        })?;
+
+    let mut candidates = Vec::with_capacity(rows.len());
+    let mut by_key = HashMap::with_capacity(rows.len());
+    for (
+        project_id,
+        session_id,
+        kind,
+        zmx_name,
+        agent_id,
+        lifecycle_state,
+        provider_json,
+        launch_json,
+        runtime_json,
+    ) in rows
+    {
+        let provider = provider_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<HealProviderFields>(raw).ok())
+            .unwrap_or_default();
+        let launch = launch_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<HealLaunchFields>(raw).ok())
+            .unwrap_or_default();
+        let runtime = runtime_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<HealRuntimeFields>(raw).ok())
+            .unwrap_or_default();
+
+        let mut provider_map = Map::new();
+        if let Some(v) = provider.provider {
+            provider_map.insert("provider".to_string(), Value::String(v));
+        }
+        if let Some(v) = provider.lifecycle_state {
+            provider_map.insert("lifecycleState".to_string(), Value::String(v));
+        }
+
+        let mut launch_map = Map::new();
+        if let Some(v) = launch.icon {
+            launch_map.insert("icon".to_string(), Value::String(v));
+        }
+
+        let mut runtime_map = Map::new();
+        if let Some(v) = runtime.session_persistence_provider {
+            runtime_map.insert("sessionPersistenceProvider".to_string(), Value::String(v));
+        }
+        if let Some(v) = runtime.draft_status {
+            runtime_map.insert("draftStatus".to_string(), Value::String(v));
+        }
+        if let Some(v) = runtime.agentbox {
+            runtime_map.insert("agentbox".to_string(), v);
+        }
+        if let Some(v) = runtime.non_cli_mode {
+            runtime_map.insert("nonCliMode".to_string(), Value::Bool(v));
+        }
+        if let Some(v) = runtime.acp_mode {
+            runtime_map.insert("acpMode".to_string(), Value::Bool(v));
+        }
+        if let Some(v) = runtime.acp_family {
+            runtime_map.insert("acpFamily".to_string(), Value::String(v));
+        }
+        if let Some(v) = runtime.account_switch {
+            runtime_map.insert("accountSwitch".to_string(), v);
+        }
+        if let Some(v) = runtime.agent_name {
+            runtime_map.insert("agentName".to_string(), Value::String(v));
+        }
+        if let Some(v) = runtime.agent_activity {
+            runtime_map.insert("agentActivity".to_string(), v);
+        }
+        if let Some(v) = runtime.session_chat_fleet_detected_at {
+            runtime_map.insert("sessionChatFleetDetectedAt".to_string(), Value::String(v));
+        }
+        if let Some(v) = runtime.session_chat_compacting_detected_at {
+            runtime_map.insert(
+                "sessionChatCompactingDetectedAt".to_string(),
+                Value::String(v),
+            );
+        }
+        if let Some(v) = runtime.session_chat_screen_approval_detected_at {
+            runtime_map.insert(
+                "sessionChatScreenApprovalDetectedAt".to_string(),
+                Value::String(v),
+            );
+        }
+        if let Some(v) = runtime.session_chat_prompt {
+            runtime_map.insert("sessionChatPrompt".to_string(), v);
+        }
+
+        let mut row = Map::new();
+        row.insert("projectId".to_string(), Value::String(project_id));
+        row.insert("sessionId".to_string(), Value::String(session_id));
+        if let Some(v) = kind {
+            row.insert("kind".to_string(), Value::String(v));
+        }
+        if let Some(v) = zmx_name {
+            row.insert("zmxName".to_string(), Value::String(v));
+        }
+        if let Some(v) = agent_id {
+            row.insert("agentId".to_string(), Value::String(v));
+        }
+        row.insert("lifecycleState".to_string(), Value::String(lifecycle_state));
+        if !provider_map.is_empty() {
+            row.insert("providerState".to_string(), Value::Object(provider_map));
+        }
+        row.insert("launchSettings".to_string(), Value::Object(launch_map));
+        row.insert("runtimeSettings".to_string(), Value::Object(runtime_map));
+        let session = Value::Object(row);
+        let Some((key, zmx_name)) = heal_candidate_static(&session) else {
+            continue;
+        };
+        let index = candidates.len();
+        by_key.insert(key.clone(), index);
+        candidates.push(CachedHealCandidate {
+            key,
+            zmx_name,
+            session,
+        });
+    }
+    Ok((candidates, by_key))
+}
+
 pub(crate) fn start_session_self_heal_runtime(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
+    let mut cache = SelfHealTickCache::new();
     tokio::spawn(async move {
         let mut clock = crate::ticks::steady_interval(TICK);
         loop {
@@ -32,9 +265,16 @@ pub(crate) fn start_session_self_heal_runtime(state: Arc<AppState>) {
                 break;
             }
             let ticking = state.clone();
-            let due = tokio::task::spawn_blocking(move || tick(&ticking))
-                .await
-                .unwrap_or_default();
+            let (due, returned_cache) = match tokio::task::spawn_blocking(move || {
+                let due = tick(&ticking, &mut cache);
+                (due, cache)
+            })
+            .await
+            {
+                Ok(pair) => pair,
+                Err(_) => break,
+            };
+            cache = returned_cache;
             for due in due {
                 tokio::spawn(heal_session(state.clone(), due));
             }
@@ -54,9 +294,8 @@ fn text_field(session: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// A running agent session in a zmx daemon of this computer that a restart can bring back; drafts
-/// (nothing to resume, and an agent switch kills their daemon on purpose) and box sessions are not.
-fn heal_candidate(session: &Value) -> Option<(SessionKey, String)> {
+/// Static (DB-derived) portion of `heal_candidate`, cacheable across unchanged revisions.
+fn heal_candidate_static(session: &Value) -> Option<(SessionKey, String)> {
     if session.get("kind").and_then(Value::as_str) != Some("agent")
         || session_state_sync::read_session_persistence_provider(session).as_deref() != Some("zmx")
         || crate::agents::session_is_draft(session)
@@ -66,11 +305,18 @@ fn heal_candidate(session: &Value) -> Option<(SessionKey, String)> {
     }
     let project_id = text_field(session, "projectId")?;
     let session_id = text_field(session, "sessionId")?;
-    if crate::agents::draft_agent_switch_in_progress(&project_id, &session_id) {
-        return None;
-    }
     let zmx_name = crate::zmx::provider_zmx_session_name(session).ok()?;
     Some(((project_id, session_id), zmx_name))
+}
+
+/// A running agent session in a zmx daemon of this computer that a restart can bring back; drafts
+/// (nothing to resume, and an agent switch kills their daemon on purpose) and box sessions are not.
+fn heal_candidate(session: &Value) -> Option<(SessionKey, String)> {
+    let (key, zmx_name) = heal_candidate_static(session)?;
+    if crate::agents::draft_agent_switch_in_progress(&key.0, &key.1) {
+        return None;
+    }
+    Some((key, zmx_name))
 }
 
 struct LiveHostEvidence {
@@ -166,11 +412,11 @@ fn live_session_host_evidence(
                 pid: None,
             });
         }
-        if crate::zmx::zmx_session_daemon_socket_present(zmx_name) == Some(true) {
+        if let Some(pid) = crate::zmx::wmx_endpoint_owner_pid(zmx_name) {
             return Some(LiveHostEvidence {
                 reason: "wmxEndpoint",
                 source: "endpoint",
-                pid: None,
+                pid: Some(i64::from(pid)),
             });
         }
     }
@@ -304,74 +550,147 @@ fn clear_dead_acp_working_activity(state: &AppState, session: &Value, key: &Sess
     });
 }
 
-/// BLOCKING (one `zmx list`, a process scan every `AGENT_CHECK_EVERY_MS`, SQLite).
-fn tick(state: &AppState) -> Vec<HealDue> {
+/// BLOCKING (one `zmx list` when candidates exist, a process scan every `AGENT_CHECK_EVERY_MS`,
+/// SQLite only when presentation revision / running rows change or heal attention updates).
+fn tick(state: &AppState, cache: &mut SelfHealTickCache) -> Vec<HealDue> {
     if heal::server_stopping() {
         return Vec::new();
     }
-    let Ok(db) = open_gxserver_database(&state.paths) else {
-        return Vec::new();
-    };
-    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let Ok(sessions) = repository.running_sessions() else {
-        return Vec::new();
-    };
-    // No reading, no judgment: a failed `zmx list` must never read as every daemon gone.
-    let Ok(live) = read_cached_zmx_existing_session_names() else {
-        return Vec::new();
-    };
+    let db_path = state.paths.state_db_file.to_string_lossy().to_string();
+    let db_stamp = crate::presentation::DbFileStamp::read(&db_path);
+    let presentation_changes = state.event_hub.presentation_change_count();
+    let sessions_write_gen = crate::domain::sessions_write_generation();
+    let presentation_rev_gen = crate::presentation::presentation_revision_write_generation();
+
+    let mut db = None;
+    let fast_hit = cache.initialized
+        && cache.db_path == db_path
+        && cache.server_id == state.metadata.server_id
+        && cache.db_stamp == db_stamp
+        && cache.presentation_changes == presentation_changes
+        && cache.sessions_write_gen == sessions_write_gen
+        && cache.presentation_rev_gen == presentation_rev_gen;
+
+    if !fast_hit {
+        let Ok(conn) = open_gxserver_database(&state.paths) else {
+            return Vec::new();
+        };
+        let Ok(presentation_revision) = crate::presentation::read_presentation_revision(&conn)
+        else {
+            return Vec::new();
+        };
+        let running_index_stamp = crate::domain::running_sessions_index_stamp(&conn);
+        let revision_hit = cache.initialized
+            && cache.db_path == db_path
+            && cache.server_id == state.metadata.server_id
+            && cache.presentation_revision == presentation_revision
+            && cache.sessions_write_gen == sessions_write_gen
+            && cache.running_index_stamp == running_index_stamp;
+        if revision_hit {
+            cache.db_stamp = db_stamp;
+            cache.presentation_changes = presentation_changes;
+            cache.presentation_rev_gen = presentation_rev_gen;
+        } else {
+            let Ok((candidates, by_key)) = load_heal_candidates(&conn) else {
+                return Vec::new();
+            };
+            cache.db_path = db_path;
+            cache.server_id = state.metadata.server_id.clone();
+            cache.db_stamp = db_stamp;
+            cache.presentation_changes = presentation_changes;
+            cache.sessions_write_gen = sessions_write_gen;
+            cache.presentation_rev_gen = presentation_rev_gen;
+            cache.presentation_revision = presentation_revision;
+            cache.running_index_stamp = running_index_stamp;
+            cache.candidates = candidates;
+            cache.by_key = by_key;
+            cache.initialized = true;
+        }
+        db = Some(conn);
+    }
+
     let now = now_ms();
     let now_iso = crate::presentation::now_iso();
-    let candidates = sessions
+    let candidates = cache
+        .candidates
         .iter()
-        .filter_map(|session| {
-            let (key, zmx_name) = heal_candidate(session)?;
+        .filter(|candidate| {
+            !crate::agents::draft_agent_switch_in_progress(&candidate.key.0, &candidate.key.1)
+        })
+        .map(|candidate| {
             let working = matches!(
-                crate::presentation::presentation_activity(session, &now_iso).as_str(),
+                crate::presentation::presentation_activity(&candidate.session, &now_iso).as_str(),
                 "working" | "attention"
             );
-            Some((key, zmx_name, working))
+            (candidate.key.clone(), candidate.zmx_name.clone(), working)
         })
         .collect::<Vec<_>>();
-    let alive = candidates
-        .iter()
-        .filter(|(_, zmx_name, _)| live.contains(zmx_name))
-        .map(|(key, _, _)| key.clone())
-        .collect::<Vec<_>>();
-    let check = heal::agent_check_due(&alive, now);
-    let agents = if check.is_empty() {
-        None
+
+    let sightings = if candidates.is_empty() {
+        Vec::new()
     } else {
-        let names = candidates
+        // No reading, no judgment: a failed `zmx list` must never read as every daemon gone.
+        let Ok(live) = read_cached_zmx_existing_session_names() else {
+            return Vec::new();
+        };
+        let alive = candidates
             .iter()
-            .filter(|(key, _, _)| check.contains(key))
-            .map(|(_, zmx_name, _)| zmx_name.clone())
+            .filter(|(_, zmx_name, _)| live.contains(zmx_name))
+            .map(|(key, _, _)| key.clone())
             .collect::<Vec<_>>();
-        read_cached_zmx_session_process_identities(&names, &state.paths.home_dir).ok()
-    };
-    probe_working_sessions_without_agent(
-        state,
-        &sessions,
-        &candidates,
-        &live,
-        &check,
-        agents.as_ref(),
-    );
-    let sightings = candidates
-        .into_iter()
-        .map(|(key, zmx_name, working)| {
-            let session = sessions.iter().find(|s| {
-                text_field(s, "projectId").as_deref() == Some(key.0.as_str())
-                    && text_field(s, "sessionId").as_deref() == Some(key.1.as_str())
-            });
-            let zmx_alive = live.contains(&zmx_name);
-            if zmx_alive && session.is_some_and(crate::acp::session_is_acp) {
-                let session = session.expect("checked is_some_and");
-                // A Native turn held on an approval is still a turn: if its host dies there, the
-                // turn is cut off like a running one (`record_agent_restarted_mid_turn`).
-                let working =
-                    working || crate::session_approval::session_awaits_approval(session, &now_iso);
-                if crate::acp::channel::live(&key.0, &key.1, "send").is_some() {
+        let check = heal::agent_check_due(&alive, now);
+        let check_set: HashSet<&SessionKey> = check.iter().collect();
+        let agents = if check.is_empty() {
+            None
+        } else {
+            let names = candidates
+                .iter()
+                .filter(|(key, _, _)| check_set.contains(key))
+                .map(|(_, zmx_name, _)| zmx_name.clone())
+                .collect::<Vec<_>>();
+            read_cached_zmx_session_process_identities(&names, &state.paths.home_dir).ok()
+        };
+        probe_working_sessions_without_agent(
+            state,
+            &cache.candidates,
+            &cache.by_key,
+            &candidates,
+            &live,
+            &check_set,
+            agents.as_ref(),
+        );
+        candidates
+            .into_iter()
+            .map(|(key, zmx_name, working)| {
+                let session = cache
+                    .by_key
+                    .get(&key)
+                    .map(|&idx| &cache.candidates[idx].session);
+                let zmx_alive = live.contains(&zmx_name);
+                if zmx_alive && session.is_some_and(crate::acp::session_is_acp) {
+                    let session = session.expect("checked is_some_and");
+                    // A Native turn held on an approval is still a turn: if its host dies there, the
+                    // turn is cut off like a running one (`record_agent_restarted_mid_turn`).
+                    let working = working
+                        || crate::session_approval::session_awaits_approval(session, &now_iso);
+                    if crate::acp::channel::live(&key.0, &key.1, "send").is_some() {
+                        return Sighting {
+                            daemon_alive: true,
+                            agent_running: Some(true),
+                            working,
+                            key,
+                        };
+                    }
+                    if acp_host_exited_in_live_daemon(state, session, &key, &zmx_name) {
+                        clear_dead_acp_working_activity(state, session, &key);
+                        return Sighting {
+                            daemon_alive: false,
+                            agent_running: Some(false),
+                            working,
+                            key,
+                        };
+                    }
+                    // Host is still booting or undergoing an intentional account/mode switch.
                     return Sighting {
                         daemon_alive: true,
                         agent_running: Some(true),
@@ -379,39 +698,53 @@ fn tick(state: &AppState) -> Vec<HealDue> {
                         key,
                     };
                 }
-                if acp_host_exited_in_live_daemon(state, session, &key, &zmx_name) {
-                    clear_dead_acp_working_activity(state, session, &key);
-                    return Sighting {
-                        daemon_alive: false,
-                        agent_running: Some(false),
-                        working,
-                        key,
-                    };
-                }
-                // Host is still booting or undergoing an intentional account/mode switch.
-                return Sighting {
-                    daemon_alive: true,
-                    agent_running: Some(true),
+                Sighting {
+                    daemon_alive: zmx_alive,
+                    agent_running: agents
+                        .as_ref()
+                        .filter(|_| check_set.contains(&key))
+                        .map(|agents| agents.contains_key(&zmx_name)),
                     working,
                     key,
-                };
-            }
-            Sighting {
-                daemon_alive: zmx_alive,
-                agent_running: agents
-                    .as_ref()
-                    .filter(|_| check.contains(&key))
-                    .map(|agents| agents.contains_key(&zmx_name)),
-                working,
-                key,
-            }
-        })
-        .collect();
+                }
+            })
+            .collect()
+    };
+
     let outcome = heal::observe(sightings, now);
+    let gave_up_now = heal::gave_up_sessions();
     for (key, reason) in outcome.gave_up {
-        gave_up(state, &db, &key, &reason);
+        cache.pending_gave_up.insert(key, (now, reason));
     }
-    publish_attention(state, &db, &repository);
+    // Discard any deferred give-up whose episode ended (e.g. session recovered or left `running`)
+    // or was superseded by a newer give-up episode before SQLite became available.
+    cache
+        .pending_gave_up
+        .retain(|key, (gave_up_at, _)| gave_up_now.get(key) == Some(gave_up_at));
+    if !cache.pending_gave_up.is_empty() {
+        if db.is_none() {
+            db = open_gxserver_database(&state.paths).ok();
+        }
+        if let Some(conn) = db.as_ref() {
+            for (key, (_, reason)) in std::mem::take(&mut cache.pending_gave_up) {
+                gave_up(state, conn, &key, &reason);
+            }
+        }
+    }
+    if !gave_up_now.is_empty() || cache.had_active_heal_notice {
+        if !gave_up_now.is_empty() {
+            cache.had_active_heal_notice = true;
+        }
+        if db.is_none() {
+            db = open_gxserver_database(&state.paths).ok();
+        }
+        if let Some(conn) = db.as_ref() {
+            let has_active = !gave_up_now.is_empty();
+            let repository = DomainRepository::new(conn, state.metadata.server_id.as_str());
+            publish_attention(state, conn, &repository, gave_up_now);
+            cache.had_active_heal_notice = has_active;
+        }
+    }
     outcome.heals
 }
 
@@ -440,10 +773,11 @@ impl Drop for GoneProbeInFlight {
 /// only asks it to look.
 fn probe_working_sessions_without_agent(
     state: &AppState,
-    sessions: &[Value],
+    cached_candidates: &[CachedHealCandidate],
+    by_key: &HashMap<SessionKey, usize>,
     candidates: &[(SessionKey, String, bool)],
     live: &std::collections::HashSet<String>,
-    checked: &[SessionKey],
+    checked: &HashSet<&SessionKey>,
     agents: Option<&HashMap<String, crate::zmx::ZmxProcessIdentity>>,
 ) {
     let Some(agents) = agents else {
@@ -453,10 +787,7 @@ fn probe_working_sessions_without_agent(
         if !checked.contains(key) || !live.contains(zmx_name) || agents.contains_key(zmx_name) {
             continue;
         }
-        let Some(session) = sessions.iter().find(|session| {
-            text_field(session, "projectId").as_deref() == Some(key.0.as_str())
-                && text_field(session, "sessionId").as_deref() == Some(key.1.as_str())
-        }) else {
+        let Some(session) = by_key.get(key).map(|&idx| &cached_candidates[idx].session) else {
             continue;
         };
         // A stored card or queued messages count too: a killed agent's approval leaves the session
@@ -490,10 +821,11 @@ fn publish_attention(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
+    gave_up_now: HashMap<SessionKey, i64>,
 ) {
     let changes = coordinators::replace_session_quiet(
         QuietOwner::Heal,
-        heal::gave_up_sessions()
+        gave_up_now
             .into_iter()
             .map(|(key, at)| {
                 (

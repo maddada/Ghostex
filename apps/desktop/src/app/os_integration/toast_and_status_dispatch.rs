@@ -17,17 +17,8 @@ use std::collections::HashSet;
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
 
-use gpui::AppContext as _;
-use gpui::Bounds;
-use gpui::WindowBackgroundAppearance;
-use gpui::WindowBounds;
-use gpui::WindowKind;
-use gpui::WindowOptions;
-use gpui::point;
-use gpui::px;
-use gpui::size;
-
 use crate::app::helpers::*;
+use crate::app::model::GpuiAppModalKind;
 use crate::app::window::*;
 use crate::*;
 
@@ -46,13 +37,21 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |this, cx| {
                 // The epoch guard keeps an update-in-place (same toastId) from
                 // being dismissed by the superseded toast's timer.
-                if this
+                if !this
                     .app_toasts
                     .iter()
                     .any(|toast| toast.id == toast_id && toast.epoch == epoch)
                 {
-                    this.remove_gpui_app_toast(&toast_id, cx);
+                    return;
                 }
+                // A toast under the pointer waits (the Inbox's Undo toast, CDXC:Coordinators
+                // 2026-12-12 in gx-chat-core extras/inbox_pings.rs), then gets a little longer
+                // once the pointer leaves.
+                if this.hovered_app_toast_id.as_deref() == Some(toast_id.as_str()) {
+                    this.schedule_gpui_app_toast_auto_dismiss(toast_id.clone(), epoch, 1_500, cx);
+                    return;
+                }
+                this.remove_gpui_app_toast(&toast_id, cx);
             });
         })
         .detach();
@@ -79,96 +78,60 @@ impl GhostexGpuiApp {
                 self.app_notice_insert(notice, cx);
             }
         }
-        if self.app_toasts.is_empty() {
-            self.app_toast_window_height = px(0.0);
-            if let Some(handle) = self.app_toast_window.take() {
-                let _ = handle.update(cx, |_, toast_window, _| {
-                    toast_window.remove_window();
-                });
-            }
-            return;
+        // A removed card gets no pointer-leave event. Sidebar actions reuse one ID, so a stale
+        // hover would hold the next Undo open.
+        if self
+            .hovered_app_toast_id
+            .as_ref()
+            .is_some_and(|id| !self.app_toasts.iter().any(|toast| &toast.id == id))
+        {
+            self.hovered_app_toast_id = None;
         }
-        let Some(anchor) = self.app_toast_anchor else {
-            return;
-        };
-        let stack_height = px(gpui_app_toast_stack_height(&self.app_toasts));
-        let toasts = self.app_toasts.clone();
-        if let Some(handle) = self.app_toast_window {
-            if self.app_toast_window_height == stack_height {
-                let main_window_native_view = self.parent_ns_view;
-                let update_result = handle.update(cx, |toast_window_entity, toast_window, cx| {
-                    toast_window_entity.set_toasts(toasts.clone(), cx);
-                    ensure_gpui_child_window_visible_above_parent(
-                        toast_window,
-                        main_window_native_view,
-                    );
-                    toast_window.refresh();
-                });
-                if update_result.is_ok() {
-                    return;
-                }
-                self.app_toast_window = None;
-            } else {
-                // The popup is exact-sized and bottom-anchored; gpui windows can
-                // resize but not move, so a height change recreates the window at
-                // the new bottom-anchored bounds.
-                let _ = handle.update(cx, |_, toast_window, _| {
-                    toast_window.remove_window();
-                });
-                self.app_toast_window = None;
-            }
-        }
-        // The cards stay centred on the anchor: with the × on the left (macOS) the window's
-        // outset for it is on the cards' left (`GpuiAppToastWindow::render`).
-        let close_outset_on_left =
-            if crate::app::window::round_close_button::close_buttons_on_left() {
-                px(GPUI_APP_TOAST_CLOSE_OUTSET)
-            } else {
-                px(0.0)
-            };
-        let bounds = Bounds {
-            origin: point(
-                anchor.x - px(GPUI_APP_TOAST_WIDTH / 2.0) - close_outset_on_left,
-                anchor.y - stack_height - px(GPUI_APP_TOAST_BOTTOM_MARGIN),
-            ),
-            size: size(px(GPUI_APP_TOAST_WINDOW_WIDTH), stack_height),
-        };
-        let app = cx.entity().downgrade();
-        let main_window_native_view = self.parent_ns_view;
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            // The anchor is measured from the main window's frame.
-            display_id: self.main_window_popup_owner().display_for(bounds, cx),
-            focus: false,
-            // On macOS, GPUI orders a `show: true` PopUp in at NSPopUpMenuWindowLevel before the
-            // closure runs; the AppKit attachment orders it directly above the main window instead
-            // so a toast arriving in the background never flashes over another app.
-            show: !cfg!(target_os = "macos"),
-            kind: WindowKind::PopUp,
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            titlebar: None,
-            window_background: if crate::app::window::toast::toast_window_glass() {
-                WindowBackgroundAppearance::Blurred
-            } else {
-                WindowBackgroundAppearance::Transparent
-            },
-            ..Default::default()
-        };
-        self.app_toast_window = cx
-            .open_window(options, move |toast_window, cx| {
-                remove_gpui_app_toast_popup_window_chrome(toast_window, main_window_native_view);
-                cx.new(|_| GpuiAppToastWindow {
-                    app,
-                    toasts,
-                    hovered_toast_id: None,
-                    hovered_switch_button: None,
-                    blur_region: Vec::new(),
+        // A row anchor lasts as long as its toast.
+        self.app_toast_rows
+            .retain(|id, _| self.app_toasts.iter().any(|toast| &toast.id == id));
+        let (beside, main): (Vec<_>, Vec<_>) = self
+            .app_toasts
+            .iter()
+            .cloned()
+            .partition(|toast| self.app_toast_rows.contains_key(&toast.id));
+        GpuiAppToastWindow::sync_view(&mut self.row_toast_view, beside, cx);
+        GpuiAppToastWindow::sync_view(&mut self.app_toast_view, main, cx);
+    }
+
+    /// The window's toasts (window/toast/placement.rs): a chat list action's Undo beside its
+    /// sidebar row, the rest above the controls of the chat they came from or the focused chat,
+    /// or at the bottom centre with no chat on screen.
+    pub(crate) fn render_in_window_app_toasts(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
+        let sidebar_shown = !self.sidebar_collapsed || self.floating_reveal.panel.is_some();
+        let beside = self.row_toast_view.clone().map(|view| {
+            let row = sidebar_shown
+                .then(|| {
+                    let first = view.read(cx).toasts.first()?.id.clone();
+                    self.app_toast_rows.get(&first).cloned()
                 })
-            })
-            .ok();
-        self.app_toast_window_height = stack_height;
+                .flatten();
+            (view, row)
+        });
+        let mut chats: Vec<_> = self
+            .app_toast_view
+            .iter()
+            .flat_map(|view| view.read(cx).source_chats().collect::<Vec<_>>())
+            .collect();
+        if let Some(session_id) = self.focused_agents_or_companion_shell_session_id()
+            && self.agents_chat_mode_sessions.contains(&session_id)
+            && let Some(chat) = self.native_chat_views.get(&session_id)
+        {
+            chats.push(chat.clone());
+        }
+        chats.extend(self.native_chat_views.values().cloned());
+        ToastPlacement {
+            main: self.app_toast_view.clone(),
+            beside,
+            chats,
+            drawn_only: true,
+        }
+        .into_overlay()
     }
 
     pub(crate) fn dispatch_gpui_remote_machine_status(
@@ -195,6 +158,39 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         debug_assert!(gpui_remote_gxserver_status_state_is_known(state));
+        let had_connection = self
+            .remote_gxserver_connections
+            .contains_key(remote_machine_id);
+        let state_unchanged = self
+            .remote_machine_connect_states
+            .get(remote_machine_id)
+            .map(String::as_str)
+            == Some(state);
+        let trimmed_message = message.map(str::trim).filter(|message| !message.is_empty());
+        let message_unchanged = if let Some(msg) = trimmed_message {
+            self.remote_machine_status_messages
+                .get(remote_machine_id)
+                .map(String::as_str)
+                == Some(msg)
+        } else if state == GpuiRemoteGxserverConnectState::Connected.wire_status_state()
+            || gpui_remote_gxserver_status_state_is_connect_progress(state)
+        {
+            !self
+                .remote_machine_status_messages
+                .contains_key(remote_machine_id)
+        } else {
+            true
+        };
+        if state_unchanged
+            && message_unchanged
+            && !had_connection
+            && state != GpuiRemoteGxserverConnectState::Connected.wire_status_state()
+        {
+            // Repeated failure on a background reconnect retry: nothing visible changed, so skip
+            // the full sidebar rebuild and endpoint republish while still advancing the retry ladder.
+            self.remote_reconnect_on_status(remote_machine_id, state, cx);
+            return;
+        }
         if gpui_remote_gxserver_status_state_is_broken(state) {
             self.stop_gpui_remote_gxserver_connection(remote_machine_id);
         }
@@ -213,7 +209,7 @@ impl GhostexGpuiApp {
         // machine notice draw (gx_store/remote_clients.rs). A transition without a message leaves
         // the last failure's standing, but a new attempt or a connection clears it so a later
         // failure never explains itself with an earlier one's reason.
-        if let Some(message) = message.map(str::trim).filter(|message| !message.is_empty()) {
+        if let Some(message) = trimmed_message {
             self.remote_machine_status_messages
                 .insert(remote_machine_id.to_string(), message.to_string());
         } else if state == GpuiRemoteGxserverConnectState::Connected.wire_status_state()
@@ -222,7 +218,7 @@ impl GhostexGpuiApp {
             self.remote_machine_status_messages
                 .remove(remote_machine_id);
         }
-        // Settings > Remote counts connected machines on its Remote machines tab, and draws each
+        // Settings > Devices counts connected machines on its Remote machines tab, and draws each
         // failing machine's reason on its tile, so this goes out after the reason is updated.
         self.publish_remote_machine_connect_states(cx);
         // Every connect transition funnels through here, so this is also where the store learns
@@ -230,6 +226,7 @@ impl GhostexGpuiApp {
         // connected edge and is retired on every other one, which leaves the machine's rows on
         // screen as stale rather than dropping them.
         self.gx_store_sync_remote_clients(true, cx);
+        self.gx_store_poll_menu_host(true, cx);
         self.remote_reconnect_on_status(remote_machine_id, state, cx);
         if state == GpuiRemoteGxserverConnectState::Connected.wire_status_state() {
             self.note_gpui_remote_link_connected(remote_machine_id);
@@ -247,6 +244,41 @@ impl GhostexGpuiApp {
     ) {
         self.dispatch_open_gpui_app_modal_sidebar_state_payload(
             gpui_settings_action_status_message(action, available, message),
+            cx,
+        );
+    }
+
+    /// A setup step that failed: its plain reason, with Retry and Copy details (CDXC:Onboarding
+    /// 2026-12-08 in helpers/os_cli/setup_failure.rs). While the onboarding is open it shows the
+    /// card itself; otherwise it waits in the notice modal until the user answers it.
+    pub(crate) fn dispatch_gpui_setup_failure(
+        &mut self,
+        title: &str,
+        reason: &str,
+        details: Option<String>,
+        retry: Option<&'static str>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding) {
+            self.show_gpui_onboarding_setup_failure(title, reason, details, retry, cx);
+            return;
+        }
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                // One card per step: a second failure of the same step replaces the first.
+                id: format!("setup-failure:{}", retry.unwrap_or(title)),
+                level: GpuiAppToastLevel::Warning,
+                title: title.to_string(),
+                description: Some(reason.to_string()),
+                copy_text: details,
+                action: retry.map(|command| GpuiAppToastAction::RetrySetupStep {
+                    command: command.to_string(),
+                }),
+                loading: false,
+                persistent: true,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                epoch: 0,
+            },
             cx,
         );
     }
@@ -419,13 +451,24 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.dispatch_open_gpui_app_modal_sidebar_state_payload(status_message, cx);
-                this.dispatch_gpui_settings_action_status(
+                // The onboarding reads `details` and `retry` for its own failure card.
+                let mut status = gpui_settings_action_status_message(
                     result.action_id,
                     result.available,
                     result.message.as_str(),
-                    cx,
                 );
-                if toast {
+                status["details"] = serde_json::json!(result.details);
+                status["retry"] = serde_json::json!(result.retry);
+                this.dispatch_open_gpui_app_modal_sidebar_state_payload(status, cx);
+                if toast && !result.available {
+                    this.dispatch_gpui_setup_failure(
+                        result.toast_title,
+                        &result.message,
+                        result.details.clone(),
+                        result.retry,
+                        cx,
+                    );
+                } else if toast {
                     this.dispatch_gpui_app_modal_toast(
                         result.toast_level,
                         result.toast_title,

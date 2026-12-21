@@ -1,4 +1,4 @@
-//! What Fast Computer & Browser Use and SpaceO share about updates: the toast for Settings'
+//! What Fast Computer Use and SpaceO share about updates: the toast for Settings'
 //! explicit "check for updates" click, read from the refreshed `ghostexCliStatus`.
 
 /// CDXC:ManagedTools 2026-10-14 DECISION:

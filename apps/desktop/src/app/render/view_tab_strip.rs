@@ -51,6 +51,26 @@ pub(crate) fn view_tab_icon(path: &'static str, color: gpui::Hsla) -> impl IntoE
         .child(titlebar_svg_icon(path, size, color))
 }
 
+/// CDXC:Extensions 2026-12-10 DECISION:
+/// User: "i dont like the icon we show for this in the views tabs bar fam pls put mobile icon for this one and for all featured extensions if they are a view we shouldn't show piuzzle picec icon please!". An extension view's tab (and its drag ghost) draws the extension's own manifest icon, as the rail and the view picker already do; the puzzle glyph from `TitlebarMode::tab_icon` is only left for a view whose extension is not installed here.
+pub(crate) fn view_tab_artwork(
+    path: &'static str,
+    image: Option<std::sync::Arc<gpui::Image>>,
+    color: gpui::Hsla,
+) -> AnyElement {
+    match image {
+        Some(image) => div()
+            .size(px(WORKAREA_VIEW_TAB_ICON_SIZE))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .child(gpui::img(image).size(px(WORKAREA_VIEW_TAB_ICON_SIZE)))
+            .into_any_element(),
+        None => view_tab_icon(path, color).into_any_element(),
+    }
+}
+
 /// Where a tab sits in the drawn row, and how that changes the way it is drawn.
 #[derive(Clone, Copy)]
 pub(crate) struct ViewStripTabSlot {
@@ -184,6 +204,9 @@ impl GhostexGpuiApp {
                     .h_full()
                     .items_center()
                     .gap(px(WORKAREA_VIEW_TAB_GAP))
+                    // In a panel narrower than its tabs and buttons the row clips at its own edge,
+                    // so the `+` never draws over the buttons after it.
+                    .overflow_hidden()
                     .child(
                         h_flex()
                             .id("ghostex-gpui-view-tab-strip-tabs")
@@ -198,7 +221,9 @@ impl GhostexGpuiApp {
                     )
                     .map(|row| {
                         if entries.is_empty() {
-                            row.child(self.render_view_tab_strip_close_panel_button(cx))
+                            row.child(
+                                self.render_view_tab_strip_close_panel_button(in_panel_window, cx),
+                            )
                         } else {
                             row.child(self.render_view_tab_add_button(
                                 entries.len(),
@@ -260,6 +285,15 @@ impl GhostexGpuiApp {
             mode.is_project_editor_mode() && !self.project_editor_shell.is_mode_awake(mode);
         let drag_payload = DraggedViewTab { mode };
         let preview_icon = mode.tab_icon();
+        let extension_image = match mode {
+            TitlebarMode::Extension(id) => self
+                .extensions_snapshot
+                .installed
+                .get(id.as_str())
+                .map(|extension| extension.icon_image.clone()),
+            _ => None,
+        };
+        let preview_image = extension_image.clone();
         let preview_label = label.clone();
         // CDXC:Hotkeys 2026-09-09 DECISION:
         // User: hovering a titlebar view shows only its shortcut at its current position, including after reordering.
@@ -327,6 +361,7 @@ impl GhostexGpuiApp {
             .on_drag(drag_payload, move |_dragged, _offset, _window, cx| {
                 cx.new(|_| ViewTabDragPreview {
                     icon: preview_icon,
+                    image: preview_image.clone(),
                     label: preview_label.clone(),
                 })
             })
@@ -338,8 +373,9 @@ impl GhostexGpuiApp {
                     },
                 )
             })
-            .child(view_tab_icon(
+            .child(view_tab_artwork(
                 mode.tab_icon(),
+                extension_image,
                 if is_active {
                     titlebar_active_text_color()
                 } else {
@@ -487,7 +523,7 @@ impl GhostexGpuiApp {
             .size(px(WORKAREA_VIEW_TAB_CLOSE_SIZE))
             .items_center()
             .justify_center()
-            .rounded(px(4.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .cursor_default()
             .when(!is_active, |this| {
                 this.opacity(0.0)
@@ -671,9 +707,14 @@ impl GhostexGpuiApp {
     /// corner. The picker filling the panel already opens a view, so the `+` is not needed there.
     fn render_view_tab_strip_close_panel_button(
         &self,
+        in_panel_window: bool,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
-        let tooltip = titlebar_tooltip_label("Close side panel", "toggleViewPanel");
+        let tooltip = if in_panel_window {
+            titlebar_tooltip_label("Close side panel window", "popOutSidePanel")
+        } else {
+            titlebar_tooltip_label("Close side panel", "toggleViewPanel")
+        };
         Self::render_view_tab_strip_icon_button(
             "ghostex-gpui-view-tab-close-panel",
             TITLEBAR_ICON_X,
@@ -682,10 +723,16 @@ impl GhostexGpuiApp {
         )
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+            cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
-                this.close_view_panel(cx);
+                if in_panel_window {
+                    // The pop-out always draws the picker without a view. Let its owner
+                    // close this project's window just as Bring Back does.
+                    this.toggle_side_panel_popped_out(cx);
+                } else {
+                    this.close_view_panel(cx);
+                }
             }),
         )
         .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {

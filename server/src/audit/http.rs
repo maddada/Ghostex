@@ -1,4 +1,4 @@
-//! `/api/securityLog`: the newest entries and the chain check, for Settings > Security and
+//! `/api/securityLog`: the newest entries and the chain check, for Settings > Permissions and
 //! `ghostex security log`.
 
 use axum::http::StatusCode;
@@ -43,7 +43,7 @@ pub(crate) async fn handle_security_log_http(
             StatusCode::INTERNAL_SERVER_ERROR,
             rpc_error(
                 "internalError",
-                format!("The security log could not be read: {error}"),
+                format!("The activity log could not be read: {error}"),
                 Some(request_id),
             ),
         ),

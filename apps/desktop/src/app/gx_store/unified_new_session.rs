@@ -74,6 +74,15 @@ impl GhostexGpuiApp {
     /// Hub), else this computer's No project ([`no_project_row`]), else the active project or the
     /// first non-hidden local project.
     pub(crate) fn gx_store_new_session_default_group_id(&self) -> Option<String> {
+        self.new_session_group(false)
+    }
+
+    /// A saved login belongs to this computer even when Settings opened over a remote chat.
+    pub(crate) fn local_account_launch_group(&self) -> Option<String> {
+        self.new_session_group(true)
+    }
+
+    fn new_session_group(&self, local_only: bool) -> Option<String> {
         let presentation = self.gx_store.core.presentation();
         let is_hidden_system_project = |project: &ProjectKey| {
             project.project_id == ghostex_gx_core::QUICK_AUTOMATIONS_PROJECT_ID
@@ -89,7 +98,7 @@ impl GhostexGpuiApp {
         };
         if let Some(session) = self.gx_store.core.focus().focused_session.as_ref() {
             let project = session.project_key();
-            if !is_hidden_system_project(&project) {
+            if (!local_only || project.machine.is_local()) && !is_hidden_system_project(&project) {
                 return Some(project.to_sidebar_group_id());
             }
         }
@@ -99,6 +108,7 @@ impl GhostexGpuiApp {
             }
         }
         if let Some(project) = self.gx_store.core.focus().active_project.as_ref()
+            && (!local_only || project.machine.is_local())
             && !is_hidden_system_project(project)
         {
             return Some(project.to_sidebar_group_id());
@@ -176,6 +186,12 @@ impl GhostexGpuiApp {
                                 .worktree
                                 .as_ref()
                                 .and_then(|worktree| worktree.get("parentProjectPath"))
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
+                            worktree_branch: project
+                                .worktree
+                                .as_ref()
+                                .and_then(|worktree| worktree.get("branch"))
                                 .and_then(Value::as_str)
                                 .map(str::to_string),
                             has_sessions: with_sessions.contains_key(project.project_id.as_str()),
@@ -396,11 +412,11 @@ impl GhostexGpuiApp {
             cx,
         );
         let menu_host = self.gx_store_menu_host();
-        let place = ghostex_gx_core::AgentChoicePlace {
-            project: Some(machine.project_id.clone()),
-            ..Default::default()
-        };
+        let place = ProjectKey::parse_sidebar_group_id(&group_id)
+            .map(|project| self.gx_store_project_agent_choice_place(&project))
+            .unwrap_or_default();
         let primary_id = menu_host
+            .for_group(&group_id)
             .primary_agent_at(&place)
             .map(|agent| agent.agent_id.clone());
         let mut command = json!({
@@ -424,10 +440,9 @@ impl GhostexGpuiApp {
         let machine = choice.selected_machine()?;
         let group_id = group_id_of(&machine.machine_id, &machine.project_id);
         let menu_host = self.gx_store_menu_host();
-        let place = ghostex_gx_core::AgentChoicePlace {
-            project: Some(machine.project_id.clone()),
-            ..Default::default()
-        };
+        let place = ProjectKey::parse_sidebar_group_id(&group_id)
+            .map(|project| self.gx_store_project_agent_choice_place(&project))
+            .unwrap_or_default();
         let items = ghostex_gx_core::agent_launcher_items(&group_id, &place, &menu_host);
         Some(ghostex_gx_core::menu_to_json(&items))
     }
@@ -487,6 +502,7 @@ impl GhostexGpuiApp {
                 label,
                 project_id: home.project_id.clone(),
                 connected,
+                worktrees: Vec::new(),
             });
         }
         if machines.is_empty() {
@@ -825,6 +841,7 @@ impl GhostexGpuiApp {
             params["promoteCoordinator"] = json!({
                 "forDraft": true,
                 "skillOnlyStart": send.skill_only_start,
+                "control": send.coordinator_control,
             });
         }
         let machine_id = send.target.machine_id.clone();
@@ -1046,9 +1063,30 @@ impl GhostexGpuiApp {
                         "goal": "",
                         "forDraft": true,
                         "skillOnlyStart": send.skill_only_start,
+                        "control": send.coordinator_control,
                     });
-                    let _ =
-                        super::rpc::gx_rpc(None, "/api/promoteCoordinator", promote_params).await;
+                    if super::rpc::gx_rpc(None, "/api/promoteCoordinator", promote_params)
+                        .await
+                        .is_err()
+                    {
+                        let _ = this.update(cx, |this, cx| {
+                            view.update(cx, |chat, cx| {
+                                chat.restore_failed_pending_send(
+                                    &send.send_request_id,
+                                    &send.original_draft,
+                                    true,
+                                    cx,
+                                )
+                            });
+                            this.gx_store_create_toast(
+                                "warning",
+                                "Could not start coordinator",
+                                Some("The computer did not accept the coordinator settings."),
+                                cx,
+                            );
+                        });
+                        return;
+                    }
                 }
                 let _ = this.update(cx, |this, cx| {
                     this.gx_store_remember_new_session_keep_space(
@@ -1140,6 +1178,7 @@ impl GhostexGpuiApp {
                         "goal": "",
                         "forDraft": true,
                         "skillOnlyStart": send.skill_only_start,
+                        "control": send.coordinator_control,
                     });
                     let promote_task = this.update(cx, |this, cx| {
                         this.start_gpui_remote_sidebar_rpc(
@@ -1151,8 +1190,15 @@ impl GhostexGpuiApp {
                             cx,
                         )
                     });
-                    if let Ok(promote_task) = promote_task {
-                        let _ = promote_task.await;
+                    let promoted=match promote_task{
+                        Ok(task)=>task.await.is_ok(),Err(_)=>false
+                    };
+                    if !promoted{
+                        let _=this.update(cx,|this,cx|{
+                            view.update(cx,|chat,cx|chat.restore_failed_pending_send(&send.send_request_id,&send.original_draft,true,cx));
+                            this.gx_store_create_toast("warning","Could not start coordinator",Some("The computer did not accept the coordinator settings."),cx);
+                        });
+                        return;
                     }
                 }
                 let _ = this.update(cx, |this, cx| {
@@ -1209,26 +1255,17 @@ impl GhostexGpuiApp {
     }
 }
 
-/// Whether a `/api/moveDraftSession` failure means the server predates in-place draft moves (HTTP
-/// 404 or unknown/unsupported operation), so the client should fall back to create + close.
+/// CDXC:Drafts 2026-12-21 WHY: Only a missing method means the server predates moves.
+/// A conflict, missing project or interrupted response must not create a second draft
+/// and send on its default model (#2001). The phone's draftProjectChoices.ts matches.
 fn is_move_draft_unsupported_error(code: Option<&str>, message: &str) -> bool {
-    if matches!(
+    matches!(
         code,
-        Some("notFound" | "unsupportedOperation" | "unknownEndpoint" | "conflict")
-    ) {
-        return true;
-    }
-    let trimmed = message.trim();
-    if trimmed.is_empty() || trimmed == "{}" {
-        return true;
-    }
-    let lower = trimmed.to_lowercase();
-    lower.contains("404")
-        || lower.contains("not found")
-        || lower.contains("unknown endpoint")
-        || lower.contains("unsupported")
-        || lower.contains("not allowed")
-        || lower.contains("rejected the request")
+        Some("unsupportedOperation" | "unknownEndpoint" | "unsupportedClient")
+    ) || message
+        .to_ascii_lowercase()
+        .contains("no gxserver endpoint for post /api/movedraftsession")
+        || message.to_ascii_lowercase().contains("unknown endpoint")
 }
 
 #[cfg(test)]

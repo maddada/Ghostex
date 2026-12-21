@@ -73,6 +73,12 @@ pub(super) struct Live {
     /// When `tools/list` was last tried, so a Composio outage isn't retried on every read.
     pub(super) list_attempted_at: Option<std::time::Instant>,
     pub(super) background_refresh_running: bool,
+    /// `connected` came from Composio's own list in this process (a refresh or a recheck), so the
+    /// remembered apps no longer fill in for it.
+    pub(super) connections_known: bool,
+    /// When the connected apps were last asked about, so a burst of reads asks Composio once.
+    pub(super) connections_checked_at: Option<std::time::Instant>,
+    pub(super) connections_check_running: bool,
 }
 
 /// The live state of every workspace, for one gxserver root (a different root starts clean).
@@ -224,6 +230,7 @@ fn ensure_discovery(
         return Ok(discovery.clone());
     }
     let discovery = oauth::discover(
+        "Composio",
         MCP_URL,
         challenge.and_then(|challenge| challenge.resource_metadata_url.as_deref()),
     )?;
@@ -253,8 +260,14 @@ fn renew(
         Ok(discovery) => discovery,
         Err(error) => return Ok(Renewal::Unavailable(error)),
     };
-    let resource = oauth::select_resource(MCP_URL, &discovery)?;
-    match oauth::refresh_tokens(&discovery, &client, &refresh_token, resource.as_deref()) {
+    let resource = oauth::select_resource("Composio", MCP_URL, &discovery)?;
+    match oauth::refresh_tokens(
+        "Composio",
+        &discovery,
+        &client,
+        &refresh_token,
+        resource.as_deref(),
+    ) {
         Ok(tokens) => {
             stored.tokens = Some(tokens);
             save(paths, workspace, stored)?;
@@ -285,7 +298,7 @@ fn start_authorization(
 ) -> Result<String, String> {
     let discovery = ensure_discovery(paths, workspace, stored, Some(challenge))?;
     let scope = oauth::resolve_scope(challenge.scope.as_deref(), &discovery);
-    let resource = oauth::select_resource(MCP_URL, &discovery)?;
+    let resource = oauth::select_resource("Composio", MCP_URL, &discovery)?;
     let client = match &stored.client {
         Some(client)
             if client.redirect_uris.is_empty()
@@ -294,13 +307,20 @@ fn start_authorization(
             client.clone()
         }
         _ => {
-            let client = oauth::register_client(&discovery, redirect_uri, scope.as_deref())?;
+            let client = oauth::register_client(
+                "Composio",
+                &discovery,
+                redirect_uri,
+                scope.as_deref(),
+                false,
+            )?;
             stored.client = Some(client.clone());
             client
         }
     };
     let state = oauth::random_token();
     let (url, verifier) = oauth::authorization_url(
+        "Composio",
         &discovery,
         &client,
         redirect_uri,
@@ -416,8 +436,9 @@ pub(super) fn finish(
             return Err(STALE_LINK.to_string());
         }
         let discovery = ensure_discovery(paths, workspace, &mut stored, None)?;
-        let resource = oauth::select_resource(MCP_URL, &discovery)?;
+        let resource = oauth::select_resource("Composio", MCP_URL, &discovery)?;
         let tokens = oauth::exchange_code(
+            "Composio",
             &discovery,
             &client,
             code,

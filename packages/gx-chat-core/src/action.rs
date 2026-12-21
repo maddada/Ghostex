@@ -87,6 +87,9 @@ action_kinds! {
     CoordinatorBoardAnswer => "coordinatorBoardAnswer",
     JumpToWorkCard => "jumpToWorkCard",
     LoadPageQuestionCounts => "loadPageQuestionCounts",
+    PageSubmitPending => "pageSubmitPending",
+    PageSubmitSettled => "pageSubmitSettled",
+    PageSubmitFailed => "pageSubmitFailed",
     SnoozeWorkAsk => "snoozeWorkAsk",
     SetWorkTopic => "setWorkTopic",
     UnsnoozeWorkAsk => "unsnoozeWorkAsk",
@@ -101,6 +104,10 @@ action_kinds! {
     ShowWorkDock => "showWorkDock",
     InsertBoardReference => "insertBoardReference",
     ToggleAutopilot => "toggleAutopilot",
+    // Chat extensions (extras/chat_extensions.rs): an Extensions pill row, a slot's answer, Undo.
+    RunChatExtensionAction => "runChatExtensionAction",
+    ApplyChatExtensionEffects => "applyChatExtensionEffects",
+    UndoChatExtension => "undoChatExtension",
     LeaveAutopilotCard => "leaveAutopilotCard",
     ToggleBoost => "toggleBoost",
     SetBoostTab => "setBoostTab",
@@ -108,7 +115,8 @@ action_kinds! {
     SaveAsBoost => "saveAsBoost",
     DismissBoostHint => "dismissBoostHint",
     DismissNativeSwitchOffer => "dismissNativeSwitchOffer",
-    DismissCoordinatorQuality => "dismissCoordinatorQuality",
+    SetCoordinatorQualityCollapsed => "setCoordinatorQualityCollapsed",
+    SetGbotDeskOpen => "setGbotDeskOpen",
     SetCollabGuest => "setCollabGuest",
     ResolveCollabMessage => "resolveCollabMessage",
     ToggleBackgroundTasks => "toggleBackgroundTasks",
@@ -194,6 +202,8 @@ action_kinds! {
 
     // The queue.
     RetryQueue => "retryQueue",
+    // Pause or Resume a queued row (`paused` true or false).
+    PauseQueue => "pauseQueue",
     RemoveQueue => "removeQueue",
     TakeBackQueued => "takeBackQueued",
     // A new coordinator's first message card (composer/first_message.rs).
@@ -235,6 +245,7 @@ action_kinds! {
     MarkPagesSeen => "markPagesSeen",
     MarkAllInboxRead => "markAllInboxRead",
     UndoMarkAllInboxRead => "undoMarkAllInboxRead",
+    MarkInboxUnread => "markInboxUnread",
     QuestionRestore => "questionRestore",
     PageOpened => "pageOpened",
     QuestionsReply => "questionsReply",
@@ -331,6 +342,7 @@ action_kinds! {
     SessionDetailsList => "sessionDetailsList",
     SessionDetailsStop => "sessionDetailsStop",
     SessionDetailsOpen => "sessionDetailsOpen",
+    SessionDetailsReloadConnectors => "sessionDetailsReloadConnectors",
     // Stop all running background work for this session (Background pill menu).
     StopBackgroundWork => "stopBackgroundWork",
 

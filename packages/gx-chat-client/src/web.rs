@@ -12,7 +12,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use web_sys::{MessageEvent, WebSocket};
 
-use crate::wire::{self, Endpoint, Followers, Inbound};
+use crate::wire::{self, Endpoint, FollowerState, Followers, Inbound};
 
 /// Where the socket hands what it read. It is called from the socket's own event, never from
 /// inside a [`ChatStreams`] call, so it may call back into [`ChatStreams`].
@@ -41,6 +41,9 @@ impl ChatStreams {
             state.endpoint = endpoint;
             if moved {
                 state.attempts = 0;
+                for follower in state.followers.values_mut() {
+                    follower.position = None;
+                }
                 state.disconnect();
             }
             moved
@@ -56,9 +59,20 @@ impl ChatStreams {
         let key = (project_id.to_string(), session_id.to_string());
         let idle = {
             let mut state = machine.borrow_mut();
-            let fresh = state.followers.insert(key.clone(), limit).is_none();
+            let fresh = match state.followers.get_mut(&key) {
+                Some(follower) => {
+                    follower.limit = limit;
+                    false
+                }
+                None => {
+                    state
+                        .followers
+                        .insert(key.clone(), FollowerState::new(limit));
+                    true
+                }
+            };
             if fresh && state.open {
-                state.send(&wire::subscribe_message(&key, limit));
+                state.send(&wire::subscribe_message(&key, limit, None, true));
             }
             state.socket.is_none() && state.retry.is_none()
         };
@@ -72,11 +86,22 @@ impl ChatStreams {
         let Some(machine) = self.machines.get(machine_id) else {
             return;
         };
-        let state = machine.borrow();
+        let mut state = machine.borrow_mut();
         let key = (project_id.to_string(), session_id.to_string());
-        if let (true, Some(limit)) = (state.open, state.followers.get(&key).copied()) {
-            state.send(&wire::subscribe_message(&key, limit));
+        let limit = state.followers.get_mut(&key).map(|follower| {
+            follower.position = None;
+            follower.limit
+        });
+        if let (true, Some(limit)) = (state.open, limit) {
+            state.send(&wire::subscribe_message(&key, limit, None, true));
         }
+    }
+
+    /// Whether `machine_id`'s chat WebSocket is currently open and serving subscriptions.
+    pub fn is_connected(&self, machine_id: &str) -> bool {
+        self.machines
+            .get(machine_id)
+            .is_some_and(|machine| machine.borrow().open)
     }
 
     /// Stops following a conversation. The socket closes with its last follower.
@@ -107,6 +132,7 @@ impl ChatStreams {
                     sink,
                     endpoint: Endpoint::default(),
                     followers: Followers::new(),
+                    catalog_revision: None,
                     socket: None,
                     open: false,
                     retry: None,
@@ -131,6 +157,7 @@ struct Machine {
     sink: InboundSink,
     endpoint: Endpoint,
     followers: Followers,
+    catalog_revision: Option<String>,
     socket: Option<WebSocket>,
     open: bool,
     /// The pending reconnect's `setTimeout` handle.
@@ -174,7 +201,12 @@ fn connect(machine: &Rc<RefCell<Machine>>) {
     if state.followers.is_empty() || !state.endpoint.usable() || state.socket.is_some() {
         return;
     }
-    let Some(url) = wire::events_url(&state.endpoint.base_url) else {
+    let Some(url) = wire::events_url_with_options(
+        &state.endpoint.base_url,
+        false,
+        state.catalog_revision.as_deref(),
+        true,
+    ) else {
         return;
     };
     let url = format!(
@@ -204,7 +236,9 @@ fn connect(machine: &Rc<RefCell<Machine>>) {
             let messages: Vec<String> = state
                 .followers
                 .iter()
-                .map(|(key, limit)| wire::subscribe_message(key, *limit))
+                .map(|(key, follower)| {
+                    wire::subscribe_message(key, follower.limit, follower.position.clone(), true)
+                })
                 .collect();
             for message in messages {
                 state.send(&message);
@@ -223,15 +257,23 @@ fn connect(machine: &Rc<RefCell<Machine>>) {
                 return;
             };
             // The borrow ends before the sink runs: the host may follow or unfollow from it.
-            let (inbound, sink) = {
-                let state = machine.borrow();
-                (
-                    wire::route(&state.machine_id, &text, &state.followers),
-                    state.sink.clone(),
-                )
+            let (inbound, catalog_revision, sink) = {
+                let mut state = machine.borrow_mut();
+                let routed = wire::route_with_revision(&state.machine_id, &text, &state.followers);
+                let (inbound, catalog_revision) = match routed {
+                    Some(routed) => (Some(routed.inbound), routed.catalog_revision),
+                    None => (None, None),
+                };
+                if let Some(update) = inbound.as_ref().and_then(wire::position_update) {
+                    wire::apply_position_update(&mut state.followers, update);
+                }
+                (inbound, catalog_revision, state.sink.clone())
             };
             if let Some(inbound) = inbound {
                 sink(inbound);
+                if let Some(revision) = catalog_revision {
+                    machine.borrow_mut().catalog_revision = Some(revision);
+                }
             }
         }
     });

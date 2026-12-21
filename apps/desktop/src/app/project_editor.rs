@@ -229,16 +229,42 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn start_prompt_editor_daemon_polling(&mut self, cx: &mut gpui::Context<Self>) {
-        // The standalone GhostexEditor daemon is opened by terminal-side
-        // Ctrl+G, so this shell only learns about open editor windows by
-        // asking the daemon socket. Only `openCount > 0` is stored; session
-        // titles, paths, and draft content never enter the shell.
-        //
+        // The standalone GhostexEditor daemon is opened by terminal-side Ctrl+G. Only
+        // `openCount > 0` is stored; session titles, paths, and draft content never enter the
+        // shell.
+        #[cfg(unix)]
+        {
+            use futures::StreamExt as _;
+            let mut updates = gpui_ghostex_editor_daemon_subscribe_open_count();
+            cx.spawn(async move |this, cx| {
+                while let Some(open) = updates.next().await {
+                    if this
+                        .update(cx, |this, cx| {
+                            if this.prompt_editor_daemon_open != open {
+                                this.prompt_editor_daemon_open = open;
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            return;
+        }
         // CDXC:PromptEditor 2026-10-23 WHY: the answer only decides whether the work area header
         // shows the Prompt Editor button, which nobody sees in a minimized or covered window, so
         // that window does not ask; the first poll after it is shown again brings the button up
         // to date.
+        #[cfg(not(unix))]
         cx.spawn(async move |this, cx| {
+            #[cfg(target_os = "windows")]
+            const WINDOWS_EDITOR_DAEMON_IDLE_SHUTDOWN: std::time::Duration =
+                std::time::Duration::from_secs(300);
+            #[cfg(target_os = "windows")]
+            let mut idle_since: Option<std::time::Instant> = None;
             loop {
                 let Ok(main_window) = this.read_with(cx, |this, _| this.main_window_handle) else {
                     break;
@@ -255,10 +281,24 @@ impl GhostexGpuiApp {
                         .await;
                     continue;
                 }
-                let open = cx
+                let open_count = cx
                     .background_executor()
-                    .spawn(async move { gpui_ghostex_editor_daemon_open_count() > 0 })
+                    .spawn(async move { gpui_ghostex_editor_daemon_ping_open_count() })
                     .await;
+                #[cfg(target_os = "windows")]
+                match open_count {
+                    Some(0) => {
+                        let since = idle_since.get_or_insert_with(std::time::Instant::now);
+                        if since.elapsed() >= WINDOWS_EDITOR_DAEMON_IDLE_SHUTDOWN {
+                            cx.background_executor()
+                                .spawn(async { gpui_shutdown_idle_ghostex_editor_daemon() })
+                                .await;
+                            idle_since = None;
+                        }
+                    }
+                    _ => idle_since = None,
+                }
+                let open = open_count.unwrap_or(0) > 0;
 
                 if this
                     .update(cx, |this, cx| {

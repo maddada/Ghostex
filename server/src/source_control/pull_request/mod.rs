@@ -10,6 +10,7 @@
 
 mod github;
 mod gitlab;
+mod glab_hosts;
 
 use ghostex_gx_protocol::git_provider::{
     detect_provider_from_remote_url, extract_remote_host, GitHostProvider, GitHostTerms,
@@ -197,9 +198,19 @@ pub(crate) fn any_provider_cli_authenticated() -> bool {
 pub(crate) fn resolve_repo_provider_from_origin(origin_url: Option<&str>) -> ResolvedRepoProvider {
     let remote_host = origin_url.and_then(extract_remote_host);
     let kind = origin_url
-        .and_then(detect_provider_from_remote_url)
+        .and_then(detect_repo_provider_from_remote_url)
         .unwrap_or(GitHostProvider::GitHub);
     ResolvedRepoProvider { kind, remote_host }
+}
+
+/// The provider for a remote URL: the shared host rules (`github.com`, `gitlab.*`), then any
+/// self-hosted GitLab `glab` is signed in to, whatever its name.
+pub(crate) fn detect_repo_provider_from_remote_url(remote_url: &str) -> Option<GitHostProvider> {
+    detect_provider_from_remote_url(remote_url).or_else(|| {
+        extract_remote_host(remote_url)
+            .filter(|host| glab_hosts::glab_knows_host(host))
+            .map(|_| GitHostProvider::GitLab)
+    })
 }
 
 /// Resolves the provider for a repository's `cwd` asynchronously via `git remote get-url origin`.

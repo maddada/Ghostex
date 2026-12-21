@@ -65,6 +65,13 @@ pub(crate) async fn run_git_action(
     }
     let command = build_git_command(&action, &params, &context.cwd)?;
     let output = run_process_command(&command, context).await?;
+    if let Some(include_common_dir) = git_action_invalidation_scope(&action) {
+        let cwd = context.cwd.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::session_git_status::invalidate_git_caches_for_path(&cwd, include_common_dir);
+        })
+        .await;
+    }
     let mut result = typed_result(&action, &command, output);
     if action == "listBranches" && result.get("exitCode").and_then(Value::as_i64) == Some(0) {
         let stdout = result
@@ -78,6 +85,29 @@ pub(crate) async fn run_git_action(
         );
     }
     Ok(result)
+}
+
+/// Returns `Some(include_common_dir)` when `action` mutates working tree or Git refs so polling
+/// caches immediately reflect user-triggered Git actions.
+fn git_action_invalidation_scope(action: &str) -> Option<bool> {
+    match action {
+        "addAll" => Some(false),
+        "commit"
+        | "checkout"
+        | "checkoutNewBranch"
+        | "switchBranch"
+        | "switchNewBranch"
+        | "switchTrackBranch"
+        | "deleteLocalBranch"
+        | "deleteLocalBranchForce"
+        | "deleteRemoteBranch"
+        | "merge"
+        | "pullFastForward"
+        | "push"
+        | "pushSetUpstreamCurrent"
+        | "pushSetUpstream" => Some(true),
+        _ => None,
+    }
 }
 
 /// CDXC:Git 2026-09-30 WHY: A deletion that is already staged (`D ` in status) exists neither on disk nor in the index, so `git add -A -- <path>` fails with "pathspec did not match" and the commit reported that the reviewed files changed again. Such paths have nothing left to stage; drop them before `git add` and keep every path that is on disk or still in the index.

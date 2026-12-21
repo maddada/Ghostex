@@ -345,12 +345,7 @@ impl GhostexGpuiApp {
             }),
             MachineId::Remote(machine_id) => self
                 .gpui_remote_gxserver_request_target(machine_id)
-                .map(|target| {
-                    Endpoint::new(
-                        format!("http://127.0.0.1:{}", target.local_port),
-                        &target.token,
-                    )
-                })
+                .and_then(|target| Some(Endpoint::new(target.tunnel_origin()?, &target.token)))
                 .filter(Endpoint::usable)
                 .ok_or_else(|| {
                     "That computer isn't connected right now. Connect to it and try again."

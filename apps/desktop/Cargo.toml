@@ -66,6 +66,8 @@ ghostex-spaceo-heal = { path = "../../packages/spaceo-heal" }
 ghostex-gx-protocol = { path = "../../packages/gx-protocol" }
 # The owner and approver keys in the OS key store, and the presence prompt (GitHub #495, app/owner_security/).
 ghostex-owner-keys = { path = "../../packages/owner-keys" }
+# Always keep this computer awake and Keep the screen from locking (app/os_integration/keep_awake_always.rs).
+ghostex-power-hold = { path = "../../packages/power-hold" }
 ghostex-client-storage = { path = "../../packages/client-storage-native" }
 ghostex-gx-chat-core = { path = "../../packages/gx-chat-core" }
 # The panic hook asks it whether a panic is one the Markdown parser catches (.dependencies/markdown-rs).
@@ -178,9 +180,9 @@ instant = "0.1"
 # positions/maps/focuses CEF child X11 windows through x11rb, pinned to the same
 # major as gpui's own X11 backend dependency so both speak the protocol from one
 # crate lineage; x11rb needs no libX11/libxcb at link time.
-# CDXC:Notifications 2026-10-20 WHY: completion and copy sounds play in-process on Linux and Windows (app/helpers/os_cli/native_event_queue.rs; macOS uses afplay). rodio 0.23 plays through cpal 0.18; on Linux it needs the ALSA headers (libasound2-dev), which the release and remote-build Linux jobs already install, and libasound2/alsa-lib, which every Linux package already declares. Only the MP3 decoder is enabled.
+# CDXC:Notifications 2026-10-20 WHY: completion and copy sounds play in-process on Linux and Windows (app/helpers/os_cli/native_event_queue.rs; macOS uses afplay). rodio 0.23 plays through cpal 0.18; on Linux it needs the ALSA headers (libasound2-dev), which the release and remote-build Linux jobs already install, and libasound2/alsa-lib, which every Linux package already declares. The MP4 (AAC) and WAV decoders play Dictate's recordings in Settings (settings_modal/tabs/voice_agent_player.rs).
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
-rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-mp3"] }
+rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-mp3", "mp4", "wav"] }
 # CDXC:VoiceMode 2026-10-20 WHY: the voice conversation and Dictate on Windows and Linux (app/voice_agent/audio_cpal.rs) capture and play through the same cpal 0.18 rodio sits on, and cancel the agent's echo with Sonora, a pure-Rust port of WebRTC's audio processing (AEC3, noise suppression; BSD-3-Clause, about 0.5 MB, plain cargo build on every target). The system cancellers were rejected: Windows' communications mode depends on the driver, PipeWire's echo-cancel module needs the user to load it, and the C++ WebRTC builds need meson or a prebuilt download. Sonora is young, so it is pinned exactly; bump it on purpose and re-run the voice audio lab (docs/2026-10-20/voice-mode/windows-linux-phase1.md).
 cpal = "0.18"
 sonora = "=0.3.0"
@@ -197,9 +199,21 @@ mimalloc = { version = "0.1", default-features = false }
 # Reads Wallspace's preferences for the page window's glass when the desktop picture file is gone
 # (app/window/visual_page_modal/glass.rs, `wallspace_poster`); already in the graph through gpui.
 plist = "1"
+# Windowless browser frames stay on the GPU: CEF's IOSurface is wrapped as a CVPixelBuffer that
+# GPUI's Metal renderer samples with no copy (cef/shell/offscreen/gpu_frames/macos.rs). All three
+# are already in the graph through gpui at these exact versions.
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
+objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2-io-surface"] }
+objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.14", features = ["xinput", "shape"] }
+# Windowless browser frames stay on the GPU: CEF's dmabufs are imported into GPUI's own wgpu
+# device (cef/shell/offscreen/gpu_frames/linux.rs). Already in the graph through gpui_platform.
+gpui_wgpu = { path = "../../.dependencies/zed/crates/gpui_wgpu" }
+x11rb = { version = "0.14", features = ["xinput", "shape", "randr", "screensaver"] }
+# The compositor's idle notice (app/gx_store/computer_presence.rs); both already in the graph through gpui_platform.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 # CDXC:Notifications 2026-11-28 WHY: emits the com.canonical.Unity.LauncherEntry Update D-Bus
 # signal for the Linux app icon unread badge (app_icon_badge.rs); zbus 5 is already in the graph
@@ -213,19 +227,25 @@ cef-dll-sys = { path = "../../.dependencies/cef-rs/sys", default-features = fals
 # zero external runtime libraries) over tungstenite (already in the lockfile via tokio-tungstenite).
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+# CDXC:RemoteScreen 2026-12-17 WHY: the same viewer decodes the remote computer's sound (app/window/remote_screen/native_sound.rs) with libopus (BSD-3-Clause), built from the crate's own source and linked in, so no Linux package needs a new dependency. Not audiopus_sys, which packages/video-convert uses: it is unmaintained (RUSTSEC-2026-0150) and the dependency check covers this crate.
+opusic-sys = "0.7"
 
 # CDXC:CefRuntime 2026-07-04: the Windows CEF adapter (src/cef/windows.rs)
 # drives a message-only pump HWND and child-HWND frame/visibility/focus through
 # windows-sys, pinned to the same major as the cef crate's own Windows dependency.
 [target.'cfg(target_os = "windows")'.dependencies]
 ghostex-editor-client = { path = "../../packages/editor-client" }
+# Windowless browser frames stay on the GPU: CEF's shared D3D11 texture is copied into a texture
+# on GPUI's own Direct3D 11 device (cef/shell/offscreen/gpu_frames/d3d11.rs). Already in the graph
+# through gpui_platform.
+gpui_windows = { path = "../../.dependencies/zed/crates/gpui_windows" }
 # The installer's LZMA payload (src/bin/ghostex_windows_installer.rs unpacks it, ghostex_windows_installer_pack.rs writes it); `static` builds the bundled C source, so no system xz or libclang is needed.
 liblzma = { version = "0.4", default-features = false, features = ["static", "parallel"] }
 # The same zip version Velopack reads its Setup.exe package with (ghostex_windows_installer_pack.rs stores that package uncompressed).
 zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
 sysinfo = "0.40"
 velopack = { version = "1.2.0", features = ["public-utils"] }
-# CDXC:Onboarding 2026-10-01 WHY: WebView2 for the first-run intro video only (window/onboarding/intro_web_view.rs; macOS uses its own WKWebView shim). The version the GhostexEditor helper already ships (apps/editor/desktop); without default features it pulls no GTK or X11 crates.
+# CDXC:RemoteScreen 2026-12-10 WHY: WebView2 for the remote screen viewer (window/remote_screen/web_view.rs) and onboarding's intro video popup (window/onboarding/intro_web_view.rs); macOS uses its own WKWebView shims. The version the GhostexEditor helper already ships (apps/editor/desktop); without default features it pulls no GTK or X11 crates.
 wry = { version = "0.57", default-features = false }
 # CDXC:Notifications 2026-10-05 WHY: Windows toasts (app/helpers/os_cli/windows_notifications.rs) are WinRT. The same major WebView2 already builds through wry, so this adds features, not a second copy.
 windows = { version = "0.62", features = [
@@ -251,6 +271,8 @@ windows-sys = { version = "0.61", features = [
     # The attach control pipe of a Windows terminal viewer (terminal_model/zmx_control.rs).
     "Win32_System_Pipes",
     "Win32_System_Registry",
+    # Whether the screen is locked (app/gx_store/computer_presence.rs).
+    "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     # The native Settings colour swatch opens the system colour dialog (ChooseColorW), as the React `<input type="color">` did through CEF.

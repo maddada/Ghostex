@@ -53,7 +53,11 @@ pub fn row_details(state: &ChatState, context: &ChatContext) -> RowDetails {
                         open.index,
                     )
                 });
-        if let Some(detail) = detail {
+        if let Some(mut detail) = detail {
+            // An opened row's output and diff lines are words on screen like the row itself.
+            if crate::transcript::screen_mask::mask_key(state).is_some() {
+                crate::transcript::screen_mask::mask_model(&mut detail);
+            }
             details.insert(open.key.clone(), detail);
         }
     }
@@ -102,17 +106,33 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
             .into_iter()
             .map(|answers| answers.page_id)
             .collect(),
-        resource_index_stamp: state.session.resource_index.stamp(),
+        resource_index_digest: if state.session.resource_index.is_empty() {
+            0
+        } else {
+            state.session.resource_index.view().projection_digest()
+        },
         answered_page_ids: state.extras.panels.answered_page_ids.clone(),
+        page_forms_revision: state.extras.panels.page_forms_revision,
         line_breaks: presentation::line_breaks(state),
         live_side_question: crate::transcript::side_question::live_side_question(state),
         approval_wait: crate::transcript::approval_wait::approval_wait(state),
         session_directory_revision: state.transcript_view.session_directory_revision,
         agent_message_deliveries: state.session.agent_message_deliveries.clone(),
         worked_line_shown: worked_line_shown(state, context),
+        screen_mask: crate::transcript::screen_mask::mask_key(state),
     };
     if state.transcript_view.projection_inputs.as_ref() == Some(&inputs) {
         return;
+    }
+    // Broadcast mode turned on or off (or new private values while on): the settled turns and
+    // every kept row were built under the other mask.
+    if state
+        .transcript_view
+        .projection_inputs
+        .as_ref()
+        .is_some_and(|previous| previous.screen_mask != inputs.screen_mask)
+    {
+        state.transcript_view.invalidate();
     }
     // Built against the state's OWN cache, so every message this pass projects is kept for the
     // next one; `presentation::build` works on a copy and is for the pure readers.
@@ -120,6 +140,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
     // The settled turns are reused when they still stand (`transcript/settled.rs`); otherwise the
     // list is settled afresh and built on that, which makes the same list as the whole build, and
     // only a list that cannot be settled is built whole.
+    let mut fallback_scope = None;
     let reused = state
         .transcript_view
         .settled
@@ -127,9 +148,14 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         .and_then(|settled| crate::transcript::settled::build(state, settled, context, &mut cache))
         .or_else(|| {
             let scope = presentation::scope(state, &state.transcript_view);
-            crate::transcript::settled::settle(state, context, &mut cache, &scope).and_then(
-                |settled| crate::transcript::settled::build(state, settled, context, &mut cache),
-            )
+            let built = crate::transcript::settled::settle(state, context, &mut cache, &scope)
+                .and_then(|settled| {
+                    crate::transcript::settled::build(state, settled, context, &mut cache)
+                });
+            if built.is_none() {
+                fallback_scope = Some(scope);
+            }
+            built
         });
     let (projection, settled_rows) = match reused {
         Some((projection, rows, settled)) => {
@@ -137,7 +163,8 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
             (projection, rows)
         }
         None => {
-            let scope = presentation::scope(state, &state.transcript_view);
+            let scope = fallback_scope
+                .unwrap_or_else(|| presentation::scope(state, &state.transcript_view));
             let projection = presentation::build_scope(&scope, context, &mut cache);
             state.transcript_view.settled = None;
             (projection, Vec::new())
@@ -147,6 +174,19 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
     // The rail rides in the same result object as the items in `NativeChatPresentation.update`, so
     // it is produced by this pass and stored on its owner's state.
     state.extras.minimap = projection.minimap;
+    // A marker's hover card draws its prompt's and reply's opening words, masked like the rows
+    // they come from. Turning Broadcast mode on or off projects again (`screen_mask` above).
+    if crate::transcript::screen_mask::mask_key(state).is_some() {
+        for marker in &mut state.extras.minimap {
+            for words in [&mut marker.prompt, &mut marker.reply] {
+                if let std::borrow::Cow::Owned(masked) =
+                    crate::transcript::screen_mask::mask_chat_text(words)
+                {
+                    *words = masked;
+                }
+            }
+        }
+    }
     let view = &mut state.transcript_view;
     let mut items = projection.items;
     let shown = inputs.worked_line_shown;
@@ -156,7 +196,9 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         if !shown {
             return label;
         }
-        without_worked_time(&mut items, &id)
+        let lone_turn = !state.messages.has_more && is_lone_turn(&state.messages.composed);
+        let heading = if lone_turn { "Worked" } else { "Previous turn" };
+        without_worked_time(&mut items, &id, heading)
             .filter(|group| group != "Worked")
             .unwrap_or(label)
     });
@@ -243,7 +285,13 @@ pub fn advance(state: &mut ChatState, context: &ChatContext) -> bool {
 ///
 /// CDXC:SessionChat 2026-10-18 DECISION:
 /// User (Q257, the card when the turn ends: "worked line"): "then you need to not show the same text up top in the collapsed section that mentions how many tool calls were done in this case if you get me (because otherwise we'd have "worked 2m 13s" twice on screen". While the working card shows a turn's Worked line, that turn's fold drops its time. Then (2026-10-18), seeing the fold left with only its chevron and counts: "Make this say 'Previous turn' on the left side after the chevron". Supersedes the 2026-10-17 fold that showed only its counts.
-fn without_worked_time(items: &mut [TranscriptItem], turn_id: &str) -> Option<String> {
+///
+/// CDXC:SessionChat 2026-12-10 WHY: in a chat whose only turn is this one there is no earlier turn, so the 13.0.0 release smoke saw the one reply sit under a "Previous turn" heading. That turn's fold says "Worked" instead (the word a turn with no length shows), still without the time the card shows.
+fn without_worked_time(
+    items: &mut [TranscriptItem],
+    turn_id: &str,
+    heading: &str,
+) -> Option<String> {
     let (label, button) = items.iter_mut().rev().find_map(|item| match item {
         TranscriptItem::CompletedWork { id, label, .. } if id == turn_id => Some((label, None)),
         // Agent work Reduced (and Quiet): the line that merged the turn says it for the whole
@@ -256,12 +304,26 @@ fn without_worked_time(items: &mut [TranscriptItem], turn_id: &str) -> Option<St
         } if turns.iter().any(|turn| turn.id == turn_id) => Some((label, Some(work_button))),
         _ => None,
     })?;
-    let previous = std::mem::replace(label, "Previous turn".to_string());
+    let previous = std::mem::replace(label, heading.to_string());
     let button = button?;
     if let Some(time) = crate::transcript::grouped_work::short_time(&previous) {
-        *button = crate::transcript::grouped_work::without_time(button, time);
+        *button = crate::transcript::grouped_work::without_time(button, time, heading);
     }
     Some(previous)
+}
+
+/// Whether exactly one prompt opened a turn (short-circuits at two so streaming refreshes never
+/// scan the whole transcript). An OMP wake-up's turn continues the prompt's run, so it does not
+/// count.
+fn is_lone_turn(rows: &[crate::state::ChatRow]) -> bool {
+    rows.iter()
+        .filter(|row| {
+            crate::transcript::turns::opens_turn(row)
+                && !crate::transcript::turns::is_omp_wake_kind(row)
+        })
+        .take(2)
+        .count()
+        == 1
 }
 
 /// How long the bar above the chat box shows a finished turn's "Worked for" line, in ms.

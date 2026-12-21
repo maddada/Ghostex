@@ -11,8 +11,8 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 use super::{
-    domain_error_response, handle_domain_http, schedule_presentation_project_delta, value_text,
-    AppState, RoutedResponse,
+    domain_error_response, handle_domain_http_blocking, schedule_presentation_project_delta,
+    value_text, AppState, RoutedResponse,
 };
 use crate::bot_projects::{
     bot_profile, discover_bot_profiles, hermes_profile_create_args, hermes_refusal,
@@ -116,7 +116,7 @@ pub(super) async fn create_bot_http(
     let (worker_endpoint, worker_request_id) = (endpoint_path.clone(), request_id.clone());
     let profile = bot.profile;
     match tokio::task::spawn_blocking(move || {
-        handle_domain_http(
+        handle_domain_http_blocking(
             &worker_state,
             worker_endpoint,
             worker_request_id,

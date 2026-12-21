@@ -353,7 +353,11 @@ pub const EVENT_EXTENSION_INSTALLED: &str = "extension.installed";
 pub const EVENT_EXTENSION_UNINSTALLED: &str = "extension.uninstalled";
 pub const EVENT_EXTENSION_ENABLED: &str = "extension.enabled";
 pub const EVENT_EXTENSION_DISABLED: &str = "extension.disabled";
+pub const EVENT_BOOST_USED: &str = "boost.used";
 pub const EVENT_BOOSTS_USED: &str = "boosts.used";
+/// Closed set of built-in Boost tabs (`gx-chat-core` `"do"` maps to the UI label `"actions"`).
+/// User-created Boosts are never tracked at all.
+pub const BOOST_CATEGORIES: &[&str] = &["actions", "show", "work"];
 pub const EVENT_SETTINGS_SNAPSHOT: &str = "settings.snapshot";
 pub const EVENT_SIDEBAR_LAYOUT_CHANGED: &str = "sidebar_layout.changed";
 pub const EVENT_ONBOARDING_STEP: &str = "onboarding.step";
@@ -362,6 +366,25 @@ pub const EVENT_SESSION_MODE_STATE: &str = "session_mode.state";
 pub const EVENT_SESSION_MODE_SWITCHED: &str = "session_mode.switched";
 pub const EVENT_SESSION_MODE_DAILY_ROLLUP: &str = "session_mode.daily_rollup";
 pub const EVENT_FEATURE_USED: &str = "feature.used";
+pub const EVENT_COORDINATOR_STARTED: &str = "coordinator.started";
+pub const EVENT_COORDINATOR_UPGRADED: &str = "coordinator.upgraded";
+pub const EVENT_COORDINATOR_DAILY: &str = "coordinator.daily";
+
+/*
+CDXC:Coordinators 2026-12-07 DECISION:
+User: "this is so we track on posthog which coordinator ppl are using". Picked: on start, upgrade
+and once a day. `coordinator.started` when one is created or promoted, `coordinator.upgraded` with
+the version it came from and went to, and `coordinator.daily` for every open coordinator in the
+daily heartbeat pass: its version, agent, model family and number of threads. The version is our
+own `major.minor` (coordinators/versions.rs), the agent a catalog id or `custom`, the model one of
+the families below (a custom model name is `other`), never any text, title, project name or path.
+The analytics opt-out gates them like every other event.
+*/
+pub const COORDINATOR_MODEL_FAMILIES: &[&str] = &[
+    "deepseek", "default", "fable", "gemini", "glm", "gpt", "grok", "haiku", "kimi", "opus",
+    "other", "qwen", "sonnet",
+];
+pub const COORDINATOR_UPGRADE_KINDS: &[&str] = &["major", "minor"];
 
 /*
 CDXC:Telemetry 2026-12-06 WHY:
@@ -448,7 +471,8 @@ Native mode adoption tracking (no PII: closed enums and counts only).
   `claude_mode`, `codex_mode` in `SESSION_MODES`) plus `preferred_view`, emitted on app start and
   whenever those settings change (also written to `$set` person properties).
 - `session_mode.switched`: Terminal <-> Native switches with `agent`, `direction`, `source`
-  (`pill`, `more_menu`, `bulk_modal`, `settings`, `unknown`) and `client`.
+  (`pill`, `more_menu`, `bulk_modal`, `settings`, `unknown`) and `client`, plus an optional
+  `chat_state` (`starting`, `start_failed`, `ready`, `working`) on a live Native -> Terminal switch.
 - `session_mode.daily_rollup`: daily counts of live sessions by agent family x mode plus switch
   counts by direction x entry point since the last rollup.
 */
@@ -470,6 +494,11 @@ pub const SESSION_MODE_SWITCH_DIRECTIONS: &[&str] = &["native_to_terminal", "ter
 pub const SESSION_MODE_SWITCH_SOURCES: &[&str] =
     &["bulk_modal", "more_menu", "pill", "settings", "unknown"];
 pub const SESSION_MODE_CLIENTS: &[&str] = &["desktop", "mobile", "server"];
+/// What the Native chat was doing when it was switched to Terminal (`session_mode.switched`
+/// `chat_state`, optional): still `starting`, showing its failed-start card (`start_failed`),
+/// `working` on a turn, or `ready` (idle or waiting on the user). Left out when not known or
+/// when the switch has no single chat (a Settings mode toggle, Terminal -> Native).
+pub const SESSION_MODE_CHAT_STATES: &[&str] = &["ready", "start_failed", "starting", "working"];
 
 /*
 CDXC:Telemetry 2026-11-20:
@@ -566,8 +595,11 @@ pub(super) enum PropertySpec {
     /// One of the choices Settings itself lists for this settings key
     /// (`telemetry::settings_snapshot::setting_choices`).
     SettingChoice(&'static str),
-    /// Ghostex's own Boost ids (gx-chat-core `extras::boosts::BOOSTS`); a user's own Boost is
-    /// only ever counted, never named.
+    /// One built-in Ghostex Boost id from `gx-chat-core::extras::boosts::BOOSTS`. User-created
+    /// Boosts are never sent at all.
+    Boost,
+    /// Built-in Ghostex Boost ids only (`gx-chat-core::extras::boosts::BOOSTS`). User-created
+    /// Boosts are never sent or counted on usage events.
     BoostList,
     /// Official Store extension ids with their installed version.
     StoreExtensionVersionList,
@@ -597,6 +629,7 @@ pub fn is_known_event(event: &str) -> bool {
             | EVENT_EXTENSION_UNINSTALLED
             | EVENT_EXTENSION_ENABLED
             | EVENT_EXTENSION_DISABLED
+            | EVENT_BOOST_USED
             | EVENT_BOOSTS_USED
             | EVENT_SETTINGS_SNAPSHOT
             | EVENT_SIDEBAR_LAYOUT_CHANGED
@@ -606,6 +639,9 @@ pub fn is_known_event(event: &str) -> bool {
             | EVENT_SESSION_MODE_SWITCHED
             | EVENT_SESSION_MODE_DAILY_ROLLUP
             | EVENT_FEATURE_USED
+            | EVENT_COORDINATOR_STARTED
+            | EVENT_COORDINATOR_UPGRADED
+            | EVENT_COORDINATOR_DAILY
     )
 }
 
@@ -779,10 +815,13 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
         (EVENT_EXTENSION_ENABLED, "kind") | (EVENT_EXTENSION_DISABLED, "kind") => {
             Some(PropertySpec::Enum(EXTENSION_TOGGLE_KINDS))
         }
+        (EVENT_BOOST_USED, "agent") => Some(PropertySpec::Enum(KNOWN_AGENT_IDS)),
+        (EVENT_BOOST_USED, "source") => Some(PropertySpec::Enum(PROMPT_SOURCES)),
+        (EVENT_BOOST_USED, "boost") => Some(PropertySpec::Boost),
+        (EVENT_BOOST_USED, "category") => Some(PropertySpec::Enum(BOOST_CATEGORIES)),
         (EVENT_BOOSTS_USED, "agent") => Some(PropertySpec::Enum(KNOWN_AGENT_IDS)),
         (EVENT_BOOSTS_USED, "source") => Some(PropertySpec::Enum(PROMPT_SOURCES)),
         (EVENT_BOOSTS_USED, "boosts") => Some(PropertySpec::BoostList),
-        (EVENT_BOOSTS_USED, "custom_boost_count") => Some(PropertySpec::Enum(COUNT_BUCKETS)),
         (EVENT_SIDEBAR_LAYOUT_CHANGED, "layout") => Some(PropertySpec::Enum(SIDEBAR_LAYOUTS)),
         (EVENT_SIDEBAR_LAYOUT_CHANGED, "source") => {
             Some(PropertySpec::Enum(SIDEBAR_LAYOUT_SOURCES))
@@ -816,9 +855,27 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
             Some(PropertySpec::Enum(SESSION_MODE_SWITCH_SOURCES))
         }
         (EVENT_SESSION_MODE_SWITCHED, "client") => Some(PropertySpec::Enum(SESSION_MODE_CLIENTS)),
+        (EVENT_COORDINATOR_STARTED, "version")
+        | (EVENT_COORDINATOR_DAILY, "version")
+        | (EVENT_COORDINATOR_UPGRADED, "from_version")
+        | (EVENT_COORDINATOR_UPGRADED, "to_version") => Some(PropertySpec::Version),
+        (EVENT_COORDINATOR_STARTED, "agent")
+        | (EVENT_COORDINATOR_UPGRADED, "agent")
+        | (EVENT_COORDINATOR_DAILY, "agent") => Some(PropertySpec::Enum(KNOWN_AGENT_IDS)),
+        (EVENT_COORDINATOR_STARTED, "model")
+        | (EVENT_COORDINATOR_UPGRADED, "model")
+        | (EVENT_COORDINATOR_DAILY, "model") => {
+            Some(PropertySpec::Enum(COORDINATOR_MODEL_FAMILIES))
+        }
+        (EVENT_COORDINATOR_UPGRADED, "kind") => Some(PropertySpec::Enum(COORDINATOR_UPGRADE_KINDS)),
+        (EVENT_COORDINATOR_DAILY, "thread_count")
+        | (EVENT_COORDINATOR_DAILY, "open_thread_count") => Some(PropertySpec::Number),
         (EVENT_FEATURE_USED, "feature") => Some(PropertySpec::Enum(FEATURES)),
         (EVENT_FEATURE_USED, "action") => Some(PropertySpec::Enum(FEATURE_ACTIONS)),
         (EVENT_FEATURE_USED, "client") => Some(PropertySpec::Enum(FEATURE_CLIENTS)),
+        (EVENT_SESSION_MODE_SWITCHED, "chat_state") => {
+            Some(PropertySpec::Enum(SESSION_MODE_CHAT_STATES))
+        }
         (EVENT_SESSION_MODE_DAILY_ROLLUP, "preferred_view") => {
             Some(PropertySpec::Enum(INTERFACE_KINDS))
         }
@@ -939,6 +996,11 @@ fn encode_property(spec: PropertySpec, value: &PropertyValue) -> Option<Value> {
         (PropertySpec::SettingChoice(key), PropertyValue::Enum(member)) => {
             super::settings_snapshot::setting_choices(key)
                 .contains(member)
+                .then(|| Value::String((*member).to_string()))
+        }
+        (PropertySpec::Boost, PropertyValue::Enum(member)) => {
+            ghostex_gx_chat_core::extras::boosts::boost(member)
+                .is_some_and(|boost| boost.id == *member)
                 .then(|| Value::String((*member).to_string()))
         }
         (PropertySpec::BoostList, PropertyValue::EnumList(members)) => members

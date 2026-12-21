@@ -66,9 +66,9 @@ impl GhostexGpuiApp {
     /// What lies between the sidebar's own right edge and the edge the user sees there: docked
     /// beside the work area card, the divider's 1pt and the frame's gutter (6pt in all, not
     /// zoomed: the window's, not the sidebar's); nothing for the floating sidebar, a card of its
-    /// own, or in the web build, which draws no frame and where the divider is the edge.
+    /// own. The web build draws the same frame (apps/gpui-web/src/shell.rs).
     pub(crate) fn native_sidebar_right_gutter(&self) -> f32 {
-        if cfg!(not(ghostex_web)) && !self.sidebar_collapsed {
+        if !self.sidebar_layout_collapsed() {
             WORK_AREA_FRAME_MARGIN
         } else {
             0.0
@@ -220,7 +220,7 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let owns_window_corner = !self.sidebar_collapsed;
+        let owns_window_corner = !self.sidebar_layout_collapsed();
         self.render_native_sidebar_row(appearance, owns_window_corner, cx)
     }
 
@@ -326,11 +326,25 @@ impl GhostexGpuiApp {
         // past the lights and right-aligns its buttons after the spacer; with no lights to clear
         // (full screen, Windows, Linux) it starts at the row's own padding. Supersedes the
         // 2026-11-21 decision that moved the lights the rail's width right.
+        //
+        // CDXC:Titlebar 2026-12-08 DECISION:
+        // User (corner buttons page, Q788 "Yes, same gap"): the pinned sidebar's top row started 7pt
+        // after the green light on macOS 27, tighter than the 17pt the tab under the lights keeps
+        // with the sidebar hidden and floating. With the lights in the rail's top slot the row now
+        // starts where the header's and the floating sidebar's do (`mac_lights_tab_button_x`), so
+        // its buttons keep the same room from the lights and stay put as the sidebar hides or
+        // floats.
         let reserved = self.window_controls_reserved();
-        let corner_toggle_x = owns_window_corner.then(|| {
-            (crate::app::helpers::sidebar_toggle_leading_x(reserved) - self.sidebar_rail_width())
-                .max(5.0 * scale)
-        });
+        #[cfg(not(ghostex_web))]
+        let corner_leading_x = if self.window_lights_in_rail() {
+            crate::app::helpers::mac_lights_tab_button_x()
+        } else {
+            crate::app::helpers::sidebar_toggle_leading_x(reserved)
+        };
+        #[cfg(ghostex_web)]
+        let corner_leading_x = crate::app::helpers::sidebar_toggle_leading_x(reserved);
+        let corner_toggle_x = owns_window_corner
+            .then(|| (corner_leading_x - self.sidebar_rail_width()).max(5.0 * scale));
         // The floating sidebar's top row while the panel carries the traffic lights at its start
         // (`floating_sidebar_lights_row`). It holds the lights' centre line
         // (`lights_row_top_padding`).
@@ -342,8 +356,9 @@ impl GhostexGpuiApp {
         // the lights' line with as much room under them as above, and keeps the lights' inset on
         // its right (`floating_row_trailing_padding`). A panel under the header, while the window
         // keeps its own lights (`floating_sidebar_full_height`), keeps the plain row.
-        let floating_row =
-            !owns_window_corner && self.sidebar_collapsed && self.floating_sidebar_full_height();
+        let floating_row = !owns_window_corner
+            && self.sidebar_layout_collapsed()
+            && self.floating_sidebar_full_height();
         // CDXC:Sidebar 2026-11-21 DECISION:
         // User: "When the sidebar is collapsed and floats out on hover, show the sidebar expand
         // (toggle) button at the top of the floating sidebar, right of the macOS traffic lights, so
@@ -354,11 +369,13 @@ impl GhostexGpuiApp {
         // the header's toggle in view and keeps none. Supersedes the 2026-11-06 row that only kept
         // the lights clear.
         // The row keeps no toggle (the decision above), and the panel, which
-        // starts at the rail's edge, shows the window's own lights through it at their place in
-        // the corner (`floating_reveal_carries_window_controls`).
+        // starts at the rail's edge, shows the window's own lights at their place in the corner,
+        // so its buttons start past the lights' tab (`mac_lights_tab_button_x`).
         let floating_toggle_x = floating_row.then(|| {
-            (crate::app::helpers::sidebar_toggle_leading_x(lights_row.is_some())
-                - self.floating_reveal_left_inset())
+            (lights_row.map_or(
+                crate::app::helpers::sidebar_toggle_leading_x(false),
+                |(x, _)| x,
+            ) - self.floating_reveal_left_inset())
             .max(5.0 * scale)
         });
         // The row starts at the left with a spacer before its right-aligned buttons.
@@ -453,13 +470,6 @@ impl GhostexGpuiApp {
             // The negative margin cancels the row gap this zero-width spacer adds, so the buttons
             // right of it keep their even slots.
             .when(toggle_here, |row| row.child(div().flex_1().mr(px(-gap))))
-            // The slow computer warning, left of the buttons (app/computer_load_warning.rs).
-            .when_some(
-                crate::app::computer_load_warning::current(),
-                |row, warning| {
-                    row.child(self.render_computer_load_chip(warning, appearance, scale, cx))
-                },
-            )
             .children(extension_modes.iter().map(|button| {
                 self.render_native_sidebar_extension_mode_button(button, appearance, cx)
             }))

@@ -3,7 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -27,8 +28,9 @@ struct MachineRegistration {
     last_renewal: Option<Instant>,
     /// The server id it was registered under, to unregister it when its last connection ends.
     server_id: Option<String>,
-    /// The connections (by their tunnel's local port) that still reach it, across windows.
-    holders: HashSet<u16>,
+    /// The connections (by their unique per-connection holder id) that still reach it, across
+    /// windows.
+    holders: HashSet<u64>,
     /// When the way back may be tried again after the machine refused it.
     reverse_retry_at: Option<Instant>,
     /// The request letting this pair connect that each side's gxserver is waiting on: the
@@ -40,6 +42,8 @@ struct MachineRegistration {
     /// The note that this machine shares this computer's server id was shown, so the renewal every
     /// minute does not show it again.
     shared_server_id_noted: bool,
+    /// A registration pass for this machine is currently running on its background thread.
+    in_flight: bool,
 }
 
 /// Which gxserver a renewal call goes to: this computer's or the connected machine's.
@@ -59,6 +63,7 @@ fn state() -> MutexGuard<'static, HashMap<String, MachineRegistration>> {
 
 struct RegistrationJob {
     machine_id: String,
+    holder_id: u64,
     name: String,
     agent_access: bool,
     target: GpuiRemoteGxserverRequestTarget,
@@ -71,7 +76,7 @@ struct RegistrationJob {
 
 struct RegistrationOutcome {
     machine_id: String,
-    local_port: u16,
+    holder_id: u64,
     /// Requests this renewal waits on, to show as approval cards (machine id `None` for this
     /// computer's gxserver).
     waiting: Vec<(
@@ -140,7 +145,7 @@ pub(crate) fn gpui_remote_machine_for_server_id(server_id: &str) -> Option<Strin
         .map(|(machine_id, _)| machine_id.clone())
 }
 
-/// The Agent access switch of a machine in Settings > Remote > Remote machines (on unless the
+/// The Agent access switch of a machine in Settings > Devices > Saved computers (on unless the
 /// user turned it off).
 pub(crate) fn gpui_remote_machine_agent_access(remote_machine_id: &str) -> bool {
     shared_settings::shared_sidebar_settings_snapshot()
@@ -210,16 +215,21 @@ impl GhostexGpuiApp {
             let mut registration = state();
             let machine = registration.entry(machine_id.clone()).or_default();
             // A connection not seen before is a (re)connect: its tokens are new either way.
-            let new_connection = machine.holders.insert(connection.local_port);
+            let new_connection = machine.holders.insert(connection.holder_id);
+            if machine.in_flight && !force && !reverse_changed && !new_connection {
+                continue;
+            }
             if !renewal_due(machine, force || reverse_changed || new_connection, now) {
                 continue;
             }
             machine.last_renewal = Some(now);
+            machine.in_flight = true;
             let may_open_reverse = agent_access
                 && connection.reverse_tunnel.is_none()
                 && machine.reverse_retry_at.is_none_or(|at| at <= now);
             jobs.push(RegistrationJob {
                 machine_id: machine_id.clone(),
+                holder_id: connection.holder_id,
                 name: gpui_remote_machine_name_from_settings(machine_id)
                     .unwrap_or_else(|| machine_id.clone()),
                 agent_access,
@@ -235,139 +245,246 @@ impl GhostexGpuiApp {
         if jobs.is_empty() {
             return;
         }
-        let background = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            let (outcomes, unlock_offers, waiting_there) = background
-                .spawn(async move {
-                    // Never the system prompt from here: a request waits as a card instead.
-                    crate::app::owner_security::without_prompts(|| {
-                        let targets: Vec<_> = jobs
-                            .iter()
-                            .map(|job| (job.machine_id.clone(), job.target.clone()))
-                            .collect();
-                        let outcomes = jobs.into_iter().map(register_machine).collect::<Vec<_>>();
+        #[cfg(not(ghostex_web))]
+        self.retry_pair_removals_on_registration(cx);
+        let pass_already_done = crate::app::owner_security::registration_pass_done();
+        let batch_remaining = (!pass_already_done).then(|| Arc::new(AtomicUsize::new(jobs.len())));
+        let batch_targets: Option<Arc<Vec<(String, GpuiRemoteGxserverRequestTarget)>>> =
+            (!pass_already_done).then(|| {
+                Arc::new(
+                    jobs.iter()
+                        .map(|job| (job.machine_id.clone(), job.target.clone()))
+                        .collect(),
+                )
+            });
+        for job in jobs {
+            let machine_id = job.machine_id.clone();
+            let cleanup_machine_id = machine_id.clone();
+            let target = job.target.clone();
+            let batch_remaining_thread = batch_remaining.clone();
+            let batch_targets_thread = batch_targets.clone();
+            let (tx, rx) = futures::channel::oneshot::channel();
+            let spawn_ok = std::thread::Builder::new()
+                .name("ghostex-remote-register".into())
+                .spawn(move || {
+                    let result = crate::app::owner_security::without_prompts(|| {
+                        let outcome = register_machine(job);
+                        let unlock_offer = if pass_already_done {
+                            crate::app::owner_security::old_key_unlock_offer(&target)
+                        } else {
+                            None
+                        };
+                        let waiting_there = crate::app::owner_security::pending_requests(
+                            &crate::app::owner_security::Transport::Remote(target),
+                        );
+                        (outcome, unlock_offer, waiting_there)
+                    });
+                    if let Some(machine) = state().get_mut(&machine_id) {
+                        machine.in_flight = false;
+                    }
+                    let trigger_first_pass_offers = batch_remaining_thread
+                        .as_ref()
+                        .is_some_and(|rem| rem.fetch_sub(1, Ordering::AcqRel) == 1);
+                    if trigger_first_pass_offers {
                         // A full pass: every connected machine's server id is known now, so the
                         // old owner key may be offered (never signed) for a locked computer
                         // (CDXC:Security 2026-11-17 at `owner_security::approve_with_shared_owner_key`).
                         crate::app::owner_security::note_registration_pass();
-                        let offers = targets
-                            .iter()
-                            .filter_map(|(machine_id, target)| {
-                                crate::app::owner_security::old_key_unlock_offer(target)
-                                    .map(|request| (machine_id.clone(), request))
-                            })
-                            .collect::<Vec<_>>();
-                        // Each computer's waiting requests, so a card whose event this app missed
-                        // still shows (CDXC:Security 2026-11-17 in owner_security/ui.rs at
-                        // `owner_security_show_missed_requests`).
-                        let waiting_there = targets
-                            .into_iter()
-                            .filter_map(|(machine_id, target)| {
-                                crate::app::owner_security::pending_requests(
-                                    &crate::app::owner_security::Transport::Remote(target),
-                                )
-                                .map(|requests| (machine_id, requests))
-                            })
-                            .collect::<Vec<_>>();
-                        (outcomes, offers, waiting_there)
-                    })
+                    }
+                    let _ = tx.send((
+                        result,
+                        if trigger_first_pass_offers {
+                            batch_targets_thread
+                        } else {
+                            None
+                        },
+                    ));
                 })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                for (machine, request) in unlock_offers {
-                    this.owner_security_show_unlock_card(machine, request, cx);
+                .is_ok();
+            if !spawn_ok {
+                if let Some(machine) = state().get_mut(&cleanup_machine_id) {
+                    machine.in_flight = false;
                 }
-                for (machine, requests) in waiting_there {
-                    this.owner_security_show_missed_requests(machine, requests, cx);
+                if batch_remaining
+                    .as_ref()
+                    .is_some_and(|rem| rem.fetch_sub(1, Ordering::AcqRel) == 1)
+                {
+                    crate::app::owner_security::note_registration_pass();
                 }
-                for outcome in &outcomes {
-                    for (machine, request) in &outcome.waiting {
-                        this.owner_security_show_waiting_request(machine.clone(), request, cx);
-                    }
-                }
-                for outcome in outcomes {
-                    if let Some((name, server_id)) = &outcome.shared_server_id {
-                        let first = state().get_mut(&outcome.machine_id).is_some_and(|machine| {
-                            !std::mem::replace(&mut machine.shared_server_id_noted, true)
-                        });
-                        if first {
-                            this.dispatch_gpui_app_modal_toast(
-                                "warning",
-                                &format!("Agents can't reach {name}"),
-                                &format!(
-                                    "{name} and this computer both use the Ghostex server id {server_id}, so their agents can't message each other. The connection itself works."
-                                ),
-                                cx,
-                            );
-                        }
-                    }
-                    if outcome.close_reverse {
-                        if let Some(connection) = this
-                            .remote_gxserver_connections
-                            .get_mut(outcome.machine_id.as_str())
-                        {
-                            if let Some(mut reverse) = connection.reverse_tunnel.take() {
-                                reverse.terminate();
+                continue;
+            }
+            cx.spawn(async move |this, cx| {
+                let Ok(((outcome, unlock_offer, waiting_there), first_pass_targets)) = rx.await
+                else {
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.apply_connected_computer_outcome(outcome, unlock_offer, waiting_there, cx);
+                    if let Some(targets) = first_pass_targets {
+                        for (offer_machine_id, offer_target) in targets.iter() {
+                            let offer_machine_id = offer_machine_id.clone();
+                            let offer_target = offer_target.clone();
+                            let (offer_tx, offer_rx) = futures::channel::oneshot::channel();
+                            let ok = std::thread::Builder::new()
+                                .name("ghostex-remote-unlock-offer".into())
+                                .spawn(move || {
+                                    let offer = crate::app::owner_security::without_prompts(|| {
+                                        crate::app::owner_security::old_key_unlock_offer(
+                                            &offer_target,
+                                        )
+                                    });
+                                    let _ = offer_tx.send(offer);
+                                })
+                                .is_ok();
+                            if ok {
+                                cx.spawn(async move |this, cx| {
+                                    if let Ok(Some(request)) = offer_rx.await {
+                                        let _ = this.update(cx, |this, cx| {
+                                            this.owner_security_show_unlock_card(
+                                                offer_machine_id,
+                                                request,
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                })
+                                .detach();
                             }
                         }
                     }
-                    if outcome.reverse_failed {
-                        if let Some(machine) = state().get_mut(&outcome.machine_id) {
-                            machine.reverse_retry_at = Some(Instant::now() + REVERSE_TUNNEL_RETRY);
-                        }
-                    }
-                    let Some(mut reverse) = outcome.opened_reverse else {
-                        continue;
-                    };
-                    // The connection it was opened for may have been replaced or closed meanwhile;
-                    // a way back that replaced an older one (this computer's gxserver restarted on
-                    // a new port) closes the old one.
-                    match this
-                        .remote_gxserver_connections
-                        .get_mut(outcome.machine_id.as_str())
-                        .filter(|connection| connection.local_port == outcome.local_port)
-                    {
-                        Some(connection) => {
-                            if let Some(mut old) = connection.reverse_tunnel.replace(reverse) {
-                                old.terminate();
-                            }
-                        }
-                        None => reverse.terminate(),
-                    }
-                }
-            });
-        })
-        .detach();
+                });
+            })
+            .detach();
+        }
     }
 
-    /// The connection on `local_port` to a machine ended. The machine is forgotten (so this
-    /// computer's agents stop reaching it, and its agents stop reaching this computer) only when no
-    /// other window still connects to it; otherwise that window registers its own connection again
-    /// on its next tick.
+    fn apply_connected_computer_outcome(
+        &mut self,
+        outcome: RegistrationOutcome,
+        unlock_offer: Option<ghostex_gx_protocol::approval::ApprovalRequest>,
+        waiting_there: Option<Vec<ghostex_gx_protocol::approval::ApprovalRequest>>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(request) = unlock_offer {
+            self.owner_security_show_unlock_card(outcome.machine_id.clone(), request, cx);
+        }
+        if let Some(requests) = waiting_there {
+            self.owner_security_show_missed_requests(outcome.machine_id.clone(), requests, cx);
+        }
+        for (machine, request) in &outcome.waiting {
+            self.owner_security_show_waiting_request(machine.clone(), request, cx);
+        }
+        if let Some((name, server_id)) = &outcome.shared_server_id {
+            let first = state().get_mut(&outcome.machine_id).is_some_and(|machine| {
+                !std::mem::replace(&mut machine.shared_server_id_noted, true)
+            });
+            if first {
+                self.dispatch_gpui_app_modal_toast(
+                    "warning",
+                    &format!("Agents can't reach {name}"),
+                    &format!(
+                        "{name} and this computer both use the Ghostex server id {server_id}, so their agents can't message each other. The connection itself works."
+                    ),
+                    cx,
+                );
+            }
+        }
+        if outcome.close_reverse {
+            if let Some(connection) = self
+                .remote_gxserver_connections
+                .get_mut(outcome.machine_id.as_str())
+            {
+                if let Some(mut reverse) = connection.reverse_tunnel.take() {
+                    reverse.terminate();
+                }
+            }
+        }
+        if outcome.reverse_failed {
+            if let Some(machine) = state().get_mut(&outcome.machine_id) {
+                machine.reverse_retry_at = Some(Instant::now() + REVERSE_TUNNEL_RETRY);
+            }
+        }
+        let Some(mut reverse) = outcome.opened_reverse else {
+            return;
+        };
+        // The connection it was opened for may have been replaced or closed meanwhile;
+        // a way back that replaced an older one (this computer's gxserver restarted on
+        // a new port) closes the old one.
+        match self
+            .remote_gxserver_connections
+            .get_mut(outcome.machine_id.as_str())
+            .filter(|connection| connection.holder_id == outcome.holder_id)
+        {
+            Some(connection) => {
+                if let Some(mut old) = connection.reverse_tunnel.replace(reverse) {
+                    old.terminate();
+                }
+            }
+            None => reverse.terminate(),
+        }
+    }
+
+    /// The connection identified by `holder_id` to a machine ended. The machine is forgotten (so
+    /// this computer's agents stop reaching it, and its agents stop reaching this computer) only
+    /// when no other window still connects to it; otherwise that window registers its own
+    /// connection again on its next tick.
     pub(crate) fn unregister_connected_computer(
         &mut self,
         remote_machine_id: &str,
-        local_port: u16,
+        holder_id: u64,
     ) {
-        let Some(server_id) = release_connection(&mut state(), remote_machine_id, local_port)
-        else {
+        let Some(server_id) = release_connection(&mut state(), remote_machine_id, holder_id) else {
             return;
         };
-        let _ = std::thread::Builder::new()
-            .name("ghostex-unregister-computer".into())
-            .spawn(move || {
-                for path in [
-                    "/api/unregisterConnectedComputer",
-                    "/api/revokeComputerGrant",
-                ] {
-                    let _ = gxserver_post_typed_operation(
-                        path,
-                        &json!({ "serverId": server_id }),
-                        RPC_TIMEOUT,
-                    );
-                }
-            });
+        let removed = !gpui_settings_object_has_remote_machine_id(
+            shared_settings::shared_sidebar_settings_snapshot().object(),
+            remote_machine_id,
+        );
+        spawn_unregister_connected_computer(server_id, removed);
     }
+
+    /// Drops a replaced connection's `holder_id` after its replacement has already been registered
+    /// by `renew_connected_computers`, so stale holder ids never leak without briefly emptying the
+    /// holder set or resetting `last_renewal`.
+    pub(crate) fn release_replaced_connected_computer_holder(
+        &mut self,
+        remote_machine_id: &str,
+        replaced_holder_id: u64,
+    ) {
+        let server_id = {
+            let mut registration = state();
+            let Some(machine) = registration.get_mut(remote_machine_id) else {
+                return;
+            };
+            machine.holders.remove(&replaced_holder_id);
+            if !machine.holders.is_empty() {
+                return;
+            }
+            registration
+                .remove(remote_machine_id)
+                .and_then(|machine| machine.server_id)
+        };
+        if let Some(server_id) = server_id {
+            spawn_unregister_connected_computer(server_id, false);
+        }
+    }
+}
+
+fn spawn_unregister_connected_computer(server_id: String, removed: bool) {
+    let _ = std::thread::Builder::new()
+        .name("ghostex-unregister-computer".into())
+        .spawn(move || {
+            let _ = gxserver_post_typed_operation(
+                "/api/unregisterConnectedComputer",
+                &json!({ "serverId": server_id, "removed": removed }),
+                RPC_TIMEOUT,
+            );
+            let _ = gxserver_post_typed_operation(
+                "/api/revokeComputerGrant",
+                &json!({ "serverId": server_id }),
+                RPC_TIMEOUT,
+            );
+        });
 }
 
 /// Whether a machine's registration is renewed this tick: always when `now_needed`, else once a
@@ -379,16 +496,16 @@ fn renewal_due(machine: &MachineRegistration, now_needed: bool, now: Instant) ->
             .is_none_or(|at| now.saturating_duration_since(at) >= RENEW_EVERY)
 }
 
-/// Lets go of the connection on `local_port`. Returns the server id to forget when it was the
-/// machine's last connection in any window; otherwise the machine is renewed on the next tick, so
-/// the window still connected registers its own tunnel again.
+/// Lets go of the connection identified by `holder_id`. Returns the server id to forget when it
+/// was the machine's last connection in any window; otherwise the machine is renewed on the next
+/// tick, so the window still connected registers its own tunnel again.
 fn release_connection(
     registration: &mut HashMap<String, MachineRegistration>,
     machine_id: &str,
-    local_port: u16,
+    holder_id: u64,
 ) -> Option<String> {
     let machine = registration.get_mut(machine_id)?;
-    machine.holders.remove(&local_port);
+    machine.holders.remove(&holder_id);
     if !machine.holders.is_empty() {
         machine.last_renewal = None;
         return None;
@@ -405,6 +522,8 @@ struct Grant {
     peer_port: Option<u16>,
     server_id: String,
     name: String,
+    /// What the minting computer runs (`macos`, `linux`, `windows`); `None` from an older one.
+    platform: Option<String>,
 }
 
 fn grant_from(result: &Value) -> Option<Grant> {
@@ -420,6 +539,10 @@ fn grant_from(result: &Value) -> Option<Grant> {
             .and_then(Value::as_str)
             .unwrap_or("Another computer")
             .to_string(),
+        platform: result
+            .get("platform")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     })
 }
 
@@ -486,7 +609,7 @@ fn issue_grants(
 fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
     let mut outcome = RegistrationOutcome {
         machine_id: job.machine_id.clone(),
-        local_port: job.target.local_port,
+        holder_id: job.holder_id,
         waiting: Vec::new(),
         opened_reverse: None,
         reverse_failed: false,
@@ -543,7 +666,7 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
         );
         let _ = post_local(
             "/api/registerConnectedComputer",
-            json!({ "serverId": remote_server_id, "name": job.name, "agentAccess": false, "owner": true, "ttlMs": REGISTRATION_TTL_MS }),
+            json!({ "serverId": remote_server_id, "name": job.name, "machineId": job.machine_id, "agentAccess": false, "owner": true, "ttlMs": REGISTRATION_TTL_MS }),
         );
         if let Some(local) = post_local("/api/listConnectedComputers", json!({})) {
             let local_server_id = local
@@ -578,7 +701,7 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
             }
             Grants::Declined => return outcome,
             Grants::DeniedThere => {
-                off_on_other_computer(&remote_server_id, &job.name);
+                off_on_other_computer(&remote_server_id, &job.name, &job.machine_id);
                 outcome.close_reverse = true;
                 return outcome;
             }
@@ -614,7 +737,7 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
                 }
                 Grants::Declined => return outcome,
                 Grants::DeniedThere => {
-                    off_on_other_computer(&remote_server_id, &job.name);
+                    off_on_other_computer(&remote_server_id, &job.name, &job.machine_id);
                     outcome.close_reverse = true;
                     return outcome;
                 }
@@ -632,11 +755,16 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
             None => outcome.reverse_failed = true,
         }
     }
+    /*
+    CDXC:RemoteMachines 2026-12-11 WHY:
+    User, on GBot Settings > Computer: the same Mac was "Macbook 16" in its own list and "Mohamad's MacBook Pro (2)" in the PC's. This computer registered the machine under the name saved when it was added in Settings > Devices, which goes stale when the machine is renamed, while the machine side already used this computer's live name. The machine's own gxserver says its name in the grant it just minted (`this_computer_name`, CDXC:RemoteMachines 2026-11-19 in server/src/remote_access/identity.rs), so agents and GBots here use that one name.
+    */
     let _ = post_local(
         "/api/registerConnectedComputer",
         json!({
             "serverId": remote_server_id,
-            "name": job.name,
+            "name": if remote.name.trim().is_empty() { job.name.as_str() } else { remote.name.as_str() },
+            "platform": remote.platform,
             "baseUrl": format!("http://127.0.0.1:{}", job.target.local_port),
             "token": remote.token,
             "owner": true,
@@ -653,6 +781,7 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
             json!({
                 "serverId": local.server_id,
                 "name": local.name,
+                "platform": local.platform,
                 "baseUrl": format!("http://127.0.0.1:{reverse_port}"),
                 "token": local.token,
                 "direction": "inbound",
@@ -692,7 +821,7 @@ fn register_waiting(job: &RegistrationJob, remote_server_id: &str, side: Side) {
 /// The machine turned Agent access off for this computer, so the pair is off here too: drop the
 /// token this computer gave it (with no deny of this computer's own) and register it off, naming
 /// the machine's switch.
-fn off_on_other_computer(remote_server_id: &str, name: &str) {
+fn off_on_other_computer(remote_server_id: &str, name: &str, machine_id: &str) {
     let _ = post_local(
         "/api/revokeComputerGrant",
         json!({ "serverId": remote_server_id }),
@@ -705,6 +834,7 @@ fn off_on_other_computer(remote_server_id: &str, name: &str) {
             "agentAccess": false,
             "owner": true,
             "offOnOtherComputer": true,
+            "machineId": machine_id,
             "ttlMs": REGISTRATION_TTL_MS,
         }),
     );

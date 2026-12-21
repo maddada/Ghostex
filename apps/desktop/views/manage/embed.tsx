@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { MANAGE_CONTENT_AUTOSAVE_DELAY_MS } from './constants';
 import { requestManageFiles } from './files-bridge';
-import { ManageExcalidrawEditor } from './preview/excalidraw-editor';
 import { ManageFontViewer } from './preview/font-viewer';
-import {
-  type ManageAnnotateBoot,
-  type ManageHtmlScroll,
-  ManageHtmlRenderViewer,
-  manageHtmlPageName,
-} from './preview/html-viewer';
+import type { ManageAnnotateBoot, ManageHtmlScroll } from './preview/html-viewer';
 import type { ManageWebKitWindow } from './types';
+
+const ManageExcalidrawEditor = lazy(() =>
+  import('./preview/excalidraw-editor').then((module) => ({ default: module.ManageExcalidrawEditor }))
+);
+const ManageHtmlRenderViewer = lazy(() =>
+  import('./preview/html-viewer').then((module) => ({ default: module.ManageHtmlRenderViewer }))
+);
+
+function embedHtmlPageName(path: string, resourcePath: string): string {
+  const outsideFile = resourcePath !== path || /^(?:[a-z]:)?[\\/]/iu.test(path);
+  return outsideFile ? (path.split(/[\\/]/u).pop() ?? path) : path;
+}
 
 /** The Docs resource origin's URL for one file, or `undefined` when the app gave no origin. */
 function manageDocsResourceUrl(path: string): string | undefined {
@@ -213,7 +219,7 @@ function ManageEmbedDocument() {
   );
 
   useEffect(() => {
-    requestManageFiles({ action: 'read', path, projectEditorId, projectId })
+    requestManageFiles({ action: 'read', deferGitBaseline: true, path, projectEditorId, projectId })
       .then((response) => {
         if (response.error || response.file?.kind !== 'text') {
           setError(response.error ?? response.file?.error ?? 'Preview unavailable');
@@ -259,26 +265,30 @@ function ManageEmbedDocument() {
     };
     return (
       <div className='manage-embed'>
-        <ManageExcalidrawEditor content={content} fileName={path.split('/').pop() ?? path} onChange={save} />
+        <Suspense fallback={null}>
+          <ManageExcalidrawEditor content={content} fileName={path.split('/').pop() ?? path} onChange={save} />
+        </Suspense>
       </div>
     );
   }
   return (
     <div className='manage-embed'>
-      <ManageHtmlRenderViewer
-        annotate={annotate ?? { on: false, theme: 'dark' }}
-        content={content}
-        documentKey={resourcePath}
-        onAnnotateHotkey={onAnnotateHotkey}
-        onAnnotateNotes={onAnnotateNotes}
-        onAnnotateState={onAnnotateState}
-        onCopyAnnotation={onCopyAnnotation}
-        onNavigateHistory={onNavigateHistory}
-        onOpenDocument={onOpenDocument}
-        onScrollChange={onScrollChange}
-        onSendAnnotation={onSendAnnotation}
-        pageName={manageHtmlPageName(path, resourcePath)}
-      />
+      <Suspense fallback={null}>
+        <ManageHtmlRenderViewer
+          annotate={annotate ?? { on: false, theme: 'dark' }}
+          content={content}
+          documentKey={resourcePath}
+          onAnnotateHotkey={onAnnotateHotkey}
+          onAnnotateNotes={onAnnotateNotes}
+          onAnnotateState={onAnnotateState}
+          onCopyAnnotation={onCopyAnnotation}
+          onNavigateHistory={onNavigateHistory}
+          onOpenDocument={onOpenDocument}
+          onScrollChange={onScrollChange}
+          onSendAnnotation={onSendAnnotation}
+          pageName={embedHtmlPageName(path, resourcePath)}
+        />
+      </Suspense>
     </div>
   );
 }

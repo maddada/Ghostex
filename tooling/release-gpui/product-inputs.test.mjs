@@ -314,22 +314,28 @@ describe('pinned toolchain values track the workflows', () => {
     expect(readFileSync('tooling/release-gpui/prepare-zig.ps1', 'utf8')).toContain(`$Version = "${TOOLCHAIN.zig}"`);
   });
 
-  /*
-   * The Android job builds the tailcat gomobile bridge from committed Go source,
-   * so its Go and gomobile pins must agree with both the workflow and the
-   * bridge's own go.mod; a drifting go directive would otherwise fail the release
-   * job instead of a test.
-   */
+  // The module minimum and the compiler are independently pinned. Require
+  // the same Go release line and a compiler at or above the minimum patch.
   test('the tailcat bridge Go and gomobile pins match the workflows and its go.mod', () => {
-    for (const name of ['release-gpui-android.yml']) {
-      const android = workflow(name);
-      expect(android).toContain(`go-version: '${TOOLCHAIN.tailcatBridgeGo}'`);
-      expect(android).toContain(`GOMOBILE_PIN: ${TOOLCHAIN.tailcatBridgeGomobile}`);
-      expect(android).toContain('apps/mobile/tailcat-bridge/build.sh --target android');
-      expect(android).toContain(`ndk/${TOOLCHAIN.androidNdk}`);
+    for (const name of ['release-gpui-android.yml', 'release-mobile-ios-testflight.yml', 'dependency-checks.yml']) {
+      const job = workflow(name);
+      expect(job).toContain(`go-version: '${TOOLCHAIN.tailcatBridgeGo}'`);
+      expect(job).toContain('GOTOOLCHAIN: local');
+      if (name === 'dependency-checks.yml') continue;
+      expect(job).toContain(`GOMOBILE_PIN: ${TOOLCHAIN.tailcatBridgeGomobile}`);
+      expect(job).toContain(`test "$(go env GOVERSION)" = go${TOOLCHAIN.tailcatBridgeGo}`);
     }
+    const android = workflow('release-gpui-android.yml');
+    expect(android).toContain('apps/mobile/tailcat-bridge/build.sh --target android');
+    expect(android).toContain(`ndk/${TOOLCHAIN.androidNdk}`);
+    expect(android).toContain(`-go${TOOLCHAIN.tailcatBridgeGo}-ndk`);
+    expect(workflow('release-mobile-ios-testflight.yml')).toContain('apps/mobile/tailcat-bridge/build.sh --target ios');
     const goMod = readFileSync('apps/mobile/tailcat-bridge/go.mod', 'utf8');
-    expect(goMod).toContain(`\ngo ${TOOLCHAIN.tailcatBridgeGo}\n`);
+    expect(goMod).toContain(`\ngo ${TOOLCHAIN.tailcatBridgeGoMinimum}\n`);
+    const [major, minor, patch] = TOOLCHAIN.tailcatBridgeGoMinimum.split('.').map(Number);
+    const [buildMajor, buildMinor, buildPatch] = TOOLCHAIN.tailcatBridgeGo.split('.').map(Number);
+    expect([buildMajor, buildMinor]).toEqual([major, minor]);
+    expect(buildPatch).toBeGreaterThanOrEqual(patch);
     expect(goMod).toContain(`golang.org/x/mobile ${TOOLCHAIN.tailcatBridgeGomobile}`);
   });
 

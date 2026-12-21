@@ -94,6 +94,12 @@ pub(crate) fn dispatch_agent_http_blocking(
     let question_ping = (endpoint_path == "/api/ingestAgentHookEvent")
         .then(|| crate::coordinators::hook_question_ping(state, &db, &mut params))
         .flatten();
+    // A coordinator's built-in subagent tool call is refused through PreToolUse and redirected to
+    // Ghostex worker threads (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs).
+    let subagent_refusal = (endpoint_path == "/api/ingestAgentHookEvent"
+        && question_ping.is_none())
+    .then(|| crate::coordinators::hook_subagent_refusal(state, &db, &params))
+    .flatten();
     // A hook superseded by its agent's hook-free watcher is only compared (hookless_activity/drive.rs).
     if crate::hookless_activity::hook_superseded(state, &endpoint_path, &params) {
         crate::hookless_activity::observe_hook_event(state, &endpoint_path, &params, &Value::Null);
@@ -104,6 +110,9 @@ pub(crate) fn dispatch_agent_http_blocking(
         });
         if let Some(ping) = question_ping {
             result[crate::coordinators::QUESTION_PING_RESULT_KEY] = json!(ping);
+        }
+        if let Some(reason) = subagent_refusal {
+            result[crate::coordinators::COORDINATOR_TOOL_REFUSAL_RESULT_KEY] = json!(reason);
         }
         return routed_json(
             Some(endpoint_path),
@@ -160,6 +169,14 @@ pub(crate) fn dispatch_agent_http_blocking(
                         );
                     }
                 }
+                if let Some(reason) = subagent_refusal {
+                    if let Some(object) = result.as_object_mut() {
+                        object.insert(
+                            crate::coordinators::COORDINATOR_TOOL_REFUSAL_RESULT_KEY.to_string(),
+                            json!(reason),
+                        );
+                    }
+                }
             }
             let flag = |key: &str| result.get(key).and_then(Value::as_bool) == Some(true);
             // A turn that ended, or a card the hooks just stored: Autopilot looks at once instead
@@ -177,6 +194,7 @@ pub(crate) fn dispatch_agent_http_blocking(
                         super::never_stop::card_stored(state, project_id, session_id);
                     }
                     crate::autopilot::signal_turn_ended(project_id, session_id);
+                    crate::accounts::queued_switch::turn_ended(project_id, session_id);
                 }
             }
             crate::session_chat_plan_mode_guard::observe_hook(
@@ -266,6 +284,7 @@ pub(crate) fn dispatch_agent_http_blocking(
             }
             if endpoint_path == "/api/ingestAgentHookEvent" {
                 schedule_agent_title_fallback(state, &params, &result);
+                schedule_coordinator_auto_title(state, &params, &result);
             }
             let should_queue_agent_title_metadata_check =
                 should_schedule_agent_title_metadata_check(&endpoint_path, &result);
@@ -324,6 +343,7 @@ pub(crate) fn dispatch_agent_http_blocking(
                     &params,
                     "updateAgentActivity",
                 ) {
+                    crate::coordinators::task_wait::cancel(&target.project_id, &target.session_id);
                     crate::session_chat_returned_prompt::schedule_session_chat_returned_prompt_detection(
                         state,
                         &target,
@@ -366,18 +386,34 @@ pub(crate) fn dispatch_agent_http_blocking(
             // The terminal-typed half of "Unpark after sending a message"; the
             // chat half is in session_chat_queue_runtime/post_send.rs. Runs before the
             // delta below so the same publish carries the cleared flag.
-            if endpoint_path == "/api/ingestAgentHookEvent"
-                && crate::session_parking::is_user_prompt_submit_hook_event(&params)
-            {
+            if endpoint_path == "/api/ingestAgentHookEvent" {
                 if let Some((project_id, session_id)) = presentation_session.as_ref() {
-                    if let Err(error) = crate::session_parking::unpark_session_after_user_message(
-                        &repository,
-                        &state.paths.app_config_dir,
-                        project_id,
-                        session_id,
-                        &now_iso(),
-                    ) {
-                        return domain_error_response(endpoint_path, request_id, error);
+                    let prompt_submit =
+                        crate::session_parking::is_user_prompt_submit_hook_event(&params);
+                    if prompt_submit {
+                        crate::coordinators::task_wait::cancel(project_id, session_id);
+                    }
+                    // An agent with no prompt-submit hook: a turn the user starts while using the
+                    // session (session_parking.rs `is_user_turn_start`, GitHub #1634).
+                    let user_turn_start = !prompt_submit
+                        && crate::session_parking::is_user_turn_start(
+                            &result,
+                            state
+                                .client_presence
+                                .is_session_in_use(project_id, session_id),
+                        );
+                    if prompt_submit || user_turn_start {
+                        if let Err(error) =
+                            crate::session_parking::unpark_session_after_user_message(
+                                &repository,
+                                &state.paths.app_config_dir,
+                                project_id,
+                                session_id,
+                                &now_iso(),
+                            )
+                        {
+                            return domain_error_response(endpoint_path, request_id, error);
+                        }
                     }
                 }
             }

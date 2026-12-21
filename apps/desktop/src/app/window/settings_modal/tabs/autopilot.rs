@@ -2,6 +2,10 @@
 //! the supervisor, and what it did (autopilot_log.rs). Everything here is gxserver's (`/api/autopilot`,
 //! server/src/server/autopilot_http.rs), read when the page opens, every 15 seconds while it is
 //! the open page, and after each change; a change shows at once and is saved in the background.
+//! With another computer picked at the top (machine_picker.rs) every call goes to that computer's
+//! gxserver (remote_conn/settings_rpc.rs), so its Autopilot is shown and changed.
+//!
+//! CDXC:Autopilot 2026-12-19 SEE-ALSO: the computer picker on every per-computer Settings page is the user's decision CDXC:Coordinators 2026-12-18 in tabs/coordinators.rs (issue #1814, Q1932).
 //!
 //! CDXC:Autopilot 2026-11-07 DECISION:
 //! User: "we should have settings area for autopilot specifically", with every hard limit as its own toggle ("add all those as toggles in the page in settings for autopilot please"), the auto-answer toggle with its 5/10/15-minute wait, the approval-cards toggle, the supervisor model ("Opus 5.5 medium" or "sol 6.1 high"), a sweep slider, and "Summary and log: in the autopilot page in settings pls. make that page intuitive please i trust u. it should have log there."
@@ -20,7 +24,8 @@ use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::store::{SettingsStore, post_store_message, store_gxserver_rpc};
+use super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
+use super::machine_picker;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
     ParentElement as _, Render, Styled as _, Task, Window, div, px,
@@ -49,12 +54,15 @@ pub(crate) struct AutopilotTab {
     pub(super) error: Option<String>,
     /// Log lines asked for.
     pub(super) log_limit: u64,
+    /// The log's dialog while it is open (autopilot_log.rs).
+    pub(super) log_dialog: Option<super::super::fields::LogDialogHandle>,
     /// Changes not yet saved; a read that lands meanwhile keeps them.
     saving: usize,
     was_active: bool,
-    /// The open "Supervisor model" or "When it's at its limit" picker (supervisor_picker.rs).
-    picker: Option<supervisor_picker::SupervisorPicker>,
-    picker_triggers: supervisor_picker::PickerTriggers,
+    /// The "Supervisor model" and "When it's at its limit" pickers (supervisor_picker.rs).
+    pickers: supervisor_picker::SupervisorPickers,
+    /// The computer shown (`None` is this computer).
+    machine: Option<String>,
     _refresh: Option<Task<()>>,
 }
 
@@ -73,6 +81,7 @@ impl AutopilotTab {
         cx.observe(&store, |page: &mut Self, store, cx| {
             let active = store.read(cx).active_tab() == SettingsTabId::Autopilot;
             if active && !page.was_active {
+                machine_picker::request_machine_states(&page.store, cx);
                 page.reload(cx);
             }
             page.was_active = active;
@@ -89,16 +98,18 @@ impl AutopilotTab {
                 cx.background_executor().timer(REFRESH_EVERY).await;
             }
         });
+        let pickers = supervisor_picker::supervisor_pickers(&store, cx);
         Self {
             store,
             fields: FieldStates::default(),
             view: None,
             error: None,
             log_limit: LOG_PAGE,
+            log_dialog: None,
             saving: 0,
             was_active: true,
-            picker: None,
-            picker_triggers: Default::default(),
+            pickers,
+            machine: None,
             _refresh: Some(refresh),
         }
     }
@@ -119,13 +130,26 @@ impl AutopilotTab {
             return;
         }
         let read = params["op"] == "read";
+        let shared_change = params["op"] == "set"
+            && params["patch"]
+                .as_object()
+                .is_some_and(|patch| patch.keys().any(|key| key != "enabled"));
+        if self.machine.is_none()
+            && shared_change
+            && super::follow_main::refuses_while_main_offline(&self.store, &["autopilotShared"], cx)
+        {
+            cx.notify();
+            return;
+        }
         params["limit"] = json!(self.log_limit);
         if !read {
             self.saving += 1;
         }
         let this = cx.weak_entity();
-        store_gxserver_rpc(
+        let machine = self.machine.clone();
+        store_machine_gxserver_rpc(
             &self.store.clone(),
+            self.machine.clone().as_deref(),
             "/api/autopilot",
             params,
             CALL_TIMEOUT,
@@ -133,6 +157,10 @@ impl AutopilotTab {
                 let _ = this.update(cx, |page, cx| {
                     if !read {
                         page.saving = page.saving.saturating_sub(1);
+                    }
+                    // An answer from the computer shown before the picker changed.
+                    if page.machine != machine {
+                        return;
                     }
                     match result {
                         // A read that lands while a change is saving would undo it on screen.
@@ -183,6 +211,22 @@ impl AutopilotTab {
         self.call(json!({ "op": "set", "patch": patch }), cx);
     }
 
+    /// Follows the computer picker: a newly picked computer clears the page and reads its Autopilot.
+    fn follow_picked_machine(&mut self, cx: &mut Context<Self>) {
+        let machine = machine_picker::picked_machine_choice(&self.store, cx)
+            .and_then(|choice| choice.machine_id);
+        if machine == self.machine {
+            return;
+        }
+        self.machine = machine.clone();
+        self.view = None;
+        self.error = None;
+        for picker in self.pickers.clone() {
+            picker.update(cx, |picker, _| picker.set_machine(machine.clone()));
+        }
+        self.reload(cx);
+    }
+
     fn config(&self) -> Value {
         self.view
             .as_ref()
@@ -229,7 +273,7 @@ impl AutopilotTab {
             RowSpec::new("Which sessions").description(match scope.as_str() {
                 "projects" => "Only the projects switched on below, with their worktrees. A session's Autopilot pill takes it out or puts it back.",
                 "sessions" => "Only sessions you put in one by one, with the Autopilot pill in their chat.",
-                _ => "Every session, coordinators and threads included. A project's right-click menu (Advanced > Autopilot) or a session's Autopilot pill takes it out; what is left out is listed below.",
+                _ => "Every session, coordinators and threads included. A project's right-click menu (More > Autopilot) or a session's Autopilot pill takes it out; what is left out is listed below.",
             }),
             None,
             &[
@@ -355,10 +399,10 @@ impl AutopilotTab {
             p,
             "autopilotAnswerQuestions",
             RowSpec::new("When it asks a question").description(match question.as_str() {
-                "wait" => "Questions wait for you.".to_string(),
-                "0" => "As soon as a question shows, it picks each question's recommended choice and says so in the chat. A question with none goes to the supervisor.".to_string(),
+                "wait" => "Normal questions and Ghostex forms wait for you. Live pages have their own setting below.".to_string(),
+                "0" => "As soon as a normal question or Ghostex form shows, it picks each question's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.".to_string(),
                 minutes => format!(
-                    "After {minutes} {} without your answer, it picks each question's recommended choice and says so in the chat. A question with none goes to the supervisor.",
+                    "After {minutes} {} without your answer, it picks each normal question or Ghostex form's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.",
                     if minutes == "1" { "minute" } else { "minutes" }
                 ),
             }),
@@ -373,6 +417,31 @@ impl AutopilotTab {
             Some(question.as_str()),
             None,
             |page: &mut Self, value, _, cx| page.set(question_patch(&value), cx),
+            cx,
+        ));
+        let live_pages = live_page_choice(&config);
+        rows.push(segmented_field(
+            p,
+            "autopilotAnswerLivePages",
+            RowSpec::new("When it shows a Live page").description(match live_pages.as_str() {
+                "wait" => "Live pages wait for you, even when normal questions are answered automatically.".to_string(),
+                "0" => "As soon as a Live page with questions shows, it picks each question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).".to_string(),
+                minutes => format!(
+                    "After {minutes} {} without your answer, it picks each Live page question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).",
+                    if minutes == "1" { "minute" } else { "minutes" }
+                ),
+            }),
+            None,
+            &[
+                option("Wait for me", "wait"),
+                option("Right away", "0"),
+                option("5 min", "5"),
+                option("10 min", "10"),
+                option("15 min", "15"),
+            ],
+            Some(live_pages.as_str()),
+            None,
+            |page: &mut Self, value, _, cx| page.set(live_page_patch(&value), cx),
             cx,
         ));
         // CDXC:Autopilot 2026-11-21 in server/src/autopilot/config.rs (`use_limit_resets`): off by
@@ -428,9 +497,9 @@ impl AutopilotTab {
                     p,
                     supervisor_picker::Slot::Fallback,
                     RowSpec::new("When it's at its limit").description(if automatic {
-                        "Opus 5.5 or GPT 6.1 Sol, whichever has room."
+                        "Opus 5.6 or GPT 6.1 Sol, whichever has room."
                     } else {
-                        "Then Opus 5.5 or GPT 6.1 Sol."
+                        "Then Opus 5.6 or GPT 6.1 Sol."
                     }),
                     window,
                     cx,
@@ -446,7 +515,7 @@ impl AutopilotTab {
                 ),
                 None,
                 &[
-                    option("Claude Opus 5.5 · Medium", "opusMedium"),
+                    option("Claude Opus 5.6 · Medium", "opusMedium"),
                     option("Codex GPT 6.1 Sol · High", "solHigh"),
                 ],
                 supervisor.as_str(),
@@ -566,7 +635,14 @@ impl AutopilotTab {
             .as_str()
             .zip(supervisor["sessionId"].as_str())
             .map(|(project_id, session_id)| {
-                ghostex_gx_core::SessionKey::local(project_id, session_id).to_sidebar_session_id()
+                // The supervisor runs on the computer the page shows.
+                match self.machine.as_deref() {
+                    Some(machine) => {
+                        ghostex_gx_core::SessionKey::remote(machine, project_id, session_id)
+                    }
+                    None => ghostex_gx_core::SessionKey::local(project_id, session_id),
+                }
+                .to_sidebar_session_id()
             });
         rows.push(match session {
             Some(session) => {
@@ -635,6 +711,25 @@ fn question_patch(choice: &str) -> Value {
     }
 }
 
+/// When it shows a Live page: `wait`, or the minutes it waits before answering (separate from
+/// normal questions and Ghostex forms).
+fn live_page_choice(config: &Value) -> String {
+    if config["answerLivePages"].as_bool() != Some(true) || config["tier"] == "heal" {
+        return "wait".to_string();
+    }
+    match config["answerLivePagesAfterMinutes"].as_u64() {
+        Some(minutes @ (0 | 5 | 15)) => minutes.to_string(),
+        _ => "10".to_string(),
+    }
+}
+
+fn live_page_patch(choice: &str) -> Value {
+    match choice.parse::<u64>() {
+        Ok(minutes) => json!({ "answerLivePages": true, "answerLivePagesAfterMinutes": minutes }),
+        Err(_) => json!({ "answerLivePages": false }),
+    }
+}
+
 /// The line under a project or session that Every session leaves out.
 ///
 /// CDXC:Autopilot 2026-11-14 DECISION: user (Q3036, "list"): on Every session the page lists the projects and sessions taken out (from a project's sidebar menu or a session's chat pill), each with a switch to put it back, so nothing left out is hidden.
@@ -687,7 +782,7 @@ pub(super) fn padded_text(p: &SettingsPalette, parts: &[(&str, bool)]) -> AnyEle
                 .text_color(p.foreground)
                 .font_family(MODAL_MONO_FONT)
                 .text_size(px(12.5))
-                .child(part.to_string());
+                .child(crate::app::screenshot_mode::masked_string(part.to_string()));
             // A path is a link: it opens in Files (CDXC:PathLinks 2026-11-08).
             if looks_like_path(part) {
                 path_link(format!("padded-text-{part}"), part.to_string(), chip).into_any_element()
@@ -772,7 +867,54 @@ impl Render for AutopilotTab {
                 matching,
             )
         };
+        self.follow_picked_machine(cx);
         let mut blocks: Vec<PageBlock> = Vec::new();
+        if !search.tab.is_searching
+            && let Some(picker) = machine_picker::render_machine_picker_described(
+                self,
+                &p,
+                &self.store.clone(),
+                |shown| match shown {
+                    Some(name) => format!(
+                        "Showing Autopilot on {name}. Its switch, sessions and supervisor are {name}'s own."
+                    ),
+                    None => {
+                        "Pick a connected computer to see and change its Autopilot.".to_string()
+                    }
+                },
+                window,
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("machinePicker", picker));
+        }
+        if !search.tab.is_searching
+            && let Some(name) =
+                super::machine_picker::picked_machine_choice(&self.store.clone(), cx)
+                    .map(|c| c.name)
+            && let Some(note) = super::follow_main::picked_follows_this_section(
+                self,
+                &p,
+                "syncAutopilot",
+                "Autopilot's answers, limits and supervisor",
+                &name,
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", note));
+        }
+        if self.machine.is_none()
+            && !search.tab.is_searching
+            && let Some(row) = super::follow_main::follow_main_section(
+                self,
+                &p,
+                "syncAutopilot",
+                "Autopilot's answers, limits and supervisor",
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", row));
+        }
         if search.tab.is_searching && !search.tab.has_visible() {
             let store = self.store.clone();
             blocks.push(PageBlock::plain(render_no_matches(
@@ -892,6 +1034,13 @@ impl Render for AutopilotTab {
             && let Some(section) = self.log_section(&p, cx)
         {
             blocks.push(PageBlock::section("activity", section));
+        }
+        if let Some(dialog) = self.log_dialog(&p, window, cx) {
+            blocks.push(PageBlock::plain(dialog));
+        }
+        // Autopilot's shared settings aren't Settings rows: the page counts them for its banner.
+        if self.machine.is_none() {
+            let _ = super::super::fields::primary_line::followed_marker("autopilotShared", cx);
         }
         settings_page(&self.store, SettingsTabId::Autopilot, &p, blocks, cx)
     }

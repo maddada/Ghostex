@@ -47,9 +47,24 @@ fn cloud_tooltip(cloud: &Value) -> String {
         },
     };
     let mut lines = vec![place];
-    if let Some(account) = text("accountName") {
+    // CDXC:ScreenshotMode 2026-12-16 WHY: this line named the account and its email even with
+    // Hide emails on (a gap the Broadcast mode plan found). Hide emails masks the email here as
+    // everywhere else, and Broadcast mode names no account at all.
+    if let Some(account) =
+        text("accountName").filter(|_| !crate::app::screenshot_mode::screenshot_mode_on())
+    {
+        let shown = |value: &str| {
+            if crate::app::screenshot_mode::account_emails_hidden() {
+                crate::app::screenshot_mode::masked_string(ghostex_gx_core::mask_account_text(
+                    value,
+                ))
+            } else {
+                value.to_owned()
+            }
+        };
+        let account = shown(account);
         lines.push(match text("accountEmail") {
-            Some(email) => format!("Account: {account} ({email})"),
+            Some(email) => format!("Account: {account} ({})", shown(email)),
             None => format!("Account: {account}"),
         });
     }
@@ -150,8 +165,8 @@ impl GhostexGpuiApp {
     ) {
         self.dispatch_gpui_workspace_action_toast(
             "info",
-            "Bringing the session to this computer…",
-            "Ghostex makes a new worktree and continues the session there.",
+            "Bringing the chat to this computer…",
+            "It continues in a new copy of the project.",
             cx,
         );
         let params = json!({
@@ -176,7 +191,7 @@ impl GhostexGpuiApp {
                 }
                 Err(error) => this.dispatch_gpui_workspace_action_toast(
                     "warning",
-                    "Could not bring the session to this computer",
+                    "Chat not brought here",
                     &error.message,
                     cx,
                 ),

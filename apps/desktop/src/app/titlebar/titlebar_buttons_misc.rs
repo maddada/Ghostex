@@ -41,10 +41,11 @@ use crate::*;
 
 impl GhostexGpuiApp {
     /// The titlebar update affordance: renders while a Ghostex update is available or downloading,
-    /// or while Settings > Updates counts anything (app/updates/), shows a download icon at rest
-    /// with that count beside it and a circular progress ring during the platform download, and
-    /// opens the Updates list (titlebar/updates_menu.rs). While an update runs the icon is a
-    /// spinner, and while a failure stands (until dismissed in that list) the button is red.
+    /// or while Settings > Updates counts anything (app/updates/), shows a down arrow at rest
+    /// with that count beside it (an accent dot on the icon while a Ghostex release waits) and a
+    /// circular progress ring during the platform download, and opens the Updates list
+    /// (titlebar/updates_menu.rs). While an update runs the icon is a spinner, and while a failure
+    /// stands (until dismissed in that list) the button is red.
     ///
     /// CDXC:Updates 2026-11-05 DECISION:
     /// User (Q1361): the chat's top bar tells the user about updates with a quiet badge, and Update all is one click away from it. The existing ↑ button (left of the project name, 2026-09-20 below) carries the count of what Q1362 lights up; a click opens the small Updates list with Update all and Open Updates…
@@ -55,16 +56,43 @@ impl GhostexGpuiApp {
         let busy = self.updates_running();
         let failed_count = self.updates_failed_count();
         let failed = failed_count > 0;
+        let ghostex = self.titlebar_ghostex_update_waiting();
+        // The Ghostex face shows only at rest: downloading, running and failed keep their own faces.
+        let ghostex_face = ghostex.is_some() && !downloading && !busy && !failed;
+        let ready = ghostex_face && self.titlebar_ghostex_update_downloaded();
+        let others = ghostex.as_ref().map_or(badge, |ghostex| {
+            badge.saturating_sub(ghostex.in_badge as usize)
+        });
+        let version = ghostex.as_ref().and_then(|ghostex| ghostex.latest.clone());
+        let accent = titlebar_ghostex_update_accent();
         let button_bounds = self.titlebar_update_button_bounds.clone();
         let app = cx.entity().downgrade();
-        let update_tooltip: gpui::SharedString = if downloading {
+        // The face has no words, so the tooltip says what waits (and names the agents and tools).
+        let update_tooltip: gpui::SharedString = if ghostex_face {
+            let what = match (ready, version.as_deref()) {
+                (true, Some(version)) => format!("Ghostex {version} is downloaded."),
+                (true, None) => "The new Ghostex is downloaded.".to_string(),
+                (false, Some(version)) => format!("Update Ghostex to {version}."),
+                (false, None) => "Update Ghostex.".to_string(),
+            };
+            let more = match others {
+                0 => String::new(),
+                1 => " 1 other update too.".to_string(),
+                n => format!(" {n} other updates too."),
+            };
+            format!("{what} Your sessions keep running.{more}").into()
+        } else if downloading {
+            let name = match version.as_deref() {
+                Some(version) => format!("Ghostex {version}"),
+                None => "Ghostex".to_string(),
+            };
             match progress {
                 Some(progress) => format!(
-                    "Downloading... {}%",
+                    "Downloading {name}, {}%",
                     (progress * 100.0).round().clamp(0.0, 100.0) as u8
                 )
                 .into(),
-                None => "Downloading...".into(),
+                None => format!("Downloading {name}…").into(),
             }
         } else if failed_count == 1 {
             "1 update failed".into()
@@ -72,10 +100,8 @@ impl GhostexGpuiApp {
             format!("{failed_count} updates failed").into()
         } else if busy {
             "Updating…".into()
-        } else if badge == 1 {
-            "1 update".into()
-        } else if badge > 1 {
-            format!("{badge} updates").into()
+        } else if badge > 0 {
+            updates_waiting_tooltip(&self.updates_badge_items()).into()
         } else {
             TITLEBAR_UPDATE_AVAILABLE_TOOLTIP.into()
         };
@@ -90,6 +116,7 @@ impl GhostexGpuiApp {
             .justify_center()
             // Same corner rounding as Back/Forward next to it, so its hover background matches theirs.
             .rounded(px(TITLEBAR_BUTTON_RADIUS))
+            .group(super::updates_menu_rows::UPDATE_BUTTON_GROUP)
             .when(failed && !downloading, |this| {
                 this.bg(super::updates_menu_rows::update_button_failed_background())
             })
@@ -151,6 +178,8 @@ impl GhostexGpuiApp {
                     } else {
                         this.child(ring)
                     }
+                } else if ghostex_face {
+                    this.child(ghostex_update_icon_face(accent, others, ready))
                 } else {
                     this.child(super::updates_menu_rows::update_button_face(
                         busy, failed, badge,
@@ -158,6 +187,39 @@ impl GhostexGpuiApp {
                 }
             })
             .into_any_element()
+    }
+
+    /// A Ghostex release waiting on this computer: the platform updater found one
+    /// (`update_available`), or gxserver's `app` item is available in the badge's list.
+    fn titlebar_ghostex_update_waiting(&self) -> Option<GhostexUpdateWaiting> {
+        let item = self
+            .updates_badge_items()
+            .into_iter()
+            .find(|item| item["kind"] == "app" && item["state"] == "available");
+        if item.is_none() && !self.update_available {
+            return None;
+        }
+        Some(GhostexUpdateWaiting {
+            in_badge: item.is_some(),
+            latest: item
+                .as_ref()
+                .and_then(|item| item["latest"].as_str())
+                .filter(|version| !version.is_empty())
+                .map(str::to_string),
+        })
+    }
+
+    /// The release is downloaded and waits for Restart and update: Windows and the AppImage keep
+    /// the download (a Mac's Sparkle asks in its own window, and a package install updates in a
+    /// terminal), so only they have this state.
+    fn titlebar_ghostex_update_downloaded(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        let downloaded = self.windows_ready_update.is_some();
+        #[cfg(target_os = "linux")]
+        let downloaded = self.linux_ready_appimage.is_some();
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let downloaded = false;
+        downloaded
     }
 
     /// Bring-the-open-standalone-editor-forward affordance. Occupies the
@@ -253,5 +315,94 @@ impl GhostexGpuiApp {
             )
             .child(signature.label)
             .into_any_element()
+    }
+}
+
+/// What the header's Update button knows about a waiting Ghostex release.
+struct GhostexUpdateWaiting {
+    /// Whether gxserver's `app` item is one of the badge's counted items.
+    in_badge: bool,
+    /// The release's version, when gxserver named it.
+    latest: Option<String>,
+}
+
+/// The Update button's face while a Ghostex release waits: the down arrow in the text
+/// colour with a small dot in the theme's accent, and the count of the other updates beside it in
+/// grey; once the release is downloaded and waits for a restart, the restart icon with the same dot.
+///
+/// CDXC:Updates 2026-12-21 DECISION:
+/// User picked "D. Icon only" for every state on the Update chip options page (Q2214, Q2215, Q2216), after "this doesn't look nice ... We should make it more understated": no "Update Ghostex" label and no accent fill. A Ghostex release is the down arrow with an accent dot (the dot alone tells it from routine updates, the reason for the 12-07 pill, Q4: 167 installs stayed on 10.x/11.x); the other updates' count sits beside it in grey; agent and tool updates alone are the icon and count in grey, full colour on hover; downloading keeps the ring; a downloaded release waiting for a restart is the restart icon with the dot. The icon is a plain down arrow, `TITLEBAR_ICON_UPDATE_BUTTON` (Q2220 "Plain arrow", after the note "it's better as down arrow not as this download icon"); the Updates list's own rows keep the tray icon. The face has no words, so its tooltip says what waits. Supersedes the 2026-12-07 accent pill that read "Update Ghostex".
+/// SEE-ALSO: updates_menu_rows.rs (`update_button_face`, the grey agent and tool face).
+fn ghostex_update_icon_face(
+    accent: gpui::Hsla,
+    others: usize,
+    downloaded: bool,
+) -> impl IntoElement {
+    // How far the dot sticks out past the icon's right edge. The plain arrow is narrow, so its dot
+    // sits close in; the restart icon's arc reaches the top-right corner, so its dot sits further
+    // out to stay clear of the stroke. The margin keeps the count the same 3px from either dot.
+    let overhang = if downloaded { 3.0 } else { 1.0 };
+    gpui_component::h_flex()
+        .items_center()
+        .gap(px(3.0))
+        .child(
+            div()
+                .relative()
+                .flex()
+                .ml(px(1.0))
+                .mr(px(overhang))
+                .mt(px(0.5))
+                .child(
+                    gpui::svg()
+                        .size(px(TITLEBAR_UPDATE_ICON_SIZE))
+                        .path(if downloaded {
+                            TITLEBAR_ICON_RESTART_UPDATE
+                        } else {
+                            TITLEBAR_ICON_UPDATE_BUTTON
+                        })
+                        .text_color(titlebar_update_available_color()),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-2.0))
+                        .right(px(-overhang))
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(accent),
+                ),
+        )
+        .when(others > 0, |this| {
+            this.child(super::updates_menu_rows::update_button_count(others))
+        })
+}
+
+/// The tooltip of the agent and tool updates' face: what waits, by name, since the face shows only
+/// a count ("OpenCode 2.6.6-1", "OpenCode and Claude Code", "OpenCode, Claude Code and 2 more").
+fn updates_waiting_tooltip(items: &[serde_json::Value]) -> String {
+    let named: Vec<(String, Option<&str>)> = items
+        .iter()
+        .map(|item| {
+            (
+                super::updates_menu_rows::item_label(item),
+                item["latest"].as_str().filter(|latest| !latest.is_empty()),
+            )
+        })
+        .filter(|(name, _)| !name.is_empty())
+        .collect();
+    if named.len() != items.len() {
+        return match items.len() {
+            1 => "1 update".to_string(),
+            count => format!("{count} updates"),
+        };
+    }
+    match named.as_slice() {
+        [] => "1 update".to_string(),
+        [(name, Some(latest))] => format!("{name} {latest}"),
+        [(name, None)] => name.clone(),
+        [(first, _), (second, _)] => format!("{first} and {second}"),
+        [(first, _), (second, _), rest @ ..] => {
+            format!("{first}, {second} and {} more", rest.len())
+        }
     }
 }

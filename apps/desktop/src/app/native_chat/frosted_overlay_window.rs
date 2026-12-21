@@ -413,7 +413,7 @@ fn jump_down_button(
                 &tooltip_epoch,
                 super::scroll_bottom::TOOLTIP_PLACEMENT,
                 Rc::new(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                    crate::app::screenshot_mode::tooltip(tooltip.clone())
                         .keys(shortcut.clone())
                         .build(window, cx)
                 }),

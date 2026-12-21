@@ -120,7 +120,7 @@ pub(crate) fn custom_link_favicon_data_url(link: &CustomLink) -> Option<String> 
     ))
 }
 
-/// The ⋯ menu's link rows and Add link…, as the menu opens.
+/// The ⋯ menu's link rows, as the menu opens.
 pub(crate) fn custom_link_menu_rows_now() -> Vec<Value> {
     custom_link_menu_rows(&saved_custom_links(), custom_link_favicon_data_url)
 }

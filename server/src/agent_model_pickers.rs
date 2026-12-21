@@ -1,5 +1,5 @@
 //! Reads an agent CLI's own `/model` picker in a hidden terminal, for the CLIs whose list command
-//! is missing or does not match what the picker shows (Claude Code, Cursor).
+//! is missing or does not match what the picker shows (Claude Code).
 //!
 //! CDXC:AgentProviders 2026-11-27 DECISION:
 //! User (Q5210, "Once per version"): Antigravity's `/model` picker is no longer read. The read
@@ -9,8 +9,7 @@
 //!
 //! CDXC:AgentProviders 2026-11-13 DECISION:
 //! User (Q2981, Q2983, Q2985, Q2986 on the live model lists page): Claude Code's model list is read
-//! from its `/model` picker; Cursor's rows and order come from its picker and its efforts and Fast
-//! from `cursor-agent --list-models`; every installed, signed-in CLI is read; Antigravity lists Gemini
+//! from its `/model` picker; every installed, signed-in CLI is read; Antigravity lists Gemini
 //! 4 Carbon, which its picker shows and `agy models` leaves out. A picker only changes with a new CLI
 //! version (or a login), so it is read once per version and kept in gxserver's cache folder; a CLI
 //! that is missing, signed out or does not reach its picker reads nothing, and the published catalog
@@ -58,16 +57,6 @@ pub(crate) struct PickerRow {
 }
 
 impl PickerRow {
-    fn named(label: &str) -> Self {
-        Self {
-            label: label.to_string(),
-            description: None,
-            more: false,
-            effort: None,
-            default: false,
-        }
-    }
-
     fn to_json(&self) -> Value {
         json!({
             "label": self.label,
@@ -99,7 +88,6 @@ impl PickerRow {
 fn program_name(agent: &str) -> Option<&'static str> {
     match agent {
         "claude" => Some("claude"),
-        "cursor" => Some("cursor-agent"),
         _ => None,
     }
 }
@@ -195,7 +183,6 @@ fn cli_version(program: &str, home: &Path) -> Option<String> {
 fn read_picker(agent: &str, program: &str, scratch: &Path) -> Option<Vec<PickerRow>> {
     match agent {
         "claude" => read_claude(program, scratch),
-        "cursor" => read_cursor(program, scratch),
         _ => None,
     }
 }
@@ -500,88 +487,6 @@ fn parse_claude_picker(picker: &str, no_effort: &[String]) -> Vec<PickerRow> {
 }
 
 // ---------------------------------------------------------------------------
-// Cursor: "Available models", ten rows at a time with an "a-b of N" counter, `→` on the focused row;
-// the list wraps at both ends.
-// ---------------------------------------------------------------------------
-
-fn read_cursor(program: &str, scratch: &Path) -> Option<Vec<PickerRow>> {
-    let cli = Hidden::spawn(program, &[], scratch, &[])?;
-    loop {
-        if cli.out_of_time() {
-            return None;
-        }
-        let text = cli.text();
-        if text.contains("Trust this workspace") && !text.contains("Trusting workspace") {
-            cli.press(b"a", 1500);
-            continue;
-        }
-        if text.contains("Please login") || text.contains("cursor-agent login") {
-            return None;
-        }
-        if text.contains("Ctx ") {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    std::thread::sleep(Duration::from_millis(1500));
-    cli.press(b"/model", 800);
-    cli.press(ENTER, 300);
-    let text = cli.wait_for(Duration::from_secs(10), |text| {
-        text.contains("Available models") && cursor_counter(text).is_some()
-    })?;
-    let (_, total) = cursor_counter(&text)?;
-    // (label, focused row is the first one shown and the counter starts at 1)
-    let mut walk: Vec<(String, bool)> = Vec::new();
-    for _ in 0..total {
-        let text = cli.text();
-        let list = after(&text, "Available models");
-        let rows: Vec<&str> = list
-            .lines()
-            .skip_while(|line| !line.trim_start().starts_with("Filter:"))
-            .skip(1)
-            .take_while(|line| cursor_counter(line).is_none())
-            .filter(|line| !line.trim().is_empty())
-            .collect();
-        let focused = rows
-            .iter()
-            .position(|line| line.trim_start().starts_with('→'));
-        if let Some(index) = focused {
-            let label = cursor_row_label(rows[index]);
-            let first = index == 0 && cursor_counter(list).is_some_and(|(start, _)| start == 1);
-            walk.push((label, first));
-        }
-        cli.press(DOWN, 200);
-    }
-    cli.press(ESCAPE, 300);
-    cli.press(ESCAPE, 300);
-    let start = walk.iter().position(|(_, first)| *first).unwrap_or(0);
-    let mut labels: Vec<String> = Vec::new();
-    for (label, _) in walk[start..].iter().chain(walk[..start].iter()) {
-        if !label.is_empty() && !labels.contains(label) {
-            labels.push(label.clone());
-        }
-    }
-    (labels.len() == total as usize)
-        .then(|| labels.iter().map(|label| PickerRow::named(label)).collect())
-}
-
-/// `1-10 of 47` as (first shown, total).
-fn cursor_counter(text: &str) -> Option<(u32, u32)> {
-    text.lines().rev().find_map(|line| {
-        let line = line.trim();
-        let (range, total) = line.split_once(" of ")?;
-        let (first, _) = range.split_once('-')?;
-        Some((first.trim().parse().ok()?, total.trim().parse().ok()?))
-    })
-}
-
-/// ` →  Claude Opus 5.5          300K Medium (Tab to modify)` ⇒ `Claude Opus 5.5`.
-fn cursor_row_label(line: &str) -> String {
-    let line = line.trim_start().trim_start_matches('→').trim();
-    split_columns(line.split(" (Tab to modify)").next().unwrap_or(line)).0
-}
-
-// ---------------------------------------------------------------------------
 // Turning picker rows into catalog rows.
 // ---------------------------------------------------------------------------
 
@@ -641,77 +546,64 @@ fn claude_row_names(row: &PickerRow) -> Vec<String> {
     names
 }
 
-/// Puts a list command's lineup in the picker's order and adds the rows only the picker shows,
-/// described by the published catalog's row of the same name when it has one. Rows the picker does
-/// not show are dropped: the picker is what the user can pick from.
+/// Whether a picker row must run by its full id rather than the published row of its name.
 ///
-/// CDXC:AgentProviders 2026-11-20 WHY:
-/// A picker row that names no listed row but heads listed rows `<row> (<choice>)` stands for those rows, so each keeps the id `/model` accepts and no made-up id is served (first seen when Antigravity 1.5.10 folded its `Orchestrator (Carbon)` and `Orchestrator (Argon)` rows into one; Antigravity's picker is no longer read since 2026-11-27).
-pub(crate) fn order_by_picker(
-    agent: &str,
-    mut entry: Value,
-    picker: &[PickerRow],
-    published: Option<&Value>,
-) -> Value {
-    let listed: Vec<Value> = entry
-        .get("models")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let published_rows: Vec<Value> = published
-        .and_then(|agent| agent.get("models"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut models: Vec<Value> = Vec::new();
+/// CDXC:AgentProviders 2026-12-22 WHY: Claude Code 2.1.353 lists Opus 5.6 and Sonnet 5.6 as
+/// "Not supported in this version of Claude Code" while its `opus` and `sonnet` aliases still run
+/// Opus 5.5 and Sonnet 5.5. The published catalog names those aliases "Opus 5.6" and "Sonnet 5.6"
+/// (2.1.354 moved them), so picking the row there would type `/model opus[1m]` and run Opus 5.5.
+/// The full id (`claude-opus-5-6`) runs the named model on both versions.
+fn needs_full_id(row: &PickerRow, published: &Value) -> bool {
+    let unsupported = row.description.as_deref().is_some_and(|description| {
+        let description = description.to_ascii_lowercase();
+        description.contains("not supported in this version")
+            || description.contains("update claude code")
+    });
+    unsupported
+        && published
+            .get("value")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.starts_with("claude-"))
+}
+
+/// On a Claude Code older than the published catalog, the alias rows (`opus[1m]`, `sonnet`) still
+/// run the previous version: each such alias, paired with the picker label of the newest version
+/// of its family the picker offers without a "Not supported" note ("Opus 5.5" on 2.1.353). A saved
+/// `opus[1m]` pick then keeps its row, named for the model it really runs there.
+fn aliases_behind<'a>(picker: &[PickerRow], published: &'a [Value]) -> Vec<(String, &'a Value)> {
+    use ghostex_gx_chat_core::menus::catalog::family_and_version;
+    let mut behind = Vec::new();
     for row in picker {
-        // A label that fills its column runs into the row's settings with one space
-        // ("DeepSeek V4.1 Flash 1017 High"), so the longest leading words that name a row win.
-        let words: Vec<&str> = row.label.split_whitespace().collect();
-        let known = (1..=words.len()).rev().find_map(|count| {
-            let name = words[..count].join(" ");
-            find_row(&listed, &name).or_else(|| find_row(&published_rows, &name))
-        });
-        if known.is_none() {
-            let heading = format!("{} (", row.label);
-            let choices: Vec<&Value> = listed
-                .iter()
-                .filter(|listed| row_names(listed).any(|name| name.starts_with(&heading)))
-                .collect();
-            if !choices.is_empty() {
-                for choice in choices {
-                    let value = choice.get("value");
-                    if !models.iter().any(|known| known.get("value") == value) {
-                        models.push(choice.clone());
-                    }
-                }
-                continue;
-            }
-        }
-        let mut model = known.cloned().unwrap_or_else(|| {
-            json!({
-                "value": derived_value(agent, &row.label),
-                "label": row.label,
-                "pickerLabel": row.label,
-                "efforts": [],
-                "fastMode": false,
-            })
-        });
-        if let Some(object) = model.as_object_mut() {
-            object.remove("group");
-        }
-        let value = model.get("value").cloned();
-        if !models
+        let Some(alias) = claude_row_names(row)
             .iter()
-            .any(|known| known.get("value") == value.as_ref())
-        {
-            models.push(model);
+            .find_map(|name| find_row(published, name))
+            .filter(|found| needs_full_id(row, found))
+        else {
+            continue;
+        };
+        let Some((family, _)) = family_and_version(&row.label) else {
+            continue;
+        };
+        let current = picker
+            .iter()
+            .filter(|candidate| {
+                !candidate.description.as_deref().is_some_and(|description| {
+                    let description = description.to_ascii_lowercase();
+                    description.contains("not supported in this version")
+                        || description.contains("update claude code")
+                })
+            })
+            .filter_map(|candidate| {
+                family_and_version(&candidate.label)
+                    .filter(|(candidate_family, _)| *candidate_family == family)
+                    .map(|(_, version)| (version, candidate.label.clone()))
+            })
+            .max_by(|left, right| left.0.cmp(&right.0));
+        if let Some((_, label)) = current {
+            behind.push((label, alias));
         }
     }
-    if !models.is_empty() {
-        entry["models"] = json!(models);
-    }
-    entry
+    behind
 }
 
 /// Claude Code's lineup from its picker: each row keeps the published catalog's value, efforts and
@@ -723,12 +615,33 @@ pub(crate) fn claude_lineup(picker: &[PickerRow], published: &Value) -> Option<V
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let behind = aliases_behind(picker, &published_rows);
     let mut models: Vec<Value> = Vec::new();
     for row in picker {
-        let mut model = claude_row_names(row)
+        let mut model = behind
             .iter()
-            .find_map(|name| find_row(&published_rows, name))
-            .cloned()
+            .find(|(label, _)| *label == row.label)
+            .map(|(label, alias)| {
+                // The model's own row (efforts, Fast) under the alias's value.
+                let mut model = find_row(&published_rows, label)
+                    .cloned()
+                    .unwrap_or_else(|| (*alias).clone());
+                if let Some(object) = model.as_object_mut() {
+                    object.insert("label".to_string(), json!(label));
+                    if let Some(value) = alias.get("value") {
+                        object.insert("value".to_string(), value.clone());
+                    }
+                    object.remove("notes");
+                }
+                model
+            })
+            .or_else(|| {
+                claude_row_names(row)
+                    .iter()
+                    .find_map(|name| find_row(&published_rows, name))
+                    .filter(|found| !needs_full_id(row, found))
+                    .cloned()
+            })
             .unwrap_or_else(|| {
                 json!({
                     "value": derived_value("claude", &row.label),
@@ -767,10 +680,16 @@ pub(crate) fn claude_lineup(picker: &[PickerRow], published: &Value) -> Option<V
     }
     // A current catalog model the picker read did not show stays offered: the read runs Claude
     // signed in as the computer's own login, which may not list a model the user's accounts run
-    // (Claude Code 2.1.323 listed Fable 5.1 alone while the user's sessions ran Fable 5.2).
+    // (Claude Code 2.1.323 listed Fable 5.1 alone while the user's sessions ran Fable 5.2). One the
+    // picker showed under another value (a full id in place of the alias) is not offered twice.
     for row in &published_rows {
         let value = row.get("value");
-        if row.get("group").is_none() && !models.iter().any(|known| known.get("value") == value) {
+        let label = row.get("label");
+        if row.get("group").is_none()
+            && !models
+                .iter()
+                .any(|known| known.get("value") == value || known.get("label") == label)
+        {
             models.push(row.clone());
         }
     }
@@ -794,4 +713,125 @@ pub(crate) fn claude_lineup(picker: &[PickerRow], published: &Value) -> Option<V
         }
     }
     Some(entry)
+}
+
+#[cfg(test)]
+mod claude_lineup_tests {
+    use super::{claude_lineup, PickerRow};
+    use serde_json::Value;
+
+    fn row(label: &str, description: &str, more: bool, default: bool) -> PickerRow {
+        PickerRow {
+            label: label.to_string(),
+            description: Some(description.to_string()),
+            more,
+            effort: None,
+            default,
+        }
+    }
+
+    fn published() -> Value {
+        let catalog: Value =
+            serde_json::from_str(include_str!("../../agent-model-catalog.json")).unwrap();
+        catalog["agents"]["claude"].clone()
+    }
+
+    fn values(lineup: &Value) -> Vec<(String, String)> {
+        lineup["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| {
+                (
+                    model["label"].as_str().unwrap().to_string(),
+                    model["value"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn value_of(lineup: &[(String, String)], label: &str) -> String {
+        let found: Vec<&String> = lineup
+            .iter()
+            .filter(|(name, _)| name == label)
+            .map(|(_, value)| value)
+            .collect();
+        assert_eq!(found.len(), 1, "{label} once in {lineup:?}");
+        found[0].clone()
+    }
+
+    /// Claude Code 2.1.353's picker, read on 2026-12-21: its aliases still run 5.5 and it lists
+    /// 5.6 as not supported. Each row runs the model it names.
+    #[test]
+    fn an_older_claude_code_keeps_its_aliases_on_the_model_they_run() {
+        let unsupported = "Not supported in this version of Claude Code";
+        let picker = [
+            row(
+                "Opus 5.5",
+                "For complex work and everyday tasks",
+                false,
+                true,
+            ),
+            row("Fable 5.2", "For your toughest challenges", false, false),
+            row(
+                "Sonnet 5.5",
+                "Most efficient for simpler tasks",
+                false,
+                false,
+            ),
+            row("Haiku 5.5", "Fastest for quick answers", false, false),
+            row("Opus 5.6", unsupported, false, false),
+            row("Sonnet 5.6", unsupported, false, false),
+            row("Fable 5.1", "For your toughest challenges", true, false),
+            row("Opus 5", "For complex work and everyday tasks", true, false),
+        ];
+        let lineup = claude_lineup(&picker, &published()).unwrap();
+        let models = values(&lineup);
+        assert_eq!(value_of(&models, "Opus 5.5"), "opus[1m]");
+        assert_eq!(value_of(&models, "Opus 5.6"), "claude-opus-5-6");
+        assert_eq!(value_of(&models, "Sonnet 5.5"), "sonnet");
+        assert_eq!(value_of(&models, "Sonnet 5.6"), "claude-sonnet-5-6");
+        let opus_55 = &lineup["models"][0];
+        assert_eq!(opus_55["fastMode"], true, "Opus 5.5 keeps its Fast");
+        assert_eq!(opus_55["default"], true);
+    }
+
+    /// Claude Code 2.1.354 and later: the aliases run 5.6 and 5.5 is typed by its full id.
+    #[test]
+    fn a_current_claude_code_runs_5_6_on_its_aliases() {
+        let picker = [
+            row(
+                "Opus 5.6",
+                "For complex work and everyday tasks",
+                false,
+                true,
+            ),
+            row("Fable 5.2", "For your toughest challenges", false, false),
+            row(
+                "Sonnet 5.6",
+                "Most efficient for simpler tasks",
+                false,
+                false,
+            ),
+            row("Haiku 5.5", "Fastest for quick answers", false, false),
+            row(
+                "Opus 5.5",
+                "For complex work and everyday tasks",
+                true,
+                false,
+            ),
+            row(
+                "Sonnet 5.5",
+                "Most efficient for simpler tasks",
+                true,
+                false,
+            ),
+        ];
+        let lineup = claude_lineup(&picker, &published()).unwrap();
+        let models = values(&lineup);
+        assert_eq!(value_of(&models, "Opus 5.6"), "opus[1m]");
+        assert_eq!(value_of(&models, "Sonnet 5.6"), "sonnet");
+        assert_eq!(value_of(&models, "Opus 5.5"), "claude-opus-5-5");
+        assert_eq!(value_of(&models, "Sonnet 5.5"), "claude-sonnet-5-5");
+    }
 }

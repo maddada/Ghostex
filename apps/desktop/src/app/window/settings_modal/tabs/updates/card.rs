@@ -260,6 +260,10 @@ struct LinuxUpdate {
     /// The saved remote machine's id for another computer's card.
     machine_id: Option<String>,
     computer: String,
+    /// Update opens a terminal on its computer with the update running, where the password is
+    /// typed into sudo (`passwordUpdate`, server/src/agent_cli/password_runs.rs).
+    password: bool,
+    failed: bool,
 }
 
 impl LinuxUpdate {
@@ -295,11 +299,23 @@ impl LinuxUpdate {
                 .or(text(item, "name"))
                 .unwrap_or("that computer")
                 .to_string(),
+            password: item["passwordUpdate"] == true,
+            failed: item["state"] == "failed",
         })
     }
 
     /// The card's line: what Update does, or what to do instead.
     fn line(&self) -> String {
+        if self.password {
+            return if self.here {
+                "It needs your password. Update opens a terminal with the update running, where you type it.".to_string()
+            } else {
+                format!(
+                    "It needs the password on {}. Update opens a terminal there, already asking for it.",
+                    self.computer
+                )
+            };
+        }
         let run_in_terminal = self.run_in_terminal.is_some();
         match (&self.command, self.appimage, self.here) {
             (Some(_), _, true) if run_in_terminal => "It needs your password. Run in terminal types it in for you, so you only press Enter. Any agent can check it first.".to_string(),
@@ -463,11 +479,35 @@ impl UpdatesTab {
         };
 
         let linux = LinuxUpdate::of(item);
+        let switch = super::switch::SwitchOffer::of(item).filter(|_| !updating);
+        if let Some(offer) = switch
+            .as_ref()
+            .filter(|_| self.confirm_switch.as_deref() == Some(id.as_str()))
+        {
+            return v_flex()
+                .w_full()
+                .min_w_0()
+                .min_h(px(CARD_MIN_HEIGHT))
+                .pt(px(12.0))
+                .px(px(12.0))
+                .pb(px(10.0))
+                .gap(px(10.0))
+                .rounded(px(MODAL_RADIUS_SECTION))
+                .border_1()
+                .border_color(hsla(p.hairline))
+                .bg(hsla(p.raised))
+                .child(title)
+                .child(self.switch_confirmation(p, &id, offer, cx))
+                .into_any_element();
+        }
         let line = if updating {
             text(item, "progress")
                 .map(str::to_string)
                 .or(Some("Updating…".to_string()))
-        } else if let Some(linux) = linux.as_ref() {
+        } else if let Some(linux) = linux
+            .as_ref()
+            .filter(|linux| !(linux.password && linux.failed))
+        {
             Some(linux.line())
         } else {
             text(item, "error")
@@ -505,6 +545,14 @@ impl UpdatesTab {
         } else {
             let install = id.clone();
             let can_update = item["canUpdate"] == true;
+            // The card's line already says why, unless it shows a failure there; only a gxserver
+            // older than its `note`s leaves an update it can't run unexplained.
+            let blocked = match text(item, "note") {
+                Some(note) => text(item, "error").map(|_| note),
+                None => Some(
+                    "Ghostex on this machine is too old to run this update. Update Ghostex on it, then try again.",
+                ),
+            };
             let update = settings_button_sized(
                 p,
                 SharedString::from(format!("updates-update-{id}")),
@@ -513,11 +561,7 @@ impl UpdatesTab {
                 ButtonVariant::Default,
                 ButtonSize::Xs,
                 !can_update,
-                Some(SharedString::from(
-                    text(item, "note")
-                        .unwrap_or("Ghostex can't run this update from here.")
-                        .to_string(),
-                )),
+                blocked.map(|reason| SharedString::from(reason.to_string())),
                 move |tab: &mut Self, _window, cx| tab.install(&install, cx),
                 cx,
             );
@@ -613,8 +657,10 @@ impl UpdatesTab {
             .children(line.map(|line| {
                 div()
                     .min_w_0()
-                    .line_clamp(2)
-                    .text_ellipsis()
+                    // What to do about an update Ghostex can't run is read in full.
+                    .when(item["canUpdate"] == true || updating, |line| {
+                        line.line_clamp(2).text_ellipsis()
+                    })
                     .text_size(px(12.0))
                     .line_height(px(16.5))
                     .text_color(hsla(p.foreground_alpha(0.7)))
@@ -640,6 +686,12 @@ impl UpdatesTab {
                             .text_color(hsla(p.foreground))
                             .child(command)
                     }),
+            )
+            // Its own row: the footer has no room for a third button.
+            .children(
+                switch
+                    .as_ref()
+                    .map(|_| h_flex().w_full().child(self.switch_button(p, &id, cx))),
             )
             .child(
                 h_flex()
@@ -704,7 +756,7 @@ impl UpdatesTab {
                 SharedString::from(format!("updates-linux-copy-{id}")),
                 if copied { "Copied" } else { "Copy command" },
                 None,
-                if linux.run_in_terminal.is_some() {
+                if linux.run_in_terminal.is_some() || linux.password {
                     ButtonVariant::Outline
                 } else {
                     ButtonVariant::Default
@@ -720,7 +772,22 @@ impl UpdatesTab {
                 cx,
             ));
         }
-        if let Some(command_id) = linux
+        if linux.password {
+            // Update itself opens the terminal, so Run in terminal would be the same button twice.
+            let install = id.to_string();
+            buttons.push(settings_button_sized(
+                p,
+                SharedString::from(format!("updates-update-{id}")),
+                if linux.failed { "Retry" } else { "Update" },
+                None,
+                ButtonVariant::Default,
+                ButtonSize::Xs,
+                false,
+                None,
+                move |tab: &mut Self, _window, cx| tab.install(&install, cx),
+                cx,
+            ));
+        } else if let Some(command_id) = linux
             .run_in_terminal
             .clone()
             .filter(|_| linux.command.is_some())

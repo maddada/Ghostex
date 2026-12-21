@@ -22,7 +22,12 @@ fn context() -> ChatContext {
 /// Sends "hello box" under revision 10 of a draft, answering each step as a host would: storage
 /// settles, the draft push gets `draft_push`, and the delivery's params are returned.
 fn delivered_params(draft_push: RpcOutcome) -> Value {
+    delivered_with_transport(Some(draft_push))
+}
+
+fn delivered_with_transport(draft_push: Option<RpcOutcome>) -> Value {
     let mut core = ChatCore::new();
+    core.state_mut().composer.transport.set_draft = draft_push.is_some();
     core.state_mut().session.agent = Some("claude".into());
     let version = DraftVersion {
         draft_id: "d1".into(),
@@ -54,7 +59,7 @@ fn delivered_params(draft_push: RpcOutcome) -> Value {
                     request_id, method, ..
                 } if method == ChatRpcMethod::SetSessionChatDraft => Event::RpcSettled {
                     request_id,
-                    outcome: Box::new(draft_push.clone()),
+                    outcome: Box::new(draft_push.clone().expect("draft sync is not granted")),
                 },
                 Effect::SendRpc { method, params, .. }
                     if method == ChatRpcMethod::SendSessionChatMessage =>
@@ -91,4 +96,33 @@ fn a_saved_draft_still_sends_under_its_revision() {
         params["draftVersion"],
         json!({ "draftId": "d1", "revision": 10 })
     );
+}
+
+#[test]
+fn computer_link_sends_without_pushing_or_claiming_a_draft_revision() {
+    let params = delivered_with_transport(None);
+    assert_eq!(params["text"], "hello box");
+    assert!(params.get("draftVersion").is_none_or(Value::is_null));
+}
+
+#[test]
+fn blur_only_pushes_a_draft_if_the_transport_supports_it() {
+    use ghostex_gx_chat_core::{ActionKind, UserAction};
+    let mut core = ChatCore::new();
+    let action = UserAction::new(ActionKind::SaveDraft);
+    for supported in [false, true] {
+        core.state_mut().composer.transport.set_draft = supported;
+        let effects =
+            ghostex_gx_chat_core::composer::actions::handle(core.state_mut(), &action, &context());
+        assert_eq!(
+            effects.iter().any(|e| matches!(
+                e,
+                Effect::SendRpc {
+                    method: ChatRpcMethod::SetSessionChatDraft,
+                    ..
+                }
+            )),
+            supported
+        );
+    }
 }

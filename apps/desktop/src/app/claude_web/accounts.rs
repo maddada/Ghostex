@@ -48,6 +48,8 @@ pub(crate) struct ClaudeProfileAccount {
     pub(crate) name: String,
     /// Lowercased; empty when the account's login did not report one.
     pub(crate) email: String,
+    /// The account's slot in Settings > Accounts (`selector`), its name in Broadcast mode.
+    pub(crate) slot: String,
 }
 
 struct ClaudeAccountList {
@@ -125,6 +127,11 @@ fn parse_claude_accounts(state: &Value) -> ClaudeAccountList {
                 id: account["id"].as_str()?.to_string(),
                 name,
                 email,
+                slot: match &account["selector"] {
+                    Value::String(slot) => slot.clone(),
+                    Value::Number(slot) => slot.to_string(),
+                    _ => String::new(),
+                },
             })
         })
         .collect();
@@ -165,6 +172,7 @@ fn choose_account(picked: Option<String>, list: Option<&ClaudeAccountList>) -> A
                 id,
                 name: String::new(),
                 email: String::new(),
+                slot: String::new(),
             }),
             None => AccountChoice::Waiting,
         };
@@ -444,7 +452,10 @@ impl GhostexGpuiApp {
                 // A pick made before the list loaded has no name yet.
                 let account = known_account(&account.id).unwrap_or(account);
                 let signed_in = claude_account_signin_email(&account.id).flatten().is_some();
-                let email = if account.email.is_empty() || account.email == account.name {
+                let email = if account.email.is_empty()
+                    || account.email == account.name
+                    || crate::app::screenshot_mode::screenshot_mode_on()
+                {
                     String::new()
                 } else {
                     account_display_text(&account.email)
@@ -452,7 +463,7 @@ impl GhostexGpuiApp {
                 let name = if account.name.is_empty() {
                     "Loading account…".to_string()
                 } else {
-                    account_display_text(&account.name)
+                    super::accounts::shown_account_name(&account.name, &account.slot)
                 };
                 (Some(signed_in), name, email, "Switch account")
             }
@@ -576,8 +587,24 @@ impl GhostexGpuiApp {
     }
 }
 
+/// An account's name as a site's account bar draws it: its slot ("Account 2") in Broadcast mode,
+/// as the titlebar and Settings name accounts then, since a one-word name is nothing the screen
+/// mask would catch (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+pub(crate) fn shown_account_name(name: &str, slot: &str) -> String {
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        return match slot {
+            "" => "Account".to_string(),
+            slot => format!("Account {slot}"),
+        };
+    }
+    account_display_text(name)
+}
+
 /// "Name · email" in the menu, masked when Settings hides account emails.
 fn account_menu_label(account: &ClaudeProfileAccount) -> String {
+    if crate::app::screenshot_mode::screenshot_mode_on() {
+        return super::accounts::shown_account_name(&account.name, &account.slot);
+    }
     if account.email.is_empty() || account.email == account.name {
         account_display_text(&account.name)
     } else {
@@ -599,6 +626,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             email: email.into(),
+            slot: String::new(),
         }
     }
 

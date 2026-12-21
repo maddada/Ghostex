@@ -44,6 +44,7 @@ export function linkOffer(item: WorkItem, current: CurrentSession | null): LinkO
       session: null,
       disabledReason: 'Select a session in the sidebar to link it here.',
     };
+  if (current.hideLinks) return null;
   const links = current.links;
   const prNumber = item.pullRequest?.number;
   let linked: boolean;

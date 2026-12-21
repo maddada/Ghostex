@@ -70,7 +70,7 @@ impl AgentsTab {
         let mut rows: Vec<AnyElement> = Vec::new();
         // The picked machine, when its Ghostex is too old to answer for its hooks.
         let mut older_remote: Option<String> = None;
-        if should_show_setting(&section, "agentResumeHooks", None) {
+        if should_show_setting(&section, "agentResumeHooks", self.row_tier) {
             let ready = status.as_ref().map_or(0, |status| {
                 on_hooks
                     .iter()
@@ -281,7 +281,7 @@ impl AgentsTab {
     }
 
     /// The picked machine runs a Ghostex too old to set hooks from here: Update installs the
-    /// newer one there, as its Update button in Settings > Remote does.
+    /// newer one there, as its Update button in Settings > Devices does.
     fn older_remote_notice(
         &mut self,
         p: &SettingsPalette,
@@ -395,16 +395,11 @@ impl AgentsTab {
                 ))
                 .snap_to_window_with_margin(px(8.0))
                 .child(
-                    v_flex()
+                    super::super::super::fields::settings_menu_panel(p, v_flex())
                         .id("agents-hooks-menu")
                         .occlude()
                         .w(px(176.0))
                         .p(px(4.0))
-                        .rounded(px(MODAL_RADIUS_CONTROL))
-                        .border_1()
-                        .border_color(hsla(p.popup_border))
-                        .bg(hsla(p.popup_background))
-                        .shadow_md()
                         .font_family(MODAL_UI_FONT)
                         .on_mouse_down_out(cx.listener(
                             move |page, event: &MouseDownEvent, _window, cx| {

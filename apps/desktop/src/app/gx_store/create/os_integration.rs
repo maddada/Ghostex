@@ -185,7 +185,7 @@ impl GhostexGpuiApp {
         self.gx_store_create_toast(
             "error",
             "Open Terminal failed",
-            Some("gxserver could not create the requested terminal."),
+            Some("Ghostex could not open the terminal. Try again."),
             cx,
         );
     }
@@ -233,7 +233,7 @@ impl GhostexGpuiApp {
                     this.gx_store_create_toast(
                         "error",
                         "Open failed",
-                        Some("gxserver could not open a requested folder as a project."),
+                        Some("Ghostex could not open that folder as a project. Try again."),
                         cx,
                     );
                 }
@@ -295,7 +295,7 @@ impl GhostexGpuiApp {
             self.gx_store_create_toast(
                 "warning",
                 "Ghostex Help unavailable",
-                Some("Choose a default prompt agent in Settings > Agents first."),
+                Some("Choose the agent for Ghostex's own prompts in Settings > Agents first."),
                 cx,
             );
             return;
@@ -440,7 +440,7 @@ impl GhostexGpuiApp {
             self.gx_store_create_toast(
                 "warning",
                 "Couldn't start the setup agent",
-                Some("Choose a default prompt agent in Settings > Agents first."),
+                Some("Choose the agent for Ghostex's own prompts in Settings > Agents first."),
                 cx,
             );
             return;

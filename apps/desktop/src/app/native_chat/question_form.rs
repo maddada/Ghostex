@@ -58,6 +58,8 @@ pub(super) struct FormInput {
     /// Its pills, parsed from `reference_draft`, the text they were parsed from.
     pub(super) references: Vec<super::composer_references::ComposerReference>,
     pub(super) reference_draft: Option<String>,
+    /// The Broadcast mode mask the references were parsed under (`composer_references::mask_key`).
+    pub(super) reference_mask: Option<u64>,
 }
 
 /// The line under a broken form once Ghostex has asked the agent for it again; the phone
@@ -349,14 +351,12 @@ impl NativeChatView {
                     action["caret"] = json!(caret);
                     this.invoke(action, cx)
                 }
-                // Ctrl+Shift+Enter (Cmd+Shift+Enter on macOS) skips the rest and sends; Ctrl+Enter
-                // (Cmd+Enter) sends the form from its note or text box.
+                // Ctrl+Enter (Cmd+Enter on macOS) sends the form from its note or text box.
+                // Skip all has no keyboard shortcut; Shift+Enter adds a new line, and
+                // Cmd/Ctrl+Shift+Enter does nothing.
                 InputEvent::PressEnter {
                     secondary: true,
-                    shift: true,
-                } => this.invoke(json!({"type":"formSkipAll","form":form_id}), cx),
-                InputEvent::PressEnter {
-                    secondary: true, ..
+                    shift: false,
                 } if !this.form_images_pending(&form_id) => {
                     this.invoke(json!({"type":"formSend","form":form_id}), cx)
                 }
@@ -380,6 +380,7 @@ impl NativeChatView {
                 paste_error: None,
                 references: Vec::new(),
                 reference_draft: None,
+                reference_mask: None,
             },
         );
         // Words that arrived while this box had no input (`dictation_inserted`).
@@ -446,6 +447,7 @@ impl NativeChatView {
         &self,
         id: &str,
         fence: &str,
+        real_fence: Option<&str>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -454,7 +456,7 @@ impl NativeChatView {
         // transcript, and in the popup they left only its title over an empty body (Q2783, a
         // one-click question a work item ask also tagged).
         let in_modal = self.form_in_modal.get();
-        // Asked by a work item too: drawn once, as its ask card (gx-chat-core work_cards.rs
+        // Asked by a work item too: drawn once, as its ask card (gx-chat-core work_cards/cache.rs
         // `card_tags`).
         if form["coveredByCard"] == true && !in_modal {
             return gpui::div().into_any_element();
@@ -464,10 +466,10 @@ impl NativeChatView {
             return gpui::div().into_any_element();
         }
         if !form.is_object() {
-            return self.text_view(
+            return self.text_view_real(
                 format!("question-form-source:{id}"),
                 fence.to_string(),
-                &Value::Null,
+                real_fence,
                 p,
                 cx,
             );
@@ -502,10 +504,10 @@ impl NativeChatView {
                 .when(form["resent"].as_bool() == Some(true), |body| {
                     body.child(div().text_color(p.card_muted).child(RESENT_NOTE))
                 })
-                .child(self.text_view(
+                .child(self.text_view_real(
                     format!("question-form-source:{id}"),
                     fence.to_string(),
-                    &Value::Null,
+                    real_fence,
                     p,
                     cx,
                 ))
@@ -513,21 +515,6 @@ impl NativeChatView {
             return self.ask_card(head, Some(body), Vec::new(), None, p);
         }
         let questions = form["questions"].as_array().cloned().unwrap_or_default();
-        let body = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w_0()
-            .children(questions.iter().enumerate().map(|(index, question)| {
-                self.form_question(id, index, question, &form["drafts"][index], enabled, p, cx)
-            }))
-            .when_some(self.form_notes(id, form, enabled, p, cx), |body, notes| {
-                body.child(notes)
-            })
-            .into_any_element();
-        if phase == "answered" {
-            return self.answered_form(id, title, body, form["collapsed"] != true, p, cx);
-        }
         // The form's state is a pill on the right, as "Answered" is once it folds.
         let detail = if questions.len() == 1 {
             "1 question".to_string()
@@ -563,6 +550,26 @@ impl NativeChatView {
                 p,
             )
             .into_any_element();
+        // In the chat a form waiting on the reader is a card that opens it floating above the chat
+        // (gx-chat-core `asCard`, the SessionChat 2026-12-10 DECISION in questions/forms.rs).
+        if form["asCard"] == true && !in_modal {
+            return self.form_card(id, title, detail, state, p, cx);
+        }
+        let body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .children(questions.iter().enumerate().map(|(index, question)| {
+                self.form_question(id, index, question, &form["drafts"][index], enabled, p, cx)
+            }))
+            .when_some(self.form_notes(id, form, enabled, p, cx), |body, notes| {
+                body.child(notes)
+            })
+            .into_any_element();
+        if phase == "answered" {
+            return self.answered_form(id, title, body, form["collapsed"] != true, p, cx);
+        }
         let head = question_ask_head(
             CHECKLIST_GLYPH,
             QuestionBadge::None,
@@ -620,15 +627,42 @@ impl NativeChatView {
                 slot.child(ask_info_hint(SKIPPED_HINT, p))
             })
             .into_any_element();
+        let skip_prompt = enabled.then(|| skip_all_confirm_prompt(form)).flatten();
+        let confirming_skip =
+            enabled && skip_prompt.is_some() && self.confirm_skip_all_form.as_deref() == Some(id);
         // A canceled form has no buttons: it opens to be read and takes no answer.
         let footer = if canceled {
             vec![status_slot]
+        } else if let Some(prompt) = skip_prompt.as_ref().filter(|_| confirming_skip) {
+            let prompt_slot = div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.5 * s))
+                .line_height(px(18.0 * s))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.foreground)
+                .child(prompt.clone())
+                .into_any_element();
+            vec![
+                prompt_slot,
+                self.keep_picks_button(id, p, cx),
+                self.ask_primary_button(
+                    SharedString::from(format!("question-form-skip-confirm:{id}")),
+                    "Skip all".to_string(),
+                    None,
+                    None,
+                    json!({"type":"formSkipAll","form":id}),
+                    false,
+                    p,
+                    cx,
+                ),
+            ]
         } else {
             vec![
                 status_slot,
                 self.later_button(id, enabled, later, p, cx),
                 self.snooze_button(id, enabled, p, cx),
-                self.skip_all_button(id, enabled, p, cx),
+                self.skip_all_button(id, enabled, skip_prompt.is_some(), p, cx),
                 {
                     let send = self.ask_primary_button(
                         SharedString::from(format!("question-form-send:{id}")),
@@ -653,24 +687,28 @@ impl NativeChatView {
                 },
             ]
         };
-        // CDXC:SessionChat 2026-10-11 DECISION: User: Ctrl+Enter (Cmd+Enter on macOS) presses the form's send button from anywhere in it, a note box included; the page kit (server/src/visual_pages/kit.rs) does the same. Adding Shift presses Skip all (2026-10-16, the SessionChat DECISION on `SKIPPED` in packages/gx-visual/src/questions.rs).
+        // CDXC:SessionChat 2026-10-11 DECISION: User: Ctrl+Enter (Cmd+Enter on macOS) presses the form's send button from anywhere in it, a note box included; the page kit (server/src/visual_pages/kit.rs) does the same. Skip all has no keyboard shortcut (2026-12-08 hotfix: Cmd/Ctrl+Shift+Enter no longer triggers Skip all).
         let send_form = id.to_string();
         div()
             .w_full()
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape"
+                    && this.confirm_skip_all_form.as_deref() == Some(send_form.as_str())
+                {
+                    this.confirm_skip_all_form = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 // With Alt it is the Pick key (Ctrl+Alt+Shift+Enter on Windows and Linux), not
-                // Send or Skip all (question_steps.rs).
+                // Send (question_steps.rs). Shift+Enter / Cmd+Shift+Enter never triggers Skip all.
                 if event.keystroke.key == "enter"
                     && super::keyboard::primary_held(&event.keystroke.modifiers)
                     && !event.keystroke.modifiers.alt
+                    && !event.keystroke.modifiers.shift
                 {
-                    let action = if event.keystroke.modifiers.shift {
-                        "formSkipAll"
-                    } else {
-                        "formSend"
-                    };
-                    if action == "formSkipAll" || !this.form_images_pending(&send_form) {
-                        this.invoke(json!({"type":action,"form":send_form}), cx);
+                    if !this.form_images_pending(&send_form) {
+                        this.invoke(json!({"type":"formSend","form":send_form}), cx);
                     }
                     cx.stop_propagation();
                 }
@@ -703,6 +741,7 @@ impl NativeChatView {
             )
             .into_any_element();
         let form_id = id.to_string();
+        let close_form = form_id.clone();
         let head = single_line_press_head(
             single_line_ask_head(title, String::new(), vec![answered], p),
             SharedString::from(format!("question-form-head:{id}")),
@@ -725,8 +764,40 @@ impl NativeChatView {
                 key: &fold_key,
                 frame: motion,
             }),
+            std::rc::Rc::new(move |this, cx| {
+                this.invoke(json!({"type":"formToggle","form":close_form}), cx)
+            }),
+            p,
+            cx,
+        )
+    }
+
+    /// A form in the chat as one line (its question tile, title, how many questions and its state
+    /// pill) that opens it floating above the chat, the popup its Inbox row's Answer opens
+    /// (resource_modal.rs). The phone draws the same (QuestionForm.tsx `QuestionForm`).
+    fn form_card(
+        &self,
+        id: &str,
+        title: String,
+        detail: String,
+        state: AnyElement,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let form_id = id.to_string();
+        let head = single_line_press_head(
+            single_line_ask_head(title, detail, vec![state], p),
+            SharedString::from(format!("question-form-card:{id}")),
+            "Open the questions",
+            false,
             p,
         )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.invoke(json!({"type":"openResource","id":form_id}), cx);
+            cx.stop_propagation();
+        }))
+        .into_any_element();
+        self.single_line_ask_card(head, None, None, std::rc::Rc::new(|_, _| {}), p, cx)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -757,8 +828,15 @@ impl NativeChatView {
             .flatten()
             .filter_map(Value::as_u64)
             .collect();
-        let more = (!tag.is_empty())
-            .then(|| self.question_more_button(id, index, &tag, &text(question, "title"), p, cx));
+        let more = (!tag.is_empty()).then(|| {
+            // The reference carries the question's real title (Broadcast mode masks only what
+            // is drawn; the chat box masks what it draws itself).
+            let title = crate::app::screenshot_mode::real_piece(
+                &text(question, "title"),
+                question["realTitle"].as_str(),
+            );
+            self.question_more_button(id, index, &tag, &title, p, cx)
+        });
         let mut column = div()
             .group("native-chat-form-question")
             .flex()
@@ -806,7 +884,7 @@ impl NativeChatView {
                                 .rounded_full()
                                 .bg(p.muted.opacity(0.18))
                                 .font_family(super::fonts::CHAT_MONO)
-                                .text_size(px(10.5 * s))
+                                .text_size(px(11.0 * s))
                                 .line_height(px(18.0 * s))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.muted)
@@ -992,20 +1070,79 @@ impl NativeChatView {
         &self,
         id: &str,
         enabled: bool,
+        needs_confirm: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
         if !enabled {
             return div().into_any_element();
         }
-        self.ask_soft_button(
-            SharedString::from(format!("question-form-skip-all:{id}")),
-            "Skip all".to_string(),
-            Some(("Skip all".to_string(), skip_all_chord())),
-            json!({"type":"formSkipAll","form":id}),
-            p,
-            cx,
-        )
+        if !needs_confirm {
+            return self.ask_soft_button(
+                SharedString::from(format!("question-form-skip-all:{id}")),
+                "Skip all".to_string(),
+                None,
+                json!({"type":"formSkipAll","form":id}),
+                p,
+                cx,
+            );
+        }
+        let s = p.scale;
+        let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
+        let hover_fill = p.foreground.opacity(hover);
+        let form_id = id.to_string();
+        div()
+            .id(SharedString::from(format!("question-form-skip-all:{id}")))
+            .role(gpui::Role::Button)
+            .aria_label("Skip all")
+            .h(px(28.0 * s))
+            .px(px(11.0 * s))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
+            .bg(p.foreground.opacity(rest))
+            .text_color(p.foreground)
+            .text_size(px(13.0 * s))
+            .font_weight(FontWeight::MEDIUM)
+            .child("Skip all")
+            .chat_cursor_pointer()
+            .hover(move |style| style.bg(hover_fill))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.confirm_skip_all_form = Some(form_id.clone());
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn keep_picks_button(&self, id: &str, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+        let s = p.scale;
+        let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
+        let hover_fill = p.foreground.opacity(hover);
+        div()
+            .id(SharedString::from(format!("question-form-keep-picks:{id}")))
+            .role(gpui::Role::Button)
+            .aria_label("Keep my picks")
+            .h(px(28.0 * s))
+            .px(px(11.0 * s))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
+            .bg(p.foreground.opacity(rest))
+            .text_color(p.foreground)
+            .text_size(px(13.0 * s))
+            .font_weight(FontWeight::MEDIUM)
+            .child("Keep my picks")
+            .chat_cursor_pointer()
+            .hover(move |style| style.bg(hover_fill))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm_skip_all_form = None;
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// "Snooze", beside Skip all while the form is open: the dock's lengths (1 hour, 6 hours, 24
@@ -1128,7 +1265,7 @@ fn step_outline(
                 .left(px(around * s))
                 .right(px(around * s))
                 .bottom(px(around * s))
-                .rounded(px(12.0 * s))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
                 .border_2()
                 .border_color(p.foreground.opacity(0.42))
                 .children(scroll.map(super::question_steps::StepScroll::anchor)),
@@ -1136,20 +1273,49 @@ fn step_outline(
         .into_any_element()
 }
 
-/// The chords the footer's tooltips name, written the way the app's tooltips write shortcuts.
+/// Confirmation message shown before Skip all drops existing picks or typed notes on a form.
+fn skip_all_confirm_prompt(form: &Value) -> Option<String> {
+    let picked = form["drafts"]
+        .as_array()
+        .map(|drafts| {
+            drafts
+                .iter()
+                .filter(|draft| {
+                    let has_pick = draft["indices"]
+                        .as_array()
+                        .is_some_and(|indices| !indices.is_empty());
+                    let has_text = !text(draft, "other").trim().is_empty();
+                    has_pick || has_text
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    let has_notes = !text(form, "notes").trim().is_empty();
+    if picked > 0 && has_notes {
+        Some(format!(
+            "Skip all and drop your {} {} and notes?",
+            picked,
+            if picked == 1 { "pick" } else { "picks" }
+        ))
+    } else if picked > 0 {
+        Some(format!(
+            "Skip all and drop your {} {}?",
+            picked,
+            if picked == 1 { "pick" } else { "picks" }
+        ))
+    } else if has_notes {
+        Some("Skip all and drop what you typed?".to_string())
+    } else {
+        None
+    }
+}
+
+/// The chord the Send button's tooltip names, written the way the app's tooltips write shortcuts.
 fn send_chord() -> String {
     if super::keyboard::chat_mac_keys() {
         "⌘Enter".to_string()
     } else {
         "Ctrl+Enter".to_string()
-    }
-}
-
-fn skip_all_chord() -> String {
-    if super::keyboard::chat_mac_keys() {
-        "⌘⇧Enter".to_string()
-    } else {
-        "Ctrl+Shift+Enter".to_string()
     }
 }
 
@@ -1181,7 +1347,7 @@ pub(super) fn note_box(
         .pl(px(10.0 * s))
         .pr(px((10.0 + DICTATED_INTO_GLYPH + DICTATED_INTO_GAP) * s))
         .py(px(6.0 * s))
-        .rounded(px(9.0 * s))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
         .border_1()
         .border_color(if dictated_into {
             p.ring
@@ -1200,7 +1366,7 @@ pub(super) fn note_box(
                     .top(px((6.0 + (20.0 - DICTATED_INTO_GLYPH) / 2.0) * s))
                     .right(px(10.0 * s))
                     .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(DICTATED_INTO).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(DICTATED_INTO).build(window, cx)
                     })
                     .child(
                         gpui::svg()

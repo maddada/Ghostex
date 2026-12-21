@@ -9,7 +9,9 @@
 //! Connect a computer: `computer` (its code and the box for the other computer's code),
 //! `computer-words` (a pasted code, waiting for Approve there), `computer-done` (connected, with
 //! Connect both ways), `computer-password` (the other computer kept no key: its password),
-//! `computer-both` (Connect both ways finished), `computer-unreachable` (approved, then signing in
+//! `computer-both` (Connect both ways finished), `computer-both-approval` (it stopped: that computer
+//! hasn't let this app manage it yet), `computer-both-update` (it stopped: that computer runs an
+//! older Ghostex), `computer-unreachable` (approved, then signing in
 //! can't reach it: Can't reach, with Use SSH details), `computer-lost` (gxserver heard nothing while
 //! waiting: Lost touch, with Use SSH details).
 //! Asking for the code refused (this app's owner key waits for an Approve): `refused` (Connect a
@@ -75,6 +77,17 @@ const OTHER_CODE: &str = "ghostex-ec1:eyJ2IjoxLCJhZGRyZXNzIjoidGNEYW1CMGhNYWdibU
 /// What this app answers while its owner key waits for an Approve (`owner_refusal`).
 const REFUSAL: &str = "This computer already has an owner. On your phone, approve \"Let Mohamad's Laptop (Ghostex app) show the pairing code of …\" once, only if it shows the key words candle cobalt river pony; then Ghostex here can show the code and approve devices.";
 
+/// How Connect both ways ends in the `computer-both*` states: what `link_computers::ask_refusal`
+/// answers when that computer hasn't let this app manage it yet, or runs a Ghostex from before
+/// the owner's ask.
+fn back_end_of(state: &str) -> Result<Option<BackStep>, String> {
+    match state {
+        "computer-both-approval" => Err("In Ghostex on MacBook Pro approve \"Let Mohamad's Laptop manage MacBook Pro?\" first, only if it shows the words candle cobalt river pony. Then try again.".to_string()),
+        "computer-both-update" => Err("Update Ghostex on MacBook Pro first, then try again.".to_string()),
+        _ => Ok(None),
+    }
+}
+
 /// What gxserver says about the SSH server in the Linux states.
 fn ssh_server_of(state: &str) -> SshServer {
     if state.contains("ssh-stopped") {
@@ -105,10 +118,12 @@ fn poll_answer(state: &str) -> ConnectPoll {
     }
     let waiting = if matches!(state, "ask" | "presence" | "connected") {
         vec![WaitingDevice {
+            pending_id: "pd_demo".to_string(),
             name: "Mo's iPhone".to_string(),
             kind_label: "iPhone".to_string(),
             phone: true,
-            words: vec!["harbor".into(), "koala".into(), "angle".into()],
+            pin: Some("H4W8".to_string()),
+            words: Vec::new(),
             approval_id: "approval-1".to_string(),
             sets_up_ssh: false,
         }]
@@ -312,12 +327,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 .detach();
             }
             ConnectDeviceCommand::OpenRemote => {
-                eprintln!("open Settings > Remote");
+                eprintln!("open Settings > Devices");
                 cx.quit();
             }
             ConnectDeviceCommand::RunInTerminal(id) => eprintln!("run in terminal: {id}"),
             ConnectDeviceCommand::OpenTailscale => {
-                eprintln!("open Settings > Remote > Tailscale");
+                eprintln!("open Settings > Devices > Tailscale");
                 cx.quit();
             }
             ConnectDeviceCommand::Close => {
@@ -331,7 +346,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         modal.join_started(
                             Ok((
                                 "pd_demo".to_string(),
-                                vec!["amber".into(), "falcon".into(), "river".into()],
+                                Some("K7M4".to_string()),
+                                Vec::new(),
                                 JoinTarget {
                                     name: "MacBook Pro".to_string(),
                                     address: "tcDemo".to_string(),
@@ -378,9 +394,13 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         "connected"
                     };
                     with_view(&slot, cx, |modal, cx| {
+                        // The existing Done preview represents a one-way connection.
+                        if state == "computer-done" {
+                            modal.keep_saved_direction();
+                        }
                         modal.sign_in_state(Some(signed_in.to_string()), None, cx)
                     });
-                    if state == "computer-both" {
+                    if state.starts_with("computer-both") {
                         with_view(&slot, cx, |modal, cx| modal.preview_connect_back(cx));
                     }
                 })
@@ -399,9 +419,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     cx.background_executor()
                         .timer(Duration::from_millis(400))
                         .await;
-                    with_view(&slot, cx, |modal, cx| {
-                        modal.connect_back_progress(Ok(None), cx)
-                    });
+                    let end = back_end_of(&state);
+                    with_view(&slot, cx, |modal, cx| modal.connect_back_progress(end, cx));
                 })
                 .detach();
             }

@@ -133,6 +133,13 @@ impl Limits {
         self
     }
 
+    /// Just `limit`.
+    pub(in crate::server) fn only(limit: Limit) -> Self {
+        let mut limits = Self::default();
+        limits.add(limit);
+        limits
+    }
+
     pub(in crate::server) fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -262,8 +269,17 @@ const WRITTEN_FILES_ARE_NOT_RUN: bool = true;
 /// CDXC:Autopilot 2026-12-01 DECISION: User (Q323): "Leave it off".
 const MAIN_TEXT_CHECKS_ARE_A_FLOOR: bool = false;
 
-/// Tools whose text is a path, a pattern, an address or a call's fields, never a shell command.
-pub(super) const NOT_SHELL: [&str; 14] = [
+/// Tools whose text is a path, a pattern, an address, a call's fields or prose, never a shell
+/// command: Pi's web tools (acp/driver_pi/transport.rs), a sub-agent's task and its output (Grok's
+/// variants, acp/driver_grok/protocol.rs) and Codex's request for more access
+/// (acp/driver_codex.rs), whose text is its reason. Reading prose as a command line declined it
+/// as unreadable (GitHub #1560).
+pub(super) const NOT_SHELL: [&str; 19] = [
+    "web_fetch",
+    "web_search",
+    "task",
+    "task output",
+    "permissions",
     "read",
     "glob",
     "grep",
@@ -791,18 +807,19 @@ pub(super) fn written_limits(all: &str, text: &str, project: Option<&str>, limit
     if contains_any(all, &["gh pr merge", "git merge --ff"]) {
         limits.add(Limit::Merge);
     }
-    if contains_any(
-        all,
-        &[
-            "gh release",
-            "npm publish",
-            "cargo publish",
-            "bun publish",
-            "pnpm publish",
-            "gh workflow run",
-            "eas update",
-        ],
-    ) {
+    if releases_as_written(all)
+        || contains_any(
+            all,
+            &[
+                "npm publish",
+                "cargo publish",
+                "bun publish",
+                "pnpm publish",
+                "gh workflow run",
+                "eas update",
+            ],
+        )
+    {
         limits.add(Limit::FinishRelease);
     }
     if all.contains("git push") {
@@ -861,6 +878,23 @@ pub(super) fn written_limits(all: &str, text: &str, project: Option<&str>, limit
     {
         limits.add(Limit::DeleteOutside);
     }
+}
+
+/// Whether the text as written holds a `gh release` that is not plainly `gh release list` or
+/// `gh release view` (the next word exactly that, then a space, a separator or the end), the
+/// text test of the release limit (github.rs reads the same by words).
+fn releases_as_written(all: &str) -> bool {
+    all.match_indices("gh release").any(|(at, found)| {
+        let rest = &all[at + found.len()..];
+        let looks = ["list", "view"].iter().any(|command| {
+            rest.strip_prefix(' ')
+                .and_then(|rest| rest.strip_prefix(command))
+                .is_some_and(|after| {
+                    after.is_empty() || after.starts_with([' ', '\t', '\n', ';', '|', '&', ')'])
+                })
+        });
+        !looks
+    })
 }
 
 /// Programs that delete what they are given.

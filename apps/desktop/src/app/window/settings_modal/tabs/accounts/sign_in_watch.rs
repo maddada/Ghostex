@@ -9,7 +9,8 @@ use super::client::{ACCOUNT_SETUP_OWNER, ACCOUNTS_TIMEOUT};
 use gpui::App;
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How often the watch asks for the sign-in's state (the page's own watch runs every 2s).
 const WATCH_POLL: Duration = Duration::from_secs(2);

@@ -29,6 +29,7 @@ use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+mod follow_main;
 mod transfer;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -202,7 +203,7 @@ impl SyncTab {
         let now = status.get("nowMs").and_then(Value::as_u64).unwrap_or(0);
         let primary = status.get("primary").filter(|primary| !primary.is_null());
         let mut options = vec![SettingOption {
-            label: "No primary".to_string(),
+            label: "No main computer".to_string(),
             value: String::new(),
         }];
         for computer in list(&status, "computers") {
@@ -245,10 +246,10 @@ impl SyncTab {
         let this_name = text(&status, "name");
         let description = match primary {
             None => {
-                "Pick a computer whose settings your other computers and phones use.".to_string()
+                "Pick the computer your GBots live and run on. Your other computers and phones use its settings too.".to_string()
             }
             Some(primary) if flag(primary, "thisComputer") => {
-                "Your other computers and phones use this computer's settings for what is on below."
+                "Your GBots live and run on this computer, and your other computers and phones use its settings for what is on below."
                     .to_string()
             }
             Some(primary) => {
@@ -260,7 +261,7 @@ impl SyncTab {
                 );
                 match (in_touch, last_sync) {
                     (true, _) => format!(
-                        "This computer uses {name}'s settings for what is on below. A change here changes it on {name} too."
+                        "Your GBots live and run on {name}, and this computer uses its settings for what is on below. A change here changes it on {name} too."
                     ),
                     (false, Some(at)) => format!(
                         "{name} is offline. {this_name} keeps the settings it got from {name} {}.",
@@ -275,8 +276,8 @@ impl SyncTab {
         let row = setting_row(
             p,
             "syncPrimaryComputer",
-            RowSpec::new("Use settings from").description(
-                "The primary computer. Picking it here picks it on all your computers and phones. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer.",
+            RowSpec::new("Main computer").description(
+                "Your GBots live and run there, and your other computers and phones use its settings. Picking it here picks it on all your computers and phones. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer.",
             ),
             None,
             select,
@@ -284,7 +285,7 @@ impl SyncTab {
         );
         settings_section(
             p,
-            "Primary computer",
+            "Main computer",
             Some(description.into()),
             None,
             vec![row],
@@ -535,6 +536,11 @@ impl Render for SyncTab {
             let result = search.section(section);
             !result.is_searching || result.has_visible()
         };
+        if !search.tab.is_searching {
+            if let Some(card) = self.all_on_offer(&p, cx) {
+                blocks.push(PageBlock::plain(card.into_any_element()));
+            }
+        }
         if shown("syncPrimary")
             && let Some(section) = self.primary(&p, window, cx)
         {
@@ -554,6 +560,11 @@ impl Render for SyncTab {
             && let Some(section) = self.changes(&p, cx)
         {
             blocks.push(PageBlock::section("syncChanges", section));
+        }
+        if !search.tab.is_searching
+            && let Some(section) = self.follow_backup(&p, cx)
+        {
+            blocks.push(PageBlock::plain(section.into_any_element()));
         }
         if shown("settingsTransfer")
             && let Some(section) = self.transfer_section(&p, cx)
@@ -591,7 +602,7 @@ fn describe(prefix: &str) -> &'static str {
             "Theme, colours, fonts, the chat's look and the glass. The glass picture or video, the interface scale and zoom stay on each computer."
         }
         "agents" => {
-            "The default agent, how new sessions open, the title agent, Accept all, and each agent's default model and effort."
+            "The default agent, how new sessions open, the background model, Accept all, and each agent's default model and effort."
         }
         "agentRoster" => {
             "Which agents are on in Settings > Agents, their names, commands and flags, and their order. An agent this computer doesn't have shows Not installed here, with Install."
@@ -600,7 +611,7 @@ fn describe(prefix: &str) -> &'static str {
             "Your own skills in ~/.agents/skills and the Ghostex skills you installed. Skills over 512 KB stay on each computer."
         }
         "accounts" => {
-            "Your Claude and Codex account list: names, numbers, Use this account and the sidebar pins. Logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login."
+            "Your Claude and Codex account list: names, numbers, Automatically or Manual, and the sidebar pins. Turning an account off and logins stay on each computer, because Claude and Codex sign one of two computers out when they share a login."
         }
         "sounds" => {
             "Completion and copy sounds, attention notifications and the finished-work border."
@@ -609,6 +620,9 @@ fn describe(prefix: &str) -> &'static str {
             "Keyboard shortcuts, between computers on the same system (a Mac with a Mac, Windows with Windows)."
         }
         "coordinator" => "Coordinator settings and your playbook overrides.",
+        "autopilot" => {
+            "What Autopilot answers and after how long, its hard limits, GitHub commands and the supervisor model. Turning it on, which projects it covers, allowed folders and limit resets stay on each computer."
+        }
         _ => "",
     }
 }

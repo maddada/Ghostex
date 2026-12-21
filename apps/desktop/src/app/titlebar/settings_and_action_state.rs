@@ -113,6 +113,19 @@ impl GhostexGpuiApp {
         window: Option<&mut Window>,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.open_gpui_settings_accounts_on(account_id, machine, true, window, cx);
+    }
+
+    /// Settings > Accounts on `account_id`'s page on `machine`, its sign-in started when
+    /// `sign_in`.
+    pub(crate) fn open_gpui_settings_accounts_on(
+        &mut self,
+        account_id: Option<&str>,
+        machine: Option<&str>,
+        sign_in: bool,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let modal = GpuiAppModalKind::Settings;
         let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
         let mut open_message = serde_json::json!({
@@ -121,7 +134,12 @@ impl GhostexGpuiApp {
             "type": "open",
         });
         if let Some(account_id) = account_id {
-            open_message["initialAccountsReconnect"] = serde_json::json!(account_id);
+            let field = if sign_in {
+                "initialAccountsReconnect"
+            } else {
+                "initialAccountsAccount"
+            };
+            open_message[field] = serde_json::json!(account_id);
         }
         // Another computer's account signs in there, from the page's machine picker (the chat's
         // Reconnect does the same: CDXC:AgentProviders 2026-11-13 in native_chat/actions.rs).
@@ -151,12 +169,27 @@ impl GhostexGpuiApp {
         self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, window, cx);
     }
 
-    /// Settings > Security scrolled to its log, unfolded (the bell's security rows).
+    /// Settings > Projects searched to No project chats start in, which opens the Global settings
+    /// fold on that row (No project's Configure, gx-core sidebar_menu/project.rs).
+    pub(crate) fn open_gpui_settings_no_project(&mut self, cx: &mut gpui::Context<Self>) {
+        let modal = GpuiAppModalKind::Settings;
+        let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
+        let open_message = serde_json::json!({
+            "initialTab": "projects",
+            "initialSearchQuery": "No project chats start in",
+            "modal": modal.modal_id(),
+            "type": "open",
+            "latestSidebarStateMessage": sidebar_state_message.clone(),
+        });
+        self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, None, cx);
+    }
+
+    /// Settings > Permissions with its activity log open (the bell's security rows).
     pub(crate) fn open_gpui_settings_security_log(&mut self, cx: &mut gpui::Context<Self>) {
         let modal = GpuiAppModalKind::Settings;
         let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
         let open_message = serde_json::json!({
-            "initialTab": "security",
+            "initialTab": "permissions",
             "initialSection": "log",
             "modal": modal.modal_id(),
             "type": "open",

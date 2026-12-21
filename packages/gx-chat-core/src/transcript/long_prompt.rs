@@ -20,9 +20,30 @@ pub fn collapsed_prompt(body: &str) -> Option<String> {
     if body.lines().count() <= COLLAPSE_LINES && body.chars().count() <= COLLAPSE_CHARS {
         return None;
     }
+    Some(preview(body, PREVIEW_LINES, PREVIEW_CHARS))
+}
+
+/// How many lines a message between agents shows as a bubble before Show more
+/// (`extras::agent_message_bubbles`, the user's pick of five lines).
+const AGENT_MESSAGE_LINES: usize = 5;
+/// How many characters those lines hold at most: about five lines of a bubble's width.
+const AGENT_MESSAGE_CHARS: usize = 360;
+
+/// The start of a message between agents its bubble shows until Show more, or `None` when it
+/// is short enough to show whole.
+pub fn collapsed_agent_message(body: &str) -> Option<String> {
+    let body = body.trim_matches('\n');
+    if body.lines().count() <= AGENT_MESSAGE_LINES && body.chars().count() <= AGENT_MESSAGE_CHARS {
+        return None;
+    }
+    Some(preview(body, AGENT_MESSAGE_LINES, AGENT_MESSAGE_CHARS))
+}
+
+/// The first `max_lines` lines of `body`, at most `max_chars` characters.
+fn preview(body: &str, max_lines: usize, max_chars: usize) -> String {
     let mut lines: Vec<String> = Vec::new();
-    let mut budget = PREVIEW_CHARS;
-    for line in body.lines().take(PREVIEW_LINES) {
+    let mut budget = max_chars;
+    for line in body.lines().take(max_lines) {
         let length = line.chars().count();
         if length <= budget {
             lines.push(line.to_string());
@@ -47,5 +68,5 @@ pub fn collapsed_prompt(body: &str) -> Option<String> {
     if fences % 2 == 1 {
         lines.push("```".to_string());
     }
-    Some(lines.join("\n"))
+    lines.join("\n")
 }

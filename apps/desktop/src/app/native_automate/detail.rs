@@ -1,8 +1,10 @@
 //! The right-hand detail pane: `AutomationDefinitionDetail` and `AutomationRunDetail`.
 
-use super::drafts::{describe_mode, describe_schedule, format_short_date, run_status_label};
+use super::drafts::{
+    describe_mode, describe_report_to, describe_schedule, format_short_date, run_status_label,
+};
 use super::lists::agent_icon;
-use super::model::{AutomationExecutionMode, AutomationRun, AutomationState};
+use super::model::{AutomationExecutionMode, AutomationRun, AutomationSchedule, AutomationState};
 use super::style::{
     AutomatePalette, CARD_RADIUS, ICON_ARCHIVE, ICON_BELL, ICON_COPY, ICON_EXTERNAL,
     ICON_FOLDER_OPEN, ICON_PENCIL, ICON_PLAY, ICON_TRASH, ROW_RADIUS, detail_row, empty_state,
@@ -33,7 +35,7 @@ fn body_card(p: &AutomatePalette, body: String) -> AnyElement {
         .text_size(px(14.0))
         .line_height(px(22.0))
         .text_color(p.foreground.opacity(0.9))
-        .child(body)
+        .child(crate::app::screenshot_mode::masked_string(body))
         .into_any_element()
 }
 
@@ -162,15 +164,18 @@ impl NativeAutomateView {
         {
             rows.push(detail_row(p, "Project", vec![text(project.label.clone())]));
         }
+        let event_trigger = matches!(automation.schedule, AutomationSchedule::Event { .. });
         rows.push(detail_row(
             p,
-            "Schedule",
+            if event_trigger { "Trigger" } else { "Schedule" },
             vec![text(describe_schedule(&automation.schedule))],
         ));
         rows.push(detail_row(
             p,
-            "Next run",
+            if event_trigger { "Status" } else { "Next run" },
             vec![text(match automation.next_run_at.as_deref() {
+                _ if event_trigger && automation.enabled => "Listening".to_string(),
+                _ if event_trigger => "Paused".to_string(),
                 Some(next) => format_short_date(Some(next)),
                 None => "Not scheduled".to_string(),
             })],
@@ -199,6 +204,18 @@ impl NativeAutomateView {
             "Mode",
             vec![text(describe_mode(&automation.execution_mode))],
         ));
+        if automation.owner_bot_id.is_none() {
+            let options =
+                state.report_to_options_for(automation.project_id().unwrap_or(&state.project_id));
+            rows.push(detail_row(
+                p,
+                "Report to",
+                vec![text(describe_report_to(
+                    automation.report_to.as_ref(),
+                    options,
+                ))],
+            ));
+        }
         match &automation.execution_mode {
             AutomationExecutionMode::Worktree {
                 setup_command: Some(command),

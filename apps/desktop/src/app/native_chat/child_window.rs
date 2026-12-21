@@ -50,6 +50,9 @@ impl NativeChatView {
         self.close_draft_project_picker(cx);
         // The dock ask panel belongs to this chat's dock: it goes with the pane.
         self.close_dock_ask_modal(cx);
+        // Catch up's Live page is a view above the window's drawing: it goes with the pane and is
+        // made again when the pane shows (catch_up_page.rs).
+        self.drop_catch_up_page(cx);
         self.pending_model_menu = None;
         self.hide_frosted_overlays(cx);
         self.sync_pane_modal_windows(cx);

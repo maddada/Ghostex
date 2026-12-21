@@ -104,8 +104,9 @@ pub(crate) fn register_linux_quit_detach(cx: &gpui::App) {
 }
 
 thread_local! {
-    /// What each page does when Chromium tells it the page took focus (`on_got_focus`), by native
-    /// view. Only Windows calls these (`receive_native_page_focus`).
+    /// What each page does when Chromium tells it the page took focus (`on_got_focus`) or a left
+    /// press or a scroll lands in it, by native view. Only Windows calls these (`receive_native_page_focus`,
+    /// `receive_native_page_press`).
     static PAGE_FOCUS_HANDLERS: RefCell<HashMap<usize, StdRc<dyn Fn()>>> = RefCell::new(HashMap::new());
 }
 
@@ -126,6 +127,26 @@ pub(crate) fn receive_native_page_focus(native_view: *mut c_void) {
     if let Some(handler) = handler {
         handler();
     }
+}
+
+/// A left press or a scroll landed in the page whose host is `native_view` (Windows, from the
+/// thread's mouse hook in cef/windows.rs), which the page's focus handler reports like the page taking focus. Returns whether `native_view` is a page's host. Runs inside the hook, so the
+/// handlers only schedule their work.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn receive_native_page_press(native_view: *mut c_void) -> bool {
+    if native_view.is_null() {
+        return false;
+    }
+    let Some(handler) = PAGE_FOCUS_HANDLERS.with(|handlers| {
+        let handlers = handlers.try_borrow().ok()?;
+        handlers.get(&(native_view as usize)).cloned()
+    }) else {
+        return false;
+    };
+    if !cef_native_view_is_hidden(native_view) {
+        handler();
+    }
+    true
 }
 
 pub(crate) fn remove_page_focus_handler(native_view: *mut c_void) {
@@ -195,8 +216,12 @@ impl CefBrowser {
 }
 
 impl CefBrowser {
-    /// True while the page has the keyboard (its native view or a child of it is focused).
+    /// True while the page has the keyboard: its native view or a child of it is focused, or, for
+    /// a windowless page, its element has GPUI's focus.
     pub(crate) fn owns_native_focus(&self) -> bool {
+        if self.is_windowless() {
+            return windowless_page_has_focus(self.identifier());
+        }
         let browser = self.browser.borrow();
         browser.host().is_some_and(|host| {
             platform::native_view_owns_first_responder(platform::native_view_ptr(
@@ -388,8 +413,10 @@ pub(crate) fn select_all_for_native_view(native_view: *mut c_void) -> c_int {
     focus that already exists.
     */
     if let Some(host) = browser.host() {
-        let host_view = platform::native_view_ptr(host.window_handle());
-        if !platform::native_view_owns_first_responder(host_view)
+        let host_view = host_view_key(&host);
+        if is_windowless_view_key(host_view) {
+            host.set_focus(1);
+        } else if !platform::native_view_owns_first_responder(host_view)
             && platform::focus_native_view(host_view)
         {
             host.set_focus(1);
@@ -560,6 +587,8 @@ pub(crate) fn move_native_views_between_windows(from: *mut c_void, to: *mut c_vo
     let views: Vec<usize> =
         CEF_BROWSERS_BY_NATIVE_VIEW.with(|browsers| browsers.borrow().keys().copied().collect());
     for view in views {
-        platform::reparent_pane_native_view(view as *mut c_void, to, from);
+        if !is_windowless_view_key(view as *mut c_void) {
+            platform::reparent_pane_native_view(view as *mut c_void, to, from);
+        }
     }
 }

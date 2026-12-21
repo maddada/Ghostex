@@ -195,6 +195,11 @@ struct ToolCall {
     id: Option<String>,
 }
 
+enum ScreenCall {
+    Read { row: String, call: ToolCall },
+    Failed(u64),
+}
+
 /// Turns observer events into hook events and sends them through the hook path.
 #[derive(Default)]
 pub(super) struct ClaudeDriver {
@@ -202,10 +207,8 @@ pub(super) struct ClaudeDriver {
     waiting: HashMap<(String, String), ToolCall>,
     /// Waits whose tool call was not in the transcript yet, read again until this deadline.
     unread_waits: HashMap<(String, String), (ActivityEvent, Instant)>,
-    /// The questions read off each pane's screen for the wait it shows, by the dialog's tab row,
-    /// so a dialog of several questions has its tabs walked once (claude_question_screen.rs);
-    /// `None` for one whose walk failed, which is not walked again.
-    screen_calls: HashMap<(String, String), (String, Option<ToolCall>)>,
+    /// Read a pane's questions once per wait. Retry a failed walk only on a changed dialog.
+    screen_calls: HashMap<(String, String), ScreenCall>,
 }
 
 /// Claude can mark itself waiting a moment before it writes the asking call to its transcript
@@ -217,14 +220,46 @@ const UNREAD_WAIT_RETRY: Duration = Duration::from_secs(8);
 /// How long one tab step waits for the screen to change.
 const TAB_STEP_WAIT: Duration = Duration::from_millis(1500);
 
-/// Writes `key` to the pane's terminal and returns its screen once it has changed from `before`.
+/// CDXC:AgentHooks 2026-12-12 WHY:
+/// On Claude Code 2.1.346 the field and Next row lose the "←/→ to switch" hint. Never press arrows there. A task update or side panel repaint could otherwise look like a new tab or trigger a second walk. Fingerprint only the dialog so retries keep no copy of terminal text.
+fn walk_frame(screen: &str) -> Option<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    let screen = crate::session_chat_resume_prompt::strip_claude_side_panel(screen);
+    let lines: Vec<_> = screen.lines().map(str::trim_end).collect();
+    let (row, ask) = super::claude_question_screen::tab_row(&lines)?;
+    let dialog = &lines[row..];
+    let footer = dialog.iter().position(|line| {
+        crate::session_chat_question_liveness::claude_question_hints(line)
+            // The older Review tab ends at Cancel without any key hints.
+            || (!ask && line.trim().trim_start_matches('❯').trim() == "2. Cancel")
+    })?;
+    if ask
+        && (!dialog[footer].contains("←/→ to switch")
+            || !crate::session_chat_question_liveness::claude_question_picker_on_screen(&screen))
+    {
+        return None;
+    }
+    let mut hash = DefaultHasher::new();
+    dialog[..=footer].hash(&mut hash);
+    Some(hash.finish())
+}
+
+/// Recheck the pane before each arrow and wait for the dialog itself to change.
 fn screen_after_key(zmx_name: &str, before: &str, key: &str) -> Option<String> {
-    crate::zmx::session_chat_zmx_write(zmx_name, key).ok()?;
+    let frame = walk_frame(before)?;
+    let current = crate::zmx::read_zmx_session_screen_capture(zmx_name).ok()?;
+    if current.truncated || walk_frame(&current.text)? != frame {
+        return None;
+    }
+    if crate::zmx::session_chat_zmx_write(zmx_name, key).ok()? != 0 {
+        return None;
+    }
     let started = Instant::now();
     while started.elapsed() < TAB_STEP_WAIT {
         std::thread::sleep(Duration::from_millis(80));
         let capture = crate::zmx::read_zmx_session_screen_capture(zmx_name).ok()?;
-        if !capture.truncated && capture.text != before {
+        if !capture.truncated && walk_frame(&capture.text) != Some(frame) {
             return Some(capture.text);
         }
     }
@@ -233,8 +268,10 @@ fn screen_after_key(zmx_name: &str, before: &str, key: &str) -> Option<String> {
 
 /// The row of tabs of a question dialog on screen, which names its questions.
 fn question_tab_row(screen: &str) -> Option<String> {
+    // A side panel beside 2.1.346's rule would hide the `Ask` row under it.
+    let screen = crate::session_chat_resume_prompt::strip_claude_side_panel(screen);
     let lines: Vec<&str> = screen.lines().map(str::trim_end).collect();
-    let row = crate::session_chat_question_liveness::claude_question_tab_row(&lines)?;
+    let (row, _) = super::claude_question_screen::tab_row(&lines)?;
     Some(lines[row].trim().to_string())
 }
 
@@ -265,10 +302,14 @@ impl ClaudeDriver {
             return None;
         }
         let tab_row = question_tab_row(&capture.text)?;
-        if let Some((known, call)) = self.screen_calls.get(pane) {
-            if *known == tab_row {
-                return call.clone();
+        match self.screen_calls.get(pane) {
+            Some(ScreenCall::Read { row, call }) if *row == tab_row => {
+                return Some(call.clone());
             }
+            Some(ScreenCall::Failed(left)) if walk_frame(&capture.text) == Some(*left) => {
+                return None;
+            }
+            _ => {}
         }
         let walks = super::claude_question_screen::several_questions_on_screen(&capture.text);
         let mut screen = capture.text;
@@ -282,9 +323,19 @@ impl ClaudeDriver {
             input,
             id: None,
         });
-        if call.is_some() || walks {
-            self.screen_calls
-                .insert(pane.clone(), (tab_row, call.clone()));
+        if let Some(call) = &call {
+            self.screen_calls.insert(
+                pane.clone(),
+                ScreenCall::Read {
+                    row: tab_row,
+                    call: call.clone(),
+                },
+            );
+        } else if walks {
+            if let Some(left) = walk_frame(&screen) {
+                self.screen_calls
+                    .insert(pane.clone(), ScreenCall::Failed(left));
+            }
         }
         call
     }
@@ -683,6 +734,30 @@ mod tests {
         assert_eq!(
             newest_user_prompt_in(&entries).as_deref(),
             Some("name the planets")
+        );
+    }
+
+    #[test]
+    fn the_question_tab_row_is_found_in_the_2_1_346_drawing() {
+        let single = include_str!("../../tests/fixtures/claude-2-1-346-question-single.txt");
+        let tabs = include_str!("../../tests/fixtures/claude-2-1-346-question-two-tabs-submit.txt");
+        assert_eq!(question_tab_row(single).as_deref(), Some("Ask · Color"));
+        assert_eq!(
+            question_tab_row(tabs).as_deref(),
+            Some("Ask  Size ✔   Toppings ✔   Submit")
+        );
+        // With a side panel drawn beside the dialog.
+        let panel = format!("{:<120}│ notes.txt\n", "");
+        let paneled: String = single
+            .lines()
+            .map(|line| {
+                let line: String = line.chars().take(120).collect();
+                format!("{line:<120}│ notes.txt\n")
+            })
+            .collect();
+        assert_eq!(
+            question_tab_row(&(panel + &paneled)).as_deref(),
+            Some("Ask · Color")
         );
     }
 }

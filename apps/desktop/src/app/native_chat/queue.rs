@@ -41,10 +41,12 @@ fn undelivered_info(
         .flex()
         .items_center()
         .justify_center()
-        .managed_tooltip_with_placement(
+        .managed_tooltip_staying_on_press(
             ManagedTooltipPlacement::BelowWithin { left, right },
+            None,
+            None,
             move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(reason.clone())
+                crate::app::screenshot_mode::tooltip(reason.clone())
                     .max_w(max_width)
                     .build(window, cx)
             },
@@ -82,6 +84,7 @@ fn wait_chip(
     id: &str,
     label: String,
     reason: String,
+    icon: &'static str,
     composer: gpui::Bounds<gpui::Pixels>,
     p: &ChatAppearance,
 ) -> AnyElement {
@@ -99,21 +102,21 @@ fn wait_chip(
         .mr(px(3.0 * s))
         .rounded(px(9.0 * s))
         .bg(p.foreground.opacity(0.06))
-        .text_size(px(10.5 * s))
+        .text_size(px(11.0 * s))
         .line_height(px(18.0 * s))
         .text_color(p.muted)
         .whitespace_nowrap()
         .managed_tooltip_with_placement(
             ManagedTooltipPlacement::BelowWithin { left, right },
             move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(reason.clone())
+                crate::app::screenshot_mode::tooltip(reason.clone())
                     .max_w(max_width)
                     .build(window, cx)
             },
         )
         .child(
             gpui::svg()
-                .path("titlebar/clock.svg")
+                .path(icon)
                 .size(px(10.0 * s))
                 .text_color(p.muted),
         )
@@ -161,7 +164,7 @@ fn queued_text(
     line.managed_tooltip_with_placement(
         ManagedTooltipPlacement::BelowWithin { left, right },
         move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(full_text.clone())
+            crate::app::screenshot_mode::tooltip(full_text.clone())
                 .max_w(max_width)
                 .build(window, cx)
         },
@@ -170,7 +173,7 @@ fn queued_text(
         div()
             .flex_shrink_0()
             .whitespace_nowrap()
-            .text_size(px(10.5 * s))
+            .text_size(px(11.0 * s))
             .line_height(px(18.0 * s))
             .text_color(p.muted.opacity(0.75))
             .child(more_lines),
@@ -195,12 +198,12 @@ fn picture_chip(id: &str, label: String, count: usize, p: &ChatAppearance) -> An
         .mr(px(3.0 * s))
         .rounded(px(9.0 * s))
         .bg(p.foreground.opacity(0.06))
-        .text_size(px(10.5 * s))
+        .text_size(px(11.0 * s))
         .line_height(px(18.0 * s))
         .text_color(p.muted)
         .whitespace_nowrap()
         .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+            crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
         })
         .child(
             gpui::svg()
@@ -246,7 +249,7 @@ impl NativeChatView {
             .justify_center()
             .rounded(px(5.0 * p.scale))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .group("native-chat-queue-action")
             .when(disabled, |this| {
@@ -295,6 +298,7 @@ impl NativeChatView {
             let id = text(prompt, "id");
             let busy = prompt["busy"] == true;
             let failed = prompt["state"] == "failed";
+            let paused = prompt["paused"] == true;
             let preview = text(prompt, "preview");
             let drag = QueuedPromptDrag {
                 session,
@@ -352,6 +356,24 @@ impl NativeChatView {
                         icon,
                         busy || blocked,
                         command,
+                        p,
+                        cx,
+                    ));
+                }
+                // Pause / Resume sits before Send now (CDXC:SessionChat 2026-12-12 on
+                // server/src/session_chat_queue.rs `deliverable_head`).
+                if capability == "canEdit" && prompt["canPause"] == true {
+                    let (label, icon) = if paused {
+                        ("Resume", "titlebar/player-play.svg")
+                    } else {
+                        ("Pause", "titlebar/player-pause.svg")
+                    };
+                    actions = actions.child(self.queue_action(
+                        format!("queue-pause:{id}"),
+                        label,
+                        icon,
+                        busy,
+                        json!({"type":"pauseQueue","promptId":id,"paused":!paused}),
                         p,
                         cx,
                     ));
@@ -427,7 +449,12 @@ impl NativeChatView {
                         .map(str::to_string),
                     |this, reason| {
                         let label = text(prompt, "waitLabel");
-                        this.child(wait_chip(&id, label, reason, composer, p))
+                        let icon = if paused {
+                            "titlebar/player-pause.svg"
+                        } else {
+                            "titlebar/clock.svg"
+                        };
+                        this.child(wait_chip(&id, label, reason, icon, composer, p))
                     },
                 )
                 .child(actions);
@@ -455,6 +482,8 @@ impl NativeChatView {
                 // `tone_tile`, tone_card.rs).
                 .border_color(p.border.opacity(0.58))
                 .text_color(p.muted)
+                // A paused row reads as set aside; its chip says Paused.
+                .when(paused, |this| this.opacity(0.55).border_dashed())
                 .hover(|style| {
                     let style = style.bg(p.foreground.opacity(0.05));
                     if failed {

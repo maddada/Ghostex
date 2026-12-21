@@ -721,9 +721,16 @@ pub struct SessionChatTranscriptPromptState {
     /// The question the hooks last stored, while they still store it.
     hook_question: Option<SessionChatInteractivePrompt>,
     /// The question the hooks stored and then retired (its PostToolUse, an
-    /// answer, an interrupt), which the transcript must not bring back.
-    hook_retired: Option<SessionChatInteractivePrompt>,
+    /// answer, an interrupt), which the transcript must not bring back, and when
+    /// the follower saw it go ([`HOOK_RETIRED_GRACE`]).
+    hook_retired: Option<(SessionChatInteractivePrompt, std::time::Instant)>,
 }
+
+/// How long a question the hooks retired keeps the transcript from showing the same call as
+/// pending.
+///
+/// CDXC:SessionChat 2026-12-09 WHY: the hold covers the half second between Claude's PostToolUse and the call's result reaching the transcript (CDXC:SessionChat 2026-10-06 on `observe_stored`). Kept forever, it hid a question the agent was still waiting on whenever any other hook event dropped the stored card first: the card opened, folded away a moment later and came back only when something made a fresh read (`session_chat_read.rs` has no such hold), which is GitHub #1418 (a long Claude chat with many question rounds). A call with no result long after the hooks let go of it is still waiting, so the transcript shows it again.
+const HOOK_RETIRED_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl SessionChatTranscriptPromptState {
     pub fn advance(&mut self, messages: &[SessionChatMessage]) {
@@ -791,7 +798,7 @@ impl SessionChatTranscriptPromptState {
             Some(_) => {}
             None => {
                 if let Some(question) = self.hook_question.take() {
-                    self.hook_retired = Some(question);
+                    self.hook_retired = Some((question, std::time::Instant::now()));
                 }
             }
         }
@@ -810,14 +817,15 @@ impl SessionChatTranscriptPromptState {
     /// The pending question, unless it is the call the hooks already retired.
     fn unretired_pending(&self) -> Option<&SessionChatInteractivePrompt> {
         let pending = self.pending.as_ref()?;
-        let retired = self.hook_retired.as_ref().is_some_and(|retired| {
-            match (retired.tool_use_id(), pending.tool_use_id()) {
-                (Some(retired_id), Some(pending_id)) => retired_id == pending_id,
-                _ => {
-                    session_chat_prompt_question_texts(retired)
-                        == session_chat_prompt_question_texts(pending)
+        let retired = self.hook_retired.as_ref().is_some_and(|(retired, at)| {
+            at.elapsed() < HOOK_RETIRED_GRACE
+                && match (retired.tool_use_id(), pending.tool_use_id()) {
+                    (Some(retired_id), Some(pending_id)) => retired_id == pending_id,
+                    _ => {
+                        session_chat_prompt_question_texts(retired)
+                            == session_chat_prompt_question_texts(pending)
+                    }
                 }
-            }
         });
         (!retired).then_some(pending)
     }

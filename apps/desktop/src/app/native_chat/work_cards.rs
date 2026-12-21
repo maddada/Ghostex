@@ -1,5 +1,5 @@
 //! A coordinator's work item cards under its replies (`workCards` in the chat core's document,
-//! gx-chat-core extras/work_cards.rs, which holds the user's decision): a card per item the turn
+//! gx-chat-core extras/work_cards/mod.rs, which holds the user's decision): a card per item the turn
 //! changed, with its status, where it stands, who has the ball and how long ago, and a card per
 //! ask with its answer buttons; an item's earlier cards and settled asks fold to one quiet line.
 //! The phone draws the same cards in apps/mobile/app/src/chat/native/cards/WorkCards.tsx.
@@ -133,6 +133,11 @@ pub(super) fn dock_group_line(p: &ChatAppearance) -> AnyElement {
 /// "please make the font size for snoozed and recnt same as font size for regualr needs you items
 /// ... same for the ones under them (only change the dimming of the text color please". Supersedes
 /// Q4969 C's small label and D's smaller row titles: only the colour sets them apart.
+///
+/// CDXC:Coordinators 2026-12-13 DECISION: User, of the Inbox section headers: no icons on the
+/// headers ("we keep icons for the items inside each section just remove icons for the headers"),
+/// and colour only on the count: Pings pink, Finished green, Suggestions, Snoozed and Recent gray;
+/// blocked rows keep their red icon under Pings. Supersedes the green check on Recent (2026-11-24).
 pub(super) fn dock_group_label(label: &str, p: &ChatAppearance) -> gpui::Div {
     div()
         .text_size(px(PROSE_SIZE * p.scale))
@@ -146,20 +151,45 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
     let mut rows = Vec::new();
     // A snoozed row's Unsnooze (gx-chat-core `dock_with`'s `snoozed`): back under Needs you now.
     if row["unsnooze"].is_object() {
-        rows.push(json!({ "label": "Unsnooze", "iconPath": "titlebar/alarm-off.svg", "command": row["unsnooze"] }));
+        rows.push(json!({
+            "label": "Unsnooze",
+            "iconPath": "titlebar/alarm-off.svg",
+            "tooltip": "Bring this back to the list now instead of waiting for the snooze to end.",
+            "command": row["unsnooze"],
+        }));
     }
     if row["showInChat"].is_object() {
-        rows.push(json!({ "label": "Show in chat", "iconPath": "titlebar/message-share.svg", "command": row["showInChat"] }));
+        rows.push(json!({
+            "label": "Show in chat",
+            "iconPath": "titlebar/message-share.svg",
+            "tooltip": "Scroll the chat to the reply where the agent asked this.",
+            "command": row["showInChat"],
+        }));
+    }
+    // A Recent row's Mark as unread: back where it came from, unread (gx-chat-core
+    // extras/recent_answers.rs, where the user's decision lives).
+    if row["markUnread"].is_object() {
+        rows.push(json!({
+            "label": "Mark as unread",
+            "iconPath": "titlebar/circle-dot.svg",
+            "tooltip": "Put this back in the list where it came from, unread again, on every device.",
+            "command": row["markUnread"],
+        }));
     }
     // Mark answered, beside Dismiss: one answered in the chat box closes by hand
     // (gx-chat-core `questions::later::mark_answered`).
     if row["markAnswered"].is_object() {
-        rows.push(json!({ "label": "Mark answered", "iconPath": "titlebar/circle-check.svg", "command": row["markAnswered"] }));
+        rows.push(json!({
+            "label": "Mark answered",
+            "iconPath": "titlebar/circle-check.svg",
+            "tooltip": "Close this question because you already answered it in the chat in your own words. The agent gets a short message saying so.",
+            "command": row["markAnswered"],
+        }));
     }
     // Dismiss, or on a row that asks no question gx-chat-core's `dismissLabel`: Seen on a page
-    // that only waits to be seen, Not needed on a to-do. None sends the agent anything now; Seen
-    // and Not needed show an Undo toast. This menu (and the phone's swipe) is the only place they
-    // live: the row has no button of its own for them (gx-chat-core work_cards.rs, Q4917). A
+    // that only waits to be seen, Not needed on a to-do. None sends the agent anything now, and
+    // neither shows a toast: Recent's Mark as unread brings them back. This menu (and the phone's swipe) is the only place they
+    // live: the row has no button of its own for them (gx-chat-core work_cards/questions.rs, Q4917). A
     // status row is the exception: its Seen is its own check (inbox_statuses.rs, Q706).
     if row["dismiss"].is_object() {
         let label = row["dismissLabel"].as_str().unwrap_or("Dismiss");
@@ -171,6 +201,7 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
         rows.push(json!({
             "label": label,
             "iconPath": icon,
+            "tooltip": dismiss_tooltip(label, &row["dismiss"]),
             "command": row["dismiss"],
         }));
     }
@@ -184,11 +215,36 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
         rows.push(json!({
             "label": "Snooze",
             "iconPath": "modals/settings/moon.svg",
+            "tooltip": "Hide this from the list and the counts until the time you pick, then it comes back by itself, even after a restart.",
             "hotkeyAction": "inboxSnooze",
             "children": snooze,
         }));
     }
     rows
+}
+
+/// The hover text of a row's Dismiss, Seen or Not needed (`page_row_menu`), by what its command
+/// really does: none of them messages the agent now (server/src/session_chat_dismissed.rs tells
+/// it with its next message), and Recent's Mark as unread brings each back. An approval's notice
+/// only closes the card.
+fn dismiss_tooltip(label: &str, command: &Value) -> &'static str {
+    if command["type"] == "dismissNotice" {
+        return "Close this notice. Nothing is sent to the agent.";
+    }
+    match label {
+        "Seen" => {
+            "Mark this page as read and take it off the list. The agent hears of it with the next message it gets. Find it under Recent to mark it unread again."
+        }
+        "All seen" => {
+            "Mark every page in this group as read and take them off the list. The agent hears of it with the next message it gets."
+        }
+        "Not needed" => {
+            "Take this to-do off the list without doing it. The agent hears of it with the next message it gets. Find it under Recent to bring it back."
+        }
+        _ => {
+            "Close this question without answering it. The agent isn't messaged now; it hears of it with the next message it gets. Find it under Recent to bring it back."
+        }
+    }
 }
 
 /// What a dock row's Copy as Markdown copies, "" for a row that has none: a work item ask's or a
@@ -314,6 +370,10 @@ pub(super) fn row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::
     let (icon, color) = status_look(&status, p);
     if kind == "threadWait" {
         return match text(row, "waitKind").as_str() {
+            "secret" => (
+                "titlebar/lock.svg",
+                gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into(),
+            ),
             "approval" => (
                 "titlebar/shield-alert.svg",
                 gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into(),
@@ -353,9 +413,13 @@ pub(super) fn row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::
     if row["page"] == true && status == "needs" {
         return ("titlebar/file.svg", color);
     }
-    // A to-do style status: the to-do's checkbox, gray as the Statuses section's marks are.
-    if row["note"] == true {
-        return (super::inbox_statuses::NOTE_ICON, p.card_muted);
+    // A status: the same mark and colour as its Inbox row (inbox_statuses.rs `status_row_mark`).
+    if kind == "status" {
+        return super::inbox_statuses::status_row_mark(
+            row,
+            super::inbox_statuses::status_row_in_finished(row),
+            p,
+        );
     }
     // A question form that needs him: the visuals list's checklist (questions_list.rs
     // `kind_icon`), in the same pink.
@@ -374,6 +438,35 @@ pub(super) fn row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::
     if status == "needs" {
         return ("titlebar/help-circle.svg", color);
     }
+    (icon, color)
+}
+
+/// A dock row's mark as its row draws it, shared by the row and the card it opens so the two
+/// always match: `row_mark`, a thread's agent logo, and a Recent row's gray.
+///
+/// CDXC:Coordinators 2026-12-15 DECISION:
+/// User (Q1606), after the Finished card's gray checkbox was made green: "do same for pink and red
+/// etc icons inside the floating cards of the other statuses". A row and its card take their mark
+/// from here.
+pub(super) fn dock_row_mark(row: &Value, p: &ChatAppearance) -> (gpui::SharedString, gpui::Hsla) {
+    let (icon, color) = row_mark(row, p);
+    // A thread (only a Work panel card, `BoardRow::dock`) is marked by its agent's logo, as
+    // the panel's agent button and the Moving list's Who are.
+    let agent = text(row, "agentIcon");
+    let (icon, color): (gpui::SharedString, gpui::Hsla) =
+        if text(row, "kind") == "thread" && !agent.is_empty() {
+            (
+                format!("agent-icons/{agent}.svg").into(),
+                super::new_session_welcome::brand_logo_color(&agent, p),
+            )
+        } else {
+            (icon.into(), color)
+        };
+    let color = if row[RECENT_ROW_FLAG] == true {
+        p.card_muted
+    } else {
+        color
+    };
     (icon, color)
 }
 
@@ -396,20 +489,38 @@ const DOCK_LIST_PAD: f32 = 4.0;
 pub(super) const DOCK_ROW_PAD_X: f32 = 8.0;
 pub(super) const DOCK_GAP: f32 = 10.0;
 const DOCK_LEAD: f32 = 23.0;
-/// A dock row's age slot is at least the ⋯ that takes its place under the pointer (`row_age_menu`).
-const AGE_SLOT_MIN: f32 = 26.0;
-/// The chevron that ends an Inbox group header (Statuses, Snoozed, Recent, Being built).
-pub(super) const DOCK_CHEVRON: f32 = 12.0;
-/// A row's trailing button (a ping's ⋯, a status's Seen check): the age slot's width, pulled past
-/// the row's padding so its centre sits on the header chevrons' centre line.
+/// The chevron that ends an Inbox group header (Pings, Suggestions, Finished, In progress,
+/// Snoozed, Recent): the Inbox bar's own chevron, a 14px glyph in a 24px box, with the header's
+/// buttons 2px apart before it as the bar's are, and the box ending where the bar's does.
 ///
-/// CDXC:Coordinators 2026-12-07 DECISION: User, of a status row's Seen check: "make this check
-/// mark align with the chevrons please". Every row's trailing icon in the Inbox lines up with the
-/// group chevrons above and below it.
-pub(super) const DOCK_TRAIL_BUTTON: f32 = AGE_SLOT_MIN;
-pub(super) const DOCK_TRAIL_BUTTON_RIGHT: f32 = -(DOCK_TRAIL_BUTTON - DOCK_CHEVRON) / 2.0;
+/// CDXC:Coordinators 2026-12-12 DECISION: User, of the section headers under the Inbox bar: "pls
+/// make the chevron and the 3 dots buttons align here on the right with the ones on the titlebar
+/// of the inbox. make chevron same size if it's different size now".
+pub(super) const DOCK_CHEVRON: f32 = 14.0;
+pub(super) const DOCK_CHEVRON_BOX: f32 = 24.0;
+/// A group header's right padding inside the dock's list: the bar's (`STRIP_PAD_X` less the
+/// chevron box's own inset) less the list's inset.
+pub(super) const DOCK_HEADER_PAD_R: f32 =
+    super::pills_strip::STRIP_PAD_X - (DOCK_CHEVRON_BOX - DOCK_CHEVRON) / 2.0 - DOCK_LIST_PAD;
+/// A row's trailing button (a ping's ⋯, a status's Seen check), which takes the age's place under
+/// the pointer: a square the size of the row's other buttons (`tone_square_icon_button`), its
+/// right edge on the row's padding where the age ends. The age's slot is never narrower.
+///
+/// CDXC:Coordinators 2026-12-15 DECISION: User, of a ping's ⋯: "please make the 3 dots button
+/// here look like the other buttons there in terms of size when i hover on it and make it have
+/// gap from the right side so it appears in the right spot. right now it sticks to the right edge
+/// of the row which is wrong". Supersedes the 2026-12-07 rule that pulled the trailing icons past
+/// the row's padding onto the group chevrons' centre line ("make this check mark align with the
+/// chevrons please"); the Seen check keeps the ⋯'s spot so the two still line up.
+pub(super) fn dock_trail_button() -> f32 {
+    NativeChatView::tone_button_height()
+}
 /// The rows' width before the dock has painted once (the chat box's own width).
 const DOCK_ROW_WIDTH_GUESS: f32 = 736.0;
+/// The Inbox bar's gap between its items, and the padding inside each count (and the Inbox
+/// label) that its hover fill covers: together one even space between everything on the bar.
+const HEAD_GAP: f32 = 2.0;
+const HEAD_CHIP_PAD: f32 = 4.0;
 
 /// How a dock row is drawn (`dock_row_look`): the dock's own (the default), or a Work panel Needs
 /// you card's (coordinator_board.rs `board_dock_card`).
@@ -445,6 +556,35 @@ const GROUP_ROW_TITLE_ALPHA: f32 = 0.6;
 pub(super) fn dock_text_width(label: &str, size: f32, p: &ChatAppearance, cx: &gpui::App) -> f32 {
     super::fonts::label_width(label, &p.font, gpui::FontWeight::NORMAL, size * p.scale, cx)
         / p.scale
+}
+
+/// The dock's rows' width (unscaled) at its last paint, or a guess before the first.
+pub(super) fn dock_rows_width(view: &NativeChatView) -> f32 {
+    (match view.board.dock_width.get() {
+        width if width > 0.0 => width,
+        _ => DOCK_ROW_WIDTH_GUESS,
+    }) - 2.0 * DOCK_LIST_PAD
+}
+
+/// Whether `label`, drawn on one line at `size` and `weight`, is cut with an ellipsis in `room`
+/// (unscaled): such a line shows its whole text in a tooltip, one that fits shows none.
+///
+/// CDXC:Coordinators 2026-12-09 DECISION:
+/// User, of the Inbox's In progress rows: "max 1 line for description here please for each so
+/// they all have same height. make hovering on the description show the full thing in a tooltip
+/// if the text is truncated. same for the title if it's truncated". Inbox rows keep every line to
+/// one line, and a cut title or description shows its full text on hover; the phone keeps one
+/// line and shows the rest when the row is opened.
+pub(super) fn dock_text_cut(
+    label: &str,
+    size: f32,
+    weight: gpui::FontWeight,
+    room: f32,
+    p: &ChatAppearance,
+    cx: &gpui::App,
+) -> bool {
+    !label.is_empty()
+        && super::fonts::label_width(label, &p.font, weight, size * p.scale, cx) / p.scale > room
 }
 
 /// One answer button's width (unscaled), as `tone_button` draws it: its label, its 11px sides
@@ -611,7 +751,10 @@ fn list_title(
         .min_w_0()
         .whitespace_normal()
         .text_color(body)
-        .child(text(row, "title"))
+        // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+        .child(crate::app::screenshot_mode::masked_string(text(
+            row, "title",
+        )))
         .when(clickable, |title| {
             title.child(super::inter_agent_message::session_name_underline(
                 format!("work-moving-underline:{key}:{index}"),
@@ -689,12 +832,34 @@ impl NativeChatView {
             .map_or(&[][..], Vec::as_slice)
     }
 
-    /// The cards that sit under the reply `message_id`.
+    /// The cards that sit under the reply `message_id`, indexed once per snapshot.
     pub(super) fn work_cards_under(&self, message_id: &str) -> Vec<&Value> {
-        self.work_cards()
-            .iter()
-            .filter(|card| card["anchorId"].as_str() == Some(message_id))
-            .collect()
+        let cards = self.work_cards();
+        if cards.is_empty() {
+            return Vec::new();
+        }
+        let mut cache = self.work_cards_by_anchor.borrow_mut();
+        let current = std::sync::Arc::as_ptr(&self.snapshot);
+        if cache
+            .as_ref()
+            .is_none_or(|(built_from, _)| built_from.as_ptr() != current)
+        {
+            let mut by_anchor: std::collections::HashMap<String, Vec<usize>> =
+                std::collections::HashMap::new();
+            for (index, card) in cards.iter().enumerate() {
+                if let Some(anchor) = card["anchorId"].as_str() {
+                    by_anchor.entry(anchor.to_owned()).or_default().push(index);
+                }
+            }
+            *cache = Some((std::sync::Arc::downgrade(&self.snapshot), by_anchor));
+        }
+        let Some((_, by_anchor)) = cache.as_ref() else {
+            return Vec::new();
+        };
+        let Some(indices) = by_anchor.get(message_id) else {
+            return Vec::new();
+        };
+        indices.iter().filter_map(|&idx| cards.get(idx)).collect()
     }
 
     /// A fold inside the dock drawn `open`: the frame to clip its body to while it moves, and how
@@ -721,7 +886,7 @@ impl NativeChatView {
         (motion, turn)
     }
 
-    /// The dock directly on the chat box (gx-chat-core work_cards.rs `dock`, which holds the user's
+    /// The dock directly on the chat box (gx-chat-core work_cards/dock.rs `dock`, which holds the user's
     /// decisions): a header, then one surface of compact rows, what needs him first, then blocked
     /// work and what the newest turn finished; at most `limit` rows, then "N more need you". A row
     /// shows its answer buttons (the recommended one starred); a click on it expands it in place to
@@ -732,7 +897,17 @@ impl NativeChatView {
     /// the button that opens the work items list, and the chevron; a click anywhere on it collapses
     /// the dock to that one bar or opens it again. With no rows (work still in progress, nothing to
     /// answer) the bar stays as one quiet line with no chevron. Nothing while a long message is
-    /// typed, or while the Work panel is docked beside the chat (it lists the same things).
+    /// typed. While the Work panel is docked beside the chat only what it never lists stays here.
+    ///
+    /// CDXC:Coordinators 2026-12-09 DECISION:
+    /// User, on "Docked Work panel: it hides Inbox-only sections like Snoozed, Recent and Catch up.
+    /// Show the Inbox alongside it?": "Do it". Docked beside the chat, the Work panel no longer
+    /// hides the whole Inbox: Catch up, the to-dos, forms and pages under Pings, Statuses, the
+    /// coming Live pages, Snoozed and Recent stay on the chat box, while the work items' asks and
+    /// blocked rows (gx-chat-core `work_panel::lists_inbox_row`), the running tasks, finished work items
+    /// and the bar's counts (the panel's Needs you, Blocked, In progress and Finished today) are
+    /// left to the panel so nothing shows twice. An approval the agent waits on still brings the
+    /// whole Inbox back. With nothing of its own left the Inbox goes.
     ///
     /// CDXC:Coordinators 2026-11-10 DECISION:
     /// User, picking on the dock header page: layout "A. Header on the dock, pills row stays
@@ -772,20 +947,59 @@ impl NativeChatView {
             rows.iter()
                 .any(|row| row["key"].as_str() == Some(key.as_str()))
         });
+        // An approval the agent waits on (or one just answered) keeps the whole dock up: it is
+        // drawn nowhere else (gx-chat-core extras/dock_approvals.rs).
+        let stays = rows.iter().any(|row| row["stays"] == true);
+        let beside_panel = self.inbox_beside_work_panel();
+        // Beside the docked Work panel the work items' asks and blocked rows are its Needs you and
+        // Blocked groups, so only what the Work panel never lists is drawn here (`beside_panel`).
+        let rows: Vec<Value> = if beside_panel {
+            rows.into_iter()
+                .filter(|row| !ghostex_gx_chat_core::extras::work_panel::lists_inbox_row(row))
+                .collect()
+        } else {
+            rows
+        };
         // The snoozed asks, forms, pages and to-dos, folded under one Snoozed row (`work_dock_snoozed`).
         let snoozed: Vec<Value> = dock["snoozed"].as_array().cloned().unwrap_or_default();
         // Combined Recent drawer (recently handled asks/approvals/to-dos + finished work items),
         // falling back to answered + done for older chat cores.
-        let recent: Vec<Value> = if let Some(list) = dock["recent"].as_array() {
+        let mut recent: Vec<Value> = if let Some(list) = dock["recent"].as_array() {
             list.clone()
         } else {
             let mut merged = dock["answered"].as_array().cloned().unwrap_or_default();
             merged.extend(dock["done"].as_array().cloned().unwrap_or_default());
             merged
         };
+        // Finished work items are the docked Work panel's Finished today.
+        if beside_panel {
+            recent.retain(|row| row["kind"] != "finished");
+        }
         // The Live pages the user is waiting for (gx-chat-core `being_built`), `null` for none or
         // from a core before it.
-        let being_built = dock["beingBuilt"].clone();
+        let mut being_built = dock["beingBuilt"].clone();
+        // Its running tasks are the docked Work panel's In progress: only the coming Live pages
+        // stay, and with none the section goes.
+        if beside_panel && being_built.is_object() {
+            let pages: Vec<Value> = being_built["panel"]["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|entry| entry["kind"] != "work")
+                .cloned()
+                .collect();
+            if pages.is_empty() {
+                being_built = Value::Null;
+            } else {
+                let count = pages.len();
+                being_built["count"] = json!(count);
+                being_built["countLabel"] = json!(format!(
+                    "{count} {} in progress",
+                    if count == 1 { "page" } else { "pages" }
+                ));
+                being_built["panel"]["entries"] = Value::Array(pages);
+            }
+        }
         // The pages that ask nothing, in their own section under the asks (inbox_statuses.rs),
         // `null` for none or from a core before it.
         let statuses = dock["statuses"].clone();
@@ -795,22 +1009,24 @@ impl NativeChatView {
             || !recent.is_empty()
             || being_built.is_object()
             || dock["catchUp"].is_object();
-        if !has_dock_content && !board.is_object() {
+        // Beside the docked Work panel a dock with nothing of its own left goes away: its bar's
+        // counts are the panel's.
+        if !has_dock_content && (!board.is_object() || beside_panel) {
+            self.board.inbox_hold = None;
             return None;
         }
         // An ordinary session's bar stays away until it has an item (the user's "Nothing in
         // progress" bar is a coordinator's).
         if !has_dock_content && board["own"] == true && board["empty"] == true {
+            self.board.inbox_hold = None;
             return None;
         }
         let long_draft = self
             .input
             .as_ref()
             .is_some_and(|input| input.read(cx).value().len() > DOCK_FOLDS_PAST_CHARS);
-        // An approval the agent waits on (or one just answered) keeps the dock up: it is drawn
-        // nowhere else (gx-chat-core extras/dock_approvals.rs).
-        let stays = rows.iter().any(|row| row["stays"] == true);
-        if !stays && (long_draft || (self.board.open && self.board.docked)) {
+        if !stays && long_draft {
+            self.board.inbox_hold = None;
             return None;
         }
         let s = p.scale;
@@ -818,7 +1034,7 @@ impl NativeChatView {
         // row that was not there when it collapsed arrives. While an error banner sits above the
         // dock, fold to the header row until the error clears or the user expands it manually.
         let collapsible = has_dock_content;
-        let hidden_in_core = dock["hidden"] == true;
+        let hidden_in_core = self.effective_dock_hidden();
         let open =
             collapsible && !hidden_in_core && (!error_shown || self.board.dock_peek_over_error);
         // Collapsing or opening, the rows ease their height and fade as the chat's other folds do
@@ -837,6 +1053,7 @@ impl NativeChatView {
             hidden_in_core,
             error_shown,
             turned,
+            beside_panel,
             p,
             cx,
         );
@@ -861,7 +1078,16 @@ impl NativeChatView {
                 surface.track_focus(handle)
             })
             .child(header);
+        if !open && motion.is_none() {
+            // No list under the pointer: nothing to hold (inbox_hold.rs).
+            self.board.inbox_hold = None;
+        }
         if open || motion.is_some() {
+            // While the pointer is over the list its rows hold their places, and the ones that
+            // arrive wait behind the "N new" pill (inbox_hold.rs).
+            // Beside the docked Work panel these leave out the rows it lists (inbox_hold.rs).
+            let (rows, waiting_rows) = self.inbox_rows_shown();
+            let (statuses, waiting_statuses) = self.inbox_statuses_shown(&statuses);
             let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
             let hidden = rows.len().saturating_sub(limit);
             let all = hidden > 0 && self.expanded.contains(DOCK_ALL_ROWS);
@@ -876,20 +1102,37 @@ impl NativeChatView {
                 .track_scroll(&self.board.dock_scroll)
                 .flex()
                 .flex_col()
-                .p(px(4.0 * s));
+                .p(px(DOCK_LIST_PAD * s));
             // The Pings header over the asks (inbox_pings.rs), `null` from a core before it or
             // with no ping: then the rows sit straight under the Inbox bar, as before.
-            let pings = dock["pings"].clone();
-            let pings_open = pings["folded"] != true;
+            let mut pings = if rows.is_empty() && beside_panel {
+                Value::Null
+            } else {
+                dock["pings"].clone()
+            };
+            // Its bulk actions reach only the pings drawn here; Snooze all, which names none, goes.
+            if beside_panel && pings.is_object() {
+                pings["snoozeAll"] = Value::Null;
+                let unread: Vec<Value> = rows
+                    .iter()
+                    .filter(|row| row["unread"] == true)
+                    .map(|row| row["key"].clone())
+                    .collect();
+                if unread.is_empty() || !pings["markAllRead"].is_object() {
+                    pings["markAllRead"] = Value::Null;
+                } else {
+                    pings["markAllRead"]["command"]["keys"] = Value::Array(unread);
+                }
+            }
+            let pings_open = self.effective_dock_section_open("pings", pings["folded"] != true);
             let (pings_motion, pings_turn) = if pings.is_object() {
                 self.dock_fold(super::inbox_pings::PINGS_MOTION, pings_open, cx)
             } else {
                 (None, 0.0)
             };
-            if pings.is_object() {
-                list =
-                    list.child(self.work_dock_pings_header(&pings, pings_open, pings_turn, p, cx));
-            }
+            let pings_header = pings
+                .is_object()
+                .then(|| self.work_dock_pings_header(&pings, pings_open, pings_turn, p, cx));
             let pings_shown = !pings.is_object() || pings_open || pings_motion.is_some();
             let mut pings_body = div().w_full().min_w_0().flex().flex_col();
             // Folded and still, the rows are not built at all.
@@ -949,7 +1192,7 @@ impl NativeChatView {
                                     if !this.expanded.remove(DOCK_ALL_ROWS) {
                                         this.expanded.insert(DOCK_ALL_ROWS.to_string());
                                     }
-                                    cx.notify();
+                                    this.notify_composer(cx);
                                 })),
                         ),
                 );
@@ -957,7 +1200,7 @@ impl NativeChatView {
             // CDXC:Coordinators 2026-11-24 DECISION:
             // User: combine Handled and Done into one Recent drawer ordered after Snoozed,
             // newest first, with the same row left inset for all drawers. Since 2026-11-25 it has no
-            // Archive all: it clears itself (gx-chat-core work_cards.rs, Q4915).
+            // Archive all: it clears itself (gx-chat-core work_cards/dock.rs, Q4915).
             // CDXC:Coordinators 2026-11-25 DECISION: User, of the Snoozed and Recent groups: "i
             // wish there was a way to tell that the items under snoozed and recent are part of
             // that group? i wanna still keep the alignment between all tho". They picked Q4969 C
@@ -972,8 +1215,12 @@ impl NativeChatView {
             // edge, `dock_group_line`), and a header is as tall as a row, so the headers and rows
             // sit as close as the pings do and opening a group still never moves a header.
             // A group's line stays while its fold is still closing (`dock_fold`).
-            if pings_shown {
-                list = list.child(if pings.is_object() {
+            // CDXC:Coordinators 2026-12-12 DECISION: User, pointing between an open Finished
+            // list's "16 more" and the folded In progress header: "please show a line here". A
+            // header also draws the line when the group just above it is open, closing that
+            // group off; two folded headers in a row still have none.
+            let pings_body = pings_shown.then(|| {
+                if pings.is_object() {
                     self.disclosure_body_motion(
                         super::inbox_pings::PINGS_MOTION,
                         pings_motion,
@@ -982,32 +1229,70 @@ impl NativeChatView {
                     )
                 } else {
                     pings_body.into_any_element()
-                });
+                }
+            });
+            match (pings_header, pings_body) {
+                (Some(header), body) => {
+                    let mut parts = vec![header.into_any_element()];
+                    parts.extend(body);
+                    list = list.child(self.dock_sticky(parts, p));
+                }
+                (None, Some(body)) => list = list.child(body),
+                (None, None) => {}
+            }
+            // Nothing left to answer or read: one All caught up line where the pings were
+            // (gx-chat-core `inbox_fold::caught_up`, Q1941 A).
+            let caught_up =
+                rows.is_empty() && !statuses.is_object() && dock["caughtUp"].is_object();
+            if caught_up {
+                list = list.child(self.work_dock_caught_up(&dock["caughtUp"], p));
             }
             // The Pings header sits above the sections under it even while folded.
-            let rows_above =
-                pings.is_object() || rows.len().min(if all { rows.len() } else { limit }) > 0;
+            let rows_above = caught_up
+                || pings.is_object()
+                || rows.len().min(if all { rows.len() } else { limit }) > 0;
             // Statuses sit right under the asks (Q645 B), then Being built (Q609 A).
+            // Whether the group just above is open (or folding), so the next header draws the
+            // hairline that closes it off (`dock_group_line`).
+            let mut open_above = false;
             if statuses.is_object() {
-                list = list.children(self.work_dock_statuses(&statuses, rows_above, p, cx));
+                for parts in
+                    self.work_dock_status_sections(&statuses, rows_above, &mut open_above, p, cx)
+                {
+                    list = list.child(self.dock_sticky(parts, p));
+                }
             }
             let rows_above = rows_above || statuses.is_object();
             if being_built.is_object() {
-                list = list.children(self.work_dock_being_built(&being_built, rows_above, p, cx));
+                let parts =
+                    self.work_dock_being_built(&being_built, rows_above, &mut open_above, p, cx);
+                list = list.child(self.dock_sticky(parts, p));
             }
             let shown_above = rows_above || being_built.is_object();
             if !snoozed.is_empty() {
-                list = list.children(self.work_dock_snoozed(&snoozed, shown_above, p, cx));
+                let parts = self.work_dock_snoozed(&snoozed, shown_above, &mut open_above, p, cx);
+                list = list.child(self.dock_sticky(parts, p));
             }
             if !recent.is_empty() {
                 let above = shown_above || !snoozed.is_empty();
-                list = list.children(self.work_dock_recent(&recent, above, p, cx));
+                let parts = self.work_dock_recent(&recent, above, &mut open_above, p, cx);
+                list = list.child(self.dock_sticky(parts, p));
             }
+            let held = div()
+                .id("work-dock-list-hold")
+                .relative()
+                .w_full()
+                .min_w_0()
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.hold_inbox(*hovered, cx);
+                }))
+                .child(list)
+                .children(self.inbox_new_pill(waiting_rows + waiting_statuses, p, cx));
             surface = surface.child(self.disclosure_body_motion(
                 DOCK_MOTION_KEY,
                 motion,
                 0.0,
-                list.into_any_element(),
+                held.into_any_element(),
             ));
         }
         // Catch up's card or its ask strip, over the chat above the card, open or folded
@@ -1029,10 +1314,11 @@ impl NativeChatView {
                             let inner = (bounds.size.width.as_f32() - 2.0) / s;
                             if (width.get() - inner).abs() > 0.5 {
                                 width.set(inner);
-                                // The chat's render is cached: tell it to lay the rows out again.
+                                // The dock lives inside `ComposerHost`: notify only the composer
+                                // so `TranscriptHost` stays cached.
                                 let chat = chat.clone();
                                 cx.defer(move |cx| {
-                                    let _ = chat.update(cx, |_, cx| cx.notify());
+                                    let _ = chat.update(cx, |chat, cx| chat.notify_composer(cx));
                                 });
                             }
                         },
@@ -1045,6 +1331,33 @@ impl NativeChatView {
         )
     }
 
+    /// An Inbox section (its header first, then its rows) whose header sticks to the top of the
+    /// Inbox's list while its rows scroll (sticky_section.rs), with no band fill of its own.
+    fn dock_sticky(&self, mut parts: Vec<AnyElement>, p: &ChatAppearance) -> AnyElement {
+        if parts.is_empty() {
+            return div().into_any_element();
+        }
+        let s = p.scale;
+        // CDXC:Coordinators 2026-12-10 DECISION: User: "make them like the items below them even
+        // when expanded / we need to diffrentiate the headers anotehr way i think by just adding
+        // the circle with the number of how many they have". A section header has no band fill of
+        // its own (supersedes the blurred-art band of earlier today); its count badge sets it apart.
+        let header = div()
+            .relative()
+            .min_w_0()
+            .mx(px(-DOCK_LIST_PAD * s))
+            .px(px(DOCK_LIST_PAD * s))
+            .child(parts.remove(0))
+            .into_any_element();
+        super::sticky_section::sticky_section(
+            header,
+            parts,
+            self.board.dock_scroll.clone(),
+            px(DOCK_LIST_PAD * s),
+        )
+        .into_any_element()
+    }
+
     /// The dock's Snoozed row under the others (Q4686 A): "Snoozed" and its count badge with a
     /// moon icon and chevron, folded until clicked; open, snoozed asks, forms, pages and to-dos
     /// follow with dimmer titles. With rows `above` it, the group's hairline runs along its top
@@ -1053,13 +1366,15 @@ impl NativeChatView {
         &self,
         snoozed: &[Value],
         above: bool,
+        open_above: &mut bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let s = p.scale;
         let open = self.expanded.contains(DOCK_SNOOZED_ROWS);
         let (motion, turn) = self.dock_fold(DOCK_SNOOZED_MOTION, open, cx);
-        let line_above = above && (open || motion.is_some());
+        let line_above = above && (open || motion.is_some() || *open_above);
+        *open_above = open || motion.is_some();
         let line = div()
             .id("work-dock-snoozed")
             .role(gpui::Role::Button)
@@ -1071,7 +1386,8 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .px(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_X * s))
+            .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
             .rounded(px(8.0 * s))
             .text_color(p.muted)
@@ -1081,13 +1397,6 @@ impl NativeChatView {
                     .bg(p.foreground.opacity(0.04))
                     .text_color(p.foreground)
             })
-            .child(
-                svg()
-                    .path("modals/settings/moon.svg")
-                    .flex_shrink_0()
-                    .size(px(13.0 * s))
-                    .text_color(p.card_muted),
-            )
             .child(
                 div()
                     .flex_1()
@@ -1102,18 +1411,13 @@ impl NativeChatView {
                         s,
                     )),
             )
-            .child(
-                super::disclosure_motion::turned_chevron(turn, false)
-                    .flex_shrink_0()
-                    .size(px(DOCK_CHEVRON * s))
-                    .text_color(p.card_muted),
-            )
+            .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(|this, _, _, cx| {
                 if !this.expanded.remove(DOCK_SNOOZED_ROWS) {
                     this.expanded.insert(DOCK_SNOOZED_ROWS.to_string());
                 }
-                cx.notify();
+                this.notify_composer(cx);
             }));
         let mut out = vec![line.into_any_element()];
         if open || motion.is_some() {
@@ -1140,6 +1444,7 @@ impl NativeChatView {
         &self,
         recent: &[Value],
         above: bool,
+        open_above: &mut bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -1148,8 +1453,8 @@ impl NativeChatView {
             || self.expanded.contains(DOCK_LEGACY_DONE_ROWS)
             || self.expanded.contains(DOCK_LEGACY_ANSWERED_ROWS);
         let (motion, turn) = self.dock_fold(DOCK_RECENT_MOTION, open, cx);
-        let line_above = above && (open || motion.is_some());
-        let (done_icon, done_color) = status_look("finished", p);
+        let line_above = above && (open || motion.is_some() || *open_above);
+        *open_above = open || motion.is_some();
         let line = div()
             .id("work-dock-recent")
             .role(gpui::Role::Button)
@@ -1161,7 +1466,8 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .px(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_X * s))
+            .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
             .rounded(px(8.0 * s))
             .text_color(p.muted)
@@ -1171,13 +1477,6 @@ impl NativeChatView {
                     .bg(p.foreground.opacity(0.04))
                     .text_color(p.foreground)
             })
-            .child(
-                svg()
-                    .path(done_icon)
-                    .flex_shrink_0()
-                    .size(px(13.0 * s))
-                    .text_color(done_color),
-            )
             .child(
                 div()
                     .flex_1()
@@ -1192,12 +1491,7 @@ impl NativeChatView {
                         s,
                     )),
             )
-            .child(
-                super::disclosure_motion::turned_chevron(turn, false)
-                    .flex_shrink_0()
-                    .size(px(DOCK_CHEVRON * s))
-                    .text_color(p.card_muted),
-            )
+            .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(|this, _, _, cx| {
                 let was_open = this.expanded.remove(DOCK_RECENT_ROWS)
@@ -1206,7 +1500,7 @@ impl NativeChatView {
                 if !was_open {
                     this.expanded.insert(DOCK_RECENT_ROWS.to_string());
                 }
-                cx.notify();
+                this.notify_composer(cx);
             }));
         let mut out = vec![line.into_any_element()];
         if open || motion.is_some() {
@@ -1218,7 +1512,7 @@ impl NativeChatView {
                 .map_or(recent.len(), |shown| shown as usize);
             for (idx, row) in recent.iter().take(shown).enumerate() {
                 if text(row, "kind") == "finished" {
-                    body = body.child(self.dock_group_row(row, p, cx));
+                    body = body.child(self.dock_group_row(&recent_row_look(row), p, cx));
                     continue;
                 }
                 let key = text(row, "key");
@@ -1229,10 +1523,32 @@ impl NativeChatView {
                 let clickable = row["showInChat"].is_object()
                     || row["open"].is_object()
                     || row["readOnly"].is_object();
-                let (icon_path, icon_color) = super::recent_panel::recent_mark(row);
+                let (icon_path, icon_color) = super::recent_panel::recent_row_mark(row, p);
+                // Its ⋯ over the age on hover and its right-click menu: Mark as unread and the
+                // row's other actions (`row_menu`), as an open row's.
+                let hover = gpui::SharedString::from(format!("dock-recent-hover:{key}:{idx}"));
+                let has_menu = !self.row_menu(row, cx).is_empty();
+                let right_row = row.clone();
+                let age_slot = (has_menu && !age.is_empty())
+                    .then(|| self.row_age_menu(&format!("recent:{key}"), &age, &hover, row, p, cx));
                 body = body.child(
                     div()
                         .id(gpui::SharedString::from(format!("dock-recent:{key}:{idx}")))
+                        // Named after its row, so accessibility clients can find it.
+                        .aria_label(title.clone())
+                        .group(hover.clone())
+                        .when(has_menu, |el| {
+                            el.on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(
+                                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        let rows = this.row_menu(&right_row, cx);
+                                        this.show_dock_row_menu(rows, event.position, window, cx);
+                                    },
+                                ),
+                            )
+                        })
                         .w_full()
                         .min_w_0()
                         .px(px(DOCK_ROW_PAD_X * s))
@@ -1277,8 +1593,12 @@ impl NativeChatView {
                                     .child(outcome),
                             )
                         })
-                        .when(!age.is_empty(), |el| {
-                            el.child(div().flex_shrink_0().text_color(p.muted).child(age))
+                        .map(|el| match age_slot {
+                            Some(slot) => el.child(slot),
+                            None if !age.is_empty() => {
+                                el.child(div().flex_shrink_0().text_color(p.muted).child(age))
+                            }
+                            None => el,
                         })
                         .into_any_element(),
                 );
@@ -1330,7 +1650,8 @@ impl NativeChatView {
         out
     }
 
-    /// The Inbox header (Q4680 B + E): `[inbox icon] Inbox [ghost count chips]` and chevron.
+    /// The Inbox header (Q4680 B + E): `[inbox icon] Inbox [ghost count chips]`, ⋯ and chevron;
+    /// the count chips only while the Inbox is folded (Q776 C below).
     /// Count chips sit clean at rest (no dotted underline); hovering a count chip lights up only
     /// that chip (pill background, subtle border, brighter label) and never lights up the collapse
     /// bar behind it.
@@ -1343,6 +1664,7 @@ impl NativeChatView {
         hidden_in_core: bool,
         error_shown: bool,
         turned: f32,
+        beside_panel: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1366,72 +1688,63 @@ impl NativeChatView {
                 .map(|id| (id, count_of(id)))
                 .collect()
         } else {
-            let needs = rows
-                .iter()
-                .filter(|row| row["needs"] == true && row["opened"] != true)
-                .count() as u64;
+            // The core's count leaves out the pings marked read (gx-chat-core `inbox_pings`).
+            let needs = self.snapshot["workDock"]["pingCount"]
+                .as_u64()
+                .unwrap_or_else(|| {
+                    rows.iter()
+                        .filter(|row| row["needs"] == true && row["opened"] != true)
+                        .count() as u64
+                });
             let blocked = rows.iter().filter(|row| row["kind"] == "blocked").count() as u64;
             vec![("needs", needs), ("blocked", blocked)]
         };
-        let counts: Vec<(&'static str, u64)> =
-            counts.into_iter().filter(|(_, count)| *count > 0).collect();
-        // The unread statuses (gx-chat-core `inbox_statuses`): a gray number of their own beside
-        // the pings, never among them (Q648).
-        let status_count = self.snapshot["workDock"]["statusCount"]
-            .as_u64()
-            .unwrap_or(0);
+        // CDXC:Coordinators 2026-12-08 DECISION:
+        // User, of the Inbox bar running past the chat's edge: "too filled and things overflowing
+        // out which isn't supposed to happen", "The num of status pages doesn't matter on inbox bar
+        // when there's no space like on phone or narrow screen. Also we should please move the
+        // catch up button ... the gap between it and other buttons is not correct". They picked
+        // Q776 C: the counts show only while the Inbox is folded (open, each section counts
+        // itself), Catch up leaves the bar for the first row of the open Inbox and the first item
+        // of the ⋯ menu, every item sits one even gap apart, and when the bar is short things drop
+        // in a fixed order instead of overflowing: the statuses count, then the counts' words,
+        // then the Inbox word, then In progress; pings and blocked always stay. Catch up came back
+        // to the bar as a small ▶ with its count, always kept (Q1146 A, gx-chat-core
+        // `inbox_catch_up`), so its room is taken before anything else is fitted.
+        // Beside the docked Work panel its header carries these counts.
+        let counts: Vec<(&'static str, u64)> = if open || beside_panel {
+            Vec::new()
+        } else {
+            counts.into_iter().filter(|(_, count)| *count > 0).collect()
+        };
+        // CDXC:Coordinators 2026-12-16 DECISION:
+        // User, of the gray file icon and its number on the Inbox bar: "remove this 1 status icon
+        // and number here pls i dont think we need it". The bar no longer counts the unread
+        // statuses; they still show in their own section of the open Inbox (inbox_statuses.rs).
+        // Supersedes Q648's gray statuses number beside the pings.
         let name_of = |group: &str, count: u64| match group {
             "needs" if count == 1 => ASKS_GROUP_SINGULAR,
             "needs" => ASKS_GROUP_PLURAL,
             "blocked" => "blocked",
             _ => "in progress",
         };
-        let room = match self.board.dock_width.get() {
-            width if width > 0.0 => width,
-            _ => DOCK_ROW_WIDTH_GUESS,
-        } - 12.0
-            - 5.0
-            - 8.0
-            - if collapsible { 24.0 + 6.0 } else { 0.0 }
-            - if self.snapshot["workDock"]["clearInbox"].is_object() {
-                crate::app::window::page_band_geometry::CONTROL_SIZE + 6.0
-            } else {
-                0.0
-            };
+        let has_menu = self.snapshot["workDock"]["clearInbox"].is_object();
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
-        // Catch up (inbox_catch_up.rs): in the header whether the Inbox is open or folded.
-        let catch_up = self.snapshot["workDock"]["catchUpButton"].clone();
-        let room = room
-            - if catch_up.is_object() {
-                8.0 + 13.0 + 6.0 + dock_text_width("Catch up", bar_font, p, cx) + 8.0 + 6.0
-            } else {
-                0.0
-            };
-        let inbox_label_width = 14.0 + 5.0 + dock_text_width(INBOX_NAME, bar_font, p, cx) + 10.0;
-        let named_width: f32 = counts
-            .iter()
-            .map(|(group, count)| {
-                12.0 + 13.0
-                    + 5.0
-                    + dock_text_width(&count.to_string(), bar_font, p, cx)
-                    + 4.0
-                    + dock_text_width(name_of(group, *count), bar_font, p, cx)
-            })
-            .sum::<f32>()
-            + 6.0 * counts.len().saturating_sub(1) as f32
-            + if status_count > 0 {
-                12.0 + 13.0
-                    + 5.0
-                    + dock_text_width(&status_count.to_string(), bar_font, p, cx)
-                    + 6.0
-                    + if counts.is_empty() {
-                        4.0 + dock_text_width("statuses", bar_font, p, cx)
-                    } else {
-                        0.0
-                    }
-            } else {
-                0.0
-            };
+        let catch_up = catch_up_button(&self.snapshot["workDock"], beside_panel);
+        let catch_up_width = if catch_up.is_object() {
+            let count = catch_up["count"].as_u64().unwrap_or(0);
+            HEAD_CHIP_PAD * 2.0
+                + 2.0
+                + 12.0
+                + if count > 0 {
+                    4.0 + dock_text_width(&count.to_string(), bar_font, p, cx)
+                } else {
+                    0.0
+                }
+                + HEAD_GAP
+        } else {
+            0.0
+        };
         // CDXC:Coordinators 2026-11-26 DECISION:
         // User, of the Inbox bar above the chat box: "keep inbox on the right side of the bar and
         // on the left side we should always have some text there with the spinner or an icon like
@@ -1439,20 +1752,68 @@ impl NativeChatView {
         // the left in that bar and then to the right". The left side always has the status: the
         // spark and its words while working, the check and "Worked for 26s" when done, a circle
         // and "Idle" otherwise (`idle_line_in_bar`). The Inbox label and its counts stay at the
-        // right end, and whether they show their words is decided from the bar's width with room
-        // kept for a long "Worked for" line, never from the status's own words, so nothing on the
-        // right moves or changes as the status changes; a longer status is cut with an ellipsis.
-        // Supersedes the status-less bar starting with the Inbox label at its left end.
+        // right end, and what they show is decided from the bar's width with room kept for a long
+        // "Worked for" line, never from the status's own words, so nothing on the right moves or
+        // changes as the status changes; a longer status is cut with an ellipsis. Supersedes the
+        // status-less bar starting with the Inbox label at its left end.
         let status_card = self.dock_status_card();
         let status_width = 24.0 + dock_text_width("Worked for 59m 59s", bar_font, p, cx) + 12.0;
-        let show_inbox_text = inbox_label_width + named_width + status_width <= room;
-        let named = (if show_inbox_text {
-            inbox_label_width
-        } else {
-            24.0
-        }) + named_width
-            + status_width
-            <= room;
+        let room = match self.board.dock_width.get() {
+            width if width > 0.0 => width,
+            _ => DOCK_ROW_WIDTH_GUESS,
+        } - 12.0
+            - STRIP_PAD_X
+            - HEAD_GAP
+            - if collapsible { 24.0 + HEAD_GAP } else { 0.0 }
+            - if has_menu {
+                crate::app::window::page_band_geometry::CONTROL_SIZE + HEAD_GAP
+            } else {
+                0.0
+            }
+            - catch_up_width
+            - status_width;
+        let chip_width = |number: String, word: Option<&str>| {
+            HEAD_CHIP_PAD * 2.0
+                + 13.0
+                + 5.0
+                + dock_text_width(&number, bar_font, p, cx)
+                + word.map_or(0.0, |word| 4.0 + dock_text_width(word, bar_font, p, cx))
+        };
+        // What fits, tried in the order things drop: (words, Inbox word, In progress).
+        let fits = |words: bool, inbox_word: bool, moving: bool| {
+            let mut widths = vec![
+                HEAD_CHIP_PAD * 2.0
+                    + 14.0
+                    + if inbox_word {
+                        5.0 + dock_text_width(INBOX_NAME, bar_font, p, cx)
+                    } else {
+                        0.0
+                    },
+            ];
+            let shown: Vec<&(&str, u64)> = counts
+                .iter()
+                .filter(|(group, _)| moving || *group != "moving")
+                .collect();
+            for (group, count) in &shown {
+                widths.push(chip_width(
+                    count.to_string(),
+                    words.then(|| name_of(group, *count)),
+                ));
+            }
+            widths.iter().sum::<f32>() + HEAD_GAP * widths.len().saturating_sub(1) as f32 <= room
+        };
+        let (named, show_inbox_text, show_moving) = [
+            (true, true, true),
+            (false, true, true),
+            (false, false, true),
+        ]
+        .into_iter()
+        .find(|(words, inbox_word, moving)| fits(*words, *inbox_word, *moving))
+        .unwrap_or((false, false, false));
+        let counts: Vec<(&'static str, u64)> = counts
+            .into_iter()
+            .filter(|(group, _)| show_moving || *group != "moving")
+            .collect();
         let chip_hover_bg = p.foreground.opacity(if p.light { 0.075 } else { 0.105 });
         let chip_active_bg = p.foreground.opacity(if p.light { 0.13 } else { 0.16 });
         let chip_hover_border = p.foreground.opacity(0.10);
@@ -1486,7 +1847,7 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .gap(px(5.0 * s))
-                    .px(px(6.0 * s))
+                    .px(px(HEAD_CHIP_PAD * s))
                     .py(px(2.0 * s))
                     .rounded(px(6.0 * s))
                     .border_1()
@@ -1498,7 +1859,7 @@ impl NativeChatView {
                     .when(is_hovered && opens, |chip| chip.bg(chip_hover_bg))
                     .flex_shrink_0()
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                     })
                     .when(opens, |mark| {
                         mark.role(gpui::Role::Button)
@@ -1508,12 +1869,15 @@ impl NativeChatView {
                                 style.bg(chip_active_bg).border_color(chip_hover_border)
                             })
                             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                let prev = this.board.dock_count_hovered;
                                 if *hovered {
                                     this.board.dock_count_hovered = Some(group);
                                 } else if this.board.dock_count_hovered == Some(group) {
                                     this.board.dock_count_hovered = None;
                                 }
-                                cx.notify();
+                                if this.board.dock_count_hovered != prev {
+                                    this.notify_composer(cx);
+                                }
                             }))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -1563,61 +1927,15 @@ impl NativeChatView {
                     .into_any_element()
             })
             .collect();
-        let mut marks = marks;
-        if status_count > 0 {
-            // Its word only when no ping sits beside it ("5 statuses"), else just the number.
-            let word = named && marks.is_empty();
-            let tip = if status_count == 1 {
-                "1 status".to_string()
-            } else {
-                format!("{status_count} statuses")
-            };
-            marks.push(
-                div()
-                    .id("work-dock-count:statuses")
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0 * s))
-                    .px(px(6.0 * s))
-                    .py(px(2.0 * s))
-                    .flex_shrink_0()
-                    .text_color(p.muted)
-                    .aria_label(tip.clone())
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                    })
-                    .child(
-                        svg()
-                            .path(super::inbox_statuses::STATUS_ICON)
-                            .size(px(13.0 * s))
-                            .flex_shrink_0()
-                            .text_color(p.card_muted),
-                    )
-                    .child(
-                        div()
-                            .font_features(gpui::FontFeatures(vec![("tnum".into(), 1)].into()))
-                            .child(status_count.to_string()),
-                    )
-                    .when(word, |mark| {
-                        mark.child(if status_count == 1 {
-                            "status"
-                        } else {
-                            "statuses"
-                        })
-                    })
-                    .into_any_element(),
-            );
-        }
-        let quiet = marks.is_empty();
         let inbox_badge = div()
             .id("work-dock-inbox-label")
             .flex()
             .items_center()
             .gap(px(5.0 * s))
-            .when(!quiet, |badge| badge.mr(px(6.0 * s)))
+            .px(px(HEAD_CHIP_PAD * s))
             .flex_shrink_0()
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(INBOX_FULL_NAME)
+                crate::app::screenshot_mode::tooltip(INBOX_FULL_NAME)
                     .keys(super::composer::hotkey_chord(Some("focusSessionInbox")))
                     .build(window, cx)
             })
@@ -1643,7 +1961,7 @@ impl NativeChatView {
             .min_w_0()
             .flex()
             .items_center()
-            .gap(px(6.0 * s))
+            .gap(px(HEAD_GAP * s))
             .pl(px(12.0 * s))
             // CDXC:Coordinators 2026-11-25 DECISION:
             // User, of the Inbox label sitting almost on the bar's right edge, above the chat box
@@ -1690,13 +2008,13 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .gap(px(4.0 * s))
-                    .when(catch_up.is_object(), |right| {
-                        right.child(self.work_dock_catch_up_button(&catch_up, p, cx))
-                    })
+                    .gap(px(HEAD_GAP * s))
                     .child(inbox_badge)
                     .children(marks),
             )
+            .when(catch_up.is_object(), |head| {
+                head.child(self.work_dock_catch_up_button(&catch_up, HEAD_CHIP_PAD, p, cx))
+            })
             .children(self.work_dock_header_menu(p, cx));
         if collapsible {
             head = head
@@ -1733,25 +2051,27 @@ impl NativeChatView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if open {
                         this.board.dock_peek_over_error = false;
-                        this.invoke(json!({ "type": "hideWorkDock" }), cx);
+                        this.set_optimistic_dock_hidden(true, cx);
                         return;
                     }
                     if error_shown {
                         this.board.dock_peek_over_error = true;
                     }
                     if hidden_in_core {
-                        this.invoke(json!({ "type": "showWorkDock" }), cx);
+                        this.set_optimistic_dock_hidden(false, cx);
+                    } else {
+                        this.notify_composer(cx);
                     }
-                    cx.notify();
                 }));
         }
         head.into_any_element()
     }
 
     /// The Inbox header's ⋯: the round control the Work item pop-up and the page window wear
-    /// (page_controls.rs `control_button`), with one item, Clear Inbox, and the line under it saying
-    /// what it marks and that nothing is deleted (gx-chat-core `clear_inbox_hint`). It shows only
-    /// while some row asks nothing. Its Undo is the toast (`sync_inbox_undo_toast`).
+    /// (page_controls.rs `control_button`), with Mark everything as read (Clear Inbox until
+    /// 2026-12-12, CDXC:Coordinators in gx-chat-core extras/work_cards/dock.rs) and the line under it saying what it
+    /// marks and that nothing is deleted (gx-chat-core `clear_inbox_hint`). It shows only while
+    /// Clear Inbox does. Clear Inbox's Undo is the toast (`sync_inbox_undo_toast`).
     ///
     /// CDXC:Coordinators 2026-11-25 DECISION:
     /// User (Q4932): Archive all moves to a new ⋯ in the Inbox header; "pls name it correct so
@@ -1767,38 +2087,30 @@ impl NativeChatView {
         if !clear.is_object() {
             return None;
         }
-        let controls = crate::app::window::page_controls::ControlGlass::for_theme(p.light);
-        let button = crate::app::window::page_controls::control_button(
+        // Catch up is the bar's own ▶ (Q1146 A), so it is not repeated here.
+        let mut rows = Vec::new();
+        if clear.is_object() {
+            rows.push(json!({
+                "label": text(&clear, "label"),
+                "description": text(&clear, "hint"),
+                "wrap": true,
+                "iconPath": "titlebar/checks.svg",
+                "command": clear["command"],
+            }));
+        }
+        Some(super::inbox_pings::dock_header_more_button(
             "work-dock-head-more",
-            "titlebar/dots.svg",
             "More Inbox actions",
-            controls,
-        )
-        .on_click(
-            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                cx.stop_propagation();
-                let rows = vec![json!({
-                    "label": text(&clear, "label"),
-                    "description": text(&clear, "hint"),
-                    "wrap": true,
-                    "iconPath": "titlebar/check.svg",
-                    "command": clear["command"],
-                })];
-                let in_main = this
-                    .open_main_window(cx)
-                    .is_none_or(|main| main == window.window_handle());
-                if in_main {
-                    this.show_chat_menu_at(rows, event.position(), 300.0, window, cx);
-                } else {
-                    this.show_chat_menu_in_window_at(rows, event.position(), 300.0, window, cx);
-                }
-            }),
-        );
-        Some(div().flex_shrink_0().child(button).into_any_element())
+            rows,
+            300.0,
+            p,
+            cx,
+        ))
     }
 
     /// Raises the app's toast with Undo (window/toast.rs `GpuiAppToastAction::ChatUndo`) once for
-    /// each new press of Seen, Not needed or Clear Inbox (gx-chat-core `workDock.undoToast`), for
+    /// each new press of Mark everything as read or a section's Mark all as read (gx-chat-core
+    /// `workDock.undoToast`; one row's Seen or Not needed has none since 2026-12-08), for
     /// as long as the core keeps the undo. The host finds this view by its session and makes the
     /// toast's Undo run the core's command here, so it restores exactly what that press hid and
     /// takes back the note for the agent.
@@ -1806,8 +2118,8 @@ impl NativeChatView {
     /// CDXC:Coordinators 2026-11-25 DECISION:
     /// User (Q4931): undo with a toast; of the full-width "Archived N · Undo" row: "i dont want to
     /// see that undo item when i archive something please it's too big ... the placement of that
-    /// undo list item is bad too". The row is gone; the small toast at the bottom of the window
-    /// says what was marked, with Undo, for a few seconds.
+    /// undo list item is bad too". The row is gone; a small toast just above the Inbox (CDXC:AppModal
+    /// 2026-12-22 in window/toast/placement.rs) says what was marked, with Undo, for a few seconds.
     pub(super) fn sync_inbox_undo_toast(&self, before: &Value, cx: &mut Context<Self>) {
         let undo = &self.snapshot["workDock"]["undoToast"];
         let id = &undo["id"];
@@ -1962,19 +2274,7 @@ impl NativeChatView {
         // empty intermediate modal (gx-chat-core `details_fields`, Q4477). The Inbox bar's
         // blocked chip opens a row the same way (inbox_blocked.rs).
         let opens_directly = super::inbox_blocked::dock_row_opens_directly(row);
-        let (icon, color) = row_mark(row, p);
-        // A thread (only a Work panel card, `BoardRow::dock`) is marked by its agent's logo, as
-        // the panel's agent button and the Moving list's Who are.
-        let agent = text(row, "agentIcon");
-        let (icon, color): (gpui::SharedString, gpui::Hsla) =
-            if text(row, "kind") == "thread" && !agent.is_empty() {
-                (
-                    format!("agent-icons/{agent}.svg").into(),
-                    super::new_session_welcome::brand_logo_color(&agent, p),
-                )
-            } else {
-                (icon.into(), color)
-            };
+        let (icon, color) = dock_row_mark(row, p);
         // An answered approval's row says so quietly for its few seconds (gx-chat-core
         // extras/dock_approvals.rs).
         let settled = row["settled"] == true;
@@ -1984,7 +2284,13 @@ impl NativeChatView {
             p.strengthened(p.prose)
         };
         let busy = row["busy"] == true;
-        let title = text(row, "title");
+        // CDXC:ScreenshotMode 2026-12-16 WHY: Inbox and Needs you rows show agent-written titles;
+        // Broadcast mode masks them, and a title the mask changed is drawn plain, without its
+        // marked runs, whose places no longer line up (in app/screenshot_mode.rs).
+        let raw_title = text(row, "title");
+        let shown_title = crate::app::screenshot_mode::mask_for_screen(&raw_title);
+        let title_masked = matches!(shown_title, std::borrow::Cow::Owned(_));
+        let title: &str = &shown_title;
         let age = text(row, "age");
         // The answers, the look every place shares (work_actions.rs); a row with none shows what
         // it asks for in their place (Open or Reply).
@@ -2034,7 +2340,8 @@ impl NativeChatView {
         } - 2.0 * DOCK_ROW_PAD_X;
         // The age's slot, which the ⋯ takes under the pointer (`row_age_menu`): never narrower
         // than the ⋯, so the two swap without anything moving.
-        let age_width = dock_text_width(&age, PROSE_SIZE, p, cx).max(AGE_SLOT_MIN) + DOCK_GAP;
+        let age_width =
+            dock_text_width(&age, PROSE_SIZE, p, cx).max(dock_trail_button()) + DOCK_GAP;
         // Wrapped, the answers have their own line under the title.
         let beside_room = if wrap {
             row_width - DOCK_LEAD
@@ -2048,13 +2355,17 @@ impl NativeChatView {
             None => answers
                 .iter()
                 .map(|answer| {
+                    // A picked answer is its check alone (`work_actions::picked_tooltip`).
+                    if super::work_actions::check_only(answer) {
+                        return icon_width;
+                    }
                     dock_button_width(
                         &text(answer, "label"),
                         false,
-                        answer["recommended"] == true || answer["picked"] == true,
+                        answer["recommended"] == true,
                         p,
                         cx,
-                    )
+                    ) + super::work_actions::answer_info_width(answer)
                 })
                 .collect(),
         };
@@ -2233,7 +2544,7 @@ impl NativeChatView {
                                 .border_color(green.opacity(0.55))
                         })
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new(
+                            crate::app::screenshot_mode::tooltip(
                                 "Open Live page to preview their answers",
                             )
                             .build(window, cx)
@@ -2251,7 +2562,8 @@ impl NativeChatView {
                 )
                 .child(answered_by)
         });
-        let title_child = if super::approval_text::has_spans(&row["titleDisplay"]) {
+        let title_child = if !title_masked && super::approval_text::has_spans(&row["titleDisplay"])
+        {
             div()
                 .flex_1()
                 .min_w_0()
@@ -2268,7 +2580,11 @@ impl NativeChatView {
             div().flex_1().min_w_0().child(self.ask_title_weighted(
                 &key,
                 &title,
-                &row["titleRuns"],
+                if title_masked {
+                    &Value::Null
+                } else {
+                    &row["titleRuns"]
+                },
                 !wrap,
                 FontWeight::NORMAL,
                 title_color,
@@ -2376,7 +2692,7 @@ impl NativeChatView {
                 .truncate()
                 .text_size(px(PROSE_SIZE * 0.93 * s))
                 .text_color(p.card_muted)
-                .child(preview.to_string())
+                .child(crate::app::screenshot_mode::masked_string(preview))
         });
         // An approval's answers go under its command, so what they approve is read first.
         let after_command = if row["commandLines"] == true
@@ -2695,6 +3011,7 @@ impl NativeChatView {
                 .font_family(super::fonts::CHAT_MONO)
                 .text_size(px(PROSE_SIZE * 0.88 * s))
                 .text_color(p.card_muted)
+                // Broadcast mode: `render_inline` masks the path the core keeps real for opening it.
                 .child(super::approval_text::render_inline(
                     &row["pathDisplay"],
                     &path,
@@ -2702,7 +3019,7 @@ impl NativeChatView {
                 ))
         });
         let block = has_command.then(|| {
-            let copied = command.clone();
+            let copied = command_to_copy(row);
             let base = div()
                 .id(gpui::SharedString::from(format!("dock-row-command:{key}")))
                 .role(gpui::Role::Button)
@@ -2726,6 +3043,8 @@ impl NativeChatView {
                     display, &command, full, p,
                 ))
             } else {
+                // Broadcast mode: the core has masked `command` already (its real text is
+                // `copyCommand`, gx-chat-core transcript/screen_mask.rs).
                 let shown = if more == 0 || full {
                     command.clone()
                 } else {
@@ -2747,7 +3066,7 @@ impl NativeChatView {
                 })
             };
             base.tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(copy_label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(copy_label).build(window, cx)
             })
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
@@ -2875,7 +3194,7 @@ impl NativeChatView {
 
         // Non-allowlisted commands stay as the quiet Copy-only chip.
         if !can_run && run_state.is_empty() {
-            return self.dock_command_chip(key, trimmed, p, cx);
+            return self.dock_command_chip(key, trimmed, &command_to_copy(row), p, cx);
         }
 
         let display_cmd = ghostex_gx_chat_core::extras::needs_you_command::display_command(trimmed);
@@ -2887,7 +3206,9 @@ impl NativeChatView {
                 from_run
             }
         };
-        let copied = display_cmd.clone();
+        let copied = ghostex_gx_chat_core::extras::needs_you_command::display_command(
+            command_to_copy(row).trim(),
+        );
         let prefix = if compact { "dock-cmd" } else { "modal-cmd" };
 
         let quiet_btn = |id: String, label: String, icon: Option<&'static str>| {
@@ -2960,7 +3281,7 @@ impl NativeChatView {
                 Some("titlebar/copy.svg"),
             )
             .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Copy command").build(window, cx)
+                crate::app::screenshot_mode::tooltip("Copy command").build(window, cx)
             })
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
@@ -3003,7 +3324,7 @@ impl NativeChatView {
                             .font_family(super::fonts::CHAT_MONO)
                             .text_size(px(PROSE_SIZE * 0.9 * s))
                             .text_color(p.strengthened(p.prose))
-                            .child(display_cmd),
+                            .child(crate::app::screenshot_mode::masked_command(display_cmd)),
                     )
                     .child(
                         div()
@@ -3300,10 +3621,12 @@ impl NativeChatView {
     /// when it shows. A one-line command only, as Paste takes; the allowlisted Run it strip
     /// (`needs_you_command_strip`) is unchanged. Every place this chip is drawn gets it: the dock's
     /// rows, the card popup (`dock_ask_modal.rs`) and the web build.
+    /// `command` as drawn (masked in Broadcast mode); `copy` is the real text Copy and Paste use.
     fn dock_command_chip(
         &self,
         key: &str,
         command: &str,
+        copy: &str,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -3312,11 +3635,11 @@ impl NativeChatView {
             return None;
         }
         let s = p.scale;
-        let copied = command.to_string();
+        let copied = copy.trim().to_string();
         const CHIP_GROUP: &str = "needs-you-command-chip";
         let paste = super::run_command::paste_button(
             format!("dock-row-command-paste:{key}"),
-            command,
+            &copied,
             &cx.entity().downgrade(),
             p,
         )
@@ -3365,10 +3688,10 @@ impl NativeChatView {
                                 .font_family(super::fonts::CHAT_MONO)
                                 .text_size(px(PROSE_SIZE * 0.9 * s))
                                 .text_color(p.strengthened(p.prose))
-                                .child(copied.clone()),
+                                .child(command.to_string()),
                         )
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Copy command").build(window, cx)
+                            crate::app::screenshot_mode::tooltip("Copy command").build(window, cx)
                         })
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
@@ -3405,23 +3728,30 @@ impl NativeChatView {
     /// now.
     pub(super) fn row_menu(&self, row: &Value, cx: &Context<Self>) -> Vec<Value> {
         let mut rows = page_row_menu(row);
-        // A Needs you to-do's command, the chip's copy in the menu too.
-        let command = text(row, "command");
+        // A Needs you to-do's command, the chip's copy in the menu too (its real text in
+        // Broadcast mode).
+        let command = command_to_copy(row);
         if !command.trim().is_empty() {
             rows.insert(
                 0,
                 json!({
                     "label": "Copy command",
                     "iconPath": "titlebar/copy.svg",
+                    "tooltip": "Copy the command this to-do asks you to run, ready to paste in a terminal.",
                     "command": { "type": "copyText", "text": command.trim() },
                 }),
             );
         }
-        let markdown = row_markdown(row, &self.snapshot["questionForms"]);
+        // The card's real words (Broadcast mode masks only what is drawn).
+        let markdown = row_markdown(
+            &crate::app::screenshot_mode::with_real_twins(row),
+            &crate::app::screenshot_mode::with_real_twins(&self.snapshot["questionForms"]),
+        );
         if !markdown.is_empty() {
             rows.push(json!({
                 "label": "Copy as Markdown",
                 "iconPath": "titlebar/markdown.svg",
+                "tooltip": "Copy this item's title, full text and answer choices as Markdown, to paste into a doc, an issue or another chat.",
                 "command": { "type": "copyText", "text": markdown },
             }));
         }
@@ -3436,6 +3766,7 @@ impl NativeChatView {
             rows.push(json!({
                 "label": "Copy reference",
                 "iconPath": "titlebar/hash.svg",
+                "tooltip": "Copy a link to this item, named by its title, to paste into any chat, including another agent's.",
                 "command": { "type": "copyText", "text": reference },
             }));
         }
@@ -3450,6 +3781,7 @@ impl NativeChatView {
             rows.push(json!({
                 "label": "Reference in chat",
                 "iconPath": "titlebar/quote.svg",
+                "tooltip": "Put a link to this item in this chat's message box where your cursor is, so your next message can talk about it. Nothing is sent yet.",
                 "command": {
                     "type": "insertBoardReference",
                     "reference": mention,
@@ -3513,7 +3845,7 @@ impl NativeChatView {
                 shell(format!("item-pills:{key}"))
                     .child(format!("+{}", pills.len()))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                     })
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -3557,7 +3889,7 @@ impl NativeChatView {
                         pill_div.child(text(pill, "id"))
                     })
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -3617,7 +3949,7 @@ impl NativeChatView {
                 )
                 .child(div().min_w_0().truncate().child(label))
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                 })
                 .when(command.is_object(), |part| {
                     part.chat_cursor_pointer()
@@ -3832,20 +4164,24 @@ impl NativeChatView {
     /// User, of the four-line cut and its Show more: "remove show more, they can collapse this
     /// item if they dont want to read it". An opened row or card shows its whole description; its
     /// own open and shut hides it. Supersedes the four lines then "more" rule.
+    ///
+    /// `real` is the words' real twin (`real<Field>`) while Broadcast mode masked them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ask_markdown(
         &self,
         id: &str,
         words: &str,
+        real: Option<&str>,
         color: gpui::Hsla,
         size: f32,
         line_height: f32,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.text_view_look(
+        self.text_view_look_real(
             format!("ask-markdown:{id}"),
             compact_markdown(words),
+            real.map(compact_markdown).as_deref(),
             &Value::Null,
             p,
             super::rich_markdown::TextLook {
@@ -3899,7 +4235,7 @@ impl NativeChatView {
         div()
             .relative()
             .flex_shrink_0()
-            .min_w(px(AGE_SLOT_MIN * s))
+            .min_w(px(dock_trail_button() * s))
             .h(px(PROSE_LINE_HEIGHT * s))
             .flex()
             .items_center()
@@ -3917,10 +4253,9 @@ impl NativeChatView {
                     .role(gpui::Role::Button)
                     .aria_label(label)
                     .absolute()
-                    .right(px(DOCK_TRAIL_BUTTON_RIGHT * s))
-                    .top(px((PROSE_LINE_HEIGHT - 22.0) / 2.0 * s))
-                    .w(px(DOCK_TRAIL_BUTTON * s))
-                    .h(px(22.0 * s))
+                    .right_0()
+                    .top(px((PROSE_LINE_HEIGHT - dock_trail_button()) / 2.0 * s))
+                    .size(px(dock_trail_button() * s))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -3931,7 +4266,7 @@ impl NativeChatView {
                     .chat_cursor_pointer()
                     .hover(|style| style.bg(p.foreground.opacity(0.08)))
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(label).build(window, cx)
                     })
                     .child(svg().path(icon).size(px(14.0 * s)).text_color(p.card_muted))
                     .on_click(
@@ -4159,7 +4494,7 @@ impl NativeChatView {
         column.into_any_element()
     }
 
-    /// One part of a card's bottom line (`chips` in gx-chat-core work_cards.rs `item_chips`).
+    /// One part of a card's bottom line (`chips` in gx-chat-core work_cards/actions.rs `item_chips`).
     /// A thread of an opened dock row as its agent's logo alone, at the left of the answers' line:
     /// its name (and state) is the tooltip, and a click opens the thread as the line's name did.
     pub(super) fn work_thread_logo(
@@ -4198,7 +4533,7 @@ impl NativeChatView {
             .rounded(px(8.0 * s))
             .aria_label(tip)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip_text.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tip_text.clone()).build(window, cx)
             })
             .child(
                 svg()
@@ -4278,12 +4613,10 @@ impl NativeChatView {
             .text_size(px(PROSE_SIZE * s))
             .line_height(px(PROSE_LINE_HEIGHT * s))
             .text_color(label_color)
-            .when(!tip.is_empty(), |part| {
-                let tip = tip.clone();
-                part.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                })
-            })
+            .when_some(
+                crate::app::window::native_modal_kit::button_tooltip(&label, &tip, ""),
+                |button, tip| button.tooltip(tip),
+            )
             .aria_label(if state.is_empty() {
                 label.clone()
             } else {
@@ -4311,8 +4644,7 @@ impl NativeChatView {
     }
 
     /// Everything still running, as one quiet row ("Moving · 7" and their names) that opens to a
-    /// list; a row of the list goes to that item's newest card (gx-chat-core work_cards.rs
-    /// `moving_row`, which holds the user's Q2166).
+    /// list. Each row goes to that item's newest card (Q2166).
     fn work_moving_row(&self, card: &Value, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
         let s = p.scale;
         let key = text(card, "key");
@@ -4632,13 +4964,21 @@ impl NativeChatView {
         // The item's title is cut, never collapsed: on a tight row the time steps aside first
         // (cards.rs `title_fit`, the user's Q3300 A).
         let room_key = format!("work-turn-card:{}", text(card, "key"));
-        let time_width =
-            super::fonts::label_width(&time, &p.font, FontWeight::NORMAL, 12.0 * s, cx) / s;
-        let fit = if title.is_empty() {
-            super::cards::TitleFit {
-                show_time: true,
-                show_marks: true,
-            }
+        let time_width = super::fonts::label_width(
+            &time,
+            &p.font,
+            FontWeight::NORMAL,
+            crate::app::window::native_modal_kit::UI_TEXT_TIME * s,
+            cx,
+        ) / s;
+        let (fit, lead_width) = if title.is_empty() {
+            (
+                super::cards::TitleFit {
+                    show_time: true,
+                    show_marks: true,
+                },
+                0.0,
+            )
         } else {
             let lead_width = super::fonts::label_width(
                 &lead,
@@ -4648,11 +4988,14 @@ impl NativeChatView {
                 cx,
             ) / s
                 + 6.0;
-            shape.title_fit(
-                self.title_room.borrow().get(&room_key).copied(),
+            (
+                shape.title_fit(
+                    self.title_room.borrow().get(&room_key).copied(),
+                    lead_width,
+                    time_width,
+                    0.0,
+                ),
                 lead_width,
-                time_width,
-                0.0,
             )
         };
         let show_time = !time.is_empty() && fit.show_time;
@@ -4678,13 +5021,26 @@ impl NativeChatView {
                     .title(div().relative().flex_1().min_w_0().flex().items_center(), p)
                     .gap(px(6.0 * s))
                     .overflow_hidden()
-                    .child(super::cards::title_room_probe(
-                        self.title_room.clone(),
-                        room_key,
-                        time_room,
-                        s,
-                        cx.entity_id(),
-                    ))
+                    .when(!title.is_empty(), |row| {
+                        row.child(super::cards::title_room_probe(
+                            self.title_room.clone(),
+                            room_key,
+                            time_room,
+                            lead_width,
+                            time_width,
+                            0.0,
+                            fit,
+                            s,
+                            if !self.in_subagent {
+                                self.transcript_host
+                                    .as_ref()
+                                    .map(|host| host.entity_id())
+                                    .unwrap_or_else(|| cx.entity_id())
+                            } else {
+                                cx.entity_id()
+                            },
+                        ))
+                    })
                     // The lead-in is quieter than the item's title it names; alone (a turn that
                     // changed many items) it is the title.
                     .child(
@@ -4727,7 +5083,7 @@ impl NativeChatView {
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
                         .text_color(p.muted)
                         .child(time),
                 )
@@ -4748,7 +5104,7 @@ impl NativeChatView {
             .role(gpui::Role::Button)
             .aria_label(said)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
             })
             .child(row)
             .when(command.is_object(), |card| {
@@ -4796,7 +5152,7 @@ impl NativeChatView {
             .border_color(p.input_border.opacity(0.7))
             .text_size(px(PROSE_SIZE * s))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .child(
                 svg()
@@ -4841,5 +5197,73 @@ impl NativeChatView {
                     }))
             })
             .into_any_element()
+    }
+}
+
+/// The Inbox's Catch up button: beside the docked Work panel its `besidePanel` variant, which
+/// counts and walks only the asks the Inbox shows there (gx-chat-core `inbox_catch_up::button`).
+fn catch_up_button(dock: &Value, beside_panel: bool) -> Value {
+    let button = &dock["catchUpButton"];
+    if beside_panel && button.get("besidePanel").is_some() {
+        button["besidePanel"].clone()
+    } else {
+        button.clone()
+    }
+}
+
+/// The end of an Inbox group header: its `buttons` (Mark all as read, the ⋯), then the chevron in
+/// its box, 2px apart as on the Inbox bar (`DOCK_CHEVRON`).
+pub(super) fn dock_header_end(
+    buttons: Vec<gpui::AnyElement>,
+    turn: f32,
+    p: &ChatAppearance,
+) -> gpui::AnyElement {
+    let s = p.scale;
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(HEAD_GAP * s))
+        .children(buttons)
+        .child(
+            div()
+                .size(px(DOCK_CHEVRON_BOX * s))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .child(
+                    super::disclosure_motion::turned_chevron(turn, false)
+                        .size(px(DOCK_CHEVRON * s))
+                        .text_color(p.card_muted),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Marks a row drawn under the Recent header, whose icon takes the Recent count's gray.
+///
+/// CDXC:Coordinators 2026-12-14 DECISION: User: "color icons under Recent as gray please" (they were green); Finished's row icons take its count's green instead (inbox_statuses.rs).
+const RECENT_ROW_FLAG: &str = "__recentRow";
+
+pub(super) fn recent_row_look(row: &Value) -> Value {
+    let mut row = row.clone();
+    if let Some(map) = row.as_object_mut() {
+        map.insert(RECENT_ROW_FLAG.to_string(), Value::Bool(true));
+    }
+    row
+}
+
+/// The real text of a row's command, for Copy and Paste: Broadcast mode masks `command` in the
+/// chat core and keeps the real one beside it as `copyCommand` (only while it is masked).
+fn command_to_copy(row: &Value) -> String {
+    let real = text(
+        row,
+        ghostex_gx_chat_core::transcript::screen_mask::COPY_COMMAND_KEY,
+    );
+    if real.is_empty() {
+        text(row, "command")
+    } else {
+        real
     }
 }

@@ -130,6 +130,7 @@ impl GhostexGpuiApp {
                         session_id: Some(session.key.session_id.clone()),
                         external_url: None,
                         external_browser: None,
+                        background_open: None,
                         created_at: command.created_at.clone(),
                     };
                     self.show_gpui_switch_request_toast(session.key.machine.clone(), request, cx);
@@ -184,6 +185,10 @@ impl GhostexGpuiApp {
                     Ok(json!({ "accepted": false, "action": action, "ok": false, "error": error }))
                 }
             },
+            RendererVerb::OpenDocs { route, section } => {
+                self.open_docs_window(route, section, cx);
+                Ok(json!({ "accepted": true, "action": action, "ok": true }))
+            }
             RendererVerb::ReadFocusedSession => {
                 // This computer's sessions in `focused`/`onScreen`; a connected machine's go in
                 // `focusedElsewhere`/`onScreenElsewhere` with its gxserver's server id, which the
@@ -214,7 +219,11 @@ impl GhostexGpuiApp {
                     "onScreenElsewhere": focus.displayed_sessions.iter().filter_map(elsewhere).collect::<Vec<_>>(),
                 }))
             }
-            RendererVerb::UpdateSettingsPatch { patch, keys } => {
+            RendererVerb::UpdateSettingsPatch {
+                patch,
+                keys,
+                synced,
+            } => {
                 // CDXC:Settings 2026-09-09 DECISION:
                 // User: `ghostex settings set` writes through the running desktop app, never the
                 // settings file, so a CLI change takes the exact save and fan-out path a Settings
@@ -226,7 +235,9 @@ impl GhostexGpuiApp {
                 self.handle_gpui_app_modal_update_settings_patch_message(
                     &json!({
                         "patch": Value::Object(patch),
-                        "source": "cli:settings",
+                        // Settings sync's own source, so the app keeps the auto-on marker it
+                        // carries (CDXC:ScreenshotMode 2026-12-17 in gx-core renderer_commands).
+                        "source": if synced { "settingsSync" } else { "cli:settings" },
                         "type": "updateSettingsPatch",
                     }),
                     cx,
@@ -277,6 +288,15 @@ impl GhostexGpuiApp {
                 let mut message = json!({ "initialTab": tab, "modal": "settings", "type": "open" });
                 if let Some(query) = &search_query {
                     message["initialSearchQuery"] = json!(query);
+                }
+                if tab == "remote"
+                    && let Some(id) = command
+                        .payload
+                        .get("remoteMachineId")
+                        .and_then(Value::as_str)
+                {
+                    message["initialRemoteMachineId"] = json!(id);
+                    message["initialRemoteSection"] = json!("remoteMachines");
                 }
                 self.open_app_modal_from_bridge(message, cx);
                 Ok(json!({ "ok": true, "searchQuery": search_query, "tab": tab }))
@@ -367,6 +387,20 @@ impl GhostexGpuiApp {
                     CDXC:CefRuntime 2026-11-28 WHY:
                     12.5.0 smoke: on a fresh home `ghostex browser open` put the page in the user's own default browser (Windows) or showed nothing in Ghostex (macOS), and answered ok, because it took the link fallback to the system browser (`open_browser_url_door`). The command asks for Ghostex's Browser, so without the runtime it says so, as `--background` already does, and the page's tab waits in the Browser behind its Install prompt (an accepted agent toast lands there too). The web page has no runtime to install and keeps its own browser's tab.
                     */
+                    // CDXC:CefRuntime 2026-12-08 WHY: after the user uninstalled the built-in browser, links open in their default browser (app/helpers/web_runtime_removed.rs), so an agent's page does too, through the link door, and the answer says where it went.
+                    if cfg!(not(ghostex_web))
+                        && crate::app::helpers::web_runtime_removed::web_runtime_removed()
+                        && self.renderer_open_remote_machine_id(&message).is_none()
+                    {
+                        self.open_browser_url_from_renderer_command(message, window, cx);
+                        return Ok(json!({
+                            "accepted": true,
+                            "action": action,
+                            "ok": true,
+                            "openedIn": "defaultBrowser",
+                            "note": crate::app::helpers::web_runtime::web_runtime_not_ready_agent_message(),
+                        }));
+                    }
                     if cfg!(not(ghostex_web))
                         && !crate::app::helpers::web_runtime::web_runtime_available()
                         && self.renderer_open_remote_machine_id(&message).is_none()
@@ -451,6 +485,7 @@ impl GhostexGpuiApp {
                 match name.as_str() {
                     "native-mode-intro" => self.open_native_mode_intro_preview(cx),
                     "coordinators-v2-intro" => self.open_coordinators_v2_intro_preview(cx),
+                    "ghostex-way" => self.open_ghostex_way_modal(cx),
                     _ => return Err(RendererCommandError::UnknownDebugModal),
                 }
                 Ok(json!({ "ok": true, "modal": name }))

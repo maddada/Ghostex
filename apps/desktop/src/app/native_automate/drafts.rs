@@ -2,7 +2,10 @@
 //! apps/desktop/views/project-board/automations-drafts.ts (in git history) so the native dialog
 //! builds the same definition the React dialog saved.
 
-use super::model::{AutomationDefinition, AutomationExecutionMode, AutomationSchedule};
+use super::model::{
+    AutomationDefinition, AutomationExecutionMode, AutomationReportTo, AutomationReportToOptions,
+    AutomationSchedule,
+};
 use chrono::{DateTime, Datelike as _, Local, NaiveDateTime, TimeZone as _, Timelike as _, Utc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +76,54 @@ pub(crate) enum ScheduleMode {
     Repeat,
     Timer,
     Date,
+    /// An event trigger (server/src/automations/events.rs).
+    Event,
+}
+
+/// What an event trigger waits for, the `event` of `{"kind":"event"}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TriggerEvent {
+    SessionFinished,
+    SessionNeedsInput,
+    PullRequestChanged,
+    Signal,
+}
+
+pub(crate) const TRIGGER_EVENTS: [TriggerEvent; 4] = [
+    TriggerEvent::SessionFinished,
+    TriggerEvent::SessionNeedsInput,
+    TriggerEvent::PullRequestChanged,
+    TriggerEvent::Signal,
+];
+
+impl TriggerEvent {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::SessionFinished => "A session finishes a turn",
+            Self::SessionNeedsInput => "A session needs input",
+            Self::PullRequestChanged => "A linked PR changes",
+            Self::Signal => "A script or CI step fires it",
+        }
+    }
+
+    pub(crate) fn wire(self) -> &'static str {
+        match self {
+            Self::SessionFinished => "sessionFinished",
+            Self::SessionNeedsInput => "sessionNeedsInput",
+            Self::PullRequestChanged => "pullRequestChanged",
+            Self::Signal => "signal",
+        }
+    }
+
+    fn from_wire(value: &str) -> Option<Self> {
+        TRIGGER_EVENTS
+            .into_iter()
+            .find(|event| event.wire() == value)
+    }
+
+    pub(crate) fn is_session_event(self) -> bool {
+        matches!(self, Self::SessionFinished | Self::SessionNeedsInput)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +161,14 @@ pub(crate) enum ExecutionKind {
     Thread,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReportToKind {
+    Chief,
+    ProjectCoordinator,
+    Session,
+    User,
+}
+
 /// `AUTOMATION_WEEKDAY_OPTIONS`, Sunday first (the index is the schedule's day number).
 pub(crate) const WEEKDAYS: [&str; 7] = [
     "Sunday",
@@ -139,6 +198,12 @@ pub(crate) struct AutomationDraft {
     pub(crate) name: String,
     pub(crate) prompt: String,
     pub(crate) project_id: String,
+    pub(crate) report_to_kind: ReportToKind,
+    pub(crate) report_to_project_id: String,
+    pub(crate) report_to_session_id: String,
+    pub(crate) report_to_session_title: String,
+    pub(crate) report_to_remembered: bool,
+    pub(crate) report_to_touched: bool,
     pub(crate) run_at: String,
     pub(crate) schedule_mode: ScheduleMode,
     pub(crate) schedule_preset: SchedulePreset,
@@ -149,6 +214,13 @@ pub(crate) struct AutomationDraft {
     pub(crate) thread_agent_session_id: String,
     pub(crate) thread_session_id: String,
     pub(crate) weekly_day: usize,
+    pub(crate) trigger_event: TriggerEvent,
+    /// The one session a session trigger watches; empty for any session.
+    pub(crate) trigger_session_id: String,
+    pub(crate) trigger_session_project_id: String,
+    pub(crate) trigger_all_projects: bool,
+    /// Minutes a trigger waits after its last run, as typed.
+    pub(crate) trigger_cooldown: String,
 }
 
 impl AutomationDraft {
@@ -171,6 +243,12 @@ impl AutomationDraft {
             name: String::new(),
             prompt: String::new(),
             project_id,
+            report_to_kind: ReportToKind::User,
+            report_to_project_id: String::new(),
+            report_to_session_id: String::new(),
+            report_to_session_title: String::new(),
+            report_to_remembered: false,
+            report_to_touched: false,
             run_at: String::new(),
             schedule_mode: ScheduleMode::Repeat,
             schedule_preset: SchedulePreset::Every15m,
@@ -181,12 +259,85 @@ impl AutomationDraft {
             thread_agent_session_id: String::new(),
             thread_session_id: String::new(),
             weekly_day: 1,
+            trigger_event: TriggerEvent::SessionFinished,
+            trigger_session_id: String::new(),
+            trigger_session_project_id: String::new(),
+            trigger_all_projects: false,
+            trigger_cooldown: "5".to_string(),
+        }
+    }
+
+    pub(crate) fn apply_report_to(&mut self, target: &AutomationReportTo, remembered: bool) {
+        self.report_to_remembered = remembered;
+        match target {
+            AutomationReportTo::User => {
+                self.report_to_kind = ReportToKind::User;
+                self.report_to_project_id.clear();
+                self.report_to_session_id.clear();
+                self.report_to_session_title.clear();
+            }
+            AutomationReportTo::Chief => {
+                self.report_to_kind = ReportToKind::Chief;
+                self.report_to_project_id.clear();
+                self.report_to_session_id.clear();
+                self.report_to_session_title.clear();
+            }
+            AutomationReportTo::ProjectCoordinator => {
+                self.report_to_kind = ReportToKind::ProjectCoordinator;
+                self.report_to_project_id.clear();
+                self.report_to_session_id.clear();
+                self.report_to_session_title.clear();
+            }
+            AutomationReportTo::Session {
+                project_id,
+                session_id,
+                title,
+            } => {
+                self.report_to_kind = ReportToKind::Session;
+                self.report_to_project_id = project_id.clone();
+                self.report_to_session_id = session_id.clone();
+                self.report_to_session_title = title.clone().unwrap_or_default();
+            }
+        }
+    }
+
+    pub(crate) fn report_to_value(&self, fallback_project_id: &str) -> Option<AutomationReportTo> {
+        match self.report_to_kind {
+            ReportToKind::User => Some(AutomationReportTo::User),
+            ReportToKind::Chief => Some(AutomationReportTo::Chief),
+            ReportToKind::ProjectCoordinator => Some(AutomationReportTo::ProjectCoordinator),
+            ReportToKind::Session => {
+                let session_id = self.report_to_session_id.trim();
+                if session_id.is_empty() {
+                    return None;
+                }
+                let project_id = Some(self.report_to_project_id.trim())
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or(fallback_project_id)
+                    .to_string();
+                let title = Some(self.report_to_session_title.trim())
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string);
+                Some(AutomationReportTo::Session {
+                    project_id,
+                    session_id: session_id.to_string(),
+                    title,
+                })
+            }
         }
     }
 
     /// `createAutomationDraftFromDefinition`.
     pub(crate) fn from_definition(definition: &AutomationDefinition, project_id: String) -> Self {
         let mut draft = Self::new(definition.agent_id.clone(), project_id, true);
+        draft.apply_report_to(
+            definition
+                .report_to
+                .as_ref()
+                .unwrap_or(&AutomationReportTo::User),
+            false,
+        );
+        draft.report_to_touched = true;
         draft.id = Some(definition.id.clone());
         draft.created_at = definition.created_at.clone();
         draft.enabled = definition.enabled;
@@ -209,6 +360,23 @@ impl AutomationDraft {
                 draft.cron_expression = expression.clone();
             }
             AutomationSchedule::Interval { .. } => {}
+            AutomationSchedule::Event {
+                event,
+                session_id,
+                session_project_id,
+                all_projects,
+                cooldown_minutes,
+            } => {
+                draft.schedule_mode = ScheduleMode::Event;
+                draft.trigger_event =
+                    TriggerEvent::from_wire(event).unwrap_or(TriggerEvent::SessionFinished);
+                draft.trigger_session_id = session_id.clone().unwrap_or_default();
+                draft.trigger_session_project_id = session_project_id.clone().unwrap_or_default();
+                draft.trigger_all_projects = *all_projects;
+                if let Some(minutes) = cooldown_minutes {
+                    draft.trigger_cooldown = minutes.to_string();
+                }
+            }
         }
         match &definition.execution_mode {
             AutomationExecutionMode::Local => draft.execution_kind = ExecutionKind::Local,
@@ -236,6 +404,30 @@ impl AutomationDraft {
     /// `createAutomationScheduleFromDraft`.
     pub(crate) fn schedule(&self) -> Option<AutomationSchedule> {
         match self.schedule_mode {
+            ScheduleMode::Event => {
+                let cooldown = self.trigger_cooldown.trim().parse::<i64>().ok()?;
+                if !(1..=1440).contains(&cooldown) {
+                    return None;
+                }
+                let event = self.trigger_event;
+                let session_id = Some(self.trigger_session_id.trim())
+                    .filter(|id| event.is_session_event() && !id.is_empty())
+                    .map(str::to_string);
+                let session_project_id = session_id.as_ref().and_then(|_| {
+                    Some(self.trigger_session_project_id.trim())
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                });
+                Some(AutomationSchedule::Event {
+                    event: event.wire().to_string(),
+                    all_projects: session_id.is_none()
+                        && event != TriggerEvent::Signal
+                        && self.trigger_all_projects,
+                    session_id,
+                    session_project_id,
+                    cooldown_minutes: Some(cooldown),
+                })
+            }
             ScheduleMode::Timer => {
                 let amount: f64 = self.timer_amount.trim().parse().ok()?;
                 let delay_ms = amount * self.timer_unit.ms();
@@ -326,6 +518,7 @@ impl AutomationDraft {
         {
             return None;
         }
+        let report_to = self.report_to_value(project_id)?;
         let now = iso_string(Utc::now());
         let mut definition = serde_json::json!({
             "agentId": agent_id,
@@ -339,6 +532,7 @@ impl AutomationDraft {
             "name": name,
             "projectIds": [project_id],
             "prompt": prompt,
+            "reportTo": report_to.to_json(),
             "schedule": schedule.to_json(),
             "updatedAt": now,
         });
@@ -372,6 +566,7 @@ fn schedule_preset_for(schedule: &AutomationSchedule) -> SchedulePreset {
         AutomationSchedule::Weekly { .. } => SchedulePreset::Weekly,
         AutomationSchedule::Daily { .. } => SchedulePreset::Daily,
         AutomationSchedule::Cron { .. } => SchedulePreset::Cron,
+        AutomationSchedule::Event { .. } => SchedulePreset::Every15m,
     }
 }
 
@@ -427,6 +622,60 @@ pub(crate) fn describe_schedule(schedule: &AutomationSchedule) -> String {
                 .unwrap_or("Weekly")
         ),
         AutomationSchedule::Cron { expression, .. } => expression.clone(),
+        AutomationSchedule::Event {
+            event,
+            session_id,
+            all_projects,
+            ..
+        } => describe_trigger(event, session_id.as_deref(), *all_projects),
+    }
+}
+
+/// An event trigger in words, as gxserver's `event_sentence` says it (automations/events.rs).
+fn describe_trigger(event: &str, session_id: Option<&str>, all_projects: bool) -> String {
+    let which = match (session_id, all_projects) {
+        (Some(session_id), _) => format!("session {session_id}"),
+        (None, true) => "a session in any project".to_string(),
+        (None, false) => "a session in this project".to_string(),
+    };
+    match TriggerEvent::from_wire(event) {
+        Some(TriggerEvent::SessionFinished) => format!("When {which} finishes a turn"),
+        Some(TriggerEvent::SessionNeedsInput) => format!("When {which} needs input"),
+        Some(TriggerEvent::PullRequestChanged) if all_projects => {
+            "When a linked PR changes, in any project".to_string()
+        }
+        Some(TriggerEvent::PullRequestChanged) => {
+            "When a PR linked to this project changes".to_string()
+        }
+        Some(TriggerEvent::Signal) => "When a script or CI step fires it".to_string(),
+        None => "On an event".to_string(),
+    }
+}
+
+pub(crate) fn describe_report_to(
+    target: Option<&AutomationReportTo>,
+    options: &AutomationReportToOptions,
+) -> String {
+    match target.unwrap_or(&AutomationReportTo::User) {
+        AutomationReportTo::User => "Just me (sidebar)".to_string(),
+        AutomationReportTo::Chief => "Ghostex AI".to_string(),
+        AutomationReportTo::ProjectCoordinator => match options
+            .project_coordinator
+            .as_ref()
+            .map(|item| item.title.trim())
+            .filter(|title| !title.is_empty())
+        {
+            Some(title) => format!("Project coordinator ({title})"),
+            None => "Project coordinator".to_string(),
+        },
+        AutomationReportTo::Session {
+            session_id, title, ..
+        } => title
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(session_id)
+            .to_string(),
     }
 }
 
@@ -558,6 +807,7 @@ fn compute_next_run_at(schedule: &AutomationSchedule) -> Option<String> {
             next_local_occurrence(hour, minute, days)
         }
         AutomationSchedule::Cron { expression, .. } => next_simple_cron(expression),
+        AutomationSchedule::Event { .. } => None,
     }
 }
 

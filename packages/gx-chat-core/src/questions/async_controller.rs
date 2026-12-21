@@ -37,6 +37,24 @@ pub fn pending(
         .collect()
 }
 
+/// Cached [`project`] output and scanned `pending_async_questions`, reused while the composed
+/// message list and async-question inputs hold.
+#[derive(Clone, Debug)]
+pub struct KeptAsyncQuestions {
+    compose_generation: u64,
+    composed_len: usize,
+    first_id: Option<String>,
+    last_id: Option<String>,
+    last_blocks: Option<usize>,
+    last_async_count: usize,
+    raw_pending: Vec<PendingAsyncQuestion>,
+    async_state: AsyncQuestionsState,
+    can_send: bool,
+    working: bool,
+    retired_ids: Vec<String>,
+    projected: AsyncQuestions,
+}
+
 /// The strip as the renderer draws it.
 pub fn project(
     state: &AsyncQuestionsState,
@@ -45,14 +63,100 @@ pub fn project(
     working: bool,
     retired_ids: &[String],
 ) -> AsyncQuestions {
-    let pending = pending(state, messages, retired_ids);
+    let raw_pending = pending_async_questions(messages);
+    project_from_pending(state, &raw_pending, can_send, working, retired_ids)
+}
+
+/// [`project`], reusing `kept` while `messages` (`compose_generation`) and the async-question
+/// inputs hold. When only the gates, state, or `retired_ids` move, the scanned `raw_pending` list
+/// is still reused without re-walking `messages`.
+pub fn project_kept(
+    state: &AsyncQuestionsState,
+    messages: &[ChatRow],
+    compose_generation: u64,
+    can_send: bool,
+    working: bool,
+    retired_ids: &[String],
+    kept: &mut Option<KeptAsyncQuestions>,
+) -> AsyncQuestions {
+    let composed_len = messages.len();
+    let first_id = messages.first().map(|message| message.id.as_str());
+    let last = messages.last();
+    let last_id = last.map(|message| message.id.as_str());
+    let last_blocks = last.map(|message| message.blocks.len());
+    let last_async_count = last
+        .and_then(|message| message.async_questions.as_ref())
+        .map_or(0, Vec::len);
+
+    let messages_same = kept.as_ref().is_some_and(|entry| {
+        entry.compose_generation == compose_generation
+            && entry.composed_len == composed_len
+            && entry.first_id.as_deref() == first_id
+            && entry.last_id.as_deref() == last_id
+            && entry.last_blocks == last_blocks
+            && entry.last_async_count == last_async_count
+    });
+
+    if messages_same {
+        if let Some(entry) = kept.as_ref() {
+            if entry.async_state == *state
+                && entry.can_send == can_send
+                && entry.working == working
+                && entry.retired_ids.as_slice() == retired_ids
+            {
+                return entry.projected.clone();
+            }
+        }
+        let entry = kept.as_mut().expect("checked above");
+        let projected =
+            project_from_pending(state, &entry.raw_pending, can_send, working, retired_ids);
+        entry.async_state = state.clone();
+        entry.can_send = can_send;
+        entry.working = working;
+        entry.retired_ids = retired_ids.to_vec();
+        entry.projected = projected.clone();
+        return projected;
+    }
+
+    let raw_pending = pending_async_questions(messages);
+    let projected = project_from_pending(state, &raw_pending, can_send, working, retired_ids);
+    *kept = Some(KeptAsyncQuestions {
+        compose_generation,
+        composed_len,
+        first_id: first_id.map(str::to_string),
+        last_id: last_id.map(str::to_string),
+        last_blocks,
+        last_async_count,
+        raw_pending,
+        async_state: state.clone(),
+        can_send,
+        working,
+        retired_ids: retired_ids.to_vec(),
+        projected: projected.clone(),
+    });
+    projected
+}
+
+fn project_from_pending(
+    state: &AsyncQuestionsState,
+    raw_pending: &[PendingAsyncQuestion],
+    can_send: bool,
+    working: bool,
+    retired_ids: &[String],
+) -> AsyncQuestions {
+    let pending: Vec<&PendingAsyncQuestion> = raw_pending
+        .iter()
+        .filter(|question| {
+            !state.retired.contains(&question.key) && !retired_ids.contains(&question.key)
+        })
+        .collect();
     // `Math.max(0, findIndex(...))`: an active key that is gone falls back to the first question.
     let index = state
         .active_key
         .as_ref()
         .and_then(|key| pending.iter().position(|question| &question.key == key))
         .unwrap_or(0);
-    let question = pending.get(index);
+    let question = pending.get(index).copied();
     let draft = match question {
         Some(question) => state
             .drafts

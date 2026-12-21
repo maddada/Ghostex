@@ -769,7 +769,7 @@ impl GpuiAddProjectModalWindow {
                         .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(hsla(skin.muted()))
-                        .child(detail),
+                        .child(crate::app::screenshot_mode::masked_string(detail)),
                 )
                 .child(h_flex().child(self.filled_button(
                     skin,
@@ -874,7 +874,7 @@ impl GpuiAddProjectModalWindow {
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(skin.fg()))
-                    .child(title),
+                    .child(crate::app::screenshot_mode::masked_string(title)),
             )
             .child(div().flex_1())
             .child(caption)
@@ -893,10 +893,13 @@ impl GpuiAddProjectModalWindow {
         let hover = skin.muted_fill_at(0.7);
         let lower = repo.name.to_lowercase();
         let needle = typed.to_lowercase();
-        // The typed part of the name is drawn in the strong colour.
+        // The typed part of the name is drawn in the strong colour. While Broadcast mode masks
+        // the name, it is drawn whole and masked, so no piece of a hidden value shows.
+        let shown = crate::app::screenshot_mode::masked_string(repo.name.clone());
         let label: AnyElement = match lower.find(&needle).filter(|_| !needle.is_empty()) {
             Some(start)
-                if repo.name.is_char_boundary(start)
+                if shown == repo.name
+                    && repo.name.is_char_boundary(start)
                     && repo.name.is_char_boundary(start + needle.len()) =>
             {
                 h_flex()
@@ -918,11 +921,7 @@ impl GpuiAddProjectModalWindow {
                     )
                     .into_any_element()
             }
-            _ => div()
-                .min_w_0()
-                .truncate()
-                .child(repo.name.clone())
-                .into_any_element(),
+            _ => div().min_w_0().truncate().child(shown).into_any_element(),
         };
         let pick = name.clone();
         h_flex()
@@ -1013,7 +1012,7 @@ impl GpuiAddProjectModalWindow {
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(typed.to_string()),
+                            .child(crate::app::screenshot_mode::masked_string(typed)),
                     )
                     .child(div().flex_1())
                     .child(
@@ -1045,7 +1044,7 @@ impl GpuiAddProjectModalWindow {
                 .rounded(px(4.0))
                 .bg(hsla(skin.p.raised))
                 .text_color(hsla(skin.fg()))
-                .text_size(px(10.5))
+                .text_size(px(11.0))
                 .line_height(px(16.0))
                 .child(label)
         };
@@ -1107,7 +1106,7 @@ impl GpuiAddProjectModalWindow {
                 .text_size(px(11.5))
                 .line_height(px(15.0))
                 .text_color(hsla(if bad { skin.destructive } else { skin.muted() }))
-                .child(text)
+                .child(crate::app::screenshot_mode::masked_string(text))
         };
         let mut card = v_flex().gap(px(8.0)).p(px(10.0)).child(title);
         match step {

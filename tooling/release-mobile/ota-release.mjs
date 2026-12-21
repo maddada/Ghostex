@@ -3,12 +3,14 @@
  * OTA-only release of the phone app: main's JavaScript, signed and published to ota.ghostex.dev
  * for the apps phones already have. No desktop builds, no Sparkle appcast, no tag, no GitHub release.
  *
- *   bun run release:ota [--platform android|ios] [--dry-run] [--force] [--skip-local-tests]
+ *   bun run release:ota [--platform android|ios] [--dry-run] [--force] [--urgent] [--skip-local-tests]
  *                       [--whats-new "<line>" | --whats-new '<json array>']
  *       (= ota-release.mjs start) Checks the checkout like release:actions (gh auth, main, clean,
  *       HEAD == origin/main), shows what would publish and dispatches release-mobile-ota.yml.
  *       --dry-run prints the plan and the dispatch instead. --force publishes even when nothing
- *       changed in the phone app since the last update. A dry run reports the source checks it
+ *       changed in the phone app since the last update. --urgent marks `extra.ghostex.urgency` as
+ *       `"urgent"` so phones surface the Sessions header Update pill immediately instead of
+ *       applying quietly on a 30+ min break or next cold start. A dry run reports the source checks it
  *       would refuse on instead of stopping, since it dispatches nothing. The phone commits since
  *       the last update become the update's short "What's new", which the phone's Settings > Updates
  *       shows as a bulleted list; the dispatch hands it to the workflow (input whats_new). The plan
@@ -65,11 +67,19 @@ function run(command, args, { capture = true } = {}) {
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
-  const options = { platform: 'both', dryRun: false, force: false, skipLocalTests: false, positional: [] };
+  const options = {
+    platform: 'both',
+    dryRun: false,
+    force: false,
+    urgent: false,
+    skipLocalTests: false,
+    positional: [],
+  };
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--force') options.force = true;
+    else if (arg === '--urgent') options.urgent = true;
     else if (arg === '--skip-local-tests') options.skipLocalTests = true;
     else if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg.startsWith('--')) {
@@ -227,9 +237,13 @@ async function check(options) {
     fail(`--whats-new: ${error.message}`);
   }
   printWhatsNew(whatsNew, { source: options.whatsNew ? 'from the dispatch' : undefined });
+  if (options.urgent) console.log('Urgency:       urgent (phones show the header Update pill immediately)');
   if (options.planOut) {
     mkdirSync(path.dirname(path.resolve(options.planOut)), { recursive: true });
-    writeFileSync(options.planOut, `${JSON.stringify({ ...plan, whatsNew }, null, 2)}\n`);
+    writeFileSync(
+      options.planOut,
+      `${JSON.stringify({ ...plan, whatsNew, urgent: Boolean(options.urgent) }, null, 2)}\n`
+    );
   }
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `version=${plan.version}\n`);
 }
@@ -298,6 +312,7 @@ async function start(options) {
     fail(`--whats-new: ${error.message}`);
   }
   printWhatsNew(whatsNew, { source: options.whatsNew ? 'from --whats-new' : undefined, hint: !options.whatsNew });
+  if (options.urgent) console.log('Urgency:       urgent (phones show the header Update pill immediately)');
   if (changed === 0 && !options.force) {
     fail('nothing changed in the phone app since the last update; pass --force to publish it again anyway');
   }
@@ -305,6 +320,7 @@ async function start(options) {
   requireSecrets();
   const fields = { platforms: options.platform, expected_sha: head };
   if (whatsNew.length > 0) fields.whats_new = JSON.stringify(whatsNew);
+  if (options.urgent) fields.urgent = 'true';
   const args = ['workflow', 'run', WORKFLOW, '--repo', REPO, '--ref', 'main'];
   for (const [name, value] of Object.entries(fields)) args.push('-f', `${name}=${value}`);
   if (options.dryRun) {

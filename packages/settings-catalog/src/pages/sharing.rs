@@ -1,11 +1,11 @@
 use crate::rows::{row, section, Page, Section};
 
-/// Settings > Sharing (under Connections): built-in tunnel sharing for Live pages and localhost
+/// Settings > Share Links (under Connections; id `sharing`): built-in tunnel sharing for Live pages and localhost
 /// dev ports (`/api/sharing`, `server/src/sharing/`).
 pub(crate) fn page() -> Page {
     Page {
         id: "sharing",
-        title: "Sharing",
+        title: "Share Links",
         sections: vec![switch(), provider(), defaults(), active()],
     }
 }
@@ -13,7 +13,7 @@ pub(crate) fn page() -> Page {
 fn switch() -> Section {
     section(
         "switch",
-        "Sharing",
+        "Share Links",
         vec![row(
             "sharingEnabled",
             "Enable sharing",

@@ -21,9 +21,10 @@ enum AutomationParser {
     Id,
     Enabled,
     Run,
+    Fire,
 }
 
-const AUTOMATION_COMMANDS: [(&str, &str, AutomationParser); 7] = [
+const AUTOMATION_COMMANDS: [(&str, &str, AutomationParser); 9] = [
     (
         "automation-state",
         "/api/readAutomationState",
@@ -58,6 +59,16 @@ const AUTOMATION_COMMANDS: [(&str, &str, AutomationParser); 7] = [
         "automation-mark-run-read",
         "/api/markAutomationRunRead",
         AutomationParser::Run,
+    ),
+    (
+        "automation-cancel-reminder",
+        "/api/cancelAgentReminder",
+        AutomationParser::Id,
+    ),
+    (
+        "automation-fire",
+        "/api/fireAutomationEvent",
+        AutomationParser::Fire,
     ),
 ];
 
@@ -99,6 +110,7 @@ fn build_automation_payload(
         AutomationParser::Id => parse_automation_id(rest, flags),
         AutomationParser::Enabled => parse_automation_enabled(rest, flags),
         AutomationParser::Run => parse_automation_run(rest, flags),
+        AutomationParser::Fire => parse_automation_fire(rest, flags),
     })
 }
 
@@ -141,7 +153,18 @@ fn parse_automation_save(rest: &[String], flags: &Flags) -> CliResult<Value> {
         _ => Map::new(),
     };
     if let Value::String(text) = definition_json {
-        if let Some(definition) = parse_automation_json(&text)? {
+        if let Some(mut definition) = parse_automation_json(&text)? {
+            if let Some(report_to) = flag_json(flags, "reportTo") {
+                if let Some(object) = definition.as_object_mut() {
+                    let parsed_report_to = match report_to {
+                        Value::String(raw) if raw.trim_start().starts_with('{') => {
+                            parse_automation_json(&raw)?.unwrap_or(Value::String(raw))
+                        }
+                        other => other,
+                    };
+                    object.insert("reportTo".to_string(), parsed_report_to);
+                }
+            }
             payload.insert("definition".to_string(), definition);
         }
     }
@@ -159,6 +182,25 @@ fn parse_automation_id(rest: &[String], flags: &Flags) -> Value {
         flag_json(flags, "automationId")
             .or_else(|| flag_json(flags, "id"))
             .or_else(|| rest.first().map(|value| Value::String(value.clone()))),
+    );
+    Value::Object(payload)
+}
+
+/// `automation-fire <automationId> [--detail text] [--source name]`: fires a `signal` trigger
+/// (server/src/automations/events.rs); the detail reaches the run's prompt.
+fn parse_automation_fire(rest: &[String], flags: &Flags) -> Value {
+    let mut payload = match parse_automation_id(rest, flags) {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
+    let detail = flag_json(flags, "detail")
+        .filter(Value::is_string)
+        .or_else(|| (rest.len() > 1).then(|| Value::String(rest[1..].join(" "))));
+    insert_present(&mut payload, "detail", detail);
+    insert_present(
+        &mut payload,
+        "source",
+        flag_json(flags, "source").filter(Value::is_string),
     );
     Value::Object(payload)
 }
@@ -245,6 +287,7 @@ mod tests {
             ("automation-set-enabled", "/api/setAutomationEnabled"),
             ("automation-archive-run", "/api/archiveAutomationRun"),
             ("automation-mark-run-read", "/api/markAutomationRunRead"),
+            ("automation-fire", "/api/fireAutomationEvent"),
         ] {
             assert!(is_automation_command(name), "{name} should be registered");
             assert_eq!(

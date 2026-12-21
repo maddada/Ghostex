@@ -66,8 +66,31 @@ fn rewind_projection(request: &RewindRequest) -> Value {
     })
 }
 
+/// Cached `withdrawn_pages` (before retired-page overlay) and `answers_below` for the projected
+/// transcript rows, reused while `transcript_view.items` is the exact same `Arc` allocation and
+/// `transcript_view.askers` keeps the same `Stamped` stamp.
+#[derive(Clone, Debug)]
+pub struct KeptTranscript {
+    items: std::sync::Arc<crate::transcript::items::TranscriptItems>,
+    askers_stamp: u64,
+    withdrawn_pages:
+        std::collections::BTreeMap<String, crate::transcript::open_questions::WithdrawnPage>,
+    answers_below: Vec<String>,
+}
+
 /// Writes family b's keys into `into`.
 pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
+    document_with(state, context, into, &mut None);
+}
+
+/// [`document`], reusing `kept` for `withdrawn_pages` and `answers_below` while the projected
+/// items and askers hold.
+pub fn document_with(
+    state: &ChatState,
+    context: &ChatContext,
+    into: &mut Document,
+    kept: &mut Option<KeptTranscript>,
+) {
     let view = &state.transcript_view;
     into.summary_mode = view.summary_mode;
     into.view_level = crate::transcript::view_level::view_level(view).to_string();
@@ -82,6 +105,7 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
         into.withdrawn_pages,
         into.answers_below,
     ) = if view.items.is_empty() {
+        *kept = None;
         let projection = presentation::build(state, context);
         (
             projection.final_ids,
@@ -93,11 +117,30 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
             ),
         )
     } else {
+        let askers_stamp = view.askers.stamp();
+        let (withdrawn_pages, answers_below) = match kept.as_ref().filter(|entry| {
+            std::sync::Arc::ptr_eq(&entry.items, &view.items) && entry.askers_stamp == askers_stamp
+        }) {
+            Some(entry) => (entry.withdrawn_pages.clone(), entry.answers_below.clone()),
+            None => {
+                let withdrawn_pages =
+                    crate::transcript::open_questions::withdrawn_pages(&view.askers);
+                let answers_below =
+                    crate::transcript::page_answers::answers_below(view.items.iter(), &view.askers);
+                *kept = Some(KeptTranscript {
+                    items: std::sync::Arc::clone(&view.items),
+                    askers_stamp,
+                    withdrawn_pages: withdrawn_pages.clone(),
+                    answers_below: answers_below.clone(),
+                });
+                (withdrawn_pages, answers_below)
+            }
+        };
         (
             view.final_ids.clone(),
             view.answered_pages.clone(),
-            crate::transcript::open_questions::withdrawn_pages(&view.askers),
-            crate::transcript::page_answers::answers_below(view.items.iter(), &view.askers),
+            withdrawn_pages,
+            answers_below,
         )
     };
     // A page its agent retired (`ghostex page retire`, server/src/visual_pages/retire.rs) reads
@@ -140,5 +183,6 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     into.marked_heading_strength = state.core.marked_heading_strength;
     into.chat_text_strength = state.core.chat_text_strength;
     into.chat_look = state.transcript_view.effective_chat_look().published();
+    into.reply_sender = crate::transcript::chat_look::reply_sender(state);
     let _ = rows::rows;
 }

@@ -4,7 +4,7 @@
 //! system card) that the renderers lay out as is.
 //!
 //! CDXC:SessionChat 2026-10-12 DECISION:
-//! User: the morning's "proposed" agent message cards (a 240px card with a quote box and a footer) were "too large now ... make them smaller like before. i dont like the new style". From the mockup page (docs/2026-10-11/agent-message-cards/smaller-received-cards.html) the user picked D, one line: every message between agents (received, sent, and a subagent's reply alike) is a single row with the agent's own logo (a small arrow badge: prose grey coming in, sky going out), its sentence, then the time and the status; clicking the row opens the whole message under it. Go to session shows on hover (on the phone, inside the opened message), superseded by the 2026-11-02 DECISION below. Queued, Waiting for agent and Not sent say so in their colour. User (2026-10-18), for every one-line card: "no need for the chevron for all of them and i like the pills on the right side instead of this", so the row has no chevron and the status is a pill shaped like the turn fold's "1 tool call" (the SessionChat 2026-10-18 DECISION on `SINGLE_LINE_CARD` in apps/desktop/src/app/native_chat/cards.rs), superseding the chevron and the bare status; then "these dont look all the same too", so Delivered is a green check with its word in that pill, like "Answered", superseding the first round's bare green check. Kept from the first round: "please show the icons of the different agents", "instead of Open api refactor just say 'Go to session'", and no purple for incoming messages ("use color usually used for incoming chat messages"). The row reads the same collapsed and expanded ("keep the text when the message from x agent the same when it's collapsed as the one we show when it's expanded"). Supersedes the same day's "<session title> + first line" rows: "This should say: Message from "Section labels wrap and link" and remove the "Ghostex thread report: finished its turn. Its fin..." part (summary of message) do same thing for Message to "Xyz" also please". So the row is one sentence with no preview: `Message from "<session title>"` / `Message to "<session title>"`, the title quoted; with no title the agent's name, unquoted (`Message from Codex`); nothing known reads `Message from another agent` / `Message to another agent`, never the raw reference; one command that sends the same message to several sessions (a loop, or several sends in one call) is ONE row, `Message to 2 sessions`, whose opened message lists each recipient; a subagent's reply is `Message from Explore subagent` (`Message from a subagent` untyped). The title is the other session's, from the host's session list first.
+//! User: the morning's "proposed" agent message cards (a 240px card with a quote box and a footer) were "too large now ... make them smaller like before. i dont like the new style". From the mockup page (docs/2026-10-11/agent-message-cards/smaller-received-cards.html) the user picked D, one line: every message between agents (received, sent, and a subagent's reply alike) is a single row with the agent's own logo (a small arrow badge: prose grey coming in, sky going out), its sentence, then the time and the status; clicking the row opens the whole message under it. Go to session shows on hover (on the phone, inside the opened message), superseded by the 2026-11-02 DECISION below. Queued, Waiting for agent and Not sent say so in their colour. User (2026-10-18), for every one-line card: "no need for the chevron for all of them and i like the pills on the right side instead of this", so the row has no chevron and the status is a pill shaped like the turn fold's "1 tool call" (the SessionChat 2026-10-18 DECISION on `SINGLE_LINE_CARD` in apps/desktop/src/app/native_chat/cards.rs), superseding the chevron and the bare status; then "these dont look all the same too", so Delivered is a green check with its word in that pill, like "Answered", superseding the first round's bare green check. Kept from the first round: "please show the icons of the different agents", "instead of Open api refactor just say 'Go to session'", and no purple for incoming messages ("use color usually used for incoming chat messages"). The row reads the same collapsed and expanded ("keep the text when the message from x agent the same when it's collapsed as the one we show when it's expanded"). Supersedes the same day's "<session title> + first line" rows: "This should say: Message from "Section labels wrap and link" and remove the "Ghostex thread report: finished its turn. Its fin..." part (summary of message) do same thing for Message to "Xyz" also please". So the row is one sentence with no preview: `Message from "<session title>"` / `Message to "<session title>"`, the title quoted; with no title the agent's name, unquoted (`Message from Codex`); nothing known reads `Message from another agent` / `Message to another agent`, never the raw reference; one command that sends the same message to several sessions (a loop, or several sends in one call) is ONE row, `Message to 2 sessions`, whose opened message lists each recipient; a subagent's reply is `Message from Explore subagent` (`Message from a subagent` untyped). The title is the other session's, from the host's session list first. Since 2026-12-09 a coordinator's worker thread draws these as bubbles instead and opens its thread reports (the user's pick, CDXC:SessionChat 2026-12-09 DECISION on `extras::agent_message_bubbles`); every other chat keeps these rows.
 //!
 //! CDXC:SessionChat 2026-11-02 DECISION:
 //! User: "let's remove "Go to session" button since we already can click on the session's name to jump to it ... in the "Message from" and "Message to" header cards basically". The header cards no longer carry a Go to session button on any client (desktop, GPUI web, phone); the session's name (the card's `pill`) opens the session. Supersedes the hover button (phone: inside the opened message) of the 2026-10-12 decision above. Follow-up the same day: a card whose other session has no known title (`Message from Codex`, `Message from another agent`) draws that name as the same pill, so no card loses its way to jump.
@@ -276,6 +276,17 @@ pub fn dress_received(message: &mut Value) {
         Vec::new(),
     );
     card["pill"] = pill;
+    // A thread report Ghostex wrote keeps its one-line card even where messages between agents
+    // are bubbles (`extras::agent_message_bubbles`, the user's pick).
+    if text(inter, "body").starts_with("Ghostex thread report:") {
+        card["report"] = true.into();
+    }
+    // What its bubble shows before Show more, there (`long_prompt::collapsed_agent_message`).
+    if let Some(preview) =
+        crate::transcript::long_prompt::collapsed_agent_message(text(inter, "body"))
+    {
+        card["preview"] = preview.into();
+    }
     // Why a received message still waits for this agent, once gxserver has held it a minute.
     if !failed {
         if let Some(reason) = delivery["waitReason"]
@@ -584,6 +595,7 @@ pub fn dress_sent(sent: &mut Value) {
         );
         row["pill"] = pill;
         sent["card"] = crowned(row, coordinator);
+        add_preview(sent);
         return;
     }
     let count = recipients.len();
@@ -634,6 +646,19 @@ pub fn dress_sent(sent: &mut Value) {
         ),
         coordinator,
     );
+    add_preview(sent);
+}
+
+/// A sent message's `card.preview`: what its bubble shows before Show more where messages between
+/// agents are bubbles (`extras::agent_message_bubbles`); absent when it is short.
+fn add_preview(sent: &mut Value) {
+    let body = match text(sent, "markdown") {
+        "" => text(sent, "body"),
+        marked => marked,
+    };
+    if let Some(preview) = crate::transcript::long_prompt::collapsed_agent_message(body) {
+        sent["card"]["preview"] = preview.into();
+    }
 }
 
 #[cfg(test)]

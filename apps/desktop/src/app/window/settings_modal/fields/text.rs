@@ -152,7 +152,7 @@ pub(crate) fn settings_text_input_with_trailing(
         .items_center()
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
+        .border_color(hsla(if focused { p.muted } else { p.hairline }))
         .bg(hsla(p.input_background()))
         .when(monospace, |this| this.font_family(MODAL_MONO_FONT))
         .child(

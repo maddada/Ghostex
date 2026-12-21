@@ -335,11 +335,11 @@ fn keep_press<E: gpui::InteractiveElement>(element: E, guard: bool) -> E {
 /// anywhere but its switch, its buttons and its (i), with the pointer cursor over it; Back returns
 /// to the same tab and scroll. The hover Details button it replaces is gone.
 /// CDXC:Extensions 2026-11-11 DECISION:
-/// User, of the one-card-per-row page and its On tab: "all extensions rows have to be same height pls. don t wrap text" (for 11.4.0). Every card's main row is `CARD_ROW_HEIGHT` tall: the name on one line (with its badge and scope label) and the description on ONE line, cut with an ellipsis, never wrapped; hovering that line shows the whole description (and the type or author) in a tooltip, like the (i). A card with a row of its own (a chat-bar extension's "Open automatically in sessions", Collab's status) shows it under a hairline as a second row of `CARD_SUB_ROW_HEIGHT`, also one line, so the list reads as an even grid. Supersedes "wraps to a second line" in the next decision.
+/// User, of the one-card-per-row page and its On tab: "all extensions rows have to be same height pls. don t wrap text" (for 11.4.0). Every card's main row is `CARD_ROW_HEIGHT` tall: the name on one line (with its badge and scope label) and the description on ONE line, cut with an ellipsis, never wrapped; hovering that line shows the whole description (and the type or author) in a tooltip, like the (i). A card with a row of its own (Collab's status) shows it under a hairline as a second row of `CARD_SUB_ROW_HEIGHT`, also one line, so the list reads as an even grid. Supersedes "wraps to a second line" in the next decision.
 /// CDXC:Extensions 2026-11-11 DECISION:
 /// User, of the Built-in tiles two to a row: "also i dont like the 2 in a row look", with "it's super hard to tell which are disabled and which enabled" (for 11.4.0). Every card list on the Extensions page now has one card to a row (`EXTENSION_LIST_COLUMNS`), so the description gets the page's width and wraps to a second line before it is cut. A card that is off draws its title in the muted grey and its icon fainter, so on and off read at a glance with the switch. Supersedes "two to a row" in the first 2026-11-09 decision above; the rest of that tile stands.
 /// CDXC:Extensions 2026-11-19 DECISION:
-/// User: "allow me to click on the card to toggle something on and off in settings (for example on extension card to toggle it on and off)". A card with one switch (Built-in, Experimental, the user's views, an Installed extension without its chat-bar option) flips that switch from a click anywhere on it but its buttons, its (i), its GitHub mark and its grip, and from Space or Enter once focused; a screen reader reads the card as the switch. An Installed card whose body opened its page now opens it from its name (underlined on hover) and an always-shown Details chevron beside the switch. A card with a second switch (an Installed chat-bar extension's "Open automatically in sessions") keeps opening its page from its body and toggles only from its switches; a Store card has no switch and still opens its page from its body. Supersedes "opens that page when clicked anywhere but its switch" in the 2026-11-09 decision above for cards with one switch.
+/// User: "allow me to click on the card to toggle something on and off in settings (for example on extension card to toggle it on and off)". A card with one switch (Built-in, Experimental, the user's views, an Installed extension) flips that switch from a click anywhere on it but its buttons, its (i), its GitHub mark and its grip, and from Space or Enter once focused; a screen reader reads the card as the switch. An Installed card whose body opened its page now opens it from its name (underlined on hover) and an always-shown Details chevron beside the switch. A Store card has no switch and still opens its page from its body. Supersedes "opens that page when clicked anywhere but its switch" in the 2026-11-09 decision above for cards with one switch.
 pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
     let group: SharedString = format!("extension-card-{}", spec.id).into();
     let toggle = spec.toggle;
@@ -358,11 +358,11 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
             .flex_shrink_0()
             .items_center()
             .gap(px(2.0))
-            .overflow_hidden()
+            // The actions keep their room and only fade in, so the text beside them never
+            // narrows and rewraps when the pointer reaches the card.
             .when(!editing, |this| {
-                this.max_w(px(0.0))
-                    .opacity(0.0)
-                    .group_hover(group.clone(), |this| this.max_w(px(256.0)).opacity(1.0))
+                this.opacity(0.0)
+                    .group_hover(group.clone(), |this| this.opacity(1.0))
             })
             .children(spec.actions)
     });
@@ -467,6 +467,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
                     .items_center()
                     .opacity(0.0)
                     .group_hover(group.clone(), |this| this.opacity(1.0))
+                    .tooltip_stays_on_press()
                     .tooltip(tooltip_text(tooltip))
                     .child(settings_icon(
                         "modals/settings/info-circle.svg",
@@ -489,13 +490,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
         .border_color(hsla(if editing { ring } else { p.hairline }))
         .bg(hsla(p.raised))
         .when(editing, |this| {
-            this.shadow(vec![gpui::BoxShadow {
-                color: hsla(css_fade(ring, 0.2)),
-                offset: gpui::point(px(0.0), px(0.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(3.0),
-                inset: false,
-            }])
+            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(ring))
         })
         .when(spec.dragging, |this| this.opacity(0.6))
         .map(|this| match toggle {

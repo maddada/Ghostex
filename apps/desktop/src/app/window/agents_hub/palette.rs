@@ -23,8 +23,6 @@ pub(crate) struct HubPalette {
     pub(crate) line: Rgba,
     pub(crate) foreground: Rgba,
     pub(crate) muted: Rgba,
-    /// The ink the list washes mix in: white in dark, `#262626` in light.
-    pub(crate) wash: Rgba,
     /// `--background`: the outline button's fill.
     pub(crate) background: Rgba,
     /// `--muted`: the outline and ghost buttons' hover fill.
@@ -41,11 +39,10 @@ pub(crate) struct HubPalette {
     pub(crate) info: Rgba,
     /// The plan sheet's neutral verdict edge.
     pub(crate) verdict_edge: Rgba,
-    /// `.agents-hub-tab-hotkey`, at rest and on the selected tab.
-    pub(crate) tab_hotkey: Rgba,
-    pub(crate) tab_hotkey_active: Rgba,
     pub(crate) editor: EditorColors,
     pub(crate) light: bool,
+    /// Set in the main window: the two-pane frame draws the Settings window's backdrop.
+    pub(crate) backdrop: Option<crate::app::helpers::SettingsBackdrop>,
 }
 
 /// Monaco's built-in `vs-dark` and `vs` themes as the React editor drew them. Monaco outlines
@@ -127,7 +124,6 @@ impl HubPalette {
             line,
             foreground,
             muted,
-            wash: if light { rgb(0x262626) } else { rgb(0xffffff) },
             background: modal.solid_surface,
             muted_fill: if light {
                 rgb(0xf1f1f1)
@@ -148,16 +144,28 @@ impl HubPalette {
             err_dot: if light { rgb(0xdc2626) } else { rgb(0xf87171) },
             info: if light { rgb(0x0369a1) } else { rgb(0xbae6fd) },
             verdict_edge: if light { rgb(0x0284c7) } else { rgb(0x86d3f8) },
-            tab_hotkey: rgba_of(foreground, 0.42),
-            tab_hotkey_active: if light { rgb(0x404040) } else { rgb(0xc5c5c5) },
             editor,
             light,
+            backdrop: None,
         }
     }
 
-    /// `color-mix(in srgb, <wash> <weight>, transparent)`: the list rows' hover and selection.
-    pub(crate) fn wash(&self, weight: f32) -> Rgba {
-        rgba_of(self.wash, weight)
+    /// The Hub drawn in the main window (the rail's takeover) takes the Settings window's look:
+    /// its two-pane frame is the Settings backdrop (`hub_layout`), the list and editor sit on it
+    /// clear, and every hairline is Settings' (CDXC:DesignSystem 2026-12-14 on `SettingsBackdrop`,
+    /// which supersedes the chat box fill the user asked for on 2026-12-10).
+    pub(crate) fn embedded_in_main_window(
+        mut self,
+        backdrop: Option<crate::app::helpers::SettingsBackdrop>,
+    ) -> Self {
+        if let Some(b) = backdrop {
+            let clear = gpui::Rgba::from(b.surface);
+            self.panel = clear;
+            self.editor.background = clear;
+            self.line = b.line.into();
+            self.backdrop = Some(b);
+        }
+        self
     }
 
     /// `color-mix(in srgb, var(--foreground) <weight>, transparent)`.

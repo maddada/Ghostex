@@ -12,7 +12,7 @@ use gpui::{
 use serde_json::json;
 
 /// The chat box's corner radius and the gap its footer leaves (`worktree_tray.rs`).
-const COMPOSER_RADIUS: f32 = 22.0;
+const COMPOSER_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_CHAT;
 const FOOTER_GAP: f32 = 8.0;
 const LINE_HEIGHT: f32 = 24.0;
 

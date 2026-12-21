@@ -135,6 +135,31 @@ impl GpuiInstallJob {
         }
     }
 
+    /// Why the last job failed, for its card: its last error in plain words and its output behind
+    /// Copy details (CDXC:Onboarding 2026-12-08 in setup_failure.rs).
+    pub(crate) fn setup_failure(&self, step: &str) -> GpuiSetupFailure {
+        let (error, output) = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|job| job.clone())
+            .map(|job| (job.error.unwrap_or_default(), job.output))
+            .unwrap_or_default();
+        GpuiSetupFailure {
+            reason: gpui_setup_reason_from_message(&error, &output),
+            details: Some(gpui_setup_failure_details(
+                step,
+                None,
+                if error.trim().is_empty() {
+                    "failed"
+                } else {
+                    error.trim()
+                },
+                &output,
+            )),
+        }
+    }
+
     pub(crate) fn finish(&self, result: &Result<(), String>) {
         if let Ok(mut job) = self.state.lock()
             && let Some(job) = job.as_mut()

@@ -18,6 +18,12 @@
 //! CDXC:SessionChat 2026-11-07 DECISION:
 //! The hover footer and the work button (Agent work Quiet, named Hidden on 2026-11-07). User: "the hover buttons are not great ... the buttons need to show on the screen ... without cluttering the text. So even the compact view would still need to have room for them"; "not always visible, like it is right now, they appear on hover, but the space needs to be reserved for the bar to show and not bother the text". So at Compact every message keeps a small footer row under it whose buttons and time show on hover (the phone, which has no hover, shows its tappable parts there), replacing the floating bar Compact first had. And: "another option would be to hide what the agent did ... put that into a button that is part of the hover ... 'expand what the agent did'"; "the agent information would show up in the floating bar after the text, only if the agent information needs to be hidden from the option. If not, it will show before the message like it right now"; "I think it should be embedded in the agent work setting". So Agent work Quiet projects the work as Reduced (one `grouped-work` row per message of yours, its `workButton` saying "24s · 5 tools · 2 files"), with every reply's own calls moved into the row's work and the running response left out while the agent works (`grouped_work::hide_work`), and the renderers draw no line before the reply: the button sits at the left of the reply's hover row (the footer at Compact, today's action row at Default) and opens the steps under it. While the agent works nothing is drawn before the reply; the working card or status line says what runs. Default and Reduced keep the work before the reply. On 2026-11-11 the user changed the footer's hover: "I don't like these appear as empty space, please make it show the time and 3 dots under messages everywhere. i click the 3 dots to see the current options", so the row under a prompt or a final reply always shows the time and a ⋯ that opens the message's actions in a menu, at every Message spacing (apps/desktop/src/app/native_chat/message_actions.rs `message_more_button`); the work button stays in that row.
 //!
+//! CDXC:SessionChat 2026-12-09 DECISION:
+//! Agent replies in a bubble (`chatAgentReplyBubble`). User: "i want a new setting that makes the agent's final messages appear inside a bubble like we do for the user message (but bit different shade of gray so it's different) cuz now it's hard to differentiate multiple last messages". When on, each turn's final reply (an id in the document's `finalIds`, the same rule that gives a reply its copy and hover actions) draws its words inside a bubble shaped like your message bubble, filled with your message bubble's own colour (user, 2026-12-10: "please make the bg color of agent chat bubble match the user's message bg"); its thinking, tool calls and cards stay outside the bubble. It changes no row the core projects, so the renderers read it from the document's `chatLook.agentBubble`, present only when on. Off by default, like every chat look row: "all of these things need to be advanced mode and if we don't enable anything then it should remain to look like it does now". The bubble's padding is in `visual/agent-reply-bubble.json`.
+//!
+//! CDXC:SessionChat 2026-12-11 DECISION:
+//! Show who sent each message (`chatShowMessageSender`). User: "when i get a reply from the agent or i send a message to an agent please let's show some indicator above the messages or around them somehow to tell me who sent each message (i just want this for final agent replies, and for the user's messages)"; on the mockup page they picked "Name line above" and asked to "add new toggle for this please". When on, each turn's final reply (an id in `finalIds`) has a line above it with the agent's logo, name and the model the chat is on ("Claude · Opus 5.5", [`reply_sender`] plus `optionLabels.modelDisplay`), and each of your messages has a quiet "You" above it; tool calls, thinking and in-between words stay unmarked. It works with and without Agent replies in a bubble. It changes no row, so the renderers read `chatLook.senderNames`, present only when on. Off by default, like every chat look row.
+//!
 //! CDXC:SessionChat 2026-11-07 SEE-ALSO:
 //! packages/settings-catalog/src/general/chat.rs (the rows), server/src/session_chat_read.rs (`chatLook` on every read), apps/desktop/src/app/gx_chat/boot.rs and world.rs (the desktop host's read and live updates), apps/desktop/src/app/native_chat/ (desktop and web) and apps/mobile/app/src/chat/ (phone) draw the document's `chatLook` and must match.
 
@@ -82,6 +88,12 @@ pub struct ChatLook {
     /// was published before this setting existed reads the same.
     #[serde(default, skip_serializing_if = "MessageSpacing::is_default")]
     pub spacing: MessageSpacing,
+    /// Agent replies in a bubble (`chatAgentReplyBubble`): published only when on, like `spacing`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_bubble: bool,
+    /// Show who sent each message (`chatShowMessageSender`): published only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sender_names: bool,
 }
 
 /// A stored Message layout; an unknown value reads as Default.
@@ -151,6 +163,8 @@ impl ChatLook {
                 .spacing
                 .as_deref()
                 .map_or(self.spacing, parse_spacing),
+            agent_bubble: settings.agent_bubble.unwrap_or(self.agent_bubble),
+            sender_names: settings.sender_names.unwrap_or(self.sender_names),
         }
     }
 
@@ -162,6 +176,24 @@ impl ChatLook {
             ..*self
         })
     }
+}
+
+/// The agent a final reply's sender line names, `{"name", "icon"}` (`chatLook.senderNames`): the
+/// chat's agent as the app writes it ("Claude") and its artwork id, or `None` while the setting is
+/// off or the chat's agent is not known yet. The renderers add the model from
+/// `optionLabels.modelDisplay`.
+pub fn reply_sender(state: &crate::state::ChatState) -> Option<serde_json::Value> {
+    if !state.transcript_view.chat_look.sender_names {
+        return None;
+    }
+    let agent = state
+        .session
+        .agent
+        .as_deref()
+        .filter(|agent| !agent.trim().is_empty())?;
+    let name = crate::transcript::agent_message_card::agent_display_name(agent, agent);
+    let icon = crate::extras::agents::agent_icon_id(Some(agent));
+    Some(serde_json::json!({ "name": name, "icon": icon }))
 }
 
 /// Adopts the look the host sent with its chat settings. From then on the chat read's `chatLook`
@@ -183,7 +215,8 @@ pub fn apply_from_read(view: &mut crate::state::TranscriptViewState, settings: &
 
 /// Adopts what `settings` names, throwing the cached projections away when the look moved, the
 /// same way [`crate::transcript::tool_card::set_enabled`] does: every row's model depends on it.
-/// Message spacing alone moves no row (only the renderers read it), so it keeps them.
+/// Message spacing, Agent replies in a bubble and Show who sent each message move no row (only the renderers read them), so
+/// they keep them.
 ///
 /// CDXC:SessionChat 2026-11-13 DECISION:
 /// The user answered the chat view modes page, Q2773 and Q2774 "retire": Agent work Reduced and Quiet are gone, with their setting (`chatAgentWorkStyle`), and anyone who had one picked lands on Quiet View (`migrate_retired_chat_looks` in the settings catalog). A host or an older computer that still sends an Agent work value is ignored here, so every chat draws Agent work Default under its quiet lines.
@@ -196,6 +229,8 @@ fn apply(view: &mut crate::state::TranscriptViewState, settings: &ChatLookSettin
     if next != view.chat_look {
         let rows_moved = ChatLook {
             spacing: view.chat_look.spacing,
+            agent_bubble: view.chat_look.agent_bubble,
+            sender_names: view.chat_look.sender_names,
             ..next
         } != view.chat_look;
         view.chat_look = next;

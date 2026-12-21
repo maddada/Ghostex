@@ -147,6 +147,7 @@ impl NativeChatView {
                     self.side_answer_body(
                         format!("ready-to-code-plan:{key}"),
                         text(plan, "markdown"),
+                        plan["realMarkdown"].as_str(),
                         &plan["references"],
                         Some(window.viewport_size().height.as_f32() * 0.55),
                         p,
@@ -202,6 +203,7 @@ impl NativeChatView {
             body.push(self.side_answer_body(
                 format!("ready-to-code-plan:{key}"),
                 text(plan, "markdown"),
+                plan["realMarkdown"].as_str(),
                 &plan["references"],
                 Some(window.viewport_size().height.as_f32() * 0.55),
                 p,
@@ -391,9 +393,17 @@ impl NativeChatView {
         // The sign-in page of a chat whose agent is signing in on this computer, and the box for
         // the code that page ends on (gx-chat-core questions/sign_in.rs).
         // Only a web page opens from here.
+        // Broadcast mode draws the link masked and opens and copies its real twin.
         let sign_in_link = text(notice, "signInLink");
-        if !collapsed && sign_in_link.starts_with("https://") {
-            body.push(self.sign_in_link_row(sign_in_link, p, cx));
+        let real_sign_in_link = crate::app::screenshot_mode::real_piece(
+            &sign_in_link,
+            notice["realSignInLink"].as_str(),
+        );
+        if notice["signInAutoOpen"] == true {
+            self.open_sign_in_page_once(&real_sign_in_link, window, cx);
+        }
+        if !collapsed && real_sign_in_link.starts_with("https://") {
+            body.push(self.sign_in_link_row(sign_in_link, real_sign_in_link, p, cx));
         }
         if !collapsed && notice["signInCode"].is_object() {
             body.push(self.sign_in_code_row(&notice["signInCode"], p, window, cx));
@@ -715,7 +725,13 @@ impl NativeChatView {
                         );
                         continue;
                     }
-                    let starts_sign_in = action["id"] == "agentSignIn";
+                    let starts_sign_in =
+                        action["id"] == "agentSignIn" || action["id"] == "agentSignInOtherWay";
+                    // CDXC:AgentProviders 2026-12-10 DECISION: User: "clicking on sign in here does nothing" on a Linux session's "<account> is signed out" card viewed from a Mac. The card's Sign in again runs the login on the session's computer, whose browser nobody at this device sees, so a session on another computer opens Settings › Accounts on that computer with the account's sign-in started instead: its page opens here and the code is pasted here (fromAnotherDevice, server/src/accounts/setup.rs), as the phone's card does.
+                    let remote_sign_in = (action["id"] == "reconnectAccount"
+                        && self.config.machine_id != ghostex_gx_core::LOCAL_MACHINE_ID)
+                        .then(|| text(action, "accountId"))
+                        .filter(|account| !account.is_empty());
                     actions.push(
                         self.tone_button(
                             gpui::SharedString::from(format!(
@@ -731,6 +747,10 @@ impl NativeChatView {
                         )
                         .when(!held, |button| {
                             button.on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(account) = remote_sign_in.as_deref() {
+                                    this.open_accounts_settings(Some(account), cx);
+                                    return;
+                                }
                                 if starts_sign_in {
                                     this.sign_in_code.pressed_at = Some(web_time::Instant::now());
                                 }
@@ -1000,11 +1020,12 @@ impl NativeChatView {
                             .size(px(15.0 * s))
                             .text_color(p.muted),
                     )
-                    .managed_tooltip_with(
-                        Some(gpui_component::Placement::Top),
+                    .managed_tooltip_staying_on_press(
+                        gpui_component::Placement::Top.into(),
+                        None,
                         Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                         move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                            crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
                         },
                     ),
             );
@@ -1023,6 +1044,10 @@ impl NativeChatView {
 /// nor a dialog, so it got the generic Dismiss too, which hid its terminal guidance while OMP still
 /// waited for the answer.
 fn notice_offers_dismiss(notice: &Value, snapshot: &Value) -> bool {
+    // A card whose own Not now closes it (gxserver's `ownsDismiss`) gets no second close button.
+    if notice["ownsDismiss"] == true && !snapshot["noticeError"].is_string() {
+        return false;
+    }
     if ghostex_gx_chat_core::questions::model::is_omp_tool_approval(
         &text(notice, "kind"),
         &text(notice, "title"),
@@ -1090,11 +1115,12 @@ impl NativeChatView {
     fn sign_in_link_row(
         &self,
         url: String,
+        real_url: String,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open_url = url.clone();
-        let copy_url = url.clone();
+        let open_url = real_url.clone();
+        let copy_url = real_url;
         div()
             .id("notice-sign-in-link")
             .flex()
@@ -1173,6 +1199,30 @@ pub(super) struct SignInCodeBox {
 }
 
 impl NativeChatView {
+    /// Sign in on this card started the sign-in: open the page it brings once, since `agy acp
+    /// --login`, Codex's code sign-in and a sign-in for another computer open no browser here
+    /// (Q1437, gx-chat-core questions/sign_in.rs). Only a web page opens.
+    fn open_sign_in_page_once(&mut self, page: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !page.starts_with("https://")
+            || self.sign_in_code.opened_page.as_deref() == Some(page)
+            || !self
+                .sign_in_code
+                .pressed_at
+                .is_some_and(|at| at.elapsed() < SIGN_IN_OPEN_WINDOW)
+        {
+            return;
+        }
+        self.sign_in_code.opened_page = Some(page.to_string());
+        self.sign_in_code.pressed_at = None;
+        let href = page.to_string();
+        cx.defer_in(window, move |this, _, cx| {
+            this.invoke(
+                json!({"type":"openMarkdownLink","href":href,"external":true}),
+                cx,
+            )
+        });
+    }
+
     /// The code box under a waiting sign-in card, with Finish sign-in and the refusal of the last
     /// code under it.
     ///
@@ -1216,25 +1266,8 @@ impl NativeChatView {
             );
             self.sign_in_code.field = Some((sign_in_id, input, subscription));
         }
-        // Sign in on this card started the sign-in: open the page it brings once, since
-        // `agy acp --login` opens no browser of its own. Only a web page opens.
-        if code["autoOpen"] == true
-            && page.starts_with("https://")
-            && self.sign_in_code.opened_page.as_deref() != Some(page.as_str())
-            && self
-                .sign_in_code
-                .pressed_at
-                .is_some_and(|at| at.elapsed() < SIGN_IN_OPEN_WINDOW)
-        {
-            self.sign_in_code.opened_page = Some(page.clone());
-            self.sign_in_code.pressed_at = None;
-            let href = page.clone();
-            cx.defer_in(window, move |this, _, cx| {
-                this.invoke(
-                    json!({"type":"openMarkdownLink","href":href,"external":true}),
-                    cx,
-                )
-            });
+        if code["autoOpen"] == true {
+            self.open_sign_in_page_once(&page, window, cx);
         }
         let input = self.sign_in_code.field.as_ref().unwrap().1.clone();
         let empty = input.read(cx).value().trim().is_empty();

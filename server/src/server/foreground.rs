@@ -109,9 +109,10 @@ pub async fn run_gxserver_foreground(
     if let Err(error) = crate::security_upgrade::snapshot_before_pairing_changes(&paths) {
         eprintln!("gxserver: the security upgrade notice could not be prepared: {error:#}");
     }
+    let new_database = matches!(paths.state_db_file.try_exists(), Ok(false));
     let storage = initialize_gxserver_storage(&paths)?;
     crate::storage::hold_gxserver_database_open(&paths)?;
-    crate::native_mode_default::seed_fresh_install_native_mode_once(&paths);
+    crate::native_mode_default::seed_fresh_install_native_mode_once(&paths, new_database);
     let config = read_gxserver_config(&paths)?;
     let identity = ensure_gxserver_identity(&paths)?;
     // A project folder move a crash interrupted is finished or forgotten before anything is served.
@@ -454,6 +455,8 @@ pub async fn run_gxserver_foreground(
     else {
         return Ok(GxserverForegroundResult { reused: true });
     };
+    // Restore saved Agent access vetoes before accepting any requests.
+    crate::connected_computers::pairs::restore(&state.paths, &state.metadata.server_id);
     let loopback_v6_listener = match bind_loopback_ipv6_twin(address).await {
         Some(Ok(listener)) => Some(listener),
         Some(Err(error)) => {
@@ -508,6 +511,17 @@ pub async fn run_gxserver_foreground(
         })
     };
 
+    // Reclaim free SQLite pages only here: the port is already bound (clients see "starting"
+    // instead of connection refused) and no background runtimes or HTTP writers are running yet
+    // (so `VACUUM` can never cause `database is locked` errors on active writes). On normal
+    // starts the two header PRAGMA reads return false in <0.1 ms.
+    if let Ok(db) = open_gxserver_database(&paths) {
+        if crate::storage::needs_reclaim_free_database_pages(&db).unwrap_or(false) {
+            startup_gate.step("compacting database");
+            let _ = crate::storage::reclaim_free_database_pages(&db);
+        }
+    }
+
     startup_gate.step("recovering title jobs");
     title_job_recovery::recover_title_jobs_after_restart(&paths)?;
     write_runtime_metadata(&paths, &metadata)?;
@@ -538,6 +552,8 @@ pub async fn run_gxserver_foreground(
     crate::workspaces::config_project_follows_home_at_startup(&paths, &metadata.server_id);
     // Main Hub's project and Ghostex AI's back out of Recent Projects before the first snapshot.
     crate::chief::unpark_home_at_startup(&paths, &metadata.server_id);
+    // Ghostex's own model-list scratch folders out of the project list (external_sessions/own_folders.rs).
+    crate::external_sessions::remove_scratch_projects_at_startup(&paths, &metadata.server_id);
     // Seed last-known git origins and repository roots from SQLite before `startup_gate.open()` so
     // the very first presentation snapshot carries cross-machine project identity.
     if let Ok(db) = open_gxserver_database(&paths) {
@@ -587,6 +603,7 @@ pub async fn run_gxserver_foreground(
     crate::accounts::recovery::start(state.clone());
     crate::accounts::reset_watch::start(state.clone());
     crate::accounts::usage_warning::start(state.clone());
+    crate::computer_load::start(state.clone());
     crate::accounts::claude_swap_switch::start(state.clone());
     crate::accounts::usage_only::retire_usage_accounts(&state);
     // The sealed copies of the plain-text tokens (crate::sealed_copy), remade on their own thread:
@@ -608,6 +625,8 @@ pub async fn run_gxserver_foreground(
     // The No project project and the one-time move of Main Hub's chats into it.
     crate::no_project::start_no_project_pass(state.clone());
     storage_cleanup_sweep::start_storage_cleanup_sweep(state.clone());
+    // The Storage page's cleanups and low-space notice (storage_extension/).
+    crate::storage_extension::start(state.clone());
     sidebar_spaces_switch::start_sidebar_spaces_switch_watch(state.clone());
     shared_settings_watch::start_shared_settings_watch(state.clone());
     crate::remote_screen::start_remote_screen_watch(state.clone());
@@ -621,6 +640,8 @@ pub async fn run_gxserver_foreground(
     close_after_done_runtime::start_close_after_done_runtime(state.clone());
     // Queued Terminal -> Native switches waiting for an active reply to finish (Q4771).
     crate::acp::pending_switch::start_pending_switch_runtime(state.clone());
+    // Account switches waiting for a busy chat's task to finish (accounts/queued_switch.rs).
+    crate::accounts::queued_switch::resume_waiting(&state);
     // The Mode menu's "Restart in Bypass when idle" switches that were on when gxserver stopped.
     crate::session_chat_mode_restart::resume_waiting_restarts(&state);
     // The Mode menu's "Claude in Chrome" switches that were waiting when gxserver stopped.
@@ -641,21 +662,19 @@ pub async fn run_gxserver_foreground(
     crate::sharing::ShareManager::start_runtime(state.clone(), shutdown_tx.subscribe());
     coordinator_remote_runtime::start_coordinator_remote_runtime(state.clone());
     tokio::spawn(peer_http::start_peer_listener(state.clone()));
+    crate::extensions::ext_api::watch_extension_stops(state.clone());
     // A sidebar extension's own server runs while it is on (CDXC:Extensions in extensions/sidebar.rs).
     {
         let registry = state.extension_registry.clone();
         std::thread::spawn(move || registry.start_sidebar_servers());
     }
+    // Script extensions' engines and the loops that serve them (extensions/script/service.rs).
+    crate::extensions::script::service::start(state.clone());
     agent_message_delivery_runtime::start_agent_message_delivery_runtime(state.clone());
     crate::visual_pages::resume_answer_deliveries(state.clone());
+    crate::session_needs_you::resume_suggestion_answers(state.clone());
     // The branch chip of every open chat follows its folder's branch (session_branch_change.rs).
     crate::session_branch_change::start_branch_watch(state.clone());
-    crate::agentbox::start_agentbox_activity_poller(state.clone());
-    crate::cloud_boxes::start_cloud_boxes_scheduler(state.clone());
-    crate::claude_cloud::start_claude_cloud_poller(state.clone());
-    crate::gbots::retire_previous_gbots(state.clone());
-    crate::gbots::start_gbots_sweep(state.clone());
-    crate::gbots::start_gbots_problem_watch(state.clone());
     /*
     CDXC:SessionChat 2026-08-21:
     The queue scheduler is built HERE rather than beside the other runtimes
@@ -694,38 +713,69 @@ pub async fn run_gxserver_foreground(
     path restores it with its saved resume plan.
     */
     startup_gate.step("checking the session daemons");
+    // Read the live zmx session names once and share them across the unowned-daemon cleanup and
+    // restart-resume scan instead of spawning `zmx list --short` twice before the gate opens.
+    let live_zmx_sessions: Option<std::collections::HashSet<String>> = {
+        #[cfg(unix)]
+        let empty_socket_dir =
+            crate::zmx::zmx_present_session_sockets().is_some_and(|sockets| sockets.is_empty());
+        #[cfg(not(unix))]
+        let empty_socket_dir = false;
+        if empty_socket_dir {
+            Some(std::collections::HashSet::new())
+        } else {
+            crate::zmx::read_zmx_existing_session_names().ok()
+        }
+    };
     if let Ok(db) = open_gxserver_database(&paths) {
         let repository = DomainRepository::new(&db, metadata.server_id.as_str());
         cycle_wire_incompatible_zmx_session_daemons(&repository, &logger, &metadata.server_id);
-        crate::zmx::end_unowned_zmx_session_daemons(
+        crate::zmx::end_unowned_zmx_session_daemons_with_live(
             &repository,
             &logger,
             &metadata.server_id,
             &paths.auth_token_file,
+            live_zmx_sessions.as_ref(),
         );
     }
     // Read before any client connects: its first listing marks the daemons a shutdown ended as missing.
     let sessions_to_resume =
-        crate::computer_startup::find_sessions_to_resume_after_restart(&paths, &metadata.server_id);
-    // Daemons of isolated gxservers whose state folder was deleted; their own server can never end them. See zmx/stranded_daemons.rs.
+        crate::computer_startup::find_sessions_to_resume_after_restart_with_live(
+            &paths,
+            &metadata.server_id,
+            live_zmx_sessions.as_ref(),
+        );
+    // Daemons of isolated gxservers whose state folder was deleted; their own server can never end
+    // them (zmx/stranded_daemons.rs). Foreign daemons cannot be attached here, so run off-thread
+    // instead of blocking `startup_gate.open()` on a full `ps` + env scan.
     #[cfg(unix)]
-    crate::zmx::end_stranded_zmx_session_daemons(&logger, &metadata.server_id);
-    // App copies session daemons ran from that no daemon runs from any more. See zmx/session_host.rs.
-    crate::zmx::remove_unused_session_hosts();
-    // macOS registers those copies again whenever a session asks for a protected folder; keep them out of Open With.
-    crate::zmx::watch_session_host_registrations();
-    /*
-    CDXC:RemotePairing 2026-09-01:
-    The tailcat sidecar is a child of THIS daemon, so a restart has to bring it
-    back from persisted state rather than leaving remote access silently down
-    until someone reopens Settings.
-    */
-    startup_gate.step("starting remote access");
+    {
+        let stranded_logger = logger.clone();
+        let stranded_server_id = metadata.server_id.clone();
+        let _ = std::thread::Builder::new()
+            .name("gx-stranded-zmx".to_string())
+            .spawn(move || {
+                crate::zmx::end_stranded_zmx_session_daemons(&stranded_logger, &stranded_server_id);
+            });
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::thread::Builder::new()
+            .name("gx-prune-wmx".to_string())
+            .spawn(|| {
+                let _ = crate::zmx::prune_stale_wmx_session_files();
+            });
+    }
     // Before the helper starts and replaces the record of which one hosted (tailcat/helper_notice.rs).
     crate::tailcat::helper_notice::snapshot_before_helper_start(&paths);
-    start_tailcat_from_persisted_state(&paths, &state.tailcat_runtime);
-    #[cfg(target_os = "linux")]
-    crate::tailcat::install::install_helper_missing_at_start(&paths, &state.tailcat_runtime);
+    let tailcat_started_pre_gate =
+        crate::cloud_boxes::box_mode::boot::devices_ticket_names().is_some();
+    if tailcat_started_pre_gate {
+        // On a Cloud Box, this only runs the fast allow-list trim against the boot ticket without
+        // launching helpers, and must finish before `startup_gate.open()` so it never races the
+        // boot script's `enableForBoxDevices`.
+        start_tailcat_from_persisted_state(&paths, &state.tailcat_runtime);
+    }
     // What gxserver was doing if it ever stops answering (server/stall_watch.rs).
     super::stall_watch::start(paths.logs_dir.clone());
     startup_gate.step("watching sessions");
@@ -741,10 +791,6 @@ pub async fn run_gxserver_foreground(
     // words (project_folder_problem.rs).
     crate::project_folder_problem::start_project_folder_watch(state.clone());
     crate::voice_agent::recover_voice_agent_memory(&state);
-    // Secret request files are deleted a day after they were saved, even when no agent asks again.
-    crate::secret_requests::sweep_saved_files(&state.paths);
-    // Grok Bot notes a restart left waiting go out again (grokbot/delivery.rs).
-    crate::grokbot::resume_delivery(&state.paths);
     let agent_metadata_title_sync_task = spawn_agent_metadata_title_sync_task(&state);
     let session_lifecycle_sweep_task = spawn_session_lifecycle_sweep_task(&state);
     let session_git_status_refresh_task = spawn_session_git_status_refresh_task(&state);
@@ -759,14 +805,11 @@ pub async fn run_gxserver_foreground(
         crate::session_chat_async_questions::spawn_async_question_status_task(&state);
     crate::session_chat_mention_paths::install(&state.paths, &state.metadata.server_id);
     crate::chat_message_numbers::install(&state);
-    crate::chat_search::start_with_gxserver(&state);
     let session_chat_open_questions_task =
         crate::session_chat_open_questions::spawn_open_questions_task(&state);
     let freebuff_activity_task = crate::freebuff_activity::spawn_freebuff_activity_task(&state);
     let dsh_activity_task = crate::dsh_activity::spawn_dsh_activity_task(&state);
     let hookless_activity_task = crate::hookless_activity::spawn_hookless_activity_task(&state);
-    let app_auto_update_task = crate::app_update::spawn_app_auto_update_task(&state);
-    let updates_auto_task = crate::updates::spawn_updates_auto_task(&state);
     let zcode_turn_activity_task =
         crate::zcode_turn_activity::spawn_zcode_turn_activity_task(&state);
     let opencode_turn_activity_task =
@@ -774,7 +817,6 @@ pub async fn run_gxserver_foreground(
     let program_status_source_task = tokio::spawn(crate::program_status::run_program_status_watch(
         (*state).clone(),
     ));
-    let team_sync_task = crate::team_sync::spawn_team_sync_task(&state);
     let superseded_retire_task = spawn_superseded_retire_task(&state);
     /*
     CDXC:Telemetry 2026-08-26:
@@ -798,6 +840,74 @@ pub async fn run_gxserver_foreground(
     );
     shutdown_bounds::stop_session_watchers_on_shutdown(&state);
     startup_gate.open();
+    {
+        let warm_state = state.clone();
+        tokio::task::spawn_blocking(move || {
+            warm_presentation_snapshot_cache(&warm_state);
+        });
+    }
+    if !tailcat_started_pre_gate {
+        let tailcat_paths = paths.clone();
+        let tailcat_runtime = state.tailcat_runtime.clone();
+        let _ = std::thread::Builder::new()
+            .name("gx-tailcat-startup".to_string())
+            .spawn(move || {
+                start_tailcat_from_persisted_state(&tailcat_paths, &tailcat_runtime);
+                #[cfg(target_os = "linux")]
+                crate::tailcat::install::install_helper_missing_at_start(
+                    &tailcat_paths,
+                    &tailcat_runtime,
+                );
+            });
+    }
+    // Defer non-critical startup sweeps and background pollers briefly after `startup_gate.open()`
+    // so cold clients get an immediate first snapshot without competing against backfill I/O.
+    let deferred_startup_tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let deferred_startup_handle = {
+        let deferred_state = state.clone();
+        let tasks = Arc::clone(&deferred_startup_tasks);
+        let mut deferred_shutdown = shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = deferred_shutdown.recv() => return,
+                _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+            }
+            tokio::task::spawn_blocking(|| {
+                // App copies session daemons ran from that no daemon runs from any more. See zmx/session_host.rs.
+                crate::zmx::remove_unused_session_hosts();
+                // macOS registers those copies again whenever a session asks for a protected folder; keep them out of Open With.
+                crate::zmx::watch_session_host_registrations();
+            });
+            crate::chat_search::start_with_gxserver(&deferred_state);
+            crate::agentbox::start_agentbox_activity_poller(deferred_state.clone());
+            crate::cloud_boxes::start_cloud_boxes_scheduler(deferred_state.clone());
+            crate::claude_cloud::start_claude_cloud_poller(deferred_state.clone());
+            crate::gbots::retire_previous_gbots(deferred_state.clone());
+            crate::gbots::start_gbots_sweep(deferred_state.clone());
+            crate::gbots::start_gbots_problem_watch(deferred_state.clone());
+            let spawned = vec![
+                crate::app_update::spawn_app_auto_update_task(&deferred_state),
+                crate::updates::spawn_updates_auto_task(&deferred_state),
+                crate::team_sync::spawn_team_sync_task(&deferred_state),
+            ];
+            if let Ok(mut guard) = tasks.lock() {
+                guard.extend(spawned);
+            }
+        })
+    };
+    {
+        let post_start_paths = state.paths.clone();
+        let post_start_state = state.clone();
+        tokio::task::spawn_blocking(move || {
+            // Codex's rule files get today's list of `ghostex` commands.
+            crate::agent_folder_trust::update_codex_ghostex_rules(&post_start_state);
+            // Secret request files are deleted a day after they were saved, even when no agent asks again.
+            crate::secret_requests::sweep_saved_files(&post_start_paths);
+            // Grok Bot notes a restart left waiting go out again (grokbot/delivery.rs).
+            crate::grokbot::resume_delivery(&post_start_paths);
+        });
+    }
     crate::computer_startup::start_computer_startup(state.clone(), sessions_to_resume);
     #[cfg(target_os = "macos")]
     tokio::task::spawn_blocking(move || {
@@ -845,12 +955,15 @@ pub async fn run_gxserver_foreground(
     freebuff_activity_task.abort();
     dsh_activity_task.abort();
     hookless_activity_task.abort();
-    app_auto_update_task.abort();
-    updates_auto_task.abort();
+    deferred_startup_handle.abort();
+    if let Ok(mut guard) = deferred_startup_tasks.lock() {
+        for task in guard.drain(..) {
+            task.abort();
+        }
+    }
     zcode_turn_activity_task.abort();
     opencode_turn_activity_task.abort();
     program_status_source_task.abort();
-    team_sync_task.abort();
     /*
     The telemetry flush task is AWAITED rather than aborted, because it does a
     final flush after the shutdown broadcast: aborting it would throw away

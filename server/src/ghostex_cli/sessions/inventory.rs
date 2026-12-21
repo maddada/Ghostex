@@ -63,7 +63,8 @@ pub fn fetch_live_gxserver_session_list_with_caller(
     flags: &Flags,
     only: Option<&[(String, String)]>,
 ) -> CliResult<(Value, Option<(String, String)>)> {
-    let projects_response = call_gxserver_rpc("/api/listProjects", &json!({}), flags)?;
+    let projects_response =
+        call_gxserver_rpc("/api/listProjects", &json!({ "slim": true }), flags)?;
     let recent_projects_response = call_gxserver_rpc("/api/listRecentProjects", &json!({}), flags)?;
     /*
      * CDXC:StateSync 2026-09-01:
@@ -76,9 +77,11 @@ pub fn fetch_live_gxserver_session_list_with_caller(
      * still request the full history.
      */
     let include_stopped = should_include_stopped_gxserver_sessions(flags);
+    // `slim`: rows without the texts this list never reads (CDXC:StateSync 2026-12-08 in
+    // server/route_http/slim_payloads.rs); an older gxserver ignores it.
     let sessions_response = call_gxserver_rpc(
         "/api/listSessions",
-        &json!({ "includeStopped": include_stopped }),
+        &json!({ "includeStopped": include_stopped, "slim": true }),
         flags,
     )?;
     let caller_session = sessions_response.get("callerSession").and_then(|caller| {
@@ -115,7 +118,8 @@ pub fn fetch_selector_candidates(selector: &str, flags: &Flags) -> Option<Vec<Va
         .get("sessions")
         .and_then(Value::as_array)
         .filter(|rows| !rows.is_empty())?;
-    let projects_response = call_gxserver_rpc("/api/listProjects", &json!({}), flags).ok()?;
+    let projects_response =
+        call_gxserver_rpc("/api/listProjects", &json!({ "slim": true }), flags).ok()?;
     let sessions_response = json!({ "sessions": rows, "requestId": found.get("requestId") });
     let result =
         cli_session_list_from(flags, &projects_response, None, &sessions_response, None).ok()?;
@@ -197,9 +201,16 @@ fn cli_session_list_from(
             }))
         })
         .collect();
+    // `slim` and, for a summary that sends icons by ref anyway, `iconRefs` (CDXC:StateSync
+    // 2026-12-08 in server/route_http/slim_payloads.rs); an older gxserver ignores both and the
+    // summary swaps the icons itself (icon_refs.rs).
     let presentation_response = call_gxserver_rpc(
         "/api/readPresentationSnapshot",
-        &json!({ "onlySessions": only_sessions }),
+        &json!({
+            "onlySessions": only_sessions,
+            "slim": true,
+            "iconRefs": flags.truthy("iconRefs"),
+        }),
         flags,
     )?;
     let snapshot = presentation_response.get("snapshot");
@@ -244,6 +255,10 @@ fn cli_session_list_from(
         "gitRemoteOriginUrl",
     );
     // CDXC:RemoteMachines 2026-11-09 WHY: the phone's Project list merges one computer's copies of a repository at the same folder inside it, as gx-core sidebar_view/merged.rs does (#461 keys a subfolder apart), so the repository root the same probe keeps is folded in too.
+    let project_git_providers = presentation_project_field_map(
+        snapshot.and_then(|snapshot| snapshot.get("projects")),
+        "gitProvider",
+    );
     let project_git_roots = presentation_project_field_map(
         snapshot.and_then(|snapshot| snapshot.get("projects")),
         "gitRepositoryRootPath",
@@ -251,6 +266,8 @@ fn cli_session_list_from(
     // CDXC:WorkMode 2026-10-24 WHY: whether Issues Workflow is on for a project, its Linear and GitHub parts and its primary tracker are worked out from what gxserver's background passes keep in memory (its Linear key, `gh auth status`), which this separate process does not have, so they are folded in from the snapshot; the phone picks its Link to rows from them.
     // CDXC:GBots 2026-11-09 WHY: a GBot's look (`gbotsBot`) and the mark that its project is a GBot's folder (`gbotsProject`) come from gxserver's copy of the bots and its GBots switch state, which this process does not hold, so they are folded in the same way; the phone draws GBots under Chief of Staff and keeps their projects out of its projects list from them.
     let project_work_fields: Vec<(&str, HashMap<String, &Value>)> = [
+        // The icon's content ref when gxserver sent refs (`iconRefs` above).
+        "discoveredIconRef",
         "workMode",
         "workLinear",
         "workGithubOff",
@@ -298,6 +315,12 @@ fn cli_session_list_from(
                             .and_then(|project_id| project_git_remotes.get(project_id))
                         {
                             map.insert("gitRemoteOriginUrl".to_string(), (*origin).clone());
+                        }
+                        if let Some(provider) = project_id
+                            .as_ref()
+                            .and_then(|project_id| project_git_providers.get(project_id))
+                        {
+                            map.insert("gitProvider".to_string(), (*provider).clone());
                         }
                         if let Some(root) = project_id
                             .as_ref()
@@ -397,6 +420,13 @@ fn cli_session_list_from(
         &mut result,
         "extensionPanels",
         snapshot.and_then(|snapshot| snapshot.get("extensionPanels")),
+    );
+    // Script extensions' chat actions and slots ride the same way; absent while none is on, and
+    // older phones ignore the key like extensionPanels.
+    insert_present(
+        &mut result,
+        "chatExtensions",
+        snapshot.and_then(|snapshot| snapshot.get("chatExtensions")),
     );
     /*
      * CDXC:StateSync 2026-07-29-00:00:

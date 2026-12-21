@@ -12,7 +12,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// Dialog title (16px/400, line-height 1.3) and description (13px muted, line-height 1.55), 6px apart.
+/// Dialog title (`UI_TEXT_TITLE`, line-height 1.3) and description (`UI_TEXT_BODY` muted, line-height
+/// 1.55), 6px apart.
 pub(crate) fn modal_header(
     p: &ModalPalette,
     title: impl Into<SharedString>,
@@ -23,16 +24,18 @@ pub(crate) fn modal_header(
         .gap(px(6.0))
         .child(
             div()
-                .text_size(px(16.0))
-                .line_height(px(20.8))
+                .text_size(px(super::UI_TEXT_TITLE))
+                .line_height(px(19.5))
                 .child(tr_text(title)),
         )
         .children(description.map(|description| {
             div()
-                .text_size(px(13.0))
+                .text_size(px(super::UI_TEXT_BODY))
                 .line_height(px(20.15))
                 .text_color(hsla(p.muted))
-                .child(tr_text(description))
+                .child(crate::app::screenshot_mode::masked_string(
+                    tr_text(description).to_string(),
+                ))
         }))
         .into_any_element()
 }
@@ -53,7 +56,9 @@ pub(crate) fn modal_hint(p: &ModalPalette, text: impl Into<SharedString>) -> Div
         .text_size(px(12.0))
         .line_height(px(17.4))
         .text_color(hsla(p.muted))
-        .child(tr_text(text))
+        .child(crate::app::screenshot_mode::masked_string(
+            tr_text(text).to_string(),
+        ))
 }
 
 /// `.export-transcript-error` and friends: 12px destructive copy, line-height 1.5.
@@ -62,11 +67,15 @@ pub(crate) fn modal_error(p: &ModalPalette, text: impl Into<SharedString>) -> An
         .text_size(px(12.0))
         .line_height(px(18.0))
         .text_color(hsla(p.destructive))
-        .child(tr_text(text))
+        // An error carries a server's reason, which can name a path, a host or a key.
+        .child(crate::app::screenshot_mode::masked_string(
+            tr_text(text).to_string(),
+        ))
         .into_any_element()
 }
 
-/// A section panel (`--gx-modal-panel`, hairline border, 12px radius), contents supplied by the caller.
+/// A section panel (`--gx-modal-panel`, hairline border, the panel corner), contents supplied by the
+/// caller: the one boxed look inside a dialog.
 pub(crate) fn modal_panel(p: &ModalPalette) -> Div {
     v_flex()
         .w_full()
@@ -77,13 +86,14 @@ pub(crate) fn modal_panel(p: &ModalPalette) -> Div {
         .overflow_hidden()
 }
 
-/// A raised control box (`--gx-modal-raised`, hairline border, 8px radius).
+/// A raised box (`--gx-modal-raised`, the small corner) for a path or a command inside a panel.
+///
+/// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Borders: one look for picked, filled and
+/// boxed?" on the UI consistency page ("Panels in dialogs: some bordered, some boxed twice, most flat
+/// → one panel"): only `modal_panel` draws a box's outline; a box inside it is a fill with no border,
+/// so nothing reads as boxed twice.
 pub(crate) fn modal_raised_box(p: &ModalPalette) -> Div {
-    div()
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(p.hairline))
-        .bg(hsla(p.raised))
+    div().rounded(px(MODAL_RADIUS_CONTROL)).bg(hsla(p.raised))
 }
 
 /// The row inside a panel list: 9px 12px padding, label 13px/500 and 12px muted description, control on the right.
@@ -120,7 +130,9 @@ pub(crate) fn modal_panel_row(
                         .text_size(px(12.0))
                         .line_height(px(17.14))
                         .text_color(hsla(p.muted))
-                        .child(tr_text(description))
+                        .child(crate::app::screenshot_mode::masked_string(
+                            tr_text(description).to_string(),
+                        ))
                 })),
         )
         .child(control)
@@ -260,7 +272,7 @@ pub(crate) fn switch_on_thumb(light: bool) -> Rgba {
 /// The faint wash a switch row shows while the pointer is over it: the foreground at 4%, so it is
 /// a light veil on a dark surface and a dark one on a light surface, never a solid fill.
 pub(crate) fn switch_row_wash(foreground: Rgba) -> Rgba {
-    rgba_of(foreground, 0.04)
+    ui_hover_wash(foreground)
 }
 
 /// Makes a row that holds a switch toggle from a click anywhere on it, not only on the switch.
@@ -305,15 +317,7 @@ pub(crate) trait SwitchRowExt:
         };
         row.focusable()
             .tab_stop(true)
-            .focus_visible(move |this| {
-                this.bg(hsla(wash)).shadow(vec![gpui::BoxShadow {
-                    color: hsla(ring),
-                    offset: gpui::point(px(0.0), px(0.0)),
-                    blur_radius: px(0.0),
-                    spread_radius: px(2.0),
-                    inset: true,
-                }])
-            })
+            .focus_visible(move |this| this.bg(hsla(wash)).shadow(super::ui_focus_ring_inset(ring)))
             .on_key_down(|event: &gpui::KeyDownEvent, _window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space")
                     && !event.keystroke.modifiers.modified()
@@ -512,17 +516,15 @@ fn modal_action_button_bound(
             }
         })
         .when_some(focus.filter(|_| !disabled), |this, (focus, _)| {
-            // The ring stays on the edge (the border plus an inset line): an outer shadow shows
-            // through the neutral fill, which made a focused Deny look like the primary button.
+            // CDXC:DesignSystem 2026-12-09 DECISION: User picked "Focus rings" on the UI consistency
+            // page: a focused button wears the one ring (3 px of the ring colour at 20% plus a border
+            // in it), inside the edge because the neutral fill is see-through. It shows only after
+            // keyboard use (`focus_visible`), so the Deny a dialog focuses when it opens is not
+            // outlined, which is what made it look like the primary button.
             let ring = p.focus_border;
-            this.track_focus(&focus).focus(move |this| {
-                this.border_color(hsla(ring)).shadow(vec![gpui::BoxShadow {
-                    color: hsla(ring),
-                    offset: gpui::point(px(0.0), px(0.0)),
-                    blur_radius: px(0.0),
-                    spread_radius: px(1.0),
-                    inset: true,
-                }])
+            this.track_focus(&focus).focus_visible(move |this| {
+                this.border_color(hsla(ring))
+                    .shadow(super::ui_focus_ring_inset(ring))
             })
         })
         .children(leading)
@@ -675,7 +677,7 @@ pub(crate) fn select_menu_opens_upward(
 }
 
 /// The shadcn input skin the modals use: raised background, hairline border
-/// (white or #525252 when focused), 8px radius, 32px tall, 14px text. Wraps a
+/// (the muted text colour when focused, no ring: CDXC:DesignSystem 2026-12-11 on `ui_focus_ring`), 8px radius, 32px tall, 14px text. Wraps a
 /// gpui-component `Input`, whose window root must be a gpui-component `Root`.
 pub(crate) fn modal_text_input(
     p: &ModalPalette,
@@ -694,7 +696,7 @@ pub(crate) fn modal_text_input(
         .items_center()
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
+        .border_color(hsla(if focused { p.muted } else { p.hairline }))
         .bg(hsla(p.raised))
         .when(disabled, |this| this.opacity(0.5))
         .child(
@@ -756,7 +758,7 @@ pub(crate) fn modal_text_area_with_paste(
         .py(px(12.0))
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
+        .border_color(hsla(if focused { p.muted } else { p.hairline }))
         .bg(hsla(p.raised))
         .when(disabled, |this| this.opacity(0.5))
         .child(
@@ -785,11 +787,75 @@ pub(crate) fn modal_text_area_with_paste(
         .into_any_element()
 }
 
-/// A pairing's three words, side by side in raised boxes, as the biggest thing on screen: the one
-/// drawing of them on the computer, for the Connect a phone window, the approval notice and the
-/// waiting row in Settings > Remote (CDXC:RemotePairing 2026-11-10 in
-/// window/connect_device_modal.rs). `compact` is the Settings row's smaller size.
+/// A pairing's 4-character PIN, drawn as four crisp monospace tiles side by side (W593,
+/// user choice 2026-12-17: 4-character uppercase alphanumeric PIN instead of word codes).
+/// Broadcast mode masks each tile with a dot, matching [`pairing_words`].
+pub(crate) fn pairing_pin(p: &ModalPalette, pin: &str, compact: bool) -> AnyElement {
+    let hidden = crate::app::screenshot_mode::screenshot_mode_on();
+    let (width, height, size, line, gap) = if compact {
+        (44.0, 42.0, 20.0, 24.0, 8.0)
+    } else {
+        (64.0, 64.0, 28.0, 34.0, 10.0)
+    };
+    let chars: Vec<String> = pin
+        .trim()
+        .chars()
+        .map(|ch| {
+            if hidden {
+                "•".to_string()
+            } else {
+                ch.to_string()
+            }
+        })
+        .collect();
+    h_flex()
+        .w_full()
+        .justify_center()
+        .gap(px(gap))
+        .children(chars.into_iter().map(|ch| {
+            div()
+                .w(px(width))
+                .h(px(height))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(MODAL_RADIUS_CONTROL))
+                .border_1()
+                .border_color(hsla(p.hairline))
+                .bg(hsla(p.raised))
+                .font_family(MODAL_MONO_FONT)
+                .text_size(px(size))
+                .line_height(px(line))
+                .font_weight(FontWeight::BOLD)
+                .text_color(hsla(p.foreground))
+                .child(ch)
+        }))
+        .into_any_element()
+}
+
+/// Draws the pairing verification code: 4-character PIN tiles when present, falling back to the
+/// legacy three-word boxes only for older gxservers or un-updated 11.2.1 phones.
+pub(crate) fn pairing_code_boxes(
+    p: &ModalPalette,
+    pin: Option<&str>,
+    words: &[String],
+    compact: bool,
+) -> AnyElement {
+    if let Some(pin) = pin.map(str::trim).filter(|pin| !pin.is_empty()) {
+        return pairing_pin(p, pin, compact);
+    }
+    pairing_words(p, words, compact)
+}
+
+/// A pairing's three words, side by side in raised boxes, kept as fallback for older gxservers and
+/// un-updated 11.2.1 phones. `compact` is the Settings row's smaller size.
+///
+/// CDXC:ScreenshotMode 2026-12-16 WHY: the plan's inventory lists the three pairing words among
+/// what leaks on a stream, and OrcDev's answer for seeing a hidden value is "Turn Broadcast mode
+/// off. No hover or click reveal.", so while it is on each box shows dots; to compare the words,
+/// the user turns Broadcast mode off.
 pub(crate) fn pairing_words(p: &ModalPalette, words: &[String], compact: bool) -> AnyElement {
+    let hidden = crate::app::screenshot_mode::screenshot_mode_on();
     let (height, size, line) = if compact {
         (40.0, 17.0, 22.0)
     } else {
@@ -816,9 +882,26 @@ pub(crate) fn pairing_words(p: &ModalPalette, words: &[String], compact: bool) -
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hsla(p.foreground))
                 .overflow_hidden()
-                .child(word.clone())
+                .child(if hidden {
+                    "•••••".to_string()
+                } else {
+                    word.clone()
+                })
         }))
         .into_any_element()
+}
+
+/// The one line under the PIN (or legacy words) wherever it shows.
+pub(crate) fn pairing_check_sentence(phone: bool, has_pin: bool) -> String {
+    if has_pin {
+        if phone {
+            "Approve only if your phone shows the same PIN.".to_string()
+        } else {
+            "Approve only if that computer shows the same PIN.".to_string()
+        }
+    } else {
+        pairing_words_sentence(phone)
+    }
 }
 
 /// The one line under the words wherever they show (CDXC:Security 2026-11-17 DECISION in
@@ -852,6 +935,13 @@ pub(crate) fn this_computer_place() -> &'static str {
 /// "Let m7-arch connect to this Mac?".
 pub(crate) fn pairing_question_named(phone: bool, name: &str) -> String {
     let place = this_computer_place();
+    // A device's name is the owner's ("Jordan's iPhone"): Broadcast mode leaves it out
+    // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+    let name = if crate::app::screenshot_mode::screenshot_mode_on() {
+        if phone { "this phone" } else { "this computer" }
+    } else {
+        name
+    };
     if phone {
         format!("Add {name} to {place}?")
     } else {

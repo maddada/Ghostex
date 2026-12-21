@@ -357,6 +357,11 @@ impl GhostexGpuiApp {
         let Some(request) = plan_close_request(&self.gx_store.core, message) else {
             return false;
         };
+        if ghostex_gx_core::is_pending_session_id(&request.session.session_id) {
+            self.gx_store_close_pending_session_from_sidebar(&request.session, cx);
+            return true;
+        }
+        self.gx_store_untrack_untouched_draft(&request.session);
         let restorable = session_is_restorable_on_close(&self.gx_store.core, &request.session);
         self.gx_store.sidebar_lifecycle.closes += 1;
         self.gx_store_run_close_follow_ups(close_optimistic_follow_ups(&request), cx);
@@ -446,6 +451,10 @@ impl GhostexGpuiApp {
         }
         if moved {
             self.gx_store_update_sidebar_list(cx);
+            #[cfg(not(ghostex_web))]
+            if focus_target.is_none() {
+                self.gx_store_publish_workspace_focus(cx);
+            }
         }
         if let Some(session) = focus_target {
             self.gx_store_focus_local_workspace_session(&session, cx);

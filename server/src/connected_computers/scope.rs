@@ -12,6 +12,7 @@
 pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // Reads: the session list, projects, agent types, the presentation the report checker reads.
     "/api/health/server",
+    super::probe::ENDPOINT,
     "/api/listProjects",
     "/api/listRecentProjects",
     "/api/listSessions",
@@ -22,6 +23,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // `ghostex agents send --main-coordinator --computer <name>` finds that computer's main
     // coordinator of a project here (coordinators/main_coordinator.rs); ids, titles and goals.
     "/api/listCoordinators",
+    // `ghostex coordinator resolve <coordinator there>` asks first which of its threads are
+    // running, since closing it stops them (GitHub #1554); ids, titles and states.
+    "/api/readCoordinatorRunningThreads",
     "/api/readSessionChat",
     "/api/readSessionChatQueue",
     "/api/readSessionText",
@@ -62,6 +66,14 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     "/api/dismissCoordinatorsV2Notice",
     "/api/openCoordinatorsV2NumbersPage",
     "/api/convertCoordinatorToV2",
+    "/api/importCoordinatorWork",
+    // GitHub #1604: stable role addresses, verified resumable handoffs, explicit title-only
+    // remote session rename (authorized via relay headers/thread scope), and safe cleanup preview
+    // (cleanupGrants stays strictly local-only so remote peers never mint owner grants).
+    "/api/roleAddresses",
+    "/api/roleHandoff",
+    "/api/renameRemoteSession",
+    "/api/cleanup",
     // `ghostex agent-hooks status|install|uninstall --computer <name>`: Ghostex's own session
     // resume hooks on that computer, which a headless one has no other way to get (issue #431,
     // CDXC:AgentHooks 2026-11-07 FIX in agent_hooks/peer_start.rs).
@@ -84,6 +96,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // That coordinator's gxserver reads the thread's card and wait here; this computer answers only
     // for a session a coordinator on the calling computer started (coordinators/remote_relay.rs).
     "/api/readRemoteThreadWait",
+    // Repoints `remoteCoordinatorThreadOf` on a session here when its coordinator computer moves
+    // the remote thread link to another coordinator on that same computer. Never relayed.
+    "/api/repointRemoteCoordinatorThread",
     // `ghostex coordinator note` from a thread there, sent by that computer's gxserver for the
     // thread itself (server/coordinator_remote_note.rs) and taken here only for a thread a
     // coordinator here started on that very computer. Never relayed (relay.rs `relay_forwards`).
@@ -94,6 +109,12 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // A GBot's chat there reading its brief and keeping its memory here (gbots/computer/home.rs).
     // Only gxserver itself sends it: the relay never forwards it (relay.rs `relay_forwards`).
     "/api/gbotsRemote",
+    // The main computer for connectors serving this computer's agents' connector calls
+    // (connectors/main_computer/). Only gxserver itself sends it: the relay never forwards it.
+    "/api/connectorsRemote",
+    // The main computer for Media Gen serving keys, defaults, generations, and the unified gallery
+    // (media/main_computer/). Only gxserver itself sends it: the relay never forwards it.
+    "/api/mediaRemote",
     // Settings sync: one exchange trades both computers' synced settings (server/src/settings_sync/).
     "/api/settingsSyncExchange",
     // CDXC:ProjectStatus 2026-11-15: `ghostex project status` reads a project's checkout there
@@ -114,10 +135,60 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // CDXC:Extensions 2026-12-04 DECISION:
     // User decision Q453 ("Keep --computer, add the owner check"): a linked computer may switch CLIProxyAPI and GBots here through --computer, only when relayed from its owner. `ghostex extensions builtin <id> [on|off] --computer <name>`: anyone the relay lets through reads the switches; a `set` changes one only when the relay vouches it came from the user there and the owner's app connected that computer here (`app_connected` in registry.rs, `may_switch_with` in machine_extensions.rs). A server link from `ghostex computers add` is refused: its card only asked to link the two computers' agents.
     crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT,
+    // `ghostex accounts hub setup --computer <name>`: sets up or takes over a CLIProxyAPI hub
+    // there, under the same owner check as the switches above (accounts/hub/setup/).
+    crate::accounts::hub::setup::ENDPOINT,
+    // CDXC:RemoteScreen 2026-12-14: `ghostex screen enable|disable --computer <name>` flips Remote
+    // screen here under the same owner check as the built-in extension switches above
+    // (remote_screen/switch.rs); anyone the relay lets through only reads it.
+    crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT,
+    // CDXC:Storage 2026-12-16: the Storage page shows each of the user's computers, through its
+    // relay (storage_extension/http.rs). Reads and scans are open; a removal, a real cleanup or a
+    // scanner install from here needs the owner's signed approval (`storageFromAnotherComputer`).
+    ghostex_gx_protocol::storage_component::STORAGE_STATE_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_SCAN_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_GHOSTEX_SPACE_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_REMOVE_ENDPOINT,
+    ghostex_gx_protocol::storage_component::STORAGE_CLEAN_UP_ENDPOINT,
 ];
 
 pub(crate) fn is_peer_allowed(path: &str) -> bool {
     PEER_ALLOWED_ENDPOINTS.contains(&path)
+}
+
+// CDXC:Coordinators 2026-12-21 WHY: The v1 Suggestion reply and v2 Work cards
+// share coordinatorBoard with commands and board administration. Keep it off the
+// agent list. Only a verified user click may travel with the relay's own mark.
+pub(crate) const BOARD_ENDPOINT: &str = "/api/coordinatorBoard";
+pub(super) const BOARD_USER_HEADER: &str = "x-ghostex-relayed-board-user";
+
+pub(crate) fn marked_board_request(path: &str, headers: &axum::http::HeaderMap) -> bool {
+    path == BOARD_ENDPOINT
+        && headers
+            .get(BOARD_USER_HEADER)
+            .is_some_and(|v| v.as_bytes() == b"1")
+}
+
+pub(crate) fn board_action(body: &serde_json::Value) -> bool {
+    matches!(
+        body.pointer("/params/op")
+            .and_then(serde_json::Value::as_str),
+        Some(
+            "reply"
+                | "do"
+                | "answer"
+                | "cancel"
+                | "seen"
+                | "restore"
+                | "done"
+                | "drop"
+                | "snooze"
+                | "unsnooze"
+                | "move"
+                | "tag"
+                | "beingBuiltDrop"
+        )
+    )
 }
 
 #[cfg(test)]

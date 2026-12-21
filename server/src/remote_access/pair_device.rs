@@ -8,8 +8,8 @@ use ghostex_gx_protocol::approval::{
     SensitiveAction,
 };
 use ghostex_gx_protocol::pairing::{
-    device_token_renew_payload, pairing_match_words, pairing_status_payload, pairing_words_input,
-    DeviceKey, PairingStatus, DEVICE_KEY_ALGORITHM,
+    device_token_renew_payload, pairing_match_pin, pairing_match_words, pairing_pin_input,
+    pairing_status_payload, pairing_words_input, DeviceKey, PairingStatus, DEVICE_KEY_ALGORITHM,
 };
 use rusqlite::Connection;
 use serde::Deserialize;
@@ -61,8 +61,16 @@ Pending entry with words that match no phone in the owner's hand, and nothing el
 SEE-ALSO: packages/gx-protocol/src/pairing.rs (words and signed payloads),
 apps/mobile/app/src/machines/pairing.ts (the phone's side).
 */
-pub const PAIR_DEVICE_ATTEMPT_LIMIT: usize = 5;
-pub const PAIR_DEVICE_ATTEMPT_WINDOW: Duration = Duration::from_secs(60);
+/*
+CDXC:Security 2026-12-17 DECISION:
+User (W593, Q1837 "4 letters + numbers (K7M4, no 0/O/1/I/L)"): replace word codes with 4-char
+unambiguous alphanumeric PINs paired with tighter server protections: 3-minute expiry, max 3
+attempts per 15 minutes, and 15-minute lockout after 3 denials/failures.
+*/
+pub const PAIR_DEVICE_ATTEMPT_LIMIT: usize = 3;
+pub const PAIR_DEVICE_ATTEMPT_WINDOW: Duration = Duration::from_secs(15 * 60);
+pub const PAIR_DEVICE_LOCKOUT_THRESHOLD: usize = 3;
+pub const PAIR_DEVICE_LOCKOUT_DURATION: Duration = Duration::from_secs(15 * 60);
 
 /// Error code the client detects as "this code has expired" (it matches on
 /// the substring `expired`), returned for an unknown, used, or expired secret.
@@ -93,14 +101,41 @@ const DEVICE_NAME_MAX_CHARS: usize = 80;
 const PLATFORM_MAX_CHARS: usize = 32;
 
 static PAIR_DEVICE_ATTEMPTS: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+static PAIR_DEVICE_FAILURES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+static PAIR_DEVICE_LOCKED_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// Forgets the attempts so far: tests that pair several phones run past the per-minute limit.
+/// Records a failed pairing attempt (bad/expired secret) or a denied pairing approval.
+/// Three failures/denials within 15 minutes trigger a 15-minute pairing lockout (Q1837).
+pub fn record_pair_device_failure_or_denial() {
+    let now = Instant::now();
+    let mut failures = PAIR_DEVICE_FAILURES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    failures.retain(|at| now.duration_since(*at) < PAIR_DEVICE_ATTEMPT_WINDOW);
+    failures.push(now);
+    if failures.len() >= PAIR_DEVICE_LOCKOUT_THRESHOLD {
+        *PAIR_DEVICE_LOCKED_UNTIL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(now + PAIR_DEVICE_LOCKOUT_DURATION);
+        failures.clear();
+    }
+}
+
+/// Forgets the attempts and lockouts so far: tests that pair several phones run past the limit.
 #[cfg(test)]
 pub(crate) fn forget_pair_device_attempts() {
     PAIR_DEVICE_ATTEMPTS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clear();
+    PAIR_DEVICE_FAILURES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    *PAIR_DEVICE_LOCKED_UNTIL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
 /// A phone's approver key (its Face ID / fingerprint-locked key, GitHub #495 Phase 2), sent with
@@ -137,6 +172,10 @@ pub struct PairDeviceParams {
     /// server id. Phones never send it, and a phone's is dropped.
     #[serde(default)]
     pub server_link: Option<ServerLinkAsk>,
+    /// True when the calling phone or computer displays 4-character match PINs (CDXC:Security
+    /// 2026-12-17, Q1837). Legacy 11.2.1+ phones omit this and continue using match words.
+    #[serde(default)]
+    pub supports_pin: bool,
 }
 
 /// What a computer asking for a server link says about itself.
@@ -167,6 +206,7 @@ pub enum PairingDeviceKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairingStarted {
     pub pending_id: String,
+    pub pin: String,
     pub words: Vec<String>,
     pub expires_at_ms: u64,
     pub user: String,
@@ -196,7 +236,7 @@ pub enum PairDeviceError {
     ApprovalDeclined,
     /// The tailcat key the request names belongs to another paired device (another device key):
     /// the request cannot be that device (`paired_devices::tailcat_key_held_by_another_device`).
-    /// `name` and `paired` (the day, as Settings > Remote words it) say which entry holds it, so
+    /// `name` and `paired` (the day, as Settings > Devices words it) say which entry holds it, so
     /// the user removes the right one. Only a caller that spent a valid code gets this far.
     KeyHeldByAnotherDevice {
         name: String,
@@ -306,6 +346,7 @@ pub fn parse_pair_device_params(body: &Value) -> Result<PairDeviceParams, PairDe
             PairingDeviceKind::Phone => params.approver_key,
             PairingDeviceKind::Computer => None,
         },
+        supports_pin: params.supports_pin,
     })
 }
 
@@ -353,13 +394,19 @@ fn waiting_for_approval(pairing_runtime: &RemotePairingRuntime, security: &Secur
         .count()
 }
 
-/// The three match words for a QR's nonce and a phone's device key.
+/// The three legacy match words for a QR's nonce and a phone's device key (11.2.1+ phones).
 pub fn match_words(nonce: &str, device_public_key: &str) -> Vec<String> {
     let digest = Sha256::digest(pairing_words_input(nonce, device_public_key));
     pairing_match_words(&digest)
         .into_iter()
         .map(str::to_string)
         .collect()
+}
+
+/// The 4-character alphanumeric match PIN for a nonce and a device public key (Q1837).
+pub fn match_pin(nonce: &str, device_public_key: &str) -> String {
+    let digest = Sha256::digest(pairing_pin_input(nonce, device_public_key));
+    pairing_match_pin(&digest)
 }
 
 /// Checks a device key's ASN.1 DER P-256 signature (base64) over `payload`.
@@ -387,10 +434,17 @@ fn approval_action(
     params: &PairDeviceParams,
     key_id: &str,
     fingerprint: &str,
+    pin: &str,
     words: &[String],
     approver_key_id: Option<&str>,
     over_ssh: bool,
 ) -> ActionRequest {
+    let use_pin = params.supports_pin;
+    let check_phrase = if use_pin {
+        format!("PIN: {pin}")
+    } else {
+        format!("the same three words: {}", words.join(" · "))
+    };
     // The name is the device's own; say so, since gxserver didn't write it.
     let (summary, detail) = match params.kind {
         PairingDeviceKind::Phone if over_ssh => (
@@ -405,13 +459,11 @@ fn approval_action(
             ),
             if params.tailcat_client_key.is_some() {
                 format!(
-                    "Approve only if the phone shows the same three words: {}. It already works here through its own SSH login; approving also lets it connect through Easy Connect from any network when Tailscale is off, until you remove it in Settings › Remote.",
-                    words.join(" · ")
+                    "Approve only if the phone shows {check_phrase}. It already works here through its own SSH login; approving also lets it connect through Easy Connect from any network when Tailscale is off, until you remove it in Settings › Devices."
                 )
             } else {
                 format!(
-                    "Approve only if the phone shows the same three words: {}. It already works here through its own SSH login (reading, replying, Stop and typing); approving also lets it approve requests with Face ID and answer secret requests, until you remove it in Settings › Remote.",
-                    words.join(" · ")
+                    "Approve only if the phone shows {check_phrase}. It already works here through its own SSH login (reading, replying, Stop and typing); approving also lets it approve requests with Face ID and answer secret requests, until you remove it in Settings › Devices."
                 )
             },
         ),
@@ -421,8 +473,7 @@ fn approval_action(
                 params.platform, params.device_name
             ),
             format!(
-                "Approve only if the phone shows the same three words: {}. Approving lets it use this computer's Ghostex and sign in over SSH until you remove it.",
-                words.join(" · ")
+                "Approve only if the phone shows {check_phrase}. Approving lets it use this computer's Ghostex and sign in over SSH until you remove it."
             ),
         ),
         PairingDeviceKind::Computer if params.server_link.is_some() => (
@@ -431,8 +482,7 @@ fn approval_action(
                 params.platform, params.device_name
             ),
             format!(
-                "Approve only if that computer shows the same three words: {}. Approving lets it reach this computer through Easy Connect and lets the agents on it start, message and read agents here (a server link), and the two computers keep your synced settings the same (Settings › Sync); it gets no sign-in to this computer. {}{}. It stays until you remove it in Settings › Remote.",
-                words.join(" · "),
+                "Approve only if that computer shows {check_phrase}. Approving lets it reach this computer through Easy Connect and lets the agents on it start, message and read agents here (a server link), and the two computers keep your synced settings the same (Settings › Sync); it gets no sign-in to this computer. {}{}. It stays until you remove it in Settings › Devices.",
                 ghostex_gx_protocol::plain_ask::SERVER_LINK_SERVER_ID,
                 params.server_link.as_ref().map(|link| link.server_id.as_str()).unwrap_or_default()
             ),
@@ -444,22 +494,21 @@ fn approval_action(
             ),
             if params.ssh_public_key.trim().is_empty() {
                 format!(
-                    "Approve only if that computer shows the same three words: {}. Approving lets its Easy Connect tunnel reach this computer; it still needs this computer's SSH login to sign in.",
-                    words.join(" · ")
+                    "Approve only if that computer shows {check_phrase}. Approving lets its Easy Connect tunnel reach this computer; it still needs this computer's SSH login to sign in."
                 )
             } else {
                 format!(
-                    "Approve only if that computer shows the same three words: {}. Approving lets it open your chats and terminals here through Easy Connect, signing in with its own key, until you remove it in Settings › Remote.",
-                    words.join(" · ")
+                    "Approve only if that computer shows {check_phrase}. Approving lets it open your chats and terminals here through Easy Connect, signing in with its own key, until you remove it in Settings › Devices."
                 )
             },
         ),
     };
     // The same device asking again (a new QR scan, or Ask again) replaces its waiting request.
-    ActionRequest::new(SensitiveAction::PairingApproveDevice, summary)
+    let mut req = ActionRequest::new(SensitiveAction::PairingApproveDevice, summary)
         .target(pending_id)
         .replaces(format!("device:{key_id}"))
         .detail(detail)
+        .pending_ttl(crate::security::PAIRING_PENDING_TTL_MS)
         .params(json!({
             "pendingId": pending_id,
             "kind": match params.kind {
@@ -472,12 +521,17 @@ fn approval_action(
             "sshKeyFingerprint": fingerprint,
             "tailcatClientKey": params.tailcat_client_key,
             "approverKeyId": approver_key_id,
+            "pin": pin,
             "words": words,
             "overSsh": over_ssh,
             // What the owner approves includes the link and the server id it is pinned to
             // (CDXC:ServerLinks 2026-12-05 in server_links.rs), so a plain pairing can't become one.
             "serverLink": params.server_link.as_ref().map(|link| link.server_id.clone()),
-        }))
+        }));
+    if use_pin {
+        req = req.pin(pin);
+    }
+    req
 }
 
 /// `/api/pairDevice`: consumes the QR's secret and makes the phone Pending.
@@ -558,9 +612,13 @@ pub fn begin_pairing(
     let spent_bound_code =
         match pairing_runtime.take_bound_secret(&secret_hash, &device_key.public_key, now_ms()) {
             super::pairing_code::BoundSecret::Spent => true,
-            super::pairing_code::BoundSecret::OtherKey => return Err(PairDeviceError::CodeExpired),
+            super::pairing_code::BoundSecret::OtherKey => {
+                record_pair_device_failure_or_denial();
+                return Err(PairDeviceError::CodeExpired);
+            }
             super::pairing_code::BoundSecret::NotBound => {
                 if !repository.consume_valid_secret(&secret_hash, &now_iso())? {
+                    record_pair_device_failure_or_denial();
                     return Err(PairDeviceError::CodeExpired);
                 }
                 pairing_runtime.forget_secret();
@@ -604,6 +662,7 @@ pub fn begin_pairing(
     }
 
     let pending_id = format!("pd_{}", uuid::Uuid::new_v4().simple());
+    let pin = match_pin(&params.secret, &device_key.public_key);
     let words = match_words(&params.secret, &device_key.public_key);
     let key_id = approver_key_id(&device_key_bytes);
     let mut action = approval_action(
@@ -611,6 +670,7 @@ pub fn begin_pairing(
         &params,
         &key_id,
         &fingerprint,
+        &pin,
         &words,
         approver_key.as_ref().map(|key| key.key_id.as_str()),
         false,
@@ -700,6 +760,7 @@ pub fn begin_pairing(
                 key_id,
             },
             approver_key,
+            pin: action.pin.clone(),
             words: words.clone(),
             action,
             approval_id: request.id.clone(),
@@ -725,6 +786,7 @@ pub fn begin_pairing(
     let identity = read_remote_access_identity()?;
     Ok(PairingStarted {
         pending_id,
+        pin,
         words,
         expires_at_ms: request.expires_at_ms,
         user: identity.username,
@@ -831,9 +893,13 @@ pub fn begin_ssh_pairing(
                 .is_some_and(|request| request.status == ApprovalStatus::Pending);
             if still_waiting && !pending.nonce.is_empty() {
                 let identity = read_remote_access_identity()?;
+                let pin = pending
+                    .pin
+                    .unwrap_or_else(|| match_pin(&pending.nonce, &pending.device_key.public_key));
                 return Ok(SshPairingStarted {
                     started: PairingStarted {
                         pending_id: pending.id,
+                        pin,
                         words: pending.words,
                         expires_at_ms: pending.expires_at_ms,
                         user: identity.username,
@@ -904,6 +970,7 @@ pub fn begin_ssh_pairing(
     rand::Rng::fill_bytes(&mut rand::rng(), &mut nonce_bytes);
     let nonce = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nonce_bytes);
     let pending_id = format!("pd_{}", uuid::Uuid::new_v4().simple());
+    let pin = match_pin(&nonce, &device_key.public_key);
     let words = match_words(&nonce, &device_key.public_key);
     let key_id = approver_key_id(&device_key_bytes);
     let action = approval_action(
@@ -911,6 +978,7 @@ pub fn begin_ssh_pairing(
         &params,
         &key_id,
         &fingerprint,
+        &pin,
         &words,
         approver_key.as_ref().map(|key| key.key_id.as_str()),
         true,
@@ -935,6 +1003,7 @@ pub fn begin_ssh_pairing(
                 key_id,
             },
             approver_key,
+            pin: action.pin.clone(),
             words: words.clone(),
             action,
             approval_id: String::new(),
@@ -947,6 +1016,7 @@ pub fn begin_ssh_pairing(
         return Ok(SshPairingStarted {
             started: PairingStarted {
                 pending_id,
+                pin,
                 words,
                 expires_at_ms,
                 user: identity.username,
@@ -989,6 +1059,7 @@ pub fn begin_ssh_pairing(
                 key_id,
             },
             approver_key,
+            pin: action.pin.clone(),
             words: words.clone(),
             action,
             approval_id: request.id.clone(),
@@ -1002,6 +1073,7 @@ pub fn begin_ssh_pairing(
     Ok(SshPairingStarted {
         started: PairingStarted {
             pending_id,
+            pin,
             words,
             expires_at_ms: request.expires_at_ms,
             user: identity.username,
@@ -1454,7 +1526,7 @@ fn finish_pairing(
                 &pending.device_key.public_key,
             )?;
             // A phone trusted over SSH earlier and now pairing for Easy Connect too: this entry replaces
-            // its SSH-only one, so Settings › Remote lists the phone once.
+            // its SSH-only one, so Settings › Devices lists the phone once.
             if pending.over_ssh && pending.tailcat_client_key.is_some() {
                 for device in super::paired_devices::earlier_ssh_trusts_of_same_device(
                     context.db,
@@ -1593,7 +1665,7 @@ fn finish_pairing(
     );
     let summary = match (&pending.auto_approved, pending.over_ssh) {
         // The notice the owner sees for a pairing nobody clicked (bell, phones, Settings › Security).
-        // Its title in the bell; the phone's name is the row's subtitle. Remove is in Settings › Remote.
+        // Its title in the bell; the phone's name is the row's subtitle. Remove is in Settings › Devices.
         (Some(node), _) => {
             format!("Your phone was added for Easy Connect, from your Tailscale device {node}")
         }
@@ -1840,7 +1912,7 @@ fn log_replaced_pairing_kept(
 }
 
 /// The refusal naming the entry that holds the key (review of finding 6, finding 2): its name and
-/// the day it paired, in the words Settings > Remote uses for it ("today", "yesterday", "Nov 10").
+/// the day it paired, in the words Settings > Devices uses for it ("today", "yesterday", "Nov 10").
 fn key_held_by(holder: &RemotePairedDeviceRecord) -> PairDeviceError {
     PairDeviceError::KeyHeldByAnotherDevice {
         name: holder.name.clone(),
@@ -1848,7 +1920,7 @@ fn key_held_by(holder: &RemotePairedDeviceRecord) -> PairDeviceError {
     }
 }
 
-/// As `format_paired_device_day` in the desktop's Settings > Remote model.
+/// As `format_paired_device_day` in the desktop's Settings > Devices model.
 pub(crate) fn paired_day(iso: &str, now: chrono::DateTime<chrono::Local>) -> String {
     use chrono::Datelike as _;
     let Ok(time) = chrono::DateTime::parse_from_rfc3339(iso) else {
@@ -1865,6 +1937,17 @@ pub(crate) fn paired_day(iso: &str, now: chrono::DateTime<chrono::Local>) -> Str
 
 fn record_pair_device_attempt() -> Result<(), PairDeviceError> {
     let now = Instant::now();
+    {
+        let mut locked_until = PAIR_DEVICE_LOCKED_UNTIL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(until) = *locked_until {
+            if now < until {
+                return Err(PairDeviceError::RateLimited);
+            }
+            *locked_until = None;
+        }
+    }
     let mut attempts = PAIR_DEVICE_ATTEMPTS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

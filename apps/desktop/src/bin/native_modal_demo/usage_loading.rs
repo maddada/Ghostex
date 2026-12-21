@@ -5,7 +5,8 @@
 //! its figures saved 3 hours ago, m7-arch too old to count), `problem` (M7-Desktop didn't answer,
 //! m7-arch too old), `stuck` (no computer could be counted), `all` (every computer counted) or
 //! `limits` (the Limits view with three made-up accounts, from the app's limits.rs) or
-//! `limits-mixed` (seven accounts of mixed heights). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
+//! `limits-mixed` (seven accounts of mixed heights) or `limits-moved` (those seven in an order the
+//! user dragged them into: the least used first). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
 //! opens the top bar's list of computers as if the pointer were over its reading status. Clicks
 //! print what the app would run.
 use std::collections::BTreeSet;
@@ -20,6 +21,8 @@ mod data;
 mod limits;
 #[path = "../../app/window/usage_window/limits_accounts.rs"]
 mod limits_accounts;
+#[path = "../../app/window/usage_window/limits_drag.rs"]
+mod limits_drag;
 #[path = "../../app/window/usage_window/limits_resets.rs"]
 mod limits_resets;
 #[path = "../../app/window/usage_window/render.rs"]
@@ -65,6 +68,7 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) prices: Option<PricesEditor>,
     pub(crate) hovered_bucket: Option<usize>,
     pub(crate) accounts: Vec<Value>,
+    pub(crate) limits_order: Option<Vec<String>>,
     pub(crate) retrying: BTreeSet<String>,
     pub(crate) resets: limits_resets::ResetState,
     pub(crate) limits_fit: std::rc::Rc<std::cell::Cell<limits::LimitsFit>>,
@@ -217,15 +221,18 @@ fn limits_accounts_fixture() -> Vec<Value> {
             "claude",
             "Personal",
             "Max",
-            json!([grant(
-                "grant_autumn",
-                2,
-                &["five_hour", "seven_day", "seven_day_overage_included"]
-            )]),
+            // GitHub #1656: the week used up, Fable not, and a reset that only covers Fable
+            // (gxserver labels it `scope: "Fable"`) beside one that covers all usage.
             json!([
-                window("sevenDay", 99.0, 604_800, 1_049),
-                fable(100.0, 1_049)
+                json!({"id": "grant_fable", "expiresAt": at(2 * 1_440 + 250),
+                       "clears": ["seven_day_overage_included"], "scope": "Fable"}),
+                grant(
+                    "grant_autumn",
+                    5,
+                    &["five_hour", "seven_day", "seven_day_overage_included"]
+                )
             ]),
+            json!([window("sevenDay", 100.0, 604_800, 1_049), fable(0.0, 1_049)]),
         ),
     ]
 }
@@ -426,9 +433,22 @@ impl UsageWindowRoot {
             hovered_bucket: None,
             accounts: match state {
                 "limits" => limits_accounts_fixture(),
-                "limits-mixed" => mixed_limits_fixture(),
+                "limits-mixed" | "limits-moved" => mixed_limits_fixture(),
                 _ => Vec::new(),
             },
+            // A computer that keeps an order; `limits-moved` has one saved, the reverse of the
+            // closest-to-a-limit order the others open in.
+            limits_order: Some(if state == "limits-moved" {
+                let accounts = mixed_limits_fixture();
+                let rows = limits_accounts::limits_accounts(&accounts);
+                ghostex_gx_chat_core::menus::limits_cards::limits_cards(&rows, saved::now_ms())
+                    .into_iter()
+                    .rev()
+                    .map(|card| card.key)
+                    .collect()
+            } else {
+                Vec::new()
+            }),
             retrying: BTreeSet::new(),
             resets: limits_resets::ResetState::default(),
             limits_fit: Default::default(),
@@ -438,6 +458,23 @@ impl UsageWindowRoot {
     }
 
     fn sync_accounts(&mut self, _cx: &App) {}
+
+    pub(crate) fn cached_or_build_view(&mut self) -> std::rc::Rc<data::View> {
+        std::rc::Rc::new(data::build(
+            &self.computers,
+            &self.chosen_computers,
+            &self.hidden_agents,
+            self.metric,
+        ))
+    }
+
+    /// A card dropped on another: the preview keeps the order and prints what the app would save.
+    pub(crate) fn save_limits_order(&mut self, shown: Vec<String>, cx: &mut Context<Self>) {
+        eprintln!("setLimitsOrder {shown:?}");
+        let saved = self.limits_order.clone().unwrap_or_default();
+        self.limits_order = Some(limits_drag::merged_order(&saved, &shown));
+        cx.notify();
+    }
 
     fn on_key_down(&mut self, _: &KeyDownEvent, _: &mut Window, _: &mut Context<Self>) {}
 
@@ -502,7 +539,7 @@ impl UsageWindowRoot {
         eprintln!("ask {id} again");
     }
 
-    /// The app reads this from Settings > Remote's update state; the preview's older computer has
+    /// The app reads this from Settings > Devices's update state; the preview's older computer has
     /// an update waiting.
     pub(crate) fn update_button(&self, computer: &Computer) -> Option<UpdateButton> {
         (!computer.this_computer).then(|| UpdateButton {

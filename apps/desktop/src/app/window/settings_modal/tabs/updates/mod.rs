@@ -29,8 +29,10 @@
 //! SEE-ALSO: server/src/updates/mod.rs (all of the user's picks), app/updates/mod.rs.
 mod card;
 mod checks;
+mod downloads;
 mod go_back;
 mod release_notes;
+pub(super) mod switch;
 
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
@@ -79,6 +81,8 @@ pub(crate) struct UpdatesTab {
     linux_command_copied: Option<String>,
     /// Checking for updates is open (closed by default, checks.rs).
     checks_open: bool,
+    /// The card whose "Switch, no more passwords" confirmation shows (its id, switch.rs).
+    confirm_switch: Option<String>,
 }
 
 impl SettingsPage for UpdatesTab {
@@ -122,7 +126,8 @@ const THIS_COMPUTER: &str = "local";
 
 /// What Update all runs.
 fn updatable(item: &Value) -> bool {
-    matches!(item["state"].as_str(), Some("available" | "failed")) && item["canUpdate"] == true
+    matches!(item["state"].as_str(), Some("available" | "failed"))
+        && (item["canUpdate"] == true || item["passwordUpdate"] == true)
 }
 
 impl UpdatesTab {
@@ -179,6 +184,7 @@ impl UpdatesTab {
             confirm_go_back: false,
             go_back_copied: false,
             linux_command_copied: None,
+            confirm_switch: None,
             checks_open,
         }
     }
@@ -224,14 +230,18 @@ impl UpdatesTab {
             .as_str()
             .is_some_and(|computer| computer != "local");
         let tab = match item["kind"].as_str() {
-            // Another computer's item is finished on that computer, reached from Settings > Remote.
+            // Another computer's item is finished on that computer, reached from Settings > Devices.
             _ if other_computer => SettingsTabId::Remote,
-            // The Easy Connect helper (server/src/updates/items.rs) lives on Settings > Remote.
+            // The Easy Connect helper (server/src/updates/items.rs) lives on Settings > Devices.
             _ if item["id"] == "easyConnect" => SettingsTabId::Remote,
             Some("extension") => SettingsTabId::Extensions,
             Some("agent") => SettingsTabId::Agents,
             Some("helper") => SettingsTabId::Accounts,
             Some("machine") => SettingsTabId::Remote,
+            // Cua Driver and SpaceO are on Settings > Computer Use (CDXC:Settings 2026-12-09).
+            _ if matches!(item["id"].as_str(), Some("trycua" | "spaceo")) => {
+                SettingsTabId::ComputerUse
+            }
             _ => SettingsTabId::Integrations,
         };
         self.store
@@ -892,6 +902,11 @@ impl Render for UpdatesTab {
             && let Some(fold) = self.checks_fold(&p, window, cx)
         {
             blocks.push(PageBlock::section(checks::CHECKS_SECTION, fold));
+        }
+        if shown_id == THIS_COMPUTER
+            && let Some(section) = self.downloads_section(&p, window, cx)
+        {
+            blocks.push(PageBlock::section(downloads::DOWNLOADS_SECTION, section));
         }
         if shown_id == THIS_COMPUTER
             && let Some(section) = self.go_back_section(&p, payload.as_ref(), cx)

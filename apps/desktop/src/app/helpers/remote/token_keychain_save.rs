@@ -64,6 +64,10 @@ struct Pending {
 struct State {
     /// The newest token of each computer that is not saved yet.
     pending: HashMap<String, Pending>,
+    /// The token currently being written to secure storage for each computer.
+    in_flight: HashMap<String, String>,
+    /// The last token successfully persisted to secure storage for each computer this session.
+    saved: HashMap<String, String>,
     worker_started: bool,
 }
 
@@ -92,9 +96,20 @@ impl TokenSaver {
     }
 
     /// Queues `token` as `machine_id`'s token to save and returns at once.
+    /// Skips redundant secure-storage writes when the exact same token for `machine_id` was
+    /// already persisted (or is already being persisted) this session.
     pub(crate) fn save_soon(self: &Arc<Self>, machine_id: &str, token: &str) {
         let start_worker = {
             let mut state = self.state();
+            if !state.pending.contains_key(machine_id)
+                && (state.saved.get(machine_id).map(String::as_str) == Some(token)
+                    || state.in_flight.get(machine_id).map(String::as_str) == Some(token))
+            {
+                return;
+            }
+            if state.saved.get(machine_id).map(String::as_str) != Some(token) {
+                state.saved.remove(machine_id);
+            }
             state.pending.insert(
                 machine_id.to_string(),
                 Pending {
@@ -125,6 +140,9 @@ impl TokenSaver {
                 .map(|(machine_id, _)| machine_id.clone());
             if let Some(machine_id) = due {
                 if let Some(pending) = state.pending.remove(&machine_id) {
+                    state
+                        .in_flight
+                        .insert(machine_id.clone(), pending.token.clone());
                     return (machine_id, pending);
                 }
             }
@@ -171,14 +189,24 @@ impl TokenSaver {
             answered.store(true, Ordering::SeqCst);
             let tries = pending.failed + 1;
             match outcome {
-                TokenSaveOutcome::Saved => (self.note)(TokenSaveNote::Saved {
-                    machine_id: &machine_id,
-                    took: started.elapsed(),
-                    tries,
-                }),
+                TokenSaveOutcome::Saved => {
+                    {
+                        let mut state = self.state();
+                        state.in_flight.remove(&machine_id);
+                        if !state.pending.contains_key(&machine_id) {
+                            state.saved.insert(machine_id.clone(), pending.token);
+                        }
+                    }
+                    (self.note)(TokenSaveNote::Saved {
+                        machine_id: &machine_id,
+                        took: started.elapsed(),
+                        tries,
+                    });
+                }
                 TokenSaveOutcome::Failed => {
                     let retry_in = {
                         let mut state = self.state();
+                        state.in_flight.remove(&machine_id);
                         // A newer token for this computer is waiting already: that one is saved.
                         if state.pending.contains_key(&machine_id) {
                             None

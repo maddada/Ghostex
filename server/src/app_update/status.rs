@@ -94,6 +94,51 @@ fn settle_failed_install(state: &AppState, record: &mut AppUpdateRecord, message
     write_record(&state.paths, record);
 }
 
+/// What this computer's Ghostex app last said about its updater, for the daily `settings.snapshot`
+/// (telemetry/settings_snapshot.rs), which runs on a blocking worker and cannot ask the app itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KnownAppUpdate {
+    /// A newer Ghostex release is known to be available.
+    pub available: bool,
+    /// That release is a newer major version than the one running (12.x waiting on an 11.x).
+    pub major_behind: bool,
+}
+
+static LAST_KNOWN_APP_UPDATE: std::sync::Mutex<Option<KnownAppUpdate>> =
+    std::sync::Mutex::new(None);
+
+/// The last answer the app gave since gxserver started, or `None` when it has not answered yet.
+pub(crate) fn last_known_app_update() -> Option<KnownAppUpdate> {
+    LAST_KNOWN_APP_UPDATE.lock().ok().and_then(|known| *known)
+}
+
+fn major(version: &str) -> Option<u64> {
+    version
+        .trim()
+        .trim_start_matches('v')
+        .split('.')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Whether `available` is a newer major version than `running`; false when either is unreadable.
+pub(crate) fn is_major_behind(running: &str, available: &str) -> bool {
+    matches!((major(running), major(available)), (Some(running), Some(available)) if available > running)
+}
+
+fn remember_app_update(report: &Map<String, Value>, available_version: Option<&str>) {
+    let running = text(report, "appVersion").unwrap_or_else(|| GXSERVER_VERSION.to_string());
+    let known = KnownAppUpdate {
+        available: available_version.is_some(),
+        major_behind: available_version
+            .is_some_and(|available| is_major_behind(&running, available)),
+    };
+    if let Ok(mut last) = LAST_KNOWN_APP_UPDATE.lock() {
+        *last = Some(known);
+    }
+}
+
 /// The status object: the running version, what the app's updater says, the install in flight and the switch.
 pub(super) fn compose_status(state: &AppState, answer: &AppAnswer) -> Value {
     let mut record = read_settled_record(&state.paths);
@@ -129,6 +174,9 @@ pub(super) fn compose_status(state: &AppState, answer: &AppAnswer) -> Value {
         }
     }
     let available_version = text(report, "availableVersion");
+    if matches!(answer, AppAnswer::Report(_)) {
+        remember_app_update(report, available_version.as_deref());
+    }
     let app_platform = text(report, "platform");
     let linux_update =
         super::linux_install::linux_update(app_platform.as_deref(), available_version.as_deref());

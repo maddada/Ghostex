@@ -52,6 +52,12 @@ mod app {
             pub(crate) use crate::app_scrollbar::*;
         }
     }
+    /// The demo has no settings: Broadcast mode is off (app/screenshot_mode.rs in the app).
+    pub(crate) mod screenshot_mode {
+        pub(crate) fn screenshot_mode_on() -> bool {
+            false
+        }
+    }
 }
 #[path = "../spawn_without_fork.rs"]
 mod spawn_without_fork;
@@ -170,7 +176,7 @@ fn main() {
                             family: "JetBrainsMono Nerd Font".into(),
                             ..TerminalFontConfig::default()
                         },
-                        Box::new(|position, can_copy, window, cx| {
+                        Box::new(|position, can_copy, _link, window, cx| {
                             gpui_component::native_menu::NativeMenu::new()
                                 .menu_with_disabled("Copy", !can_copy, Box::new(terminal_element::TerminalContextMenuCopy))
                                 .menu("Paste", Box::new(terminal_element::TerminalContextMenuPaste))

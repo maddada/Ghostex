@@ -203,8 +203,10 @@ pub(crate) fn refresh_github_reads(reads: &[GithubRead], budget: usize) -> usize
             // No repository at all (the call failed or timed out, GitHub refused it, or the repo
             // is not visible): reading each one alone would fail the same way, one `gh` each.
             let Some(repository) = repository else {
+                let error = github_read_error(answer.as_ref());
                 for read in chunk {
                     note_failed_read(read);
+                    crate::session_links::note_link_read_error(&read.selector, error.clone());
                 }
                 continue;
             };
@@ -255,6 +257,8 @@ pub(crate) fn batch_query(owner: &str, name: &str, reads: &[&GithubRead]) -> Str
             fields.push_str(&format!(
                 "{alias}: pullRequest(number: {}) {{ number state isDraft url title reviewDecision headRefName \
                  baseRefName mergeable reviews {{ totalCount }} comments {{ totalCount }} \
+                 reviewRequests(first: 20) {{ nodes {{ requestedReviewer {{ ... on User {{ login }} \
+                 ... on Team {{ slug }} }} }} }} assignees(first: 20) {{ nodes {{ login }} }} \
                  closingIssuesReferences(first: 20) {{ nodes {{ url }} }} \
                  commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ contexts(first: 100) \
                  {{ nodes {{ __typename ... on CheckRun {{ status conclusion }} \
@@ -306,6 +310,22 @@ pub(crate) fn pull_request_value_of_node(node: &Value) -> Value {
             .zip(node.pointer("/comments/totalCount").and_then(Value::as_u64))
             .map(|(reviews, comments)| reviews + comments),
         "statusCheckRollup": rollup,
+        // Who is asked to review it and who it is assigned to, for Watch (issue #1736).
+        "reviewers": node.pointer("/reviewRequests/nodes").and_then(Value::as_array).map(|nodes| {
+            nodes
+                .iter()
+                .filter_map(|node| {
+                    let reviewer = node.get("requestedReviewer")?;
+                    reviewer.get("login").or_else(|| reviewer.get("slug")).cloned()
+                })
+                .collect::<Vec<Value>>()
+        }),
+        "assignees": node.pointer("/assignees/nodes").and_then(Value::as_array).map(|nodes| {
+            nodes
+                .iter()
+                .filter_map(|node| node.get("login").cloned())
+                .collect::<Vec<Value>>()
+        }),
         "closingIssuesReferences": node
             .pointer("/closingIssuesReferences/nodes")
             .cloned()
@@ -347,6 +367,7 @@ fn store_batch_node(read: &GithubRead, node: Option<&Value>) -> bool {
         cache
             .pull_requests
             .insert(read.key(), Cached::now(Some(info)));
+        crate::session_links::clear_link_read_error(&read.selector);
     } else {
         let Some(info) = issue_of_node(node) else {
             return false;
@@ -354,6 +375,22 @@ fn store_batch_node(read: &GithubRead, node: Option<&Value>) -> bool {
         cache.issues.insert(read.key(), Cached::now(Some(info)));
     }
     true
+}
+
+/// Why a batch read got no repository back, in the words a watched link shows (issue #1736).
+fn github_read_error(answer: Option<&Value>) -> String {
+    if !crate::session_git_status::gh_cli_is_available() {
+        return "GitHub CLI (gh) isn't installed on this computer.".to_string();
+    }
+    let message = answer
+        .and_then(|answer| answer.pointer("/errors/0/message"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|message| !message.is_empty());
+    match message {
+        Some(message) => format!("GitHub refused the check: {message}"),
+        None => "GitHub didn't answer. Check that gh is signed in (gh auth status).".to_string(),
+    }
 }
 
 /// A read that could not be made: what was known stays and the read waits a full period
@@ -530,6 +567,9 @@ pub(crate) fn seed_github_read(read: &GithubRead, snapshot: &Map<String, Value>)
             base_ref: None,
             conflicts: None,
             activity: None,
+            head_sha: None,
+            reviewers: None,
+            assignees: None,
         };
         cache.pull_requests.insert(
             key,

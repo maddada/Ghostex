@@ -10,8 +10,9 @@ use super::chrome::{
 };
 use super::model::{QuickAccessChatMatch, QuickAccessIcon, QuickAccessPromptChip, QuickAccessRow};
 use super::palette::{
-    QUICK_ACCESS_META_FONT_SIZE, QUICK_ACCESS_ROW_FONT_SIZE, QUICK_ACCESS_ROW_HEIGHT,
-    QUICK_ACCESS_ROW_PADDING_X, QUICK_ACCESS_ROW_RADIUS, QuickAccessPalette, hsla, parse_css_color,
+    QUICK_ACCESS_META_FONT_SIZE, QUICK_ACCESS_RADIUS_MENU_ITEM, QUICK_ACCESS_ROW_FONT_SIZE,
+    QUICK_ACCESS_ROW_HEIGHT, QUICK_ACCESS_ROW_PADDING_X, QUICK_ACCESS_ROW_RADIUS,
+    QuickAccessPalette, hsla, parse_css_color,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -167,6 +168,12 @@ fn highlighted(
     ranges: &[[usize; 2]],
     color: gpui::Rgba,
 ) -> StyledText {
+    // Broadcast mode masks session titles and paths; a title the mask changed loses its match
+    // marks, whose places no longer line up (CDXC:ScreenshotMode 2026-12-16 in
+    // app/screenshot_mode.rs).
+    if let std::borrow::Cow::Owned(masked) = crate::app::screenshot_mode::mask_for_screen(text) {
+        return StyledText::new(masked);
+    }
     StyledText::new(text.to_string()).with_highlights(styled_ranges(
         text,
         ranges,
@@ -250,7 +257,9 @@ fn row_text_marked(
                 .text_size(px(QUICK_ACCESS_META_FONT_SIZE))
                 .line_height(px(20.0))
                 .text_color(hsla(p.muted))
-                .child(SharedString::from(subtitle.to_string()));
+                .child(SharedString::from(
+                    crate::app::screenshot_mode::masked_string(subtitle),
+                ));
             if !marked {
                 return text;
             }
@@ -553,7 +562,7 @@ fn tag_chip(p: &QuickAccessPalette, chip: &QuickAccessPromptChip) -> AnyElement 
         .pr(px(7.0))
         .gap(px(5.0))
         .items_center()
-        .rounded(px(5.0))
+        .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
         .bg(hsla(p.chip_background(color)))
         .text_size(px(11.5))
         .line_height(px(14.0))
@@ -585,7 +594,7 @@ fn neutral_chip(p: &QuickAccessPalette, label: &str) -> AnyElement {
         .h(px(20.0))
         .px(px(7.0))
         .items_center()
-        .rounded(px(5.0))
+        .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
         .bg(hsla(p.keycap))
         .text_size(px(11.5))
         .line_height(px(14.0))

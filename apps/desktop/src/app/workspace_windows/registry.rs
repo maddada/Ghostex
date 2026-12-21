@@ -461,6 +461,11 @@ pub(crate) fn release_all_popups_held_for_return(cx: &mut App) {
 /// tell the windows apart. Called while the window draws, so the title is set on the next turn
 /// rather than inside the draw; costs a comparison when nothing changed.
 pub(crate) fn sync_workspace_window_title(window: &Window, project_name: &str, cx: &mut App) {
+    // The system's window list shows on a stream too: Broadcast mode masks the project name, and
+    // a change of the switch changes the title, so it is set again (CDXC:ScreenshotMode
+    // 2026-12-16 in app/screenshot_mode.rs).
+    let masked_name = crate::app::screenshot_mode::masked_string(project_name);
+    let project_name = masked_name.as_str();
     let (title, label) =
         if project_name.is_empty() || project_name == TITLEBAR_PROJECT_LABEL_FALLBACK {
             (
@@ -574,13 +579,12 @@ impl GhostexGpuiApp {
     }
 
     /// Whether `window_id` is one of the windows this workspace window opened over itself: its
-    /// app modal (Settings, Quick Access, the dialogs), the extension modal host, its toast, its
+    /// app modal (Settings, Quick Access, the dialogs), the extension modal host, its
     /// titlebar popup (Tips, Resources, the menus), the plugins modal, the New Thread picker or
     /// the web runtime's install window.
     pub(crate) fn owns_child_window(&self, window_id: WindowId) -> bool {
         let owned = [
             self.app_modal_window.map(|handle| handle.window_id()),
-            self.app_toast_window.map(|handle| handle.window_id()),
             self.titlebar_popup_window.map(|handle| handle.window_id()),
             self.native_app_modal
                 .as_ref()

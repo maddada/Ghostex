@@ -7,6 +7,7 @@
 mod bot_api;
 mod computer;
 mod department;
+mod face;
 mod memory;
 mod memory_model;
 mod model;
@@ -15,6 +16,7 @@ mod parts;
 mod profile;
 mod rail;
 mod routines;
+mod shared_memory;
 mod voice;
 mod window;
 
@@ -26,6 +28,8 @@ pub(crate) use computer::GbotComputerReply;
 #[allow(unused_imports)]
 pub(crate) use department::GbotDepartmentReply;
 #[allow(unused_imports)]
+pub(crate) use face::GbotPictureReply;
+#[allow(unused_imports)]
 pub(crate) use memory::GbotMemoryReply;
 pub(crate) use model::{
     GBOT_SETTINGS_MODAL_INITIAL_HEIGHT, GBOT_SETTINGS_MODAL_WIDTH, GbotSettingsRecord,
@@ -33,6 +37,8 @@ pub(crate) use model::{
     gbot_skips_asking_agents,
 };
 pub(crate) use routines::GbotRoutinesReply;
+#[allow(unused_imports)]
+pub(crate) use shared_memory::GbotSharedMemoryReply;
 pub(crate) use window::{
     GbotSettingsModalCommand, GbotSettingsModalConfig, GbotSettingsTab, GpuiGbotSettingsModalWindow,
 };

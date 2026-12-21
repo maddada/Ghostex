@@ -17,6 +17,9 @@ impl GhostexGpuiApp {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.session_links_hidden(&key) {
+            return;
+        }
         let reopen = self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::SessionLinks)
             && self.native_sidebar.links_list_session.as_ref() == Some(&key);
         if reopen {
@@ -64,11 +67,10 @@ impl GhostexGpuiApp {
     /// (`fit_account_usage_popup`).
     pub(crate) fn fit_session_links_popup(&mut self, height: f32, cx: &mut Context<Self>) -> bool {
         let kind = GpuiTitlebarPopupKind::SessionLinks;
-        let (Some(state), Some(popup), Some(main)) = (
+        let (Some(state), Some(main)) = (
             self.titlebar_popup_menu
                 .as_ref()
                 .filter(|state| state.kind == kind),
-            self.titlebar_popup_window,
             self.main_window_handle,
         ) else {
             return false;
@@ -90,17 +92,21 @@ impl GhostexGpuiApp {
         }) else {
             return false;
         };
+        // Drawn inside the main window, it takes that frame there (titlebar/in_window_popup.rs).
+        if self.place_titlebar_popup_in_window(kind, frame, cx) {
+            self.reveal_titlebar_popup_in_window(kind, cx);
+            return true;
+        }
+        let Some(popup) = self.titlebar_popup_window else {
+            return false;
+        };
+        let popup = gpui::AnyWindowHandle::from(popup);
         let current = popup.update(cx, |_, window, _| window.bounds()).ok();
         if current.is_some_and(|current| current.size == frame.size) {
             return true;
         }
         parent.is_some_and(|parent| {
-            crate::app::native_chat::child_window::move_child_window(
-                popup.into(),
-                parent,
-                frame,
-                cx,
-            )
+            crate::app::native_chat::child_window::move_child_window(popup, parent, frame, cx)
         })
     }
 }

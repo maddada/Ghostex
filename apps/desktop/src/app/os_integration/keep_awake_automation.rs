@@ -20,6 +20,7 @@ use std::time::Instant;
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::os_integration::keep_awake_always;
 use crate::*;
 
 impl GhostexGpuiApp {
@@ -41,13 +42,14 @@ impl GhostexGpuiApp {
         CDXC:KeepAwake 2026-06-27-00:40:
         Native titlebar Keep Awake also holds for non-sleeping terminal sessions with projected Delayed Send timers. GPUI derives the same automatic input from live command-tab model state instead of the raw timer map so sleeping tabs and orphan persisted command rows cannot keep the power hold alive.
         */
+        let settings = settings_snapshot.keep_awake_titlebar_settings();
+        keep_awake_always::apply_settings(settings);
         // The automatic holds start from the lead window only, so a New Window does not take a
         // second hold at launch; a hold started by hand in another window is still kept up to date
         // here (app/workspace_windows/).
         if !self.is_lead_window() && self.keep_awake_runtime.is_none() {
             return;
         }
-        let settings = settings_snapshot.keep_awake_titlebar_settings();
         let mut changed = self.refresh_gpui_keep_awake_runtime();
         if self.refresh_gpui_keep_awake_working_session_grace(settings) {
             changed = true;
@@ -56,6 +58,8 @@ impl GhostexGpuiApp {
             if self.stop_gpui_keep_awake_if_hidden_by_settings(settings_snapshot, cx) {
                 changed = true;
             }
+            self.check_gpui_keep_awake_power_rules_in_background(cx);
+            self.ensure_gpui_keep_awake_power_ticker(cx);
             if changed {
                 cx.notify();
             }
@@ -142,8 +146,13 @@ impl GhostexGpuiApp {
             self.keep_awake_working_session_grace_until,
             Instant::now(),
         );
+        // Always keep this computer awake already does it, but not with the lid closed
+        // (keep_awake_always.rs).
+        let nothing_to_add =
+            keep_awake_always::stands_in_for_automatic_holds() && !settings.prevent_lid_sleep;
         let should_run_automatic_keep_awake = settings.titlebar_control_visible()
             && !self.keep_awake_auto_start_suppressed
+            && !nothing_to_add
             && (delayed_send_hold_active || working_session_hold_active);
         if !should_run_automatic_keep_awake {
             if self
@@ -183,6 +192,7 @@ impl GhostexGpuiApp {
         let settings =
             shared_settings::shared_sidebar_settings_snapshot().keep_awake_titlebar_settings();
         self.keep_awake_runtime.is_some()
+            || switches_follow_power_rules(settings)
             || (settings.titlebar_control_visible()
                 && !self.keep_awake_auto_start_suppressed
                 && settings.activate_on_external_display)
@@ -257,10 +267,10 @@ impl GhostexGpuiApp {
             && self.keep_awake_runtime.is_none()
             && !self.keep_awake_auto_start_suppressed
             && settings.activate_on_external_display;
-        let include_battery =
-            self.keep_awake_runtime.is_some() && settings.deactivate_below_battery_threshold;
-        let include_low_power_mode =
-            self.keep_awake_runtime.is_some() && settings.deactivate_on_low_power_mode;
+        let something_to_stop =
+            self.keep_awake_runtime.is_some() || switches_follow_power_rules(settings);
+        let include_battery = something_to_stop && settings.deactivate_below_battery_threshold;
+        let include_low_power_mode = something_to_stop && settings.deactivate_on_low_power_mode;
         if !include_external_display && !include_battery && !include_low_power_mode {
             return None;
         }
@@ -278,24 +288,17 @@ impl GhostexGpuiApp {
     ) {
         let settings =
             shared_settings::shared_sidebar_settings_snapshot().keep_awake_titlebar_settings();
+        let battery_is_low = settings.deactivate_below_battery_threshold
+            && snapshot
+                .battery_percent
+                .is_some_and(|percent| percent <= settings.battery_threshold_percent);
+        let low_power_mode =
+            settings.deactivate_on_low_power_mode && snapshot.low_power_mode == Some(true);
+        keep_awake_always::set_power_rule(battery_is_low || low_power_mode);
         if !settings.titlebar_control_visible() {
             return;
         }
-        if self.keep_awake_runtime.is_some()
-            && settings.deactivate_below_battery_threshold
-            && snapshot
-                .battery_percent
-                .is_some_and(|percent| percent <= settings.battery_threshold_percent)
-        {
-            if self.stop_gpui_keep_awake_runtime_with_options(true) {
-                cx.notify();
-            }
-            return;
-        }
-        if self.keep_awake_runtime.is_some()
-            && settings.deactivate_on_low_power_mode
-            && snapshot.low_power_mode == Some(true)
-        {
+        if self.keep_awake_runtime.is_some() && (battery_is_low || low_power_mode) {
             if self.stop_gpui_keep_awake_runtime_with_options(true) {
                 cx.notify();
             }
@@ -352,4 +355,12 @@ impl GhostexGpuiApp {
         }
         stopped
     }
+}
+
+/// Whether Turn off automatically has one of the two switches of keep_awake_always.rs to stop or
+/// start again.
+fn switches_follow_power_rules(settings: shared_settings::SharedKeepAwakeTitlebarSettings) -> bool {
+    cfg!(target_os = "macos")
+        && (settings.always || settings.screen_unlocked)
+        && settings.follows_power_rules()
 }

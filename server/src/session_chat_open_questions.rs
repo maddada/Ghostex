@@ -48,7 +48,8 @@ use crate::storage::open_gxserver_database;
 mod answers_sent;
 mod tag_question;
 pub(crate) use answers_sent::{
-    mark as mark_answers_sent, refresh_soon, take_back as take_back_answers_sent,
+    mark as mark_answers_sent, refresh_soon, sent_ids as read_answers_sent_ids,
+    take_back as take_back_answers_sent,
 };
 pub(crate) use tag_question::chat_question;
 
@@ -103,6 +104,9 @@ fn expired(until: Option<&Value>) -> HashSet<String> {
 /// no longer wait, count or notify (the SessionChat 2026-10-30 DECISION in gx-chat-core's
 /// questions/later.rs).
 const REMOVED_KEY: &str = "sessionChatQuestionsRemoved";
+/// Epoch-ms map `{ "<lower-id>": <ms> }` for when each entry in `REMOVED_KEY` was marked seen or
+/// dismissed by the reader, so Inbox `Recent` orders by Seen time instead of publish time (W172).
+const REMOVED_AT_KEY: &str = "sessionChatQuestionsRemovedAt";
 /// How many removals a session keeps at most; the oldest are dropped first.
 const REMOVED_LIMIT: usize = 500;
 /// Where the pages the user starred in this session's chat are kept (page ids). The chat lists
@@ -116,11 +120,15 @@ const STARRED_LIMIT: usize = 500;
 /// leave the count, so no pink dot, bell or notification for them (gx-chat-core
 /// questions/later.rs `seen_on_open`, where the decision lives).
 const OPENED_KEY: &str = "sessionChatPagesOpened";
+/// Epoch-ms map `{ "<lower-id>": <ms> }` for when each status page in `OPENED_KEY` was opened, so
+/// Inbox `Recent` orders by Open time instead of publish time (W172).
+const OPENED_AT_KEY: &str = "sessionChatPagesOpenedAt";
 /// How many opened pages a session keeps at most; the oldest are dropped first.
 const OPENED_LIMIT: usize = 500;
 /// Where the Inbox's pings the reader marked read are kept (dock row keys, `work-ask:W7:Q12`,
-/// `needs-you:T3`, `dock-questions:<id>`): they keep their row, answers and count and lose only
-/// their unread look (gx-chat-core extras/inbox_pings.rs, where the decision lives).
+/// `needs-you:T3`, `dock-questions:<id>`): they keep their row and answers but leave the count
+/// (the pink dot and the Inbox's pink number) and lose their unread look (gx-chat-core
+/// extras/inbox_pings.rs, where the decision lives).
 const READ_PINGS_KEY: &str = "sessionChatPingsRead";
 /// How many read pings a session keeps at most; the oldest are dropped first.
 const READ_PINGS_LIMIT: usize = 500;
@@ -134,6 +142,13 @@ const LINKED_LIMIT: usize = 200;
 /// still put one in Needs you if the agent never pasted its ```visual block, and refuse duplicate
 /// question tags across same-turn publishes (work-items review Card 2).
 const PUBLISHED_KEY: &str = "sessionChatPublishedPages";
+/// Question tags explicitly withdrawn via CLI (`ghostex question withdraw` /
+/// `ghostex coordinator withdraw`), stored as `{ "Q977": <epoch_ms> }` so transcript forms, pasted
+/// pages, and unpasted/imported Live pages stay withdrawn across sweeps and restarts without
+/// requiring a transcript ` ```questions ` withdrawal block.
+const WITHDRAWN_TAGS_KEY: &str = "sessionChatWithdrawnTags";
+/// How many CLI-withdrawn tags a session keeps at most; the oldest timestamps are dropped first.
+const WITHDRAWN_TAGS_LIMIT: usize = 500;
 /// Unpasted `ghostex show` page ids we have already notified the user about, persisted so a
 /// gxserver restart never re-rings old pages and the 10-second sweep can notify once per page
 /// even when a turn-end hook was missed (Q673).
@@ -197,12 +212,35 @@ impl OpenAsker {
     }
 }
 
+/// Cached settled output inputs for one ledger: when all of these match, `open_with` and
+/// `index_with` return the previously computed results without re-settling or checking page files.
+#[derive(Clone, PartialEq, Eq)]
+struct SettledCacheKey {
+    version: TranscriptFileVersion,
+    queued: Vec<String>,
+    forked_at: Option<i64>,
+    cli_withdrawn: Vec<(String, i64)>,
+    page_records_gen: u64,
+}
+
+/// Compact per-entry settlement overlay against `Ledger::entries`, avoiding holding a full
+/// duplicate `Vec<ResourceEntry>` (titles, URLs, sources, thread refs) in memory per ledger.
+#[derive(Clone)]
+struct SettledEntryState {
+    entry_index: usize,
+    status: &'static str,
+    tags_override: Option<Vec<String>>,
+    answers_offset: Option<u64>,
+}
+
 /// What the transcript has said about questions so far.
 #[derive(Default)]
 pub(crate) struct Ledger {
     path: PathBuf,
     identity: String,
     incremental: SessionChatIncrementalState,
+    /// Last transcript file version observed by `catch_up`, so unchanged files skip `File::open`.
+    last_version: Option<TranscriptFileVersion>,
     /// The replies that can ask or withdraw questions, oldest first, with the user's message count
     /// when each arrived.
     asking: Vec<(ChatMessage, usize)>,
@@ -223,16 +261,32 @@ pub(crate) struct Ledger {
     /// Parsed question forms indexed by form id, built incrementally as `asking` messages arrive
     /// so `open()` never re-clones or re-parses the whole conversation's markdown every sweep.
     forms: HashMap<String, QuestionForm>,
+    /// Latest message timestamps (epoch ms) observed per uppercased tag in transcript `Found`
+    /// items. Derived in memory during `observe` and `restore` (not persisted in `SavedLedger`)
+    /// so unpasted/imported Live pages and board items honor transcript withdrawals and answers.
+    tag_times: TranscriptTagTimes,
     /// Cached `tag_states(&[], |_| false)` for `asked_question_tags`, invalidated when `observe()`
     /// adds new questions or answers.
     cached_tag_states: Option<HashMap<String, bool>>,
+    /// Cached `(open, settled entry states)` from the last `open_with` + `index_with` pass.
+    cached_settled_key: Option<SettledCacheKey>,
+    cached_open: Vec<OpenAsker>,
+    cached_entry_states: Vec<SettledEntryState>,
     /// The index as last stored, loaded on first use and kept current, so a sweep that finds
     /// nothing new never reads or writes the table.
     stored: Option<Vec<ResourceEntry>>,
     /// Where the copy kept across restarts stops, and when it was written ([`Ledger::save`]).
     saved_offset: u64,
     saved_at: Option<Instant>,
+    /// Last access timestamp for bounded LRU retention in `ledgers()`.
+    last_accessed: Option<Instant>,
 }
+
+/// Cap on in-memory open-question ledgers; evicted ledgers restore cleanly from their saved copy
+/// on disk if a session becomes active again. Large enough to hold busy machines with hundreds of
+/// running sessions without Belady LRU thrashing during sweeps (stopped sessions are also pruned
+/// every sweep).
+const MAX_LEDGERS: usize = 1024;
 
 /// One lock per session, so a long first read holds up only that session's own readers (a turn
 /// end waits for the sweep's read instead of reading the file again).
@@ -241,13 +295,36 @@ fn ledgers() -> &'static Mutex<HashMap<String, Arc<Mutex<Ledger>>>> {
     LEDGERS.get_or_init(Default::default)
 }
 
+fn get_or_insert_ledger(key: String) -> Option<Arc<Mutex<Ledger>>> {
+    let mut map = ledgers().lock().ok()?;
+    if let Some(existing) = map.get(&key) {
+        return Some(Arc::clone(existing));
+    }
+    if map.len() >= MAX_LEDGERS {
+        let oldest = map
+            .iter()
+            .filter(|(_, entry)| Arc::strong_count(entry) == 1)
+            .min_by_key(|(_, entry)| {
+                entry
+                    .try_lock()
+                    .ok()
+                    .and_then(|ledger| ledger.last_accessed)
+            })
+            .map(|(k, _)| k.clone());
+        if let Some(oldest) = oldest {
+            map.remove(&oldest);
+        }
+    }
+    Some(Arc::clone(map.entry(key).or_default()))
+}
+
 /// How many questions wait on the user in this session, as last recorded.
 ///
 /// Any id currently put off For later (with an unexpired snooze or no end), removed, or opened is
 /// excluded even if the stored `sessionChatOpenQuestions` record has not been refreshed from the
 /// transcript yet, so snoozed asks never feed the pink dot until their snooze ends.
 pub(crate) fn open_question_count(session: &Value) -> usize {
-    recorded_count(session, "ids", "count")
+    recorded_count(session, "ids", "count", &read_ping_question_ids(session))
 }
 
 /// How many of [`open_question_count`] were asked after the user's latest message in the chat
@@ -264,12 +341,12 @@ pub(crate) fn latest_open_question_count(session: &Value) -> Option<usize> {
         return Some(0);
     };
     record.get("latestIds")?;
-    Some(recorded_count(session, "latestIds", "latestCount"))
+    Some(recorded_count(session, "latestIds", "latestCount", &[]))
 }
 
 /// The record's `count_key`, less the ids of `ids_key` put off For later (with an unexpired
-/// snooze or no end), removed or opened.
-fn recorded_count(session: &Value, ids_key: &str, count_key: &str) -> usize {
+/// snooze or no end), removed or opened, and those in `read` (the Inbox's pings marked read).
+fn recorded_count(session: &Value, ids_key: &str, count_key: &str, read: &[String]) -> usize {
     let count = session
         .pointer(&format!("/runtimeSettings/{RUNTIME_KEY}/{count_key}"))
         .and_then(Value::as_u64)
@@ -296,6 +373,8 @@ fn recorded_count(session: &Value, ids_key: &str, count_key: &str) -> usize {
             !later.iter().any(|skip| skip == id)
                 && !removed.iter().any(|skip| skip == id)
                 && !opened.iter().any(|skip| skip.eq_ignore_ascii_case(id))
+                && !read.iter().any(|skip| skip.eq_ignore_ascii_case(id))
+                && !crate::session_chat_resources::is_page_answered_immediately(id)
         })
         .count();
     if remaining == 0 {
@@ -321,6 +400,23 @@ pub(crate) fn later_ids(session: &Value) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Earliest future snooze expiry (`LATER_UNTIL_KEY`, epoch ms) among `LATER_KEY` ids that can
+/// still change [`later_ids`] (and thus [`open_question_count`]) without a database write.
+pub(crate) fn next_question_snooze_deadline_ms(session: &Value, now_ms: i64) -> Option<i64> {
+    let later = session
+        .pointer(&format!("/runtimeSettings/{LATER_KEY}"))
+        .and_then(Value::as_array)?;
+    let until = session
+        .pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"))
+        .and_then(Value::as_object)?;
+    later
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|id| until.get(id).and_then(Value::as_i64))
+        .filter(|&at| at > now_ms)
+        .min()
 }
 
 /// The forms and pages this session's user removed without answering, as last recorded.
@@ -424,16 +520,17 @@ fn read_id_list(
     session_id: &str,
     key: &str,
 ) -> Vec<String> {
+    let sql = format!(
+        "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
+    );
     let value: Option<String> = db
-        .query_row(
-            &format!(
-                "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-            ),
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
+        .prepare_cached(&sql)
         .ok()
+        .and_then(|mut stmt| {
+            stmt.query_row(rusqlite::params![project_id, session_id], |row| row.get(0))
+                .optional()
+                .ok()
+        })
         .flatten()
         .flatten();
     value
@@ -480,6 +577,7 @@ fn write_id_list(
         )?
     };
     if changed > 0 {
+        crate::session_chat_queue::bump_inbox_version(project_id, session_id);
         let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
         if let Some(session) = repository.get_session(project_id, session_id)? {
             crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, &session);
@@ -516,6 +614,7 @@ pub(crate) fn set_later(
         }
     }
     write_until(&db, project_id, session_id, &until)?;
+    crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     if let Some(at) = ends_at {
         // It comes back by itself: the count and every client's list are brought up to date at
         // its end (after a restart, the lists leave out an end that has passed).
@@ -524,9 +623,10 @@ pub(crate) fn set_later(
             project_id.to_string(),
             session_id.to_string(),
         );
-        std::thread::spawn(move || {
-            let wait = (at - now_ms()).max(0) as u64;
-            std::thread::sleep(Duration::from_millis(wait + 500));
+        let mut shutdown = state.shutdown_tx.subscribe();
+        let wait_ms = (at - now_ms()).max(0) as u64 + 500;
+        let run_wake = move || {
+            crate::session_chat_queue::bump_inbox_version(&project_id, &session_id);
             if let Ok(db) = open_gxserver_database(&state.paths) {
                 let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
                 if let Ok(Some(session)) = repository.get_session(&project_id, &session_id) {
@@ -543,7 +643,22 @@ pub(crate) fn set_later(
                 );
             }
             refresh(&state, &project_id, &session_id, None);
-        });
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                tokio::select! {
+                    _ = shutdown.recv() => return,
+                    _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {}
+                }
+                let _ = tokio::task::spawn_blocking(run_wake).await;
+            });
+        } else {
+            drop(shutdown);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(wait_ms));
+                run_wake();
+            });
+        }
     }
     let mut ids = read_id_list(&db, project_id, session_id, LATER_KEY);
     let known = ids.iter().any(|known| known == id);
@@ -597,12 +712,35 @@ pub(crate) fn set_removed(
     session_id: &str,
     id: &str,
 ) -> anyhow::Result<()> {
+    // Acquire the DB checkout BEFORE `REMOVED_WRITE_LOCK` so this matches callers that already
+    // hold a checkout (such as `visual_pages/retire.rs`) and cannot invert lock order against the
+    // pool's active-checkout gate.
     let changed = {
-        let _guard = REMOVED_WRITE_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let db = open_gxserver_database(&state.paths)?;
-        remove_without_refresh(state, &db, project_id, session_id, id)?
+        let changed = {
+            let _guard = REMOVED_WRITE_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            remove_without_refresh(state, &db, project_id, session_id, id)?
+        };
+        if changed {
+            let repository =
+                crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+            let _ = crate::session_needs_you::settle_done_statuses_for_page(
+                state,
+                &db,
+                &repository,
+                project_id,
+                session_id,
+                id,
+            );
+            crate::coordinators::forget_unlinked_coordinator_pages(
+                &db,
+                &(project_id.to_string(), session_id.to_string()),
+                &[id.to_string()],
+            );
+        }
+        changed
     };
     if changed {
         refresh(state, project_id, session_id, None);
@@ -619,14 +757,17 @@ pub(crate) fn unset_removed(
     id: &str,
 ) -> anyhow::Result<()> {
     let changed = {
+        let db = open_gxserver_database(&state.paths)?;
         let _guard = REMOVED_WRITE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let db = open_gxserver_database(&state.paths)?;
         let mut removed = read_removed_ids(&db, project_id, session_id);
         let before = removed.len();
         removed.retain(|known| known != id);
         if removed.len() != before {
+            remove_timestamp_entry(&db, project_id, session_id, REMOVED_AT_KEY, id);
+            crate::session_chat_resources::forget_page_answered_immediately(id);
+            crate::session_chat_resources::invalidate_cache();
             write_id_list(state, &db, project_id, session_id, REMOVED_KEY, &removed)?;
             true
         } else {
@@ -637,6 +778,263 @@ pub(crate) fn unset_removed(
         refresh(state, project_id, session_id, None);
     }
     Ok(())
+}
+
+/// Serializes concurrent `record_withdrawn_tags` updates so parallel CLI calls never drop sibling
+/// withdrawn tags.
+static WITHDRAWN_TAGS_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Per-tag latest transcript timestamps (`TAG -> Option<epoch_ms>`), kept in memory on [`Ledger`].
+#[derive(Clone, Debug, Default)]
+struct TranscriptTagTimes {
+    withdrawn: HashMap<String, Option<i64>>,
+    asked: HashMap<String, Option<i64>>,
+    said: HashMap<String, Option<i64>>,
+}
+
+impl TranscriptTagTimes {
+    fn note(&mut self, found: &[Found], at: Option<i64>) {
+        for item in found {
+            match item {
+                Found::Withdraw(tags) => {
+                    for tag in tags {
+                        record_tag_time(&mut self.withdrawn, tag, at);
+                    }
+                }
+                Found::Asker(asker) => {
+                    let asker_at = asker.at.or(at);
+                    for tag in &asker.tags {
+                        record_tag_time(&mut self.asked, tag, asker_at);
+                    }
+                }
+                Found::Said(tags) => {
+                    for tag in tags {
+                        record_tag_time(&mut self.said, tag, at);
+                    }
+                }
+                Found::Answers(..) | Found::OutsideAnswers { .. } => {}
+            }
+        }
+    }
+}
+
+fn record_tag_time(map: &mut HashMap<String, Option<i64>>, tag: &str, at: Option<i64>) {
+    let key = tag.trim().to_ascii_uppercase();
+    if key.is_empty() {
+        return;
+    }
+    map.entry(key)
+        .and_modify(|prev| match (*prev, at) {
+            (Some(old), Some(new)) if new > old => *prev = Some(new),
+            (None, Some(new)) => *prev = Some(new),
+            _ => {}
+        })
+        .or_insert(at);
+}
+
+fn time_at_or_after(event: Option<i64>, anchor: Option<i64>) -> bool {
+    match (event, anchor) {
+        (Some(ev), Some(an)) => ev >= an,
+        (None, _) | (_, None) => true,
+    }
+}
+
+fn strict_time_at_or_after(event: Option<i64>, anchor: Option<i64>) -> bool {
+    match (event, anchor) {
+        (Some(ev), Some(an)) => ev >= an,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// CLI-withdrawn question tags for `(project_id, session_id)` (`UPPER_TAG -> epoch_ms`).
+pub(crate) fn read_withdrawn_tags(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> HashMap<String, i64> {
+    let value: Option<String> = db
+        .query_row(
+            &format!(
+                "SELECT json_extract(runtimeSettingsJson, '$.{WITHDRAWN_TAGS_KEY}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
+            ),
+            rusqlite::params![project_id, session_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten();
+    value
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|val| val.as_object().cloned())
+        .map(|map| {
+            map.into_iter()
+                .filter_map(|(tag, ts)| {
+                    let upper = tag.trim().to_ascii_uppercase();
+                    (!upper.is_empty()).then_some(ts.as_i64().map(|ms| (upper, ms)))?
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Records `tags` as explicitly withdrawn at `at_ms` on `(project_id, session_id)`.
+pub(crate) fn record_withdrawn_tags(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    tags: &[String],
+    at_ms: i64,
+) -> anyhow::Result<bool> {
+    if tags.is_empty() {
+        return Ok(false);
+    }
+    let _guard = WITHDRAWN_TAGS_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut map = read_withdrawn_tags(db, project_id, session_id);
+    let mut changed = false;
+    for raw in tags {
+        let upper = raw.trim().to_ascii_uppercase();
+        if upper.is_empty() {
+            continue;
+        }
+        let slot = map.entry(upper).or_insert(i64::MIN);
+        if at_ms > *slot {
+            *slot = at_ms;
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    if map.len() > WITHDRAWN_TAGS_LIMIT {
+        let mut pairs: Vec<(String, i64)> = map.into_iter().collect();
+        pairs.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let drop_count = pairs.len() - WITHDRAWN_TAGS_LIMIT;
+        map = pairs.into_iter().skip(drop_count).collect();
+    }
+    let encoded = serde_json::to_string(&map)?;
+    db.execute(
+        &format!(
+            r#"UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{WITHDRAWN_TAGS_KEY}', json(?3))
+            WHERE projectId = ?1 AND sessionId = ?2"#
+        ),
+        rusqlite::params![project_id, session_id, encoded],
+    )?;
+    Ok(true)
+}
+
+/// Persisted CLI withdrawals merged with the session's in-memory transcript `Found::Withdraw`
+/// timestamps (`UPPER_TAG -> Option<epoch_ms>`). Never blocks waiting on transcript file I/O.
+pub(crate) fn effective_withdrawn_tags(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> HashMap<String, Option<i64>> {
+    let mut merged: HashMap<String, Option<i64>> = read_withdrawn_tags(db, project_id, session_id)
+        .into_iter()
+        .map(|(tag, ts)| (tag, Some(ts)))
+        .collect();
+    let ledger_key = crate::server::session_observer_key(project_id, session_id);
+    let entry = ledgers()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&ledger_key).cloned());
+    if let Some(entry) = entry {
+        if let Ok(ledger) = entry.lock() {
+            for (tag, ts) in &ledger.tag_times.withdrawn {
+                record_tag_time(&mut merged, tag, *ts);
+            }
+        }
+    }
+    merged
+}
+
+/// Applies explicit CLI tag withdrawals (`sessionChatWithdrawnTags`) onto settled askers so
+/// transcript forms and pasted pages drop withdrawn tags in `open`, `index`, and `tag_outcomes`.
+fn apply_cli_withdrawals(
+    askers: &mut [ghostex_gx_chat_core::transcript::open_questions::Asker],
+    cli_withdrawn: &HashMap<String, i64>,
+) {
+    if cli_withdrawn.is_empty() {
+        return;
+    }
+    for asker in askers.iter_mut() {
+        if asker.answered || asker.tags.is_empty() {
+            continue;
+        }
+        let mut added = false;
+        for tag in &asker.tags {
+            let upper = tag.to_ascii_uppercase();
+            let withdrawn = cli_withdrawn
+                .get(&upper)
+                .is_some_and(|&w| asker.at.is_none_or(|a| w >= a));
+            if !withdrawn {
+                continue;
+            }
+            if !asker
+                .withdrawn
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(tag))
+            {
+                asker.withdrawn.push(tag.clone());
+                added = true;
+            }
+            if !asker
+                .superseded
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(tag))
+            {
+                asker.superseded.push(tag.clone());
+                added = true;
+            }
+        }
+        if added && asker.superseded.len() >= asker.tags.len() {
+            asker.obsolete = true;
+        }
+    }
+}
+
+/// Whether `tag` on a published page with anchor time `anchor_ms` is withdrawn, superseded by a
+/// later chat ask, or answered in plain user words.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PublishedTagStatus {
+    Open,
+    Withdrawn,
+    Superseded,
+    AnsweredInWords,
+}
+
+fn published_tag_status(
+    tag: &str,
+    anchor_ms: Option<i64>,
+    tag_times: &TranscriptTagTimes,
+    cli_withdrawn: &HashMap<String, i64>,
+) -> PublishedTagStatus {
+    let upper = tag.trim().to_ascii_uppercase();
+    if let Some(&w) = cli_withdrawn.get(&upper) {
+        if anchor_ms.is_none_or(|a| w >= a) {
+            return PublishedTagStatus::Withdrawn;
+        }
+    }
+    if let Some(&w) = tag_times.withdrawn.get(&upper) {
+        if time_at_or_after(w, anchor_ms) {
+            return PublishedTagStatus::Withdrawn;
+        }
+    }
+    if let Some(&asked) = tag_times.asked.get(&upper) {
+        if matches!((asked, anchor_ms), (Some(a), Some(an)) if a > an) {
+            return PublishedTagStatus::Superseded;
+        }
+    }
+    if let Some(&said) = tag_times.said.get(&upper) {
+        if strict_time_at_or_after(said, anchor_ms) {
+            return PublishedTagStatus::AnsweredInWords;
+        }
+    }
+    PublishedTagStatus::Open
 }
 
 /// [`set_removed`]'s lists alone, for a caller that brings the count up to date itself (`refresh`
@@ -665,10 +1063,134 @@ pub(crate) fn remove_without_refresh(
     let mut opened = read_opened_page_ids(db, project_id, session_id);
     if opened.iter().any(|known| known.eq_ignore_ascii_case(id)) {
         opened.retain(|known| !known.eq_ignore_ascii_case(id));
+        remove_timestamp_entry(db, project_id, session_id, OPENED_AT_KEY, id);
         write_id_list(state, db, project_id, session_id, OPENED_KEY, &opened)?;
     }
+    if !crate::visual_pages::is_page_retired(&state.paths.root_dir, id) {
+        record_timestamp_entry(
+            db,
+            project_id,
+            session_id,
+            REMOVED_AT_KEY,
+            id,
+            chrono::Utc::now().timestamp_millis(),
+            &removed,
+        );
+    }
+    crate::session_chat_resources::invalidate_cache();
     write_id_list(state, db, project_id, session_id, REMOVED_KEY, &removed)?;
     Ok(true)
+}
+
+fn read_timestamp_map(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+) -> HashMap<String, i64> {
+    let value: Option<String> = db
+        .query_row(
+            &format!(
+                "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
+            ),
+            rusqlite::params![project_id, session_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten();
+    value
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|val| val.as_object().cloned())
+        .map(|map| {
+            map.into_iter()
+                .filter_map(|(id, ts)| {
+                    let lower = id.trim().to_ascii_lowercase();
+                    (!lower.is_empty()).then_some(ts.as_i64().map(|ms| (lower, ms)))?
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_timestamp_map(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+    map: &HashMap<String, i64>,
+) {
+    let _ = if map.is_empty() {
+        db.execute(
+            &format!(
+                "UPDATE sessions SET runtimeSettingsJson = json_remove(runtimeSettingsJson, '$.{key}') WHERE projectId = ?1 AND sessionId = ?2"
+            ),
+            rusqlite::params![project_id, session_id],
+        )
+    } else if let Ok(encoded) = serde_json::to_string(map) {
+        db.execute(
+            &format!(
+                "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{key}', json(?3)) WHERE projectId = ?1 AND sessionId = ?2"
+            ),
+            rusqlite::params![project_id, session_id, encoded],
+        )
+    } else {
+        return;
+    };
+}
+
+fn record_timestamp_entry(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+    id: &str,
+    at_ms: i64,
+    keep_ids: &[String],
+) {
+    let lower = id.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return;
+    }
+    let keep: HashSet<String> = keep_ids.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let mut map = read_timestamp_map(db, project_id, session_id, key);
+    map.retain(|known, _| keep.contains(known));
+    map.insert(lower, at_ms);
+    write_timestamp_map(db, project_id, session_id, key, &map);
+}
+
+fn remove_timestamp_entry(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+    id: &str,
+) {
+    let lower = id.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return;
+    }
+    let mut map = read_timestamp_map(db, project_id, session_id, key);
+    if map.remove(&lower).is_some() {
+        write_timestamp_map(db, project_id, session_id, key, &map);
+    }
+}
+
+/// Per-id latest seen/dismissed/opened epoch ms for `(project_id, session_id)` (`lower_id -> ms`),
+/// used by `session_chat_resources` to populate `ResourceEntry.settled_at_ms` (W172).
+pub(crate) fn read_settled_timestamps(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> HashMap<String, i64> {
+    let mut out = read_timestamp_map(db, project_id, session_id, OPENED_AT_KEY);
+    for (id, at_ms) in read_timestamp_map(db, project_id, session_id, REMOVED_AT_KEY) {
+        out.entry(id)
+            .and_modify(|existing| *existing = (*existing).max(at_ms))
+            .or_insert(at_ms);
+    }
+    out
 }
 
 /// The pages starred in this session's chat (`STARRED_KEY`), for the chat's frames
@@ -681,26 +1203,68 @@ pub(crate) fn read_starred_page_ids(
     read_id_list(db, project_id, session_id, STARRED_KEY)
 }
 
-/// Whether `page_id` is a starred page or a version of a starred page's file (`sourcePath` on the
-/// page records), for the page window's ⋯ menu (`readVisualPageSource`'s `starred`).
-pub(crate) fn page_starred(
+const STARRED_CACHE_LIMIT: usize = 512;
+
+fn starred_cache() -> &'static Mutex<HashMap<(std::path::PathBuf, String, String), Vec<String>>> {
+    static CACHE: OnceLock<Mutex<HashMap<(std::path::PathBuf, String, String), Vec<String>>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_starred_page_ids(
     state: &AppState,
-    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Option<Vec<String>> {
+    let key = (
+        state.paths.state_db_file.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
+    if let Ok(cache) = starred_cache().lock() {
+        if let Some(ids) = cache.get(&key) {
+            return Some(ids.clone());
+        }
+    }
+    let db = open_gxserver_database(&state.paths).ok()?;
+    let ids = read_starred_page_ids(&db, project_id, session_id);
+    if let Ok(mut cache) = starred_cache().lock() {
+        if cache.len() >= STARRED_CACHE_LIMIT && !cache.contains_key(&key) {
+            cache.clear();
+        }
+        cache.insert(key, ids.clone());
+    }
+    Some(ids)
+}
+
+/// Whether `page_id` is a starred page or a version of a starred page's file (`sourcePath` on the
+/// page records), for the page window's ⋯ menu (`readVisualPageSource`'s `starred`). Uses the
+/// cached starred list and the caller's already-read `known_source_path` so 2-second Live page
+/// source polls avoid touching SQLite or re-reading the page's JSON record.
+pub(crate) fn page_starred_for_source(
+    state: &AppState,
     project_id: &str,
     session_id: &str,
     page_id: &str,
-) -> bool {
-    let starred = read_starred_page_ids(db, project_id, session_id);
+    known_source_path: Option<&str>,
+) -> Option<bool> {
+    let starred = cached_starred_page_ids(state, project_id, session_id)?;
+    if starred.is_empty() {
+        return Some(false);
+    }
     if starred.iter().any(|known| known == page_id) {
-        return true;
+        return Some(true);
     }
     let root = &state.paths.root_dir;
-    let Some(file) = crate::visual_pages::page_source_path(root, page_id) else {
-        return false;
+    let file = match known_source_path.filter(|path| !path.is_empty()) {
+        Some(path) => path.to_string(),
+        None => crate::visual_pages::page_source_path(root, page_id)?,
     };
-    starred
-        .iter()
-        .any(|known| crate::visual_pages::page_source_path(root, known).as_deref() == Some(&file))
+    Some(
+        starred.iter().any(|known| {
+            crate::visual_pages::page_source_path(root, known).as_deref() == Some(&file)
+        }),
+    )
 }
 
 /// `answerSessionChatPrompt` with `kind: "pageStar"`: stars a page in this session's chat, or
@@ -743,7 +1307,19 @@ pub(crate) fn set_starred(
             return Ok(());
         }
     }
-    write_id_list(state, &db, project_id, session_id, STARRED_KEY, &ids)
+    write_id_list(state, &db, project_id, session_id, STARRED_KEY, &ids)?;
+    if let Ok(mut cache) = starred_cache().lock() {
+        let key = (
+            state.paths.state_db_file.clone(),
+            project_id.to_string(),
+            session_id.to_string(),
+        );
+        if cache.len() >= STARRED_CACHE_LIMIT && !cache.contains_key(&key) {
+            cache.clear();
+        }
+        cache.insert(key, ids);
+    }
+    Ok(())
 }
 
 /// The pages that wait only to be seen which the reader opened (`OPENED_KEY`), for the chat's
@@ -765,30 +1341,72 @@ pub(crate) fn read_read_ping_keys(
     read_id_list(db, project_id, session_id, READ_PINGS_KEY)
 }
 
+/// The Inbox's pings marked read, as last recorded on the session (dock row keys).
+pub(crate) fn read_ping_keys(session: &Value) -> Vec<String> {
+    session
+        .pointer(&format!("/runtimeSettings/{READ_PINGS_KEY}"))
+        .and_then(Value::as_array)
+        .map(|keys| {
+            keys.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The forms and pages whose Inbox ping was marked read (`dock-questions:<id>` keys): they leave
+/// the pink dot's count ([`open_question_count`]).
+fn read_ping_question_ids(session: &Value) -> Vec<String> {
+    read_ping_keys(session)
+        .iter()
+        .filter_map(|key| key.strip_prefix("dock-questions:"))
+        .map(str::to_string)
+        .collect()
+}
+
 /// `answerSessionChatPrompt` with `kind: "pingsRead"`: the Inbox's Mark all read on its Pings.
-/// The pings stay listed and counted; nothing reaches the agent. Blocking.
+/// The pings stay listed but leave the count (the pink dot and the Inbox's pink number), as an
+/// opened page does; nothing reaches the agent (gx-chat-core extras/inbox_pings.rs, where the
+/// decision lives). With `unread`, `kind: "pingsUnread"`: the Undo of that Mark all read takes the
+/// keys off the list again, so they count and stand out once more. Blocking.
 pub(crate) fn set_pings_read(
     state: &AppState,
     project_id: &str,
     session_id: &str,
     keys: &[String],
+    unread: bool,
 ) -> anyhow::Result<()> {
     let db = open_gxserver_database(&state.paths)?;
     let mut read = read_read_ping_keys(&db, project_id, session_id);
-    let before = read.len();
-    for key in keys {
-        if !read.iter().any(|known| known == key) {
-            read.push(key.clone());
+    let before = read.clone();
+    if unread {
+        read.retain(|known| !keys.contains(known));
+    } else {
+        for key in keys {
+            if !read.iter().any(|known| known == key) {
+                read.push(key.clone());
+            }
         }
     }
-    if read.len() == before {
+    if read == before {
         return Ok(());
     }
     if read.len() > READ_PINGS_LIMIT {
         read.drain(..read.len() - READ_PINGS_LIMIT);
     }
-    // The counts do not move, so no recount: the write's own frame carries the list.
-    write_id_list(state, &db, project_id, session_id, READ_PINGS_KEY, &read)
+    // The write's own frame carries the list to the chats; the sidebar's pink dot
+    // (`pendingQuestionCount`) is counted again from the session.
+    write_id_list(state, &db, project_id, session_id, READ_PINGS_KEY, &read)?;
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::server::schedule_presentation_session_delta(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+    )?;
+    Ok(())
 }
 
 /// The opened pages as last recorded on the session.
@@ -822,6 +1440,54 @@ pub(crate) fn set_opened(
     if ids.len() > OPENED_LIMIT {
         ids.drain(..ids.len() - OPENED_LIMIT);
     }
+    record_timestamp_entry(
+        &db,
+        project_id,
+        session_id,
+        OPENED_AT_KEY,
+        page_id,
+        chrono::Utc::now().timestamp_millis(),
+        &ids,
+    );
+    crate::session_chat_resources::invalidate_cache();
+    write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let _ = crate::session_needs_you::settle_done_statuses_for_page(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+    );
+    crate::coordinators::forget_unlinked_coordinator_pages(
+        &db,
+        &(project_id.to_string(), session_id.to_string()),
+        &[page_id.to_string()],
+    );
+    refresh(state, project_id, session_id, None);
+    Ok(())
+}
+
+/// `answerSessionChatPrompt` with `kind: "pageUnopened"`: the Inbox's Recent Mark as unread on a
+/// page that waits only to be seen, which the reader had opened: it counts as unseen again and is
+/// back under Statuses on every client (gx-chat-core extras/recent_answers.rs, CDXC:Coordinators
+/// 2026-12-08). Nothing reaches the agent. Blocking.
+pub(crate) fn unset_opened(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    page_id: &str,
+) -> anyhow::Result<()> {
+    let db = open_gxserver_database(&state.paths)?;
+    let mut ids = read_opened_page_ids(&db, project_id, session_id);
+    let before = ids.len();
+    ids.retain(|known| !known.eq_ignore_ascii_case(page_id));
+    if ids.len() == before {
+        return Ok(());
+    }
+    remove_timestamp_entry(&db, project_id, session_id, OPENED_AT_KEY, page_id);
+    crate::session_chat_resources::invalidate_cache();
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
     refresh(state, project_id, session_id, None);
     Ok(())
@@ -903,6 +1569,47 @@ pub(crate) fn cached_published_page_tags(
         .unwrap_or_default()
 }
 
+/// Page ids opened through cover-page links on `(project_id, session_id)`.
+pub(crate) fn read_linked_page_ids(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<String> {
+    read_id_list(db, project_id, session_id, LINKED_KEY)
+}
+
+/// Page/form ids removed (marked seen/dismissed/moved) on `(project_id, session_id)`.
+pub(crate) fn read_removed_page_ids(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<String> {
+    read_id_list(db, project_id, session_id, REMOVED_KEY)
+}
+
+/// Drops `ids` from `key`'s `sessionChatPublishedPages` (used when moving or retiring superseded
+/// pages off a source coordinator during `coordinator import`) without touching disk records.
+pub(crate) fn forget_published_pages(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    key: &(String, String),
+    ids: &[String],
+) {
+    if ids.is_empty() {
+        return;
+    }
+    let mut published = read_id_list(db, &key.0, &key.1, PUBLISHED_KEY);
+    let before = published.len();
+    published.retain(|known| {
+        !ids.iter()
+            .any(|drop_id| known.eq_ignore_ascii_case(drop_id))
+    });
+    if published.len() != before {
+        let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
+        let _ = published_page_tags(&state.paths.root_dir, db, key);
+    }
+}
+
 /// Page ids published by `(project_id, session_id)` via `ghostex show`.
 pub(crate) fn read_published_page_ids(
     db: &rusqlite::Connection,
@@ -919,17 +1626,62 @@ pub(crate) fn note_published_page(
     key: &(String, String),
     page_id: &str,
 ) {
-    let mut published = read_id_list(db, &key.0, &key.1, PUBLISHED_KEY);
-    if !published
-        .iter()
-        .any(|known| known.eq_ignore_ascii_case(page_id))
-    {
-        published.push(page_id.to_string());
-        if published.len() > PUBLISHED_LIMIT {
-            published.drain(..published.len() - PUBLISHED_LIMIT);
+    // One write transaction for the read, append and write: Lead workers publish into their
+    // Lead's list at the same time, and a plain read-then-write let one drop the other's page.
+    let _ = crate::coordinators::in_write_transaction(db, |db| {
+        let mut published = read_id_list(db, &key.0, &key.1, PUBLISHED_KEY);
+        if !published
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(page_id))
+        {
+            published.push(page_id.to_string());
+            if published.len() > PUBLISHED_LIMIT {
+                // Drop already-settled, removed, retired, or repointed pages before trimming active
+                // ones so importing/publishing several active pages never evicts a live page.
+                let removed: HashSet<String> = read_id_list(db, &key.0, &key.1, REMOVED_KEY)
+                    .into_iter()
+                    .map(|id| id.to_ascii_lowercase())
+                    .collect();
+                let retired: HashSet<String> =
+                    crate::visual_pages::read_retired_page_ids(db, &key.0, &key.1)
+                        .into_iter()
+                        .map(|id| id.to_ascii_lowercase())
+                        .collect();
+                let root = &state.paths.root_dir;
+                let mut excess = published.len() - PUBLISHED_LIMIT;
+                published.retain(|known| {
+                    if excess == 0 || known.eq_ignore_ascii_case(page_id) {
+                        return true;
+                    }
+                    let lower = known.to_ascii_lowercase();
+                    let inactive = removed.contains(&lower)
+                        || retired.contains(&lower)
+                        || match crate::visual_pages::read_published_page_summary(
+                            root, known, &key.0, &key.1,
+                        ) {
+                            crate::visual_pages::PublishedPageSummaryRead::Found(summary) => {
+                                summary.answered
+                            }
+                            crate::visual_pages::PublishedPageSummaryRead::NotApplicable => true,
+                            // Retain candidates whose record or HTML read transiently failed so we
+                            // never evict an active page ahead of later settled candidates.
+                            crate::visual_pages::PublishedPageSummaryRead::ReadFailed => false,
+                        };
+                    if inactive {
+                        excess -= 1;
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if published.len() > PUBLISHED_LIMIT {
+                    published.drain(..published.len() - PUBLISHED_LIMIT);
+                }
+            }
+            let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
         }
-        let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
-    }
+        Ok(())
+    });
     let _ = published_page_tags(&state.paths.root_dir, db, key);
 }
 
@@ -941,6 +1693,14 @@ pub(crate) fn published_page_tags(
     key: &(String, String),
 ) -> HashMap<String, (bool, String, String)> {
     let ids = read_published_page_ids(db, &key.0, &key.1);
+    let cli_withdrawn = read_withdrawn_tags(db, &key.0, &key.1);
+    let ledger_key = crate::server::session_observer_key(&key.0, &key.1);
+    let tag_times = ledgers()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&ledger_key).cloned())
+        .and_then(|entry| entry.try_lock().ok().map(|ledger| ledger.tag_times.clone()))
+        .unwrap_or_default();
     let mut out: HashMap<String, (bool, String, String)> = HashMap::new();
     let mut simple: HashMap<String, bool> = HashMap::new();
     for id in ids {
@@ -952,13 +1712,14 @@ pub(crate) fn published_page_tags(
         if summary.retired && !summary.answered {
             continue;
         }
+        let anchor_ms = summary.imported_ms.or(summary.created_ms);
         for tag in summary.tags {
             let upper = tag.to_ascii_uppercase();
-            simple.insert(upper.clone(), summary.answered);
-            out.insert(
-                upper,
-                (summary.answered, summary.id.clone(), summary.title.clone()),
-            );
+            let settled = summary.answered
+                || published_tag_status(&upper, anchor_ms, &tag_times, &cli_withdrawn)
+                    != PublishedTagStatus::Open;
+            simple.insert(upper.clone(), settled);
+            out.insert(upper, (settled, summary.id.clone(), summary.title.clone()));
         }
     }
     if let Ok(mut cache) = published_tags_cache().lock() {
@@ -993,6 +1754,34 @@ fn unpasted_past_grace(
     }
 }
 
+/// Whether a page is titled as an agent's own task ("Task: … (READ-ONLY)"): the first line of a
+/// thread's brief, which the long-reply fallback (coordinators/report_page.rs) or an agent's stray
+/// `ghostex show` takes as the title. Such a page restates what the agent was told to do.
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// Issue #1549 (the user's brief W280): "an agent's own task page shows up in Needs you; it should
+/// not." A page whose ```visual block was never pasted is added to Needs you on its own; one titled
+/// as an agent's task is left out of that, so it never lands in the Inbox as an item of its own.
+fn is_agent_task_page(title: &str) -> bool {
+    title
+        .trim_start()
+        .get(..5)
+        .is_some_and(|start| start.eq_ignore_ascii_case("task:"))
+}
+
+#[derive(Default)]
+struct ReadOpenFlags {
+    deferred_by_grace: bool,
+    summary_read_failed_ids: HashSet<String>,
+    resource_store_failed: bool,
+}
+
+impl ReadOpenFlags {
+    fn needs_retry(&self) -> bool {
+        !self.summary_read_failed_ids.is_empty() || self.resource_store_failed
+    }
+}
+
 /// Pages published by `(project_id, session_id)` via `ghostex show` whose ```visual block never
 /// appeared in a reply, past the mid-turn grace window. Surfaced into Needs you via the existing
 /// `linked_from` resource-index entry so every client (desktop, web, installed phones) shows them.
@@ -1002,6 +1791,9 @@ fn unpasted_published_pages(
     session: &Value,
     read: &[ResourceEntry],
     on_turn_end: bool,
+    tag_times: &TranscriptTagTimes,
+    cli_withdrawn: &HashMap<String, i64>,
+    mut flags: Option<&mut ReadOpenFlags>,
 ) -> (Vec<OpenAsker>, Vec<ResourceEntry>) {
     let Some(project_id) = session.get("projectId").and_then(Value::as_str) else {
         return (Vec::new(), Vec::new());
@@ -1025,32 +1817,89 @@ fn unpasted_published_pages(
         .unwrap_or_else(|| format!("http://127.0.0.1:{}", state.metadata.port));
     let working = crate::session_chat_follower::session_chat_hook_working(session);
     let now = now_ms();
-    let mut open = Vec::new();
-    let mut entries = Vec::new();
-    let mut simple_tags: HashMap<String, bool> = HashMap::new();
-    for id in ids {
-        let Some(summary) = crate::visual_pages::published_page_summary(
+    let mut summaries = Vec::with_capacity(ids.len());
+    for (idx, id) in ids.into_iter().enumerate() {
+        let summary = match crate::visual_pages::read_published_page_summary(
             &state.paths.root_dir,
             &id,
             project_id,
             session_id,
-        ) else {
-            continue;
+        ) {
+            crate::visual_pages::PublishedPageSummaryRead::Found(summary) => summary,
+            crate::visual_pages::PublishedPageSummaryRead::NotApplicable => continue,
+            crate::visual_pages::PublishedPageSummaryRead::ReadFailed => {
+                if let Some(flags) = flags.as_deref_mut() {
+                    flags
+                        .summary_read_failed_ids
+                        .insert(id.to_ascii_lowercase());
+                }
+                continue;
+            }
         };
         if summary.retired {
             continue;
         }
-        for tag in &summary.tags {
-            simple_tags.insert(tag.to_ascii_uppercase(), summary.answered);
+        summaries.push((idx, id, summary));
+    }
+    // When the same file was republished in quick succession (before async cross-chat retirement
+    // finishes), keep only the newest unretired copy waiting so Pings never flashes duplicates.
+    let mut newest_by_source: HashMap<String, (i64, usize)> = HashMap::new();
+    for (idx, _, summary) in &summaries {
+        if let Some(src) = summary.source_path.as_deref() {
+            let rank = (summary.created_ms.unwrap_or(i64::MIN), *idx);
+            let slot = newest_by_source.entry(src.to_string()).or_insert(rank);
+            if rank > *slot {
+                *slot = rank;
+            }
         }
-        if pasted.contains(id.as_str()) {
-            continue;
+    }
+    let is_v2_coordinator = crate::coordinators::is_coordinator_v2(
+        db,
+        &(project_id.to_string(), session_id.to_string()),
+    );
+    let mut open = Vec::new();
+    let mut entries = Vec::new();
+    let mut simple_tags: HashMap<String, bool> = HashMap::new();
+    for (idx, id, summary) in summaries {
+        let rank = (summary.created_ms.unwrap_or(i64::MIN), idx);
+        let superseded = summary
+            .source_path
+            .as_deref()
+            .and_then(|src| newest_by_source.get(src))
+            .is_some_and(|&best| best != rank);
+        let anchor_ms = summary.imported_ms.or(summary.created_ms);
+        let mut remaining_tags: Vec<String> = Vec::new();
+        let mut any_answered_in_words = false;
+        let mut any_withdrawn_or_superseded = false;
+        if !summary.answered && !summary.tags.is_empty() {
+            for tag in &summary.tags {
+                match published_tag_status(tag, anchor_ms, tag_times, cli_withdrawn) {
+                    PublishedTagStatus::Open => {
+                        remaining_tags.push(tag.clone());
+                        if !superseded {
+                            simple_tags.insert(tag.to_ascii_uppercase(), false);
+                        }
+                    }
+                    PublishedTagStatus::AnsweredInWords => {
+                        any_answered_in_words = true;
+                        if !superseded {
+                            simple_tags.insert(tag.to_ascii_uppercase(), true);
+                        }
+                    }
+                    PublishedTagStatus::Withdrawn | PublishedTagStatus::Superseded => {
+                        any_withdrawn_or_superseded = true;
+                        if !superseded {
+                            simple_tags.insert(tag.to_ascii_uppercase(), true);
+                        }
+                    }
+                }
+            }
+        } else if !superseded {
+            for tag in &summary.tags {
+                simple_tags.insert(tag.to_ascii_uppercase(), summary.answered);
+            }
         }
-        let direct_from_thread = summary.immediate_surface || summary.from_thread.is_some();
-        if !summary.answered
-            && !direct_from_thread
-            && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
-        {
+        if pasted.contains(id.as_str()) || is_agent_task_page(&summary.title) {
             continue;
         }
         let thread_ref = summary.from_thread.as_ref().and_then(|from| {
@@ -1065,20 +1914,90 @@ fn unpasted_published_pages(
                 }
             })
         });
+        let source = summary
+            .source_path
+            .as_deref()
+            .map(crate::visual_pages::source_key_of);
         let url = format!("{base_url}/visual/{id}");
+        if superseded {
+            entries.push(ResourceEntry {
+                id,
+                kind: "page".to_string(),
+                title: summary.title,
+                tags: summary.tags,
+                at_ms: summary.created_ms,
+                status: "withdrawn".to_string(),
+                url: Some(url),
+                source,
+                from_thread: thread_ref,
+                linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
+                awaits_seen: summary.awaits_seen,
+                requested: summary.requested,
+                ..ResourceEntry::default()
+            });
+            continue;
+        }
+        let all_tags_settled =
+            !summary.answered && !summary.tags.is_empty() && remaining_tags.is_empty();
+        if all_tags_settled {
+            let status = if any_answered_in_words && !any_withdrawn_or_superseded {
+                "answered"
+            } else {
+                "withdrawn"
+            };
+            entries.push(ResourceEntry {
+                id,
+                kind: "page".to_string(),
+                title: summary.title,
+                tags: summary.tags,
+                at_ms: summary.created_ms,
+                status: status.to_string(),
+                url: Some(url),
+                source,
+                from_thread: thread_ref,
+                linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
+                awaits_seen: summary.awaits_seen,
+                requested: summary.requested,
+                ..ResourceEntry::default()
+            });
+            continue;
+        }
+        let direct_surface =
+            summary.immediate_surface || summary.from_thread.is_some() || is_v2_coordinator;
+        if !summary.answered
+            && !direct_surface
+            && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
+        {
+            if let Some(flags) = flags.as_deref_mut() {
+                flags.deferred_by_grace = true;
+            }
+            continue;
+        }
+        let active_tags = if !summary.answered && !summary.tags.is_empty() {
+            remaining_tags
+        } else {
+            summary.tags
+        };
         if !summary.answered {
             let waiting = crate::visual_pages::page_question_counts(&state.paths.root_dir, &id)
-                .map(|(answered, total)| total.saturating_sub(answered).max(1))
-                .unwrap_or_else(|| summary.tags.len().max(1));
+                .map(|(answered, total)| {
+                    let base = total.saturating_sub(answered);
+                    if !active_tags.is_empty() {
+                        base.min(active_tags.len()).max(1)
+                    } else {
+                        base.max(1)
+                    }
+                })
+                .unwrap_or_else(|| active_tags.len().max(1));
             open.push(OpenAsker {
                 id: id.clone(),
                 kind: AskerKind::Page,
                 form: None,
                 waiting,
                 latest_turn: true,
-                tags: summary.tags.clone(),
+                tags: active_tags.clone(),
                 at: summary.created_ms,
-                seen_only: summary.awaits_seen || summary.tags.is_empty(),
+                seen_only: summary.awaits_seen || active_tags.is_empty(),
                 unpasted_published: true,
             });
         }
@@ -1086,7 +2005,7 @@ fn unpasted_published_pages(
             id,
             kind: "page".to_string(),
             title: summary.title,
-            tags: summary.tags,
+            tags: active_tags,
             at_ms: summary.created_ms,
             status: if summary.answered {
                 "answered"
@@ -1095,9 +2014,11 @@ fn unpasted_published_pages(
             }
             .to_string(),
             url: Some(url),
+            source,
+            from_thread: thread_ref,
             linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
             awaits_seen: summary.awaits_seen,
-            thread: thread_ref,
+            requested: summary.requested,
             ..ResourceEntry::default()
         });
     }
@@ -1155,6 +2076,9 @@ pub(crate) fn list_unpasted_pages(
     db: &rusqlite::Connection,
     key: &(String, String),
 ) -> Vec<UnpastedPage> {
+    if crate::coordinators::is_coordinator_v2(db, key) {
+        return Vec::new();
+    }
     let ids = read_published_page_ids(db, &key.0, &key.1);
     if ids.is_empty() {
         return Vec::new();
@@ -1186,7 +2110,11 @@ pub(crate) fn list_unpasted_pages(
         else {
             continue;
         };
-        if summary.retired || summary.answered {
+        if summary.retired
+            || summary.answered
+            || summary.immediate_surface
+            || summary.from_thread.is_some()
+        {
             continue;
         }
         let current_turn = if working {
@@ -1332,6 +2260,7 @@ impl Ledger {
                         continue;
                     }
                     self.turns += 1;
+                    self.invalidate_settled_cache();
                     let answers_ids = answers_page_ids(&text);
                     for id in &answers_ids {
                         if let Some(at) = message.byte_offset {
@@ -1344,17 +2273,14 @@ impl Ledger {
                     // envelope names ("Q1277": …), settle questions asked before them whatever id
                     // they have now (gx-chat-core's `said_in`, which leaves out a thread's report).
                     if !answers_ids.is_empty() || !tags_answered_in_words(&text).is_empty() {
-                        let converted = serde_json::to_value(&message)
-                            .ok()
-                            .and_then(|value| serde_json::from_value::<ChatMessage>(value).ok());
-                        if let Some(converted) = converted {
-                            let found =
-                                asker_entries(std::slice::from_ref(&converted), &self.found);
-                            if !found.is_empty() {
-                                self.found.extend(found);
-                                self.asking.push((converted, self.turns));
-                                self.cached_tag_states = None;
-                            }
+                        let converted = crate::session_chat::to_chat_message(&message);
+                        let found = asker_entries(std::slice::from_ref(&converted), &self.found);
+                        if !found.is_empty() {
+                            self.tag_times.note(&found, converted.timestamp);
+                            self.found.extend(found);
+                            self.asking.push((converted, self.turns));
+                            self.cached_tag_states = None;
+                            self.invalidate_settled_cache();
                         }
                     }
                 }
@@ -1379,40 +2305,54 @@ impl Ledger {
                     if !asks && !text.contains("visual") && !text.contains("vega") {
                         continue;
                     }
-                    let converted = serde_json::to_value(&message)
-                        .ok()
-                        .and_then(|value| serde_json::from_value::<ChatMessage>(value).ok());
-                    if let Some(converted) = converted {
-                        resource_index::append_unique(
-                            &mut self.entries,
-                            resource_index::scan_message(&converted),
-                        );
-                        if asks {
-                            let found =
-                                asker_entries(std::slice::from_ref(&converted), &self.found);
-                            if !found.is_empty() {
-                                self.found.extend(found);
-                                self.cached_tag_states = None;
-                            }
-                            let row = Arc::new(converted.clone());
-                            for form in question_forms(std::slice::from_ref(&row)) {
-                                self.forms.entry(form.id.clone()).or_insert(form);
-                            }
-                            self.asking.push((converted, self.turns));
+                    let converted = crate::session_chat::to_chat_message(&message);
+                    resource_index::append_unique(
+                        &mut self.entries,
+                        resource_index::scan_message(&converted),
+                    );
+                    if asks {
+                        let found = asker_entries(std::slice::from_ref(&converted), &self.found);
+                        if !found.is_empty() {
+                            self.tag_times.note(&found, converted.timestamp);
+                            self.found.extend(found);
+                            self.cached_tag_states = None;
                         }
+                        let row = Arc::new(converted.clone());
+                        for form in question_forms(std::slice::from_ref(&row)) {
+                            self.forms.entry(form.id.clone()).or_insert(form);
+                        }
+                        self.asking.push((converted, self.turns));
                     }
+                    self.invalidate_settled_cache();
                 }
                 _ => {}
             }
         }
     }
 
+    fn invalidate_settled_cache(&mut self) {
+        self.cached_settled_key = None;
+        self.cached_open.clear();
+        self.cached_entry_states.clear();
+    }
+
     /// The open forms and pages, given the answers waiting in the queue or sent from a page.
+    #[allow(dead_code)]
     fn open(
         &self,
         also_answered: &[String],
         forked_at: Option<i64>,
         page_answered: impl Fn(&str) -> bool,
+    ) -> Vec<OpenAsker> {
+        self.open_with(also_answered, forked_at, page_answered, &HashMap::new())
+    }
+
+    fn open_with(
+        &self,
+        also_answered: &[String],
+        forked_at: Option<i64>,
+        page_answered: impl Fn(&str) -> bool,
+        cli_withdrawn: &HashMap<String, i64>,
     ) -> Vec<OpenAsker> {
         let turn_of: HashMap<&str, usize> = self
             .asking
@@ -1422,6 +2362,7 @@ impl Ledger {
         let mut answered = self.answered.clone();
         answered.extend(also_answered.iter().cloned());
         let mut found = settle_askers(&self.found, &answered);
+        apply_cli_withdrawals(&mut found, cli_withdrawn);
         if let Some(forked_at) = forked_at {
             for asker in &mut found {
                 asker.inherited = asker.at.is_some_and(|at| at < forked_at);
@@ -1439,12 +2380,16 @@ impl Ledger {
             .filter(|asker| !asker.answered && !asker.obsolete && !asker.inherited)
             .map(|asker| {
                 let form = self.forms.get(&asker.id).cloned();
+                let waiting_tags = if asker.withdrawn.is_empty() {
+                    asker.tags.clone()
+                } else {
+                    asker.waiting_tags()
+                };
                 OpenAsker {
                     waiting: asker.waiting(form.as_ref()),
                     form,
                     latest_turn: turn_of.get(asker.message_id.as_str()) == Some(&self.turns),
-                    tags: asker
-                        .tags
+                    tags: waiting_tags
                         .iter()
                         .map(|tag| tag.to_ascii_uppercase())
                         .collect(),
@@ -1484,9 +2429,19 @@ impl Ledger {
         also_answered: &[String],
         page_answered: impl Fn(&str) -> bool,
     ) -> HashMap<String, TagState> {
+        self.tag_outcomes_with(also_answered, page_answered, &HashMap::new())
+    }
+
+    pub(crate) fn tag_outcomes_with(
+        &self,
+        also_answered: &[String],
+        page_answered: impl Fn(&str) -> bool,
+        cli_withdrawn: &HashMap<String, i64>,
+    ) -> HashMap<String, TagState> {
         let mut answered = self.answered.clone();
         answered.extend(also_answered.iter().cloned());
         let mut settled = settle_askers(&self.found, &answered);
+        apply_cli_withdrawals(&mut settled, cli_withdrawn);
         for asker in &mut settled {
             if asker.kind == AskerKind::Page && !asker.answered && page_answered(&asker.id) {
                 asker.answered = true;
@@ -1504,30 +2459,101 @@ impl Ledger {
     /// The session's resource index as the transcript reads now: every form, page and chart, with
     /// the status the answers and withdrawals so far give each. `forked_at` leaves out what a fork
     /// inherited from its parent.
+    #[allow(dead_code)]
     pub(crate) fn index(
         &self,
         also_answered: &[String],
         forked_at: Option<i64>,
         page_answered: impl Fn(&str) -> bool,
     ) -> Vec<ResourceEntry> {
+        self.index_with(also_answered, forked_at, page_answered, &HashMap::new())
+    }
+
+    fn compute_settled_entry_states(
+        &self,
+        also_answered: &[String],
+        forked_at: Option<i64>,
+        page_answered: impl Fn(&str) -> bool,
+        cli_withdrawn: &HashMap<String, i64>,
+    ) -> Vec<SettledEntryState> {
         let mut answered = self.answered.clone();
         answered.extend(also_answered.iter().cloned());
         let mut settled = settle_askers(&self.found, &answered);
+        apply_cli_withdrawals(&mut settled, cli_withdrawn);
         if let Some(forked_at) = forked_at {
             for asker in &mut settled {
                 asker.inherited = asker.at.is_some_and(|at| at < forked_at);
             }
         }
-        let mut entries = resource_index::settle(self.entries.clone(), &settled);
-        for entry in &mut entries {
-            if entry.kind == "page" && entry.status == "waiting" && page_answered(&entry.id) {
-                entry.status = "answered".to_string();
+        let partial_tags: HashMap<&str, Vec<String>> = settled
+            .iter()
+            .filter(|asker| !asker.answered && !asker.obsolete && !asker.withdrawn.is_empty())
+            .map(|asker| (asker.id.as_str(), asker.waiting_tags()))
+            .collect();
+        let mut states = Vec::with_capacity(self.entries.len());
+        for (entry_index, entry) in self.entries.iter().enumerate() {
+            let Some(mut status) =
+                ghostex_gx_chat_core::questions::resource_index::settled_status(entry, &settled)
+            else {
+                continue;
+            };
+            if entry.kind == "page" && status == "waiting" && page_answered(&entry.id) {
+                status = "answered";
             }
-            if entry.status == "answered" {
-                entry.answers_offset = self.answers_at.get(&entry.id).copied();
-            }
+            let tags_override = if status == "waiting" {
+                partial_tags
+                    .get(entry.id.as_str())
+                    .filter(|remaining| !remaining.is_empty())
+                    .cloned()
+            } else {
+                None
+            };
+            let answers_offset = if status == "answered" {
+                self.answers_at.get(&entry.id).copied()
+            } else {
+                None
+            };
+            states.push(SettledEntryState {
+                entry_index,
+                status,
+                tags_override,
+                answers_offset,
+            });
         }
-        entries
+        states
+    }
+
+    fn materialize_settled_entries(&self, states: &[SettledEntryState]) -> Vec<ResourceEntry> {
+        states
+            .iter()
+            .filter_map(|state| {
+                let mut entry = self.entries.get(state.entry_index)?.clone();
+                entry.status = state.status.to_string();
+                if let Some(ref tags) = state.tags_override {
+                    entry.tags = tags.clone();
+                }
+                if state.status == "answered" {
+                    entry.answers_offset = state.answers_offset;
+                }
+                Some(entry)
+            })
+            .collect()
+    }
+
+    pub(crate) fn index_with(
+        &self,
+        also_answered: &[String],
+        forked_at: Option<i64>,
+        page_answered: impl Fn(&str) -> bool,
+        cli_withdrawn: &HashMap<String, i64>,
+    ) -> Vec<ResourceEntry> {
+        let states = self.compute_settled_entry_states(
+            also_answered,
+            forked_at,
+            page_answered,
+            cli_withdrawn,
+        );
+        self.materialize_settled_entries(&states)
     }
 }
 
@@ -1540,24 +2566,41 @@ fn read_open(
     db: &rusqlite::Connection,
     session: &Value,
     notify_turn: bool,
+    mut flags: Option<&mut ReadOpenFlags>,
 ) -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
     let project_id = session.get("projectId").and_then(Value::as_str)?;
     let session_id = session.get("sessionId").and_then(Value::as_str)?;
-    let published_only = |notify: bool| -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
-        let (unpasted_open, unpasted_entries) =
-            unpasted_published_pages(state, db, session, &[], notify);
+    let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
+    let published_only = |notify: bool,
+                          mut flags: Option<&mut ReadOpenFlags>|
+     -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
+        let empty_times = TranscriptTagTimes::default();
+        let (unpasted_open, unpasted_entries) = unpasted_published_pages(
+            state,
+            db,
+            session,
+            &[],
+            notify,
+            &empty_times,
+            &cli_withdrawn,
+            flags.as_deref_mut(),
+        );
         if unpasted_open.is_empty() && unpasted_entries.is_empty() {
             return None;
         }
         let mut stored = None;
-        crate::session_chat_resources::store(
+        if !crate::session_chat_resources::store(
             state,
             db,
             project_id,
             session_id,
             &mut stored,
             unpasted_entries,
-        );
+        ) {
+            if let Some(flags) = flags.as_deref_mut() {
+                flags.resource_store_failed = true;
+            }
+        }
         let newly = if notify {
             unpasted_open
                 .iter()
@@ -1572,24 +2615,38 @@ fn read_open(
     let Some(agent) =
         resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())
     else {
-        return published_only(notify_turn);
+        return published_only(notify_turn, flags);
     };
     let Some(path) = resolve_session_chat_transcript_path(
         agent,
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     ) else {
-        return published_only(notify_turn);
+        return published_only(notify_turn, flags);
     };
     if agent == SessionChatTranscriptAgent::OpenCode {
         crate::session_chat_opencode::refresh_for_path(&path);
     }
     let Ok(version) = read_transcript_file_version(&path) else {
-        return published_only(notify_turn);
+        return published_only(notify_turn, flags);
+    };
+    // Read before the ledger is taken: none of it needs the ledger.
+    let queued = queued_answers(db, project_id, session_id);
+    let forked_at = read_forked_at(db, project_id, session_id);
+    let mut cli_withdrawn_sorted: Vec<(String, i64)> =
+        cli_withdrawn.iter().map(|(k, v)| (k.clone(), *v)).collect();
+    cli_withdrawn_sorted.sort();
+    let settled_key = SettledCacheKey {
+        version: version.clone(),
+        queued: queued.clone(),
+        forked_at,
+        cli_withdrawn: cli_withdrawn_sorted,
+        page_records_gen: crate::visual_pages::page_records_generation(),
     };
     let key = crate::server::session_observer_key(project_id, session_id);
-    let entry = ledgers().lock().ok()?.entry(key).or_default().clone();
+    let entry = get_or_insert_ledger(key)?;
     let mut ledger = entry.lock().ok()?;
+    ledger.last_accessed = Some(Instant::now());
     catch_up(
         &mut ledger,
         &path,
@@ -1597,11 +2654,46 @@ fn read_open(
         agent,
         Some(&saved_ledgers_dir(state)),
     );
-    let queued = queued_answers(db, project_id, session_id);
-    let forked_at = read_forked_at(db, project_id, session_id);
-    let mut open = ledger.open(&queued, forked_at, |id| {
-        crate::visual_pages::page_answered(&state.paths.root_dir, id)
-    });
+    let (mut open, mut read) = if ledger.cached_settled_key.as_ref() == Some(&settled_key) {
+        (
+            ledger.cached_open.clone(),
+            ledger.materialize_settled_entries(&ledger.cached_entry_states),
+        )
+    } else {
+        let open = ledger.open_with(
+            &queued,
+            forked_at,
+            |id| crate::visual_pages::page_answered(&state.paths.root_dir, id),
+            &cli_withdrawn,
+        );
+        // The resource index: what the whole transcript holds, kept in its own table (survives a
+        // restart, a compaction and a partly loaded chat).
+        let entry_states = ledger.compute_settled_entry_states(
+            &queued,
+            forked_at,
+            |id| crate::visual_pages::page_answered(&state.paths.root_dir, id),
+            &cli_withdrawn,
+        );
+        let read = ledger.materialize_settled_entries(&entry_states);
+        ledger.cached_settled_key = Some(settled_key);
+        ledger.cached_open = open.clone();
+        ledger.cached_entry_states = entry_states;
+        (open, read)
+    };
+    let tag_times = ledger.tag_times.clone();
+    // The rest reads pages, the database and the chat's stream with the ledger let go, and takes it
+    // back only to note what was announced and what was stored.
+    //
+    // CDXC:Coordinators 2026-11-16 WHY:
+    // gxserver hung right after a start, every request unanswered: this sweep held the ledger
+    // while waiting for the emit order; the followers held the emit order while waiting for the
+    // coordinator panels (`insert_coordinator_threads`); the coordinator runtime held the panels
+    // while waiting for this ledger (`work_value` → `asked_question_tags`). No lock is held here
+    // while another is taken now.
+    //
+    // CDXC:Coordinators 2026-12-08 WHY:
+    // Reading every published page's questions (`unpasted_published_pages`, `page_question_counts`) under the ledger made `coordinatorWork` wait 4 to 5 s on it (`asked_question_tags`), so only the transcript catch-up and the ledger's own reading hold it now.
+    drop(ledger);
     // A page counts the questions it still asks, as its Inbox row does ("0/3",
     // `page_question_counts`), not one for a page whose questions carry no tags: the bell said
     // "1 question is waiting" beside an Inbox row of 0/3.
@@ -1628,49 +2720,52 @@ fn read_open(
             })
             .collect()
     };
-    // The resource index: what the whole transcript holds, kept in its own table (survives a
-    // restart, a compaction and a partly loaded chat).
-    let mut read = ledger.index(&queued, forked_at, |id| {
-        crate::visual_pages::page_answered(&state.paths.root_dir, id)
-    });
     // The sections opened through links on this session's cover pages, which no reply holds.
     let (linked_open, linked_entries) = linked_pages(state, db, project_id, session_id, &read);
-    let (unpasted_open, unpasted_entries) =
-        unpasted_published_pages(state, db, session, &read, notify_turn);
+    let (unpasted_open, unpasted_entries) = unpasted_published_pages(
+        state,
+        db,
+        session,
+        &read,
+        notify_turn,
+        &tag_times,
+        &cli_withdrawn,
+        flags.as_deref_mut(),
+    );
     let mut open = open;
     for asker in linked_open.into_iter().chain(unpasted_open) {
         if !open.iter().any(|known| known.id == asker.id) {
             open.push(asker);
         }
     }
-    for entry in linked_entries.into_iter().chain(unpasted_entries) {
-        if !read.iter().any(|known| known.id == entry.id) {
-            read.push(entry);
+    for resource in linked_entries.into_iter().chain(unpasted_entries) {
+        if !read.iter().any(|known| known.id == resource.id) {
+            read.push(resource);
         }
     }
-    let newly: Vec<OpenAsker> = if notify_turn {
-        open.iter()
-            .filter(|asker| {
-                !asker.seen_only && asker.latest_turn && ledger.notified.insert(asker.id.clone())
-            })
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
+    let (newly, mut stored) = {
+        let mut ledger = entry.lock().ok()?;
+        let newly: Vec<OpenAsker> = if notify_turn {
+            open.iter()
+                .filter(|asker| {
+                    !asker.seen_only
+                        && asker.latest_turn
+                        && ledger.notified.insert(asker.id.clone())
+                })
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        (newly, std::mem::take(&mut ledger.stored))
     };
     // Stored with the ledger let go: storing announces the resources on the chat's stream, which
-    // takes its emit order, and a chat frame being emitted can wait on the coordinator panels,
-    // whose refresh reads this ledger (`asked_question_tags`).
-    //
-    // CDXC:Coordinators 2026-11-16 WHY:
-    // gxserver hung right after a start, every request unanswered: this sweep held the ledger
-    // while waiting for the emit order; the followers held the emit order while waiting for the
-    // coordinator panels (`insert_coordinator_threads`); the coordinator runtime held the panels
-    // while waiting for this ledger (`work_value` → `asked_question_tags`). No lock is held here
-    // while another is taken now.
-    let mut stored = std::mem::take(&mut ledger.stored);
-    drop(ledger);
-    crate::session_chat_resources::store(state, db, project_id, session_id, &mut stored, read);
+    // takes its emit order (see the 2026-11-16 note above).
+    if !crate::session_chat_resources::store(state, db, project_id, session_id, &mut stored, read) {
+        if let Some(flags) = flags.as_deref_mut() {
+            flags.resource_store_failed = true;
+        }
+    }
     if let Ok(mut ledger) = entry.lock() {
         ledger.stored = stored;
     }
@@ -1686,6 +2781,12 @@ fn catch_up(
     agent: SessionChatTranscriptAgent,
     saved_dir: Option<&Path>,
 ) {
+    if ledger.path == path && ledger.last_version.as_ref() == Some(version) {
+        if let Some(dir) = saved_dir {
+            ledger.save(dir);
+        }
+        return;
+    }
     if ledger.path != path
         || ledger.identity != version.identity
         || version.size < ledger.incremental.offset
@@ -1716,6 +2817,7 @@ fn catch_up(
         ledger.observe(messages);
     }
     ledger.incremental = incremental;
+    ledger.last_version = Some(version.clone());
     if let Some(dir) = saved_dir {
         ledger.save(dir);
     }
@@ -1858,8 +2960,10 @@ impl Ledger {
         // `found` and `forms` are what `observe` read off the kept replies, in order.
         let mut found = Vec::new();
         let mut forms = HashMap::new();
+        let mut tag_times = TranscriptTagTimes::default();
         for (message, _) in &saved.asking {
             let more = asker_entries(std::slice::from_ref(message), &found);
+            tag_times.note(&more, message.timestamp);
             found.extend(more);
             let row = Arc::new(message.clone());
             for form in question_forms(std::slice::from_ref(&row)) {
@@ -1870,6 +2974,7 @@ impl Ledger {
             path: saved.path,
             identity: saved.identity,
             incremental,
+            last_version: None,
             asking: saved.asking,
             answered: saved.answered,
             answers_at: saved.answers_at,
@@ -1878,10 +2983,15 @@ impl Ledger {
             entries: saved.entries,
             found,
             forms,
+            tag_times,
             cached_tag_states: None,
+            cached_settled_key: None,
+            cached_open: Vec::new(),
+            cached_entry_states: Vec::new(),
             stored: None,
             saved_offset: saved.offset,
             saved_at: Some(Instant::now()),
+            last_accessed: Some(Instant::now()),
         })
     }
 }
@@ -1983,7 +3093,7 @@ pub(crate) fn read_question_tags(
     let session = repository
         .get_session(project_id, session_id)?
         .ok_or_else(|| DomainStateError::bad_request("No such session."))?;
-    let _ = read_open(state, db, &session, false);
+    let _ = read_open(state, db, &session, false, None);
     let key = (project_id.to_string(), session_id.to_string());
     let queued = queued_answers(db, project_id, session_id);
     let ledger_key = crate::server::session_observer_key(project_id, session_id);
@@ -1991,15 +3101,25 @@ pub(crate) fn read_question_tags(
         .lock()
         .ok()
         .and_then(|ledgers| ledgers.get(&ledger_key).cloned());
-    let states: HashMap<String, bool> = entry
+    let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
+    let mut states: HashMap<String, bool> = entry
         .and_then(|entry| {
             entry.lock().ok().map(|ledger| {
-                ledger.tag_states(&queued, |id| {
-                    crate::visual_pages::page_answered(&state.paths.root_dir, id)
-                })
+                ledger
+                    .tag_outcomes_with(
+                        &queued,
+                        |id| crate::visual_pages::page_answered(&state.paths.root_dir, id),
+                        &cli_withdrawn,
+                    )
+                    .into_iter()
+                    .map(|(tag, state)| (tag, state != TagState::Open))
+                    .collect()
             })
         })
         .unwrap_or_default();
+    for (tag, (settled, _, _)) in published_page_tags(&state.paths.root_dir, db, &key) {
+        states.entry(tag).or_insert(settled);
+    }
     let items = crate::coordinators::list_work_items(db, &key).unwrap_or_default();
     let item_tags: Vec<String> = items
         .iter()
@@ -2057,26 +3177,100 @@ fn settle_board_items(
     session_id: &str,
 ) {
     let key = (project_id.to_string(), session_id.to_string());
-    if !crate::coordinators::has_question_items(db, &key) {
-        return;
-    }
+    let has_chat_items = crate::coordinators::has_question_items(db, &key);
+    let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
     let ledger_key = crate::server::session_observer_key(project_id, session_id);
-    let Some(entry) = ledgers()
+    let entry = ledgers()
         .lock()
         .ok()
-        .and_then(|ledgers| ledgers.get(&ledger_key).cloned())
-    else {
+        .and_then(|ledgers| ledgers.get(&ledger_key).cloned());
+    let queued = if has_chat_items && entry.is_some() {
+        queued_answers(db, project_id, session_id)
+    } else {
+        Vec::new()
+    };
+    let (states, transcript_withdrawn) = match entry.and_then(|e| {
+        e.lock().ok().map(|ledger| {
+            let outcomes = if has_chat_items {
+                ledger.tag_outcomes_with(
+                    &queued,
+                    |id| crate::visual_pages::page_answered(&state.paths.root_dir, id),
+                    &cli_withdrawn,
+                )
+            } else {
+                HashMap::new()
+            };
+            (outcomes, ledger.tag_times.withdrawn.clone())
+        })
+    }) {
+        Some(pair) => pair,
+        None => (HashMap::new(), HashMap::new()),
+    };
+    let mut board_changed = false;
+    if has_chat_items && !states.is_empty() {
+        if let Ok(true) = crate::coordinators::settle_answered_items_with(db, &key, |tag| {
+            states.get(tag).copied()
+        }) {
+            board_changed = true;
+        }
+    }
+    let mut withdrawn: HashMap<String, Option<i64>> = transcript_withdrawn;
+    for (tag, ts) in cli_withdrawn {
+        record_tag_time(&mut withdrawn, &tag, Some(ts));
+    }
+    if !withdrawn.is_empty() {
+        if let Ok(removed) = crate::coordinators::withdraw_asks_with(db, &key, |tag, asked_ms| {
+            withdrawn
+                .get(&tag.to_ascii_uppercase())
+                .is_some_and(|&w| strict_time_at_or_after(w, asked_ms))
+        }) {
+            if !removed.is_empty() {
+                board_changed = true;
+            }
+        }
+        let _ = crate::session_needs_you::withdraw_todos_with(
+            state,
+            db,
+            project_id,
+            session_id,
+            |tag, asked_ms| {
+                withdrawn
+                    .get(&tag.to_ascii_uppercase())
+                    .is_some_and(|&w| strict_time_at_or_after(w, asked_ms))
+            },
+        );
+    }
+    if board_changed {
+        let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+        for (pid, sid) in crate::coordinators::refresh_coordinator_panels(db, &repository) {
+            crate::server::republish_session_chat(state, &pid, &sid);
+        }
+    }
+}
+
+/// Settles any open `NeedsYouItem` to-dos on a non-coordinator session whose tag was withdrawn via
+/// a transcript ` ```questions {"withdraw": ...} ` block or CLI withdrawal after the to-do opened.
+fn settle_withdrawn_session_todos(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) {
+    let withdrawn = effective_withdrawn_tags(db, project_id, session_id);
+    if withdrawn.is_empty() {
         return;
-    };
-    let queued = queued_answers(db, project_id, session_id);
-    let states = match entry.lock() {
-        Ok(ledger) => ledger.tag_outcomes(&queued, |id| {
-            crate::visual_pages::page_answered(&state.paths.root_dir, id)
-        }),
-        Err(_) => return,
-    };
-    let _ =
-        crate::coordinators::settle_answered_items_with(db, &key, |tag| states.get(tag).copied());
+    }
+    let _ = crate::session_needs_you::withdraw_todos_with(
+        state,
+        db,
+        project_id,
+        session_id,
+        |tag, asked_ms| {
+            withdrawn
+                .get(&tag.to_ascii_uppercase())
+                .is_some_and(|&w| strict_time_at_or_after(w, asked_ms))
+        },
+    );
 }
 
 /// Brings the session's chat ledger up to date before a question tag is given out (a work item's
@@ -2090,7 +3284,7 @@ pub(crate) fn read_up_to_date(
     session_id: &str,
 ) {
     if let Ok(Some(session)) = repository.get_session(project_id, session_id) {
-        let _ = read_open(state, db, &session, false);
+        let _ = read_open(state, db, &session, false, None);
     }
 }
 
@@ -2103,7 +3297,7 @@ pub(crate) fn open_askers(state: &AppState, project_id: &str, session_id: &str) 
     let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
         return Vec::new();
     };
-    read_open(state, &db, &session, false)
+    read_open(state, &db, &session, false, None)
         .map(|(open, _)| open)
         .unwrap_or_default()
 }
@@ -2120,7 +3314,7 @@ pub(crate) fn index_only(state: &AppState, project_id: &str, session_id: &str) {
     };
     // Without a transcript Ghostex can read there is nothing to index: write the empty index, so
     // the thread is not tried again every sweep.
-    if read_open(state, &db, &session, false).is_none() {
+    if read_open(state, &db, &session, false, None).is_none() {
         let mut stored = None;
         crate::session_chat_resources::store(
             state,
@@ -2148,7 +3342,36 @@ pub(crate) fn refresh(
     let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
         return;
     };
-    let thread = crate::coordinators::read_thread(&db, project_id, session_id)
+    let _ = refresh_with_session(
+        state,
+        &db,
+        &repository,
+        &session,
+        project_id,
+        session_id,
+        turn_end,
+    );
+}
+
+struct RefreshOutcome {
+    wrote_session: bool,
+    deferred_unpasted_page: bool,
+    retry_needed: bool,
+}
+
+fn refresh_with_session(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    session: &Value,
+    project_id: &str,
+    session_id: &str,
+    turn_end: Option<bool>,
+) -> RefreshOutcome {
+    let mut wrote_session = false;
+    let mut retry_needed = false;
+    let mut read_flags = ReadOpenFlags::default();
+    let thread = crate::coordinators::read_thread(db, project_id, session_id)
         .ok()
         .flatten();
     let is_active_thread = thread.as_ref().is_some_and(|t| !t.is_resolved());
@@ -2159,36 +3382,58 @@ pub(crate) fn refresh(
         .and_then(crate::session_status::parse_iso_ms);
     // A coordinator's stopped threads have no sweep of their own: build the index of any that has
     // none yet, so their pages are listed (`session_chat_resources::backfill_threads`).
-    let is_coordinator = crate::coordinators::read_coordinator(&db, project_id, session_id)
+    let is_coordinator = crate::coordinators::read_coordinator(db, project_id, session_id)
         .ok()
         .flatten()
         .is_some();
     if is_coordinator {
-        crate::session_chat_resources::backfill_threads(state, &db, project_id, session_id);
+        crate::session_chat_resources::backfill_threads(state, db, project_id, session_id);
     }
     let (open, newly) = if is_active_thread {
         // A running thread's questions go to its coordinator, but its pages are indexed.
-        let _ = read_open(state, &db, &session, false);
+        let _ = read_open(state, db, session, false, Some(&mut read_flags));
         (Vec::new(), Vec::new())
     } else {
-        let (mut open, mut newly) = match read_open(state, &db, &session, turn_end.is_some()) {
+        let (mut open, mut newly) = match read_open(
+            state,
+            db,
+            session,
+            turn_end.is_some(),
+            Some(&mut read_flags),
+        ) {
             Some(found) => found,
             None => {
                 // Even without a transcript file yet, surface any unpasted `ghostex show` pages.
-                let (unpasted_open, unpasted_entries) =
-                    unpasted_published_pages(state, &db, &session, &[], turn_end.is_some());
+                let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
+                let empty_times = TranscriptTagTimes::default();
+                let (unpasted_open, unpasted_entries) = unpasted_published_pages(
+                    state,
+                    db,
+                    session,
+                    &[],
+                    turn_end.is_some(),
+                    &empty_times,
+                    &cli_withdrawn,
+                    Some(&mut read_flags),
+                );
                 if unpasted_open.is_empty() && unpasted_entries.is_empty() {
-                    return;
+                    return RefreshOutcome {
+                        wrote_session,
+                        deferred_unpasted_page: read_flags.deferred_by_grace,
+                        retry_needed: retry_needed || read_flags.needs_retry(),
+                    };
                 }
                 let mut stored = None;
-                crate::session_chat_resources::store(
+                if !crate::session_chat_resources::store(
                     state,
-                    &db,
+                    db,
                     project_id,
                     session_id,
                     &mut stored,
                     unpasted_entries,
-                );
+                ) {
+                    retry_needed = true;
+                }
                 let newly = if turn_end.is_some() {
                     unpasted_open.clone()
                 } else {
@@ -2209,17 +3454,19 @@ pub(crate) fn refresh(
         (open, newly)
     };
     if is_coordinator {
-        settle_board_items(state, &db, project_id, session_id);
+        settle_board_items(state, db, project_id, session_id);
+    } else if !is_active_thread {
+        settle_withdrawn_session_todos(state, db, project_id, session_id);
     }
     // For later questions still wait, but they are not counted and never notify. A mark whose
     // question was answered, withdrawn or asked again is forgotten; a snooze still running is
     // kept until its end whatever this reading says (`leave_out_later`).
     // A page its agent retired stops waiting here too, also when this chat showed it only after
     // the retire or its index had not listed it yet (visual_pages/retire.rs).
-    let mut removed = removed_ids(&session);
+    let mut removed = removed_ids(session);
     let retired = crate::visual_pages::take_back_retired_pages(
         state,
-        &db,
+        db,
         project_id,
         session_id,
         open.iter()
@@ -2229,18 +3476,24 @@ pub(crate) fn refresh(
     removed.extend(retired);
     let (open, newly) = leave_out_removed(open, newly, &removed);
     // An opened page that waits only to be seen is still listed by every client, but not counted.
-    // One whose page no longer waits (answered, its own Mark as read, withdrawn) is forgotten.
-    let opened = opened_ids(&session);
-    let still_opened = opened_still_open(&opened, &open);
+    // One whose page no longer waits (answered, its own Mark as read, withdrawn) is forgotten. A
+    // coordinator also keeps the opens of its threads' pages its Inbox still lists.
+    let opened = opened_ids(session);
+    let mut keep_opened = if is_coordinator {
+        crate::session_chat_resources::waiting_thread_page_ids(db, project_id, session_id)
+    } else {
+        HashSet::new()
+    };
+    // Retain opened/For later/reminded marks for any published page whose summary read failed
+    // transiently, while continuing to prune settled pages whose reads succeeded.
+    keep_opened.extend(read_flags.summary_read_failed_ids.iter().cloned());
+    let still_opened = opened_still_open(&opened, &open, &keep_opened);
     if !is_active_thread && still_opened.len() != opened.len() {
-        let _ = write_id_list(
-            state,
-            &db,
-            project_id,
-            session_id,
-            OPENED_KEY,
-            &still_opened,
-        );
+        if write_id_list(state, db, project_id, session_id, OPENED_KEY, &still_opened).is_ok() {
+            wrote_session = true;
+        } else {
+            retry_needed = true;
+        }
     }
     let (open, newly) = leave_out_removed(open, newly, &opened);
     let raw_later_len = session
@@ -2248,9 +3501,19 @@ pub(crate) fn refresh(
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
     let until_value = session.pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"));
-    let later = later_ids(&session);
-    let snoozed = snoozes_running(until_value);
-    let (open, mut newly, still) = leave_out_later(open, newly, &later, &snoozed);
+    let later = later_ids(session);
+    let mut keep_later = snoozes_running(until_value);
+    if !read_flags.summary_read_failed_ids.is_empty() {
+        for id in &later {
+            if read_flags
+                .summary_read_failed_ids
+                .contains(&id.to_ascii_lowercase())
+            {
+                keep_later.insert(id.clone());
+            }
+        }
+    }
+    let (open, mut newly, still) = leave_out_later(open, newly, &later, &keep_later);
     // Q673: ensure unpasted published pages notify once even when surfaced by the 10-second sweep
     // (or when a turn-end hook was missed), and persist notified IDs so restarts do not re-ring.
     let mut sweep_unpasted_notify = false;
@@ -2259,7 +3522,7 @@ pub(crate) fn refresh(
             .iter()
             .any(|asker| asker.unpasted_published && !asker.seen_only)
     {
-        let mut notified_ids = read_id_list(&db, project_id, session_id, PUBLISHED_NOTIFIED_KEY);
+        let mut notified_ids = read_id_list(db, project_id, session_id, PUBLISHED_NOTIFIED_KEY);
         let mut notified_changed = false;
         newly.retain(|asker| {
             !asker.unpasted_published
@@ -2288,14 +3551,20 @@ pub(crate) fn refresh(
             if notified_ids.len() > PUBLISHED_LIMIT {
                 notified_ids.drain(..notified_ids.len() - PUBLISHED_LIMIT);
             }
-            let _ = write_id_list(
+            if write_id_list(
                 state,
-                &db,
+                db,
                 project_id,
                 session_id,
                 PUBLISHED_NOTIFIED_KEY,
                 &notified_ids,
-            );
+            )
+            .is_ok()
+            {
+                wrote_session = true;
+            } else {
+                retry_needed = true;
+            }
         }
     }
     if !is_active_thread {
@@ -2317,7 +3586,12 @@ pub(crate) fn refresh(
             .unwrap_or_default();
         let mut next_reminded: Vec<String> = reminded
             .iter()
-            .filter(|id| open.iter().any(|asker| asker.id == **id))
+            .filter(|id| {
+                open.iter().any(|asker| asker.id == **id)
+                    || read_flags
+                        .summary_read_failed_ids
+                        .contains(&id.to_ascii_lowercase())
+            })
             .cloned()
             .collect();
         for asker in &open {
@@ -2326,14 +3600,20 @@ pub(crate) fn refresh(
             }
         }
         if next_reminded != reminded {
-            let _ = write_id_list(
+            if write_id_list(
                 state,
-                &db,
+                db,
                 project_id,
                 session_id,
                 REMINDED_KEY,
                 &next_reminded,
-            );
+            )
+            .is_ok()
+            {
+                wrote_session = true;
+            } else {
+                retry_needed = true;
+            }
         }
         let expired_until = !ended.is_empty();
         if expired_until {
@@ -2344,30 +3624,48 @@ pub(crate) fn refresh(
             let now = now_ms();
             next_until
                 .retain(|id, at| still.contains(id) && at.as_i64().is_some_and(|at| at > now));
-            let _ = write_until(&db, project_id, session_id, &Value::Object(next_until));
+            if write_until(db, project_id, session_id, &Value::Object(next_until)).is_ok() {
+                wrote_session = true;
+            } else {
+                retry_needed = true;
+            }
         }
         if still.len() != raw_later_len {
-            let _ = write_later(state, &db, project_id, session_id, &still);
+            if write_later(state, db, project_id, session_id, &still).is_ok() {
+                wrote_session = true;
+            } else {
+                retry_needed = true;
+            }
         }
     }
     let record = open_questions_record(&open);
     let recorded = session.pointer(&format!("/runtimeSettings/{RUNTIME_KEY}"));
     let next = (!open.is_empty()).then_some(record);
-    if recorded != next.as_ref()
-        && write_record(state, &db, project_id, session_id, next.as_ref()).is_err()
-    {
-        return;
+    if recorded != next.as_ref() {
+        if write_record(state, db, project_id, session_id, next.as_ref()).is_err() {
+            return RefreshOutcome {
+                wrote_session,
+                deferred_unpasted_page: read_flags.deferred_by_grace,
+                retry_needed: true,
+            };
+        }
+        wrote_session = true;
     }
     if !newly.is_empty() {
         notify(
             state,
-            &db,
-            &repository,
+            db,
+            repository,
             project_id,
             session_id,
             &newly,
             turn_end == Some(true) || sweep_unpasted_notify,
         );
+    }
+    RefreshOutcome {
+        wrote_session,
+        deferred_unpasted_page: read_flags.deferred_by_grace,
+        retry_needed: retry_needed || read_flags.needs_retry(),
     }
 }
 
@@ -2384,11 +3682,20 @@ fn leave_out_removed(
     )
 }
 
-/// The opened pages whose page still waits (`refresh` forgets the others).
-fn opened_still_open(opened: &[String], open: &[OpenAsker]) -> Vec<String> {
+/// The opened pages whose page still waits (`refresh` forgets the others): one of the session's
+/// own (`open`) or, for a coordinator, one of its threads' pages its Inbox lists (`thread_waiting`,
+/// lower case; session_chat_resources.rs `waiting_thread_page_ids`).
+fn opened_still_open(
+    opened: &[String],
+    open: &[OpenAsker],
+    thread_waiting: &HashSet<String>,
+) -> Vec<String> {
     opened
         .iter()
-        .filter(|id| open.iter().any(|asker| asker.id.eq_ignore_ascii_case(id)))
+        .filter(|id| {
+            open.iter().any(|asker| asker.id.eq_ignore_ascii_case(id))
+                || thread_waiting.contains(&id.to_ascii_lowercase())
+        })
         .cloned()
         .collect()
 }
@@ -2475,9 +3782,9 @@ pub(crate) fn observe_activity(state: &AppState, params: &Map<String, Value>, re
     } else {
         return;
     };
+    crate::chat_search::notify_dirty();
     let state = state.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(SETTLE_DELAY);
+    let run_settle = move || {
         if turn_end.is_some() {
             crate::coordinators::maybe_auto_convert_long_reply(&state, &project_id, &session_id);
         }
@@ -2485,11 +3792,23 @@ pub(crate) fn observe_activity(state: &AppState, params: &Map<String, Value>, re
         if let Some(ended_idle) = turn_end {
             crate::session_needs_you::turn_ended(&state, &project_id, &session_id, ended_idle);
         }
-    });
+    };
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(async move {
+            tokio::time::sleep(SETTLE_DELAY).await;
+            let _ = tokio::task::spawn_blocking(run_settle).await;
+        });
+    } else {
+        std::thread::spawn(move || {
+            std::thread::sleep(SETTLE_DELAY);
+            run_settle();
+        });
+    }
 }
 
-/// Brings every running session's record up to date every few seconds, without notifying: a
-/// session whose transcript did not change costs a file `stat`.
+/// Brings every running session's record up to date every few seconds, without notifying.
+/// Sessions whose transcript `(identity, size, mtime)`, relevant runtime settings, queued answers,
+/// and page records have not changed skip re-reading and re-settling.
 pub(crate) fn spawn_open_questions_task(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
     let state = state.clone();
     let mut shutdown = state.shutdown_tx.subscribe();
@@ -2505,15 +3824,207 @@ pub(crate) fn spawn_open_questions_task(state: &Arc<AppState>) -> tokio::task::J
     })
 }
 
-fn sweep(state: &AppState) {
-    let sessions = {
-        let Ok(db) = open_gxserver_database(&state.paths) else {
-            return;
-        };
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        repository.running_sessions().unwrap_or_default()
+#[derive(Clone, PartialEq, Eq)]
+struct SweepSkipKey {
+    updated_at: String,
+    runtime_hash: u64,
+    transcript: Option<(PathBuf, TranscriptFileVersion)>,
+    page_records_gen: u64,
+    has_queued: bool,
+    coordinator_revisions: Option<(i64, u64)>,
+}
+
+fn hash_json_value(value: &Value, hasher: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    match value {
+        Value::Null => 0u8.hash(hasher),
+        Value::Bool(flag) => {
+            1u8.hash(hasher);
+            flag.hash(hasher);
+        }
+        Value::Number(num) => {
+            2u8.hash(hasher);
+            if let Some(i) = num.as_i64() {
+                0u8.hash(hasher);
+                i.hash(hasher);
+            } else if let Some(u) = num.as_u64() {
+                1u8.hash(hasher);
+                u.hash(hasher);
+            } else if let Some(f) = num.as_f64() {
+                2u8.hash(hasher);
+                f.to_bits().hash(hasher);
+            }
+        }
+        Value::String(text) => {
+            3u8.hash(hasher);
+            text.hash(hasher);
+        }
+        Value::Array(items) => {
+            4u8.hash(hasher);
+            items.len().hash(hasher);
+            for item in items {
+                hash_json_value(item, hasher);
+            }
+        }
+        Value::Object(map) => {
+            5u8.hash(hasher);
+            map.len().hash(hasher);
+            for (k, v) in map {
+                k.hash(hasher);
+                hash_json_value(v, hasher);
+            }
+        }
+    }
+}
+
+fn sweep_runtime_hash(session: &Value) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    let Some(runtime) = session.get("runtimeSettings").and_then(Value::as_object) else {
+        return 0;
     };
-    let mut active = HashSet::new();
+    for key in [
+        RUNTIME_KEY,
+        LATER_KEY,
+        LATER_UNTIL_KEY,
+        REMINDED_KEY,
+        REMOVED_KEY,
+        OPENED_KEY,
+        READ_PINGS_KEY,
+        LINKED_KEY,
+        PUBLISHED_KEY,
+        WITHDRAWN_TAGS_KEY,
+        "sessionChatAnswersSent",
+        "agentSessionId",
+        "agentSessionPath",
+    ] {
+        key.hash(&mut hasher);
+        if let Some(val) = runtime.get(key) {
+            1u8.hash(&mut hasher);
+            hash_json_value(val, &mut hasher);
+        } else {
+            0u8.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn sweep_skip_cache() -> &'static Mutex<HashMap<String, SweepSkipKey>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, SweepSkipKey>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Whether `session` has a wall-clock sweep timer that can flip its open-questions state without
+/// any database or transcript write: an active snooze in `LATER_UNTIL_KEY`, or an unpasted
+/// `PUBLISHED_KEY` Live page that is still inside its idle/working grace window.
+fn session_has_pending_sweep_timers(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    session: &Value,
+    project_id: &str,
+    session_id: &str,
+    is_coordinator: bool,
+) -> bool {
+    let has_snooze = session
+        .pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"))
+        .and_then(Value::as_object)
+        .is_some_and(|map| !map.is_empty());
+    if has_snooze {
+        return true;
+    }
+    let Some(published) = session
+        .pointer(&format!("/runtimeSettings/{PUBLISHED_KEY}"))
+        .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty())
+    else {
+        return false;
+    };
+    // V2 coordinators surface all published pages immediately (`direct_surface = true`), so their
+    // published pages never wait on an unpasted grace timer.
+    if is_coordinator
+        && crate::coordinators::is_coordinator_v2(
+            db,
+            &(project_id.to_string(), session_id.to_string()),
+        )
+    {
+        return false;
+    }
+    let working = crate::session_chat_follower::session_chat_hook_working(session);
+    let now = now_ms();
+    published.iter().filter_map(Value::as_str).any(|id| {
+        match crate::visual_pages::read_published_page_summary(
+            &state.paths.root_dir,
+            id,
+            project_id,
+            session_id,
+        ) {
+            crate::visual_pages::PublishedPageSummaryRead::Found(summary) => {
+                !summary.retired
+                    && !summary.answered
+                    && !summary.immediate_surface
+                    && summary.from_thread.is_none()
+                    && !is_agent_task_page(&summary.title)
+                    && !unpasted_past_grace(summary.created_ms, working, false, now)
+            }
+            crate::visual_pages::PublishedPageSummaryRead::NotApplicable => false,
+            crate::visual_pages::PublishedPageSummaryRead::ReadFailed => true,
+        }
+    })
+}
+
+fn transcript_version_for_session(session: &Value) -> Option<(PathBuf, TranscriptFileVersion)> {
+    let agent =
+        resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())?;
+    let path = resolve_session_chat_transcript_path(
+        agent,
+        read_runtime_text(session, "agentSessionId").as_deref(),
+        read_runtime_text(session, "agentSessionPath").as_deref(),
+    )?;
+    let version = read_transcript_file_version(&path).ok()?;
+    Some((path, version))
+}
+
+fn sweep(state: &AppState) {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let sessions = repository.running_sessions().unwrap_or_default();
+    let queued_sessions: HashSet<(String, String)> = db
+        .prepare_cached("SELECT DISTINCT projectId, sessionId FROM session_chat_queued_prompts")
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .ok()
+            .map(|rows| rows.flatten().collect())
+        })
+        .unwrap_or_default();
+    let coordinator_keys: HashSet<(String, String)> = db
+        .prepare_cached("SELECT projectId, sessionId FROM coordinators")
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .ok()
+            .map(|rows| rows.flatten().collect())
+        })
+        .unwrap_or_default();
+    let page_records_gen = crate::visual_pages::page_records_generation();
+    let presentation_rev = if coordinator_keys.is_empty() {
+        0
+    } else {
+        crate::presentation::read_presentation_revision(&db).unwrap_or(0)
+    };
+    let work_items_gen = if coordinator_keys.is_empty() {
+        0
+    } else {
+        crate::coordinators::work_items_write_generation()
+    };
+    let mut active = HashSet::with_capacity(sessions.len());
     for session in sessions.iter() {
         let (Some(project_id), Some(session_id)) = (
             session.get("projectId").and_then(Value::as_str),
@@ -2521,8 +4032,72 @@ fn sweep(state: &AppState) {
         ) else {
             continue;
         };
-        active.insert(crate::server::session_observer_key(project_id, session_id));
-        refresh(state, project_id, session_id, None);
+        let observer_key = crate::server::session_observer_key(project_id, session_id);
+        active.insert(observer_key.clone());
+        let pair = (project_id.to_string(), session_id.to_string());
+        let is_coordinator = coordinator_keys.contains(&pair);
+        let updated_at = session
+            .get("updatedAt")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let transcript = transcript_version_for_session(session);
+        let key = SweepSkipKey {
+            updated_at,
+            runtime_hash: sweep_runtime_hash(session),
+            transcript,
+            page_records_gen,
+            has_queued: queued_sessions.contains(&pair),
+            coordinator_revisions: is_coordinator.then_some((presentation_rev, work_items_gen)),
+        };
+        // Sessions with active snoozes or young unpasted published pages are omitted from
+        // `sweep_skip_cache`, so a cache hit here proves no pending sweep timers existed and
+        // avoids reading published page records from disk on steady-state sweeps.
+        if sweep_skip_cache()
+            .lock()
+            .ok()
+            .is_some_and(|cache| cache.get(&observer_key) == Some(&key))
+        {
+            continue;
+        }
+        let outcome = refresh_with_session(
+            state,
+            &db,
+            &repository,
+            session,
+            project_id,
+            session_id,
+            None,
+        );
+        // Never insert into `sweep_skip_cache` when:
+        // - `outcome.wrote_session`: mutating sweeps must not adopt a re-read row's runtime hash
+        //   as evidence that concurrent input changes (e.g. `set_later`) were processed; the next
+        //   sweep will confirm the settled steady state (`wrote_session == false`) and cache then.
+        // - `outcome.retry_needed`: a session DB write (such as `write_record`) or published-page
+        //   summary read failed transiently and must retry.
+        // - `outcome.deferred_unpasted_page` or `session_has_pending_sweep_timers`: a grace or
+        //   snooze timer must still wake a later sweep.
+        if outcome.wrote_session
+            || outcome.retry_needed
+            || outcome.deferred_unpasted_page
+            || session_has_pending_sweep_timers(
+                state,
+                &db,
+                session,
+                project_id,
+                session_id,
+                is_coordinator,
+            )
+        {
+            if let Ok(mut cache) = sweep_skip_cache().lock() {
+                cache.remove(&observer_key);
+            }
+        } else if let Ok(mut cache) = sweep_skip_cache().lock() {
+            cache.insert(observer_key, key);
+        }
+    }
+    if let Ok(mut cache) = sweep_skip_cache().lock() {
+        cache.retain(|key, _| active.contains(key));
     }
     if let Ok(mut ledgers) = ledgers().lock() {
         ledgers.retain(|key, _| active.contains(key));
@@ -2781,7 +4356,7 @@ mod tests {
         // Answered or withdrawn, it is forgotten.
         let opened = vec!["p1".to_string(), "gone".to_string()];
         assert_eq!(
-            opened_still_open(&opened, &[asker("p1", 1)]),
+            opened_still_open(&opened, &[asker("p1", 1)], &HashSet::new()),
             vec!["p1".to_string()]
         );
     }

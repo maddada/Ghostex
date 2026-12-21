@@ -29,7 +29,7 @@ struct Published {
     /// when the list was built, so a pump that moved none of them builds nothing. The id is part of
     /// it: a stream names the gxserver after a read of the cache did, at the same revision, and the
     /// home computer and the rows' refs must follow it then.
-    built_from: Vec<(String, i64, usize, String, bool, String)>,
+    built_from: Vec<(MachineId, i64, usize, String, bool, String)>,
 }
 
 /// Each computer's icon drawing, by machine id, as the sidebar draws it (`gx_store_computer_marks`,
@@ -85,7 +85,7 @@ pub(crate) fn this_computer_icon() -> Option<&'static str> {
 /// mark), else the plain computer.
 ///
 /// CDXC:SessionChat 2026-11-14 DECISION:
-/// User, of a "Message to" card's pill for a session on their Linux computer: "i believe we agreed to show the logo of the machine here? it's not showing pls fix". A session pill for a session on another computer ends with that computer's own icon, the one the sidebar's rows and computer tile draw for it (picked in Settings > Remote, else its kind's or its system's), not one plain computer icon for every computer. A computer the sidebar has no mark for keeps the plain computer icon.
+/// User, of a "Message to" card's pill for a session on their Linux computer: "i believe we agreed to show the logo of the machine here? it's not showing pls fix". A session pill for a session on another computer ends with that computer's own icon, the one the sidebar's rows and computer tile draw for it (picked in Settings > Devices, else its kind's or its system's), not one plain computer icon for every computer. A computer the sidebar has no mark for keeps the plain computer icon.
 pub(crate) fn computer_icon(server_id: &str) -> &'static str {
     const PLAIN: &str = "titlebar/device-desktop.svg";
     let machine = PUBLISHED
@@ -157,24 +157,61 @@ fn row_title(session: &ghostex_gx_core::protocol::PresentationSession) -> String
 }
 
 /// The name a machine's tab carries (`tabs`, the host's machine tabs; the web build has none).
-fn machine_label(machine: &MachineId, tabs: &[MachineTabInput]) -> String {
+fn machine_label_str<'a>(machine: &MachineId, tabs: &'a [MachineTabInput]) -> &'a str {
     let id = machine_key(machine);
     tabs.iter()
         .find(|tab| tab.machine_id == id)
-        .map(|tab| tab.label.trim().to_string())
-        .unwrap_or_default()
+        .map(|tab| tab.label.trim())
+        .unwrap_or("")
+}
+
+fn machine_label(machine: &MachineId, tabs: &[MachineTabInput]) -> String {
+    machine_label_str(machine, tabs).to_string()
 }
 
 /// Rebuilds the list from the store when a machine's rows moved, for the chat host to pick up.
 /// `tabs` names each machine for the composer's `+` picker, which offers sessions on the other
 /// connected computers (`session_mentions.rs` in gx-chat-core).
 pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
-    let built_from: Vec<(String, i64, usize, String, bool, String)> = store
+    let mut published = PUBLISHED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let current = published.get_or_insert_with(Published::default);
+    if current.revision > 0 {
+        let mut iter = current.built_from.iter();
+        let mut unchanged = true;
+        for (machine, _) in store.machines() {
+            let Some(loaded) = store.loaded(machine) else {
+                continue;
+            };
+            let Some((prev_machine, prev_rev, prev_count, prev_label, prev_shown, prev_server)) =
+                iter.next()
+            else {
+                unchanged = false;
+                break;
+            };
+            if prev_machine != machine
+                || *prev_rev != loaded.revision
+                || *prev_count != loaded.session_count()
+                || prev_label.as_str() != machine_label_str(machine, tabs)
+                || *prev_shown
+                    != ghostex_gx_core::unified_sidebar::unified_shows_machine(store, machine)
+                || prev_server.as_str() != loaded.server_id.as_str()
+            {
+                unchanged = false;
+                break;
+            }
+        }
+        if unchanged && iter.next().is_none() {
+            return;
+        }
+    }
+    let built_from: Vec<(MachineId, i64, usize, String, bool, String)> = store
         .machines()
         .filter_map(|(machine, _)| {
             let loaded = store.loaded(machine)?;
             Some((
-                format!("{machine:?}"),
+                machine.clone(),
                 loaded.revision,
                 loaded.session_count(),
                 machine_label(machine, tabs),
@@ -183,13 +220,6 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
             ))
         })
         .collect();
-    let mut published = PUBLISHED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let current = published.get_or_insert_with(Published::default);
-    if current.built_from == built_from && current.revision > 0 {
-        return;
-    }
     let mut sessions = Vec::new();
     let mut machines_by_server = std::collections::HashMap::new();
     for (machine, _) in store.machines() {
@@ -223,6 +253,14 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
                 // The same test as the sidebar's crown (`is_coordinator` in gx-core's rows).
                 coordinator: session.coordinator_role.as_deref() == Some("coordinator"),
                 main_coordinator: session.is_main_coordinator,
+                // The phone's `isCoordinatorWorker`: started or linked by a coordinator, and no
+                // coordinator itself (gx-chat-core `extras::agent_message_bubbles`).
+                coordinator_worker: session.coordinator_role.as_deref() != Some("coordinator")
+                    && (session.started_by_coordinator
+                        || session
+                            .coordinator_session_id
+                            .as_deref()
+                            .is_some_and(|id| !id.trim().is_empty())),
                 // The composer's `+` picker shows each session's state, newest first.
                 activity: session.activity.as_str().to_string(),
                 // A released Native chat reads like any idle chat (CDXC:SessionSleep 2026-11-27 in gx-core selectors.rs).

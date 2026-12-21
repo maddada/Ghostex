@@ -53,7 +53,8 @@ fn plan_text(provider: &CloudProvider) -> Option<String> {
         .as_ref()
         .or(provider.account_email.as_ref())
     {
-        parts.push(account.clone());
+        // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+        parts.push(crate::app::screenshot_mode::masked_string(account.clone()));
     }
     if let Some(plan) = provider.plan.as_ref().filter(|plan| !plan.is_empty()) {
         let mut plan = plan.clone();
@@ -550,7 +551,13 @@ impl CloudBoxesTab {
                             .text_size(px(22.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(gpui::Hsla::from(p.foreground))
-                            .child(code),
+                            // A sign-in code in Broadcast mode is dots (CDXC:ScreenshotMode
+                            // 2026-12-16 in app/screenshot_mode.rs).
+                            .child(if crate::app::screenshot_mode::screenshot_mode_on() {
+                                "••••••".to_string()
+                            } else {
+                                code
+                            }),
                     );
                 }
                 if let Some(url) = auth_url {

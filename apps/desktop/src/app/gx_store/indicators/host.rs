@@ -22,6 +22,7 @@ use crate::app::gx_store::host::now_ms;
 #[derive(Default)]
 pub(crate) struct IndicatorsHost {
     models: BTreeMap<MachineId, SidebarViewModel>,
+    last_machines: Vec<MachineId>,
     posted_status: Option<String>,
 }
 
@@ -48,14 +49,24 @@ impl GhostexGpuiApp {
         let now = now_ms();
         let host = &mut self.gx_store.indicators;
         host.models.retain(|machine, _| machines.contains(machine));
+        let machines_moved = host.last_machines != machines;
+        let mut any_changed = machines_moved || host.posted_status.is_none();
         for machine in &machines {
             let inputs = neutral_indicator_inputs(list_inputs, machine);
+            // Narrow to this machine's changes so a remote delta does not re-run
+            // `SidebarViewModel::update` on local or untouched remote computers.
+            let machine_changes = changes.for_machine(machine);
             // Only the groups are read (`indicator_candidates`), so the list is never laid out.
-            host.models
+            any_changed |= host
+                .models
                 .entry(machine.clone())
                 .or_insert_with(SidebarViewModel::groups_only)
-                .update(&self.gx_store.core, &inputs, changes, now);
+                .update(&self.gx_store.core, &inputs, &machine_changes, now);
         }
+        if !any_changed {
+            return;
+        }
+        host.last_machines = machines.clone();
         let models: Vec<(MachineId, &SidebarViewModel)> = machines
             .iter()
             .filter_map(|machine| Some((machine.clone(), host.models.get(machine)?)))

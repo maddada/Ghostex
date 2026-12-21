@@ -28,6 +28,26 @@ pub struct SettingsRead {
     pub problems: Vec<String>,
 }
 
+/// Written into the existing fresh-install marker by whichever process starts first.
+/// Sync needs to distinguish this install's starting value from a user edit on an older one.
+pub const SPACES_OPT_IN_INSTALL: &str = "fresh install, native defaults applied, Spaces off";
+
+impl SettingsRead {
+    /// Only the first launch can seed opt-in defaults. A repaired file or an interrupted
+    /// onboarding still belongs to an existing profile, even if there is no saved value.
+    pub fn is_first_setup(&self, state_dir: &Path, new_database: bool) -> bool {
+        new_database
+            && self.object.is_none()
+            && self.problems.is_empty()
+            && matches!(
+                state_dir
+                    .join("gpui-first-run-onboarding-state.json")
+                    .try_exists(),
+                Ok(false)
+            )
+    }
+}
+
 /// Reads the settings file, repairing it first when it exists but is not a JSON object.
 ///
 /// An error means the system refused the read, so the settings are unknown: the caller must not
@@ -37,6 +57,10 @@ pub struct SettingsRead {
 /// After the power-loss wipe the app read the damaged file as an empty object, as if it were a first run, and the next save wrote those defaults over everything. A damaged file is now copied to `<file>.corrupt-<time>` (the newest five are kept) and replaced by `<file>.bak`. Restoring the last good copy is crash recovery, not a fallback hiding a bug of ours: the cause is outside the app, and it costs at most the last hour of changes (see [`save`]). With no good copy the file is set aside and Ghostex starts on defaults, so nothing is overwritten. A missing file is deliberately not restored, because deleting it is how a person starts over.
 /// SEE-ALSO: packages/paths/src/durable_file.rs.
 pub fn read(path: &Path) -> io::Result<SettingsRead> {
+    read_inner(path, false)
+}
+
+fn read_inner(path: &Path, holds_lock: bool) -> io::Result<SettingsRead> {
     let bytes = match retry_while_busy(|| fs::read(path)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(SettingsRead::default()),
@@ -48,7 +72,7 @@ pub fn read(path: &Path) -> io::Result<SettingsRead> {
             bytes,
             problems: Vec::new(),
         }),
-        None => repair(path),
+        None => repair_inner(path, holds_lock),
     }
 }
 
@@ -60,6 +84,23 @@ pub fn read(path: &Path) -> io::Result<SettingsRead> {
 /// `<file>.bak` holds the file as it was on disk before this save, already proven to parse, and is refreshed at most hourly. Mirroring every save would let one bad save destroy the only copy straight away, and would double the flushes of a burst of saves such as stepping the zoom.
 pub fn save(path: &Path, bytes: &[u8]) -> io::Result<Vec<String>> {
     let _lock = lock(path);
+    save_unlocked(path, bytes)
+}
+
+/// Performs a locked read-modify-write of the settings file so concurrent writers across
+/// processes serialize across both the read and the write.
+pub fn update<T, F>(path: &Path, mutate: F) -> io::Result<(T, Vec<String>)>
+where
+    F: FnOnce(SettingsRead) -> io::Result<(T, Vec<u8>)>,
+{
+    let _lock = lock(path);
+    let read = read_inner(path, true)?;
+    let (value, bytes) = mutate(read)?;
+    let problems = save_unlocked(path, &bytes)?;
+    Ok((value, problems))
+}
+
+fn save_unlocked(path: &Path, bytes: &[u8]) -> io::Result<Vec<String>> {
     let mut problems = Vec::new();
     let mut before = None;
     match retry_while_busy(|| fs::read(path)) {
@@ -91,7 +132,18 @@ pub fn save(path: &Path, bytes: &[u8]) -> io::Result<Vec<String>> {
 ///
 /// CDXC:GhostexApps 2026-11-26 WHY:
 /// Fable's re-review of 970a63ba9: gxserver drops every Ghostex Apps launch token when its settings watch reads the switch off, but the watch reads at most once a second, so turning the switch off and on again between two reads left an open app's token working. Every writer of the settings file (the desktop app, and gxserver itself on a computer without it) saves through here, so a count of turn-offs kept beside the file is a generation number no read can miss: gxserver binds each token to the count it was minted under (server/src/ghostex_apps/tokens.rs).
-const COUNTED_SWITCH_OFFS: &[&str] = &["ghostexAppsEnabled"];
+const COUNTED_SWITCH_OFFS: &[&str] = &["ghostexAppsEnabled", "remoteScreenEnabled"];
+
+/// Hold the settings writer lock until a conditional change to a separate file commits.
+/// Do not call settings readers or writers while holding the returned guard.
+pub fn lock_enabled_switch(path: &Path, key: &str) -> io::Result<Option<(fs::File, u64)>> {
+    let guard = lock(path).ok_or_else(|| io::Error::other("cannot lock settings"))?;
+    let enabled = read_inner(path, true)?
+        .object
+        .and_then(|settings| settings.get(key).and_then(Value::as_bool))
+        == Some(true);
+    Ok(enabled.then(|| (guard, switch_offs(path, key))))
+}
 
 /// How many times `key` was turned off through [`save`]; 0 when never or when unreadable.
 pub fn switch_offs(path: &Path, key: &str) -> u64 {
@@ -155,9 +207,9 @@ fn refresh_backup(path: &Path, previous: &[u8], problems: &mut Vec<String>) {
     remove_stale_temporary_files(path, BACKUP_INTERVAL);
 }
 
-fn repair(path: &Path) -> io::Result<SettingsRead> {
+fn repair_inner(path: &Path, holds_lock: bool) -> io::Result<SettingsRead> {
     std::thread::sleep(IN_PLACE_SAVE_GRACE);
-    let _lock = lock(path);
+    let _lock = if holds_lock { None } else { lock(path) };
     // Another thread or process may have finished the same repair while this one waited.
     let bytes = match retry_while_busy(|| fs::read(path)) {
         Ok(bytes) => bytes,

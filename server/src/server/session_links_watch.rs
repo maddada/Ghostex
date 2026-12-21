@@ -17,7 +17,8 @@ use super::AppState;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::session_git_status::effective_session_git_cwd;
 use crate::session_links::{
-    pull_request_info, session_repo, stored_session_links, write_session_links, SessionLinkRef,
+    pull_request_info, session_link_entries, session_repo, stored_session_links,
+    write_session_links, SessionLinkKind, SessionLinkRef,
 };
 use crate::work_mode::WorkPullRequestInfo;
 
@@ -27,17 +28,29 @@ pub(crate) const PULL_REQUEST_WATCH_PREFIX: &str = "Ghostex PR watch:";
 
 /// What a watched PR is compared by between reads.
 pub(crate) fn watch_snapshot(info: &WorkPullRequestInfo) -> Value {
-    json!({
+    let mut snapshot = json!({
         "state": info.state.as_wire(),
         "checks": info.checks,
         "review": info.review,
         "conflicts": info.conflicts,
         "activity": info.activity,
-    })
+    });
+    // Only when the read says it, so a GitHub PR's snapshot stays what it was.
+    if let Some(head) = &info.head_sha {
+        snapshot["head"] = json!(head);
+    }
+    // Likewise only when the read lists them (issue #1736: a review session waits for these).
+    if let Some(reviewers) = &info.reviewers {
+        snapshot["reviewers"] = json!(reviewers);
+    }
+    if let Some(assignees) = &info.assignees {
+        snapshot["assignees"] = json!(assignees);
+    }
+    snapshot
 }
 
 /// One thing that changed on a watched PR.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum WatchEvent {
     Merged,
     Closed,
@@ -47,10 +60,23 @@ pub(crate) enum WatchEvent {
     ChangesRequested,
     Conflicts,
     NewActivity,
+    /// New commits on its branch (a GitLab merge request's head moved), for a session that
+    /// reviews someone else's MR (issue #1552).
+    NewCommits,
+    /// A draft was marked ready for review (issue #1736).
+    ReadyForReview,
+    /// The account `gh` or `glab` is signed in as was asked to review it (issue #1736).
+    ReviewRequestedFromYou(String),
+    /// Someone else was asked to review it.
+    ReviewersAdded(Vec<String>),
+    /// It was assigned to the signed-in account.
+    AssignedToYou(String),
+    /// It was assigned to someone else.
+    AssigneesAdded(Vec<String>),
 }
 
 impl WatchEvent {
-    fn words(self, base: &str) -> String {
+    fn words(&self, base: &str) -> String {
         match self {
             Self::Merged => "it was merged".to_string(),
             Self::Closed => "it was closed without merging".to_string(),
@@ -60,11 +86,26 @@ impl WatchEvent {
             Self::ChangesRequested => "a reviewer asked for changes".to_string(),
             Self::Conflicts => format!("the branch now conflicts with {base}"),
             Self::NewActivity => "there is a new review or comment".to_string(),
+            Self::NewCommits => "there are new commits on its branch".to_string(),
+            Self::ReadyForReview => "it was marked ready for review".to_string(),
+            Self::ReviewRequestedFromYou(login) => {
+                format!("{login} (the account you work as) was asked to review it")
+            }
+            Self::ReviewersAdded(names) => format!("review asked of {}", names.join(", ")),
+            Self::AssignedToYou(login) => {
+                format!("it was assigned to {login} (the account you work as)")
+            }
+            Self::AssigneesAdded(names) => format!("assigned to {}", names.join(", ")),
         }
     }
 
-    fn advice(self, base: &str) -> Option<String> {
+    /// What to do next, with `glab` commands for a GitLab merge request (`gitlab`).
+    fn advice(&self, base: &str, gitlab: bool) -> Option<String> {
         match self {
+            Self::ChecksFailing if gitlab => Some(
+                "Read the failing job logs (glab ci view, then glab ci trace <job>), fix the cause and push."
+                    .to_string(),
+            ),
             Self::ChecksFailing => Some(
                 "Read the failing logs (gh pr checks, then gh run view --log-failed), fix the cause and push."
                     .to_string(),
@@ -72,17 +113,39 @@ impl WatchEvent {
             Self::Conflicts => Some(format!(
                 "Merge {base} into the branch, resolve the conflicts, check that it still builds and push. Do not force-push."
             )),
+            Self::ChangesRequested | Self::NewActivity if gitlab => Some(
+                "Read the new review threads and comments (glab mr view --comments) and address what they ask."
+                    .to_string(),
+            ),
             Self::ChangesRequested | Self::NewActivity => Some(
                 "Read the new review and comments (gh pr view --comments) and address what they ask."
                     .to_string(),
             ),
-            Self::Merged | Self::Closed | Self::ChecksPassed | Self::Approved => None,
+            Self::NewCommits => Some(
+                "Fetch the branch and review what changed since you last looked.".to_string(),
+            ),
+            Self::ReviewRequestedFromYou(_) | Self::ReadyForReview if gitlab => Some(
+                "If you are its reviewer, review it now: read the changes and the discussion (glab mr diff, glab mr view --comments) and leave your review."
+                    .to_string(),
+            ),
+            Self::ReviewRequestedFromYou(_) | Self::ReadyForReview => Some(
+                "If you are its reviewer, review it now: read the changes and the discussion (gh pr diff, gh pr view --comments) and leave your review."
+                    .to_string(),
+            ),
+            Self::Merged
+            | Self::Closed
+            | Self::ChecksPassed
+            | Self::Approved
+            | Self::ReviewersAdded(_)
+            | Self::AssignedToYou(_)
+            | Self::AssigneesAdded(_) => None,
         }
     }
 }
 
-/// What changed between two snapshots of the same PR, most important first.
-pub(crate) fn watch_events(before: &Value, now: &Value) -> Vec<WatchEvent> {
+/// What changed between two snapshots of the same PR, most important first. `viewer` is the
+/// account `gh` or `glab` is signed in as, when known, so a review asked of it reads as yours.
+pub(crate) fn watch_events(before: &Value, now: &Value, viewer: Option<&str>) -> Vec<WatchEvent> {
     let text = |snapshot: &Value, key: &str| {
         snapshot
             .get(key)
@@ -95,10 +158,16 @@ pub(crate) fn watch_events(before: &Value, now: &Value) -> Vec<WatchEvent> {
         match state_now.as_deref() {
             Some("merged") => events.push(WatchEvent::Merged),
             Some("closed") => events.push(WatchEvent::Closed),
+            Some("open") if state_before.as_deref() == Some("draft") => {
+                events.push(WatchEvent::ReadyForReview)
+            }
             _ => {}
         }
     }
-    if !events.is_empty() {
+    if events
+        .iter()
+        .any(|event| matches!(event, WatchEvent::Merged | WatchEvent::Closed))
+    {
         // A merge or a close says it all; its last checks and comments no longer matter.
         return events;
     }
@@ -135,7 +204,88 @@ pub(crate) fn watch_events(before: &Value, now: &Value) -> Vec<WatchEvent> {
             events.push(WatchEvent::NewActivity);
         }
     }
+    // Only a read that says where the branch is (a GitLab merge request) can see new commits; a
+    // snapshot from before `head` was kept says nothing.
+    let (head_before, head_now) = (text(before, "head"), text(now, "head"));
+    if head_before.is_some() && head_now.is_some() && head_before != head_now {
+        events.push(WatchEvent::NewCommits);
+    }
+    // Names added to the reviewers or the assignees; a snapshot from before they were kept says
+    // nothing, and a reviewer leaving the list (they reviewed) is no news of its own.
+    let added = |key: &str| -> Vec<String> {
+        let names = |snapshot: &Value| -> Option<Vec<String>> {
+            snapshot.get(key)?.as_array().map(|names| {
+                names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+        };
+        match (names(before), names(now)) {
+            (Some(before), Some(now)) => now
+                .into_iter()
+                .filter(|name| !before.contains(name))
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    let is_viewer = |name: &str| viewer.is_some_and(|viewer| viewer.eq_ignore_ascii_case(name));
+    let reviewers = added("reviewers");
+    if let Some(me) = reviewers.iter().find(|name| is_viewer(name)) {
+        events.push(WatchEvent::ReviewRequestedFromYou(me.clone()));
+    }
+    let others: Vec<String> = reviewers
+        .into_iter()
+        .filter(|name| !is_viewer(name))
+        .collect();
+    if !others.is_empty() {
+        events.push(WatchEvent::ReviewersAdded(others));
+    }
+    let assignees = added("assignees");
+    if let Some(me) = assignees.iter().find(|name| is_viewer(name)) {
+        events.push(WatchEvent::AssignedToYou(me.clone()));
+    }
+    let others: Vec<String> = assignees
+        .into_iter()
+        .filter(|name| !is_viewer(name))
+        .collect();
+    if !others.is_empty() {
+        events.push(WatchEvent::AssigneesAdded(others));
+    }
     events
+}
+
+/// The account a PR's provider is signed in as here: `gh`'s login for a GitHub PR, `glab`'s
+/// username on the merge request's host.
+fn watch_viewer(link: &SessionLinkRef) -> Option<String> {
+    match link {
+        SessionLinkRef::Gitlab { host, .. } => crate::session_links::gitlab_viewer_username(host),
+        _ => github_viewer_login(),
+    }
+}
+
+/// `gh`'s login: what work mode's feeds already read, else asked once an hour.
+fn github_viewer_login() -> Option<String> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    if let Some(login) = crate::work_mode::cached_github_viewer_login() {
+        return Some(login);
+    }
+    static LOGIN: OnceLock<Mutex<Option<(Option<String>, Instant)>>> = OnceLock::new();
+    let cell = LOGIN.get_or_init(Default::default);
+    if let Some((login, at)) = cell.lock().ok()?.clone() {
+        if at.elapsed() < Duration::from_secs(60 * 60) {
+            return login;
+        }
+    }
+    let login = crate::session_git_status::run_gh_command(None, &["api", "user", "--jq", ".login"])
+        .map(|output| output.trim().to_string())
+        .filter(|login| !login.is_empty());
+    if let Ok(mut cell) = cell.lock() {
+        *cell = Some((login.clone(), Instant::now()));
+    }
+    login
 }
 
 /// The message the agent gets for one PR's changes.
@@ -144,6 +294,7 @@ pub(crate) fn watch_message(
     info: &WorkPullRequestInfo,
     url: Option<&str>,
     events: &[WatchEvent],
+    gitlab: bool,
 ) -> String {
     let base = info.base_ref.as_deref().unwrap_or("the base branch");
     let mut header = format!("{PULL_REQUEST_WATCH_PREFIX} {label}");
@@ -162,15 +313,15 @@ pub(crate) fn watch_message(
     }
     lines.push(String::new());
     lines.push(format!("What changed: {changed}."));
-    let advice: Vec<String> = events.iter().filter_map(|event| event.advice(base)).fold(
-        Vec::new(),
-        |mut kept, advice| {
+    let advice: Vec<String> = events
+        .iter()
+        .filter_map(|event| event.advice(base, gitlab))
+        .fold(Vec::new(), |mut kept, advice| {
             if !kept.contains(&advice) {
                 kept.push(advice);
             }
             kept
-        },
-    );
+        });
     if advice.is_empty() {
         lines.push(
             "Nothing to do unless you were waiting for this; carry on or wrap up.".to_string(),
@@ -235,16 +386,31 @@ pub(crate) fn run_pull_request_watch(
                 // Watch was just switched on: this is where the PR stands, nothing changed yet.
                 continue;
             };
-            let events = watch_events(&before, &now);
+            let viewer = watch_viewer(&link);
+            let mut events = watch_events(&before, &now, viewer.as_deref());
+            // New commits on the branch this session is on are its own pushes.
+            if on_branch(cwd.as_deref(), info.head_ref.as_deref()) {
+                events.retain(|event| *event != WatchEvent::NewCommits);
+            }
             if events.is_empty() {
                 continue;
             }
             if agent_session {
-                let url = info.url.clone().or_else(|| link.github_url());
+                stored
+                    .watch_sent
+                    .insert(key.clone(), json!(crate::session_links::now_iso()));
+                let url = info.url.clone().or_else(|| link.web_url());
+                let gitlab = matches!(link, SessionLinkRef::Gitlab { .. });
                 sends.push((
                     project_id.to_string(),
                     session_id.to_string(),
-                    watch_message(&link.label(repo.as_deref()), &info, url.as_deref(), &events),
+                    watch_message(
+                        &link.label(repo.as_deref()),
+                        &info,
+                        url.as_deref(),
+                        &events,
+                        gitlab,
+                    ),
                 ));
             }
             if events
@@ -292,6 +458,16 @@ pub(crate) fn run_pull_request_watch(
     Ok(())
 }
 
+/// Whether the session's checkout is on the PR's own branch.
+fn on_branch(cwd: Option<&str>, head_ref: Option<&str>) -> bool {
+    let (Some(cwd), Some(head_ref)) = (cwd, head_ref) else {
+        return false;
+    };
+    crate::session_git_status::cached_session_git_status(cwd)
+        .and_then(|git| git.branch)
+        .is_some_and(|branch| branch == head_ref)
+}
+
 /// What a PR is seen as right now, for `/api/watchSessionLink` to record when Watch is switched
 /// on, so the next pass compares against that and not against nothing.
 pub(crate) fn current_watch_snapshot(
@@ -301,4 +477,76 @@ pub(crate) fn current_watch_snapshot(
 ) -> Option<Value> {
     let cwd = effective_session_git_cwd(session, Some(project));
     pull_request_info(link, cwd.as_deref()).map(|info| watch_snapshot(&info))
+}
+
+/// Where each PR linked in a project with a PR-change automation stood at the last pass, keyed by
+/// project and link (automations/events.rs: memory only, so a restart's first pass only records).
+fn automation_seen() -> &'static std::sync::Mutex<HashMap<(String, String), Value>> {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), Value>>> =
+        std::sync::OnceLock::new();
+    SEEN.get_or_init(Default::default)
+}
+
+/// Tells automations with a `pullRequestChanged` trigger what changed on the PRs and merge
+/// requests linked to their project's open sessions, watched or not, on what this pass just read.
+pub(crate) fn observe_pull_requests_for_automations(
+    projects_by_id: &HashMap<String, &Value>,
+    sessions: &[Value],
+) {
+    let mut seen_now: HashMap<(String, String), (Value, String, String)> = HashMap::new();
+    for session in sessions {
+        let Some(project_id) = session.get("projectId").and_then(Value::as_str) else {
+            continue;
+        };
+        if !crate::automations::listens_for_pull_requests(project_id) {
+            continue;
+        }
+        let Some(project) = projects_by_id.get(project_id) else {
+            continue;
+        };
+        let cwd = effective_session_git_cwd(session, Some(project));
+        let repo = session_repo(project, session);
+        for entry in session_link_entries(project, session) {
+            if entry.link.kind() != SessionLinkKind::PullRequest {
+                continue;
+            }
+            let key = (project_id.to_string(), entry.link.key());
+            if seen_now.contains_key(&key) {
+                continue;
+            }
+            let Some(info) = pull_request_info(&entry.link, cwd.as_deref()) else {
+                continue;
+            };
+            let base = info.base_ref.as_deref().unwrap_or("the base branch");
+            let mut label = entry.link.label(repo.as_deref());
+            if let Some(title) = info.title.as_deref() {
+                label = format!("{label} \"{title}\"");
+            }
+            if let Some(url) = info.url.clone().or_else(|| entry.link.web_url()) {
+                label = format!("{label} ({url})");
+            }
+            seen_now.insert(key, (watch_snapshot(&info), label, base.to_string()));
+        }
+    }
+    let Ok(mut seen) = automation_seen().lock() else {
+        return;
+    };
+    for (key, (now, label, base)) in &seen_now {
+        let before = seen.insert(key.clone(), now.clone());
+        let Some(before) = before.filter(|before| before != now) else {
+            continue;
+        };
+        let events = watch_events(&before, now, None);
+        if events.is_empty() {
+            continue;
+        }
+        let what = events
+            .iter()
+            .map(|event| event.words(base))
+            .collect::<Vec<_>>()
+            .join(", ");
+        crate::automations::observe_pull_request_change(&key.0, format!("PR {label}: {what}."));
+    }
+    // Forget PRs no longer linked in a listening project, so the map stays small.
+    seen.retain(|key, _| seen_now.contains_key(key));
 }

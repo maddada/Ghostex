@@ -31,6 +31,7 @@ pub(crate) mod statusline_command;
 mod statusline_launch_windows;
 pub(crate) mod statusline_setting;
 pub(crate) mod statusline_shared_limits;
+pub(crate) mod statusline_styles;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(windows)]

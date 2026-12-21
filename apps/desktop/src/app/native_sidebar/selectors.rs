@@ -24,6 +24,11 @@ use crate::app::helpers::*;
 /// User: the selected Space's grey box looked bad in light mode, make it nicer. In light mode it is
 /// a raised white tile (white fill, hairline outline, small shadow); dark mode keeps its translucent
 /// fill.
+///
+/// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Borders: one look for picked, filled and
+/// boxed?" on the UI consistency page ("Sidebar top: New session is filled, the three under it are
+/// outlined → fill, no border"): the Space, workspace and computer tiles take New session's fill
+/// (`usage_card_fills`) and no outline; a picked tile shows only its stronger fill.
 pub(super) fn space_tile_selected_colors(
     appearance: &SidebarAppearance,
 ) -> (gpui::Hsla, gpui::Hsla) {
@@ -69,7 +74,10 @@ impl GhostexGpuiApp {
         // The New session row sits right under the top row (new_session_row.rs); the computers and
         // the Spaces share the row that follows, `SIDEBAR_TOP_ROW_GAP` below it, and the list
         // starts `SIDEBAR_TOP_LIST_GAP` below the last.
-        let switch_row = self.render_native_sidebar_space_row(snapshot, appearance, true, cx);
+        // Spaces sort projects, so the GBots space, which lists no projects, has no Spaces row.
+        let switch_row = (!snapshot.gbots_mode)
+            .then(|| self.render_native_sidebar_space_row(snapshot, appearance, true, cx))
+            .flatten();
         let gap = |height: f32| div().h(px(height * scale)).flex_shrink_0();
         let row_gap = self.native_sidebar_space_row_gap();
         v_flex()
@@ -206,15 +214,12 @@ impl GhostexGpuiApp {
                 .floor()
                 .max(2.0) as usize;
         let overflow = user_spaces.len() + 1 > capacity;
-        let mut visible: Vec<_> = user_spaces
-            .iter()
-            .copied()
-            .take(if overflow {
-                capacity - 2
-            } else {
-                user_spaces.len()
-            })
-            .collect();
+        let row_cut = if overflow {
+            capacity - 2
+        } else {
+            user_spaces.len()
+        };
+        let mut visible: Vec<_> = user_spaces.iter().copied().take(row_cut).collect();
         if let Some(selected) = user_spaces.iter().find(|space| space.selected)
             && !visible.iter().any(|space| space.id == selected.id)
             && overflow
@@ -226,10 +231,14 @@ impl GhostexGpuiApp {
         // 2026-11-26 in gx-protocol side_state.rs).
         let visible_ids: Vec<String> = visible.iter().map(|space| space.id.clone()).collect();
         let light = appearance.light;
+        // CDXC:Spaces 2026-12-09 DECISION: User: "when I open the dropdown with other spaces, instead of my current page disappearing, I want it to be still there in the dropdown but highlighted", then "show the current space in the menu with a tick plus a tinted row, not tick only." The More menu keeps every Space past the row's cut in its own order, the selected one too, even though its tile is also pulled into the row. That row is `checked` (the tick, like the Computers menu's current computer) and `current` (resting on the menu's own hover fill, menus.rs). Picking it only closes the menu (`select_native_space`, space_gesture.rs).
         let hidden: Vec<_> = user_spaces
             .iter()
-            .filter(|space| !visible.iter().any(|item| item.id == space.id))
-            .map(|space| (*space).clone())
+            .enumerate()
+            .filter(|(index, space)| {
+                *index >= row_cut || !visible.iter().any(|item| item.id == space.id)
+            })
+            .map(|(_, space)| (*space).clone())
             .collect();
         let more_owner = super::menus::MenuOwner::default();
         // From one tile's start to the next's, which a dropped Space reads to find its place: the
@@ -270,7 +279,16 @@ impl GhostexGpuiApp {
                     .child(titlebar_svg_icon("titlebar/dots.svg", 16.0 * scale, appearance.chrome_icon))
                     .on_click(cx.listener(move |_, event: &gpui::ClickEvent, window, cx| {
                         // CDXC:Spaces 2026-09-20 DECISION: User: the More menu lists the overflowing Spaces first and puts New Space last, under a separator.
-                        let mut items: Vec<_> = hidden.iter().map(|space| json!({"label": space.name, "icon": space.icon, "iconColor": crate::app::window::space_editor_modal::space_display_color(&space.color, light), "checked": space.selected, "command": {"type": "selectSpace", "spaceId": space.id}})).collect();
+                        let mut items: Vec<_> = hidden.iter().map(|space| {
+                            let mut item = json!({"label": space.name, "icon": space.icon, "iconColor": crate::app::window::space_editor_modal::space_display_color(&space.color, light), "checked": space.selected, "current": space.selected, "command": {"type": "selectSpace", "spaceId": space.id}});
+                            // CDXC:Spaces 2026-12-14 DECISION: User: "I have logos for all of my spaces here but they are not seen in the dropdown. Create a PR to replace these default space icons in the dropdown as well, not only the sidebar." A Space with an uploaded logo shows it in place of its icon on its More row, from the same data URL and decoder its tile uses (`space_tile_mark`, space_drag.rs), with the tile's rounded corners; a Space without one keeps its icon in its colour.
+                            if let Some(logo) = space.logo.as_deref().filter(|logo| super::images::sidebar_image(logo).is_some()) {
+                                item["imageDataUrl"] = json!(logo);
+                                item["imageRounded"] = json!(true);
+                                if let Some(item) = item.as_object_mut() { item.remove("icon"); }
+                            }
+                            item
+                        }).collect();
                         if !items.is_empty() { items.push(json!({"separator": true})); }
                         items.push(json!({"label": "New Space", "icon": "plus", "command": {"type": "editSpace"}}));
                         Self::show_native_sidebar_menu_hung(&json!(items), more_owner.get(), None, Some(("more-spaces".to_owned(), super::menus::press_position(event))), event.position(), scale, window, cx);
@@ -400,8 +418,7 @@ impl GhostexGpuiApp {
             .items_center()
             .justify_center()
             .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-            .border_1()
-            .border_color(appearance.foreground.opacity(0.08))
+            .bg(super::usage::usage_card_fills(appearance.light).rest)
             .cursor_pointer()
             // A hidden Space, drawn while Show Hidden is on (gx-core `SpaceView::hidden`).
             .when(space.hidden, |row| row.opacity(0.4))
@@ -410,14 +427,12 @@ impl GhostexGpuiApp {
             })
             .when(space.contains_active_session && !space.selected, |row| {
                 row.bg(appearance.selected)
-                    .border_color(appearance.selected_outline)
             })
             .when(space.selected, |row| {
                 row.bg(selected_background)
-                    .border_color(selected_outline)
                     .when(appearance.light && !appearance.glass, |row| row.shadow_sm())
             })
-            .hover(|row| row.bg(appearance.hover))
+            .hover(|row| row.bg(super::usage::usage_card_fills(appearance.light).hover))
             .when(self.native_sidebar_space_drop_target(&id), |row| {
                 super::sections::section_drop_highlight(row, scale)
             })

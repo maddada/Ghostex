@@ -188,6 +188,8 @@ pub enum SidebarMode {
     Bots,
     /// Only the Autopilot rows, one per computer (`chief.rs` `split_autopilot_rows`).
     Autopilot,
+    /// Only the GBots, the rail's GBots space (`gbots.rs`).
+    Gbots,
     Extension(String),
 }
 
@@ -197,6 +199,7 @@ impl SidebarMode {
             "projects" => Some(SidebarMode::Projects),
             "bots" => Some(SidebarMode::Bots),
             "autopilot" => Some(SidebarMode::Autopilot),
+            "gbots" => Some(SidebarMode::Gbots),
             other => other
                 .strip_prefix(EXTENSION_MODE_PREFIX)
                 .filter(|id| !id.is_empty())
@@ -210,6 +213,7 @@ impl SidebarMode {
             SidebarMode::Projects => "projects".to_string(),
             SidebarMode::Bots => "bots".to_string(),
             SidebarMode::Autopilot => "autopilot".to_string(),
+            SidebarMode::Gbots => "gbots".to_string(),
             SidebarMode::Extension(id) => format!("{EXTENSION_MODE_PREFIX}{id}"),
         }
     }
@@ -233,6 +237,8 @@ pub struct SidebarCollapseState {
     /// Keyed by `<section key>:<collection id>`.
     pub collapsed_collections: BTreeSet<String>,
     pub expanded_hover_actions: BTreeSet<String>,
+    /// Projects whose folder rows the user unfolded with the folder count chip, by storage id.
+    pub expanded_project_folders: BTreeSet<String>,
     /// Coordinators whose threads the user unfolded during this run, by the coordinator's sidebar
     /// row id. Every other coordinator is folded.
     ///
@@ -264,6 +270,30 @@ pub struct SidebarCollapseState {
     /// The mode the user left the sidebar in. Read through [`effective_sidebar_mode`], which falls
     /// back to Projects while Bots is switched off.
     pub sidebar_mode: SidebarMode,
+    /// The sidebar extensions the user moved below the Projects list.
+    pub extension_dock: ExtensionDock,
+}
+
+/// The split sidebar's lower part: the sidebar extensions whose mode the user moved below the
+/// Projects list, the one it shows, and its height and fold.
+///
+/// CDXC:Extensions 2026-12-18 DECISION:
+/// Issue #1809, the user's picks Q1881 (A, split sidebar: Projects above, the extension's panel below, each with its own scroll, a line to drag between them, the panel folding to its title and keeping its height and fold) and Q1882 (one extension at a time, a button for each in the panel's title). The user moves an extension there by right-clicking its button at the top and back from the panel's title, so it works with extensions people already have; it is this computer's sidebar state, never a new `where` value in the extension's manifest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExtensionDock {
+    /// Extension ids, in the order they were moved down.
+    pub docked: Vec<String>,
+    /// The one the panel shows; the first docked one when unset or gone.
+    pub active: Option<String>,
+    /// The panel's height in points before zoom, title included; a default when unset.
+    pub height: Option<u32>,
+    pub folded: bool,
+}
+
+impl ExtensionDock {
+    pub fn contains(&self, extension_id: &str) -> bool {
+        self.docked.iter().any(|docked| docked == extension_id)
+    }
 }
 
 /// The key [`SidebarCollapseState::hidden_project_machines`] holds for one computer of one project
@@ -346,7 +376,7 @@ pub const MERGE_REPOSITORY_COPIES_SETTING_KEY: &str = "sidebarMergeRepositoryCop
 /// (CDXC:RemoteMachines 2026-11-15 in `merged.rs`).
 pub const HIDE_DISCONNECTED_MACHINES_SETTING_KEY: &str = "sidebarHideDisconnectedMachines";
 
-/// The setting behind Settings > Sidebar & Sessions > Advanced's Pinned order.
+/// The setting behind Settings > Sessions > Advanced's Pinned order.
 pub const PINNED_SESSION_ORDER_SETTING_KEY: &str = "pinnedSessionOrder";
 /// CDXC:Sidebar 2026-12-07 DECISION:
 /// User: "add a setting called "Allow subproject session groups" in sidebar settings (with preview) ... only show this setting if this was enabled / make this setting under Power User Flags / please make this disabled by default". While it is off the session menu has no Move to New Group or Move to Group page; a session already in a group keeps its group, can be dragged out, and its menu offers Remove from Group so there is still a way back.
@@ -362,7 +392,7 @@ pub const PROJECT_SESSION_ORDER_SETTING_KEY: &str = "projectSessionOrder";
 /// sidebar's pinned cards.
 ///
 /// CDXC:Sidebar 2026-11-07 DECISION:
-/// User: "im not able to rearrange pinned sessions in the sidebar anymore. pls also add toggle to either allow rearranging them or make the pinned sessions in the sidebar sort by most recently updated one (under advanced)". Settings > Sidebar & Sessions > Advanced has Pinned order (`pinnedSessionOrder`): Manual, the default, keeps the order the user drags pinned sessions into (gxserver's `sidebarOrder`, one order for both sidebars); Most recently updated (`recent`) orders them by when each last came back to the user (`unified_sidebar::came_back_ms`, the Unified list's own clock), newest first, and a pinned session can no longer be dragged among the pinned ones. The phone follows the computer's choice.
+/// User: "im not able to rearrange pinned sessions in the sidebar anymore. pls also add toggle to either allow rearranging them or make the pinned sessions in the sidebar sort by most recently updated one (under advanced)". Settings > Sessions > Advanced has Pinned order (`pinnedSessionOrder`): Manual, the default, keeps the order the user drags pinned sessions into (gxserver's `sidebarOrder`, one order for both sidebars); Most recently updated (`recent`) orders them by when each last came back to the user (`unified_sidebar::came_back_ms`, the Unified list's own clock), newest first, and a pinned session can no longer be dragged among the pinned ones. The phone follows the computer's choice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PinnedSessionOrder {
     #[default]
@@ -455,8 +485,6 @@ pub struct SidebarSettings {
     pub show_tag_menu_when_parking: bool,
     /// The hover strip's actions are repeated at the top of the row's context menu.
     pub show_session_card_hover_buttons_in_context_menu: bool,
-    /// Keep Awake is on (Settings > Extensions > Experimental): the ⋯ menu offers it.
-    pub keep_awake_enabled: bool,
     pub hide_keep_awake_titlebar_control: bool,
     /// The project header offers New Browser Tab.
     pub browser_view_tab_hidden: bool,
@@ -467,10 +495,13 @@ pub struct SidebarSettings {
     /// Session menus offer Move to New Group and Move to Group (`allowSubprojectSessionGroups`,
     /// a Power User Flag, off by default; sidebar_menu/session.rs `move_to_group_item`).
     pub subproject_session_groups: bool,
+    pub show_coordinator_links: bool,
     /// The Bots extension (`botsHidden` false) is on, so the sidebar offers its Bots mode.
     pub bots_enabled: bool,
     /// The Bot automations extension is on (`botAutomationsHidden` is false). It needs Bots too.
     pub bot_automations_enabled: bool,
+    /// The GBots extension is on, so the rail offers the GBots space (gbots.rs).
+    pub gbots_enabled: bool,
     /// The Actions extension is on: project headers show pinned Actions.
     pub actions_enabled: bool,
     /// The Open In extension is on: menus offer Open In.
@@ -527,11 +558,11 @@ pub struct SidebarSettings {
     /// connected (`sidebarHideDisconnectedMachines`, off by default): the one list leaves out a
     /// computer whose stream is down (`merged.rs`).
     pub hide_disconnected_machines: bool,
-    /// Settings › Sidebar & Sessions › Advanced's Worktree sessions show in their project
+    /// Settings › Sessions › Advanced's Worktree sessions show in their project
     /// (`worktreeSessionsInProject`, on by default): the Project sidebar lists a worktree
     /// project's sessions under its parent project (`worktree_fold.rs`).
     pub worktree_sessions_in_project: bool,
-    /// Settings › Sidebar & Sessions › Advanced's Pinned order (`pinnedSessionOrder`).
+    /// Settings › Sessions › Advanced's Pinned order (`pinnedSessionOrder`).
     pub pinned_session_order: PinnedSessionOrder,
 }
 
@@ -548,14 +579,15 @@ impl Default for SidebarSettings {
             session_card_hover_buttons: Value::Null,
             show_tag_menu_when_parking: false,
             show_session_card_hover_buttons_in_context_menu: true,
-            keep_awake_enabled: false,
             hide_keep_awake_titlebar_control: false,
             browser_view_tab_hidden: false,
             expand_collapsed_projects_on_jump: true,
             group_working_sessions: false,
             subproject_session_groups: false,
+            show_coordinator_links: false,
             bots_enabled: false,
             bot_automations_enabled: false,
+            gbots_enabled: false,
             actions_enabled: false,
             open_in_enabled: true,
             session_notes_enabled: false,
@@ -634,7 +666,6 @@ impl SidebarSettings {
                 "showSessionCardHoverButtonsInContextMenu",
                 defaults.show_session_card_hover_buttons_in_context_menu,
             ),
-            keep_awake_enabled: boolean("keepAwakeEnabled", defaults.keep_awake_enabled),
             hide_keep_awake_titlebar_control: boolean(
                 "hideKeepAwakeTitlebarControl",
                 defaults.hide_keep_awake_titlebar_control,
@@ -707,6 +738,10 @@ impl SidebarSettings {
                 WORKTREE_SESSIONS_IN_PROJECT_SETTING_KEY,
                 defaults.worktree_sessions_in_project,
             ),
+            show_coordinator_links: boolean(
+                super::links::SessionLinksDisplay::COORDINATOR_KEY,
+                false,
+            ),
             subproject_session_groups: boolean(SUBPROJECT_SESSION_GROUPS_SETTING_KEY, false),
             pinned_session_order: PinnedSessionOrder::from_setting(
                 settings
@@ -722,6 +757,10 @@ impl SidebarSettings {
             actions_enabled: built_in_extensions::enabled_in_value(
                 Some(settings),
                 built_in_extensions::ACTIONS,
+            ),
+            gbots_enabled: built_in_extensions::enabled_in_value(
+                Some(settings),
+                built_in_extensions::GBOTS,
             ),
             open_in_enabled: built_in_extensions::enabled_in_value(
                 Some(settings),
@@ -910,6 +949,7 @@ pub(crate) fn effective_sidebar_mode(
         // Autopilot's list is the projects' with only the Autopilot rows kept (`chief.rs`
         // `split_autopilot_rows`), which knows whether any computer has one.
         SidebarMode::Autopilot => SidebarMode::Autopilot,
+        SidebarMode::Gbots if settings.gbots_enabled => SidebarMode::Gbots,
         // The list under an extension's mode is the projects (`extension_panel.rs` draws the mode).
         _ => SidebarMode::Projects,
     }

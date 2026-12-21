@@ -44,6 +44,3 @@ pub(crate) fn about() -> Section {
         ],
     )
 }
-
-// The Experimental section (Faster rendering) moved to Settings > Extensions > Experimental
-// (CDXC:Extensions 2026-11-09 in data/official_extensions.rs).

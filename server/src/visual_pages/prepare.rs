@@ -1,6 +1,8 @@
-use std::{collections::BTreeMap, fs, ops::Range, path::Path};
+use std::{collections::BTreeMap, fs, io::Read, ops::Range, path::Path};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
+
+use crate::agents::KeptOut;
 
 use super::{
     builtin::current_block,
@@ -16,7 +18,7 @@ const IMAGE_SOURCE_ATTRIBUTES: &[&str] = &["src", "poster", "background", "data-
 const LINK_ATTRIBUTES: &[&str] = &["href", "xlink:href"];
 const SRCSET_ATTRIBUTES: &[&str] = &["srcset", "imagesrcset", "data-srcset"];
 /// Elements whose content is never markup or CSS, so a path written inside is not a request.
-const OPAQUE_ELEMENTS: &[&str] = &[
+pub(super) const OPAQUE_ELEMENTS: &[&str] = &[
     "script", "textarea", "title", "xmp", "iframe", "noembed", "noframes",
 ];
 /// A charset declaration later than this is too late for the browser's prescan.
@@ -38,24 +40,44 @@ pub(crate) struct PreparedPage {
     pub(crate) html: String,
     /// The page's own `<title>` text, when it has one.
     pub(crate) title: Option<String>,
+    /// What the video step did (videos/embed.rs), for `ghostex show` to tell the agent.
+    pub(crate) media: super::videos::MediaReport,
 }
 
-/// Readies an agent's HTML file for publishing: local images become data URIs, and `<head>`
+/// Readies an agent's HTML file for publishing: local images become data URIs, recordings are
+/// stored separately (videos/), and `<head>`
 /// starts with the charset and viewport (when the page has none), the content policy and the
 /// Ghostex theme.
 /// `base_dir` is the HTML file's own folder, which relative image paths resolve against.
 pub(crate) fn prepare_page(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
+    prepare_document(source, base_dir, true)
+}
+
+pub(crate) fn prepare_app(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
+    prepare_document(source, base_dir, false)
+}
+
+fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<PreparedPage, String> {
     let scan = scan_document(source);
     // Rows' Markdown first, so the images it names are embedded with the rest.
     let rows = super::pick_markdown::render_pick_markdown(source);
     let with_images = inline_local_images(&rows, base_dir)?;
-    let html = inject_head(&with_images, &scan);
+    // What `inject_head` adds, so the videos are fitted to the finished page's limit.
+    let head_room = current_block().len() + 256;
+    let (with_media, media) = super::videos::embed_media(
+        &with_images,
+        base_dir,
+        VISUAL_PAGE_MAX_BYTES.saturating_sub(head_room),
+        live,
+    )?;
+    let html = inject_head(&with_media, &scan);
     if html.len() > VISUAL_PAGE_MAX_BYTES {
         return Err(page_too_large(html.len()));
     }
     Ok(PreparedPage {
         html,
         title: scan.title,
+        media,
     })
 }
 
@@ -100,11 +122,12 @@ pub(super) fn inline_local_images(html: &str, base_dir: &Path) -> Result<String,
     if references.is_empty() {
         return Ok(html.to_string());
     }
-    let mut images: BTreeMap<&str, Result<(&'static str, Vec<u8>), &'static str>> = BTreeMap::new();
+    let kept_out = KeptOut::for_page_in(base_dir);
+    let mut images: BTreeMap<&str, Result<(&'static str, Vec<u8>), String>> = BTreeMap::new();
     for reference in &references {
         images
             .entry(reference.path.as_str())
-            .or_insert_with(|| load_image(&reference.path));
+            .or_insert_with(|| load_image(&reference.path, &kept_out));
     }
     let mut unreadable: Vec<String> = Vec::new();
     for reference in &references {
@@ -161,6 +184,49 @@ pub(super) fn inline_local_images(html: &str, base_dir: &Path) -> Result<String,
 
 /// Absolute image paths that are a whole quoted string (`"…"`, `'…'`, `` `…` ``) or an unquoted
 /// CSS `url(…)`, in document order.
+/// What each local image adds to the finished page, by the path the page writes, for the size
+/// report (size_report.rs): its data URI's length times the places that name it. Images that
+/// cannot be read are left out (publishing names them).
+pub(super) fn embedded_image_sizes(html: &str, base_dir: &Path) -> Vec<(String, usize)> {
+    let mut references = find_local_image_references(html);
+    references.extend(find_page_image_references(html, base_dir));
+    // Both scans can find the same reference; keep one per place, as `inline_local_images` does.
+    references.sort_by_key(|reference| reference.start);
+    let mut last_end = 0;
+    references.retain(|reference| {
+        let keep = reference.start >= last_end;
+        if keep {
+            last_end = reference.end;
+        }
+        keep
+    });
+    if references.is_empty() {
+        return Vec::new();
+    }
+    let kept_out = KeptOut::for_page_in(base_dir);
+    let mut sizes: Vec<(String, usize)> = Vec::new();
+    let mut loaded: BTreeMap<String, Option<usize>> = BTreeMap::new();
+    for reference in &references {
+        let size = *loaded.entry(reference.path.clone()).or_insert_with(|| {
+            load_image(&reference.path, &kept_out)
+                .ok()
+                .map(|(mime, bytes)| {
+                    "data:;base64,".len() + mime.len() + bytes.len().div_ceil(3) * 4
+                })
+        });
+        let Some(size) = size else { continue };
+        let grows = size.saturating_sub(reference.end - reference.start);
+        match sizes
+            .iter_mut()
+            .find(|(written, _)| *written == reference.written)
+        {
+            Some((_, total)) => *total += grows,
+            None => sizes.push((reference.written.clone(), grows)),
+        }
+    }
+    sizes
+}
+
 fn find_local_image_references(html: &str) -> Vec<ImageReference> {
     let bytes = html.as_bytes();
     let mut references = Vec::new();
@@ -241,7 +307,7 @@ fn unquoted_url_path_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
 }
 
 /// POSIX `/…` (not a protocol-relative `//…`) or Windows `C:\…` / `C:/…`.
-fn is_absolute_path_start(rest: &[u8]) -> bool {
+pub(super) fn is_absolute_path_start(rest: &[u8]) -> bool {
     match rest {
         [b'/', second, ..] => *second != b'/' && !second.is_ascii_whitespace(),
         [drive, b':', separator, ..] => {
@@ -286,7 +352,9 @@ fn find_page_image_references(html: &str, base_dir: &Path) -> Vec<ImageReference
         index = tag.end;
         for ((name, _), span) in tag.attributes.iter().zip(&tag.value_spans) {
             let name = name.as_str();
-            if IMAGE_SOURCE_ATTRIBUTES.contains(&name) {
+            // A video or audio file is the media step's (videos/), not a picture.
+            let media_src = name == "src" && super::videos::is_media_element(&tag.name);
+            if IMAGE_SOURCE_ATTRIBUTES.contains(&name) && !media_src {
                 push_page_reference(&mut references, html, span.clone(), base_dir, true);
             } else if LINK_ATTRIBUTES.contains(&name) {
                 push_page_reference(&mut references, html, span.clone(), base_dir, false);
@@ -357,7 +425,7 @@ fn push_page_reference(
 /// The file path a relative URL names (query and fragment dropped, `%XX` decoded), or None when
 /// it is not a local file: a scheme (`https:`, `data:`), `//host`, a `#fragment`, or a template
 /// placeholder.
-fn relative_file_path(url: &str) -> Option<String> {
+pub(super) fn relative_file_path(url: &str) -> Option<String> {
     if url.starts_with(['#', '?']) || url.starts_with("//") {
         return None;
     }
@@ -467,15 +535,19 @@ fn css_urls(html: &str, span: Range<usize>) -> Vec<Range<usize>> {
     urls
 }
 
-fn load_image(path: &str) -> Result<(&'static str, Vec<u8>), &'static str> {
+fn load_image(path: &str, kept_out: &KeptOut) -> Result<(&'static str, Vec<u8>), String> {
     let metadata = fs::metadata(path).map_err(|_| "not found")?;
     if !metadata.is_file() {
-        return Err("not a file");
+        return Err("not a file".to_string());
     }
     if metadata.len() > IMAGE_MAX_BYTES {
-        return Err("larger than 10 MiB");
+        return Err("larger than 10 MiB".to_string());
     }
-    let bytes = fs::read(path).map_err(|_| "unreadable")?;
+    let mut bytes = Vec::new();
+    kept_out
+        .open(Path::new(path))
+        .and_then(|file| file.take(IMAGE_MAX_BYTES).read_to_end(&mut bytes))
+        .map_err(|error| error.to_string())?;
     let mime = sniff_image_mime(&bytes).ok_or("not an image")?;
     Ok((mime, bytes))
 }
@@ -562,16 +634,16 @@ struct DocumentScan {
     title: Option<String>,
 }
 
-struct StartTag {
-    name: String,
-    attributes: Vec<(String, String)>,
+pub(super) struct StartTag {
+    pub(super) name: String,
+    pub(super) attributes: Vec<(String, String)>,
     /// Where each attribute's value sits in the document, in `attributes` order.
-    value_spans: Vec<Range<usize>>,
-    end: usize,
+    pub(super) value_spans: Vec<Range<usize>>,
+    pub(super) end: usize,
 }
 
 impl StartTag {
-    fn attribute(&self, name: &str) -> Option<&str> {
+    pub(super) fn attribute(&self, name: &str) -> Option<&str> {
         self.attributes
             .iter()
             .find(|(attribute, _)| attribute == name)
@@ -687,7 +759,7 @@ pub(super) fn anchor_hrefs(html: &str) -> Vec<String> {
 }
 
 /// A start tag at `at` (which holds `<`), or None when it is not one.
-fn parse_start_tag(html: &str, at: usize) -> Option<StartTag> {
+pub(super) fn parse_start_tag(html: &str, at: usize) -> Option<StartTag> {
     let bytes = html.as_bytes();
     let mut index = at + 1;
     if !bytes.get(index)?.is_ascii_alphabetic() {
@@ -859,7 +931,7 @@ fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
         && text.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
 }
 
-fn find_ignore_case(text: &str, from: usize, needle: &str) -> Option<usize> {
+pub(super) fn find_ignore_case(text: &str, from: usize, needle: &str) -> Option<usize> {
     let haystack = &text.as_bytes()[from..];
     let needle = needle.as_bytes();
     haystack

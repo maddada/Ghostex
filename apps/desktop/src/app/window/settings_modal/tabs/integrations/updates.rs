@@ -1,4 +1,4 @@
-//! The Update / Up to date / Check for updates icon button Fast Computer & Browser Use and SpaceO
+//! The Update / Up to date / Check for updates icon button Fast Computer Use and SpaceO
 //! share, read from their `{prefix}Version`, `{prefix}LatestVersion` and `{prefix}UpdateAvailable`
 //! status fields (helpers/os_cli/tool_updates.rs has the matching toast).
 

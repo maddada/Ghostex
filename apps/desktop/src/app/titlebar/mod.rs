@@ -7,10 +7,12 @@
 // its own `impl GhostexGpuiApp` block, so no glob re-export is needed here
 // (inherent methods resolve on the type regardless of which module defines
 // them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
+pub(crate) mod account_readings;
 mod account_reset;
 pub(crate) mod account_usage;
 pub(crate) mod action_execution;
 pub(crate) mod actions_menu_rows;
+pub(crate) mod broadcast_menu;
 pub(crate) mod browser_device_menu;
 pub(crate) mod browser_menu;
 pub(crate) mod browser_toolbar_buttons;
@@ -18,6 +20,7 @@ pub(crate) mod dropdown_panels;
 pub(crate) mod extension_buttons;
 pub(crate) mod help_menu;
 pub(crate) mod icon_button_and_browser_toolbar;
+pub(crate) mod in_window_popup;
 pub(crate) mod menu_panels;
 pub(crate) mod menu_triggers;
 pub(crate) mod open_targets_and_window_controls;

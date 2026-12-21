@@ -46,6 +46,8 @@ const EXTENSIONLESS_FILE_NAMES: &[&str] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReferenceKind {
+    /// A private attachment has a tile outside the text field.
+    Secret,
     File,
     Folder,
     Image,
@@ -88,6 +90,7 @@ impl ReferenceKind {
     /// The wire spelling, which is what the identity string and the document carry.
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Secret => "secret",
             Self::File => "file",
             Self::Folder => "folder",
             Self::Image => "image",
@@ -126,7 +129,7 @@ pub struct ComposerReference {
 
 /// CDXC:SessionChat 2026-09-25 WHY:
 /// Markdown only escapes ASCII punctuation. Unescaping every backslash turns a Windows image path into `C:Users...`, which is rejected as a URI scheme instead of becoming a reference pill.
-fn unescape_markdown(value: &str) -> String {
+pub fn unescape_markdown(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars().peekable();
     while let Some(character) = chars.next() {
@@ -475,6 +478,10 @@ pub fn reference_display_label(label: &str, path: &str, kind: ReferenceKind) -> 
 
 /// Visible text whose measured width owns the pill icon and label.
 pub fn reference_pill_text(label: &str, path: &str, kind: ReferenceKind) -> String {
+    if kind == ReferenceKind::Secret {
+        // GPUI discards an empty replacement. Keep the source range atomic.
+        return "\u{200b}".into();
+    }
     // CDXC:SessionChat 2026-09-27 DECISION: User: there must be a space after the Side Chat pill in the chat box. The pill stands for `/btw ` including its space (so Backspace takes the whole pill), so it draws that space at full width instead of the thin gap other pills end with.
     let trailing = if kind == ReferenceKind::SideChat {
         "\u{a0}"
@@ -723,6 +730,15 @@ fn next_label(text: &Utf16Text, from: usize) -> Option<(usize, String, usize)> {
                     index += 2;
                     empty = false;
                 }
+                // A scratch draft may contain an unfinished bracket before a saved file.
+                Some('[')
+                    if text.at(index + 1) == Some('🔒') && text.at(index + 2) == Some(' ') =>
+                {
+                    start = index;
+                    label.clear();
+                    empty = true;
+                    index += 1;
+                }
                 Some(']') => break,
                 Some('\r') | Some('\n') | None => break,
                 Some(character) => {
@@ -797,17 +813,14 @@ fn path_without_coordinates(value: &str) -> &str {
 pub fn composer_references(text: &str) -> Vec<ComposerReference> {
     let indexed = Utf16Text::new(text);
     let mut references = Vec::new();
-    if text.starts_with(crate::composer::side_chat::SIDE_CHAT_PREFIX) {
+    if let Some(len) = crate::composer::side_chat::side_chat_prefix_len(text) {
+        let prefix = &text[..len];
         references.push(ComposerReference {
-            end: crate::composer::side_chat::SIDE_CHAT_PREFIX
-                .encode_utf16()
-                .count(),
+            end: prefix.encode_utf16().count(),
             identity: format!("sideChat:{}", crate::composer::side_chat::SIDE_CHAT_LABEL),
             kind: ReferenceKind::SideChat,
             label: crate::composer::side_chat::SIDE_CHAT_LABEL.to_string(),
-            path: crate::composer::side_chat::SIDE_CHAT_PREFIX
-                .trim_end()
-                .to_string(),
+            path: prefix.trim_end().to_string(),
             start: 0,
         });
     }
@@ -962,7 +975,18 @@ pub fn composer_references(text: &str) -> Vec<ComposerReference> {
         {
             continue;
         }
-        let kind = reference_kind(&label, &destination.path);
+        // CDXC:Secrets 2026-12-20 DECISION: Q2058 D. Keep the original link in the
+        // draft for undo, sync and send, but show a removable row above the field
+        // and the same row below a sent message, without the folder or emoji.
+        let (kind, label) = match label.strip_prefix("🔒 ") {
+            Some(name)
+                if !name.is_empty()
+                    && crate::composer::links::private_secret_file(&destination.path) =>
+            {
+                (ReferenceKind::Secret, name.to_owned())
+            }
+            _ => (reference_kind(&label, &destination.path), label),
+        };
         if label.starts_with('$') && !is_skill_file(&label, &destination.path) {
             continue;
         }

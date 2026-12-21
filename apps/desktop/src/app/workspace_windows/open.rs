@@ -268,6 +268,25 @@ pub(crate) fn open_workspace_window(
                 // What the sidebar showed on that frame (gx_store/local_last_seen.rs).
                 let facts = view_for_cef.read(cx).gx_store_startup_sidebar_facts();
                 support_logs::append_startup_timing("firstFrame", facts);
+                // Warm system speech voices off the UI thread so Settings opens immediately.
+                crate::app::read_aloud::warm_voice_options();
+                // Register the vendored terminal Nerd Font faces and tree-sitter grammars after
+                // first paint so neither blocks pre-window startup. Any Terminal, Chat, or Docs
+                // view opening earlier also registers them synchronously on demand.
+                cx.defer(|cx| {
+                    crate::terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
+                });
+                let grammar_warmup = cx
+                    .background_executor()
+                    .spawn(async { crate::app::native_docs::grammars::register() });
+                cx.spawn(async move |cx| {
+                    grammar_warmup.await;
+                    let _ = cx.update(|cx| {
+                        crate::app::native_docs::code_grammars::install(cx);
+                        cx.refresh_windows();
+                    });
+                })
+                .detach();
             }
             view_for_cef.update(cx, |app, cx| {
                 if reopen_popups {
@@ -318,7 +337,26 @@ pub(crate) fn open_workspace_window(
             cx.on_app_quit(move |this, cx| {
                 let wait = this.flush_gpui_quit_persistence(cx);
                 persist_workspace_window_slot_frame(slot);
-                wait
+                #[cfg(target_os = "windows")]
+                let editor_shutdown = {
+                    static SHUTDOWN_SENT: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !SHUTDOWN_SENT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        Some(
+                            cx.background_executor()
+                                .spawn(async { gpui_shutdown_idle_ghostex_editor_daemon() }),
+                        )
+                    } else {
+                        None
+                    }
+                };
+                async move {
+                    wait.await;
+                    #[cfg(target_os = "windows")]
+                    if let Some(task) = editor_shutdown {
+                        task.await;
+                    }
+                }
             })
             .detach();
         });
@@ -358,11 +396,26 @@ pub(crate) fn open_workspace_window(
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
                     // Scrollbars' System choice follows a system setting changed while away.
                     crate::app::scrollbar_system::refresh_system_scrollbars(cx);
+                    // Text replacements added in System Settings apply once the user is back.
+                    crate::app::text_replacements::refresh_text_replacements(cx);
+                    // Refresh remote machine tabs and menu host facts immediately on window focus
+                    // instead of waiting for the idle sidebar housekeeping cadence. Drop the 1s
+                    // shared-settings read cache first so an external settings edit made while
+                    // away is observed now rather than reused behind the 10s tab/menu-host caches.
+                    crate::shared_settings::invalidate_shared_sidebar_settings_cache();
+                    app.gx_store_sync_remote_clients(true, cx);
+                    app.gx_store_poll_menu_host(true, cx);
                 }
                 if !window.is_window_active() {
                     app.voice_agent_window_deactivated(cx);
                     app.dictate_hotkey_window_deactivated(window, cx);
-                    app.close_gpui_titlebar_popup(None, window, cx);
+                    // CDXC:Resources 2026-12-17 WHY:
+                    // Keep the Resources popup open across brief OS focus shifts (such as Hyprland /
+                    // macOS screenshot tools or inspecting a PID in a terminal); clicking back in
+                    // the main Ghostex window or pressing Escape still closes it.
+                    if !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources) {
+                        app.close_gpui_titlebar_popup(None, window, cx);
+                    }
                     // A sidebar tooltip and the Main Hub card beside the sidebar go with the
                     // window's focus, so neither is left up while the user is in another app
                     // (CDXC:Chief 2026-12-06 in window/main_hub_card.rs).

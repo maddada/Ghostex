@@ -1,21 +1,23 @@
 //! The Agents Hub window entity: its state, the commands it hands the app, the answers the app
 //! delivers back, and the keyboard contract.
-use super::super::native_modal_kit::{ModalPalette, ModalRailItem, hsla, modal_raised_tab_rail};
 use super::editor::new_editor_state;
 use super::model::*;
 use super::palette::HubPalette;
 use super::sync_model::*;
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, Keystroke, ParentElement as _, Render, ScrollHandle, SharedString,
-    Styled as _, Subscription, Window, WindowId, div, px,
+    IntoElement, KeyDownEvent, Keystroke, ParentElement as _, Render, ScrollHandle, Styled as _,
+    Subscription, Window, WindowId, div, px,
 };
 use gpui_component::input::{EditorState, InputEvent, InputState};
 use gpui_component::v_flex;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 use web_time::Instant;
+
+use super::super::native_modal_kit::{ModalPalette, hsla};
 
 /// `APP_MODAL_HOST_WINDOW_WIDTH` x `APP_MODAL_HOST_WINDOW_HEIGHT`: the React Hub filled the
 /// shared Settings-sized child window.
@@ -27,18 +29,17 @@ const COPIED_FEEDBACK: Duration = Duration::from_millis(1600);
 /// How long "Copy as shell script" reads "Copied".
 const SCRIPT_COPIED_FEEDBACK: Duration = Duration::from_millis(1500);
 
-/// What the Hub asks the app to do. Every file command names a path from the catalog; the app
-/// validates it against the catalog again before touching disk.
+/// What the Hub asks the app to do. The library's reads and changes are gxserver calls
+/// (server/src/agents_hub/), so every client shows and changes the same thing.
 #[derive(Clone, Debug)]
 pub(crate) enum AgentsHubModalCommand {
-    RequestCatalog,
-    RequestFileContent {
-        file_path: String,
+    /// Call gxserver's `path` (`/api/...`) with `params`; the answer comes back through
+    /// [`GpuiAgentsHubModalWindow::receive_rpc`] under the same `request_id`. The app fills in
+    /// `/api/readAgentsHub`'s `projectPath` with the project the window is on.
+    Rpc {
+        path: String,
+        params: Value,
         request_id: String,
-    },
-    SaveFile {
-        file_path: String,
-        content: String,
     },
     /// Reveal a file or open a folder in the OS file manager.
     OpenPath {
@@ -46,6 +47,14 @@ pub(crate) enum AgentsHubModalCommand {
     },
     OpenInBuiltInEditor {
         file_path: String,
+    },
+    /// Settings › Connectors, where apps and MCP servers live.
+    OpenConnectors,
+    /// A toast in the app (what an action did, or why it failed).
+    Toast {
+        tone: &'static str,
+        title: String,
+        body: String,
     },
     /// A path went to the clipboard; the app plays the copy sound.
     Copied,
@@ -70,19 +79,35 @@ pub(crate) enum AgentsHubModalCommand {
 
 pub(crate) type AgentsHubModalHost = Rc<dyn Fn(AgentsHubModalCommand, &mut App)>;
 
+/// What a gxserver call's answer does once it arrives.
+pub(crate) type RpcReply = Box<
+    dyn FnOnce(
+        &mut GpuiAgentsHubModalWindow,
+        Result<Value, String>,
+        &mut Window,
+        &mut Context<GpuiAgentsHubModalWindow>,
+    ),
+>;
+
 pub(crate) struct AgentsHubModalConfig {
     pub(crate) palette: ModalPalette,
     pub(crate) initial_tab: AgentsHubTab,
-    /// A skill to select once the catalog arrives (the Session details panel's skill rows).
+    /// A skill whose page to open once the library arrives (the Session details panel's skill
+    /// rows).
     pub(crate) initial_skill: Option<String>,
-    /// That skill's SKILL.md, which finds its row even when the row's name is the folder's and
-    /// the skill calls itself something else.
+    /// That skill's SKILL.md, which finds it even when the skill calls itself something else.
     pub(crate) initial_skill_path: Option<String>,
+    /// An Agent Sync agent (`claude-code`, `codex`…) whose card to show under Sharing between
+    /// agents (Settings > Agents' Skills button).
+    pub(crate) initial_agent: Option<String>,
     /// The remembered wrap choice the Files view shares (`ghostex.manage.wordWrap`).
     pub(crate) word_wrap: bool,
     /// Drawn inside the main window by the rail's Agents Hub takeover rather than in a window of
     /// its own: its shortcuts act only while it has focus, and nothing closes it on a click away.
     pub(crate) embedded: bool,
+    /// The Settings window's backdrop the embedded Hub paints its panes with
+    /// (`HubPalette::embedded_in_main_window`); `None` keeps the dialog palette.
+    pub(crate) backdrop: Option<crate::app::helpers::SettingsBackdrop>,
 }
 
 /// The Agent Sync filter over the agent list.
@@ -162,7 +187,7 @@ impl SyncTabState {
     }
 
     /// What the tab forgets when it is left: everything but the reports.
-    fn reset_view(&mut self) {
+    pub(crate) fn reset_view(&mut self) {
         let report = self.report.take();
         let plan = self.plan.take();
         let apply_result = self.apply_result.take();
@@ -208,42 +233,151 @@ impl SyncTabState {
     }
 }
 
-/// The editor showing the active file, and the text it was last loaded with or saved as.
+/// The editor showing the open file, and the text it was last loaded with or saved as.
 pub(crate) struct HubEditor {
     pub(crate) state: gpui::Entity<EditorState>,
     pub(crate) path: String,
-    pub(crate) loaded: String,
     pub(crate) saved: String,
     pub(crate) dirty: bool,
     _change: Subscription,
 }
 
+/// The file the editor view shows: gxserver's revision of it (a save names it, so a change made
+/// on disk meanwhile is caught), and what was on disk when a save found it changed.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HubFileState {
+    pub(crate) path: String,
+    pub(crate) revision: String,
+    pub(crate) exists: bool,
+    pub(crate) loading: bool,
+    pub(crate) saving: bool,
+    pub(crate) error: Option<String>,
+    /// The disk's text and revision when a save found the file changed since it was opened.
+    pub(crate) conflict: Option<(String, String)>,
+}
+
+/// A dialog drawn over the library, inside the Hub.
+pub(crate) enum HubDialog {
+    /// Claude skips AGENTS.md here: read both, or keep them separate.
+    FixClaude(HubProblem),
+    /// An agent's own copy next to the shared one: keep both, or give it the shared copy.
+    Compare {
+        skill: String,
+        agent_id: String,
+        answer: Option<HubCompare>,
+        error: Option<String>,
+    },
+    /// Remove a skill (it goes to a backup folder).
+    Remove(String),
+    /// The editor has changes: leave without saving, or keep editing.
+    Unsaved,
+    Add(HubAddDialog),
+}
+
+/// Which step of Add skill shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AddStep {
+    Search,
+    Link,
+    Write,
+    Review,
+}
+
+pub(crate) struct HubAddDialog {
+    pub(crate) step: AddStep,
+    pub(crate) results: Vec<HubSearchResult>,
+    /// The query `results` answer, and whether a search is on its way.
+    pub(crate) searched: String,
+    pub(crate) searching: bool,
+    pub(crate) source: Option<Value>,
+    pub(crate) preview: Option<HubPreview>,
+    pub(crate) previewing: bool,
+    /// Which of the preview's skills to add.
+    pub(crate) chosen: usize,
+    pub(crate) for_project: bool,
+    pub(crate) adding: bool,
+    pub(crate) error: Option<String>,
+}
+
+impl HubAddDialog {
+    /// Every project unless the person picks this one (the mockup's default, decisions.md).
+    pub(crate) fn new() -> Self {
+        Self {
+            step: AddStep::Search,
+            results: Vec::new(),
+            searched: String::new(),
+            searching: false,
+            source: None,
+            preview: None,
+            previewing: false,
+            chosen: 0,
+            for_project: false,
+            adding: false,
+            error: None,
+        }
+    }
+}
+
+/// The Hub's text fields besides the editor.
+pub(crate) struct HubInputs {
+    /// Home's filter over skills.
+    pub(crate) search: gpui::Entity<InputState>,
+    /// Add skill: the skills.sh search, a GitHub link, and a new skill's name and description.
+    pub(crate) add_query: gpui::Entity<InputState>,
+    pub(crate) add_link: gpui::Entity<InputState>,
+    pub(crate) new_name: gpui::Entity<InputState>,
+    pub(crate) new_description: gpui::Entity<InputState>,
+}
+
 pub(crate) struct GpuiAgentsHubModalWindow {
     pub(crate) host: AgentsHubModalHost,
     pub(crate) hp: HubPalette,
+    /// Drawn in the main window by the rail's takeover (`AgentsHubModalConfig::embedded`).
+    embedded: bool,
     pub(crate) focus_handle: FocusHandle,
-    pub(crate) active_tab: AgentsHubTab,
-    pub(crate) catalog: Option<AgentsHubCatalog>,
-    /// Saved editor texts, valid for the catalog generation they were saved against.
-    pub(crate) saved_overlay: Option<(String, HashMap<String, String>)>,
-    pub(crate) contents: HashMap<String, String>,
-    pub(crate) content_errors: HashMap<String, String>,
-    pub(crate) pending_requests: HashMap<String, String>,
-    pub(crate) selected_file_ids: [String; 4],
-    /// The skill to select when the next catalog arrives (`AgentsHubModalConfig::initial_skill`)
-    /// and its SKILL.md (`initial_skill_path`).
+    /// The views: Home at the bottom, the one shown on top.
+    pub(crate) views: Vec<HubView>,
+    pub(crate) library: Option<HubAnswer>,
+    pub(crate) library_error: Option<String>,
+    pub(crate) loading: bool,
+    pub(crate) skill_detail: Option<HubSkillDetail>,
+    pub(crate) file: Option<HubFileState>,
+    pub(crate) dialog: Option<HubDialog>,
+    /// Actions waiting on gxserver, by key, so their buttons show busy and a second click waits.
+    pub(crate) busy: HashSet<String>,
+    /// Home shows every skill rather than the first few.
+    pub(crate) all_skills_open: bool,
+    /// Settings files: the files agents keep for themselves are unfolded.
+    pub(crate) internal_files_open: bool,
+    /// The skill whose page to open when the library arrives, and its SKILL.md.
     pending_skill: Option<(String, Option<String>)>,
-    pub(crate) expanded_ids: HashSet<String>,
-    pub(crate) search: gpui::Entity<InputState>,
+    /// The Agent Sync agent to select when the next scan arrives (`AgentsHubModalConfig::initial_agent`).
+    pending_agent: Option<String>,
+    pub(crate) inputs: HubInputs,
     pub(crate) query: String,
-    pub(crate) list_scroll: ScrollHandle,
+    pub(crate) page_scroll: ScrollHandle,
     pub(crate) editor: Option<HubEditor>,
     pub(crate) word_wrap: bool,
     pub(crate) copied_at: Option<Instant>,
     request_counter: u64,
+    rpc_replies: HashMap<String, RpcReply>,
     pub(crate) sync: SyncTabState,
     pub(crate) sync_search: gpui::Entity<InputState>,
     _subscriptions: Vec<Subscription>,
+}
+
+fn new_input(
+    placeholder: &str,
+    muted: gpui::Hsla,
+    window: &mut Window,
+    cx: &mut Context<GpuiAgentsHubModalWindow>,
+) -> gpui::Entity<InputState> {
+    let placeholder = placeholder.to_string();
+    cx.new(|cx| {
+        let mut input = InputState::new(window, cx).placeholder(placeholder);
+        input.set_placeholder_color(Some(muted));
+        input
+    })
 }
 
 impl GpuiAgentsHubModalWindow {
@@ -254,25 +388,56 @@ impl GpuiAgentsHubModalWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let hp = HubPalette::resolve(config.palette);
+        let hp = if config.embedded {
+            hp.embedded_in_main_window(config.backdrop)
+        } else {
+            hp
+        };
         let muted = hsla(hp.muted);
-        let search = cx.new(|cx| {
-            let mut input = InputState::new(window, cx)
-                .placeholder(format!("Search {}", AgentsHubTab::Mds.label()));
-            input.set_placeholder_color(Some(muted));
-            input
-        });
-        let sync_search = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder("Search agents");
-            input.set_placeholder_color(Some(muted));
-            input
-        });
+        let inputs = HubInputs {
+            search: new_input("Search skills", muted, window, cx),
+            add_query: new_input("Search skills.sh", muted, window, cx),
+            add_link: new_input("https://github.com/owner/repo", muted, window, cx),
+            new_name: new_input("my-skill", muted, window, cx),
+            new_description: new_input(
+                "What it does and when an agent should use it",
+                muted,
+                window,
+                cx,
+            ),
+        };
+        let sync_search = new_input("Search agents", muted, window, cx);
         let search_change = cx.subscribe_in(
-            &search,
+            &inputs.search,
             window,
             |this: &mut Self, input, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.query = input.read(cx).value().to_string();
                     cx.notify();
+                }
+            },
+        );
+        let add_query_change = cx.subscribe_in(
+            &inputs.add_query,
+            window,
+            |this: &mut Self, input, event: &InputEvent, _window, cx| match event {
+                InputEvent::Change => {
+                    let query = input.read(cx).value().to_string();
+                    this.search_skills_soon(query, cx);
+                }
+                InputEvent::PressEnter { .. } => {
+                    let query = input.read(cx).value().to_string();
+                    this.search_skills(query, cx);
+                }
+                _ => {}
+            },
+        );
+        let add_link_enter = cx.subscribe_in(
+            &inputs.add_link,
+            window,
+            |this: &mut Self, _input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.preview_link(cx);
                 }
             },
         );
@@ -287,10 +452,8 @@ impl GpuiAgentsHubModalWindow {
             },
         );
         /*
-        CDXC:AgentLauncher 2026-08-24 (round 2):
-        Cmd+1..Cmd+5 select a tab from anywhere in the Hub window, matching Quick Access, and
-        Cmd+S saves the open file. They are taken before the focused field or the editor sees
-        them, the way the React listener ran in the capture phase so Monaco could not swallow them.
+        CDXC:AgentLauncher 2026-12-21 WHY:
+        Cmd/Ctrl+S saves the open file from anywhere in the Hub, taken before the editor sees it, the way the tabbed Hub's Cmd+1..5 and Cmd+S were (the tabs are gone with design A, so only Save is left).
         */
         let window_id: WindowId = window.window_handle().window_id();
         let view = cx.weak_entity();
@@ -320,31 +483,51 @@ impl GpuiAgentsHubModalWindow {
         });
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
+        let mut views = vec![HubView::Home];
+        if config.initial_agent.is_some() {
+            views.push(HubView::Sharing);
+        } else {
+            let first = config.initial_tab.view();
+            if first != HubView::Home {
+                views.push(first);
+            }
+        }
         let mut this = Self {
             host,
             hp,
+            embedded,
             focus_handle,
-            active_tab: config.initial_tab,
-            catalog: None,
-            saved_overlay: None,
-            contents: HashMap::new(),
-            content_errors: HashMap::new(),
-            pending_requests: HashMap::new(),
-            selected_file_ids: Default::default(),
+            views,
+            library: None,
+            library_error: None,
+            loading: false,
+            skill_detail: None,
+            file: None,
+            dialog: None,
+            busy: HashSet::new(),
+            all_skills_open: false,
+            internal_files_open: false,
             pending_skill: config
                 .initial_skill
                 .map(|skill| (skill, config.initial_skill_path)),
-            expanded_ids: HashSet::new(),
-            search,
+            pending_agent: config.initial_agent,
+            inputs,
             query: String::new(),
-            list_scroll: ScrollHandle::new(),
+            page_scroll: ScrollHandle::new(),
             editor: None,
             word_wrap: config.word_wrap,
             copied_at: None,
             request_counter: 0,
+            rpc_replies: HashMap::new(),
             sync: SyncTabState::new(),
             sync_search,
-            _subscriptions: vec![search_change, sync_search_change, keys],
+            _subscriptions: vec![
+                search_change,
+                add_query_change,
+                add_link_enter,
+                sync_search_change,
+                keys,
+            ],
         };
         // A window of its own closes on a click away; in the main window there is nothing to
         // click away to, so the takeover's own ways out (its rail icon, the sidebar, a session)
@@ -353,12 +536,8 @@ impl GpuiAgentsHubModalWindow {
             this._subscriptions
                 .extend(super::super::popup_dismissal::close_app_modal_on_click_away(window, cx));
         }
-        this.update_search_placeholder(window, cx);
-        /*
-        CDXC:AgentLauncher 2026-05-14-08:29:
-        The Hub catalog is filesystem-owned data. Request it on each open so profile-specific files, installed skills, and config files reflect the current machine without baking private file contents into the modal.
-        */
-        this.send(AgentsHubModalCommand::RequestCatalog, cx);
+        // The library is read on each open, so it reflects this computer's files right now.
+        this.reload(cx);
         this.request_sync_report_if_needed(cx);
         this
     }
@@ -367,70 +546,153 @@ impl GpuiAgentsHubModalWindow {
         (self.host)(command, cx);
     }
 
-    // ---- answers from the app -------------------------------------------------------------
-
-    /// A new catalog generation. File bodies are fetched per file, so the per-file caches
-    /// belong to the generation they were read in and are dropped with it.
-    pub(crate) fn receive_catalog(
+    /// Calls gxserver's `path` with `params`; `reply` runs with its answer.
+    pub(crate) fn rpc(
         &mut self,
-        catalog: AgentsHubCatalog,
-        window: &mut Window,
+        path: &str,
+        params: Value,
+        reply: impl FnOnce(&mut Self, Result<Value, String>, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        /*
-        CDXC:AgentLauncher 2026-06-12-02:53:
-        The Hub catalog is metadata-only so opening the modal does not bridge every local agent file buffer. Clear the per-file caches whenever a new catalog generation arrives, then fetch only the selected file's content through a separate small request.
-        */
-        let generation_changed = self
-            .catalog
-            .as_ref()
-            .is_none_or(|current| current.generated_at != catalog.generated_at);
-        self.catalog = Some(catalog);
-        if generation_changed {
-            self.contents.clear();
-            self.content_errors.clear();
-            self.pending_requests.clear();
-        }
-        self.after_catalog_change(window, cx);
+        self.request_counter += 1;
+        let request_id = format!("agents-hub-rpc-{}", self.request_counter);
+        self.rpc_replies.insert(request_id.clone(), Box::new(reply));
+        self.send(
+            AgentsHubModalCommand::Rpc {
+                path: path.to_string(),
+                params,
+                request_id,
+            },
+            cx,
+        );
     }
 
-    pub(crate) fn receive_file_content(
+    /// A gxserver call's answer, from the app.
+    pub(crate) fn receive_rpc(
         &mut self,
-        answer: AgentsHubFileContent,
+        request_id: &str,
+        result: Result<Value, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pending_requests.get(&answer.file_path) == Some(&answer.request_id) {
-            self.pending_requests.remove(&answer.file_path);
+        if let Some(reply) = self.rpc_replies.remove(request_id) {
+            reply(self, result, window, cx);
         }
-        match answer.content {
-            Some(content) => {
-                self.content_errors.remove(&answer.file_path);
-                self.contents.insert(answer.file_path, content);
-            }
-            None => {
-                self.content_errors.insert(
-                    answer.file_path,
-                    answer
-                        .error_message
-                        .unwrap_or_else(|| "Unable to load file contents.".to_string()),
-                );
-            }
-        }
-        self.sync_editor(window, cx);
         cx.notify();
     }
+
+    pub(crate) fn toast(&self, tone: &'static str, title: &str, body: &str, cx: &mut App) {
+        self.send(
+            AgentsHubModalCommand::Toast {
+                tone,
+                title: title.to_string(),
+                body: body.to_string(),
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn current_view(&self) -> &HubView {
+        self.views.last().unwrap_or(&HubView::Home)
+    }
+
+    /// The project the library answered for: follow-up calls name it, so a save checks against
+    /// the same list the page shows.
+    pub(crate) fn project_path(&self) -> Option<String> {
+        self.library
+            .as_ref()
+            .and_then(|library| library.project.as_ref())
+            .map(|project| project.path.clone())
+    }
+
+    /// `params` with the library's project added.
+    pub(crate) fn with_project(&self, mut params: Value) -> Value {
+        if let (Some(project), Some(map)) = (self.project_path(), params.as_object_mut()) {
+            map.insert("projectPath".into(), Value::String(project));
+        }
+        params
+    }
+
+    /// Reads the library again; the page keeps showing the last answer meanwhile.
+    pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.loading = true;
+        self.rpc(
+            "/api/readAgentsHub",
+            serde_json::json!({}),
+            |this, result, window, cx| {
+                this.loading = false;
+                match result.and_then(|value| {
+                    serde_json::from_value::<HubAnswer>(value).map_err(|error| error.to_string())
+                }) {
+                    Ok(answer) => {
+                        this.library = Some(answer);
+                        this.library_error = None;
+                        this.open_pending_skill(window, cx);
+                    }
+                    Err(error) => this.library_error = Some(error),
+                }
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// A Hub opened on one skill lands on its page once the library knows it.
+    fn open_pending_skill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((name, path)) = self.pending_skill.take() else {
+            return;
+        };
+        let Some(library) = self.library.as_ref() else {
+            return;
+        };
+        let by_path = path.as_deref().and_then(|path| {
+            library.skills.iter().find(|skill| {
+                skill.skill_file == path || skill.agents.iter().any(|row| row.skill_file == path)
+            })
+        });
+        let found = by_path
+            .or_else(|| library.skill(&name))
+            .map(|skill| skill.name.clone());
+        if let Some(name) = found {
+            self.open_view(HubView::Skill(name), window, cx);
+        }
+    }
+
+    // ---- answers from the app -------------------------------------------------------------
 
     pub(crate) fn receive_sync_report(&mut self, report: SyncReport, cx: &mut Context<Self>) {
         self.sync.report = Some(report);
         self.sync.plan = None;
+        self.select_pending_sync_agent();
         self.ensure_sync_filter();
         cx.notify();
     }
 
+    /// Opened from an agent's Skills button: its card shows with its skill list open, and the
+    /// list shows every agent so its row is there to see. An agent the scan doesn't have leaves
+    /// the Overview.
+    fn select_pending_sync_agent(&mut self) {
+        let Some(id) = self.pending_agent.take() else {
+            return;
+        };
+        let Some(report) = self.sync.report.as_ref() else {
+            self.pending_agent = Some(id);
+            return;
+        };
+        if report.agent(&id).is_none() {
+            return;
+        }
+        if let Some((parent, _)) = id.split_once(':') {
+            self.sync.open_profiles.insert(parent.to_string());
+        }
+        self.sync.filter = Some(SyncFilter::All);
+        self.sync.show_skills = true;
+        self.sync.selected_id = id;
+    }
+
     /// The agent list starts on "To fix" when anything needs fixing and on "All" otherwise, decided
     /// once when the list first shows a report, like the React list's initial state.
-    fn ensure_sync_filter(&mut self) {
+    pub(crate) fn ensure_sync_filter(&mut self) {
         if self.sync.filter.is_some() {
             return;
         }
@@ -464,115 +726,31 @@ impl GpuiAgentsHubModalWindow {
         cx.notify();
     }
 
-    // ---- files -------------------------------------------------------------------------------
+    // ---- the editor ---------------------------------------------------------------------------
 
-    /// One file tab's groups in the current catalog.
-    pub(crate) fn groups(&self, slot: usize) -> &[AgentsHubGroup] {
-        match self.catalog.as_ref() {
-            Some(catalog) => catalog.groups_by_tab.slot(slot),
-            None => &[],
-        }
-    }
-
-    /// The active file, carrying the text it was saved with in this catalog generation
-    /// (`applySavedAgentsHubContents`).
-    pub(crate) fn active_file(&self) -> Option<AgentsHubFile> {
-        let slot = self.active_tab.file_slot()?;
-        let mut file = find_file(self.groups(slot), &self.selected_file_ids[slot])?.clone();
-        let catalog = self.catalog.as_ref()?;
-        if let Some((generation, saved)) = self.saved_overlay.as_ref()
-            && *generation == catalog.generated_at
-            && let Some(content) = saved.get(&file.path)
-        {
-            file.content = Some(content.clone());
-        }
-        Some(file)
-    }
-
-    /// The active file's text: the saved or inlined body, else what was read for it.
-    pub(crate) fn active_file_content(&self, file: &AgentsHubFile) -> Option<String> {
-        file.content
-            .clone()
-            .or_else(|| self.contents.get(&file.path).cloned())
-    }
-
-    fn after_catalog_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A Hub opened on one skill lands on that skill: its first file selected, its row open
-        // and scrolled to the top of the list, so a skill far down a long list is not left
-        // folded out of sight.
-        if let Some((skill, path)) = self.pending_skill.take()
-            && let Some(slot) = AgentsHubTab::Skills.file_slot()
-            && let Some((index, group_id, file_id)) = skill_row(self.groups(slot), &skill, path)
-        {
-            self.selected_file_ids[slot] = file_id;
-            self.expanded_ids.insert(group_id);
-            self.active_tab = AgentsHubTab::Skills;
-            self.list_scroll.scroll_to_top_of_item(index);
-        }
-        for slot in 0..4 {
-            let groups = self.groups(slot);
-            if find_file(groups, &self.selected_file_ids[slot]).is_none() {
-                self.selected_file_ids[slot] = first_file_id(groups);
-            }
-        }
-        self.request_active_file(cx);
-        self.sync_editor(window, cx);
-        cx.notify();
-    }
-
-    /// Asks for the active file's body when nothing holds it, nothing is on the way, and the
-    /// last read did not fail.
-    fn request_active_file(&mut self, cx: &mut Context<Self>) {
-        let Some(file) = self.active_file() else {
-            return;
-        };
-        if self.active_file_content(&file).is_some()
-            || self.pending_requests.contains_key(&file.path)
-            || self.content_errors.contains_key(&file.path)
-        {
-            return;
-        }
-        self.request_counter += 1;
-        let request_id = format!("agents-hub-file-{}", self.request_counter);
-        self.pending_requests
-            .insert(file.path.clone(), request_id.clone());
-        self.send(
-            AgentsHubModalCommand::RequestFileContent {
-                file_path: file.path,
-                request_id,
-            },
-            cx,
-        );
-    }
-
-    /// Points the editor at the active file once its text is known. A different file, or new
-    /// text for the same file, replaces the editor's text and makes it the saved text.
-    pub(crate) fn sync_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = self.active_file() else {
-            return;
-        };
-        let Some(content) = self.active_file_content(&file) else {
-            return;
-        };
-        let language = editor_language(&file.language);
+    /// Shows `content` for `path` in the editor and makes it the saved text.
+    pub(crate) fn set_editor_text(
+        &mut self,
+        path: &str,
+        content: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::app::native_docs::grammars::register();
+        let language = editor_language_for_path(path);
         if let Some(editor) = self.editor.as_mut() {
-            if editor.path == file.path && editor.loaded == content {
-                return;
-            }
-            let same_text = editor.state.read(cx).value().as_ref() == content;
-            if editor.path != file.path {
+            if editor.path != path {
                 editor.state.update(cx, |state, cx| {
                     state.set_highlighter(language, cx);
                 });
             }
-            if !same_text {
+            if editor.state.read(cx).value().as_ref() != content {
                 let text = content.clone();
                 editor
                     .state
                     .update(cx, |state, cx| state.set_value(text, window, cx));
             }
-            editor.path = file.path;
-            editor.loaded = content.clone();
+            editor.path = path.to_string();
             editor.saved = content;
             editor.dirty = false;
             return;
@@ -595,139 +773,22 @@ impl GpuiAgentsHubModalWindow {
         );
         self.editor = Some(HubEditor {
             state,
-            path: file.path,
-            loaded: content.clone(),
+            path: path.to_string(),
             saved: content,
             dirty: false,
             _change: change,
         });
     }
 
-    pub(crate) fn select_tab(
-        &mut self,
-        tab: AgentsHubTab,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if tab == self.active_tab {
-            return;
-        }
-        if self.active_tab == AgentsHubTab::Sync {
-            self.sync.reset_view();
-            self.sync_search
-                .update(cx, |input, cx| input.set_value("", window, cx));
-        }
-        self.active_tab = tab;
-        // Each React tab mounted its own editor, so a tab switch starts from the file's text.
-        if let Some(editor) = self.editor.as_mut() {
-            editor.loaded.clear();
-            editor.path.clear();
-        }
-        self.copied_at = None;
-        self.update_search_placeholder(window, cx);
-        self.request_active_file(cx);
-        self.sync_editor(window, cx);
-        self.request_sync_report_if_needed(cx);
-        self.ensure_sync_filter();
-        cx.notify();
-    }
-
-    fn update_search_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_tab == AgentsHubTab::Sync {
-            return;
-        }
-        let placeholder = format!("Search {}", self.active_tab.label());
-        self.search.update(cx, |input, cx| {
-            input.set_placeholder(placeholder, window, cx);
-        });
-    }
-
-    pub(crate) fn select_file(
-        &mut self,
-        file_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(slot) = self.active_tab.file_slot() else {
-            return;
-        };
-        if self.selected_file_ids[slot] == file_id {
-            return;
-        }
-        self.selected_file_ids[slot] = file_id;
-        self.copied_at = None;
-        self.request_active_file(cx);
-        self.sync_editor(window, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn toggle_group(
-        &mut self,
-        group_id: String,
-        primary_file_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.expanded_ids.remove(&group_id) {
-            self.expanded_ids.insert(group_id);
-        }
-        self.select_file(primary_file_id, window, cx);
-        cx.notify();
-    }
-
-    /// CDXC:AgentLauncher 2026-06-04-20:08:
-    /// External file edits need a user-triggered refresh inside the open editor because the Hub catalogs file contents on demand instead of watching every local profile folder. The saved-content overlay is cleared before the new scan so stale in-modal buffers cannot mask the latest disk contents.
-    pub(crate) fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
-        self.saved_overlay = None;
-        self.send(AgentsHubModalCommand::RequestCatalog, cx);
-        cx.notify();
-    }
-
-    /// CDXC:AgentLauncher 2026-05-14-08:27:
-    /// Users edit agent instruction and config files directly in the Hub, so Save stays disabled until the editor text differs from the last saved contents. Saving hands the path and text to the app, which validates the path against the catalog before it writes.
-    ///
-    /// CDXC:AgentLauncher 2026-05-16-07:19:
-    /// A saved file shows its saved text right away, for the catalog generation it was saved from, so selecting another file and coming back cannot bring the pre-save buffer back, and the next scan stays authoritative.
-    pub(crate) fn save_active_file(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = self.editor.as_mut() else {
-            return;
-        };
-        if self.active_tab.file_slot().is_none() || editor.path.is_empty() {
-            return;
-        }
-        let value = editor.state.read(cx).value().to_string();
-        if value == editor.saved {
-            return;
-        }
-        let file_path = editor.path.clone();
-        editor.saved = value.clone();
-        editor.loaded = value.clone();
-        editor.dirty = false;
-        let generation = self
-            .catalog
-            .as_ref()
-            .map(|catalog| catalog.generated_at.clone())
-            .unwrap_or_default();
-        let overlay = match self.saved_overlay.take() {
-            Some((current, saved)) if current == generation => saved,
-            _ => HashMap::new(),
-        };
-        let mut overlay = overlay;
-        overlay.insert(file_path.clone(), value.clone());
-        self.saved_overlay = Some((generation, overlay));
-        self.send(
-            AgentsHubModalCommand::SaveFile {
-                file_path,
-                content: value,
-            },
-            cx,
-        );
-        cx.notify();
+    /// The open file has edits not saved yet.
+    pub(crate) fn editor_dirty(&self) -> bool {
+        matches!(self.current_view(), HubView::File(_))
+            && self.editor.as_ref().is_some_and(|editor| editor.dirty)
     }
 
     /// CDXC:AgentLauncher 2026-08-24 (round 3):
-    /// The open file's full path is what users most often want out of the Hub (to paste into a prompt or a terminal), so the toolbar copies it and confirms with a check for a moment.
-    pub(crate) fn copy_active_path(&mut self, path: String, cx: &mut Context<Self>) {
+    /// The open file's full path is what users most often want out of the Hub (to paste into a prompt or a terminal), so Copy path copies it and confirms with a check for a moment.
+    pub(crate) fn copy_path(&mut self, path: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(path));
         self.send(AgentsHubModalCommand::Copied, cx);
         self.copied_at = Some(Instant::now());
@@ -739,7 +800,7 @@ impl GpuiAgentsHubModalWindow {
         cx.notify();
     }
 
-    /// The toolbar's wrap toggle: the open editor follows it and the app remembers it.
+    /// The editor's wrap toggle: the open editor follows it and the app remembers it.
     pub(crate) fn toggle_word_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wrap = !self.word_wrap;
         self.word_wrap = wrap;
@@ -759,8 +820,8 @@ impl GpuiAgentsHubModalWindow {
 
     // ---- Agent Sync ---------------------------------------------------------------------
 
-    fn request_sync_report_if_needed(&mut self, cx: &mut Context<Self>) {
-        if self.active_tab != AgentsHubTab::Sync
+    pub(crate) fn request_sync_report_if_needed(&mut self, cx: &mut Context<Self>) {
+        if *self.current_view() != HubView::Sharing
             || self.sync.report.is_some()
             || self.sync.requested
         {
@@ -985,30 +1046,82 @@ impl GpuiAgentsHubModalWindow {
         if !modifiers.secondary(cx) || modifiers.shift || modifiers.alt {
             return false;
         }
-        let key = keystroke.key.as_str();
-        if let Some(tab) = AgentsHubTab::ALL
-            .iter()
-            .find(|tab| tab.hotkey().ends_with(&format!("+{key}")))
-        {
-            self.select_tab(*tab, window, cx);
-            return true;
-        }
-        if key == "s" && self.active_tab.file_slot().is_some() {
-            self.save_active_file(cx);
+        if keystroke.key == "s" && matches!(self.current_view(), HubView::File(_)) {
+            self.save_file(window, cx);
             return true;
         }
         false
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" {
-            cx.stop_propagation();
+    /// Escape closes a dialog, then goes back a view, then closes the Hub.
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key != "escape" {
+            return;
+        }
+        cx.stop_propagation();
+        if self.dialog.is_some() {
+            self.close_dialog(cx);
+        } else if self.sync.sheet.is_some() {
+            self.close_sync_sheet(cx);
+        } else if self.views.len() > 1 {
+            self.go_back(window, cx);
+        } else {
             self.send(AgentsHubModalCommand::Close, cx);
         }
     }
 
     // ---- preview hooks ------------------------------------------------------------------
     // Used by src/bin/native_modal_demo/agents_hub.rs only.
+
+    /// Preview-only: type `query` into Home's search.
+    #[allow(dead_code)]
+    pub(crate) fn preview_search(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let query = query.to_string();
+        self.inputs
+            .search
+            .update(cx, |input, cx| input.set_value(query.clone(), window, cx));
+        self.query = query;
+        cx.notify();
+    }
+
+    /// Preview-only: type `query` into Add skill's search and search at once.
+    #[allow(dead_code)]
+    pub(crate) fn preview_add_search(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let query = query.to_string();
+        self.inputs
+            .add_query
+            .update(cx, |input, cx| input.set_value(query.clone(), window, cx));
+        self.search_skills(query, cx);
+    }
+
+    /// Preview-only: put `text` at the start of the open file, as typing would.
+    #[allow(dead_code)]
+    pub(crate) fn preview_type_in_editor(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        let value = format!("{text}{}", editor.state.read(cx).value());
+        editor.dirty = value != editor.saved;
+        editor
+            .state
+            .update(cx, |state, cx| state.set_value(value, window, cx));
+        cx.notify();
+    }
 
     /// Preview-only: pretend the user chose a sync agent, a filter, a fix row, a group, a search
     /// or an edit.
@@ -1033,68 +1146,6 @@ impl GpuiAgentsHubModalWindow {
         self.sync.open_fix = Some(kind.to_string());
         cx.notify();
     }
-
-    #[allow(dead_code)]
-    pub(crate) fn preview_expand_group(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(slot) = self.active_tab.file_slot() else {
-            return;
-        };
-        let Some(group) = self.groups(slot).get(index) else {
-            return;
-        };
-        let group_id = group.id.clone();
-        let primary = group
-            .files
-            .first()
-            .map(|file| file.id.clone())
-            .unwrap_or_default();
-        self.toggle_group(group_id, primary, window, cx);
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn preview_type_in_editor(
-        &mut self,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(editor) = self.editor.as_ref() {
-            let value = format!("{}{text}", editor.state.read(cx).value());
-            editor
-                .state
-                .update(cx, |state, cx| state.set_value(value, window, cx));
-            let dirty = editor.state.read(cx).value().as_ref() != editor.saved;
-            if let Some(editor) = self.editor.as_mut() {
-                editor.dirty = dirty;
-            }
-            cx.notify();
-        }
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn preview_search(
-        &mut self,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let value = text.to_string();
-        if self.active_tab == AgentsHubTab::Sync {
-            self.sync_search
-                .update(cx, |input, cx| input.set_value(value, window, cx));
-            self.sync.query = text.to_string();
-        } else {
-            self.search
-                .update(cx, |input, cx| input.set_value(value, window, cx));
-            self.query = text.to_string();
-        }
-        cx.notify();
-    }
 }
 
 impl gpui::Focusable for GpuiAgentsHubModalWindow {
@@ -1106,59 +1157,40 @@ impl gpui::Focusable for GpuiAgentsHubModalWindow {
 impl Render for GpuiAgentsHubModalWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hp = self.hp;
-        let items: Vec<ModalRailItem> = AgentsHubTab::ALL
-            .iter()
-            .map(|tab| ModalRailItem {
-                label: SharedString::from(tab.label()),
-                trailing: Some(SharedString::from(
-                    crate::hotkey_label::terminal_overlay_hotkey_chord_label(tab.hotkey()),
-                )),
-                dot: None,
-            })
-            .collect();
-        let rail = modal_raised_tab_rail(
-            &hp.modal,
-            "agents-hub-tabs",
-            &items,
-            self.active_tab.index(),
-            hp.tab_hotkey,
-            hp.tab_hotkey_active,
-            |this: &mut Self, index, window, cx| {
-                this.select_tab(AgentsHubTab::ALL[index], window, cx);
-            },
-            cx,
-        );
-        let content = if self.active_tab == AgentsHubTab::Sync {
-            self.render_sync_tab(window, cx)
-        } else {
-            self.render_files_tab(window, cx)
-        };
+        let content = self.render_view(window, cx);
+        let dialog = self.render_dialog(window, cx);
+        use gpui::prelude::FluentBuilder as _;
         div()
             .id("agents-hub-root")
             .key_context("AgentsHub")
             .track_focus(&self.focus_handle)
             .size_full()
-            .bg(hsla(hp.page))
+            // In the main window the work area column already paints the page under it, as it
+            // does under the chat.
+            .when(!self.embedded, |root| root.bg(hsla(hp.page)))
             .font_family(super::super::native_modal_kit::MODAL_UI_FONT)
             .text_size(px(14.0))
             .line_height(px(20.0))
             .text_color(hsla(hp.foreground))
             .on_key_down(cx.listener(Self::on_key_down))
-            .p(px(4.0))
+            .when(!self.embedded, |root| root.p(px(4.0)))
             .child(
-                // `.agents-hub-dialog`: the dialog 4px inside the window, a hairline edge,
-                // 12px corners and 8px of padding around the tabs. Its fill is the window's own,
-                // so it paints none (under glass a second coat of the frosted fill would darken it).
+                // `.agents-hub-dialog`: the dialog 4px inside the window, a hairline edge and
+                // 12px corners. In the main window the work area pane's own border is that edge,
+                // so the dialog draws none (a second frame doubled every side).
                 v_flex()
+                    .relative()
                     .size_full()
-                    .rounded(px(12.0))
-                    .border_1()
-                    .border_color(hsla(hp.line))
+                    .when(!self.embedded, |dialog| {
+                        dialog
+                            .rounded(px(12.0))
+                            .border_1()
+                            .border_color(hsla(hp.line))
+                    })
                     .p(px(8.0))
-                    .gap(px(8.0))
                     .overflow_hidden()
-                    .child(div().w_full().px(px(2.0)).pb(px(6.0)).child(rail))
-                    .child(div().flex_1().min_h_0().w_full().flex().child(content)),
+                    .child(div().flex_1().min_h_0().w_full().flex().child(content))
+                    .children(dialog),
             )
     }
 }
@@ -1168,39 +1200,12 @@ impl super::super::native_modal_kit::ModalCornerClose for GpuiAgentsHubModalWind
         self.send(AgentsHubModalCommand::Close, cx);
     }
 
-    /// An edited file not saved yet, a sync plan waiting for its answer or a sync being applied
-    /// keep the Hub open on a click away.
+    /// An edited file not saved yet, an open dialog, a sync plan waiting for its answer or a sync
+    /// being applied keep the Hub open on a click away.
     fn keeps_open_on_click_away(&self, _window: &Window, _cx: &App) -> bool {
-        self.editor.as_ref().is_some_and(|editor| editor.dirty)
+        self.editor_dirty()
+            || self.dialog.is_some()
             || self.sync.sheet.is_some()
             || self.sync.applying
     }
-}
-
-/// The Skills row holding `skill`: the one that lists its SKILL.md (catalog paths are real
-/// paths, so a symlinked skill folder still matches), else the one with its name. Its index, id
-/// and the file to select: that SKILL.md, else the row's first file.
-fn skill_row(
-    groups: &[AgentsHubGroup],
-    skill: &str,
-    path: Option<String>,
-) -> Option<(usize, String, String)> {
-    let path = path.map(|path| {
-        std::fs::canonicalize(&path)
-            .map(|real| real.to_string_lossy().into_owned())
-            .unwrap_or(path)
-    });
-    let by_path = path.as_deref().and_then(|path| {
-        groups.iter().enumerate().find_map(|(index, group)| {
-            let file = group.files.iter().find(|file| file.path == path)?;
-            Some((index, group.id.clone(), file.id.clone()))
-        })
-    });
-    by_path.or_else(|| {
-        groups.iter().enumerate().find_map(|(index, group)| {
-            (group.name == skill)
-                .then(|| Some((index, group.id.clone(), group.files.first()?.id.clone())))
-                .flatten()
-        })
-    })
 }

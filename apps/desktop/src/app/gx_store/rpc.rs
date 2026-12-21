@@ -18,6 +18,8 @@
 //! SEE-ALSO: apps/desktop/src/app/gx_store/rpc_types.rs (the shared error type),
 //! docs/2026-09-25/app-runtime-port/LEDGER.md (how families use it).
 
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use futures::channel::oneshot;
@@ -88,6 +90,122 @@ pub(crate) async fn gx_rpc_with_timeout(
     gx_rpc_once(remote, path, trust::marked(&params, trusted), timeout).await
 }
 
+/// Elastic bounded worker pool for blocking `gx_rpc` HTTP calls.
+///
+/// Replaces spawning a fresh OS thread per RPC while keeping separate capacity for local and
+/// remote calls so stalled remote tunnels can never starve local gxserver traffic. Idle workers
+/// exit after `RPC_POOL_IDLE_TIMEOUT`.
+struct GxRpcThreadPool {
+    name: &'static str,
+    max_workers: usize,
+    state: Mutex<GxRpcPoolState>,
+    wake: Condvar,
+}
+
+struct GxRpcPoolState {
+    queue: VecDeque<Box<dyn FnOnce() + Send + 'static>>,
+    workers: usize,
+    idle_workers: usize,
+}
+
+const RPC_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const LOCAL_RPC_POOL_MAX_WORKERS: usize = 16;
+const REMOTE_RPC_POOL_MAX_WORKERS: usize = 32;
+
+impl GxRpcThreadPool {
+    fn new(name: &'static str, max_workers: usize) -> Arc<Self> {
+        Arc::new(Self {
+            name,
+            max_workers,
+            state: Mutex::new(GxRpcPoolState {
+                queue: VecDeque::new(),
+                workers: 0,
+                idle_workers: 0,
+            }),
+            wake: Condvar::new(),
+        })
+    }
+
+    fn execute(self: &Arc<Self>, job: impl FnOnce() + Send + 'static) -> Result<(), ()> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.queue.push_back(Box::new(job));
+        if state.queue.len() <= state.idle_workers {
+            self.wake.notify_one();
+            return Ok(());
+        }
+        if state.workers >= self.max_workers {
+            self.wake.notify_one();
+            return Ok(());
+        }
+        state.workers += 1;
+        drop(state);
+        let pool = Arc::clone(self);
+        if std::thread::Builder::new()
+            .name(self.name.into())
+            .spawn(move || pool.worker_loop())
+            .is_err()
+        {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.workers = state.workers.saturating_sub(1);
+            if state.workers > 0 {
+                self.wake.notify_one();
+                return Ok(());
+            }
+            let _ = state.queue.pop_back();
+            return Err(());
+        }
+        Ok(())
+    }
+
+    fn worker_loop(self: Arc<Self>) {
+        loop {
+            let job = {
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Some(job) = state.queue.pop_front() {
+                    job
+                } else {
+                    state.idle_workers += 1;
+                    let (mut state, wait) = self
+                        .wake
+                        .wait_timeout_while(state, RPC_POOL_IDLE_TIMEOUT, |s| s.queue.is_empty())
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    state.idle_workers = state.idle_workers.saturating_sub(1);
+                    match state.queue.pop_front() {
+                        Some(job) => job,
+                        None if wait.timed_out() => {
+                            state.workers = state.workers.saturating_sub(1);
+                            return;
+                        }
+                        None => continue,
+                    }
+                }
+            };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+        }
+    }
+}
+
+fn gx_rpc_pool(is_remote: bool) -> &'static Arc<GxRpcThreadPool> {
+    static LOCAL: OnceLock<Arc<GxRpcThreadPool>> = OnceLock::new();
+    static REMOTE: OnceLock<Arc<GxRpcThreadPool>> = OnceLock::new();
+    if is_remote {
+        REMOTE.get_or_init(|| {
+            GxRpcThreadPool::new("ghostex-gx-rpc-remote", REMOTE_RPC_POOL_MAX_WORKERS)
+        })
+    } else {
+        LOCAL.get_or_init(|| GxRpcThreadPool::new("ghostex-gx-rpc", LOCAL_RPC_POOL_MAX_WORKERS))
+    }
+}
+
 async fn gx_rpc_once(
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     path: &str,
@@ -96,43 +214,39 @@ async fn gx_rpc_once(
 ) -> Result<Value, GxRpcError> {
     let (sender, receiver) = oneshot::channel();
     let owned_path = path.to_string();
-    let spawned = std::thread::Builder::new()
-        .name("ghostex-gx-rpc".into())
-        .spawn(move || {
-            let response = match remote {
-                Some(target) => gpui_remote_gxserver_post_typed_operation(
-                    &target,
+    let pool = gx_rpc_pool(remote.is_some());
+    let queued = pool.execute(move || {
+        let response = match remote {
+            Some(target) => {
+                gpui_remote_gxserver_post_typed_operation(&target, &owned_path, &params, timeout)
+            }
+            // CDXC:ServerDaemon 2026-11-16 WHY: the app draws its saved sidebar and starts
+            // its calls before gxserver is up after a rebuild (the warm start), and a closed
+            // port failed each of them at once although gxserver answered seconds later. This
+            // call has a thread of its own, so it waits for gxserver within its own limit.
+            None => gxserver_post_typed_operation_waiting_out_restart(
+                &owned_path,
+                &params,
+                timeout,
+                timeout.min(GXSERVER_BACKGROUND_RESTART_WAIT),
+            ),
+        };
+        let result = match response {
+            Ok((status, body)) => match serde_json::from_str::<Value>(&body) {
+                Ok(envelope) => GxRpcError::from_envelope(&owned_path, Some(status), envelope),
+                Err(_) => Err(GxRpcError::transport(
                     &owned_path,
-                    &params,
-                    timeout,
-                ),
-                // CDXC:ServerDaemon 2026-11-16 WHY: the app draws its saved sidebar and starts
-                // its calls before gxserver is up after a rebuild (the warm start), and a closed
-                // port failed each of them at once although gxserver answered seconds later. This
-                // call has a thread of its own, so it waits for gxserver within its own limit.
-                None => gxserver_post_typed_operation_waiting_out_restart(
-                    &owned_path,
-                    &params,
-                    timeout,
-                    timeout.min(GXSERVER_BACKGROUND_RESTART_WAIT),
-                ),
-            };
-            let result = match response {
-                Ok((status, body)) => match serde_json::from_str::<Value>(&body) {
-                    Ok(envelope) => GxRpcError::from_envelope(&owned_path, Some(status), envelope),
-                    Err(_) => Err(GxRpcError::transport(
-                        &owned_path,
-                        "Ghostex's answer couldn't be read. Try again.",
-                    )),
-                },
-                Err(message) => Err(GxRpcError::unanswered(
-                    &owned_path,
-                    crate::app::helpers::gxserver_error_for_people(&owned_path, message),
+                    "Ghostex's answer couldn't be read. Try again.",
                 )),
-            };
-            let _ = sender.send(result);
-        });
-    if spawned.is_err() {
+            },
+            Err(message) => Err(GxRpcError::unanswered(
+                &owned_path,
+                crate::app::helpers::gxserver_error_for_people(&owned_path, message),
+            )),
+        };
+        let _ = sender.send(result);
+    });
+    if queued.is_err() {
         return Err(GxRpcError::transport(
             path,
             "Could not start the gxserver request.",

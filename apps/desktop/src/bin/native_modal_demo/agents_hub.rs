@@ -1,190 +1,113 @@
-//! Agents Hub preview, on the React stories' fixtures (the catalog of
-//! packages/core-ui/agents-hub-modal.stories.tsx (deleted 2026-10-01) and the Agent Sync report and plan of
-//! packages/core-ui/agents-hub-sync/agent-sync-fixture.ts (deleted 2026-10-01), dumped to agents_hub_fixture/).
-//! States (`GHOSTEX_NATIVE_MODAL_DEMO_STATE`): `skills` (default), `wrap` (Skills with the wrap toggle on), `mds`, `hooks`, `configs`,
-//! `expanded` (Configs with its first group open), `profiles` (MDs with a group open),
-//! `search` (Skills filtered by "asc"), `nomatch`, `dirty` (an unsaved edit), `empty` (an empty
-//! catalog), `loading` (no catalog yet), `fileloading` (the file body never arrives),
-//! `fileerror` (the file cannot be read), `sync` (Agent Sync overview), `syncfix` (a fix row
-//! open), `syncdetail` (Kiro CLI), `syncnotinstalled`, `syncplan` (the plan sheet), `syncplanempty` (the sheet when nothing needs changing), `syncresult`
-//! (the sheet after an apply with a failure), `syncsynced` (every agent in sync), `syncloading`
-//! (no report yet), `syncerror` (the scan failed), `syncprofiles` (All filter, Claude Code's
-//! profiles open). The `key*` states drive the keyboard contract through
-//! `Window::dispatch_keystroke` and log the outcome: `keytab` presses Cmd/Ctrl+3 (Hooks),
-//! `keysync` Cmd/Ctrl+5, `keysave` edits the file and presses Cmd/Ctrl+S, `keyescape` closes.
+//! Agents Hub preview: the library on gxserver answers dumped from a test server
+//! (agents_hub_fixture/library.json, `/api/readAgentsHub`, and library-skill.json,
+//! `/api/readAgentsHubSkill`), and Sharing between agents on the Agent Sync report and plan of
+//! packages/core-ui/agents-hub-sync/agent-sync-fixture.ts (deleted 2026-10-01).
+//! States (`GHOSTEX_NATIVE_MODAL_DEMO_STATE`): `home` (default), `search` (Home filtered by
+//! "aws"), `allskills`, `skill` (aws-iam's page), `skill:<name>`, `varies` (a skill whose agents
+//! differ), `file` (the project's AGENTS.md), `dirty` (an unsaved edit), `conflict` (a save that
+//! found the file changed), `folders`, `builtin`, `hooks`, `commands`, `settings`, `fixclaude`,
+//! `compare`, `remove`, `unsaved`, `add` (Add skill's search with results), `addlink`,
+//! `addwrite`, `addreview`, `loading` (no answer yet), `error` (gxserver refused), `empty` (a
+//! computer with nothing set up), `wrap` (the file view with wrapping on), and the Sharing between
+//! agents states: `sync` (overview), `syncfix` (a fix row open), `syncdetail` (Kiro CLI),
+//! `syncnotinstalled`, `syncplan` (the plan sheet), `syncplanempty`, `syncresult` (the sheet after
+//! an apply with a failure), `syncsynced`, `syncloading`, `syncerror`, `syncprofiles`,
+//! `syncagent:<id>`. The `key*` states drive the keyboard contract through
+//! `Window::dispatch_keystroke` and log the outcome: `keysave` edits the file and presses
+//! Cmd/Ctrl+S, `keyescape` goes back from a skill's page, `keyclose` closes from Home.
 use super::agents_hub_modal::*;
 use gpui::{App, AppContext as _, Entity, WindowHandle};
 use gpui_component::Root;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
 type Slot = Rc<RefCell<Option<(WindowHandle<Root>, Entity<GpuiAgentsHubModalWindow>)>>>;
 
-const SKILLS: [&str; 14] = [
-    "tooltip-cleanup",
-    "agent-reviews",
-    "apple",
-    "asc-app-create-ui",
-    "asc-apple-ads",
-    "asc-aso-audit",
-    "asc-build-lifecycle",
-    "asc-cli-usage",
-    "asc-crash-triage",
-    "asc-id-resolver",
-    "asc-localize-metadata",
-    "asc-metadata-sync",
-    "asc-notarization",
-    "asc-ppp-pricing",
-];
-
-fn claude_profile() -> serde_json::Value {
-    json!({
-        "agentIcon": "claude",
-        "filePath": "/Users/madda/.claude/CLAUDE.md",
-        "label": "Claude Code",
-        "profilePath": "/Users/madda/.claude",
-    })
-}
-
-/// The stories' `mockCatalog`, metadata only, as the desktop sends it.
-fn catalog_json(empty: bool) -> serde_json::Value {
-    if empty {
+/// The library answer, with the hooks, commands and a differing copy the dump didn't have.
+fn library(state: &str) -> Value {
+    if state == "empty" {
         return json!({
-            "generatedAt": "2026-08-24T09:00:00.000Z",
-            "groupsByTab": { "configs": [], "hooks": [], "mds": [], "skills": [] },
-            "type": "agentsHubCatalog",
+            "generatedAt": "2026-12-21T09:00:00.000Z",
+            "agents": [
+                { "id": "claude", "syncId": "claude-code", "name": "Claude", "icon": "claude", "canTurnOff": true },
+                { "id": "codex", "syncId": "codex", "name": "Codex", "icon": "codex", "canTurnOff": true },
+            ],
+            "instructions": { "everyProject": { "path": "/home/me/.agents/main.md", "exists": false } },
+            "skills": [],
         });
     }
-    let skills: Vec<serde_json::Value> = SKILLS
-        .iter()
-        .map(|name| {
-            let root = if *name == "tooltip-cleanup" {
-                format!("/Users/madda/agents/skills/{name}")
-            } else {
-                format!("/Users/madda/.agents/skills/{name}")
-            };
-            let profile = if *name == "tooltip-cleanup" {
-                json!({
-                    "agentIcon": "codex",
-                    "filePath": "/Users/madda/.codex/AGENTS.md",
-                    "label": "Codex main",
-                    "profilePath": "/Users/madda/.codex",
-                    "targetPath": "/Users/madda/.agents/main.md",
-                })
-            } else {
-                claude_profile()
-            };
-            json!({
-                "description": if *name == "tooltip-cleanup" {
-                    "Shared skill installed under ~/agents/skills."
-                } else {
-                    "Shared skill installed under ~/.agents/skills."
-                },
-                "files": [{
-                    "id": format!("{name}-skill"),
-                    "language": "markdown",
-                    "name": "SKILL.md",
-                    "path": format!("{root}/SKILL.md"),
-                }],
-                "id": format!("skill-shared-{name}"),
-                "name": name,
-                "path": root,
-                "profiles": [profile],
-            })
-        })
-        .collect();
-    json!({
-        "generatedAt": "2026-05-15T11:41:00.000Z",
-        "groupsByTab": {
-            "configs": [
-                {
-                    "description": "MCP servers and CLI config owned by the Codex profile.",
-                    "files": [
-                        { "id": "codex-config", "language": "json", "name": "config.toml", "path": "/Users/madda/.codex/config.toml" },
-                        { "id": "codex-mcp", "language": "json", "name": "mcp.json", "path": "/Users/madda/.codex/mcp.json" },
-                    ],
-                    "id": "config-codex",
-                    "name": "Codex configuration",
-                    "path": "/Users/madda/.codex",
-                    "profiles": [
-                        { "agentIcon": "codex", "filePath": "/Users/madda/.codex/config.toml", "label": "Codex main", "profilePath": "/Users/madda/.codex" },
-                        { "agentIcon": "claude", "filePath": "/Users/madda/.claude-profiles/work/settings.json", "label": "Claude Code work", "profilePath": "/Users/madda/.claude-profiles/work" },
-                    ],
-                },
-                {
-                    "description": "Claude Code settings for every installed profile.",
-                    "files": [
-                        { "id": "claude-settings", "language": "json", "name": "settings.json", "path": "/Users/madda/.claude/settings.json" },
-                    ],
-                    "id": "config-claude",
-                    "name": "Claude Code settings",
-                    "path": "/Users/madda/.claude",
-                    "profiles": [
-                        { "agentIcon": "claude", "filePath": "/Users/madda/.claude/settings.json", "label": "Claude Code main", "profilePath": "/Users/madda/.claude" },
-                    ],
-                },
-            ],
-            "hooks": [],
-            "mds": [
-                {
-                    "description": "Shared instructions and best-practice markdown linked by agent profiles.",
-                    "files": [
-                        { "id": "shared-agents", "language": "markdown", "name": "AGENTS.md", "path": "/Users/madda/.agents/AGENTS.md" },
-                        { "id": "shared-main", "language": "markdown", "name": "main.md", "path": "/Users/madda/.agents/main.md" },
-                        { "id": "shared-best-practices", "language": "markdown", "name": "best-practices.md", "path": "/Users/madda/.agents/best-practices.md" },
-                    ],
-                    "id": "md-shared-agents",
-                    "name": "Shared agent markdown",
-                    "path": "/Users/madda/.agents",
-                    "profiles": [],
-                },
-                {
-                    "description": "CLAUDE.md files owned by Claude profiles.",
-                    "files": [
-                        { "id": "claude-code-work", "language": "markdown", "name": "work/CLAUDE.md", "path": "/Users/madda/.claude-profiles/work/CLAUDE.md" },
-                    ],
-                    "id": "md-claude-profiles",
-                    "name": "Claude profile instructions",
-                    "path": "/Users/madda/.claude-profiles",
-                    "profiles": [
-                        { "agentIcon": "claude", "filePath": "/Users/madda/.claude-profiles/work/CLAUDE.md", "label": "Claude Code work", "profilePath": "/Users/madda/.claude-profiles/work", "targetPath": "/Users/madda/.agents/main.md" },
-                    ],
-                },
-            ],
-            "skills": skills,
-        },
-        "type": "agentsHubCatalog",
-    })
-}
-
-/// The stories' inline file bodies, answered the way the desktop answers a file request.
-fn file_body(path: &str) -> String {
-    if let Some(name) = path
-        .strip_suffix("/SKILL.md")
-        .and_then(|root| root.rsplit('/').next())
+    let mut library: Value = serde_json::from_str(include_str!("agents_hub_fixture/library.json"))
+        .expect("the Agents Hub library fixture");
+    library["hooks"] = json!({
+        "yours": [
+            { "agentId": "claude", "event": "PreToolUse", "command": "bun scripts/check-secrets.ts", "path": "/home/me/.claude/settings.json" },
+            { "agentId": "codex", "event": "Stop", "command": "say done", "path": "/home/me/.codex/config.toml" },
+        ],
+        "ghostex": [
+            { "agentId": "claude", "state": "installed", "paths": ["/home/me/.claude/settings.json"] },
+            { "agentId": "codex", "state": "outdated", "paths": ["/home/me/.codex/hooks.json"] },
+        ],
+    });
+    library["commands"] = json!([
+        { "agentId": "claude", "name": "code-reviewer", "kind": "subagent", "path": "/home/me/.claude/agents/code-reviewer.md", "scope": "user" },
+        { "agentId": "claude", "name": "release-notes", "kind": "command", "path": "/home/me/dev/my-app/.claude/commands/release-notes.md", "scope": "project" },
+    ]);
+    if let Some(skill) = library["skills"]
+        .as_array_mut()
+        .and_then(|skills| skills.iter_mut().find(|skill| skill["name"] == "aws-iam"))
     {
-        return format!(
-            "---\nname: {name}\n---\n\nSkill instructions. Run all CLI commands using the project's package runner, check the registries before writing anything by hand, and keep each component composable so the wrap toggle has a long line to fold.\n\n## Next\n\nMore instructions."
-        );
-    }
-    match path {
-        "/Users/madda/.codex/config.toml" => "{\n  \"mcpServers\": {}\n}\n".to_string(),
-        "/Users/madda/.codex/mcp.json" => "{\n  \"servers\": []\n}\n".to_string(),
-        "/Users/madda/.claude/settings.json" => "{\n  \"permissions\": {}\n}\n".to_string(),
-        "/Users/madda/.agents/AGENTS.md" => "Follow the instructions in main.md.".to_string(),
-        "/Users/madda/.agents/main.md" => {
-            "# Shared instructions\n\nInstructions used by every agent profile.".to_string()
+        if let Some(row) = skill["agents"]
+            .as_array_mut()
+            .and_then(|rows| rows.iter_mut().find(|row| row["agentId"] == "claude"))
+        {
+            row["differs"] = json!(true);
         }
-        "/Users/madda/.agents/best-practices.md" => {
-            "# Best practices\n\nProject workflow guidance.".to_string()
+        if state == "varies" {
+            skill["mode"] = json!("varies");
+            if let Some(row) = skill["agents"]
+                .as_array_mut()
+                .and_then(|rows| rows.get_mut(1))
+            {
+                row["mode"] = json!("typed");
+            }
         }
-        _ => "# Claude Code work\n\nProject instructions.".to_string(),
     }
+    library
 }
 
-fn sync_report(synced: bool) -> serde_json::Value {
+fn skill_detail(name: &str, state: &str) -> Value {
+    let library = library(state);
+    let mut detail: Value =
+        serde_json::from_str(include_str!("agents_hub_fixture/library-skill.json"))
+            .expect("the Agents Hub skill fixture");
+    let skill = library["skills"]
+        .as_array()
+        .and_then(|skills| skills.iter().find(|skill| skill["name"] == name))
+        .cloned()
+        .unwrap_or_default();
+    if detail["skill"]["name"] != name {
+        let file = skill["skillFile"].as_str().unwrap_or_default().to_string();
+        detail["folder"] = json!(file.trim_end_matches("/SKILL.md"));
+        detail["files"] =
+            json!([{ "path": file, "relative": "SKILL.md", "modifiedMs": 1766300000000u64 }]);
+    }
+    detail["skill"] = skill;
+    detail
+}
+
+fn file_body(path: &str) -> String {
+    if path.ends_with("SKILL.md") {
+        return "---\nname: aws-iam\ndescription: Verified corrections for IAM behaviors agents get wrong.\n---\n\n# AWS IAM\n\nCheck the trust policy before the permissions policy.\n".to_string();
+    }
+    if path.ends_with(".json") {
+        return "{\n  \"model\": \"opus\",\n  \"permissions\": { \"allow\": [\"Bash(bun test)\"] }\n}\n".to_string();
+    }
+    "# Rules for this project\n\nUse bun, not npm.\nRun `bun test` before you commit.\n".to_string()
+}
+
+fn sync_report(synced: bool) -> Value {
     let text = if synced {
         include_str!("agents_hub_fixture/sync-report-synced.json")
     } else {
@@ -196,10 +119,9 @@ fn sync_report(synced: bool) -> serde_json::Value {
 /// The fixture plan with the groups that have nothing to change the app's planner also reports
 /// (`moveBackups`, `removeRedundantLinks`), which the sheet must leave out; `syncplanempty` has
 /// no change in any group at all.
-fn sync_plan(all_in_sync: bool) -> serde_json::Value {
-    let mut plan: serde_json::Value =
-        serde_json::from_str(include_str!("agents_hub_fixture/sync-plan.json"))
-            .expect("the Agent Sync fixture plan");
+fn sync_plan(all_in_sync: bool) -> Value {
+    let mut plan: Value = serde_json::from_str(include_str!("agents_hub_fixture/sync-plan.json"))
+        .expect("the Agent Sync fixture plan");
     let groups = plan["groups"].as_array_mut().expect("plan groups");
     if all_in_sync {
         groups.clear();
@@ -223,6 +145,65 @@ fn sync_plan(all_in_sync: bool) -> serde_json::Value {
         );
     }
     plan
+}
+
+/// gxserver's answer to one of the Hub's calls, from the fixtures; `None` never answers.
+fn rpc_answer(path: &str, params: &Value, state: &str) -> Option<Result<Value, String>> {
+    let answer = match path {
+        "/api/readAgentsHub" => match state {
+            "loading" => return None,
+            "error" => return Some(Err("gxserver isn't answering.".into())),
+            _ => library(state),
+        },
+        "/api/readAgentsHubSkill" => {
+            skill_detail(params["name"].as_str().unwrap_or_default(), state)
+        }
+        "/api/readAgentsHubFile" => {
+            let path = params["path"].as_str().unwrap_or_default();
+            json!({ "path": path, "content": file_body(path), "revision": "r1", "exists": true })
+        }
+        "/api/saveAgentsHubFile" if state == "conflict" => json!({
+            "conflict": true,
+            "content": "# Rules for this project\n\nUse pnpm.\n",
+            "revision": "r2",
+        }),
+        "/api/saveAgentsHubFile" => {
+            eprintln!(
+                "save {}: {} bytes",
+                params["path"].as_str().unwrap_or_default(),
+                params["content"].as_str().unwrap_or_default().len()
+            );
+            json!({ "saved": true, "revision": "r2" })
+        }
+        "/api/compareAgentsHubSkill" => json!({
+            "shared": { "skillFile": "/home/me/.agents/skills/aws-iam/SKILL.md", "content": file_body("SKILL.md") },
+            "own": { "skillFile": "/home/me/.claude/skills/aws-iam/SKILL.md", "content": "---\nname: aws-iam\ndescription: IAM help.\n---\n\n# AWS IAM (older copy)\n\nCheck the permissions policy first.\n" },
+            "changedFiles": ["SKILL.md", "references/trust.md"],
+        }),
+        "/api/searchAgentsHubSkills" => json!({ "results": [
+            { "id": "anthropics/skills/pdf", "name": "pdf", "skillId": "pdf", "source": "anthropics/skills", "installs": 48210 },
+            { "id": "anthropics/skills/docx", "name": "docx", "skillId": "docx", "source": "anthropics/skills", "installs": 30987 },
+            { "id": "someone/pdf-tools/pdf-forms", "name": "pdf-forms", "skillId": "pdf-forms", "source": "someone/pdf-tools", "installs": 1204 },
+        ]}),
+        "/api/previewAgentsHubSkill" => json!({
+            "repository": "anthropics/skills",
+            "skills": [{
+                "folder": "skills/pdf",
+                "name": "pdf",
+                "description": "Read, fill and make PDF files.",
+                "content": "---\nname: pdf\ndescription: Read, fill and make PDF files.\n---\n\n# PDF\n\nUse pypdf to read and fill forms.\n",
+                "fileCount": 12,
+            }],
+        }),
+        "/api/addAgentsHubSkill" => {
+            json!({ "name": "pdf", "skillFile": "/home/me/.agents/skills/pdf/SKILL.md", "linked": [] })
+        }
+        other => {
+            eprintln!("rpc {other} {params}");
+            json!({ "ok": true, "notReached": [] })
+        }
+    };
+    Some(Ok(answer))
 }
 
 /// Answers after the window exists, the way the app answers from its background executor.
@@ -269,10 +250,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         cx,
     );
     let initial_tab = match state.as_str() {
-        "mds" | "profiles" => AgentsHubTab::Mds,
         "hooks" => AgentsHubTab::Hooks,
-        "configs" | "expanded" | "empty" => AgentsHubTab::Configs,
-        s if s.starts_with("sync") => AgentsHubTab::Sync,
+        "settings" => AgentsHubTab::Configs,
+        s if s.starts_with("sync") && !s.starts_with("syncagent:") => AgentsHubTab::Sync,
         _ => AgentsHubTab::Skills,
     };
     let slot: Slot = Rc::new(RefCell::new(None));
@@ -282,60 +262,28 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         let slot = host_slot.clone();
         let state = host_state.clone();
         match command {
-            AgentsHubModalCommand::RequestCatalog => {
-                if state == "loading" {
-                    return;
-                }
-                let catalog = AgentsHubCatalog::from_json(catalog_json(state == "empty"));
-                if catalog.is_none() {
-                    eprintln!("agents hub demo: the catalog fixture did not parse");
-                }
-                later(cx, move |cx| {
-                    if let Some(catalog) = catalog {
-                        deliver(&slot, cx, |modal, window, cx| {
-                            modal.receive_catalog(catalog, window, cx)
-                        });
-                    }
-                });
-            }
-            AgentsHubModalCommand::RequestFileContent {
-                file_path,
+            AgentsHubModalCommand::Rpc {
+                path,
+                params,
                 request_id,
             } => {
-                if state == "fileloading" {
+                let Some(answer) = rpc_answer(&path, &params, &state) else {
                     return;
-                }
-                let answer = if state == "fileerror" {
-                    json!({
-                        "errorMessage": "Unable to load file contents.",
-                        "filePath": file_path,
-                        "requestId": request_id,
-                        "type": "agentsHubFileContent",
-                    })
-                } else {
-                    json!({
-                        "content": file_body(&file_path),
-                        "filePath": file_path,
-                        "requestId": request_id,
-                        "type": "agentsHubFileContent",
-                    })
                 };
-                let answer = AgentsHubFileContent::from_json(answer);
                 later(cx, move |cx| {
-                    if let Some(answer) = answer {
-                        deliver(&slot, cx, |modal, window, cx| {
-                            modal.receive_file_content(answer, window, cx)
-                        });
-                    }
+                    deliver(&slot, cx, |modal, window, cx| {
+                        modal.receive_rpc(&request_id, answer, window, cx)
+                    });
                 });
-            }
-            AgentsHubModalCommand::SaveFile { file_path, content } => {
-                eprintln!("save {file_path}: {} bytes", content.len());
             }
             AgentsHubModalCommand::OpenPath { path } => eprintln!("open path {path}"),
             AgentsHubModalCommand::OpenInBuiltInEditor { file_path } => {
                 eprintln!("open in built-in editor {file_path}");
                 cx.quit();
+            }
+            AgentsHubModalCommand::OpenConnectors => eprintln!("open Settings › Connectors"),
+            AgentsHubModalCommand::Toast { tone, title, body } => {
+                eprintln!("toast {tone}: {title} · {body}")
             }
             AgentsHubModalCommand::Copied => eprintln!("copied (copy sound)"),
             AgentsHubModalCommand::SetWordWrap { wrap } => eprintln!("word wrap {wrap}"),
@@ -398,8 +346,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         // `skill:<name>` opens the Hub on that skill, as the Session details panel's skill rows do.
         initial_skill: state.strip_prefix("skill:").map(str::to_string),
         initial_skill_path: None,
+        // `syncagent:<id>` opens Sharing between agents on that agent's card, as Settings >
+        // Agents' Skills button does.
+        initial_agent: state.strip_prefix("syncagent:").map(str::to_string),
         word_wrap: state == "wrap",
         embedded: false,
+        backdrop: None,
     };
     let (window, view) = super::open_large_modal_window(
         AGENTS_HUB_MODAL_WIDTH,
@@ -410,7 +362,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     *slot.borrow_mut() = Some((window, view));
     let preview_slot = slot.clone();
     cx.spawn(async move |cx| {
-        // Let the catalog, the file body and the report land before the preview state is set.
+        // Let the library and the report land before the preview state is set.
         cx.background_executor()
             .timer(Duration::from_millis(300))
             .await;
@@ -419,7 +371,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     .detach();
 }
 
-fn apply_result(scope: &str) -> serde_json::Value {
+fn apply_result(scope: &str) -> Value {
     json!({
         "done": [
             { "path": "~/.kiro/skills/faster-chrome-devtools-skill", "verb": "unlink" },
@@ -462,26 +414,61 @@ fn press(slot: &Slot, keys: &str, cx: &mut App) {
     });
 }
 
+/// The project's AGENTS.md, as Home's Instructions row opens it.
+fn agents_md() -> HubView {
+    HubView::File(HubFileTarget {
+        path: "/home/me/dev/my-app/AGENTS.md".into(),
+        title: "AGENTS.md".into(),
+        subtitle: "my-app · project folder".into(),
+        readers: vec!["claude".into(), "codex".into(), "pi".into()],
+        instructions: true,
+    })
+}
+
 fn apply_preview_state(slot: &Slot, state: &str, cx: &mut App) {
-    match state {
-        "keytab" => return press(slot, "primary-3", cx),
-        "keysync" => return press(slot, "primary-5", cx),
-        "keyescape" => return press(slot, "escape", cx),
-        "keysave" => {
-            deliver(slot, cx, |modal, window, cx| {
-                modal.preview_type_in_editor(" More instructions.", window, cx)
-            });
-            return press(slot, "primary-s", cx);
-        }
-        _ => {}
-    }
+    let state_name = state.to_string();
     let state = state.to_string();
+    let key = match state.as_str() {
+        "keysave" => Some("primary-s"),
+        "keyescape" => Some("escape"),
+        "keyclose" => Some("escape"),
+        _ => None,
+    };
     deliver(slot, cx, move |modal, window, cx| match state.as_str() {
-        "expanded" => modal.preview_expand_group(0, window, cx),
-        "profiles" => modal.preview_expand_group(1, window, cx),
-        "search" => modal.preview_search("asc", window, cx),
-        "nomatch" => modal.preview_search("zzz", window, cx),
-        "dirty" => modal.preview_type_in_editor("\nMore instructions.", window, cx),
+        "search" => modal.preview_search("aws", window, cx),
+        "allskills" => modal.all_skills_open = true,
+        "skill" | "varies" | "compare" | "remove" | "keyescape" => {
+            modal.open_view(HubView::Skill("aws-iam".into()), window, cx);
+            match state.as_str() {
+                "compare" => modal.open_compare("aws-iam".into(), "claude".into(), cx),
+                "remove" => modal.dialog = Some(HubDialog::Remove("aws-iam".into())),
+                _ => {}
+            }
+        }
+        "file" | "wrap" | "conflict" | "dirty" | "unsaved" | "keysave" => {
+            modal.open_view(agents_md(), window, cx)
+        }
+        "folders" => modal.open_view(HubView::Folders, window, cx),
+        "builtin" => modal.open_view(HubView::BuiltIn("codex".into()), window, cx),
+        "commands" => modal.open_view(HubView::Commands, window, cx),
+        "fixclaude" => {
+            if let Some(problem) = modal
+                .library
+                .as_ref()
+                .and_then(|library| library.attention.first().cloned())
+            {
+                modal.run_problem_action(problem, cx);
+            }
+        }
+        "add" | "addlink" | "addwrite" | "addreview" => {
+            modal.open_add(window, cx);
+            match state.as_str() {
+                "add" => modal.preview_add_search("pdf", window, cx),
+                "addlink" => modal.set_add_step(AddStep::Link, window, cx),
+                "addwrite" => modal.set_add_step(AddStep::Write, window, cx),
+                _ => modal.preview_result("anthropics/skills/pdf".into(), cx),
+            }
+        }
         "syncdetail" => modal.preview_select_sync_agent("kiro-cli", cx),
         "syncnotinstalled" => modal.preview_select_sync_agent("goose", cx),
         "syncfix" => modal.preview_open_fix("danglingLinks", cx),
@@ -493,4 +480,32 @@ fn apply_preview_state(slot: &Slot, state: &str, cx: &mut App) {
         "syncprofiles" => modal.preview_sync_filter_all_with_profiles("claude-code", cx),
         _ => {}
     });
+    let slot = slot.clone();
+    let state = state_name;
+    // The file and the skill's page arrive first; then the edit, and then the key.
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(300))
+            .await;
+        cx.update(|cx| {
+            deliver(&slot, cx, |modal, window, cx| match state.as_str() {
+                "dirty" | "unsaved" | "keysave" | "conflict" => {
+                    modal.preview_type_in_editor("Run `bun run lint` too.\n", window, cx);
+                    match state.as_str() {
+                        "unsaved" => modal.go_back(window, cx),
+                        "conflict" => modal.save_file(window, cx),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            });
+        });
+        cx.background_executor()
+            .timer(Duration::from_millis(300))
+            .await;
+        if let Some(key) = key {
+            cx.update(|cx| press(&slot, key, cx));
+        }
+    })
+    .detach();
 }

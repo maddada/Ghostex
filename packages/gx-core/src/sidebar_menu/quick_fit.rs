@@ -30,7 +30,15 @@ pub const QUICK_ROW_MIN_ROOM: usize = 3;
 /// border, before the zoom), each at least [`QUICK_TILE_MIN_WIDTH`] wide: none when fewer than
 /// [`QUICK_ROW_MIN_ROOM`] would fit.
 pub fn quick_tiles_that_fit(inner_width: f32) -> usize {
-    let room = ((inner_width + QUICK_TILE_GAP) / (QUICK_TILE_MIN_WIDTH + QUICK_TILE_GAP))
+    quick_tiles_that_fit_at(inner_width, QUICK_TILE_MIN_WIDTH)
+}
+
+/// [`quick_tiles_that_fit`] with each tile at least `min_tile` wide (never under
+/// [`QUICK_TILE_MIN_WIDTH`]): a renderer that measures its labels passes the width of the longest
+/// word so no label breaks mid-word ("Ren ame") in a font wider than the one 58 was picked for.
+pub fn quick_tiles_that_fit_at(inner_width: f32, min_tile: f32) -> usize {
+    let min_tile = min_tile.max(QUICK_TILE_MIN_WIDTH);
+    let room = ((inner_width + QUICK_TILE_GAP) / (min_tile + QUICK_TILE_GAP))
         .floor()
         .max(0.0) as usize;
     if room < QUICK_ROW_MIN_ROOM {

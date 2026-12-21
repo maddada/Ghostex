@@ -31,6 +31,17 @@ fn is_this_thread(thread: &WorkThread, key: &SessionKey) -> bool {
     thread.server_id.is_empty() && thread.project_id == key.0 && thread.session_id == key.1
 }
 
+/// How an ask Ghostex files for a thread differs from the thread's own `needs-you add`.
+#[derive(Default)]
+pub(crate) struct ThreadAskOptions {
+    /// A pick-several question: the ask takes more than one of its answers.
+    pub(crate) multiple: bool,
+    /// The line the coordinator's digest gets instead of "Thread … added Q…", with `{tag}`,
+    /// `{item}` and `{thread}` filled in. Set when Ghostex files the ask, not the thread, which also
+    /// keeps it out of what the thread's next report says the thread did.
+    pub(crate) digest: Option<String>,
+}
+
 /// Adds the thread's to-do as an ask of its coordinator's. Returns what `needs-you add` prints:
 /// `{ tag, coordinator: true, item }`.
 pub(crate) fn add_for_thread(
@@ -38,6 +49,17 @@ pub(crate) fn add_for_thread(
     repository: &DomainRepository<'_>,
     thread: &ThreadRecord,
     new: NewItem,
+) -> Result<Value, DomainStateError> {
+    add_for_thread_with(db, repository, thread, new, ThreadAskOptions::default())
+}
+
+/// [`add_for_thread`] with `options`.
+pub(crate) fn add_for_thread_with(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    thread: &ThreadRecord,
+    new: NewItem,
+    options: ThreadAskOptions,
 ) -> Result<Value, DomainStateError> {
     let thread_key = thread.key();
     let coordinator = thread.coordinator_key();
@@ -90,11 +112,18 @@ pub(crate) fn add_for_thread(
     if new.holds {
         params.insert("holds".into(), json!(true));
     }
+    if options.multiple && new.answers.len() > 1 {
+        params.insert("multiple".into(), json!(true));
+    }
     if !new.answers.is_empty() {
         params.insert(
             "answers".into(),
             json!(mark_answer_list(&new.answers, &new.recommended)),
         );
+    }
+    // Already checked against these answers by `NewItem::checked`, as `item ask` takes them.
+    if !new.answer_details.is_empty() {
+        params.insert("answerDetails".into(), json!(new.answer_details));
     }
     params.insert(
         "fromThread".into(),
@@ -104,6 +133,10 @@ pub(crate) fn add_for_thread(
             session_id: thread_key.1.clone(),
         }),
     );
+    // Internal server-only mark: `NewItem::checked()` already validated this to-do under
+    // `needs-you add` rules, whereas a worker thread calling `coordinator item ask` directly sets
+    // `fromThread` without `fromNeedsYou` and must still run every `item ask` guard (work.rs).
+    params.insert("fromNeedsYou".into(), json!(true));
     let (item, _) =
         handle_work_request(db, &coordinator, &threads, &params, ask_floor, &chat_tags)?;
     let tag = item["asks"]
@@ -120,7 +153,15 @@ pub(crate) fn add_for_thread(
         .map(str::to_string)
         .unwrap_or_else(|| format!("W{number}"));
     let ask_title = params["text"].as_str().unwrap_or_default();
-    crate::coordinators::note_thread_ask_opened(&thread_key, &item_ref, &tag, ask_title, new.holds);
+    if options.digest.is_none() {
+        crate::coordinators::note_thread_ask_opened(
+            &thread_key,
+            &item_ref,
+            &tag,
+            ask_title,
+            new.holds,
+        );
+    }
     let thread_title = repository
         .get_session(&thread_key.0, &thread_key.1)
         .ok()
@@ -128,11 +169,16 @@ pub(crate) fn add_for_thread(
         .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_else(|| thread_key.1.clone());
     let bucket = if new.holds { "Blocked" } else { "Pings" };
-    crate::coordinators::record_coordinator_digest(
-        db,
-        &coordinator,
-        &format!("Thread \"{thread_title}\" added {tag} on {item_ref} ({bucket}): \"{ask_title}\""),
-    );
+    let digest = match options.digest {
+        Some(line) => line
+            .replace("{tag}", &tag)
+            .replace("{item}", &item_ref)
+            .replace("{thread}", &thread_title),
+        None => format!(
+            "Thread \"{thread_title}\" added {tag} on {item_ref} ({bucket}): \"{ask_title}\""
+        ),
+    };
+    crate::coordinators::record_coordinator_digest(db, &coordinator, &digest);
     Ok(json!({
         "tag": tag,
         "title": params["text"],
@@ -222,6 +268,24 @@ pub(crate) struct ThreadAsk {
     title: String,
 }
 
+impl ThreadAsk {
+    pub(crate) fn coordinator(&self) -> &SessionKey {
+        &self.coordinator
+    }
+
+    pub(crate) fn thread(&self) -> &SessionKey {
+        &self.thread
+    }
+
+    pub(crate) fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    pub(crate) fn item_ref(&self) -> &str {
+        &self.item_ref
+    }
+}
+
 /// The thread ask an answer request names, if it is one and still open.
 pub(crate) fn thread_ask_of(
     db: &Connection,
@@ -256,28 +320,35 @@ pub(crate) fn thread_ask_of(
     })
 }
 
-/// After the answer request went through: routes the user's answer directly to an open,
-/// unresolved worker thread ("Q61: Done") without waking its coordinator, recording a passive
-/// digest note and echo-suppression token on the coordinator. A dismiss (`cancel`) stays silent
-/// for both coordinator and worker thread (`session_chat_dismissed::record`).
-/// Returns `Some(thread_key)` only when the answer was actively forwarded to an open worker thread.
+/// After the answer request went through: routes the user's answer directly to the worker thread
+/// that asked (`"Q61: Done"`) without waking its coordinator, reopening the thread when it was
+/// already resolved (matching Live page answers in `visual_pages/delivery.rs`), and recording a
+/// passive digest note and echo-suppression token on the coordinator. A dismiss (`cancel`) stays
+/// silent for both coordinator and worker thread (`session_chat_dismissed::record`) without
+/// reopening it. Returns `Some((thread_key, reopened))` when the answer was forwarded to a
+/// deliverable worker thread (GitHub #1499, Q1064 `reopen-and-keep-open`).
 pub(crate) fn forward_answer(
     db: &Connection,
+    repository: &crate::domain::DomainRepository<'_>,
     ask: &ThreadAsk,
     params: &Map<String, Value>,
-) -> Option<SessionKey> {
-    // Only route directly while the worker thread is still open and unresolved; once resolved,
-    // the coordinator handles the answer as usual.
-    let active = crate::coordinators::read_thread(db, &ask.thread.0, &ask.thread.1)
+) -> Option<(SessionKey, bool)> {
+    let record = crate::coordinators::read_thread(db, &ask.thread.0, &ask.thread.1)
         .ok()
-        .flatten()
-        .is_some_and(|record| !record.is_resolved());
-    if !active {
+        .flatten()?;
+    // A deleted session or cleaned-up worktree cannot take messages; fall back to the coordinator
+    // the same way Live page answers do (`visual_pages/thread_answers.rs`).
+    let session = repository
+        .get_session(&ask.thread.0, &ask.thread.1)
+        .ok()
+        .flatten()?;
+    if crate::work_mode::cleaned_thread_wake_refusal(&session).is_some() {
         return None;
     }
     let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
     if text("op") == "cancel" {
-        // Silent dismiss for the worker thread too: delivered on its next message instead of waking it.
+        // Silent dismiss for the worker thread too: delivered on its next message instead of waking
+        // or reopening it.
         crate::session_chat_dismissed::record(
             db,
             &ask.thread.0,
@@ -290,6 +361,14 @@ pub(crate) fn forward_answer(
     if answer.is_empty() {
         return None;
     }
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let reopen_plan = if record.is_resolved() {
+        crate::coordinators::prepare_reopen(db, repository, &ask.thread, now_ms, |_| true)
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     let message = format!("{}: {answer}", ask.tag);
     crate::session_chat_queue::enqueue_session_chat_prompt(
         db,
@@ -299,19 +378,24 @@ pub(crate) fn forward_answer(
         false,
     )
     .ok()?;
+    let reopened = reopen_plan.is_some_and(|plan| {
+        crate::coordinators::apply_reopen(db, repository, &plan, Some((&message, None, now_ms)))
+            .unwrap_or(false)
+    });
     crate::coordinators::record_forwarded_ask_echo(
         &ask.coordinator,
         &ask.item_ref,
         &ask.tag,
         answer,
     );
+    let reopened_note = if reopened { ", which it reopened" } else { "" };
     crate::coordinators::record_coordinator_digest(
         db,
         &ask.coordinator,
         &format!(
-            "User answered {} {} (\"{answer}\"), routed directly to thread {}",
+            "User answered {} {} (\"{answer}\"), routed directly to thread {}{reopened_note}",
             ask.item_ref, ask.tag, ask.thread.1
         ),
     );
-    Some(ask.thread.clone())
+    Some((ask.thread.clone(), reopened))
 }

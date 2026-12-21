@@ -22,12 +22,16 @@
 //! on: picking Advanced in Settings > Experience (picking Chill or Regular turns it off), saved as
 //! `experienceLevel`. People who already changed a flag: "that page's Power User Flags section
 //! still shows". Coordinators: "let's not add coordinator tab please keep all coordinator stuff in
-//! the coordinator page", so no coordinator row is a flag. Phone: desktop first, no phone change.
+//! the coordinator page", so no coordinator row moved off that page; since 2026-12-12 (Q1111),
+//! per-project coordinator guards moved into the Customize coordinator modal on Settings >
+//! Coordinators instead of a separate Power User Flags section. Phone: desktop first, with JS-only
+//! parity in Coordinators settings.
 //! This supersedes the Advanced fold of CDXC:Settings 2026-10-29 (data/sections.rs).
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/search.rs (`RowTier`), store.rs
 //! (`power_user_flags_shown`), tabs/general/experience/page.rs (saving the level).
 
 use crate::availability;
+use crate::default_agent::{DEFAULT_AGENT_SETTING_KEY, PROMPT_AGENT_SETTING_KEY};
 use crate::experience::{Preset, AREAS};
 use crate::json::ToJson;
 use crate::Platform;
@@ -48,12 +52,19 @@ pub struct PageFlags {
 }
 
 /// Every page's Power User Flags, in rail order.
+///
+/// CDXC:Settings 2026-12-10 DECISION:
+/// User: "also we need to move a lot of stuff under power user flags so the area above is simpler pls". The rows they ticked on the picker page (Q1150-Q1163: Chat box buttons and looks, Sidebar card details and extras, parking details, terminal font tuning, window chrome knobs, Agents' quick-task, compaction and Ghostex AI rows, and the rest below) joined their pages' flags; Accounts and Remote stay as they were.
 pub const PAGES: &[PageFlags] = &[
     PageFlags {
         page: "theme",
         keys: &[
             "windowGlassMenuBlurRadius",
             "windowGlassMenuBlurRadiusLight",
+            "themeRoles",
+            "terminalBackgroundImage",
+            "terminalBackgroundImageOpacity",
+            "terminalBackgroundOpacity",
         ],
     },
     PageFlags {
@@ -62,6 +73,9 @@ pub const PAGES: &[PageFlags] = &[
             "terminalBoldUsesHeavierFont",
             "sessionChatTextStrengthPercent",
             "sessionChatMutedThinking",
+            "terminalFontWeight",
+            "terminalLineHeight",
+            "terminalLetterSpacing",
         ],
     },
     PageFlags {
@@ -74,26 +88,61 @@ pub const PAGES: &[PageFlags] = &[
             "workspacePaneGap",
             "sidebarCollapseAnimationDurationMs",
             "closeSidePanelWithLastTab",
+            "closeButtonsOnRight",
+            "scrollbars",
+            "panelAnimationSpeed",
+            "commandsPanelSide",
+            "showActivePaneOutline",
+            "workspaceActivePaneBorderColor",
+            "workspaceActivePaneBorderColorLight",
         ],
     },
     PageFlags {
         page: "chat",
         keys: &[
-            "chatCopyOnSelect",
+            "workItemTopics",
+            "chatSendOnPick",
+            "chatAnswersWaitForIdle",
+            "chatQueueWhileWorking",
+            "chatInboxReplyArrow",
+            "markedHandoversStyle",
+            "markedHandoversEmoji",
+            "markedHandoversHeadingStrength",
+            "newChatTipsReset",
+            "chatPageOpenTarget",
+        ],
+    },
+    PageFlags {
+        page: "chatBox",
+        keys: &[
             "chatBranchChangedCard",
+            "chatComposerMatchesTranscriptWidth",
+            "chatStatusLineFontSize",
+            "sessionChatKeepComposerExpanded",
+            "sessionChatConfirmEscapeInterrupt",
+            "chatTabQueues",
+            "chatAutoList",
+            "chatComposerModePicker",
+            "chatComposerTerminalButton",
+            "chatComposerMaximize",
+            "chatComposerContextRing",
+        ],
+    },
+    PageFlags {
+        page: "chatTranscript",
+        keys: &[
+            "chatCopyOnSelect",
             "sessionChatCustomTranscriptWidthEnabled",
             "sessionChatTranscriptWidthPercent",
-            "chatComposerMatchesTranscriptWidth",
             "chatMessageLayout",
             "chatUserMessageStyle",
             "chatMessageSpacing",
             "chatVariedWorkingWords",
-            "sessionChatKeepComposerExpanded",
-            "sessionChatConfirmEscapeInterrupt",
-            "chatTabQueues",
-            "chatSendOnPick",
-            "chatAnswersWaitForIdle",
-            "chatInboxReplyArrow",
+            "chatQuietViewCalm",
+            "chatTypeToReply",
+            "sessionChatFileEditPreviews",
+            "chatAgentReplyBubble",
+            "chatShowMessageSender",
         ],
     },
     PageFlags {
@@ -106,14 +155,30 @@ pub const PAGES: &[PageFlags] = &[
             "sidebarMergeRepositoryCopies",
             "sidebarHideDisconnectedMachines",
             "allowSubprojectSessionGroups",
+            "showSidebarSessionTooltips",
+            "sidebarTooltipDelayMs",
+            "dimSleepingSessions",
+            "dimInactiveProjects",
+            "sessionsBoldCoordinatorTitle",
+            "showCoordinatorLinks",
+            "unifiedWorkingSection",
+            "groupWorkingSessions",
+            "sidebarShowNewSessionButton",
+            "sidebarHeaderNewSessionAlwaysShown",
+            "showProjectIcons",
+            "hideSessionAgentIconUntilHover",
+            "hideLastActiveTimeOnSessionCards",
+            "hideProjectHeaderDiffStats",
+            "showProjectEditorDiffFileCount",
+            "sidebarSessionLinks",
+            "sidebarActiveProjects",
+            "sidebarSpaceTint",
         ],
     },
     PageFlags {
         page: "sidebar",
         keys: &[
             "sidebarVisibilityMemory",
-            "showSidebarSessionTooltips",
-            "sidebarTooltipDelayMs",
             "worktreeSessionsInProject",
             "pinnedSessionOrder",
             "createSessionOnSidebarDoubleClick",
@@ -125,9 +190,12 @@ pub const PAGES: &[PageFlags] = &[
             "unifiedSessionCardHoverButtons",
             "titleSessionsByBranch",
             "showSessionCardHoverButtonsInContextMenu",
-            "dimSleepingSessions",
-            "dimInactiveProjects",
             "wakeSleepingSessionsOnSelect",
+            "sleepSessionWhenParking",
+            "autoParkWhenPullRequestMerges",
+            "showTagMenuWhenParking",
+            "unparkAfterSendingMessage",
+            "sidebarSpaceSwitchBehavior",
         ],
     },
     PageFlags {
@@ -165,6 +233,10 @@ pub const PAGES: &[PageFlags] = &[
             "resetExpirySystemNotifications",
             "actionCompletionSound",
             "copySound",
+            "showNotificationOnTerminalBell",
+            "showAppIconUnreadBadge",
+            "finishedWorkBorderColor",
+            "workerNotifications",
         ],
     },
     PageFlags {
@@ -176,11 +248,20 @@ pub const PAGES: &[PageFlags] = &[
             "codeServerUseVscodeInsidersUserConfig",
             "codeServerNewWindowsAsTabs",
             "terminalDevServerIgnoredPortRules",
+            "videoFileOpenTarget",
+            "audioFileOpenTarget",
+            "fileChangesOpenTarget",
+            "terminalDevServerDetectionEnabled",
         ],
     },
     PageFlags {
         page: "browser",
-        keys: &["reloadBrowserTabsOnStartup", "autoSleepBrowserIdleMinutes"],
+        keys: &[
+            "reloadBrowserTabsOnStartup",
+            "autoSleepBrowserIdleMinutes",
+            "browserPagesInViewRow",
+            "webRuntime",
+        ],
     },
     PageFlags {
         page: "system",
@@ -193,13 +274,18 @@ pub const PAGES: &[PageFlags] = &[
             "autoSleepRequireAgentResumeCommand",
             "autoSleepFavoriteAgentSessions",
             "hideKeepAwakeTitlebarControl",
-            "keepAwakeAllowDisplaySleep",
             "keepAwakePreventLidSleep",
+            "keepAwakeRemoteDisplay",
+            "keepAwakeActivation",
+            "keepAwakeDeactivation",
             "keepAwakeActivateOnLaunch",
             "keepAwakeActivateOnExternalDisplay",
             "keepAwakeBatteryThresholdPercent",
             "keepAwakeDeactivateOnLowPowerMode",
             "keepAwakeDeactivateOnUserSwitch",
+            "memoryGuardNotify",
+            "keepAwakeAllowDisplaySleep",
+            "autoSleepViews",
         ],
     },
     PageFlags {
@@ -216,19 +302,37 @@ pub const PAGES: &[PageFlags] = &[
             "chatStatusLineCommandEnabled",
             "chatStatusLineCommand",
             "piMessagesWhileWorking",
-            "customTitleCommand",
             "agentGhostexNote",
             "sessionDetailsClaudeTaskTools",
             "agentHooksAutoInstall",
             "readAgentLiveStatus",
             "useAgentHooks",
+            "defaultPromptAgent",
+            "defaultPromptAgentId",
+            "newSessionAgentScope",
+            "offerCompactBeforeSending",
+            "compactWorkersBeforeReturn",
+            "leanCodexWorkers",
+            "agentResumeHooks",
+            "antigravityIdleCompaction",
+            "antigravityIdleCompactAbove",
+            "opencodeIdleCompaction",
+            "opencodeIdleCompactAbove",
+            "grokIdleCompaction",
+            "grokIdleCompactAbove",
+            "chiefShowOnAllSpaces",
+            "homeSecretFolders",
+            "gbotsChiefAddsOnItsOwn",
+            "claudePromptSuggestions",
         ],
+    },
+    PageFlags {
+        page: "backgroundModel",
+        keys: &["customTitleCommand", "customSessionTitleGenerationCommand"],
     },
     PageFlags {
         page: "accounts",
         keys: &[
-            "screenshotMode",
-            "hideAccountEmails",
             "claudeAutoRedeemResetsAtLimit",
             "codexAutoRedeemResetsAtLimit",
         ],
@@ -277,9 +381,15 @@ pub fn level_is_advanced(value: &dyn Fn(&str) -> Value) -> bool {
     value(LEVEL_KEY).as_str() == Some("advanced")
 }
 
+// CDXC:Settings 2026-12-21 DECISION: Q2195, Queue while working stays hidden outside
+// Advanced, even when it or another Chat flag has changed. Keep the saved choice in effect.
+const ADVANCED_ONLY: &str = "chatQueueWhileWorking";
+
 /// Whether page `page` shows its Power User Flags section: on Advanced, or while one of its flags
 /// differs from its default (`is_modified`) and its row exists on `platform` (`read` gives another
 /// setting's saved value as text, for rows another setting hides; `availability::row_hidden`).
+/// The prompts' agent counts as changed only while it differs from the Default agent it goes along
+/// with (default_agent.rs), so picking a default never opens the section.
 pub fn page_shown(
     page: &str,
     advanced: bool,
@@ -288,9 +398,13 @@ pub fn page_shown(
     read: &dyn Fn(&str) -> Option<String>,
 ) -> bool {
     advanced
-        || keys_of(page)
-            .iter()
-            .any(|key| is_modified(key) && !availability::row_hidden(platform, key, read))
+        || keys_of(page).iter().any(|key| {
+            *key != ADVANCED_ONLY
+                && is_modified(key)
+                && !availability::row_hidden(platform, key, read)
+                && !(*key == PROMPT_AGENT_SETTING_KEY
+                    && read(PROMPT_AGENT_SETTING_KEY) == read(DEFAULT_AGENT_SETTING_KEY))
+        })
 }
 
 /// The flags of every page whose section is hidden: Settings search and the pages leave them out.
@@ -305,8 +419,14 @@ pub fn hidden_keys(
     }
     PAGES
         .iter()
-        .filter(|flags| !page_shown(flags.page, false, platform, is_modified, read))
-        .flat_map(|flags| flags.keys.iter().copied())
+        .flat_map(|flags| {
+            let hidden = !page_shown(flags.page, false, platform, is_modified, read);
+            flags
+                .keys
+                .iter()
+                .copied()
+                .filter(move |key| hidden || *key == ADVANCED_ONLY)
+        })
         .collect()
 }
 

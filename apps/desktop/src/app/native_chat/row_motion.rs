@@ -77,6 +77,11 @@ pub(crate) struct RowMotion {
 }
 
 impl RowMotion {
+    /// True when no running tool shimmer or spinner is currently tracked.
+    pub(super) fn is_empty(&self) -> bool {
+        self.parts.borrow().is_empty()
+    }
+
     /// The main list's row `row` is being drawn: the parts it held wait for it to hold them again.
     pub(super) fn start_row(&self, row: usize) {
         self.drawing.set(Some(row));

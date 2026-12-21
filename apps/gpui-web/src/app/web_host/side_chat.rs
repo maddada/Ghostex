@@ -67,7 +67,7 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let session = self.side_chat_open.clone()?;
+        let session = self.web_side_chat_shown().cloned()?;
         let view = self.ensure_native_chat(&session, cx);
         let title = self.web_side_chat_title(&session);
         let text = titlebar_active_text_color();

@@ -23,6 +23,19 @@ impl GhostexGpuiApp {
         };
 
         match command_type {
+            "reviewRemoteRemoval" => {
+                if let Some(id) = command.get("machineId").and_then(serde_json::Value::as_str) {
+                    self.review_remote_removal(id, cx);
+                }
+            }
+            "openRemoteGraph" => {
+                let request =
+                    crate::app::window::settings_modal::SettingsOpenRequest::from_open_message(
+                        "settings",
+                        &serde_json::Value::Object(command.clone()),
+                    );
+                self.route_remote(request, cx);
+            }
             "updateSettings"
             | "updateSettingsPatch"
             | "openExternalUrl"
@@ -109,6 +122,7 @@ impl GhostexGpuiApp {
             | "requestOSIntegrationStatus"
             | "requestPluginSettingsStatus"
             | "reinstallPlugin"
+            | "uninstallPlugin"
             | "cancelPluginChange"
             | "setOSIntegrationDefaults"
             | "requestGhostexFolderStats"
@@ -218,7 +232,7 @@ impl GhostexGpuiApp {
             {
                 self.run_quick_access_command_row(command_type, command, window, cx);
             }
-            // Settings > Remote's Connect a phone and Connect a computer (tabs/remote/).
+            // Settings > Devices's Connect a phone and Connect a computer (tabs/remote/).
             "openConnectDevice" => {
                 let device = command
                     .get("device")
@@ -226,11 +240,11 @@ impl GhostexGpuiApp {
                     .unwrap_or("phone")
                     .to_string();
                 self.open_app_modal_from_bridge(
-                    serde_json::json!({ "type": "open", "modal": "remoteSetup", "device": device }),
+                    serde_json::json!({ "type": "open", "modal": "remoteSetup", "device": device, "returnTo":command.get("returnTo").and_then(serde_json::Value::as_str) }),
                     cx,
                 );
             }
-            // Settings > Remote's Open screen on a connected computer's dialog
+            // Settings > Devices's Open screen on a connected computer's dialog
             // (tabs/remote/remote_screen.rs).
             "openRemoteScreen" => {
                 if let Some(machine_id) =
@@ -239,7 +253,16 @@ impl GhostexGpuiApp {
                     self.remote_screen_open(machine_id.to_string(), cx);
                 }
             }
-            // Settings > Remote's Pair again line (tabs/remote/pair_again.rs).
+            // Turn on in a connected computer's dialog in Settings > Devices, while its Remote screen
+            // is off (tabs/remote/remote_screen.rs, app/remote_screen_state.rs).
+            "turnOnRemoteScreen" => {
+                if let Some(machine_id) =
+                    command.get("machineId").and_then(serde_json::Value::as_str)
+                {
+                    self.remote_screen_turn_on(machine_id.to_string(), cx);
+                }
+            }
+            // Settings > Devices's Pair again line (tabs/remote/pair_again.rs).
             "openSecurityUpgradeNotice" => {
                 self.reopen_gpui_security_upgrade_modal(cx);
             }
@@ -275,6 +298,22 @@ impl GhostexGpuiApp {
                 }
             }
             // Settings > Accounts' "claude.ai in Ghostex" (app/claude_cloud_page.rs).
+            "openCodexAccountWebsite" => {
+                let place = crate::app::claude_web::WebPlace::Codex;
+                if place.enabled()
+                    && let Some(id) = command.get("accountId").and_then(serde_json::Value::as_str)
+                {
+                    self.select_codex_web_account(id, cx);
+                    if !self.show_web_place(place, cx) {
+                        self.dispatch_gpui_workspace_action_toast(
+                            "warning",
+                            "Could not open ChatGPT",
+                            "Open a project first.",
+                            cx,
+                        );
+                    }
+                }
+            }
             "signInClaudeAccountToClaudeAi" => {
                 let text = |key: &str| command.get(key).and_then(serde_json::Value::as_str);
                 if let Some(account_id) = text("accountId") {
@@ -306,12 +345,43 @@ impl GhostexGpuiApp {
                     let email = text("email")
                         .filter(|email| email.contains('@'))
                         .map(str::to_string);
-                    self.step_settings_aside_for_claude_return(&account_id, "workspaces", cx);
+                    // Settings > Connectors' Claude logins helper comes back to its own tab.
+                    let return_tab = match text("returnTab") {
+                        Some("connectors") => "connectors",
+                        _ => "workspaces",
+                    };
+                    self.step_settings_aside_for_claude_return(&account_id, return_tab, cx);
                     self.open_claude_account_connectors(
                         &account_id,
                         &name,
                         email.as_deref(),
                         window,
+                        cx,
+                    );
+                }
+            }
+            // Settings > Connectors' "Sign in with a Claude chat": a pop-up Claude chat on the
+            // login that signs in the server Ghostex just added (connectors_sign_in_chat.rs).
+            "openConnectorsSignInChat" => {
+                let text = |key: &str| command.get(key).and_then(serde_json::Value::as_str);
+                if let (Some(account_id), Some(prompt)) = (text("accountId"), text("prompt")) {
+                    self.open_connectors_sign_in_chat(
+                        account_id.to_string(),
+                        prompt.to_string(),
+                        cx,
+                    );
+                }
+            }
+            // Settings > Agents' Skills button: the Agents Hub on that agent's Agent Sync card
+            // (window/settings_modal/tabs/agents/skills.rs). Settings stays open beside it.
+            "openAgentSyncAgent" => {
+                if let Some(agent) = command
+                    .get("agentId")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|agent| !agent.is_empty())
+                {
+                    self.open_gpui_agents_hub_modal(
+                        &serde_json::json!({ "initialTab": "sync", "initialAgent": agent }),
                         cx,
                     );
                 }
@@ -415,6 +485,13 @@ impl GhostexGpuiApp {
                         .detach();
                     }
                 }
+            }
+            // Settings › Accounts' Start chatting: a new chat of that agent on that account.
+            "runSidebarAgent" => {
+                self.gx_store_run_sidebar_agent_message(
+                    &serde_json::Value::Object(command.clone()),
+                    cx,
+                );
             }
             command_type if gpui_app_modal_unsupported_settings_command_noop(command_type) => {}
             command_type if self.gx_store_run_app_modal_create_command(command_type, cx) => {}

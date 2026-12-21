@@ -7,12 +7,15 @@ use std::{
 };
 
 #[cfg(unix)]
-use super::ipc_frame::{parse_zmx_ipc_header, zmx_ipc_header, ZMX_IPC_HEADER_BYTES};
+use super::ipc_frame::{
+    parse_zmx_ipc_header, zmx_ipc_header, zmx_socket_directory, ZMX_IPC_HEADER_BYTES,
+    ZMX_IPC_TAG_INFO,
+};
 
 #[cfg(all(not(unix), not(windows)))]
 use crate::toolchain::require_bundled_zmx;
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), not(windows)))]
 use super::*;
 
 /// Terminal text for one zmx session, read by name.
@@ -39,8 +42,6 @@ pub(super) const ZMX_SCREEN_CAPTURE_SCROLLBACK_ROWS: u32 = 512;
 /// `ipc.Tag.Capture` and the compatibility ordering barrier `ipc.Tag.Info`.
 #[cfg(unix)]
 const ZMX_IPC_TAG_CAPTURE: u8 = 22;
-#[cfg(unix)]
-const ZMX_IPC_TAG_INFO: u8 = 6;
 /// `ipc.Tag.History`.
 #[cfg(unix)]
 const ZMX_IPC_TAG_HISTORY: u8 = 8;
@@ -58,26 +59,6 @@ pub(super) const ZMX_SCREEN_CAPTURE_TIMEOUT: Duration = Duration::from_millis(5_
 /// Maximum retained text on bounded and legacy captures. Oversized captures
 /// retain their newest tail (the live screen) without unbounded memory growth.
 const ZMX_SCREEN_CAPTURE_TAIL_BYTES: usize = 256 * 1024;
-
-/// Directory the zmx daemon binds its session sockets in, resolved exactly as
-/// `Cfg.socketDir` does in .dependencies/zmx/src/main.zig. Both ends agree: gxserver exports
-/// this same environment into every daemon it launches, and the macOS launchd
-/// supervisor already watches the resulting path as its liveness signal.
-#[cfg(unix)]
-fn zmx_socket_directory() -> PathBuf {
-    if let Some(zmx_dir) = std::env::var_os("ZMX_DIR") {
-        return PathBuf::from(zmx_dir);
-    }
-    if let Some(xdg_runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        return PathBuf::from(xdg_runtime_dir).join("zmx");
-    }
-    let temporary_directory = std::env::var("TMPDIR")
-        .unwrap_or_else(|_| "/tmp".to_string())
-        .trim_end_matches('/')
-        .to_string();
-    let uid = unsafe { libc::getuid() };
-    PathBuf::from(format!("{temporary_directory}/zmx-{uid}"))
-}
 
 /// CDXC:ServerDaemon 2026-11-06 DECISION:
 /// User: a test gxserver came up with the real server's id (S90), read the shared zmx socket folder and ended every real `S90-…` daemon as unowned, three times in one night; "gxserver must never end zmx daemons it did not start in its own folder". A separate profile (GHOSTEX_HOME) owns its socket folder only when ZMX_DIR points inside that home (`cargo xtask test-server` sets it); otherwise the folder is the default one every profile on this account shares, and nothing found there may be ended as this profile's.
@@ -148,6 +129,41 @@ pub(crate) fn zmx_session_daemon_socket_present(session_name: &str) -> Option<bo
     )
 }
 
+/// Every session socket file currently present in this profile's zmx socket directory, read in
+/// one `read_dir` instead of per-session `symlink_metadata` probes across thousands of stopped rows.
+/// Returns `None` if the directory cannot be read for a reason other than not existing yet.
+#[cfg(unix)]
+pub(crate) fn zmx_present_session_sockets() -> Option<std::collections::HashSet<String>> {
+    use std::os::unix::fs::FileTypeExt;
+
+    let dir = zmx_socket_directory();
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some(std::collections::HashSet::new());
+        }
+        Err(_) => return None,
+    };
+    let mut sockets = std::collections::HashSet::new();
+    for entry in entries.flatten() {
+        let is_socket = entry
+            .file_type()
+            .ok()
+            .map(|ft| ft.is_socket())
+            .unwrap_or_else(|| {
+                fs::symlink_metadata(entry.path())
+                    .map(|metadata| metadata.file_type().is_socket())
+                    .unwrap_or(false)
+            });
+        if is_socket {
+            if let Some(name) = entry.file_name().to_str() {
+                sockets.insert(name.to_string());
+            }
+        }
+    }
+    Some(sockets)
+}
+
 #[cfg(unix)]
 pub(crate) fn zmx_socket_accepts_connection(session_name: &str) -> bool {
     match std::os::unix::net::UnixStream::connect(zmx_session_socket_path(session_name)) {
@@ -164,34 +180,28 @@ pub(crate) fn wmx_lock_held(session_name: &str) -> bool {
     use sha2::{Digest, Sha256};
     let key = hex::encode(Sha256::digest(session_name.as_bytes()));
     let path = std::path::Path::new(&super::session_directory()).join(format!("{key}.lock"));
-    let Ok(file) = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-    else {
-        return false;
-    };
-    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    super::wmx_client::lock_held_at(&path)
+}
+
+#[cfg(windows)]
+pub(crate) fn wmx_endpoint_owner_pid(session_name: &str) -> Option<u32> {
+    super::wmx_client::endpoint_owner_pid(
+        std::path::Path::new(&super::session_directory()),
+        session_name,
+    )
+}
+
+#[cfg(windows)]
+pub(crate) fn prune_stale_wmx_session_files() -> usize {
+    super::wmx_client::prune_stale_session_files(std::path::Path::new(&super::session_directory()))
 }
 
 #[cfg(windows)]
 pub(crate) fn zmx_session_daemon_socket_present(session_name: &str) -> Option<bool> {
-    let zmx = require_zmx().ok()?;
-    let result = run_zmx_probe_script(
-        super::scripts_windows::inspect_command(&zmx.executable_path, session_name),
-        ZmxCommandOptions {
-            timeout_ms: Some(2_000),
-            ..ZmxCommandOptions::default()
-        },
-    )
-    .ok()?;
-    if result.exit_code != 0 {
-        return None;
-    }
-    serde_json::from_str::<serde_json::Value>(&result.stdout)
-        .ok()?
-        .get("exists")?
-        .as_bool()
+    Some(super::wmx_client::endpoint_owner_alive(
+        std::path::Path::new(&super::session_directory()),
+        session_name,
+    ))
 }
 
 /// Frees a session name whose daemon was signalled rather than asked to quit.
@@ -298,7 +308,9 @@ pub(super) fn read_zmx_screen_capture_reply(
         stream.read_exact(&mut header).map_err(|error| {
             format!("zmx session screen capture reply header was unreadable: {error}")
         })?;
-        let (tag, payload_len) = parse_zmx_ipc_header(&header);
+        let (tag, payload_len) = parse_zmx_ipc_header(&header).map_err(|error| {
+            format!("zmx session screen capture reply header was invalid: {error}")
+        })?;
 
         let mut remaining = payload_len;
         let mut tail: Vec<u8> = Vec::new();
@@ -450,6 +462,16 @@ pub(crate) fn zmx_session_has_only_chat_viewers(zmx_name: &str) -> Option<bool> 
 }
 
 pub(crate) fn read_zmx_grid(zmx_name: &str) -> Option<String> {
+    #[cfg(unix)]
+    {
+        match super::unix_client::read_grid_info(zmx_name) {
+            super::unix_client::GridProbeOutcome::Ok(grid) => return Some(grid),
+            super::unix_client::GridProbeOutcome::Unavailable => return None,
+            super::unix_client::GridProbeOutcome::ProtocolMismatch => {
+                // Already logged once in `unix_client`; fall back to `zmx grid`.
+            }
+        }
+    }
     let zmx = crate::toolchain::require_bundled_zmx().ok()?;
     let result = crate::zmx::run_zmx_interaction_command(
         crate::zmx::build_zmx_grid_command(zmx_name, &zmx.executable_path),

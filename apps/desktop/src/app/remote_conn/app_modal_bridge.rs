@@ -464,7 +464,15 @@ impl GhostexGpuiApp {
                 let _ = self.focus_gpui_titlebar_resource_session(external_session_id, cx);
             }
         }
-        let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
+        /*
+        CDXC:SessionChat 2026-12-08 WHY:
+        A Live page needs nothing from the sidebar hydrate (it is not `requires_sidebar_state`, and its native window ignores the snapshot), but building it could fall back to reading gxserver synchronously on the app's thread (`gpui_fetch_app_modal_gxserver_hydrate`, several 2 s reads): one click on a page card froze the app for 22.3 s on 2026-11-29 while gxserver was busy. Pages skip it.
+        */
+        let sidebar_state_message = if modal == GpuiAppModalKind::VisualPage {
+            serde_json::Value::Null
+        } else {
+            self.gpui_app_modal_sidebar_state_message_for_open(modal, cx)
+        };
         /*
         CDXC:Spaces 2026-08-28:
         A modal whose whole open payload is a known, flat set of string

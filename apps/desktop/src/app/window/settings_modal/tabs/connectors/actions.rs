@@ -21,18 +21,34 @@ const PENDING_REREAD: Duration = Duration::from_secs(3);
 impl ConnectorsTab {
     /// Reads every workspace's connectors.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.read_connectors(false, cx);
+    }
+
+    /// Reads every workspace's connectors and has gxserver ask Composio again which apps are
+    /// connected (an app disconnected on Composio's dashboard); a change comes back as
+    /// `connectorsChanged`. Used when the page opens.
+    pub(super) fn reload_and_recheck(&mut self, cx: &mut Context<Self>) {
+        self.read_connectors(true, cx);
+    }
+
+    fn read_connectors(&mut self, recheck: bool, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             self.error = Some("Ghostex's background service is not reachable.".to_string());
             cx.notify();
             return;
         }
+        self.read_map(cx);
         self.loading = true;
         cx.notify();
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
             "/api/readConnectors",
-            json!({}),
+            if recheck {
+                json!({ "recheckApps": "background" })
+            } else {
+                json!({})
+            },
             READ_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
@@ -233,8 +249,111 @@ impl ConnectorsTab {
             COMPOSIO_TIMEOUT,
             "Couldn't connect the app",
             move |page, workspace, result, cx| {
-                page.open_answer(workspace, "composio", &result, &app_name, cx)
+                page.open_answer(workspace, "composio-apps", &result, &app_name, cx)
             },
+            cx,
+        );
+    }
+
+    pub(super) fn composio_disconnect(
+        &mut self,
+        workspace: &str,
+        app: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(
+            workspace,
+            &format!("composio-disconnect-{app}"),
+            "/api/disconnectComposioApp",
+            json!({ "app": app }),
+            COMPOSIO_TIMEOUT,
+            "Couldn't disconnect the app",
+            |page, workspace, _, _| page.clear_note(workspace, "composio-apps"),
+            cx,
+        );
+    }
+
+    // ---- Remote MCP servers --------------------------------------------------------------------
+
+    /// Opens a server connection's sign-in page and waits for it on the page.
+    fn server_signing_in(&mut self, workspace: &str, result: &Value, cx: &mut Context<Self>) {
+        let connection = result.get("connection").cloned().unwrap_or(Value::Null);
+        let name = data::text(&connection, "name");
+        match result.get("signInUrl").and_then(Value::as_str) {
+            Some(url) => {
+                self.clear_note(workspace, "servers");
+                self.begin_sign_in(
+                    workspace,
+                    "servers",
+                    PendingSignIn {
+                        title: format!("Finish signing in to {name}"),
+                        url: url.to_string(),
+                        code: None,
+                        done_when: DoneWhen::Server(data::text(&connection, "id")),
+                    },
+                    cx,
+                );
+            }
+            None => self.note(
+                workspace,
+                "servers",
+                format!("{name} is connected. Agents in this workspace can use it now."),
+            ),
+        }
+    }
+
+    /// Adds a service's own server (`target`: a service id or an address) under `name`.
+    pub(super) fn server_add(
+        &mut self,
+        workspace: &str,
+        target: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(
+            workspace,
+            "server-add",
+            "/api/addConnectorServer",
+            json!({ "server": target, "name": name }),
+            COMPOSIO_TIMEOUT,
+            "Couldn't connect the service",
+            |page, workspace, result, cx| page.server_signing_in(workspace, &result, cx),
+            cx,
+        );
+    }
+
+    pub(super) fn server_sign_in(
+        &mut self,
+        workspace: &str,
+        connection: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(
+            workspace,
+            &format!("server-sign-in-{connection}"),
+            "/api/signInConnectorServer",
+            json!({ "connection": connection }),
+            COMPOSIO_TIMEOUT,
+            "Couldn't start the sign-in",
+            |page, workspace, result, cx| page.server_signing_in(workspace, &result, cx),
+            cx,
+        );
+    }
+
+    pub(super) fn server_remove(
+        &mut self,
+        workspace: &str,
+        connection: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(
+            workspace,
+            &format!("server-remove-{connection}"),
+            "/api/removeConnectorServer",
+            json!({ "connection": connection }),
+            READ_TIMEOUT,
+            "Couldn't remove the connection",
+            |page, workspace, _, _| page.clear_note(workspace, "servers"),
             cx,
         );
     }
@@ -286,6 +405,20 @@ impl ConnectorsTab {
                     cx,
                 );
             },
+            cx,
+        );
+    }
+
+    /// This computer: agents use a Local Executor (`executor serve` here), which has no sign-in.
+    pub(super) fn executor_use_this_computer(&mut self, cx: &mut Context<Self>) {
+        self.act(
+            EXECUTOR_KEY,
+            "sign-in",
+            "/api/signInExecutorCli",
+            json!({ "local": true }),
+            EXECUTOR_TIMEOUT,
+            "Couldn't use the Executor on this computer",
+            |page, _, _, _| page.executor_host_open = false,
             cx,
         );
     }
@@ -344,39 +477,33 @@ impl ConnectorsTab {
 
     // ---- Command-line sign-ins -----------------------------------------------------------------
 
-    pub(super) fn cli_sign_in(&mut self, workspace: &str, tool: &str, cx: &mut Context<Self>) {
-        let tool_id = tool.to_string();
+    /// Opens what a started gh or gws sign-in answered, or notes why there is nothing to open.
+    pub(super) fn cli_started(
+        &mut self,
+        workspace: &str,
+        tool: &str,
+        result: Value,
+        cx: &mut Context<Self>,
+    ) {
         let tool_name = match tool {
             "gh" => "the GitHub CLI",
             "gws" => "the Google Workspace CLI",
             _ => tool,
+        };
+        let url = data::text(&result, "url");
+        if url.is_empty() {
+            self.note(workspace, "cli", data::text(&result, "message"));
+            return;
         }
-        .to_string();
-        self.act(
+        let code = Some(data::text(&result, "code")).filter(|code| !code.is_empty());
+        self.begin_sign_in(
             workspace,
-            &format!("cli-sign-in-{tool}"),
-            "/api/signInConnectorCli",
-            json!({ "tool": tool }),
-            COMPOSIO_TIMEOUT,
-            "Couldn't start the sign-in",
-            move |page, workspace, result, cx| {
-                let url = data::text(&result, "url");
-                if url.is_empty() {
-                    page.note(workspace, "cli", data::text(&result, "message"));
-                    return;
-                }
-                let code = Some(data::text(&result, "code")).filter(|code| !code.is_empty());
-                page.begin_sign_in(
-                    workspace,
-                    &format!("cli-{tool_id}"),
-                    PendingSignIn {
-                        title: format!("Finish signing in to {tool_name}"),
-                        url,
-                        code,
-                        done_when: DoneWhen::Cli(tool_id.clone()),
-                    },
-                    cx,
-                );
+            &format!("cli-{tool}"),
+            PendingSignIn {
+                title: format!("Finish signing in to {tool_name}"),
+                url,
+                code,
+                done_when: DoneWhen::Cli(tool.to_string()),
             },
             cx,
         );

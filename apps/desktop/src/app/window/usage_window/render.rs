@@ -8,7 +8,6 @@ use gpui::{
     Styled as _, Window, deferred, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::input::Input;
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
@@ -127,6 +126,7 @@ fn agent_icon(agent: &data::Agent, size: f32, p: Ink) -> AnyElement {
 }
 
 pub(super) fn label(text: impl Into<SharedString>, size: f32, color: Hsla) -> gpui::Div {
+    let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
     div()
         .text_size(px(size))
         .text_color(color)
@@ -137,7 +137,7 @@ fn section_label(text: &'static str, p: Ink) -> gpui::Div {
     div()
         .mt(px(14.0))
         .mb(px(4.0))
-        .text_size(px(10.5))
+        .text_size(px(11.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.muted)
         .child(text.to_uppercase())
@@ -227,12 +227,7 @@ impl Render for UsageWindowRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_accounts(cx);
         let p = Ink::new();
-        let view = data::build(
-            &self.computers,
-            &self.chosen_computers,
-            &self.hidden_agents,
-            self.metric,
-        );
+        let view = self.cached_or_build_view();
         let body = v_flex()
             .id("usage-window-body")
             .flex_1()
@@ -245,7 +240,7 @@ impl Render for UsageWindowRoot {
             .pb(px(18.0))
             .child(self.render_top(&view, p, window, cx))
             .child(match self.metric {
-                Metric::Limits => self.render_limits(p, cx),
+                Metric::Limits => self.render_limits(p, window, cx),
                 _ => self.render_dashboard(&view, p, cx),
             });
         // The takeover's column (claude_web/column.rs) already sits below the window's floating
@@ -406,7 +401,9 @@ impl UsageWindowRoot {
                     .cursor_pointer()
                     .hover(move |this| this.bg(p.raised))
                     .child(titlebar_svg_icon("titlebar/refresh.svg", 15.0, p.muted))
-                    .tooltip(|window, cx| Tooltip::new("Refresh").build(window, cx))
+                    .tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip("Refresh").build(window, cx)
+                    })
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         if this.metric == Metric::Limits {
                             this.set_metric(Metric::Limits, cx);
@@ -801,7 +798,7 @@ impl UsageWindowRoot {
                     .mt(px(4.0))
                     .ml(px(52.0))
                     .justify_between()
-                    .text_size(px(10.5))
+                    .text_size(px(11.0))
                     .text_color(p.dim)
                     .child(axis(0))
                     .child(axis(slots / 2))
@@ -1281,7 +1278,7 @@ fn render_by_type(
         .child(
             div()
                 .mb(px(5.0))
-                .text_size(px(10.5))
+                .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.muted)
                 .child(

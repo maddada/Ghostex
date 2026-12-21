@@ -98,6 +98,7 @@ pub(crate) fn collect_heartbeat_snapshot(
         enabled_extensions,
         remote_machine_count: settings.remote_machine_count,
         days_since_install: crate::telemetry::heartbeat::days_since_install(install_created_at),
+        coordinators: crate::coordinators::coordinator_daily_facts(&db, &repository),
     })
 }
 
@@ -168,5 +169,7 @@ pub(crate) fn collect_settings_snapshot_facts(
         accounts,
         store_extensions,
         custom_extensions_installed,
+        app_update_auto_install: crate::app_update::auto_update_on(&state.paths),
+        app_update: crate::app_update::last_known_app_update(),
     }
 }

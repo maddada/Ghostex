@@ -80,8 +80,45 @@ pub(crate) fn run_zmx_start_command(
         timeout_ms: Some(ZMX_START_COMMAND_TIMEOUT_MS),
         ..ZmxCommandOptions::default()
     };
+    #[cfg(windows)]
+    {
+        // An external cleanup (or another process briefly holding `<key>.lock`) can cause a fast
+        // start failure; retry briefly after cleanup releases the lock.
+        const WMX_START_CONTENTION_RETRIES: usize = 2;
+        const WMX_START_FAST_FAIL_THRESHOLD: Duration = Duration::from_secs(5);
+        const WMX_START_RETRY_DELAY: Duration = Duration::from_millis(50);
+
+        let mut attempt = 0usize;
+        loop {
+            let started_at = Instant::now();
+            match run_zmx_interaction_command(script.clone(), options.clone()) {
+                Ok(result) => {
+                    return Ok(ZmxStartOutcome {
+                        observed_alive: true,
+                        result,
+                    });
+                }
+                Err(error) => {
+                    if matches!(
+                        super::session_daemon_alive_fallback(session_name),
+                        Ok(Some(_))
+                    ) {
+                        return Ok(zmx_start_observed_success());
+                    }
+                    if attempt >= WMX_START_CONTENTION_RETRIES
+                        || started_at.elapsed() >= WMX_START_FAST_FAIL_THRESHOLD
+                    {
+                        return Err(error);
+                    }
+                    attempt += 1;
+                    thread::sleep(WMX_START_RETRY_DELAY);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
     run_zmx_interaction_command(script, options).map(|result| ZmxStartOutcome {
-        observed_alive: cfg!(windows),
+        observed_alive: false,
         result,
     })
 }
@@ -215,17 +252,46 @@ pub(crate) fn run_zmx_start_command(
     )))
 }
 
-/// CDXC:Zmx 2026-09-21 WHY: One session's launchd job shares a single script, plist, and label, and the script deletes itself on its first line. Two overlapping starts for the same session (a sidebar attach racing a chat wake) let one attempt's `rm` or cleanup remove the script the other's kickstart was about to exec, so launchd logged `/bin/zsh: can't open input file`, the session never registered, and the attach waited out the 5 s deadline and surfaced as HTTP 503 "Session attach unavailable". Starts for one session therefore run one at a time; a caller that had to wait first checks whether the winner already brought the session up.
-fn zmx_start_gate(session_name: &str) -> Arc<std::sync::Mutex<()>> {
+#[cfg(windows)]
+fn zmx_start_gate_key(session_name: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(session_name.as_bytes()))
+}
+
+#[cfg(not(windows))]
+fn zmx_start_gate_key(session_name: &str) -> String {
+    session_name.to_string()
+}
+
+fn zmx_start_gate_by_key(key: &str) -> Arc<std::sync::Mutex<()>> {
     static GATES: std::sync::LazyLock<
         std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::Mutex<()>>>>,
     > = std::sync::LazyLock::new(Default::default);
-    GATES
+    let mut gates = GATES
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .entry(session_name.to_string())
-        .or_default()
-        .clone()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if gates.len() > 512 {
+        gates.retain(|_, gate| Arc::strong_count(gate) > 1);
+    }
+    gates.entry(key.to_string()).or_default().clone()
+}
+
+/// CDXC:Zmx 2026-09-21 WHY: One session's launchd job shares a single script, plist, and label, and the script deletes itself on its first line. Two overlapping starts for the same session (a sidebar attach racing a chat wake) let one attempt's `rm` or cleanup remove the script the other's kickstart was about to exec, so launchd logged `/bin/zsh: can't open input file`, the session never registered, and the attach waited out the 5 s deadline and surfaced as HTTP 503 "Session attach unavailable". Starts for one session therefore run one at a time; a caller that had to wait first checks whether the winner already brought the session up.
+fn zmx_start_gate(session_name: &str) -> Arc<std::sync::Mutex<()>> {
+    zmx_start_gate_by_key(&zmx_start_gate_key(session_name))
+}
+
+/// Runs `work` under the per-session start gate for `key_hex` (`sha256(session_name)`) when no
+/// start is currently in progress for that session. Returns `false` without running `work` if a
+/// start already holds the gate.
+#[cfg(windows)]
+pub(super) fn with_wmx_session_gate(key_hex: &str, work: impl FnOnce()) -> bool {
+    let gate = zmx_start_gate_by_key(key_hex);
+    let Ok(_guard) = gate.try_lock() else {
+        return false;
+    };
+    work();
+    true
 }
 
 /// First readiness re-check delay, and the amount each further wait grows by.
@@ -238,6 +304,15 @@ const ZMX_START_POLL_BACKOFF_MAX_MS: u64 = 100;
 
 #[cfg(target_os = "macos")]
 fn macos_zmx_session_exists(session_name: &str, zmx_executable_path: &str) -> bool {
+    match super::unix_client::probe_session_info(session_name) {
+        super::unix_client::SocketProbeOutcome::Alive(_) => return true,
+        super::unix_client::SocketProbeOutcome::Missing
+        | super::unix_client::SocketProbeOutcome::TimedOut
+        | super::unix_client::SocketProbeOutcome::Unresponsive => return false,
+        super::unix_client::SocketProbeOutcome::ProtocolMismatch => {
+            // Already logged once in `unix_client`; fall back to `zmx list --short`.
+        }
+    }
     run_zmx_probe_script(
         build_zmx_exists_command(session_name, zmx_executable_path),
         ZmxCommandOptions {

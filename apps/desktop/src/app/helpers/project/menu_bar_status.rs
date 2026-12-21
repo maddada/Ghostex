@@ -12,7 +12,7 @@ pub(crate) fn gpui_menu_bar_status_native_project_owner(
     project: &GpuiStatusIndicatorProjectState,
 ) -> Option<GpuiMenuBarStatusNativeProjectOwner> {
     let project_id = std::ffi::CString::new(project.project_id.as_str()).ok()?;
-    let title = std::ffi::CString::new(project.title.as_str()).ok()?;
+    let title = std::ffi::CString::new(status_indicator_shown_title(&project.title)).ok()?;
     let sessions = project
         .sessions
         .iter()
@@ -35,7 +35,7 @@ pub(crate) fn gpui_menu_bar_status_native_session_owner(
     session: &GpuiStatusIndicatorSessionState,
 ) -> Option<GpuiMenuBarStatusNativeSessionOwner> {
     let session_id = std::ffi::CString::new(session.session_id.as_str()).ok()?;
-    let title = std::ffi::CString::new(session.title.as_str()).ok()?;
+    let title = std::ffi::CString::new(status_indicator_shown_title(&session.title)).ok()?;
     let last_active_at = session
         .last_active_at
         .as_ref()
@@ -117,6 +117,24 @@ pub(crate) fn queue_gpui_os_integration_urls(urls: Vec<String>) {
         .spawn(async move {
             let _ = app.update_in(&mut async_app, |this, window, cx| {
                 this.receive_gpui_os_integration_urls(urls, window, cx);
+            });
+        })
+        .detach();
+}
+
+pub(crate) fn queue_gpui_os_integration_activate() {
+    let Some(target) = gpui_os_integration_callback_target() else {
+        GPUI_PENDING_OS_INTEGRATION_ACTIVATE.with(|pending| pending.set(true));
+        return;
+    };
+    let app = target.app.clone();
+    let mut async_app = target.async_app.clone();
+    let foreground = target.async_app.foreground_executor().clone();
+    foreground
+        .spawn(async move {
+            let _ = app.update_in(&mut async_app, |_, window, cx| {
+                crate::app::window_activation::bring_ghostex_forward_for_user(cx, "second launch");
+                window.activate_window();
             });
         })
         .detach();

@@ -22,6 +22,9 @@
 //! extensions disabled by default". Session Tags gets its own group, Keep track of your sessions,
 //! as a Feature card whose switch is `sessionTagsEnabled`.
 //!
+//! CDXC:Extensions 2026-12-10 DECISION:
+//! User, of the Mobile Emulators Community extension: "add this extension to featured extensions page at the top and make it new". Staff picks opens with a From the Community group: the catalog entries the extensions repo marks `featured` (`tooling/store-featured.json`), in that order, each drawn as its Community card (Install, or its switch once installed), with a New pill where the entry is marked `new`. Adds to the list in the 2026-11-27 decision above.
+//!
 //! CDXC:DelayedSend 2026-11-28 DECISION:
 //! User: "make delayed actions (delayed send and close after done) both staff pick extensions
 //! disabled by default for new users pls". Delayed Send and Close After Done join Talk to your
@@ -36,7 +39,8 @@ use super::cards::{
     tabler_tile,
 };
 use super::data::{
-    ExtensionFilter, FilterSubject, SourceFilter, official_category, official_extensions,
+    CatalogEntry, ExtensionFilter, FilterSubject, SourceFilter, extension_view_scope_key,
+    official_category, official_extensions,
 };
 use super::sections::plain_section;
 use gpui::{
@@ -60,12 +64,13 @@ enum Pick {
 }
 
 /// The groups, in order, each named for what its cards are for.
-const GROUPS: [(&str, &[Pick]); 4] = [
+const GROUPS: [(&str, &[Pick]); 6] = [
     (
         "Work on code",
         &[
             Pick::BuiltIn("code", "View"),
             Pick::BuiltIn("cloudBoxes", "Feature"),
+            Pick::BuiltIn("osIntegration", "Feature"),
         ],
     ),
     (
@@ -77,11 +82,37 @@ const GROUPS: [(&str, &[Pick]); 4] = [
             Pick::BuiltIn("ghostexApps", "Feature"),
             Pick::BuiltIn("delayedSend", "Feature"),
             Pick::BuiltIn("closeAfterDone", "Feature"),
+            Pick::BuiltIn("backgroundCompaction", "Chat"),
+            Pick::BuiltIn("readAloud", "Chat"),
+            Pick::BuiltIn("toolCallLines", "Chat"),
+            Pick::BuiltIn("chatStatusLine", "Chat"),
+            Pick::BuiltIn("floatingCapture", "Feature"),
+            Pick::BuiltIn("freefall", "Feature"),
         ],
     ),
     (
         "Keep track of your sessions",
-        &[Pick::BuiltIn("sessionTags", "Feature")],
+        &[
+            Pick::BuiltIn("sessionTags", "Feature"),
+            Pick::BuiltIn("quickActions", "Feature"),
+            Pick::BuiltIn("computerLoadWarnings", "Feature"),
+        ],
+    ),
+    (
+        "Bots and automation",
+        &[
+            Pick::BuiltIn("gbots", "Feature"),
+            Pick::BuiltIn("allAutomations", "Feature"),
+        ],
+    ),
+    (
+        "AI sites inside Ghostex",
+        &[
+            Pick::BuiltIn("claudeWeb", "Feature"),
+            Pick::BuiltIn("codexWeb", "Feature"),
+            Pick::BuiltIn("hermesWeb", "Feature"),
+            Pick::BuiltIn("grokWeb", "Feature"),
+        ],
     ),
     (
         "Your team's tools",
@@ -90,6 +121,8 @@ const GROUPS: [(&str, &[Pick]); 4] = [
             Pick::BuiltIn("linear", "Website view"),
             Pick::BuiltIn("jira", "Website view"),
             Pick::BuiltIn("connectors", "Feature"),
+            Pick::BuiltIn("workspaces", "Feature"),
+            Pick::BuiltIn("cliProxyApi", "Feature"),
         ],
     ),
 ];
@@ -131,11 +164,30 @@ impl ExtensionsTab {
     /// The Staff picks tab's count in the strip: its cards under the current search.
     pub(crate) fn staff_picks_count(&self, cx: &gpui::App) -> usize {
         let filter = self.page_filter(cx);
-        GROUPS
+        self.featured_store_entries(&filter).len()
+            + GROUPS
+                .iter()
+                .flat_map(|(_, picks)| picks.iter())
+                .filter(|pick| self.pick_shown(**pick, &filter, cx))
+                .count()
+    }
+
+    /// The catalog entries marked `featured` that match `filter`, first first.
+    fn featured_store_entries(&self, filter: &ExtensionFilter) -> Vec<CatalogEntry> {
+        let mut featured: Vec<(u64, CatalogEntry)> = self
+            .browser
+            .catalog_entries()
             .iter()
-            .flat_map(|(_, picks)| picks.iter())
-            .filter(|pick| self.pick_shown(**pick, &filter, cx))
-            .count()
+            .filter_map(|entry| entry.featured().map(|rank| (rank, entry.clone())))
+            .filter(
+                |(_, entry)| match self.browser.installed_extension(&entry.name()) {
+                    Some(installed) => filter.matches(&installed.filter_subject()),
+                    None => filter.matches(&entry.filter_subject()),
+                },
+            )
+            .collect();
+        featured.sort_by_key(|(rank, _)| *rank);
+        featured.into_iter().map(|(_, entry)| entry).collect()
     }
 
     /// Reads whether Boosts are on (`/api/boosts` `list`), as Settings > Boosts does when it opens.
@@ -238,6 +290,29 @@ impl ExtensionsTab {
             .host_payload("pluginSettingsStatus")
             .cloned();
         let mut groups: Vec<AnyElement> = Vec::new();
+        let featured = self.featured_store_entries(&filter);
+        if !featured.is_empty() {
+            let mut cells: Vec<GridCell> = Vec::new();
+            for entry in &featured {
+                let installed = self.browser.installed_extension(&entry.name()).cloned();
+                match installed {
+                    Some(extension) => {
+                        let card = self.installed_card(p, &extension, cx);
+                        let key = extension_view_scope_key(&extension.id());
+                        let wide = self.render_scope_editor_for(p, &key, window, cx);
+                        cells.push(GridCell { card, wide });
+                    }
+                    None => cells.push(GridCell::card(self.store_card(p, entry, cx))),
+                }
+            }
+            groups.push(card_group_with_note(
+                p,
+                "From the Community",
+                None,
+                true,
+                card_grid(cells, None, EXTENSION_LIST_COLUMNS),
+            ));
+        }
         for (label, picks) in GROUPS {
             let mut cells: Vec<GridCell> = Vec::new();
             for pick in picks.iter().copied() {
@@ -253,14 +328,14 @@ impl ExtensionsTab {
                         else {
                             continue;
                         };
-                        // Its type as the pill, or its own (Beta) where it has one.
+                        // Its own pill (Beta) where it has one, Beta for a Beta-tab feature,
+                        // else its type.
                         let mut shown = extension.clone();
-                        shown.badge = Some(
-                            extension
-                                .badge
-                                .clone()
-                                .unwrap_or_else(|| type_label.to_string()),
-                        );
+                        let beta = extension.category == "experimental";
+                        shown.badge =
+                            Some(extension.badge.clone().unwrap_or_else(|| {
+                                if beta { "Beta" } else { type_label }.to_string()
+                            }));
                         let category_type = official_category(extension)
                             .map(|category| category.type_label.clone())
                             .unwrap_or_default();

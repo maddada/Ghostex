@@ -74,24 +74,20 @@ impl GhostexGpuiApp {
                     self.render_native_unified_status_group(group, hud, appearance, cx)
                 }),
             )
-            .children(
-                unified
-                    .ungrouped
-                    .iter()
-                    .map(|card| self.render_native_unified_card(card, hud, appearance, cx)),
-            )
+            .child(self.render_native_unified_card_list(
+                &unified.ungrouped,
+                None,
+                hud,
+                appearance,
+                cx,
+            ))
             .children(
                 unified
                     .groups
                     .iter()
                     .map(|group| self.render_native_unified_group(group, hud, appearance, cx)),
             )
-            .children(
-                unified
-                    .list
-                    .iter()
-                    .map(|card| self.render_native_unified_card(card, hud, appearance, cx)),
-            )
+            .child(self.render_native_unified_card_list(&unified.list, None, hud, appearance, cx))
             .when(!unified.shelves.is_empty(), |column| {
                 column.child(div().h(px(10.0 * scale)))
             })
@@ -122,7 +118,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = view.update(cx, |app, cx| {
                 app.native_sidebar.unified_tick = None;
-                cx.notify();
+                app.notify_native_sidebar(cx);
             });
         }));
     }

@@ -29,11 +29,13 @@ pub struct CoordinatorEndpointOutput {
 pub const COORDINATOR_ENDPOINTS: &[&str] = &[
     "/api/readCoordinator",
     "/api/readCoordinatorThreads",
+    "/api/readCoordinatorRunningThreads",
     "/api/listCoordinators",
     "/api/updateCoordinator",
     "/api/linkCoordinatorThread",
     "/api/unlinkCoordinatorThread",
     "/api/setCoordinatorThreadResolved",
+    super::task_wait::ENDPOINT,
     "/api/renameCoordinatorThread",
     "/api/coordinatorThreadTitleReminder",
     "/api/checkAgentSessionWrite",
@@ -41,6 +43,7 @@ pub const COORDINATOR_ENDPOINTS: &[&str] = &[
     "/api/coordinatorWork",
     "/api/setMainCoordinator",
     super::remote_relay::READ_REMOTE_THREAD_WAIT_ENDPOINT,
+    super::remote_relay::REPOINT_REMOTE_THREAD_ENDPOINT,
 ];
 
 fn text(params: &Map<String, Value>, key: &str) -> Option<String> {
@@ -76,6 +79,16 @@ pub fn handle_coordinator_endpoint(
             let key = required_ids(params, "projectId", "sessionId")?;
             let coordinator = resolve_coordinator(db, &key)?;
             let mut result = coordinator_view(db, repository, &coordinator)?;
+            result["compactionPolicy"] =
+                super::compaction_policy::compaction_handoff_status(db, repository, &key);
+            if let Ok(roles) = super::role_addresses::roles_pointing_at_target(db, &key) {
+                if !roles.is_empty() {
+                    result["roleAddresses"] = json!(roles
+                        .iter()
+                        .map(|r| r.canonical_address())
+                        .collect::<Vec<_>>());
+                }
+            }
             // `ghostex coordinator status` asks for a new coordinator's first reply line, once
             // (settings.rs `take_first_reply_line`).
             if params.get("firstReply").and_then(Value::as_bool) == Some(true) {
@@ -190,9 +203,11 @@ pub fn handle_coordinator_endpoint(
             let ask_floor =
                 crate::session_chat_open_questions::highest_question_tag(&key.0, &key.1)
                     .max(crate::session_needs_you::highest_tag(db, &key));
-            // `fromThread`, `byThread` and `byUser` are gxserver's own marks, never a caller's.
+            // `fromThread`, `fromNeedsYou`, `byThread` and `byUser` are gxserver's own marks,
+            // never a caller's.
             let mut params = params.clone();
             params.remove("fromThread");
+            params.remove("fromNeedsYou");
             params.remove("byThread");
             params.remove("byUser");
             let (mut result, _) = super::work::handle_work_request(
@@ -225,6 +240,21 @@ pub fn handle_coordinator_endpoint(
             }
             Ok(CoordinatorEndpointOutput {
                 result,
+                changed_sessions: Vec::new(),
+            })
+        }
+        // `ghostex coordinator resolve` asks a thread's own computer this before closing it there
+        // (GitHub #1554): closing a coordinator stops these.
+        "/api/readCoordinatorRunningThreads" => {
+            let key = required_ids(params, "projectId", "sessionId")?;
+            let is_coordinator = read_coordinator(db, &key.0, &key.1)?.is_some();
+            let threads = if is_coordinator {
+                running_threads_views(db, repository, &key)?
+            } else {
+                Vec::new()
+            };
+            Ok(CoordinatorEndpointOutput {
+                result: json!({ "isCoordinator": is_coordinator, "threads": threads }),
                 changed_sessions: Vec::new(),
             })
         }
@@ -411,6 +441,8 @@ pub fn handle_coordinator_endpoint(
                 ));
             }
             let task = text(params, "task").unwrap_or_default();
+            let moved_from_other = read_thread(db, &thread_key.0, &thread_key.1)?
+                .is_some_and(|existing| existing.coordinator_key() != coordinator_key);
             link_thread(
                 db,
                 &thread_key.0,
@@ -419,8 +451,32 @@ pub fn handle_coordinator_endpoint(
                 &coordinator_key.1,
                 &task,
             )?;
-            // What the thread starts with, so a later change reaches it (thread_rules.rs).
-            super::record_thread_rules(db, &thread_key, &coordinator_key)?;
+            if moved_from_other {
+                let _ = super::clear_read_grants(db, &thread_key.0, &thread_key.1);
+                // If another coordinator originally started this session, move that ownership mark
+                // too so merged worktree auto-cleanup stays attached to the adopting coordinator
+                // (ordinary user-created sessions keep no mark).
+                let _ = db.execute(
+                    &format!(
+                        "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{STARTED_BY_COORDINATOR_KEY}', json(?3)) \
+                         WHERE projectId = ?1 AND sessionId = ?2 AND json_type(runtimeSettingsJson, '$.{STARTED_BY_COORDINATOR_KEY}') IS NOT NULL"
+                    ),
+                    rusqlite::params![
+                        thread_key.0,
+                        thread_key.1,
+                        json!({
+                            "coordinatorProjectId": coordinator_key.0,
+                            "coordinatorSessionId": coordinator_key.1,
+                        })
+                        .to_string()
+                    ],
+                );
+            } else {
+                // What the thread starts with, so a later change reaches it (thread_rules.rs).
+                // On a cross-coordinator move, keep the prior snapshot so the adopting coordinator's
+                // next message delivers any standing-instruction diff.
+                super::record_thread_rules(db, &thread_key, &coordinator_key)?;
+            }
             super::keep_thread_under_coordinator(
                 repository,
                 &thread_key.0,
@@ -491,6 +547,7 @@ pub fn handle_coordinator_endpoint(
                 auto_attach_thread_work_item(
                     db,
                     &coordinator_key,
+                    None,
                     &thread_key,
                     &thread_title,
                     &task,
@@ -559,8 +616,23 @@ pub fn handle_coordinator_endpoint(
             };
             let close_session =
                 resolved && params.get("closeSession").and_then(Value::as_bool) == Some(true);
+            let mut stopped_threads = Vec::new();
             if close_session {
                 refuse_closing_unfinished(repository, &thread)?;
+                let running = running_threads_views(db, repository, &thread_key)?;
+                if !running.is_empty() {
+                    if params.get("force").and_then(Value::as_bool) != Some(true) {
+                        return Err(DomainStateError {
+                            code: "coordinatorThreadsRunning",
+                            message: format!(
+                                "It is a coordinator with {} running: {}. Its session was not closed, because closing it stops them. Wait for them, pass --keep-open to only mark it done, or --force to stop them too.",
+                                running_threads_count(running.len()),
+                                running_threads_names(&running)
+                            ),
+                        });
+                    }
+                    stopped_threads = running;
+                }
             }
             let held = (!resolved && thread.is_resolved())
                 .then(|| held_reply(repository, &thread))
@@ -578,8 +650,21 @@ pub fn handle_coordinator_endpoint(
                 .ok_or_else(|| DomainStateError::not_found("The thread disappeared."))?;
             let view = thread_view(repository, &thread)?;
             Ok(CoordinatorEndpointOutput {
-                result: json!({ "changed": changed, "thread": view }),
+                result: json!({ "changed": changed, "thread": view, "stoppedThreads": stopped_threads }),
                 changed_sessions: vec![thread_key],
+            })
+        }
+        super::task_wait::ENDPOINT => {
+            let key = required_ids(params, "projectId", "sessionId")?;
+            let result = super::task_wait::handle(repository, &key, params)?;
+            let changed_sessions = if params.get("op").and_then(Value::as_str) == Some("poll") {
+                vec![]
+            } else {
+                vec![key]
+            };
+            Ok(CoordinatorEndpointOutput {
+                result,
+                changed_sessions,
             })
         }
         "/api/renameCoordinatorThread" => {
@@ -601,6 +686,14 @@ pub fn handle_coordinator_endpoint(
             result: super::remote_relay::read_remote_thread_wait(repository, params)?,
             changed_sessions: Vec::new(),
         }),
+        super::remote_relay::REPOINT_REMOTE_THREAD_ENDPOINT => {
+            let (result, changed_session) =
+                super::remote_relay::repoint_remote_thread(repository, params)?;
+            Ok(CoordinatorEndpointOutput {
+                result,
+                changed_sessions: changed_session.into_iter().collect(),
+            })
+        }
         _ => Err(DomainStateError::not_found(format!(
             "{endpoint_path} is not a coordinator endpoint."
         ))),
@@ -685,6 +778,70 @@ fn refuse_closing_unfinished(
         )),
         _ => Ok(()),
     }
+}
+
+/// The running threads of a coordinator (`running_threads_under`), as short rows the CLI and the
+/// refusal name: an empty list for a session that is no coordinator.
+fn running_threads_views(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    coordinator: &SessionKey,
+) -> Result<Vec<Value>, DomainStateError> {
+    if read_coordinator(db, &coordinator.0, &coordinator.1)?.is_none() {
+        return Ok(Vec::new());
+    }
+    let now = now_iso();
+    super::close::running_threads_under(db, repository, coordinator)?
+        .iter()
+        .map(|thread| {
+            let session = repository.get_session(&thread.project_id, &thread.session_id)?;
+            let progress = ThreadProgress {
+                resolved: false,
+                ..ThreadProgress::of(thread)
+            };
+            let state = super::live::classify_thread_live(session.as_ref(), progress, &now);
+            Ok(json!({
+                "globalRef": create_global_session_ref(repository.server_id.as_str(), &thread.project_id, &thread.session_id),
+                "projectId": thread.project_id,
+                "sessionId": thread.session_id,
+                "title": session.as_ref().map(session_title_of).unwrap_or_default(),
+                "state": state.as_str(),
+            }))
+        })
+        .collect()
+}
+
+/// "1 thread" / "3 threads".
+pub fn running_threads_count(count: usize) -> String {
+    if count == 1 {
+        "1 thread".to_string()
+    } else {
+        format!("{count} threads")
+    }
+}
+
+/// The running threads by title and ref, for a refusal or the `--force` report.
+pub fn running_threads_names(threads: &[Value]) -> String {
+    let names = threads
+        .iter()
+        .filter(|thread| !thread["globalRef"].as_str().unwrap_or_default().is_empty())
+        .map(|thread| {
+            let reference = thread["globalRef"].as_str().unwrap_or_default();
+            match thread["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                Some(title) => format!("\"{title}\" ({reference})"),
+                None => reference.to_string(),
+            }
+        })
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        // A computer on an older Ghostex counts them without names (ghostex_cli/coordinator/threads.rs).
+        return "their names need a newer Ghostex on that computer".to_string();
+    }
+    names.join(", ")
 }
 
 /// Whether a thread classified as `Working` has actually finished its newest turn and is only
@@ -799,7 +956,7 @@ fn resolve_coordinator(
 }
 
 #[derive(Default)]
-struct MemoryUpdateInfo {
+pub(super) struct MemoryUpdateInfo {
     saved_number: Option<usize>,
     replaced_notes: Vec<Value>,
     overlapping_notes: Vec<Value>,
@@ -1051,7 +1208,7 @@ fn find_overlapping_notes(
     matches.into_iter().take(5).map(|(_, _, v)| v).collect()
 }
 
-fn apply_update(
+pub(super) fn apply_update(
     coordinator: &mut CoordinatorRecord,
     params: &Map<String, Value>,
 ) -> Result<MemoryUpdateInfo, DomainStateError> {
@@ -1251,6 +1408,12 @@ pub fn thread_view(
                 view["waitingFor"] = json!(prompt.summary);
             }
         }
+        if matches!(state, ThreadState::Working | ThreadState::Finished) {
+            if let Some(wait) = super::task_wait::detail(&thread.project_id, &thread.session_id) {
+                view["taskWait"] = json!(wait);
+                return Ok(view);
+            }
+        }
         // Times to judge a long step by (issue #427): when this working stint began, when its
         // transcript or screen last changed, and whether it has been quiet long enough to report.
         if state == ThreadState::Working {
@@ -1304,6 +1467,14 @@ pub fn coordinator_view(
     threads.sort_by_key(|thread| order(thread["state"].as_str().unwrap_or_default()));
     let playbook_notice =
         super::playbook::playbook_status_notice(db, repository, &coordinator.key())?;
+    let paths = crate::paths::get_gxserver_paths(None);
+    let mut custom = super::customize::resolve_customization(
+        db,
+        repository,
+        &paths,
+        Some(&coordinator.project_id),
+    );
+    super::control::config(db, &coordinator.key())?.customize(&mut custom);
     Ok(json!({
         "coordinator": {
             "globalRef": create_global_session_ref(repository.server_id.as_str(), &coordinator.project_id, &coordinator.session_id),
@@ -1314,7 +1485,15 @@ pub fn coordinator_view(
             "goal": coordinator.goal,
             "instructions": coordinator.instructions,
             "memory": coordinator.memory_value(),
+            "standingRules": super::standing_rules::read_standing_rules(db, &coordinator.key()),
             "createdAt": coordinator.created_at,
+            "version": super::v2_rollout::coordinator_release(db, &coordinator.key()).to_string(),
+            "customization": {
+                "mode": custom.mode.as_str(),
+                "workerRules": custom.worker_rules,
+                "workItems": custom.work_items,
+                "inboxAndPages": custom.inbox_and_pages,
+            },
         },
         "threads": threads,
         "playbookNotice": playbook_notice,
@@ -1402,7 +1581,13 @@ fn handle_worker_work_request(
             work["workerScoped"] = json!(true);
             Ok(work)
         }
-        "show" | "now" | "step" | "ask" | "wait" | "done" => {
+        "show" | "now" | "step" | "ask" | "wait" | "done" | "settle" => {
+            if op == "settle" && raw_params.get("withdraw").and_then(Value::as_bool) != Some(true) {
+                return Err(DomainStateError {
+                    code: "forbidden",
+                    message: "Worker threads can withdraw asks on their own attached item (`--withdraw`), not mark user tasks done (`--done`).".to_string(),
+                });
+            }
             let explicit_ref = text(raw_params, "item");
             let target = if let Some(ref raw_ref) = explicit_ref {
                 let number = super::work::item_number_of(raw_ref).ok_or_else(|| {
@@ -1449,6 +1634,7 @@ fn handle_worker_work_request(
             params.insert("item".into(), json!(target_ref));
             params.remove("byUser");
             params.remove("fromThread");
+            params.remove("fromNeedsYou");
             params.remove("byThread");
             if op == "ask" {
                 params.insert(
@@ -1469,7 +1655,7 @@ fn handle_worker_work_request(
                         &thread_key,
                     ) {
                         return Err(DomainStateError::bad_request(format!(
-                            "This thread still has an unshown Live page in Being built (\"{page_title}\"). Publish it first with `ghostex show <file.html>` (it routes straight to the user's Inbox), then run `item done` — or pass `--no-page` if this task is draft-only."
+                            "This thread still has an unshown Live page in In progress (\"{page_title}\"). Publish it first with `ghostex show <file.html>` (it routes straight to the user's Inbox), then run `item done` — or pass `--no-page` if this task is draft-only."
                         ).replace('\u{2014}', "-")));
                     }
                 }
@@ -1546,6 +1732,16 @@ fn handle_worker_work_request(
                             ),
                         );
                     }
+                    "settle" => {
+                        let tag = text(raw_params, "ask").unwrap_or_default();
+                        super::digest::record_coordinator_digest(
+                            db,
+                            &coordinator,
+                            &format!(
+                                "Thread \"{thread_title}\" withdrew {tag} on {target_ref}"
+                            ),
+                        );
+                    }
                     "done" => {
                         let summary = text(raw_params, "text").unwrap_or_default();
                         let landed = result["landed"].as_str().unwrap_or("none").to_string();
@@ -1579,18 +1775,20 @@ fn handle_worker_work_request(
         other => Err(DomainStateError {
             code: "forbidden",
             message: format!(
-                "Worker threads can only run list, show, now, step, ask, wait, or done on their own attached item (not `{other}`)."
+                "Worker threads can only run list, show, now, step, ask (or ask --withdraw), wait, or done on their own attached item (not `{other}`)."
             ),
         }),
     }
 }
 
-/// Auto-attaches a newly started coordinator thread to `--item W<n>` or creates a fresh `moving`
-/// work item for it, linking any `--link` / GitHub issue & PR URLs and `--from` / newest unlinked
-/// user request `R<n>`. Returns the resulting `W<n>` reference on success.
-fn auto_attach_thread_work_item(
+/// Auto-attaches a newly started local or remote coordinator thread to `--item W<n>` or creates
+/// (or reuses a matching `Later` item for) a fresh `moving` work item, linking `--link` / GitHub
+/// issue & PR URLs, `--from` / newest unlinked `R<n>`, and optional `--parent`, `--target`, and
+/// `--done-when`. Returns the resulting `W<n>` reference on success.
+pub(super) fn auto_attach_thread_work_item(
     db: &Connection,
     coordinator: &SessionKey,
+    remote_server_id: Option<&str>,
     thread_key: &SessionKey,
     thread_title: &str,
     task: &str,
@@ -1613,13 +1811,34 @@ fn auto_attach_thread_work_item(
             links.push(url);
         }
     }
+    let parent_ref = text(raw_params, "parent");
+    let target_val = text(raw_params, "target");
+    let done_when_val = text(raw_params, "doneWhen");
+    let put_thread = |p: &mut Map<String, Value>| {
+        if let Some(srv) = remote_server_id.filter(|s| !s.trim().is_empty()) {
+            p.insert("threadServerId".into(), json!(srv));
+        }
+        p.insert("threadProjectId".into(), json!(thread_key.0));
+        p.insert("threadSessionId".into(), json!(thread_key.1));
+    };
+    let put_outcome = |p: &mut Map<String, Value>| {
+        if let Some(ref parent) = parent_ref {
+            p.insert("parent".into(), json!(parent));
+        }
+        if let Some(ref target) = target_val {
+            p.insert("target".into(), json!(target));
+        }
+        if let Some(ref dw) = done_when_val {
+            p.insert("doneWhen".into(), json!(dw));
+        }
+    };
     // Attach to an explicit `--item W<n>` when provided.
     if let Some(explicit_item) = text(raw_params, "item") {
         let mut p = Map::new();
         p.insert("op".into(), json!("edit"));
         p.insert("item".into(), json!(explicit_item));
-        p.insert("threadProjectId".into(), json!(thread_key.0));
-        p.insert("threadSessionId".into(), json!(thread_key.1));
+        put_thread(&mut p);
+        put_outcome(&mut p);
         if !links.is_empty() {
             p.insert("links".into(), json!(links));
         }
@@ -1636,11 +1855,19 @@ fn auto_attach_thread_work_item(
     if let Some(found) = existing.iter().find(|item| {
         item.dropped_at.is_none()
             && item.finished_at.is_none()
-            && item.has_thread(&thread_key.0, &thread_key.1)
+            && match remote_server_id.filter(|s| !s.trim().is_empty()) {
+                Some(srv) => item.threads.iter().any(|t| {
+                    t.server_id.eq_ignore_ascii_case(srv)
+                        && t.project_id == thread_key.0
+                        && t.session_id == thread_key.1
+                }),
+                None => item.has_thread(&thread_key.0, &thread_key.1),
+            }
     }) {
         return Some(found.reference());
     }
-    // Otherwise create a new `moving` work item titled after the thread.
+    // Otherwise create (or reuse a matching open Later item for) a `moving` work item titled
+    // after the thread.
     let title = {
         let t = thread_title.trim();
         if t.is_empty() {
@@ -1668,6 +1895,46 @@ fn auto_attach_thread_work_item(
             _ => {}
         }
     }
+    // CDXC:Coordinators 2026-12-12 DECISION (Q1102 `smart-match-auto-close`, Q1104
+    // `reuse-later-on-start`):
+    // When `start-thread` has no explicit `--item W<n>`, check open threadless `Later` items for
+    // a high-confidence match (shared GitHub issue/PR or strong title match) and reuse it instead
+    // of minting a duplicate `W<n>` that leaves the older Later twin open forever.
+    if let Some(matched_later) =
+        super::later_hygiene::find_reusable_later_for_thread(&existing, &title, task, &links)
+    {
+        let matched_ref = matched_later.reference();
+        let mut p = Map::new();
+        p.insert("op".into(), json!("edit"));
+        p.insert("item".into(), json!(matched_ref.clone()));
+        put_thread(&mut p);
+        put_outcome(&mut p);
+        if !links.is_empty() {
+            p.insert("links".into(), json!(links));
+        }
+        if let Ok((edited, _)) =
+            super::work::handle_work_request(db, coordinator, &threads, &p, 0, &Default::default())
+        {
+            if !from_refs.is_empty() {
+                let mut lp = Map::new();
+                lp.insert("op".into(), json!("link"));
+                lp.insert("item".into(), json!(matched_ref.clone()));
+                lp.insert("from".into(), json!(from_refs));
+                let _ = super::work::handle_work_request(
+                    db,
+                    coordinator,
+                    &threads,
+                    &lp,
+                    0,
+                    &Default::default(),
+                );
+            }
+            return edited["ref"]
+                .as_str()
+                .map(str::to_string)
+                .or(Some(matched_ref));
+        }
+    }
     if from_refs.is_empty() {
         let unlinked = super::work_requests::unlinked_user_requests(db, coordinator, &existing);
         if let Some(latest) = unlinked.last() {
@@ -1677,8 +1944,8 @@ fn auto_attach_thread_work_item(
     let mut p = Map::new();
     p.insert("op".into(), json!("add"));
     p.insert("title".into(), json!(title));
-    p.insert("threadProjectId".into(), json!(thread_key.0));
-    p.insert("threadSessionId".into(), json!(thread_key.1));
+    put_thread(&mut p);
+    put_outcome(&mut p);
     if !links.is_empty() {
         p.insert("links".into(), json!(links));
     }

@@ -169,12 +169,14 @@ pub fn toggle(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     else {
         return Vec::new();
     };
+    let before = entry.restart.clone();
     entry.restart = Some(ModeRestart {
         pending: enabled,
         ..ModeRestart::default()
     });
     state.core.request_publish();
     let request_id = state.core.allocate_request_id();
+    state.menus.mode_restart_request = Some((request_id, mode.clone(), before));
     vec![Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::RestartSessionInMode,
@@ -239,4 +241,48 @@ pub fn restart_now(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         method,
         params: Box::new(params),
     }]
+}
+
+/// gxserver answered the switch's move: the row takes the restart as gxserver now holds it
+/// (`restart`), and a refusal puts it back as it was, saying why (CDXC:SessionChat 2026-12-11 in
+/// server/src/session_chat_chrome_switch.rs `answer`). An older gxserver answers only `pending`.
+pub fn settled(state: &mut ChatState, request_id: u64, outcome: &crate::wire::RpcOutcome) {
+    let Some((asked, mode, before)) = state.menus.mode_restart_request.take() else {
+        return;
+    };
+    if asked != request_id {
+        state.menus.mode_restart_request = Some((asked, mode, before));
+        return;
+    }
+    let Some(entry) = state
+        .session
+        .unavailable_modes
+        .iter_mut()
+        .find(|entry| entry.value == mode && entry.restart.is_some())
+    else {
+        return;
+    };
+    match outcome {
+        crate::wire::RpcOutcome::Ok { result } => {
+            if let Some(held) = result
+                .get("restart")
+                .and_then(|value| serde_json::from_value::<ModeRestart>(value.clone()).ok())
+            {
+                entry.restart = Some(held);
+            } else if result.get("pending").and_then(Value::as_bool) == Some(false) {
+                if let Some(restart) = entry.restart.as_mut() {
+                    restart.pending = false;
+                }
+            } else {
+                return;
+            }
+        }
+        crate::wire::RpcOutcome::Err { message, .. } => {
+            entry.restart = Some(ModeRestart {
+                failed: Some(message.clone()).filter(|why| !why.trim().is_empty()),
+                ..before.unwrap_or_default()
+            });
+        }
+    }
+    state.core.request_publish();
 }

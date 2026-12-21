@@ -72,11 +72,44 @@ pub const VIEW_SCOPED_HOTKEY_IDS: &[&str] = &[
     "inboxPreviousItem",
     "inboxOpenItem",
     "inboxSnooze",
+    "inboxReply",
+    "inboxOpenLink",
+    "inboxMarkRead",
+    // Active only while Catch up's card shows.
+    "catchUpLater",
+    "catchUpRead",
+    "catchUpOpenLink",
+    "catchUpReply",
+    "catchUpDetails",
+    "catchUpUndo",
+    "replyAddToPrompt",
+    "replySend",
     // Active only while a switch-request toast is on screen, so Cmd+Shift+J still focuses the
     // sidebar whenever no switch-request toast is visible.
     "acceptSwitchRequestToast",
     "openSwitchRequestExternal",
 ];
+
+pub fn is_reply_hotkey(id: &str) -> bool {
+    matches!(id, "replyAddToPrompt" | "replySend")
+}
+
+/// Plain Enter is safe inside Reply only. Leave Shift+Enter for newlines, Escape for
+/// dismissal, and unmodified typing keys for editing. Never relax the global key filter.
+pub fn reply_keystroke(chord: &str, platform: Platform) -> Option<String> {
+    if chord.eq_ignore_ascii_case("enter") || chord.eq_ignore_ascii_case("return") {
+        return Some("enter".into());
+    }
+    let key = crate::hotkey_keystroke(chord, platform)?;
+    if key.ends_with("escape")
+        || key == "shift-enter"
+        || key.contains(char::is_whitespace)
+        || (platform == Platform::MacOs && key == "cmd-k")
+    {
+        return None;
+    }
+    Some(key)
+}
 
 /// The settings key that holds the Terminal focused bindings, the way `hotkeys` holds the normal
 /// ones (id to chord, `""` for one the user cleared).

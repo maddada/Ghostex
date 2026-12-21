@@ -29,8 +29,13 @@ Review round 2 (R2-3): on a computer without the app, the first owner key went i
 CDXC:Security 2026-11-16 FIX:
 Review round 3 (R3-2): the cap of three waiting "act as you" requests could be filled by any token-file holder, so the app's own request was refused here or on a connected computer. Now a request that carries this start's one-time value (this computer's app) is never capped or pushed out; any other new request pushes out the oldest waiting one that isn't the app's (as replaced, so its asker may ask again); and the token file makes at most `OWNER_KEY_REQUESTS_PER_HOUR` new ones an hour. Past that it is refused with plain words, which the asking app shows, and the security log notes it once an hour.
 */
-/// New "act as you" requests the token file may make in an hour (review round 3, R3-2).
-pub const OWNER_KEY_REQUESTS_PER_HOUR: usize = 12;
+/// New "act as you" requests the token file may make in a 15-minute window
+/// (CDXC:Security 2026-12-17, Q1837: tightened from 12/hour to 3/15 min alongside 4-char PINs).
+pub const OWNER_KEY_REQUESTS_PER_WINDOW: usize = 3;
+/// Window (and post-denial lockout duration) for owner-key requests: 15 minutes.
+pub const OWNER_KEY_REQUEST_WINDOW_MS: u64 = 15 * 60 * 1000;
+/// Denials within [`OWNER_KEY_REQUEST_WINDOW_MS`] that trigger a 15-minute lockout.
+pub const OWNER_KEY_DENIAL_LOCKOUT_THRESHOLD: usize = 3;
 
 /// Compares two hashes without stopping at the first difference.
 fn same_bytes(left: &[u8], right: &[u8]) -> bool {
@@ -77,14 +82,48 @@ Review M2 of the owner-only door: the session the app opens for the door was a f
 /// How long a door session works before the app opens another.
 pub const DOOR_SESSION_TTL_MS: u64 = 12 * 60 * 60 * 1000;
 /// The only routes a door session opens (review M2 above): pairing codes, approvals and paired
-/// devices, and the signed ask that has another computer connect back here.
+/// devices, the signed ask that has another computer connect back here, and Settings > Connectors'
+/// owner-only Executor and rule changes (`OWNER_ONLY` in
+/// `server/src/connectors/owner_only.rs`).
+///
+/// CDXC:Connectors 2026-12-08 FIX:
+/// Every owner session opened by the desktop app is a door session (`open_owner_session` in
+/// `server/src/security/owner.rs`), which `route_http` resolves only for routes listed here. The
+/// 2026-11-27 owner-only check on Connectors (`OWNER_ONLY` in `route_http/connectors.rs`) and
+/// `is_door_call` in the desktop app sent the app's door session on these five routes without
+/// listing them here, so gxserver answered 401 and refused every desktop user.
 pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/remotePairingCode",
     "/api/pairedDevices",
     "/api/removePairedDevice",
     "/api/signComputerConnectBack",
+    "/api/signManagerEnroll",
+    // The owner has this computer connect to another (CDXC:RemotePairing 2026-12-17 in
+    // remote_access/connect_back.rs).
+    crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT,
     // The owner's same-click Approve of a server link's way back (remote_access/server_link_back.rs).
     crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT,
+    // The desktop answers "Allow screen control?" with its door session (is_door_call).
+    crate::remote_screen::REMOTE_SCREEN_APPROVE_ENDPOINT,
+    // Settings > Connectors: Executor CLI install/sign-in/sign-out/cleanup, connector rules and
+    // adding a remote MCP server (`OWNER_ONLY` in server/src/server/route_http/connectors.rs).
+    "/api/executorSetup",
+    "/api/installExecutorCli",
+    "/api/signInExecutorCli",
+    "/api/signOutExecutorCli",
+    "/api/removeOldExecutor",
+    "/api/setConnectorRule",
+    "/api/setConnectorsMainComputer",
+    "/api/addConnectorServer",
+    "/api/addServerToClaudeLogin",
+    // Removing a connection or a sign-in (connectors/owner_only.rs).
+    "/api/removeConnectorServer",
+    "/api/disconnectComposioApp",
+    "/api/signOutComposio",
+    "/api/signOutConnectorCli",
+    // GBot Settings: another computer, computer use and an approval level above ask are yours
+    // alone (CDXC:GBots 2026-12-11 at `Asker::of` in server/src/gbots/endpoint.rs).
+    crate::gbots::GBOTS_ENDPOINT,
     super::APPROVALS_LIST_ENDPOINT,
     super::APPROVALS_READ_ENDPOINT,
     super::APPROVALS_APPROVE_ENDPOINT,
@@ -156,12 +195,16 @@ impl SecurityState {
             Some(Sha256::digest(secret.trim().as_bytes()).to_vec());
     }
 
+    /*
+    CDXC:Security 2026-12-11 FIX:
+    GitHub #1571: a phone paired before this computer's app enrolled its key, then its app was uninstalled. The remembered `ownerDevice` kept the first key shut although no phone was left, so the app's key waited for an Approve on a phone that was gone, and nobody could approve anything here again without the manual reset in Help. The first key now goes by what is here now: no owner key and no paired phone (`phones_paired`, the loaded device tokens). `ownerDevice` still stays remembered, so the token file alone keeps no door back; only the app with this start's one-time value gets in.
+    */
     /// Whether the token file may add an owner key without a card now (review round 2, R2-3
-    /// below): only while this computer has no owner key and no paired phone, and only with the
-    /// one-time value the app handed gxserver as it started it, which this spends.
-    pub fn take_first_key(&self, presented: Option<&str>) -> bool {
+    /// below): only while this computer has no owner key and no paired phone (`phones_paired`),
+    /// and only with the one-time value the app handed gxserver as it started it, which this spends.
+    pub fn take_first_key(&self, presented: Option<&str>, phones_paired: bool) -> bool {
         use sha2::{Digest, Sha256};
-        if self.has_owner_device() {
+        if phones_paired || !self.owner_keys.list().is_empty() {
             return false;
         }
         let Some(presented) = presented.map(str::trim).filter(|value| !value.is_empty()) else {
@@ -195,19 +238,40 @@ impl SecurityState {
             .is_some_and(|hash| same_bytes(hash, &Sha256::digest(presented.as_bytes())))
     }
 
-    /// Notes a new "act as you" request from the token file; `false` when the hour's cap
-    /// (`OWNER_KEY_REQUESTS_PER_HOUR`) is reached, so it isn't made.
+    /// Notes a new "act as you" request from the token file; `false` when locked out or when the
+    /// 15-minute cap ([`OWNER_KEY_REQUESTS_PER_WINDOW`]) is reached, so it isn't made.
     pub fn note_owner_key_request(&self, now_ms: u64) -> bool {
+        if now_ms < self.window(&self.owner_key_locked_until) {
+            return false;
+        }
         let mut recent = self
             .owner_key_requests
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        recent.retain(|at| at + 60 * 60 * 1000 > now_ms);
-        if recent.len() >= OWNER_KEY_REQUESTS_PER_HOUR {
+        recent.retain(|at| at + OWNER_KEY_REQUEST_WINDOW_MS > now_ms);
+        if recent.len() >= OWNER_KEY_REQUESTS_PER_WINDOW {
             return false;
         }
         recent.push(now_ms);
         true
+    }
+
+    /// Notes an owner-key request denial; 3 denials within 15 minutes trigger a 15-minute lockout
+    /// (CDXC:Security 2026-12-17, Q1837).
+    pub fn note_owner_key_denial(&self, now_ms: u64) {
+        let mut denials = self
+            .owner_key_denials
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        denials.retain(|at| at + OWNER_KEY_REQUEST_WINDOW_MS > now_ms);
+        denials.push(now_ms);
+        if denials.len() >= OWNER_KEY_DENIAL_LOCKOUT_THRESHOLD {
+            self.set_window(
+                &self.owner_key_locked_until,
+                now_ms + OWNER_KEY_REQUEST_WINDOW_MS,
+            );
+            denials.clear();
+        }
     }
 
     /// The app's own "act as you" request here (it carried this start's value): never pushed out.

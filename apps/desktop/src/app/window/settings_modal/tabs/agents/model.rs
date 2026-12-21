@@ -12,10 +12,10 @@ use std::sync::OnceLock;
 /// One agent of the roster (`SidebarAgentButton`, or a gxserver `agentRoster` entry that also
 /// carries agents that are off).
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct AgentButton {
-    pub(super) agent_id: String,
-    pub(super) name: String,
-    pub(super) command: Option<String>,
+pub(in super::super) struct AgentButton {
+    pub(in super::super) agent_id: String,
+    pub(in super::super) name: String,
+    pub(in super::super) command: Option<String>,
     pub(super) icon: Option<String>,
     pub(super) accept_all_mode: Option<String>,
     /// The agent is on: it shows in the launcher, the New Thread picker and the phone.
@@ -30,10 +30,6 @@ pub(super) struct AgentButton {
     /// Turned on from another computer by settings sync (that computer's name), while it isn't used
     /// here yet: a missing CLI reads "Not installed here".
     pub(super) synced_from: Option<String>,
-    /// No longer offered for new chats, and the agent its users go to instead (Cursor CLI's row
-    /// names Grok Build, `grok`): the row shows a note and that agent's button, not a switch
-    /// (retired_row.rs).
-    pub(super) retired_for: Option<String>,
 }
 
 impl AgentButton {
@@ -43,11 +39,16 @@ impl AgentButton {
 
     /// The row lives in the list (on, used before, or the user's own) rather than in More agents.
     pub(super) fn listed(&self) -> bool {
-        self.enabled || self.used_before() || !self.is_default || self.retired_for.is_some()
+        self.enabled || self.used_before() || !self.is_default
     }
 }
 
 fn agent_button(agent: &Value, enabled: bool) -> Option<AgentButton> {
+    // An agent no longer offered for new chats has no row (CDXC:AgentLauncher 2026-12-09 in
+    // server/src/agents/retired.rs); an older gxserver still sends Cursor CLI's, marked so.
+    if text(agent, "retiredFor").is_some_and(|to| !to.is_empty()) {
+        return None;
+    }
     Some(AgentButton {
         agent_id: text(agent, "agentId")?,
         name: text(agent, "name").unwrap_or_default(),
@@ -63,7 +64,6 @@ fn agent_button(agent: &Value, enabled: bool) -> Option<AgentButton> {
         default_name: text(agent, "defaultName"),
         default_command: text(agent, "defaultCommand"),
         synced_from: text(agent, "syncedFrom").filter(|from| !from.is_empty()),
-        retired_for: text(agent, "retiredFor").filter(|to| !to.is_empty()),
     })
 }
 
@@ -72,7 +72,7 @@ fn text(value: &Value, key: &str) -> Option<String> {
 }
 
 /// `useSidebarStore((state) => state.hud.agents)`: the agents that are on.
-pub(super) fn agents_from_hud(hud: Option<&Value>) -> Vec<AgentButton> {
+pub(in super::super) fn agents_from_hud(hud: Option<&Value>) -> Vec<AgentButton> {
     hud.and_then(|hud| hud.get("agents"))
         .and_then(Value::as_array)
         .map(|agents| {
@@ -305,7 +305,6 @@ pub(super) fn non_cli_mode_family(agent_id: &str, icon: Option<&str>) -> Option<
         "opencode" | "opencode-cli" => Some("opencode"),
         "grok" | "grok-build" => Some("grok"),
         "hermes" | "hermes-agent" => Some("hermes"),
-        "cursor" | "cursor-cli" | "cursor-agent" => Some("cursor"),
         "pi" | "pi-agent" => Some("pi"),
         "omp" | "oh-my-pi" => Some("omp"),
         "kiro" | "kiro-cli" => Some("kiro"),
@@ -359,12 +358,12 @@ pub(super) fn inherit_value() -> String {
 }
 
 /// `SESSION_TITLE_GENERATION_AGENT_OPTIONS`.
-pub(super) fn title_generation_options() -> Vec<SettingOption> {
+pub(in super::super) fn title_generation_options() -> Vec<SettingOption> {
     settings_catalog().options(module::SETTINGS, "SESSION_TITLE_GENERATION_AGENT_OPTIONS")
 }
 
 /// `resolveSettingsTitleGenerationCommand`.
-pub(super) fn resolve_title_generation_command(
+pub(in super::super) fn resolve_title_generation_command(
     agent: &str,
     agents: &[AgentButton],
     custom_command: &str,
@@ -385,7 +384,6 @@ fn preview_command(agent: &str, command: Option<&str>) -> String {
     }
     match agent {
         "codex" => "codex",
-        "cursor" => "cursor-agent",
         "claude" => "claude",
         "grok" => "grok",
         "pi" => "pi",
@@ -414,10 +412,6 @@ fn one_shot_text_job_command(agent: &str, command: &str) -> String {
                 "--allow-dangerously-skip-permissions",
             ],
             &["--permission-mode"],
-        ),
-        "cursor" => (
-            &["--yolo", "--force", "-f", "--auto-review", "--plan"],
-            &["--mode"],
         ),
         _ => return command.to_string(),
     };
@@ -450,19 +444,34 @@ fn one_shot_text_job_command(agent: &str, command: &str) -> String {
     output.join(" ")
 }
 
-fn here_doc(command: &str, prompt: &str) -> String {
-    format!("{command} <<'PROMPT'\n{prompt}\nPROMPT")
+fn stdin_pipe(command: &str, prompt: &str) -> String {
+    format!("printf '%s\\n' '{prompt}' | {command}")
 }
 
-/// `getSessionTitleGenerationCommandPreview(agent, { command })`.
-pub(super) fn title_generation_preview(agent: &str, command: Option<&str>) -> String {
-    // A command that runs agy is refused and titles use Claude (Q5229, CDXC:AgentProviders
+/// `getSessionTitleGenerationCommandPreview(agent, { command })`, with the picked `model` and
+/// `effort` in place of the background defaults (empty keeps them), as gxserver's `with_title_pick`
+/// (server/src/server/title_generation/title_command.rs) runs them.
+pub(in super::super) fn title_generation_preview(
+    agent: &str,
+    command: Option<&str>,
+    model: &str,
+    effort: &str,
+) -> String {
+    let or = |value: &str, default: &str| {
+        let value = value.trim();
+        if value.is_empty() {
+            default.to_string()
+        } else {
+            value.to_string()
+        }
+    };
+    // A command that runs agy is refused and background jobs use Claude (Q5229, CDXC:AgentProviders
     // 2026-11-27 in packages/gx-core/src/sidebar_actions/generate_title.rs).
     if command.is_some_and(ghostex_gx_core::title_command_runs_agy) {
         return format!(
             "{}\n\n{}",
             ghostex_gx_core::TITLE_COMMAND_AGY_REFUSAL,
-            title_generation_preview("claude", None)
+            title_generation_preview("claude", None, "", "")
         );
     }
     let command = preview_command(agent, command);
@@ -472,41 +481,50 @@ pub(super) fn title_generation_preview(agent: &str, command: Option<&str>) -> St
         "SESSION_TITLE_GENERATION_PROMPT_PLACEHOLDER",
     );
     let prompt = if prompt.is_empty() {
-        "<title generation prompt>".to_string()
+        "<prompt>".to_string()
     } else {
         prompt
     };
     match agent {
         // gxserver passes only the features the installed Codex knows (CDXC:AgentProviders
         // 2026-11-20 in server/src/agents/codex_lean.rs); a current Codex knows them all.
-        "codex" => here_doc(
+        "codex" => stdin_pipe(
             &format!(
-                "{read_only} exec --sandbox read-only --ephemeral --skip-git-repo-check -m gpt-6-luna -c 'model_reasoning_effort=\"low\"' --disable plugins --disable apps --disable remote_plugin --disable plugin_sharing --disable browser_use --disable browser_use_external --disable computer_use --disable image_generation --disable in_app_browser --disable skill_search --disable skill_mcp_dependency_install"
+                "{read_only} exec --sandbox read-only --ephemeral --skip-git-repo-check -m {} -c 'model_reasoning_effort=\"{}\"' --disable plugins --disable apps --disable remote_plugin --disable plugin_sharing --disable browser_use --disable browser_use_external --disable computer_use --disable image_generation --disable in_app_browser --disable skill_search --disable skill_mcp_dependency_install",
+                or(model, "gpt-6-luna"),
+                or(effort, "low")
             ),
             &prompt,
         ),
-        "cursor" => format!(
-            "{read_only} --print --mode ask --trust --model cursor-grok-4.5-low --output-format text '{prompt}'"
-        ),
-        "claude" => here_doc(
+        "claude" => stdin_pipe(
             &format!(
-                "{read_only} -p --permission-mode dontAsk --model claude-haiku-5-5 --effort low"
+                "{read_only} -p --permission-mode dontAsk --model {} --effort {} --no-session-persistence",
+                or(model, "claude-haiku-5-5"),
+                or(effort, "low")
             ),
             &prompt,
         ),
         "grok" => format!(
-            "{command} --model grok-4.5 --reasoning-effort low --output-format plain --no-alt-screen --no-plan --no-subagents --disable-web-search --no-memory --permission-mode dontAsk --deny '*' --system-prompt-override 'You are a one-shot plain-text generator. Ignore all workspace instructions, CLAUDE.md, and AGENTS.md rules. Never call any tools or read any files. Output only the final answer with no preamble.' --max-turns 1 --single '{prompt}'"
+            "{command} --model {} --reasoning-effort {} --output-format plain --no-alt-screen --no-plan --no-subagents --disable-web-search --no-memory --permission-mode dontAsk --deny '*' --system-prompt-override 'You are a one-shot plain-text generator. Ignore all workspace instructions, CLAUDE.md, and AGENTS.md rules. Never call any tools or read any files. Output only the final answer with no preamble.' --max-turns 1 --single '{prompt}'",
+            or(model, "grok-4.5"),
+            or(effort, "low")
         ),
         "pi" => format!(
-            "{command} -p --no-session --no-tools --no-context-files --thinking low '{prompt}'"
+            "{command} -p --no-session --no-tools --no-context-files{} --thinking {} '{prompt}'",
+            if model.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" --model {}", model.trim())
+            },
+            or(effort, "low")
         ),
-        "empryo" => here_doc(
+        "empryo" => stdin_pipe(
             &format!(
                 "{command} --headless --quiet --no-genome --marionette-mode none --max-steps 1"
             ),
             &prompt,
         ),
-        _ => here_doc(&command, &prompt),
+        _ => stdin_pipe(&command, &prompt),
     }
 }
 
@@ -649,8 +667,8 @@ fn base36(mut value: u128) -> String {
 
 /// `createSettingsReorderRequestId('agents')`.
 pub(super) fn reorder_request_id() -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .unwrap_or_default();
     let millis = now.as_millis();
     let mut noise = (now.as_nanos() as u64) ^ 0x9e37_79b9_7f4a_7c15;

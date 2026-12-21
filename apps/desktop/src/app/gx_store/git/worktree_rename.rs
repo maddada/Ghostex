@@ -58,7 +58,7 @@ impl GhostexGpuiApp {
             return self.git_toast(
                 GitToastLevel::Warning,
                 "Parent project unavailable",
-                ToastOptions::described("The worktree's parent project is not registered."),
+                ToastOptions::described("Add the main project to the sidebar first."),
                 cx,
             );
         };

@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
-    AgentChoices, AgentboxLocation, HeaderCommand, HoverAction, LauncherAgent, MenuHost,
-    MenuOpenTarget, SidebarMenus,
+    AgentChoices, AgentboxLocation, HeaderCommand, HoverAction, LauncherAgent, MachineLauncher,
+    MenuHost, MenuOpenTarget, SidebarMenus,
 };
 use serde_json::Value;
 
@@ -29,23 +29,50 @@ use crate::app::helpers::{
     gpui_visible_open_targets_from_current_settings, titlebar_open_target_icon_for_id,
 };
 
-/// How long the two client-storage values are reused. Reading them is one indexed row each on an
-/// open connection, and an install can run several times a second.
-const HOST_STATE_MAX_AGE: Duration = Duration::from_millis(1000);
+/// How long the in-memory menu host facts are reused between installs; settings edits, tunnel
+/// transitions, window focus and menu opens force an immediate refresh.
+const HOST_STATE_MAX_AGE: Duration = Duration::from_secs(10);
+/// How often idle client-storage polling hits SQLite for out-of-band Keep Awake / launcher writes;
+/// in-app writes and forced refreshes clear `storage_read_at`.
+const HOST_STORAGE_POLL_INTERVAL: Duration = Duration::from_secs(10);
 
 /// The client-storage half of the menu host, kept between installs.
 #[derive(Default)]
 pub(super) struct MenuHostCache {
     read_at: Option<Instant>,
+    storage_read_at: Option<Instant>,
+    /// A background read of the two client-storage values is under way.
+    reading: bool,
+    /// A forced storage refresh arrived while a read was already in flight, so one fresh read
+    /// runs immediately after the in-flight read completes.
+    pending_storage_read: bool,
+    /// Local `write_agent_choices` background tasks still in flight. While non-zero, reads from
+    /// disk may still see the pre-write pick and must not replace the already-noted choice.
+    pending_agent_choice_writes: usize,
+    /// A forced storage refresh ran while a local `write_agent_choices` was still in flight, so
+    /// one fresh read runs once the last local write lands to pick up changes from other windows.
+    pending_read_after_writes: bool,
+    /// The first read has landed. Until then an install reads storage itself, once, so the first
+    /// list shows the real agent picks instead of defaults for a second.
+    seeded: bool,
+    /// Bumped by every pick taken straight from a launch, so a background read that started
+    /// before it cannot put the older stored pick back.
+    noted: u64,
     /// The agent picks (last anywhere, per project, per Space) and the setting that picks among
     /// them (primary_launcher.rs).
     agent_choices: AgentChoices,
     keep_awake_minutes: Option<i64>,
+    /// What Keep Awake runs right now, re-read on the same clock: Turn off automatically pauses and
+    /// resumes it on its own.
+    keep_awake_active: Option<i64>,
     /// The Open In targets, re-read from Settings on the same clock.
     open_targets: Vec<MenuOpenTarget>,
     /// The ready agentbox locations, re-read from the status cache on the same clock
     /// (gx_store/agentbox.rs).
     agentbox_locations: Vec<AgentboxLocation>,
+    /// Each other computer's launcher, from the sidebar HUD last read from it (gx_store/hud/), so a
+    /// project there offers its own agents (`MenuHost::for_group`, GitHub #1839).
+    remote_launchers: BTreeMap<String, MachineLauncher>,
     /// Bumped whenever a re-read found a different value, so the install gate can see a change
     /// that neither the store nor a publish reports.
     generation: u64,
@@ -55,13 +82,89 @@ impl MenuHostCache {
     pub(super) fn generation(&self) -> u64 {
         self.generation
     }
+
+    /// Takes another computer's newly read sidebar HUD; says whether its launcher changed.
+    pub(super) fn set_remote_launcher(&mut self, machine_id: &str, hud: &Value) -> bool {
+        let launcher = MachineLauncher {
+            agents: agents(&hud["agents"]),
+            default_agent_id: hud["defaultAgentId"].as_str().map(str::to_string),
+        };
+        if self.remote_launchers.get(machine_id) == Some(&launcher) {
+            return false;
+        }
+        self.remote_launchers
+            .insert(machine_id.to_string(), launcher);
+        self.generation += 1;
+        true
+    }
+
+    /// Takes what a storage read found and says whether it changed anything.
+    fn apply_storage(
+        &mut self,
+        keep_awake: Result<Option<i64>, &'static str>,
+        choices: Result<AgentChoices, &'static str>,
+        noted: u64,
+        write_in_flight: bool,
+    ) {
+        self.seeded = true;
+        if let Ok(keep_awake) = keep_awake
+            && self.keep_awake_minutes != keep_awake
+        {
+            self.keep_awake_minutes = keep_awake;
+            self.generation += 1;
+        }
+        // The agent picks and the "Remember the picked agent" setting, so a header's logo follows
+        // a pick made in another window or a change of the setting. Never let a read that
+        // overlapped a pending local write restore the pre-write pick from disk.
+        if !write_in_flight
+            && self.pending_agent_choice_writes == 0
+            && noted == self.noted
+            && let Ok(choices) = choices
+            && self.agent_choices != choices
+        {
+            self.agent_choices = choices;
+            self.generation += 1;
+        }
+    }
+}
+
+/// The two client-storage values the menus read. Runs off the GPUI thread except for the one seed
+/// read.
+fn read_menu_host_storage() -> (
+    Result<Option<i64>, &'static str>,
+    Result<AgentChoices, &'static str>,
+) {
+    let keep_awake =
+        super::sidebar_ui_storage::read_menu_host_state().map(|(_, keep_awake)| keep_awake);
+    (keep_awake, super::try_read_agent_choices())
 }
 
 impl GhostexGpuiApp {
-    /// Re-reads the two client-storage values and the Open In targets at most once a second and
-    /// returns the generation, which moves only when one of them really changed.
+    /// The Keep Awake period that runs, in minutes. Without one, its two switches in Settings
+    /// count as Indefinitely.
+    fn gx_store_active_keep_awake_minutes(&self) -> Option<i64> {
+        if self.is_lead_window() {
+            self.keep_awake_runtime
+                .as_ref()
+                .map(|runtime| runtime.duration_minutes.minutes() as i64)
+        } else {
+            crate::app::workspace_windows::app_keep_awake_minutes()
+        }
+        .or_else(|| crate::app::os_integration::keep_awake_always::holding().then_some(0))
+    }
+
+    /// Returns the menu host's generation, which moves only when a value really changed. The Open
+    /// In targets and the agentbox locations are in-memory reads and are re-read here at most once
+    /// a second; the two client-storage values are read on the background executor by
+    /// [`Self::gx_store_poll_menu_host`] and only the first read, at startup, happens here.
     pub(super) fn gx_store_menu_host_generation(&mut self) -> u64 {
+        let keep_awake_active = self.gx_store_active_keep_awake_minutes();
         let cache = &mut self.gx_store.menu_host;
+        if !cache.seeded {
+            let (keep_awake, choices) = read_menu_host_storage();
+            let noted = cache.noted;
+            cache.apply_storage(keep_awake, choices, noted, false);
+        }
         if cache
             .read_at
             .is_some_and(|read_at| read_at.elapsed() < HOST_STATE_MAX_AGE)
@@ -69,18 +172,8 @@ impl GhostexGpuiApp {
             return cache.generation;
         }
         cache.read_at = Some(Instant::now());
-        if let Ok((_, keep_awake)) = super::sidebar_ui_storage::read_menu_host_state()
-            && cache.keep_awake_minutes != keep_awake
-        {
-            cache.keep_awake_minutes = keep_awake;
-            cache.generation += 1;
-        }
-        // The agent picks and the "Remember the picked agent" setting, so a header's logo follows
-        // a pick made in another window or a change of the setting.
-        if let Ok(choices) = super::try_read_agent_choices()
-            && cache.agent_choices != choices
-        {
-            cache.agent_choices = choices;
+        if cache.keep_awake_active != keep_awake_active {
+            cache.keep_awake_active = keep_awake_active;
             cache.generation += 1;
         }
         let open_targets = open_targets();
@@ -98,6 +191,82 @@ impl GhostexGpuiApp {
         cache.generation
     }
 
+    /// Reads the two client-storage values on the background executor and installs the list when
+    /// one of them moved.
+    ///
+    /// CDXC:Sidebar 2026-12-08 WHY:
+    /// This read ran on the GPUI thread once a second, and while a background write held the
+    /// storage lock it froze the window for seconds. It now runs on the background executor; a
+    /// read already under way is not doubled, and its answer is dropped for the agent picks when a
+    /// launch noted a newer pick while it ran. A forced poll while a read is in flight queues one
+    /// fresh read behind it so callers do not wait for the next idle clock tick.
+    fn gx_store_refresh_menu_host_storage(&mut self, force: bool, cx: &mut gpui::Context<Self>) {
+        let cache = &mut self.gx_store.menu_host;
+        if cache.reading {
+            if force || cache.storage_read_at.is_none() {
+                cache.pending_storage_read = true;
+            }
+            return;
+        }
+        if !force
+            && cache
+                .storage_read_at
+                .is_some_and(|at| at.elapsed() < HOST_STORAGE_POLL_INTERVAL)
+        {
+            return;
+        }
+        let write_in_flight = cache.pending_agent_choice_writes > 0;
+        if force && write_in_flight {
+            cache.pending_read_after_writes = true;
+        }
+        cache.reading = true;
+        cache.pending_storage_read = false;
+        cache.storage_read_at = Some(Instant::now());
+        let noted = cache.noted;
+        let read = cx
+            .background_executor()
+            .spawn(async move { read_menu_host_storage() });
+        cx.spawn(async move |this, cx| {
+            let (keep_awake, choices) = read.await;
+            let _ = this.update(cx, |this, cx| {
+                let cache = &mut this.gx_store.menu_host;
+                cache.reading = false;
+                let rerun = std::mem::take(&mut cache.pending_storage_read);
+                cache.apply_storage(keep_awake, choices, noted, write_in_flight);
+                let generation = cache.generation;
+                if this.gx_store_sidebar_list_ready()
+                    && this.gx_store.sidebar_list.installed_menu_host_generation()
+                        != Some(generation)
+                {
+                    this.gx_store_install_sidebar_list(cx);
+                }
+                if rerun {
+                    this.gx_store_refresh_menu_host_storage(true, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Marks that a local `write_agent_choices` background write has been scheduled, so reads
+    /// overlapping it cannot restore the pre-write pick from disk.
+    pub(super) fn gx_store_begin_agent_choices_write(&mut self) {
+        self.gx_store.menu_host.pending_agent_choice_writes += 1;
+    }
+
+    /// Completes a local `write_agent_choices` background write, invalidates any read that started
+    /// before the write landed, and runs a deferred forced refresh once no local writes remain.
+    pub(super) fn gx_store_finish_agent_choices_write(&mut self, cx: &mut gpui::Context<Self>) {
+        let cache = &mut self.gx_store.menu_host;
+        cache.pending_agent_choice_writes = cache.pending_agent_choice_writes.saturating_sub(1);
+        cache.noted += 1;
+        let rerun = cache.pending_agent_choice_writes == 0
+            && std::mem::take(&mut cache.pending_read_after_writes);
+        if rerun && self.gx_store_sidebar_list_ready() {
+            self.gx_store_refresh_menu_host_storage(true, cx);
+        }
+    }
+
     /// The agent picks (last anywhere, per project, per Space) as the menus read them: re-read at
     /// most once a second, and taken at once from a launch (`gx_store_note_agent_choices`).
     pub(crate) fn gx_store_agent_choices(&self) -> &AgentChoices {
@@ -108,14 +277,15 @@ impl GhostexGpuiApp {
     /// Session and the New Thread picker follow the launch that made it.
     pub(crate) fn gx_store_note_agent_choices(&mut self, choices: &AgentChoices) {
         let cache = &mut self.gx_store.menu_host;
+        cache.noted += 1;
         if cache.agent_choices != *choices {
             cache.agent_choices = choices.clone();
             cache.generation += 1;
         }
     }
 
-    /// Forces the next read to go to storage. Called on the commands that write either value, so
-    /// the menu that caused the change redraws with it rather than waiting out the cache.
+    /// Forces the next re-read. Called on the commands that write either value; the storage half
+    /// lands on the next one-second tick.
     pub(crate) fn gx_store_note_menu_host_write(&mut self, command: &Value) {
         let writes = match command["type"].as_str() {
             Some("projectAction") => command["action"] == "agent",
@@ -124,23 +294,29 @@ impl GhostexGpuiApp {
         };
         if writes {
             self.gx_store.menu_host.read_at = None;
+            self.gx_store.menu_host.storage_read_at = None;
         }
     }
 
-    /// Re-reads the two client-storage values on the sidebar's own one-second tick and installs
-    /// the list when one of them moved.
+    /// Re-reads the two client-storage values (on the background executor) and the in-memory
+    /// menu facts, and installs the list when one of them moved. `force` bypasses the 10s reuse
+    /// caches on settings edits, tunnel transitions, window focus and menu opens.
     ///
     /// CDXC:Sidebar 2026-09-20 WHY:
     /// Both are written by surfaces outside the sidebar (the titlebar's Keep Awake control and the
     /// agent launcher), so neither the store nor a publish reports the change, and without this
     /// the more menu's Keep Awake tick and the project header's agent name would stay wrong until
-    /// something unrelated redrew the list. The read is two indexed rows on an open connection and
-    /// happens at most once a second, only while the store's list is the one on screen.
-    pub(crate) fn gx_store_poll_menu_host(&mut self, cx: &mut gpui::Context<Self>) {
+    /// something unrelated redrew the list.
+    pub(crate) fn gx_store_poll_menu_host(&mut self, force: bool, cx: &mut gpui::Context<Self>) {
         if !self.gx_store_sidebar_list_ready() {
             return;
         }
+        if force {
+            self.gx_store.menu_host.read_at = None;
+            self.gx_store.menu_host.storage_read_at = None;
+        }
         self.gx_store_poll_agentbox_locations(cx);
+        self.gx_store_refresh_menu_host_storage(force, cx);
         let generation = self.gx_store_menu_host_generation();
         if self.gx_store.sidebar_list.installed_menu_host_generation() != Some(generation) {
             self.gx_store_install_sidebar_list(cx);
@@ -167,6 +343,7 @@ impl GhostexGpuiApp {
             default_agent_id: hud
                 .and_then(|hud| hud["defaultAgentId"].as_str())
                 .map(str::to_string),
+            remote_launchers: self.gx_store.menu_host.remote_launchers.clone(),
             agent_choices: self.gx_store.menu_host.agent_choices.clone(),
             global_commands: hud
                 .map(|hud| commands(&hud["globalCommands"]))
@@ -176,21 +353,20 @@ impl GhostexGpuiApp {
                 .unwrap_or_default(),
             // The Keep Awake period this app is running, which the More menu ticks; the lead
             // window holds it for every window (app/workspace_windows/).
-            keep_awake_minutes: if self.is_lead_window() {
-                self.keep_awake_runtime
-                    .as_ref()
-                    .map(|runtime| runtime.duration_minutes.minutes() as i64)
-            } else {
-                crate::app::workspace_windows::app_keep_awake_minutes()
-            },
+            keep_awake_supported: cfg!(target_os = "macos"),
+            keep_awake_minutes: self.gx_store_active_keep_awake_minutes(),
             machine_connected,
             open_targets: self.gx_store.menu_host.open_targets.clone(),
             app_lifecycle: true,
             menu_panels: true,
             agentbox_locations: self.gx_store.menu_host.agentbox_locations.clone(),
-            browser_view_tab_hidden: hud
-                .and_then(|hud| hud["settings"]["browserViewTabHidden"].as_bool())
-                .unwrap_or(false),
+            // No Browser row while the built-in browser is uninstalled (CDXC:CefRuntime 2026-12-08
+            // in app/workarea/view_visibility.rs).
+            browser_view_tab_hidden: self
+                .titlebar_mode_hidden_without_built_in_browser(crate::TitlebarMode::Browser)
+                || hud
+                    .and_then(|hud| hud["settings"]["browserViewTabHidden"].as_bool())
+                    .unwrap_or(false),
         }
     }
 
@@ -209,6 +385,14 @@ impl GhostexGpuiApp {
         };
         let owner_id = command["ownerId"].as_str().unwrap_or_default().to_string();
         let action = command["action"].as_str().and_then(HoverAction::from_id);
+        if self
+            .gx_store
+            .menu_host
+            .read_at
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+        {
+            self.gx_store_poll_menu_host(true, cx);
+        }
         let host = self.gx_store_menu_host();
         let now_ms = super::host::now_ms();
         let unified = self.gx_store.unified_sidebar.row_menu(
@@ -247,6 +431,11 @@ impl GhostexGpuiApp {
                 items,
                 &session_id,
             ))
+        } else {
+            items
+        };
+        let items = if action.is_none() {
+            self.with_native_sidebar_chief_rows(&session_id, items, cx)
         } else {
             items
         };

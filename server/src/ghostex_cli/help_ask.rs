@@ -15,8 +15,8 @@ use crate::ghostex_cli::sessions;
 
 const USAGE: &str = "Usage: ghostex help ask \"<question>\" [--new] [--timeout-seconds N] [--json]
 
-Ask a Ghostex Help session (your default prompt agent following `ghostex help guide`, in the
-Ghostex project, like Ask Ghostex in the app's More menu) and print its answer once it finishes.
+Ask a Ghostex Help session (the agent for Ghostex's own prompts following `ghostex help guide`, in the
+Ghostex project, like Ask Ghostex AI in the sidebar's ⋯ menu) and print its answer once it finishes.
 Later questions go to the same session while it is idle, so it keeps the conversation; asking
 again while your earlier question is still being answered waits for that answer instead of starting
 another session. --new starts a fresh one. Waits up to 10 minutes unless --timeout-seconds says
@@ -439,7 +439,7 @@ fn default_prompt_agent(flags: &Flags) -> CliResult<PromptAgent> {
         .and_then(|agents| agents.iter().find(|agent| text(agent, "agentId") == id))
         .ok_or_else(|| {
             CliError::Other(format!(
-                "The default prompt agent \"{id}\" isn't set up. Choose one in Settings > Agents."
+                "The agent for Ghostex's own prompts \"{id}\" isn't set up. Choose one in Settings > Agents."
             ))
         })?;
     Ok(PromptAgent { id })

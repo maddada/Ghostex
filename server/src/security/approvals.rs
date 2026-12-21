@@ -22,15 +22,14 @@ use super::{approver_keys::ApproverKeyError, Principal};
 
 /// How long a request waits for the owner.
 pub const PENDING_TTL_MS: u64 = 10 * 60 * 1000;
+/// How long a PIN-verified pairing or owner-key request waits (CDXC:Security 2026-12-17, Q1837:
+/// tightened from 10 minutes to 3 minutes alongside 4-character PINs).
+pub const PAIRING_PENDING_TTL_MS: u64 = 3 * 60 * 1000;
 /// How long an approval stays spendable once signed.
 pub const APPROVED_TTL_MS: u64 = 2 * 60 * 1000;
-/*
-CDXC:Security 2026-11-17 FIX:
-The user, after restarting the Mac's Ghostex once the other computers were rebuilt, met two approval modals and Touch ID for asks nobody made: "we shouldn't spam the user with approvals like this". Other computers' apps had asked at connect on their own, and for a few hours that day such an ask ("Let <computer> (Ghostex app) show the pairing code of …") waited a day, so it came back as a modal at every restart of the Mac's app. The apps now ask only on the user's own click there (apps/desktop/src/app/owner_security/mod.rs, `ensure_owner_session`), with the user right there, so these asks wait the usual ten minutes again; one stored with a longer wait lapses ten minutes after it was made (`sweep`), so the day-long asks made in the background go at once.
-*/
 /// The longest an "act as you" request (`addApproverKey`) waits for the owner, whatever it was
 /// stored with.
-pub const OWNER_KEY_ASK_TTL_MS: u64 = PENDING_TTL_MS;
+pub const OWNER_KEY_ASK_TTL_MS: u64 = PAIRING_PENDING_TTL_MS;
 /// Decided requests stay readable this long (so the asking agent learns the answer), then go.
 pub const DECIDED_RETENTION_MS: u64 = 30 * 60 * 1000;
 
@@ -55,6 +54,8 @@ pub struct ActionRequest {
     pub replaces: Option<String>,
     /// The request's nonce when the asker made it ([`ActionRequest::nonce`]); random otherwise.
     pub nonce: Option<String>,
+    /// 4-character match PIN shown on both screens (CDXC:Security 2026-12-17, Q1837).
+    pub pin: Option<String>,
 }
 
 impl ActionRequest {
@@ -69,7 +70,14 @@ impl ActionRequest {
             pending_ttl_ms: None,
             replaces: None,
             nonce: None,
+            pin: None,
         }
+    }
+
+    /// Sets the 4-character match PIN shown on both screens.
+    pub fn pin(mut self, pin: impl Into<String>) -> Self {
+        self.pin = Some(pin.into());
+        self
     }
 
     /// The request gets `nonce` (random, made by the asker), which words on its card come from.
@@ -278,6 +286,9 @@ impl ApprovalStore {
                 saved
                     .requests
                     .into_iter()
+                    // A restart cancels both Executor setup actions. Never trust an older daemon's
+                    // plain decision or a restored copy of a spent approval.
+                    .filter(|stored| !stored.request.action.is_executor_setup())
                     .map(|stored| (stored.request.id.clone(), stored))
                     .collect(),
             )),
@@ -300,7 +311,11 @@ impl ApprovalStore {
         };
         let mut saved = SavedRequests {
             version: 1,
-            requests: requests.values().cloned().collect(),
+            requests: requests
+                .values()
+                .filter(|stored| !stored.request.action.is_executor_setup())
+                .cloned()
+                .collect(),
         };
         saved
             .requests
@@ -359,6 +374,7 @@ impl ApprovalStore {
             replaced_by: None,
             decided_by_kind: None,
             decided_understanding: Vec::new(),
+            pin: action.pin.clone(),
         };
         let mut replaced = Vec::new();
         if replace_key.is_some() {
@@ -537,6 +553,28 @@ impl ApprovalStore {
         own_ok: bool,
         understands: &[String],
     ) -> Result<ApprovalRequest, ApprovalError> {
+        self.decide(id, by, now_ms, own_ok, understands, None)
+    }
+
+    /// Only the live card whose signature the server verified may be approved this way.
+    pub(crate) fn approve_executor(
+        &self,
+        verified: &ApprovalRequest,
+        by: &Principal,
+        now_ms: u64,
+    ) -> Result<ApprovalRequest, ApprovalError> {
+        self.decide(&verified.id, by, now_ms, false, &[], Some(verified))
+    }
+
+    fn decide(
+        &self,
+        id: &str,
+        by: &Principal,
+        now_ms: u64,
+        own_ok: bool,
+        understands: &[String],
+        verified: Option<&ApprovalRequest>,
+    ) -> Result<ApprovalRequest, ApprovalError> {
         let mut requests = self.lock();
         self.sweep_and_save(&mut requests, now_ms);
         let stored = requests.get_mut(id).ok_or(ApprovalError::NotFound)?;
@@ -544,6 +582,15 @@ impl ApprovalStore {
             ApprovalStatus::Pending => {}
             ApprovalStatus::Expired => return Err(lapsed(stored)),
             other => return Err(ApprovalError::NotPending(other.clone())),
+        }
+        if stored.request.action.is_executor_setup() {
+            if verified != Some(&stored.request)
+                || !matches!(by, Principal::Owner { .. } | Principal::Device { .. })
+            {
+                return Err(ApprovalError::Mismatch);
+            }
+        } else if verified.is_some() {
+            return Err(ApprovalError::Mismatch);
         }
         if stored.requester == *by && !own_ok {
             return Err(ApprovalError::OwnRequest);
@@ -561,10 +608,32 @@ impl ApprovalStore {
             .take(8)
             .cloned()
             .collect();
-        stored.request.expires_at_ms = now_ms + APPROVED_TTL_MS;
+        let spend_by = now_ms + APPROVED_TTL_MS;
+        stored.request.expires_at_ms = if verified.is_some() {
+            stored.request.expires_at_ms.min(spend_by)
+        } else {
+            spend_by
+        };
         let approved = stored.request.clone();
         self.save(&requests);
         Ok(approved)
+    }
+
+    /// Withdraw just this caller's installation, including an unspent grant.
+    pub(crate) fn cancel_executor(
+        &self,
+        id: &str,
+        caller: &Principal,
+        now_ms: u64,
+    ) -> Result<ApprovalRequest, ApprovalError> {
+        {
+            let requests = self.lock();
+            let stored = requests.get(id).ok_or(ApprovalError::NotFound)?;
+            if !stored.request.action.is_executor_setup() || &stored.requester != caller {
+                return Err(ApprovalError::Mismatch);
+            }
+        }
+        self.deny(id, caller, now_ms)
     }
 
     /// Denying needs no signature: saying no only closes a door.
@@ -609,6 +678,9 @@ impl ApprovalStore {
             .get_mut(id)
             .filter(|stored| stored.open_to(caller))
             .ok_or(ApprovalError::NotFound)?;
+        if stored.request.action.is_executor_setup() && &stored.requester != caller {
+            return Err(ApprovalError::Mismatch);
+        }
         let lapsed_error = lapsed(stored);
         let request = &mut stored.request;
         if request.action != action.action
@@ -689,6 +761,35 @@ impl ApprovalStore {
         let mut withdrawn = Vec::new();
         for stored in requests.values_mut() {
             if stored.requester == *requester && stored.request.status == ApprovalStatus::Pending {
+                stored.request.status = ApprovalStatus::Expired;
+                stored.request.decided_at_ms = Some(now_ms);
+                stored.ended = Some(why.to_string());
+                stored.resume = None;
+                withdrawn.push(stored.request.clone());
+            }
+        }
+        if !withdrawn.is_empty() {
+            self.save(&requests);
+        }
+        withdrawn
+    }
+
+    /// Withdraws pending requests matching `action` and `target` (for example after an owner key
+    /// was enrolled headlessly so its older manual approval card cannot linger).
+    pub fn withdraw_for_target(
+        &self,
+        action: SensitiveAction,
+        target: &str,
+        why: &str,
+        now_ms: u64,
+    ) -> Vec<ApprovalRequest> {
+        let mut requests = self.lock();
+        let mut withdrawn = Vec::new();
+        for stored in requests.values_mut() {
+            if stored.request.status == ApprovalStatus::Pending
+                && stored.request.action == action
+                && stored.request.target.as_deref() == Some(target)
+            {
                 stored.request.status = ApprovalStatus::Expired;
                 stored.request.decided_at_ms = Some(now_ms);
                 stored.ended = Some(why.to_string());

@@ -12,4 +12,6 @@ mod store;
 mod watch;
 
 pub(crate) use ops::{handles, retry, run};
+// A GBot's desk lists its live problems (gbots/desk.rs).
+pub(crate) use store::list_problems;
 pub(crate) use watch::{chat_did_not_start, routine_run_settled, start_gbots_problem_watch};

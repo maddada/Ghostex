@@ -28,7 +28,8 @@ use gpui::{
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// `defaultSortableTransition.duration` and the Feedback plugin's drop `DEFAULT_DURATION`.
 const ANIMATION: Duration = Duration::from_millis(250);

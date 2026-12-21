@@ -107,6 +107,15 @@ pub struct QueuedPrompt {
     /// The row is mid-flight, so its controls are held.
     #[serde(default)]
     pub busy: bool,
+    /// The user paused it: it stays at the bottom of the queue and never sends on its own
+    /// (server/src/session_chat_queue.rs `deliverable_head`). Absent from a gxserver that can't
+    /// pause rows.
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub paused: Tri<bool>,
+    /// Whether the row offers Pause or Resume (`composer::document::queue`): its gxserver can
+    /// pause rows, this host can update one, and the row is not mid-flight.
+    #[serde(default)]
+    pub can_pause: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }

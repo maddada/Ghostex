@@ -277,7 +277,10 @@ pub struct SharedTabStripBuiltInButtons {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SharedKeepAwakeTitlebarSettings {
-    pub feature_enabled: bool,
+    /// `keepAwakeAlways`, on every platform.
+    pub always: bool,
+    /// `keepAwakeScreenUnlocked`, on every platform.
+    pub screen_unlocked: bool,
     pub hide_titlebar_control: bool,
     pub activate_on_external_display: bool,
     pub activate_on_launch: bool,
@@ -288,12 +291,18 @@ pub struct SharedKeepAwakeTitlebarSettings {
     pub default_duration_minutes: SharedKeepAwakeDurationMinutes,
     pub allow_display_sleep: bool,
     pub prevent_lid_sleep: bool,
+    pub remote_display: bool,
     pub while_working_sessions: bool,
 }
 
 impl SharedKeepAwakeTitlebarSettings {
+    /// Turn off automatically has a battery rule on.
+    pub fn follows_power_rules(self) -> bool {
+        self.deactivate_below_battery_threshold || self.deactivate_on_low_power_mode
+    }
+
     pub fn titlebar_control_visible(self) -> bool {
-        self.feature_enabled && !self.hide_titlebar_control
+        cfg!(target_os = "macos") && !self.hide_titlebar_control
     }
 }
 

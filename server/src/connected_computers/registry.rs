@@ -18,7 +18,7 @@ const MAX_NAME_CHARS: usize = 80;
 /// Which side opened the connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Direction {
-    /// This computer's desktop app connected to it (a machine in Settings > Remote > Remote machines).
+    /// This computer's desktop app connected to it (a machine in Settings > Devices > Saved computers).
     Outbound,
     /// It connected to this computer, and its desktop app told this gxserver how to reach it back.
     Inbound,
@@ -36,7 +36,7 @@ impl Direction {
 /// A computer this gxserver forwards its agents' requests to.
 ///
 /// CDXC:RemoteMachines 2026-11-03 DECISION:
-/// The user chose that any agent on a computer may start, message and read sessions on every computer it is connected to, in both directions, with no question asked: "connecting a computer is permission enough". The one gate is the computer's Agent access switch in Settings > Remote > Remote machines (on by default), which `agent_access` carries; while it is off every agent request to or from that computer is refused with a plain error.
+/// The user chose that any agent on a computer may start, message and read sessions on every computer it is connected to, in both directions, with no question asked: "connecting a computer is permission enough". The one gate is the computer's Agent access switch in Settings > Devices > Saved computers (on by default), which `agent_access` carries; while it is off every agent request to or from that computer is refused with a plain error.
 /// SEE-ALSO: apps/desktop/src/app/remote_conn/connected_computers.rs (registers and renews these), server/src/ghostex_cli/rpc.rs (the CLI's `--computer` and refs of another computer), server/src/coordinators/remote_threads.rs (threads on another computer).
 #[derive(Clone)]
 pub(crate) struct ConnectedComputer {
@@ -48,11 +48,15 @@ pub(crate) struct ConnectedComputer {
     pub(crate) agent_access: bool,
     /// Whose switch turned Agent access off, for the refusal's wording.
     pub(crate) off_by: Option<OffBy>,
-    /// The id this computer's desktop app keeps for it (Settings > Remote > Remote machines), so a
+    /// The id this computer's desktop app keeps for it (Settings > Devices > Saved computers), so a
     /// message held for it (held_sends.rs) finds it even when the app only knew that id.
     pub(crate) machine_id: Option<String>,
     /// Connected, but the owner hasn't yet let the two computers' agents reach each other.
     pub(crate) waiting: Option<WaitingOn>,
+    /// `macos`, `linux` or `windows`, as that computer's gxserver said it (`issueComputerGrant`);
+    /// `None` from an older gxserver or app. GBot Settings > Computer offers computer use only on
+    /// a Mac (gbots/computer/ops.rs).
+    pub(crate) platform: Option<String>,
     expires_at: Instant,
 }
 
@@ -79,6 +83,34 @@ pub(crate) enum OffBy {
 }
 
 impl ConnectedComputer {
+    pub(super) fn pair(server: &str, name: &str, enabled: bool) -> Self {
+        Self {
+            server_id: server.into(),
+            name: name.into(),
+            base_url: String::new(),
+            token: String::new(),
+            direction: Direction::Outbound,
+            agent_access: enabled,
+            off_by: (!enabled).then_some(OffBy::ThisComputer),
+            machine_id: None,
+            waiting: None,
+            platform: None,
+            expires_at: Instant::now(),
+        }
+    }
+
+    // Apply the same veto to callers outside the HTTP relay (held sends,
+    // coordinator lookups and diagnostics). Do not hand out a usable token.
+    fn effective(mut self) -> Self {
+        if super::pairs::off(&self.server_id) {
+            self.agent_access = false;
+            self.off_by = Some(OffBy::ThisComputer);
+            self.base_url.clear();
+            self.token.clear();
+        }
+        self
+    }
+
     pub(crate) fn token(&self) -> &str {
         &self.token
     }
@@ -104,6 +136,9 @@ impl ConnectedComputer {
             "direction": self.direction.as_str(),
             "agentAccess": self.agent_access,
         });
+        if let Some(platform) = &self.platform {
+            view["platform"] = json!(platform);
+        }
         if let Some(message) = self.waiting_message() {
             view["waitingForApproval"] = json!(message);
         }
@@ -140,7 +175,7 @@ struct PeerGrant {
     /// future caller that issues grants for someone else.
     owner_issued: bool,
     /// Issued through the grant route (`/api/issueComputerGrant`: the owner's app connecting it in
-    /// Settings > Remote, or the token file), not for a server link, whose card only asked to link
+    /// Settings > Devices, or the token file), not for a server link, whose card only asked to link
     /// the two computers' agents (`issue_server_link_grant`). Only such a computer may switch
     /// CLIProxyAPI and GBots here (`app_connected`, machine_extensions.rs). Grants live in memory
     /// only: after an update each comes back on its next renewal (within a minute), as its kind.
@@ -159,6 +194,8 @@ enum GrantIssuer {
 #[derive(Default)]
 struct Registry {
     computers: BTreeMap<String, ConnectedComputer>,
+    // Diagnostic addresses only. Never cache a second grant, or change relay selection.
+    tunnels: BTreeMap<String, (String, String, Instant)>,
     grants: BTreeMap<String, PeerGrant>,
     /// Computers this computer's own desktop app turned Agent access off for, until when (renewed
     /// while the app keeps renewing them).
@@ -190,6 +227,8 @@ pub(crate) struct Registration {
     pub(crate) machine_id: Option<String>,
     /// `waitingOn`: registered while the owner's approval waits (no address, no token).
     pub(crate) waiting: Option<WaitingOn>,
+    /// `platform`: what the computer runs, when its gxserver said it.
+    pub(crate) platform: Option<String>,
 }
 
 impl Registration {
@@ -262,8 +301,14 @@ impl Registration {
             off_on_other_computer: flag("offOnOtherComputer"),
             machine_id: text("machineId").map(|id| id.chars().take(MAX_NAME_CHARS).collect()),
             waiting,
+            platform: text("platform").filter(|platform| is_platform(platform)),
         })
     }
+}
+
+/// The platforms `RemoteAccessPlatform` names (remote_access/identity.rs).
+pub(crate) fn is_platform(value: &str) -> bool {
+    matches!(value, "macos" | "linux" | "windows")
 }
 
 fn is_token(token: &str) -> bool {
@@ -296,6 +341,14 @@ fn loopback_base_url(value: &str) -> Option<String> {
 /// CDXC:RemoteMachines 2026-11-03 WHY:
 /// When two computers each connect to the other, both desktop apps renew both gxservers every minute, so one side's "on" used to overwrite the other side's "off" until the next renewal flipped it back. A switch this computer's own app turned off is a local deny: another computer's registration cannot turn access back on, and `issue_grant` mints nothing for it, until this computer's app turns it on again.
 pub(crate) fn register(registration: Registration) -> bool {
+    if registration.owner && registration.direction == Direction::Outbound {
+        if let Some(machine) = &registration.machine_id {
+            super::pairs::remember_saved_hub(&registration.server_id, machine);
+        }
+    }
+    if !registration.agent_access && registration.waiting.is_none() {
+        super::pairs::disable(&registration.server_id);
+    }
     let mut registry = registry();
     let now = Instant::now();
     prune(&mut registry, now);
@@ -320,6 +373,16 @@ pub(crate) fn register(registration: Registration) -> bool {
         (String::new(), String::new())
     };
     let (server_id, name) = (registration.server_id.clone(), registration.name.clone());
+    if !agent_access || waiting.is_some() {
+        registry.tunnels.retain(|_, (id, _, _)| id != &server_id);
+    } else if registration.owner && registration.direction == Direction::Outbound {
+        if let Some(mid) = registration.machine_id.as_ref() {
+            registry.tunnels.insert(
+                mid.clone(),
+                (server_id.clone(), base_url.clone(), now + registration.ttl),
+            );
+        }
+    }
     registry.computers.insert(
         registration.server_id.clone(),
         ConnectedComputer {
@@ -332,6 +395,7 @@ pub(crate) fn register(registration: Registration) -> bool {
             off_by,
             machine_id: registration.machine_id,
             waiting,
+            platform: registration.platform,
             expires_at: now + registration.ttl,
         },
     );
@@ -470,6 +534,9 @@ pub(crate) fn has_grant(server_id: &str) -> bool {
 /// Drops the token `server_id` was given, so its agents are refused from now on. `deny` (this
 /// computer's own app turning the switch off) also keeps it from being minted again for `ttl`.
 pub(crate) fn revoke_grant(server_id: &str, deny: bool, ttl: Duration) -> bool {
+    if deny {
+        super::pairs::disable(server_id);
+    }
     let mut registry = registry();
     if deny {
         registry.denied.insert(
@@ -477,21 +544,49 @@ pub(crate) fn revoke_grant(server_id: &str, deny: bool, ttl: Duration) -> bool {
             Instant::now() + ttl.clamp(Duration::from_secs(10), MAX_REGISTRATION_TTL),
         );
     }
+    registry.tunnels.retain(|_, (id, _, _)| id != server_id);
     registry.grants.remove(server_id).is_some()
 }
 
 /// Forgets a computer and the token it was given, so its agents are refused from now on.
 pub(crate) fn unregister(server_id: &str) -> bool {
     let mut registry = registry();
+    registry.tunnels.retain(|_, (id, _, _)| id != server_id);
     let had_grant = registry.grants.remove(server_id).is_some();
     registry.computers.remove(server_id).is_some() || had_grant
 }
 
 /// Every connected computer, without tokens.
 pub(crate) fn list() -> Vec<ConnectedComputer> {
+    let mut all = snapshot().1;
+    for paired in super::pairs::list() {
+        if let Some(old) = all.iter_mut().find(|old| old.server_id == paired.server_id) {
+            if !paired.agent_access {
+                old.agent_access = false;
+                old.off_by = paired.off_by;
+            }
+        } else {
+            all.push(paired);
+        }
+    }
+    all
+}
+
+/// Capture the observation time while holding the same lock as registration
+/// changes. Concurrent reports can start and finish in either order.
+pub(super) fn snapshot() -> (Instant, Vec<ConnectedComputer>) {
     let mut registry = registry();
-    prune(&mut registry, Instant::now());
-    registry.computers.values().cloned().collect()
+    let at = Instant::now();
+    prune(&mut registry, at);
+    let computers: Vec<_> = registry.computers.values().cloned().collect();
+    drop(registry);
+    (
+        at,
+        computers
+            .into_iter()
+            .map(ConnectedComputer::effective)
+            .collect(),
+    )
 }
 
 /// The connected computer a held message names: by its server id, or by the desktop app's own id
@@ -502,25 +597,24 @@ pub(crate) fn find_by_server_or_machine(
 ) -> Option<ConnectedComputer> {
     let mut registry = registry();
     prune(&mut registry, Instant::now());
-    if let Some(computer) = registry
+    let found = registry
         .computers
         .get(server_id)
         .filter(|_| !server_id.is_empty())
-    {
-        return Some(computer.clone());
-    }
-    let machine_id = machine_id.filter(|id| !id.is_empty())?;
-    registry
-        .computers
-        .values()
-        .find(|computer| computer.machine_id.as_deref() == Some(machine_id))
-        .cloned()
+        .or_else(|| {
+            let machine_id = machine_id.filter(|id| !id.is_empty())?;
+            registry
+                .computers
+                .values()
+                .find(|computer| computer.machine_id.as_deref() == Some(machine_id))
+        })
+        .cloned();
+    drop(registry);
+    found.map(ConnectedComputer::effective)
 }
 
 pub(crate) fn find(server_id: &str) -> Option<ConnectedComputer> {
-    let mut registry = registry();
-    prune(&mut registry, Instant::now());
-    registry.computers.get(server_id).cloned()
+    find_by_server_or_machine(server_id, None)
 }
 
 /// Who a bearer token belongs to when it is not this gxserver's own token.
@@ -530,24 +624,42 @@ pub(crate) enum PeerAuthorization {
     AccessOff { name: String },
 }
 
+// Called with the pair lock held. Effective registrations themselves consult
+// the pair veto, so only read the identity mapping here.
+pub(super) fn registered_machine_ids() -> Vec<(String, String)> {
+    let mut r = registry();
+    prune(&mut r, Instant::now());
+    r.computers
+        .iter()
+        .filter_map(|(sid, c)| Some((c.machine_id.clone()?, sid.clone())))
+        .collect()
+}
+
+pub(super) fn switch_permits(server: &str) -> bool {
+    let mut r = registry();
+    prune(&mut r, Instant::now());
+    !r.denied.contains_key(server)
+        && r.computers
+            .get(server)
+            .is_none_or(|c| c.agent_access && c.waiting.is_none())
+}
 pub(crate) fn authorize_peer_token(provided: &str) -> Option<PeerAuthorization> {
+    if provided.starts_with("gxpeer_pair_") {
+        return super::pairs::authorize(provided);
+    }
+
     let mut registry = registry();
     prune(&mut registry, Instant::now());
-    registry.grants.iter().find_map(|(server_id, grant)| {
+    let (server_id, name, enabled) = registry.grants.iter().find_map(|(server_id, grant)| {
         (grant.token.len() == provided.len()
             && bool::from(grant.token.as_bytes().ct_eq(provided.as_bytes())))
-        .then(|| {
-            if grant.agent_access {
-                PeerAuthorization::Allowed {
-                    server_id: server_id.clone(),
-                    name: grant.name.clone(),
-                }
-            } else {
-                PeerAuthorization::AccessOff {
-                    name: grant.name.clone(),
-                }
-            }
-        })
+        .then(|| (server_id.clone(), grant.name.clone(), grant.agent_access))
+    })?;
+    drop(registry);
+    Some(if enabled && !super::pairs::off(&server_id) {
+        PeerAuthorization::Allowed { server_id, name }
+    } else {
+        PeerAuthorization::AccessOff { name }
     })
 }
 
@@ -556,6 +668,7 @@ fn prune(registry: &mut Registry, now: Instant) {
         .computers
         .retain(|_, computer| computer.expires_at > now);
     registry.grants.retain(|_, grant| grant.expires_at > now);
+    registry.tunnels.retain(|_, (_, _, expires)| *expires > now);
     registry.denied.retain(|_, until| *until > now);
 }
 
@@ -568,7 +681,23 @@ fn new_peer_token() -> String {
 #[cfg(test)]
 pub(crate) fn reset_for_tests() {
     let mut registry = registry();
+    registry.tunnels.clear();
     registry.computers.clear();
     registry.grants.clear();
     registry.denied.clear();
+}
+
+// CDXC:RemoteMachines 2026-12-13 WHY: two saved machines may reach one server.
+// Give diagnostics its other live loopback address only while the current grant
+// permits it. Do not pass a token to this path, even if a port has been reused.
+pub(super) fn diagnostic_tunnel(mid: &str) -> Option<(String, String)> {
+    let mut r = registry();
+    prune(&mut r, Instant::now());
+    let (sid, url, _) = r.tunnels.get(mid)?;
+    let current = r.computers.get(sid)?;
+    (current.agent_access
+        && current.waiting.is_none()
+        && !r.denied.contains_key(sid)
+        && current.base_url != *url)
+        .then(|| (sid.clone(), url.clone()))
 }

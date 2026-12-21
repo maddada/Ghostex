@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod attaching;
 pub mod attachment_moves;
+pub mod auto_list;
 pub mod catch_up;
 pub mod clear_arm;
 pub mod code_blocks;
@@ -49,11 +50,13 @@ pub mod slash_catalogs;
 pub mod slash_commands;
 pub mod storage;
 pub mod submission;
+pub mod session_projects;
 pub mod suggestions;
 pub mod terminal_snippets;
 pub mod text;
 pub mod transcript_menu;
 pub mod trigger;
+pub mod upload_tokens;
 pub mod view;
 
 pub mod send;

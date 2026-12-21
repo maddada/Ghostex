@@ -3,7 +3,7 @@
 //! tunnel to this gxserver) and never needs a port or a password of the helper's own.
 
 use axum::{
-    body::{to_bytes, Body},
+    body::Body,
     extract::{Request, State},
     http::{header, HeaderName, HeaderValue, Response, StatusCode},
     response::IntoResponse,
@@ -15,8 +15,6 @@ use super::{gate, helper};
 use crate::server::AppState;
 
 pub(crate) const REMOTE_SCREEN_PROXY_PREFIX: &str = "/api/remoteScreen/";
-/// The helper's page posts nothing large: uploads are off (`--file-transfers=none`).
-const BODY_LIMIT: usize = 1024 * 1024;
 
 /// CDXC:RemoteScreen 2026-11-26 WHY: the viewer is a web page (CEF on the desktop, a WebView on the phone), and a page cannot put gxserver's token on its own WebSocket. So `/api/remoteScreenStart`, which does take the token, hands back a path holding a fresh random ticket, and the ticket alone opens this proxy while that helper runs; a new start makes a new ticket. The helper listens on loopback with a password only gxserver holds, and the proxy adds it, so the page never sees it. The page loads over `http://127.0.0.1:<tunnel port>`, a secure context, which WebCodecs needs.
 pub(crate) async fn handle_remote_screen_proxy(
@@ -45,6 +43,20 @@ pub(crate) async fn handle_remote_screen_proxy(
             return response;
         }
     };
+    if cfg!(target_os = "macos") && helper::waiting(ticket) {
+        if rest.is_empty() {
+            // Same URL after the grant, so mobile WebView and desktop keep their existing
+            // approved link. The native notice above the page names the host and the pane.
+            return ([
+                (header::CACHE_CONTROL, "no-store"),
+                (header::REFERRER_POLICY, "no-referrer"),
+            ], axum::response::Html(r#"<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="2"><style>body{background:#161719;color:#eee;font:16px system-ui;display:grid;place-content:center;height:90vh;text-align:center}p{max-width:32em;line-height:1.5}</style><main><h2>Waiting for screen access</h2><p>On the Mac, drag GhostexScreen into the list in System Settings. This screen will open automatically.</p></main>"#)).into_response();
+        }
+        return plain(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Waiting for screen access.",
+        );
+    }
     let Some(target) = helper::target_for_ticket(ticket) else {
         return plain(
             StatusCode::NOT_FOUND,
@@ -99,9 +111,6 @@ async fn forward(
     });
     let client_upgrade = is_upgrade.then(|| hyper::upgrade::on(&mut request));
     let (parts, body) = request.into_parts();
-    let Ok(body) = to_bytes(body, BODY_LIMIT).await else {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
-    };
     let mut builder = hyper::Request::builder()
         .method(parts.method)
         .uri(upstream_path.as_str());
@@ -126,7 +135,9 @@ async fn forward(
             headers.insert(header::AUTHORIZATION, bearer);
         }
     }
-    let Ok(upstream_request) = builder.body(Body::from(body)) else {
+    // Passed on as it arrives: a file sent to the shared folder can be any size, and the helper
+    // keeps its own limit.
+    let Ok(upstream_request) = builder.body(body) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let Ok(mut upstream) = sender.send_request(upstream_request).await else {

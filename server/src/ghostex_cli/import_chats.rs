@@ -20,7 +20,7 @@ fn usage() -> &'static str {
 
 Options:
   --range 7d|30d|all            Last active within (default 30d)
-  --source <id>                 claudeCode, claudeDesktop or t3Code (repeat; default all)
+  --source <id>                 claudeCode, claudeDesktop, t3Code or codex (repeat; default all)
   --project <folder>            Only this project folder (repeat; default all)
   --include-missing-folders     Also import chats whose folder is gone, as read-only history
   --no-skip-duplicates          Refresh chats imported before (titles, read-only copies' messages)

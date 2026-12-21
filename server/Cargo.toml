@@ -18,6 +18,7 @@ futures-util = "0.3"
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 ghostex-paths = { path = "../packages/paths" }
+ghostex-pair-route = { path = "../packages/pair-route" }
 ghostex-spaceo-heal = { path = "../packages/spaceo-heal" }
 ghostex-gx-protocol = { path = "../packages/gx-protocol" }
 # The languages Ghostex offers and the short ids its language files use (server/src/languages.rs).
@@ -59,7 +60,7 @@ portable-pty = "0.9"
 rand = "0.10"
 # Verifies approvers' signatures (P-256 from the Secure Enclave / Android Keystore, RSA from Windows Hello); already in the tree through rustls.
 ring = "0.17"
-# CDXC:Security 2026-11-16 WHY: `ghostex computer-code` asks Touch ID, Windows Hello or the system (polkit) password before it approves a device with y, when Settings > Security > "Require Touch ID or your password to approve" is on: the same presence prompt the app uses (packages/owner-keys). Only its `confirm_presence` is called here; the key store code comes with it.
+# CDXC:Security 2026-11-16 WHY: `ghostex computer-code` asks Touch ID, Windows Hello or the system (polkit) password before it approves a device with y, when Settings > Permissions > "Require Touch ID or your password to approve" is on: the same presence prompt the app uses (packages/owner-keys). Only its `confirm_presence` is called here; the key store code comes with it.
 ghostex-owner-keys = { path = "../packages/owner-keys" }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 ureq = { version = "3.5", features = ["json"] }
@@ -77,6 +78,8 @@ muse-code-sdk = "=1.4.25"
 rusqlite = { version = "0.43", features = ["fallible_uint", "hooks", "bundled"] }
 # Codex compresses week-old rollouts to `.jsonl.zst` (crate::codex_rollout_archive); decode only, pure Rust.
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+# Orders Codex plugin version folders exactly as Codex's own `compare_plugin_versions` does (session_chat_skills/codex_plugins.rs); already in Cargo.lock.
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha1 = "0.11"
@@ -99,6 +102,32 @@ jsonc-parser = { version = "0.34", features = ["cst", "serde"] }
 # CDXC:Automations 2026-11-08 WHY:
 # A daily, weekly or cron automation runs at its wall time in the schedule's own zone (`local` or an IANA name the desktop writes), so gxserver reads the system tz database through jiff to resolve the zone and its DST gaps and folds (automations/schedule_zone.rs). chrono alone knows only UTC and this computer's zone.
 jiff = "1.0.3"
+# CDXC:Extensions 2026-12-09 WHY:
+# Script extensions (server/src/extensions/script/) run their JavaScript in QuickJS inside gxserver, never in the desktop app (CDXC:Extensions 2026-12-09 DECISION in packages/gx-protocol/src/chat_extension.rs). rquickjs compiles QuickJS's C sources with the cc crate, so every gxserver build (macOS, Windows, the remote Linux builds) needs a working C compiler for its target. Default features only: no std/os modules, so scripts get no files, network or processes.
+rquickjs = "0.12.2"
+
+# CDXC:Memory 2026-12-16 WHY: Rust global allocator for gxserver on Linux (glibc) only
+# (server/src/main.rs). glibc's ptmalloc2 retains fragmented 64 MiB sub-heaps and never returns
+# interior freed pages to the OS even with M_ARENA_MAX capped; mimalloc returns freed pages to
+# the OS automatically. Without `override`, C libraries (bundled libsqlite3, rquickjs) keep glibc
+# malloc (capped with mallopt on Linux GNU), matching apps/desktop/Cargo.toml. `no_thp` avoids
+# 2 MiB transparent huge page RSS inflation on Linux hosts with THP=always.
+# CDXC:Memory 2026-12-17 WHY: macOS stays on system `libmalloc`: live Mac16 (`aarch64-apple-darwin`)
+# `vmmap` + `footprint` on rebuild-787 (`202c5e0dac`) proved mimalloc v3 regressed `phys_footprint`
+# from 320 MB to 805-817 MB (+485 MB) and RSS from 739 MB to 1,145-1,158 MB (+406 MB) because its
+# coarse 64 KiB / 512 KiB per-thread `mi_theap_t` pages pin 685-701 MB dirty across 47 active
+# `block_in_place` Tokio threads without Apple Silicon 16 KiB sub-page reclamation (vs. 220 MB dirty
+# on `libmalloc`). macOS, Linux musl (static remote builds via Zig cc), and Windows MSVC
+# (+crt-static) stay on System.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Converts a Live page's MP4s to WebM on a Mac without ffmpeg: AVFoundation decodes, libvpx and libopus (built from source with cmake and make) encode (server/src/visual_pages/videos/native.rs).
+ghostex-video-convert = { path = "../packages/video-convert" }
 
 [target.'cfg(windows)'.dependencies]
 ghostex-editor-client = { path = "../packages/editor-client" }

@@ -24,6 +24,7 @@ use gpui_component::notification::Notification;
 
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::os_integration::keep_awake_always;
 use crate::*;
 
 impl GhostexGpuiApp {
@@ -79,15 +80,6 @@ impl GhostexGpuiApp {
         */
         let settings =
             shared_settings::shared_sidebar_settings_snapshot().keep_awake_titlebar_settings();
-        if !settings.feature_enabled {
-            self.stop_gpui_keep_awake_runtime_with_options(true);
-            window.push_notification(
-                Notification::warning("Enable Show Beta Features before using Keep Awake."),
-                cx,
-            );
-            cx.notify();
-            return;
-        }
         if settings.hide_titlebar_control {
             self.stop_gpui_keep_awake_runtime_with_options(true);
             window.push_notification(
@@ -122,6 +114,7 @@ impl GhostexGpuiApp {
             {
                 window.push_notification(Notification::warning("Could not start Keep Awake."), cx);
             }
+            keep_awake_always::let_go(false);
             self.ensure_gpui_keep_awake_power_ticker(cx);
             cx.notify();
         }
@@ -134,9 +127,11 @@ impl GhostexGpuiApp {
             });
             return;
         }
-        if self.stop_gpui_keep_awake_runtime_with_options(true) {
-            cx.notify();
-        }
+        keep_awake_always::let_go(true);
+        self.stop_gpui_keep_awake_runtime_with_options(true);
+        // Also with no period running: a working session must not take the hold right back.
+        self.keep_awake_auto_start_suppressed = true;
+        cx.notify();
     }
 
     /// The lead window, when this window is not it: Keep Awake is the app's, so a start or stop
@@ -284,6 +279,7 @@ impl GhostexGpuiApp {
                 started_at,
                 fire_at: gpui_keep_awake_fire_at(started_at, duration_minutes),
                 child,
+                remote_display: None,
                 lid_sleep_prevention_enabled: false,
                 lid_sleep_prevention_install_attempted: false,
                 lid_sleep_prevention_update_in_flight: false,

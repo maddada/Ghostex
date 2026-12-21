@@ -1,3 +1,7 @@
+//! The rows of the titlebar's popup menus.
+//!
+//! CDXC:ScreenshotMode 2026-12-16 WHY: the titlebar popups (Start, Git, Open in, Browser, Help, Updates, Extensions) draw their rows with these builders, not through `GpuiContextMenu`, and the rows show command previews (`API_KEY=…`, `ssh user@host`), branch names and home paths. Every row label, preview and value is masked here, so a new popup row cannot skip Broadcast mode; the row's action keeps the real value.
+
 use gpui::{
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div, img,
     prelude::FluentBuilder as _, px, rgb,
@@ -10,6 +14,7 @@ use gpui_component::{
 };
 
 use super::*;
+use crate::app::screenshot_mode::masked_string;
 use crate::*;
 
 pub(crate) fn titlebar_popup_standard_menu_row(
@@ -37,7 +42,7 @@ pub(crate) fn titlebar_popup_standard_menu_row(
         .min_h(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT))
         .items_center()
         .gap(px(8.0))
-        .rounded(px(4.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .text_size(px(TITLEBAR_POPUP_MENU_ROW_TEXT_SIZE))
         .font_weight(FontWeight::NORMAL)
         .text_color(text_color)
@@ -57,7 +62,7 @@ pub(crate) fn titlebar_popup_standard_menu_row(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(label),
+                .child(masked_string(label)),
         )
 }
 
@@ -69,7 +74,7 @@ pub(crate) fn titlebar_popup_empty_menu_row(label: String) -> impl IntoElement {
         .overflow_hidden()
         .min_h(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT))
         .items_center()
-        .rounded(px(4.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .text_size(px(TITLEBAR_POPUP_MENU_ROW_TEXT_SIZE))
         .font_weight(FontWeight::NORMAL)
         .text_color(titlebar_popup_menu_disabled_text_color())
@@ -81,14 +86,15 @@ pub(crate) fn titlebar_popup_empty_menu_row(label: String) -> impl IntoElement {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(label),
+                .child(masked_string(label)),
         )
 }
 
 pub(crate) fn titlebar_popup_action_menu_row(action: GpuiTitlebarAction) -> impl IntoElement {
     let icon_path = titlebar_action_icon_path(Some(&action));
-    let label = action.titlebar_menu_name();
+    let label = masked_string(action.titlebar_menu_name());
     let (preview, preview_unconfigured) = action.titlebar_menu_preview();
+    let preview = masked_string(preview);
 
     h_flex()
         .min_w_0()
@@ -98,7 +104,7 @@ pub(crate) fn titlebar_popup_action_menu_row(action: GpuiTitlebarAction) -> impl
         .min_h(px(TITLEBAR_POPUP_ACTION_ROW_HEIGHT))
         .items_start()
         .gap(px(10.0))
-        .rounded(px(4.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .py(px(6.0))
         .text_color(titlebar_popup_menu_foreground())
         .child(
@@ -173,7 +179,7 @@ pub(crate) fn titlebar_popup_git_section_label(
         .text_size(px(11.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(titlebar_popup_git_section_label_color())
-        .child(label.into())
+        .child(masked_string(label.into().to_string()))
 }
 
 pub(crate) fn titlebar_popup_git_branch_menu_row(
@@ -258,7 +264,7 @@ pub(crate) fn titlebar_popup_git_status_menu_row(
         .min_h(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT))
         .items_center()
         .gap(px(10.0))
-        .rounded(px(4.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .text_size(px(TITLEBAR_POPUP_MENU_ROW_TEXT_SIZE))
         .font_weight(FontWeight::NORMAL)
         .text_color(titlebar_popup_menu_foreground())
@@ -290,7 +296,7 @@ pub(crate) fn titlebar_popup_git_status_menu_row(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(label),
+                        .child(masked_string(label)),
                 )
                 .child(value),
         )
@@ -311,7 +317,7 @@ pub(crate) fn titlebar_popup_git_value_text(value: String, disabled: bool) -> im
         .text_ellipsis()
         .text_size(px(12.0))
         .text_color(color)
-        .child(value)
+        .child(masked_string(value))
 }
 
 pub(crate) fn titlebar_popup_git_action_menu_row(row: GpuiTitlebarGitMenuRow) -> impl IntoElement {
@@ -330,7 +336,7 @@ pub(crate) fn titlebar_popup_git_action_menu_row(row: GpuiTitlebarGitMenuRow) ->
         .min_h(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT))
         .items_center()
         .gap(px(10.0))
-        .rounded(px(4.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .text_size(px(TITLEBAR_POPUP_MENU_ROW_TEXT_SIZE))
         .font_weight(FontWeight::NORMAL)
         .text_color(titlebar_popup_menu_foreground())
@@ -354,7 +360,7 @@ pub(crate) fn titlebar_popup_git_action_menu_row(row: GpuiTitlebarGitMenuRow) ->
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(row.label),
+                .child(masked_string(row.label)),
         )
 }
 

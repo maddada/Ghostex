@@ -44,6 +44,9 @@ A user reported "a lot of reconnects" between app and remote. The forwarder was 
 
 pub(crate) const GPUI_EASY_CONNECT_FORWARD_HOST: &str = "127.0.0.1";
 pub(crate) const GPUI_EASY_CONNECT_DEFAULT_SSH_PORT: u16 = 22;
+/// How long a connect waits for `tailcat forward` to bind its loopback port before launching SSH
+/// (whose `ConnectTimeout=8` would otherwise burn out while tailcat is still starting).
+const GPUI_EASY_CONNECT_LISTENING_WAIT: Duration = Duration::from_secs(15);
 
 struct EasyConnectForward {
     address_blob: String,
@@ -81,10 +84,42 @@ pub(crate) fn gpui_easy_connect_forward_port(remote_machine_id: &str) -> Option<
     })
 }
 
+/// One lock per machine, held from the look for a running forwarder until the new one is in the
+/// registry ([`gpui_start_easy_connect_forward`]).
+static EASY_CONNECT_STARTS: Mutex<Option<HashMap<String, Arc<Mutex<()>>>>> = Mutex::new(None);
+
+/*
+CDXC:RemotePairing 2026-12-16 WHY:
+W521: the Macbook 16 ran two tailcat clients for the Windows PC at once, both with the PC's one link key, and each went quiet about every 30 seconds and was replaced, so the link and its tokens were redone every 16 seconds for hours (two clients for m7-arch ran beside them). Two windows connecting at the same moment both found no forwarder, both started one (resolving the helper takes a while), and the second insert dropped the first from the registry without stopping it; a dropped `TailcatForward` keeps running, so nothing ever stopped it but quitting. Starts for one machine now wait on each other, so the second finds the first's forwarder and reuses it, and a forwarder replaced in the registry is stopped.
+*/
 /// Starts the machine's forwarder to `remote_port` there, or reuses the one running for the same
 /// address and port, and returns the loopback port to dial. `probe` is how the link checks itself
 /// (`ghostex_paths::tailcat_forward`): by what the far port is, SSH or a box's gxserver.
 pub(crate) fn gpui_start_easy_connect_forward(
+    remote_machine_id: &str,
+    address_blob: &str,
+    remote_port: u16,
+    probe: ForwardProbe,
+) -> Result<u16, String> {
+    let start_lock = {
+        let mut starts = EASY_CONNECT_STARTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(
+            starts
+                .get_or_insert_with(HashMap::new)
+                .entry(remote_machine_id.to_string())
+                .or_default(),
+        )
+    };
+    let _starting = start_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    start_easy_connect_forward_alone(remote_machine_id, address_blob, remote_port, probe)
+}
+
+/// [`gpui_start_easy_connect_forward`] while it holds the machine's start lock.
+fn start_easy_connect_forward_alone(
     remote_machine_id: &str,
     address_blob: &str,
     remote_port: u16,
@@ -113,14 +148,14 @@ pub(crate) fn gpui_start_easy_connect_forward(
         EasyConnectBinary::TooOld(path, version) => {
             request_easy_connect_install();
             return Err(format!(
-                "Easy Connect's helper on this computer ({version} at {}) is older than {TAILCAT_MIN_VERSION} and can't reach this machine. Ghostex is installing the current one (Settings → Remote → Easy Connect shows its progress); reconnect when it finishes.",
+                "Easy Connect's helper on this computer ({version} at {}) is older than {TAILCAT_MIN_VERSION} and can't reach this machine. Ghostex is installing the current one (Settings → Devices → Easy Connect shows its progress); reconnect when it finishes.",
                 path.display()
             ));
         }
         EasyConnectBinary::Missing => {
             request_easy_connect_install();
             return Err(
-                "Easy Connect is not installed on this computer. Ghostex is installing it now (Settings → Remote → Easy Connect shows its progress); reconnect when it finishes."
+                "Easy Connect is not installed on this computer. Ghostex is installing it now (Settings → Devices → Easy Connect shows its progress); reconnect when it finishes."
                     .to_string(),
             );
         }
@@ -144,7 +179,7 @@ pub(crate) fn gpui_start_easy_connect_forward(
     )
     .map_err(|_| "Could not start the Easy Connect forwarder.".to_string())?;
     let local_port = forward.local_port();
-    with_registry(|registry| {
+    let replaced = with_registry(|registry| {
         registry
             .last_ports
             .insert(remote_machine_id.to_string(), local_port);
@@ -155,8 +190,12 @@ pub(crate) fn gpui_start_easy_connect_forward(
                 remote_port,
                 forward,
             },
-        );
+        )
     });
+    // Dropping a forwarder doesn't stop it.
+    if let Some(replaced) = replaced {
+        replaced.forward.stop_and_wait();
+    }
     Ok(local_port)
 }
 
@@ -248,14 +287,17 @@ pub(crate) fn gpui_remote_machine_config_with_easy_connect_forward(
     let Some(address) = config.easy_connect_address.clone() else {
         return Err("The saved machine is missing its Easy Connect address.".to_string());
     };
-    // A connect through a forwarder nothing rides on (no terminal of this machine, no tunnel)
-    // dials with a fresh helper, as every connect did before the forwarder outlived its connection:
-    // an unused helper may have lost the machine with nothing to show it.
-    with_registry(|registry| {
-        if let Some(forward) = registry.running.get(config.remote_machine_id.as_str()) {
-            forward.forward.refresh_idle_client();
-        }
+    // Probe an idle forwarder OUTSIDE the registry lock: a healthy client stays alive (saving a
+    // 1-8 s tailcat rendezvous), while an unresponsive one is refreshed before SSH dials.
+    let existing_handle = with_registry(|registry| {
+        registry
+            .running
+            .get(config.remote_machine_id.as_str())
+            .map(|forward| forward.forward.handle())
     });
+    if let Some(handle) = existing_handle {
+        handle.refresh_idle_client();
+    }
     let local_port = gpui_start_easy_connect_forward(
         config.remote_machine_id.as_str(),
         address.as_str(),
@@ -263,6 +305,22 @@ pub(crate) fn gpui_remote_machine_config_with_easy_connect_forward(
         // The forwarded port is SSH, whose server speaks first.
         ForwardProbe::ServerSpeaksFirst,
     )?;
+    // Wait for `tailcat forward` to bind and listen BEFORE starting `ssh` so SSH's
+    // `ConnectTimeout=8` never burns out waiting for tailcat startup.
+    let active_handle = with_registry(|registry| {
+        registry
+            .running
+            .get(config.remote_machine_id.as_str())
+            .map(|forward| forward.forward.handle())
+    });
+    if let Some(handle) = active_handle
+        && !handle.wait_until_listening(GPUI_EASY_CONNECT_LISTENING_WAIT)
+    {
+        return Err(
+            "Easy Connect forwarder did not become ready in time. Reconnect to try again."
+                .to_string(),
+        );
+    }
     config.ssh_host = GPUI_EASY_CONNECT_FORWARD_HOST.to_string();
     config.ssh_port = Some(local_port);
     Ok(config)
@@ -429,7 +487,7 @@ fn read_easy_connect_binary_version(path: &Path) -> Option<String> {
 }
 
 /// Asks this computer's gxserver, once per app run, to install the current helper (the job
-/// Settings › Remote › Easy Connect › Install runs), so a missing or old helper heals itself.
+/// Settings › Devices › Easy Connect › Install runs), so a missing or old helper heals itself.
 fn request_easy_connect_install() {
     static REQUESTED: AtomicBool = AtomicBool::new(false);
     if REQUESTED.swap(true, Ordering::SeqCst) {

@@ -5,6 +5,7 @@
 
 use gpui::{Pixels, Size, px, size};
 use std::f32::consts::TAU;
+use std::sync::Arc;
 
 /// Small 16:10 canvas: `glass.rs` blurs the result by `PICTURE_BLUR_POINTS`, where finer detail
 /// disappears, so 160x100 looks identical once softened and renders in a few milliseconds.
@@ -27,9 +28,9 @@ const LIVE_GAIN_MESH: f32 = 1.017;
 
 /// Renders (or returns the cached) JPEG snapshot of `live` in its current theme colours and
 /// brightness, plus its aspect size. Returns `None` for an unknown style.
-pub(super) fn render_snapshot(live: &gpui::LiveBackground) -> Option<(Vec<u8>, Size<Pixels>)> {
+pub(super) fn render_snapshot(live: &gpui::LiveBackground) -> Option<(Arc<Vec<u8>>, Size<Pixels>)> {
     type CacheKey = (String, [[u32; 3]; 3], u32);
-    static LAST: std::sync::Mutex<Option<(CacheKey, Vec<u8>)>> = std::sync::Mutex::new(None);
+    static LAST: std::sync::Mutex<Option<(CacheKey, Arc<Vec<u8>>)>> = std::sync::Mutex::new(None);
 
     let style = live.style.as_ref();
     if !matches!(
@@ -49,7 +50,7 @@ pub(super) fn render_snapshot(live: &gpui::LiveBackground) -> Option<(Vec<u8>, S
         && let Some((last_key, jpeg)) = last.as_ref()
         && *last_key == key
     {
-        return Some((jpeg.clone(), aspect_size));
+        return Some((Arc::clone(jpeg), aspect_size));
     }
 
     let c0 = live.colors[0];
@@ -87,8 +88,9 @@ pub(super) fn render_snapshot(live: &gpui::LiveBackground) -> Option<(Vec<u8>, S
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
         .encode_image(&picture)
         .ok()?;
+    let jpeg = Arc::new(jpeg);
     if let Ok(mut last) = LAST.lock() {
-        *last = Some((key, jpeg.clone()));
+        *last = Some((key, Arc::clone(&jpeg)));
     }
     Some((jpeg, aspect_size))
 }

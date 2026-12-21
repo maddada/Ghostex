@@ -298,6 +298,28 @@ impl GpuiAgentsHubCatalogBuilder {
                 "path": gpui_path_string(&root_path),
                 "profiles": profiles.into_iter().map(gpui_agents_hub_profile_json).collect::<Vec<_>>(),
                 "variantCount": variant_count,
+                "manualOnly": gpui_agents_hub_is_manual_only_skill(&root_path),
             }));
     }
+}
+
+/// A skill the agent never picks up by itself, only when typed: its `SKILL.md` front matter says
+/// `disable-model-invocation: true` (#1491 asked to tell those apart; the chat's skill menus mark
+/// them too, from gxserver's `manualOnly`).
+fn gpui_agents_hub_is_manual_only_skill(skill_dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(skill_dir.join("SKILL.md")) else {
+        return false;
+    };
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return false;
+    }
+    lines
+        .take_while(|line| line.trim() != "---")
+        .filter_map(|line| line.split_once(':'))
+        .find(|(key, _)| key.trim_end() == "disable-model-invocation")
+        .is_some_and(|(_, value)| {
+            let value = value.split(" #").next().unwrap_or_default().trim();
+            value.trim_matches(['"', '\'']).eq_ignore_ascii_case("true")
+        })
 }

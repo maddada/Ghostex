@@ -129,7 +129,12 @@ pub(super) fn route(effect: Effect) -> Routed {
             }
             Routed::Renderer(Box::new(dispatched("openLink", params)))
         }
-        Effect::Open(OpenTarget::File { path, line, column }) => {
+        Effect::Open(OpenTarget::File {
+            path,
+            line,
+            column,
+            near,
+        }) => {
             let mut params = Map::new();
             params.insert("path".into(), Value::String(path));
             if let Some(line) = line {
@@ -137,6 +142,9 @@ pub(super) fn route(effect: Effect) -> Routed {
             }
             if let Some(column) = column {
                 params.insert("column".into(), Value::from(column));
+            }
+            if !near.is_empty() {
+                params.insert("near".into(), Value::from(near));
             }
             Routed::Renderer(Box::new(dispatched("openFile", params)))
         }

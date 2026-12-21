@@ -21,7 +21,7 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_INPUT_CANCELS: usize = 20;
 const APPROVAL_NOTE: &str = "Ghostex asks the user itself before a step that needs approval, so a call returns only once it finished or the user declined it.";
 const PROGRAM_NOTE: &str = "Ghostex runs a program only when it names each app where it uses it, as tools.<app>.<tool>(…) or tools[\"<app>\"]…, and follows the workspace's rules for each.";
-const NOT_READY: &str = "Executor isn't ready: sign the Executor CLI in on Settings > Connectors.";
+const NOT_READY: &str = "Check ghostex connectors executor status on the connectors hub. For local apps request setup --server-id <id> --local. Only use --hosted for executor.sh.";
 
 /// Executor's MCP tools as agents get them, for the CLI version they were read from.
 static TOOLS: Mutex<Option<(String, Vec<Value>)>> = Mutex::new(None);
@@ -33,12 +33,12 @@ fn rpc(
     params: Value,
     timeout: Duration,
 ) -> Result<Value, String> {
-    let (found, whoami) = snapshot.usable().ok_or(NOT_READY)?;
-    relay::request(&found.executable, &whoami.host, method, params, timeout)
+    let (found, host) = snapshot.usable().ok_or(NOT_READY)?;
+    relay::request(&found.executable, host, method, params, timeout)
 }
 
-/// Whether agents get Executor's tools: the CLI is Executor 2, signed in, in model mode. The
-/// sign-in is the computer's, so every workspace gets the same answer.
+/// Whether agents get Executor's tools: the CLI is Executor 2, signed in, in model mode, or the
+/// user picked This computer. Both are the computer's, so every workspace gets the same answer.
 pub(crate) fn enabled() -> bool {
     status::snapshot().usable().is_some()
 }
@@ -84,8 +84,12 @@ fn agent_tool(tool: &Value) -> Option<Value> {
 /// relay once per CLI version.
 pub(crate) fn agent_tools() -> Result<Vec<Value>, String> {
     let snapshot = status::snapshot();
-    let (found, _) = snapshot.usable().ok_or(NOT_READY)?;
-    let version = found.version.clone().unwrap_or_default();
+    let (found, host) = snapshot.usable().ok_or(NOT_READY)?;
+    let version = format!(
+        "{}:{:?}",
+        found.version.as_deref().unwrap_or_default(),
+        host
+    );
     if let Some((read_for, tools)) = TOOLS.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         if read_for == version {
             return Ok(tools);

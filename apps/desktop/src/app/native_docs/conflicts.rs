@@ -211,7 +211,7 @@ pub(crate) fn render_conflict_actions(
                     .flex_none()
                     .px(px(8.0))
                     .py(px(2.0))
-                    .rounded(px(4.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .bg(button_bg)
                     .text_color(button_text)
                     .text_size(px(11.0))

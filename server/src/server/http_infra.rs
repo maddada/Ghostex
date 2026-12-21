@@ -110,6 +110,7 @@ pub(crate) fn json_body_limit_bytes(endpoint_path: &str) -> usize {
     } else if endpoint_path == "/api/saveSessionChatAttachment" {
         crate::constants::GXSERVER_ATTACHMENT_BODY_LIMIT_BYTES
     } else if endpoint_path == "/api/sendFeedback"
+        || endpoint_path == crate::feedback::FEEDBACK_COMMENT_ENDPOINT
         || endpoint_path == "/api/startFeedbackAgent"
         || endpoint_path == crate::feedback::FEEDBACK_BRIEF_ENDPOINT
     {
@@ -127,6 +128,8 @@ pub(crate) fn json_body_limit_bytes(endpoint_path: &str) -> usize {
         crate::visual_pages::IMPORT_VISUAL_PAGE_ANSWERS_BODY_LIMIT_BYTES
     } else if endpoint_path == crate::visual_pages::PUBLISH_VISUAL_PAGE_ENDPOINT {
         crate::visual_pages::PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES
+    } else if endpoint_path == crate::ghostex_cli::visual_page_check::CHECK_VISUAL_PAGE_ENDPOINT {
+        crate::ghostex_cli::visual_page_check::CHECK_VISUAL_PAGE_BODY_LIMIT_BYTES
     } else if endpoint_path == crate::ghostex_apps::PUBLISH_GHOSTEX_APP_ENDPOINT {
         crate::ghostex_apps::PUBLISH_GHOSTEX_APP_BODY_LIMIT_BYTES
     } else {

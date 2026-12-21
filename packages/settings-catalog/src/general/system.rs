@@ -111,9 +111,24 @@ pub(crate) fn power() -> Section {
         "Power",
         vec![
             row(
-                "hideKeepAwakeTitlebarControl",
-                "Hide Keep Awake from the sidebar menu",
-                "Hide the Keep Awake entry from the sidebar menu.",
+                "keepAwakeAlways",
+                "Always keep this computer awake",
+                "It does not go to sleep by itself while Ghostex is open, even with no session running, so your phone and other computers can always reach it. The screen still turns off and locks as usual, and closing a laptop's lid still puts it to sleep.",
+            ),
+            row(
+                "keepAwakeScreenUnlocked",
+                "Keep the screen from locking",
+                "The screen stays on and does not lock by itself while Ghostex is open, so anyone who walks up to this computer can use it. You can still lock it yourself.",
+            ),
+            row(
+                "keepAwakeWhileWorkingSessions",
+                "Keep awake for working sessions",
+                "Keep the computer awake while sessions are working and for 20 minutes after.",
+            ),
+            row(
+                "keepAwakeAllowDisplaySleep",
+                "Let the display sleep while Keep Awake is on",
+                "Keep the computer awake but allow the display to turn off.",
             ),
             row(
                 "keepAwakeDefaultDurationMinutes",
@@ -122,18 +137,20 @@ pub(crate) fn power() -> Section {
             )
             .num_options(KEEP_AWAKE_DURATION_OPTIONS),
             row(
-                "keepAwakeAllowDisplaySleep",
-                "Let the display sleep while Keep Awake is on",
-                "Keep the computer awake but allow the display to turn off.",
+                "hideKeepAwakeTitlebarControl",
+                "Hide Keep Awake from the sidebar menu",
+                "Hide the Keep Awake entry from the sidebar menu.",
             ),
             row(
                 "keepAwakePreventLidSleep",
                 "Prevent lid-close sleep",
                 "Optional. When Keep Awake is on, Ghostex can install a small privileged helper once so closing the lid stays awake only for that active keep-awake session.",
             ),
-            // CDXC:Settings 2026-10-29 DECISION (cleanup Q17): the three activate rows are the chips of Turn on
-            // automatically and the three deactivate rows the chips of Turn off automatically.
-            row("keepAwakeActivation", "Turn on automatically", "When Keep Awake turns itself on: when Ghostex launches, when an external display is connected, or while a session is working."),
+            row("keepAwakeRemoteDisplay", "Keep Remote screen available with the lid closed", "With Prevent lid-close sleep and Remote screen on, Keep Awake asks macOS to keep a display awake. This uses more battery and can delay automatic locking."),
+            // CDXC:KeepAwake 2026-12-08 DECISION: Keep awake for working sessions is its own
+            // everyday switch above; Turn on automatically holds On launch and External display
+            // under Power User Flags, and Turn off automatically holds the three deactivation chips.
+            row("keepAwakeActivation", "Turn on automatically", "When Keep Awake turns itself on: when Ghostex launches or when an external display is connected."),
             row("keepAwakeDeactivation", "Turn off automatically", "When Keep Awake turns itself off: in Low Power Mode, when this user session is no longer active, or below a battery level."),
             row(
                 "keepAwakeActivateOnLaunch",
@@ -144,11 +161,6 @@ pub(crate) fn power() -> Section {
                 "keepAwakeActivateOnExternalDisplay",
                 "Activate on external display",
                 "Start preventing sleep when an external display is connected.",
-            ),
-            row(
-                "keepAwakeWhileWorkingSessions",
-                "Keep awake for working sessions",
-                "Keep the computer awake while sessions are working and for 20 minutes after.",
             ),
             row(
                 "keepAwakeBatteryThresholdPercent",
@@ -179,16 +191,6 @@ pub(crate) fn sleeping_sessions() -> Section {
         "sleepingSessions",
         "Sleeping Sessions",
         vec![
-            row(
-                "dimSleepingSessions",
-                "Dim sleeping sessions",
-                "Fade sleeping sessions in the sidebar so they stand apart from awake ones.",
-            ),
-            row(
-                "dimInactiveProjects",
-                "Dim inactive projects",
-                "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.",
-            ),
             row("wakeSleepingSessionsOnSelect", "Selecting a sleeping session", "Wakes it: a sleeping session wakes as soon as you select it. Shows Resume: it opens with a Resume button instead, so switching sessions does not wake it by accident.",
             ),
         ],

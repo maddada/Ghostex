@@ -90,13 +90,18 @@ pub fn normalize_standing_role(raw: &str) -> Result<String, DomainStateError> {
 }
 
 /// Whether the session's agent has a `SessionStart` hook that reliably fires on `/clear` and
-/// compaction and injects `additionalContext` (`claude`, `codex`). Every other agent gets its
-/// post-compaction role back once on the next delivered message instead.
+/// compaction and injects `additionalContext` (`claude`, and `codex` in a terminal). Every other
+/// agent gets its post-compaction role back once on the next delivered message instead.
+///
+/// CDXC:StandingRole 2026-12-16 WHY: GitHub #1693: a Native Codex runs `codex app-server` under
+/// `ghostex acp-host`, where no SessionStart hook fires, so it counted as handed back and never
+/// was. Native Claude keeps its hook (acp/claude_session_start_hook.rs).
 pub(crate) fn hook_hands_role_back(session: &Value) -> bool {
-    matches!(
-        crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
-        Some("claude" | "codex")
-    )
+    match crate::session_chat_follower::session_chat_agent_for_session(session).as_deref() {
+        Some("claude") => true,
+        Some("codex") => !crate::acp::session_is_non_cli(session),
+        _ => false,
+    }
 }
 
 pub fn read_standing_role(

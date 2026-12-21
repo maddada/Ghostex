@@ -361,7 +361,9 @@ impl Render for GoBackModalWindow {
 
 impl ModalCornerClose for GoBackModalWindow {
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.send(GoBackModalCommand::TryAgain, cx);
+        if self.stage != Stage::Going {
+            self.send(GoBackModalCommand::TryAgain, cx);
+        }
     }
 
     fn shows_corner_close(&self, _cx: &App) -> bool {

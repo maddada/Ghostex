@@ -204,6 +204,39 @@ fn model_command_stays_hidden_behind_its_result() {
     assert_eq!(projected[1]["suppressed"]["subject"], "setting");
 }
 
+/// Claude Code 2.1.353 answers a typed `/model <id>` with a bare "Set model to `<id>`": the row is
+/// the model's name with no backticks, and an unknown newer id keeps its own name.
+#[test]
+fn a_typed_model_id_reads_as_the_model_name() {
+    for (output, label) in [
+        ("Set model to `claude-opus-5-6`", "Set model to Opus 5.6"),
+        (
+            "Set model to `claude-sonnet-5-6`",
+            "Set model to Sonnet 5.6",
+        ),
+        (
+            "Set model to `claude-opus-5-7[1m]`",
+            "Set model to Opus 5.7",
+        ),
+        ("Set model to `opus[1m]`", "Set model to opus[1m]"),
+    ] {
+        let rows = surface_skill_invocation_user_turns(&shared(&[
+            user_row(
+                "c1",
+                "<command-name>/model</command-name>\n<command-args>claude-opus-5-6</command-args>",
+            ),
+            user_row(
+                "c2",
+                &format!("<local-command-stdout>{output}</local-command-stdout>"),
+            ),
+        ]));
+        let projected: Vec<Value> = rows.iter().map(|row| projected(row)).collect();
+        assert!(is_hidden_message(&rows[0]));
+        assert_eq!(projected[1]["suppressed"]["label"], label, "{output}");
+        assert_eq!(projected[1]["suppressed"]["subject"], "setting");
+    }
+}
+
 /// A slash command opens its own turn, so it keeps its scroll mark; its output opens none.
 #[test]
 fn the_command_opens_a_turn_and_its_output_does_not() {

@@ -14,10 +14,30 @@ pub async fn handle_automation_endpoint(
     runtime: &AutomationRuntime,
     endpoint_path: &str,
     body: &Value,
+    caller: &crate::security::Principal,
 ) -> Result<Value, DomainStateError> {
     let params = read_domain_rpc_params(body)?;
     let db = open_gxserver_database(&runtime.paths).map_err(internal_error)?;
     let repository = DomainRepository::new(&db, runtime.server_id.as_str());
+    let answer =
+        automation_endpoint_answer(runtime, endpoint_path, &params, &db, &repository, caller);
+    if matches!(
+        endpoint_path,
+        "/api/saveAutomation" | "/api/deleteAutomation" | "/api/setAutomationEnabled"
+    ) {
+        let _ = refresh_event_listeners(&db);
+    }
+    answer
+}
+
+fn automation_endpoint_answer(
+    runtime: &AutomationRuntime,
+    endpoint_path: &str,
+    params: &serde_json::Map<String, Value>,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    caller: &crate::security::Principal,
+) -> Result<Value, DomainStateError> {
     match endpoint_path {
         "/api/readAutomationState" => {
             let project = resolve_automation_project(&repository, &params)?;
@@ -26,7 +46,8 @@ pub async fn handle_automation_endpoint(
         }
         "/api/saveAutomation" => {
             let project = resolve_automation_project(&repository, &params)?;
-            let automation = normalize_definition_payload(&project, &params)?;
+            let (mut automation, explicit_report_to) =
+                normalize_definition_payload(&project, &params, caller)?;
             if automation.model.is_some() || automation.effort.is_some() {
                 let project_value = repository
                     .get_project(&automation.project_id)?
@@ -39,6 +60,16 @@ pub async fn handle_automation_endpoint(
                     automation.effort.as_deref(),
                 )?;
             }
+            let existing = read_automation_by_id(&db, &automation.id)?;
+            automation.report_to = resolve_report_to_on_save(
+                &db,
+                &repository,
+                &automation.project_id,
+                existing.is_some(),
+                existing.as_ref().and_then(|item| item.report_to.as_ref()),
+                explicit_report_to,
+                caller,
+            );
             upsert_automation(&db, &automation)?;
             let stored = resolve_project_by_id(&repository, &automation.project_id)?;
             read_project_automation_state(&repository, &db, &stored)
@@ -73,7 +104,10 @@ pub async fn handle_automation_endpoint(
                 .ok_or_else(|| DomainStateError::bad_request("automationId is required."))?;
             let automation = read_automation(&db, &project, &automation_id)?;
             let _ = queue_automation_run(runtime, &repository, &db, &automation)?;
-            update_automation_next_run_at(&db, &automation.project_id, &automation.id)?;
+            // Run now on a paused automation runs it once and leaves it paused (issue #1460).
+            if automation.enabled {
+                update_automation_next_run_at(&db, &automation.project_id, &automation.id)?;
+            }
             read_project_automation_state(&repository, &db, &project)
                 .map(|state| json!({ "automationState": state }))
         }
@@ -101,6 +135,21 @@ pub async fn handle_automation_endpoint(
             read_project_automation_state(&repository, &db, &project)
                 .map(|state| json!({ "automationState": state }))
         }
+        // The Automations page's Cancel on a reminder: answers with the page's new state.
+        "/api/cancelAgentReminder" => {
+            let project = resolve_automation_project(&repository, &params)?;
+            let reminder_id = read_param_text(&params, "reminderId")
+                .or_else(|| read_param_text(&params, "automationId"))
+                .or_else(|| read_param_text(&params, "sessionId"))
+                .ok_or_else(|| DomainStateError::bad_request("reminderId is required."))?;
+            cancel_reminder(&db, &reminder_id)?;
+            read_project_automation_state(&repository, &db, &project)
+                .map(|state| json!({ "automationState": state }))
+        }
+        // `ghostex reminder add|list|cancel`, for the session the agent runs in.
+        "/api/agentReminders" => handle_agent_reminders(&repository, &db, &params),
+        // `ghostex automation-fire`: a script, CI step or agent on this computer fires a trigger.
+        "/api/fireAutomationEvent" => fire_signal(&db, &params),
         _ => Err(DomainStateError::not_found(format!(
             "{endpoint_path} is not a gxserver automation endpoint."
         ))),
@@ -125,16 +174,61 @@ fn read_project_automation_state(
     let agent_settings = read_agent_settings(db)?;
     let target_projects = read_automation_target_projects(repository)?;
     let worktree = worktree_availability(project);
+    let (default_report_to, default_report_to_source, report_to_options) =
+        report_to_state_fields(db, repository, &project.project_id);
     Ok(json!({
         "agents": agents,
         "automations": automations_to_value(read_automations_for_project(db, &project.project_id)?),
         "defaultAgentId": agent_settings.get("defaultPromptAgentId").and_then(Value::as_str).unwrap_or(crate::agents::DEFAULT_PROMPT_AGENT_ID),
+        "defaultReportTo": default_report_to,
+        "defaultReportToSource": default_report_to_source,
         "projectCanUseWorktrees": worktree.0,
         "projectId": project.project_id,
         "projectName": project.name,
         "projectPath": project.path,
         "projects": target_projects,
+        "reminders": reminders_to_value(&read_reminders_for_project(db, &project.project_id)?),
+        "reportToOptions": report_to_options,
         "runs": runs_to_value(read_runs_for_project(db, &project.project_id)?),
         "worktreeUnavailableReason": worktree.1,
     }))
+}
+
+fn handle_agent_reminders(
+    repository: &DomainRepository<'_>,
+    db: &Connection,
+    params: &serde_json::Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let op = read_param_text(params, "op").unwrap_or_else(|| "list".to_string());
+    if op == "cancel" {
+        let reference = read_param_text(params, "reminder").ok_or_else(|| {
+            DomainStateError::bad_request("Name the reminder to cancel, like R3.")
+        })?;
+        let reminder = cancel_reminder(db, &reference)?;
+        return Ok(json!({ "reminder": reminder.to_value() }));
+    }
+    let project_id = read_param_text(params, "projectId")
+        .ok_or_else(|| DomainStateError::bad_request("projectId is required."))?;
+    let session_id = read_param_text(params, "sessionId")
+        .ok_or_else(|| DomainStateError::bad_request("sessionId is required."))?;
+    match op.as_str() {
+        "add" => {
+            let due = parse_reminder_due(
+                read_param_text(params, "at").as_deref(),
+                read_param_text(params, "in").as_deref(),
+                chrono::Local::now(),
+            )?;
+            let message = read_param_text(params, "message").unwrap_or_default();
+            let reminder = add_reminder(db, repository, &project_id, &session_id, &message, due)?;
+            Ok(json!({ "reminder": reminder.to_value() }))
+        }
+        "list" => {
+            let all = params.get("all").and_then(Value::as_bool) == Some(true);
+            let reminders = read_reminders_for_session(db, &project_id, &session_id, all)?;
+            Ok(json!({ "reminders": reminders_to_value(&reminders) }))
+        }
+        other => Err(DomainStateError::bad_request(format!(
+            "Unknown reminder op \"{other}\"."
+        ))),
+    }
 }

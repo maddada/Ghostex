@@ -1,0 +1,13 @@
+⏺ Asking you now.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Fruit   Extras   Submit
+
+  Test 4a: which fruit?
+    1. Apple
+       crisp apple
+    2. Pear
+       soft pear
+  ❯ 3. kiwi
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Prompt-editor · esc to cancel

@@ -63,6 +63,8 @@ pub(super) enum Part {
     AgentIconsOnHover,
     QuestionHighlight,
     BoldCoordinator,
+    CoordinatorLinks,
+    CoordinatorLinksLine,
     /// Computer icons only while a row is pointed at.
     ComputerIconsOnHover,
     ComputerMark,
@@ -104,6 +106,7 @@ impl Part {
             Part::ComputerMark => "Mark on this computer",
             Part::LinksSelected => "Links under the open session",
             Part::LinksOther => "Links under every session",
+            Part::CoordinatorLinks | Part::CoordinatorLinksLine => "Coordinator links",
             Part::LinkBadges => "Link badges",
         }
     }
@@ -119,7 +122,9 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
             Part::DiffStats,
             Part::FileCount,
         ],
-        "sidebarView" | "unifiedSessionOrder" | "projectSessionOrder" => &[Part::SessionList],
+        "sidebarView" | "unifiedSessionOrder" | "unifiedOneLineCards" | "projectSessionOrder" => {
+            &[Part::SessionList]
+        }
         "sidebarSeparateByMachine" => &[Part::ComputerTabs],
         "sidebarMergeRepositoryCopies" => &[Part::RepoCopy],
         "allowSubprojectSessionGroups" => &[Part::SessionGroup],
@@ -143,6 +148,7 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         ],
         "highlightPendingQuestions" => &[Part::QuestionHighlight],
         "sessionsBoldCoordinatorTitle" => &[Part::BoldCoordinator],
+        "showCoordinatorLinks" => &[Part::CoordinatorLinks, Part::CoordinatorLinksLine],
         "sidebarSessionLinks" => &[Part::LinksSelected, Part::LinksOther, Part::LinkBadges],
         "hideComputerIconUntilHover" => &[Part::ComputerIconsOnHover],
         "markComputerYouAreOn" => &[Part::ComputerMark],
@@ -219,6 +225,16 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
             matches!(links.as_str(), "always" | "selected" | "open"),
         ),
         (Part::LinksOther, links == "always"),
+        (
+            Part::CoordinatorLinks,
+            on("showCoordinatorLinks") && (layout.unified || links == "badge"),
+        ),
+        (
+            Part::CoordinatorLinksLine,
+            on("showCoordinatorLinks")
+                && !layout.unified
+                && matches!(links.as_str(), "always" | "open"),
+        ),
         (Part::LinkBadges, links == "badge"),
     ]
 }

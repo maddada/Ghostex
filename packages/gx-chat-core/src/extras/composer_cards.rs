@@ -1,7 +1,7 @@
 //! The cards above the chat box the core makes itself: "Agent not responding" with Keep waiting
 //! and Force stop, and "Branch changed" with Switch back. Both are drawn in the notice cards'
 //! tone card shell, from the document's `composerCards`: `[{ id, tone, icon?, title, body,
-//! error?, busy, close?, actions: [{ id, label, primary?, command }] }]`, each `command` a
+//! error?, busy, close?, actions: [{ id, label, primary?, danger?, command }] }]`, each `command` a
 //! `composerCard` action the renderer hands back as it is.
 //!
 //! CDXC:SessionChat 2026-11-28 DECISION:
@@ -15,7 +15,7 @@
 //! "This chat last ran on X. The project is now on Y.", with Switch back and a close button in its
 //! header; it waits while the agent works. One card shape for both, the notices' tone card.
 //! The branch chip's card (a switch that waits or failed) is a third in the same shape, made in
-//! extras/branch_picker.rs.
+//! extras/branch_picker.rs, and the account cards of a busy chat (menus/busy_switch.rs) are too.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/composer_cards.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/ComposerCards.tsx (phone).
 
@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::action::UserAction;
-use crate::effect::{Effect, OpenTarget};
+use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
 use crate::wire::ChatRpcMethod;
 
@@ -37,8 +37,8 @@ pub const FORCE_STOP_TIMER: &str = "extras.forceStop";
 
 pub const FORCE_STOP_CARD: &str = "forceStop";
 pub const BRANCH_CHANGED_CARD: &str = "branchChanged";
-pub const COORDINATOR_V2_IMPORT_CARD: &str = "coordinatorV2Import";
 pub const COORDINATOR_V1_BACKUP_CARD: &str = "coordinatorV1Backup";
+pub const CONNECTORS_RELOAD_CARD: &str = "connectorsReload";
 
 /// What the cards remember in one chat.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -53,6 +53,8 @@ pub struct ComposerCardsState {
     pub closed_branch_change: Option<Value>,
     /// The calls in flight, by RPC id, and the card each one is for.
     pub calls: BTreeMap<u64, String>,
+    /// A switch reply may arrive after a different device has replaced the queue.
+    pub switch_before: BTreeMap<u64, ghostex_gx_protocol::Tri<Value>>,
     /// The last refusal of each card, by card id.
     pub errors: BTreeMap<String, String>,
 }
@@ -237,6 +239,25 @@ fn branch_changed_card(state: &ChatState) -> Option<Value> {
     }))
 }
 
+/// A connectors reload waits for this reply (server/src/connectors/reload/).
+///
+/// CDXC:Connectors 2026-12-11 DECISION:
+/// User (Connectors Hub, Q1104 B): "show B (the card) only when not idle so user knows it's coming soon this change". So the card shows only while the agent works and gxserver holds a reload for the end of the reply; an idle chat reloads quietly and never shows it. No buttons: the reload happens on its own right after the reply.
+fn connectors_reload_card(state: &ChatState) -> Option<Value> {
+    if !state.session.connectors_reload.pending || !crate::session::working::is_working(state) {
+        return None;
+    }
+    Some(json!({
+        "id": CONNECTORS_RELOAD_CARD,
+        "tone": "info",
+        "icon": "refresh",
+        "title": "Connectors update after this reply",
+        "body": "Your connector change reaches this chat when the agent finishes its current reply. It reloads on its own right after.",
+        "busy": false,
+        "actions": [],
+    }))
+}
+
 fn coordinator_v2_upgrade(state: &ChatState) -> Option<&Value> {
     state
         .session
@@ -244,38 +265,6 @@ fn coordinator_v2_upgrade(state: &ChatState) -> Option<&Value> {
         .as_deref()?
         .get("v2Upgrade")
         .filter(|value| value.is_object())
-}
-
-fn coordinator_v2_import_card(state: &ChatState) -> Option<Value> {
-    let banner = coordinator_v2_upgrade(state)?
-        .get("importBanner")
-        .filter(|value| value.is_object())?;
-    let page_url = text(banner, "pageUrl");
-    if page_url.is_empty() {
-        return None;
-    }
-    let title = match text(banner, "greeting") {
-        "" => "What would you like me to import from the v1 coordinator?",
-        custom => custom,
-    };
-    let reminder = match text(banner, "reminder") {
-        "" => "Open items left on your v1 backup stay silenced there. Send all new work to this v2 coordinator once those are done.",
-        custom => custom,
-    };
-    Some(json!({
-        "id": COORDINATOR_V2_IMPORT_CARD,
-        "tone": "info",
-        "icon": "coordinator-crown-points",
-        "title": title,
-        "body": format!("Your standing instructions are already kept. Pick any goal, memory notes, or open items to carry over. {reminder}"),
-        "busy": false,
-        "actions": [{
-            "id": "openImport",
-            "label": "Review import list",
-            "primary": true,
-            "command": command(COORDINATOR_V2_IMPORT_CARD, "openImport"),
-        }],
-    }))
 }
 
 fn coordinator_v1_backup_card(state: &ChatState) -> Option<Value> {
@@ -308,16 +297,30 @@ fn coordinator_v1_backup_card(state: &ChatState) -> Option<Value> {
 /// The document's `composerCards`, the not-responding card first; the branch chip's card about a
 /// switch that waits or failed (`extras/branch_picker.rs`) comes last, nearest the chip.
 pub fn project(state: &ChatState, context: &ChatContext) -> Value {
+    let cards = &state.extras.panels.composer_cards;
+    let account_cards = crate::menus::busy_switch::cards(
+        state,
+        |card| busy(state, card),
+        |card| cards.errors.get(card).cloned().unwrap_or_default(),
+    );
     Value::Array(
         [
             force_stop_card(state, context),
-            coordinator_v2_import_card(state),
             coordinator_v1_backup_card(state),
+            connectors_reload_card(state),
             branch_changed_card(state),
-            crate::extras::branch_picker::card(state),
         ]
         .into_iter()
         .flatten()
+        .chain(account_cards)
+        .chain(
+            [
+                crate::extras::branch_picker::card(state),
+                crate::extras::chat_extensions::replace_card(state),
+            ]
+            .into_iter()
+            .flatten(),
+        )
         .collect(),
     )
 }
@@ -345,6 +348,9 @@ pub fn act(state: &mut ChatState, action: &UserAction, request_id: u64) -> Optio
     if card == crate::extras::branch_picker::BRANCH_SWITCH_CARD {
         return crate::extras::branch_picker::card_action(state, &step, request_id);
     }
+    if let Some(effect) = crate::menus::busy_switch::card_action(state, &card, &step, request_id) {
+        return effect;
+    }
     match (card.as_str(), step.as_str()) {
         (FORCE_STOP_CARD, "keepWaiting") => {
             end_stop_watch(state);
@@ -359,17 +365,6 @@ pub fn act(state: &mut ChatState, action: &UserAction, request_id: u64) -> Optio
         }
         (BRANCH_CHANGED_CARD, "switchBack") => {
             Some(answer(state, &card, "switchBackBranch", request_id))
-        }
-        (COORDINATOR_V2_IMPORT_CARD, "openImport") => {
-            let banner = coordinator_v2_upgrade(state)?.get("importBanner")?;
-            let url = text(banner, "pageUrl");
-            if url.is_empty() {
-                return None;
-            }
-            Some(Effect::Open(OpenTarget::Url {
-                url: url.to_string(),
-                external: false,
-            }))
         }
         (COORDINATOR_V1_BACKUP_CARD, "openV2") => {
             let target = coordinator_v2_upgrade(state)?.get("convertedTo")?;
@@ -397,8 +392,24 @@ pub fn settle_rpc(state: &mut ChatState, request_id: u64, answer: Result<&Value,
     let Some(card) = state.extras.panels.composer_cards.calls.remove(&request_id) else {
         return false;
     };
+    let before = state
+        .extras
+        .panels
+        .composer_cards
+        .switch_before
+        .remove(&request_id);
+    let unchanged = before
+        .as_ref()
+        .is_some_and(|last| last == &state.session.account_switch_queued);
+    if card == crate::menus::busy_switch::QUEUED_CARD && !unchanged {
+        // A frame already cleared or replaced the card. Neither success nor failure belongs
+        // to its replacement.
+        state.core.request_publish();
+        return true;
+    }
     match answer {
-        Ok(_) => {
+        Ok(result) => {
+            crate::menus::busy_switch::settled(state, &card, result, unchanged);
             if card == BRANCH_CHANGED_CARD {
                 state.extras.panels.composer_cards.closed_branch_change =
                     state.session.branch_change.clone();

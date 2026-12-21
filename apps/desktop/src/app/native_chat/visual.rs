@@ -102,6 +102,16 @@ pub(crate) struct ChatVisualCache {
     pub(super) tag_pages: super::page_card::TagPages,
 }
 
+impl ChatVisualCache {
+    /// Clears pure layout and hover caches when a hidden view pauses, keeping measured card
+    /// widths, user `showing_source` toggles, and `tag_pages` intact.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn clear_pause_caches(&self) {
+        self.laid_out.borrow_mut().clear();
+        self.hovered.borrow_mut().clear();
+    }
+}
+
 /// The region under the pointer and the pointer's place in scene units.
 #[derive(Clone, Copy, PartialEq)]
 struct Hover {
@@ -374,10 +384,14 @@ impl NativeChatView {
 
     /// One marked ```visual fence: a page card for a published page, otherwise the drawing in the
     /// card a fenced block sits in.
+    ///
+    /// `real` is the same fence in its message's real twin (`rich_markdown::paired_segments`):
+    /// Copy copies its source while Broadcast mode is on; the drawing uses `fence`.
     pub(super) fn visual_card(
         &self,
         key: String,
         fence: &str,
+        real: Option<&str>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -385,7 +399,11 @@ impl NativeChatView {
         if let Some(page) = gxv::page_reference(&source) {
             let page_id = page.page_id().map(str::to_string);
             self.remember_tag_page(&page);
-            let card = self.visual_page_card(&key, page, p, cx);
+            let real_title = real
+                .map(super::mermaid::fence_source)
+                .and_then(|real| gxv::page_reference(&real))
+                .map(|real| real.title);
+            let card = self.visual_page_card(&key, page, real_title, p, cx);
             return self.open_question_frame(page_id.as_deref(), card, p);
         }
         let s = p.scale;
@@ -464,7 +482,10 @@ impl NativeChatView {
                         ))
                     })
                     .child({
-                        let source = source.clone();
+                        let source = crate::app::screenshot_mode::real_piece(
+                            &source,
+                            real.map(super::mermaid::fence_source).as_deref(),
+                        );
                         super::mermaid::button(
                             "visual-copy",
                             "titlebar/copy.svg",

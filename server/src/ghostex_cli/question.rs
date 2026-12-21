@@ -21,13 +21,16 @@ pub fn question_command(args: &[String]) -> CliResult<()> {
         println!("{}", usage::question_usage());
         return Ok(());
     }
-    if subcommand != "show" {
+    if !matches!(subcommand, "show" | "withdraw") {
         return Err(CliError::Other(format!(
             "Unknown question command: {subcommand}\n\n{}",
             usage::question_usage()
         )));
     }
     let parsed = parse_args(&normalized(args, at));
+    if subcommand == "withdraw" {
+        return withdraw_command(&parsed);
+    }
     let reference = parsed.rest.first().cloned().ok_or_else(|| {
         CliError::Other(format!(
             "show needs a question tag: Q12, or G9jt7.Q12 for another chat's.\n\n{}",
@@ -90,6 +93,11 @@ fn print_question(question: &Value) {
         (false, true) => println!("Asked {asked}"),
         (true, true) => {}
     }
+    if let Some(page_id) = question.pointer("/page/id").and_then(Value::as_str) {
+        if !page_id.is_empty() {
+            println!("Page id: {page_id}");
+        }
+    }
     println!();
     println!("{}", text(question, "title"));
     let detail = text(question, "detail");
@@ -121,6 +129,92 @@ fn print_question(question: &Value) {
     }
     if let Some(command) = question["command"].as_str() {
         println!("Command for the user: {command}");
+    }
+}
+
+fn withdraw_command(parsed: &ParsedArgs) -> CliResult<()> {
+    if parsed.rest.is_empty() {
+        return Err(CliError::Other(format!(
+            "withdraw needs at least one question tag: Q12 or Q977-Q984.\n\n{}",
+            usage::question_usage()
+        )));
+    }
+    let (project_id, session_id) = session(parsed)?;
+    run_withdraw_tags(
+        &project_id,
+        &session_id,
+        &parsed.rest,
+        &parsed.flags,
+        parsed.flags.truthy("json"),
+    )
+}
+
+/// Shared implementation for `ghostex question withdraw` and `ghostex coordinator withdraw`.
+pub(crate) fn run_withdraw_tags(
+    project_id: &str,
+    session_id: &str,
+    refs: &[String],
+    flags: &crate::ghostex_cli::args::Flags,
+    json_out: bool,
+) -> CliResult<()> {
+    let mut params = Map::new();
+    params.insert("projectId".into(), json!(project_id));
+    params.insert("sessionId".into(), json!(session_id));
+    params.insert("op".into(), json!("withdraw"));
+    params.insert("refs".into(), json!(refs));
+    let answer = call_gxserver_rpc(
+        crate::chat_item_quotes::CHAT_QUESTIONS_ENDPOINT,
+        &Value::Object(params),
+        flags,
+    )?;
+    if json_out {
+        print_json(&answer);
+        return Ok(());
+    }
+    print_withdraw_result(&answer);
+    Ok(())
+}
+
+pub(crate) fn print_withdraw_result(answer: &Value) {
+    let withdrawn = answer["withdrawn"].as_array().cloned().unwrap_or_default();
+    if !withdrawn.is_empty() {
+        let tags: Vec<&str> = withdrawn
+            .iter()
+            .filter_map(|row| row.get("tag").and_then(Value::as_str))
+            .collect();
+        let via = if withdrawn.iter().any(|row| row["viaCoordinator"] == true) {
+            " (via coordinator)"
+        } else {
+            ""
+        };
+        println!("Withdrawn{via}: {}", tags.join(", "));
+    }
+    let retired_pages = answer["retiredPages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for id in retired_pages.iter().filter_map(Value::as_str) {
+        println!("Retired Live page {id} (all open questions withdrawn).");
+    }
+    for row in answer["alreadySettled"].as_array().into_iter().flatten() {
+        let tag = text(row, "tag");
+        let state = text(row, "state");
+        println!("{tag}: already {state}.");
+    }
+    for row in answer["forbidden"].as_array().into_iter().flatten() {
+        let reason = text(row, "reason");
+        if !reason.is_empty() {
+            eprintln!("Refused: {reason}");
+        }
+    }
+    let missing: Vec<&str> = answer["notFound"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !missing.is_empty() {
+        eprintln!("Not found: {}", missing.join(", "));
     }
 }
 

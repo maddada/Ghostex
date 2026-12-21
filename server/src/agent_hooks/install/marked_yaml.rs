@@ -6,8 +6,8 @@ use std::{
 use crate::domain::DomainStateError;
 
 use crate::agent_hooks::config::all_hook_events;
-use crate::agent_hooks::plugin_sources::{toml_basic_quote, yaml_double_quote};
-use crate::agent_hooks::probing::{io_error, path_string, read_file_text};
+use crate::agent_hooks::plugin_sources::toml_basic_quote;
+use crate::agent_hooks::probing::{io_error, path_string, read_config_text};
 
 use super::*;
 
@@ -24,6 +24,20 @@ pub(super) fn install_marked_yaml_hooks(
     Ok(installed_paths)
 }
 
+/// A marked-YAML or TOML config's text, empty when the file doesn't exist. A config Ghostex can't
+/// read (a refused read, bytes that aren't UTF-8) is an error, so install and uninstall never take
+/// it for an empty file and write over it, as `read_json_config` already does for JSON configs.
+pub(super) fn read_marked_config(config_path: &Path) -> Result<String, DomainStateError> {
+    read_config_text(config_path)
+        .map_err(|error| {
+            DomainStateError::corrupt_state(format!(
+                "Ghostex could not read {}, so it left it alone: {error}",
+                path_string(config_path)
+            ))
+        })
+        .map(Option::unwrap_or_default)
+}
+
 fn install_marked_yaml_hook(
     config_path: &Path,
     agent_id: &str,
@@ -31,7 +45,7 @@ fn install_marked_yaml_hook(
 ) -> Result<(), DomainStateError> {
     let begin_marker = format!("# ghostex hooks {agent_id} begin");
     let end_marker = format!("# ghostex hooks {agent_id} end");
-    let current_text = read_file_text(config_path);
+    let current_text = read_marked_config(config_path)?;
     let current_lines = current_text
         .replace("\r\n", "\n")
         .split('\n')
@@ -49,21 +63,13 @@ fn install_marked_yaml_hook(
         let shell_command = hermes_hook_shell_command(command);
         merge_hermes_hook_block(&mut lines, &begin_marker, &end_marker, &shell_command);
     } else {
-        lines.extend([
-            begin_marker.clone(),
-            "eventHooks:".to_string(),
-            "  events:".to_string(),
-            "    - name: on_complete".to_string(),
-            "      commands:".to_string(),
-            format!("        - command: {}", yaml_double_quote(command)),
-            "    - name: on_error".to_string(),
-            "      commands:".to_string(),
-            format!("        - command: {}", yaml_double_quote(command)),
-            "    - name: on_tool_permission".to_string(),
-            "      commands:".to_string(),
-            format!("        - command: {}", yaml_double_quote(command)),
-            end_marker,
-        ]);
+        // Rovo Dev, the remaining marked-YAML agent (CDXC:AgentHooks 2026-12-18 in rovodev.rs).
+        merge_rovodev_event_hooks(&mut lines, command).map_err(|key| {
+            DomainStateError::corrupt_state(format!(
+                "{} has `{key}` written on one line, so Ghostex left it alone. Put the list on its own lines, or start a Rovo Dev session once so Rovo Dev rewrites the file, and try again.",
+                path_string(config_path)
+            ))
+        })?;
     }
     if let Some(parent) = config_path.parent() {
         fs::create_dir_all(parent).map_err(io_error)?;

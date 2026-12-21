@@ -3,8 +3,8 @@
 //! wait before it until the page has laid itself out. Used for the chat's page card pictures
 //! (`app/visual_page_thumbnails.rs`) and the picture a covered page shows (`capture_viewport`).
 //!
-//! CDXC:CefRuntime 2026-11-02 WHY:
-//! The picture comes from a windowed browser: the floating page window the user opened, or, for a page published since 2026-11-02, a hidden browser made only to picture it (`app/visual_page_background_pictures.rs`, the user's decision is on server/src/visual_pages/thumbnail.rs). Never from a windowless (off-screen rendering) browser, which needs CEF's windowless rendering switched on for every web view; the user rejected that on 2026-10-11. The answers arrive on the observer while CEF's message pump runs, which can be inside a gpui update, so it only fills a channel.
+//! CDXC:CefRuntime 2026-12-09 WHY:
+//! The picture comes from a windowed browser: the floating page window the user opened, or, for a page published since 2026-11-02, a hidden browser made only to picture it (`app/visual_page_background_pictures.rs`, the user's decision is on server/src/visual_pages/thumbnail.rs). The user rejected CEF's windowless rendering on 2026-10-11; on 2026-12-09 they asked for it for chat extension slots only (the decision is quoted in packages/gx-protocol/src/chat_extension.rs), so the runtime now has it switched on and the slots draw through `shell/offscreen/`. Picture-taking keeps using windowed browsers, and every other page stays a windowed child view unless Windowless web views is on (cef/windowless_pages.rs); the DevTools screenshot works the same on a windowless page. The answers arrive on the observer while CEF's message pump runs, which can be inside a gpui update, so it only fills a channel. Supersedes the 2026-11-02 note that windowless rendering stays off.
 use super::*;
 use cef::{
     DevToolsMessageObserver, ImplDevToolsMessageObserver, WrapDevToolsMessageObserver,
@@ -57,14 +57,27 @@ enum AnswerKind {
     Ack,
 }
 
+#[derive(serde::Deserialize)]
+struct ScreenshotDataResult {
+    data: Option<String>,
+}
+
 impl AnswerKind {
-    fn read(self, value: &serde_json::Value) -> Option<String> {
-        let found = match self {
-            Self::ScreenshotData => value.get("data"),
-            Self::EvaluatedString => value.get("result")?.get("value"),
-            Self::Ack => return Some("ok".to_string()),
-        };
-        found?.as_str().map(str::to_string)
+    fn parse(self, bytes: &[u8]) -> Option<String> {
+        match self {
+            Self::ScreenshotData => {
+                serde_json::from_slice::<ScreenshotDataResult>(bytes)
+                    .ok()?
+                    .data
+            }
+            Self::EvaluatedString => serde_json::from_slice::<serde_json::Value>(bytes)
+                .ok()?
+                .get("result")?
+                .get("value")?
+                .as_str()
+                .map(str::to_string),
+            Self::Ack => Some("ok".to_string()),
+        }
     }
 }
 
@@ -92,8 +105,7 @@ wrap_dev_tools_message_observer! {
             let picture = (success != 0)
                 .then_some(result)
                 .flatten()
-                .and_then(|result| serde_json::from_slice::<serde_json::Value>(result).ok())
-                .and_then(|value| self.kind.read(&value));
+                .and_then(|result| self.kind.parse(result));
             let _ = sender.send(picture);
         }
     }
@@ -121,25 +133,35 @@ impl CefBrowser {
         params.set_dictionary(Some(&CefString::from("clip")), Some(&mut clip));
         let (picture, registration) =
             self.ask_dev_tools("Page.captureScreenshot", params, AnswerKind::ScreenshotData)?;
+        if self.is_windowless() && external_begin_frame() {
+            if let Some(host) = self.browser.borrow().host() {
+                host.send_external_begin_frame();
+            }
+        }
         Some(PageScreenshot {
             picture,
             _registration: registration,
         })
     }
 
-    /// Asks the page for a PNG of what its view shows now, at the view's own size and scale: the
+    /// Asks the page for a JPEG of what its view shows now, at the view's own size and scale: the
     /// picture that stands in for the page while something covers it (`app/element/page_cover.rs`).
-    /// Encoded for speed, since it is taken every few seconds and read only in memory. `None` when
-    /// the request could not be sent.
+    /// Windowed CEF pages are opaque, and JPEG q85 cuts DevTools IPC size and decode CPU sharply
+    /// versus PNG. `None` when the request could not be sent.
     pub fn capture_viewport(&self) -> Option<PageScreenshot> {
         let params = cef::dictionary_value_create()?;
         params.set_string(
             Some(&CefString::from("format")),
-            Some(&CefString::from("png")),
+            Some(&CefString::from("jpeg")),
         );
-        params.set_bool(Some(&CefString::from("optimizeForSpeed")), 1);
+        params.set_int(Some(&CefString::from("quality")), 85);
         let (picture, registration) =
             self.ask_dev_tools("Page.captureScreenshot", params, AnswerKind::ScreenshotData)?;
+        if self.is_windowless() && external_begin_frame() {
+            if let Some(host) = self.browser.borrow().host() {
+                host.send_external_begin_frame();
+            }
+        }
         Some(PageScreenshot {
             picture,
             _registration: registration,

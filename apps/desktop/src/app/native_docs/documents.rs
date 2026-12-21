@@ -116,7 +116,8 @@ impl GhostexGpuiApp {
             return;
         }
         let generation = self.native_docs.generation;
-        let request = self.native_docs_request("read", json!({ "path": path }));
+        let request =
+            self.native_docs_request("read", json!({ "path": path, "deferGitBaseline": true }));
         let path = path.to_string();
         self.run_docs_files_request(request.to_string(), cx, move |this, response, cx| {
             if this.native_docs.generation != generation {
@@ -166,7 +167,8 @@ impl GhostexGpuiApp {
         let needs_text = document.svg_source && document.editor.is_none();
         if needs_text {
             let generation = self.native_docs.generation;
-            let request = self.native_docs_request("read", json!({ "path": path }));
+            let request =
+                self.native_docs_request("read", json!({ "path": path, "deferGitBaseline": true }));
             let path = path.to_string();
             self.run_docs_files_request(request.to_string(), cx, move |this, response, cx| {
                 if this.native_docs.generation != generation {
@@ -405,6 +407,8 @@ impl GhostexGpuiApp {
             }
             let line_numbers = self.native_docs.line_numbers;
             let word_wrap = self.native_docs.word_wrap;
+            super::grammars::register();
+            crate::terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
             let editor = cx.new(|cx| {
                 EditorState::new(window, cx)
                     .language(language)

@@ -30,7 +30,14 @@ pub fn initialize_gxserver_storage(paths: &GxserverPaths) -> Result<StorageInitR
     let mut db = open_gxserver_database(paths)?;
     let applied_migrations = run_gxserver_migrations(&mut db)?;
     backfill_legacy_macos_recent_projects(&mut db, paths)?;
-    maintenance::reclaim_free_database_pages(&db)?;
+    if !applied_migrations.is_empty() {
+        // Migrations write several MB into state.db-wal; truncate it immediately now that they
+        // are committed so fresh or upgraded profiles do not keep a multi-megabyte idle WAL.
+        let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+    // Reclaiming free pages (`VACUUM`) runs in `foreground.rs` after binding the listener (so
+    // health probes answer "starting" instead of connection refused) and before starting
+    // background runtimes or opening the startup gate (so no concurrent writers can time out).
     Ok(StorageInitResult {
         applied_migrations,
         state_db_file: paths.state_db_file.to_string_lossy().to_string(),
@@ -109,8 +116,16 @@ pub fn ensure_gxserver_storage_layout(paths: &GxserverPaths) -> Result<()> {
 /// CDXC:ServerDaemon 2026-10-23 DECISION:
 /// User: "avoid any unnecessary writes", and accepted synchronous=NORMAL for state.db. In WAL mode this drops the fsync on every commit and syncs at checkpoints instead: an app or gxserver crash still loses nothing and the database cannot corrupt; only a power cut or OS crash can lose the last few commits.
 /// On 2026-10-23 the user chose the sessions(lifecycleState, updatedAt) index (migration 0046) despite the small write it adds to every session update, so the lifecycle lists stop reading the whole registry; this supersedes reading "no unnecessary writes" as "no new indexes". The same day they chose a second one for the same reason (Q34, "yes, add it"): the partial index of kept stopped rows (migration 0047), so the sidebar's first snapshot stops reading the whole registry too.
+/// Bound idle WAL size after checkpoints to 512 KiB (SQLite defaults to unlimited `-1`).
+const SQLITE_WAL_JOURNAL_SIZE_LIMIT_BYTES: i64 = 512 * 1024;
+
 pub(super) fn apply_wal_durability(db: &Connection) -> Result<()> {
     db.pragma_update(None, "synchronous", "NORMAL")?;
+    db.pragma_update(
+        None,
+        "journal_size_limit",
+        SQLITE_WAL_JOURNAL_SIZE_LIMIT_BYTES,
+    )?;
     Ok(())
 }
 

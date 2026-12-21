@@ -131,7 +131,14 @@ impl AccountsTab {
                 .iter()
                 .filter(|account| !account.user_disabled() || account.id() == value)
                 .map(|account| SettingOption {
-                    label: account_text(&account.name(), hide),
+                    label: if account.user_disabled() {
+                        format!(
+                            "{} · Paused (using Auto)",
+                            account_text(&account.shown_name(), hide)
+                        )
+                    } else {
+                        account_text(&account.shown_name(), hide)
+                    },
                     value: account.id(),
                 }),
         );
@@ -325,6 +332,7 @@ impl AccountsTab {
                 p,
                 SharedString::from(format!("accounts-{provider}-policy-retry")),
                 RowSpec::new("Retry after temporary errors")
+                    .dependent()
                     .description(
                         "A lost connection or server error retries once the network is back, after 5s, 15s, 1m, 2m and 5m, then after 5, 10, 20, 40, then every 60 minutes. Other temporary errors use the slower schedule. Login and permission requests need your attention. Stop cancels recovery for the current task.",
                     )

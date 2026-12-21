@@ -160,6 +160,9 @@ pub struct Document {
     /// chat box says so in a small note.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub draft_kept_on_device: bool,
+    /// The default action for the current draft. Send now remains available in the menu.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_will_queue: bool,
     /// Why sending is blocked, or `null` when it is not.
     pub send_blocked_reason: Option<String>,
     /// Why a message sent now would wait in the chat instead of going at once (an account or mode
@@ -353,11 +356,14 @@ pub struct Document {
     /// The private secret request cards above the composer (`extras::secret_requests::project`),
     /// an array, empty when none. Family f.
     pub secret_requests: Tri<Value>,
+    pub can_attach_secret: Tri<bool>,
     /// The cards above the composer the core makes itself (`extras::composer_cards::project`):
     /// Agent not responding, Branch changed, and Coordinators v2 rollout cards. Family f.
     pub composer_cards: Tri<Value>,
     /// Coordinators v2 rollout summary (`coordinatorThreads.v2Upgrade`), `null` on non-coordinators.
     pub coordinator_v2: Tri<Value>,
+    /// True even before the coordinator has workers. Ordinary chats can also have a board.
+    pub coordinator_control: Tri<Value>,
     /// Ghostex Collab (`extras::collab::project`): who watches and types, the owner's "Message
     /// from" cards, a guest's waiting rows and chat box note; `null` while not shared. Family f.
     pub collab: Tri<Value>,
@@ -375,6 +381,10 @@ pub struct Document {
     /// Family f.
     #[serde(default)]
     pub inbox_reply_in_chat: bool,
+    /// This chat is a coordinator's worker thread (`extras::agent_message_bubbles`): messages from
+    /// and to other agents draw as open bubbles, and thread reports start opened. Family f.
+    #[serde(default)]
+    pub agent_message_bubbles: bool,
     /// A coordinator's work item cards (`extras::work_cards::project`), an array, empty when none:
     /// drawn under the reply each sits under (`anchorId`), the item's newest card in full and its
     /// earlier ones folded to one line. Family f.
@@ -384,7 +394,7 @@ pub struct Document {
     pub work_ask_tags: Tri<SharedValue>,
     /// The dock above a coordinator's chat box (`extras::work_cards::dock`): `{cards, line}`, or
     /// `null` for a chat with no work. Family f.
-    pub work_dock: Tri<Value>,
+    pub work_dock: Tri<SharedValue>,
     /// How each ask settled in the last hour went, by dock row key
     /// (`extras::work_cards::settled_asks`): `"answered"` or `"withdrawn"`. Family f.
     pub work_asks_settled: Tri<Value>,
@@ -424,6 +434,19 @@ pub struct Document {
     /// Family f.
     #[serde(default)]
     pub boosts: Value,
+    /// Script extensions' HTML slots above the chat box for this session
+    /// (`extras/chat_extensions.rs`): `[{extension, id, title, height, revision, url}]`, empty when
+    /// none. Family f.
+    #[serde(default)]
+    pub chat_extension_slots: Vec<Value>,
+    /// The chat extension action waiting for its answer, `{extension, action, title}`, or `null`
+    /// (`extras/chat_extensions.rs`). Family f.
+    #[serde(default)]
+    pub chat_extension_busy: Value,
+    /// The Undo toast an extension's answer asked for, `{id, text, remainingMs, command}`, or `null`
+    /// (`extras/chat_extensions.rs`). Family f.
+    #[serde(default)]
+    pub chat_extension_undo: Value,
     /// The card of the failed API call nothing has answered yet, with gxserver's retry, or
     /// `null` (`transcript/api_errors.rs`). Family b.
     pub api_error_card: Value,
@@ -451,6 +474,10 @@ pub struct Document {
     /// `messageLayout` is the effective layout and `spacing` shows only at Compact. Family b.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_look: Option<crate::transcript::chat_look::ChatLook>,
+    /// The agent a final reply's sender line names, `{"name","icon"}`, present only while Show
+    /// who sent each message is on (`transcript/chat_look.rs` `reply_sender`). Family b.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_sender: Option<Value>,
     /// Quiet View (`transcript/quiet_view.rs`): the chat's choice, its default and the quiet
     /// lines; absent where the host sends no Quiet View settings (the phone). Family b.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -476,6 +503,9 @@ pub struct Document {
     /// (`extras::chief_welcome`); `null` in every other chat.
     #[serde(default)]
     pub chief_welcome: Option<crate::extras::chief_welcome::ChiefWelcome>,
+    /// A GBot chat's desk above the transcript (`extras::gbot_desk`); `null` in every other chat.
+    #[serde(default)]
+    pub gbot_desk: Option<crate::extras::gbot_desk::GbotDesk>,
     /// `blank`, `indicator` or `retry` while the transcript loads; `null` otherwise.
     pub loading_stage: Option<String>,
     /// What the loading hold says, with its Try now button; `null` while it stays blank.

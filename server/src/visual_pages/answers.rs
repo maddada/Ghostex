@@ -56,6 +56,45 @@ pub(crate) async fn submit(
     path: String,
     body: Body,
 ) -> crate::server::RoutedResponse {
+    submit_from(
+        state,
+        path,
+        body,
+        crate::answer_sender_log::AnswerOrigin::routine("unknown", "internal"),
+    )
+    .await
+}
+
+/// HTTP `POST /visual/<id>/answers`: reads optional sender/surface hints from headers or body
+/// `meta`, falling back to `User-Agent` (so 11.2.1+ phones and opaque-origin pages need no CORS
+/// preflight or header changes).
+pub(crate) async fn submit_http(
+    state: Arc<AppState>,
+    path: String,
+    headers: axum::http::HeaderMap,
+    body: Body,
+) -> crate::server::RoutedResponse {
+    submit_inner(state, path, Some(headers), body, None).await
+}
+
+/// In-process page answer submit with a known caller (`Autopilot`, `AutopilotSupervisor`,
+/// `VoiceAgent`, `FlowPageSeen`).
+pub(crate) async fn submit_from(
+    state: Arc<AppState>,
+    path: String,
+    body: Body,
+    origin: crate::answer_sender_log::AnswerOrigin,
+) -> crate::server::RoutedResponse {
+    submit_inner(state, path, None, body, Some(origin)).await
+}
+
+async fn submit_inner(
+    state: Arc<AppState>,
+    path: String,
+    headers: Option<axum::http::HeaderMap>,
+    body: Body,
+    explicit_origin: Option<crate::answer_sender_log::AnswerOrigin>,
+) -> crate::server::RoutedResponse {
     let Some(id) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
         .and_then(|rest| rest.strip_suffix(VISUAL_PAGE_ANSWERS_SUFFIX))
@@ -82,9 +121,10 @@ pub(crate) async fn submit(
             return reply(status, result);
         }
     }
-    let answers = match body {
+    let (answers, body_meta) = match body {
         Ok(Value::Object(mut body)) if body.contains_key("answers") => {
-            body.remove("answers").unwrap_or(Value::Null)
+            let meta = body.remove("meta");
+            (body.remove("answers").unwrap_or(Value::Null), meta)
         }
         _ => {
             return reply(
@@ -93,12 +133,24 @@ pub(crate) async fn submit(
             )
         }
     };
+    let origin = explicit_origin.unwrap_or_else(|| {
+        let empty = axum::http::HeaderMap::new();
+        let headers = headers.as_ref().unwrap_or(&empty);
+        crate::answer_sender_log::AnswerOrigin::from_page_http(headers, body_meta.as_ref())
+    });
     let state_dir = state.paths.root_dir.clone();
     // The message the agent will get, built once (it reads the page's record and questions from
     // disk) and measured before anything is stored. A seen-only acknowledgement on a page with no
     // questions sends nothing to the chat (`is_seen_only_answers`).
     let prepared = {
-        let (state_dir, id, answers) = (state_dir.clone(), id.clone(), answers.clone());
+        let (state_dir, id, answers, autopilot_by) = (
+            state_dir.clone(),
+            id.clone(),
+            answers.clone(),
+            origin
+                .is_autopilot()
+                .then(|| origin.autopilot_label().to_string()),
+        );
         tokio::task::spawn_blocking(move || {
             let has_questions =
                 page_questions(&state_dir, &id).is_some_and(|(_, questions)| !questions.is_empty());
@@ -115,15 +167,10 @@ pub(crate) async fn submit(
                         .map(str::to_string)
                 })
                 .unwrap_or_else(|| "Live page".to_string());
-            let mut msg = tagged_answers_message(&state_dir, &id, &title, &answers);
-            if record
-                .as_ref()
-                .and_then(|r| r.get(crate::coordinators::IMPORT_PAGE_MARK))
-                .is_some_and(Value::is_object)
-            {
-                msg.push_str("\n\nNote: Ghostex applies the checked v1 import items automatically to this v2 coordinator record.");
-            }
-            Some(msg)
+            Some(match autopilot_by.as_deref() {
+                Some(by) => tagged_autopilot_answers_message(&state_dir, &id, &title, &answers, by),
+                None => tagged_answers_message(&state_dir, &id, &title, &answers),
+            })
         })
         .await
     };
@@ -162,10 +209,14 @@ pub(crate) async fn submit(
             )
         }
         Ok(Err(StoreAnswersError::AlreadyAnswered(answered_at))) => {
+            let at_ms = chrono::DateTime::parse_from_rfc3339(&answered_at)
+                .map(|dt| dt.timestamp_millis())
+                .unwrap_or(0);
+            crate::session_chat_resources::note_page_answered_immediately(&id, seen_only, at_ms);
             return reply(
                 StatusCode::CONFLICT,
                 json!({"ok": false, "error": "These answers were already sent.", "answeredAt": answered_at}),
-            )
+            );
         }
         Ok(Err(StoreAnswersError::Io(error))) => {
             return reply(
@@ -181,6 +232,51 @@ pub(crate) async fn submit(
         }
     };
     let answered_at = record["answeredAt"].clone();
+    // Synchronously mark the page settled in the resource index overlay and bump the owning
+    // session's monotonic inboxVersion BEFORE returning 200 OK or spawning delivery/refresh tasks.
+    // This guarantees no concurrent or intermediate sessionChatState frame (such as queue drain
+    // racing ahead of delivery::refresh) can ever report status="waiting" again.
+    {
+        let at_ms = answered_at
+            .as_str()
+            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+        crate::session_chat_resources::note_page_answered_immediately(&id, seen_only, at_ms);
+        for key_name in ["sessionRef", "replyToSessionRef"] {
+            if let Some(reference) = record.get(key_name).and_then(Value::as_str) {
+                if let (Some(project), Some(session)) =
+                    crate::agent_hooks::probing::parse_global_session_ref(reference)
+                {
+                    crate::session_chat_queue::bump_inbox_version(&project, &session);
+                }
+            }
+        }
+    }
+    {
+        let mut details = serde_json::Map::new();
+        details.insert("pageId".to_string(), json!(id));
+        if let Some(title) = record.get("title").and_then(Value::as_str) {
+            details.insert("pageTitle".to_string(), json!(title));
+        }
+        if let Some(session_ref) = record.get("sessionRef").and_then(Value::as_str) {
+            details.insert("sessionRef".to_string(), json!(session_ref));
+        }
+        if let Some(reply_ref) = record.get("replyToSessionRef").and_then(Value::as_str) {
+            details.insert("replyToSessionRef".to_string(), json!(reply_ref));
+        }
+        details.insert("seenOnly".to_string(), json!(seen_only));
+        details.insert(
+            "answerKeys".to_string(),
+            json!(crate::answer_sender_log::answer_keys_from_value(&answers)),
+        );
+        let kind = if seen_only {
+            "live_page_seen"
+        } else {
+            "live_page"
+        };
+        crate::answer_sender_log::log_answer_submitted(&state, &origin, kind, details);
+    }
     delivery::log_timing(
         &state,
         "visualPageAnswersSaved",
@@ -207,25 +303,37 @@ pub(crate) async fn submit(
                    "delivered": true, "deliveryPending": false}),
         );
     }
-    let import_summary = if record
-        .get(crate::coordinators::IMPORT_PAGE_MARK)
-        .is_some_and(Value::is_object)
-    {
-        let (state_clone, id_clone, record_clone, answers_clone) =
-            (state.clone(), id.clone(), record.clone(), answers.clone());
+    let is_owner_live_answer = !origin.is_autopilot();
+    let after_approval_triggered = if is_owner_live_answer {
+        let state_ref = state.clone();
+        let record_ref = record.clone();
+        let id_ref = id.clone();
         tokio::task::spawn_blocking(move || {
-            crate::coordinators::apply_import_answers(
-                &state_clone,
-                &id_clone,
-                &record_clone,
-                &answers_clone,
+            let reference = record_ref["replyToSessionRef"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| record_ref["sessionRef"].as_str())
+                .unwrap_or_default();
+            if !reference.starts_with(&format!("{}:", state_ref.metadata.server_id.as_str())) {
+                return false;
+            }
+            let (Some(project), Some(session)) =
+                crate::agent_hooks::probing::parse_global_session_ref(reference)
+            else {
+                return false;
+            };
+            let Ok(db) = crate::storage::open_gxserver_database(&state_ref.paths) else {
+                return false;
+            };
+            let title = record_ref["title"].as_str().unwrap_or("Live page");
+            crate::server::notify_after_approval_for_session(
+                &state_ref, &db, &project, &session, &id_ref, title,
             )
         })
         .await
-        .ok()
-        .flatten()
+        .unwrap_or(false)
     } else {
-        None
+        false
     };
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
@@ -233,6 +341,7 @@ pub(crate) async fn submit(
     tokio::task::spawn_blocking(move || {
         let started = Instant::now();
         note_flow_page_seen(&state, &record, &answers);
+        settle_linked_done_statuses(&state, &record, &id);
         delivery::refresh(&state, &record);
         delivery::log_timing(
             &state,
@@ -245,8 +354,8 @@ pub(crate) async fn submit(
     // "delivered" is an acceptance acknowledgement for those clients.
     let mut response = json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
            "delivered": true, "deliveryPending": true});
-    if let Some(summary) = import_summary {
-        response["importSummary"] = json!(summary);
+    if after_approval_triggered {
+        response["afterApprovalTriggered"] = json!(true);
     }
     reply(StatusCode::OK, response)
 }
@@ -293,6 +402,7 @@ pub(super) fn mark_seen_locally(state: &AppState, record: &Value, id: &str) {
         return;
     };
     let _ = crate::session_chat_open_questions::set_removed(state, &project, &session, id);
+    settle_linked_done_statuses(state, record, id);
     if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
         let title: String = record
             .get("title")
@@ -309,7 +419,40 @@ pub(super) fn mark_seen_locally(state: &AppState, record: &Value, id: &str) {
         };
         crate::session_chat_dismissed::record(&db, &project, &session, &name);
     }
+    crate::session_chat_resources::invalidate_cache();
     crate::session_chat_open_questions::refresh(state, &project, &session, None);
+}
+
+/// Immediately settles any unseen Done status cards linked to `id` (moving stale duplicate
+/// cards quietly into Inbox > Recent) and clears any sticky `Unlinked Live pages` prompt for `id`
+/// on the page's local publishing session (`Q1114` `cascade-settle` + `honest-digest-no-wake`).
+pub(super) fn settle_linked_done_statuses(state: &AppState, record: &Value, id: &str) {
+    let reference = record["sessionRef"].as_str().unwrap_or_default();
+    if !reference.starts_with(&format!("{}:", state.metadata.server_id.as_str())) {
+        return;
+    }
+    let (Some(project), Some(session)) =
+        crate::agent_hooks::probing::parse_global_session_ref(reference)
+    else {
+        return;
+    };
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let _ = crate::session_needs_you::settle_done_statuses_for_page(
+        state,
+        &db,
+        &repository,
+        &project,
+        &session,
+        id,
+    );
+    crate::coordinators::forget_unlinked_coordinator_pages(
+        &db,
+        &(project, session),
+        &[id.to_string()],
+    );
 }
 
 /// Whether a page's record was published from the coordinator flow page's file (`ghostex
@@ -359,10 +502,11 @@ pub(crate) async fn mark_flow_page_seen(state: &AppState, id: &str) -> bool {
     if record.get("answeredAt").is_some_and(|at| !at.is_null()) || !is_flow_page(state, &record) {
         return false;
     }
-    let routed = submit(
+    let routed = submit_from(
         Arc::new(state.clone()),
         format!("{VISUAL_PAGE_ROUTE_PREFIX}{id}{VISUAL_PAGE_ANSWERS_SUFFIX}"),
         Body::from(json!({"answers": {"seen": true}}).to_string()),
+        crate::answer_sender_log::AnswerOrigin::routine("user", "inbox_seen"),
     )
     .await;
     routed.response.status().is_success()
@@ -390,7 +534,7 @@ pub(super) async fn deliver(
     .await
 }
 
-pub(super) async fn deliver_message(
+pub(crate) async fn deliver_message(
     state: &Arc<AppState>,
     project_id: String,
     session_id: String,
@@ -505,6 +649,27 @@ pub(crate) fn tagged_answers_message(
         })
         .unwrap_or_default();
     ghostex_gx_visual::questions::page_answers_message_tagged(id, title, answers, &keys)
+}
+
+/// [`tagged_answers_message`] tagged with `source="autopilot"` and `by="Autopilot"` (or
+/// `"Autopilot supervisor"`) so coordinators and chat views distinguish Autopilot submissions from
+/// the user's own clicks.
+pub(crate) fn tagged_autopilot_answers_message(
+    state_dir: &std::path::Path,
+    id: &str,
+    title: &str,
+    answers: &Value,
+    by: &str,
+) -> String {
+    let keys: Vec<(String, String)> = super::questions::page_questions(state_dir, id)
+        .map(|(_, questions)| {
+            questions
+                .into_iter()
+                .map(|question| (question.key, question.tag))
+                .collect()
+        })
+        .unwrap_or_default();
+    ghostex_gx_visual::questions::page_answers_message_autopilot(id, title, answers, &keys, by)
 }
 
 /// Maximum sanitized length of an outside visitor's display name.
@@ -650,6 +815,7 @@ pub(crate) async fn submit_outside_answers(
     let name_owned = name.clone();
     let delivery_id = submission_id.unwrap_or_else(uuid::Uuid::new_v4).to_string();
     let key = delivery_id.clone();
+    let outside_keys = crate::answer_sender_log::answer_keys_from_value(&answers);
     let stored = tokio::task::spawn_blocking(move || {
         store_outside_answers(
             &state_dir,
@@ -685,6 +851,17 @@ pub(crate) async fn submit_outside_answers(
             ));
         }
     };
+    {
+        let mut details = serde_json::Map::new();
+        details.insert("pageId".to_string(), json!(id));
+        details.insert("answerKeys".to_string(), json!(outside_keys));
+        crate::answer_sender_log::log_answer_submitted(
+            &state,
+            &crate::answer_sender_log::AnswerOrigin::routine("shared_link", "shared_page"),
+            "shared_link",
+            details,
+        );
+    }
     delivery::log_timing(
         &state,
         "sharedVisualPageAnswersSaved",

@@ -54,13 +54,17 @@ fn answer_menu_rows(answers: &[Value]) -> Vec<Value> {
             if answer["recommended"] == true {
                 row["detail"] = json!("★");
             }
+            // Its `--answer-detail` reads under it in the menu, where there is room for it.
+            if let Some(description) = answer_description(answer) {
+                row["description"] = json!(description);
+            }
             row
         })
         .collect()
 }
 
 /// Whether an ask's answers are ticked together in one Choices menu (`item ask --multiple`, gx-chat-core
-/// extras/work_cards.rs `ask_buttons`) rather than each sending itself.
+/// extras/work_cards/actions.rs `ask_buttons`) rather than each sending itself.
 pub(super) fn answers_multiple(answers: &[Value]) -> bool {
     answers.iter().any(|answer| answer["multiple"] == true)
 }
@@ -151,6 +155,92 @@ fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_string()
 }
 
+/// What a picked answer's check says on hover: the words it stands for.
+///
+/// CDXC:Coordinators 2026-12-08 DECISION:
+/// User, of a ping whose picked answer filled its button over three lines: "show check mark icon
+/// instead of the whole text of my answer inside the actual button which wraps (looks ugly)". An
+/// answer picked here is drawn as a square check button wherever it shows (the dock, the Work
+/// panel and board cards), its words only in the tooltip, so it never wraps; Reply's check
+/// already worked this way.
+/// SEE-ALSO: apps/mobile/app/src/chat/native/cards/workItemParts.tsx (the phone's check-only
+/// answer).
+pub(super) fn picked_tooltip(answer: &Value) -> String {
+    let label = text(answer, "label");
+    if answer["reply"].is_object() {
+        format!("Replied: {label}")
+    } else {
+        format!("Answered: {label}")
+    }
+}
+
+/// Whether an answer button draws as the check alone (`picked_tooltip`): a picked one.
+pub(super) fn check_only(answer: &Value) -> bool {
+    answer["picked"] == true
+}
+
+/// An answer's short description (`--answer-detail`, gx-chat-core `description` on its button),
+/// `None` when it has none or is drawn as its check alone.
+fn answer_description(answer: &Value) -> Option<String> {
+    answer["description"]
+        .as_str()
+        .map(str::trim)
+        .filter(|description| !description.is_empty() && !check_only(answer))
+        .map(str::to_string)
+}
+
+/// The room an answer's "i" takes on its button (unscaled), 0 without a description, for the
+/// width sums that decide when answers fold into Choices.
+pub(super) fn answer_info_width(answer: &Value) -> f32 {
+    if answer_description(answer).is_some() {
+        18.0
+    } else {
+        0.0
+    }
+}
+
+/// The small "i" at the right end of an answer button that has a description: hovering it shows
+/// the description in the app's tooltip (drawn inside the window); a click on it only stops there,
+/// so it never picks the answer, which the rest of the button still does.
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User: "if agent wants to explain more an option it can show an i icon on the right side of that
+/// button so it can put a description there which i can hover to read more". The phone shows the
+/// same "i" and opens the description on a tap.
+/// SEE-ALSO: server/src/session_needs_you/answer_details.rs, apps/mobile/app/src/chat/native/cards/workItemParts.tsx.
+fn answer_info_icon(
+    id: gpui::SharedString,
+    label: &str,
+    description: String,
+    size: f32,
+    p: &ChatAppearance,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .group("answer-info")
+        .role(gpui::Role::Button)
+        .aria_label(format!("About {label}: {description}"))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px((size + 4.0) * p.scale))
+        .rounded_full()
+        .child(
+            svg()
+                .path("titlebar/info-circle.svg")
+                .size(px(size * p.scale))
+                .text_color(p.muted)
+                .group_hover("answer-info", |style| style.text_color(p.foreground)),
+        )
+        .tooltip_stays_on_press()
+        .tooltip(move |window, cx| {
+            crate::app::screenshot_mode::tooltip(description.clone()).build(window, cx)
+        })
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+}
+
 impl NativeChatView {
     /// The dock's answer button: `tone_button` at the dock's one text size (`PROSE_SIZE`, the row
     /// titles') in regular weight, not the ask cards' 13 medium.
@@ -162,7 +252,7 @@ impl NativeChatView {
     /// medium weight, not bold. The desktop dock had the same mix, so it follows.
     /// SEE-ALSO: apps/mobile/app/src/chat/native/cards/workItemParts.tsx (`buttonLabel`).
     #[allow(clippy::too_many_arguments)]
-    fn dock_tone_button(
+    pub(super) fn dock_tone_button(
         &self,
         id: impl Into<gpui::ElementId>,
         label: &str,
@@ -210,9 +300,21 @@ impl NativeChatView {
                 let command = answer["command"].clone();
                 // Reply (`reply_answer`): the reply box at the press, its words the answer.
                 let reply = answer["reply"].clone();
-                let icon = if picked {
-                    Some("titlebar/check.svg")
-                } else if reply.is_object() {
+                // The answer picked here is a check alone, its words in the tooltip
+                // (`picked_tooltip`).
+                if picked {
+                    return self
+                        .tone_square_icon_button(
+                            gpui::SharedString::from(format!("work-answer:{key}:{index}")),
+                            &picked_tooltip(answer),
+                            "titlebar/check.svg",
+                            false,
+                            p,
+                        )
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .into_any_element();
+                }
+                let icon = if reply.is_object() {
                     Some("titlebar/arrow-back-up.svg")
                 } else {
                     None
@@ -241,18 +343,16 @@ impl NativeChatView {
                     answer["tooltip"]
                         .as_str()
                         .filter(|tip| !tip.is_empty() && answer["recommended"] != true)
-                        .map(str::to_string),
-                    |button, tip| {
-                        button.tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                        })
-                    },
+                        .and_then(|title| {
+                            crate::app::window::native_modal_kit::button_tooltip(&label, title, "")
+                        }),
+                    |button, tip| button.tooltip(tip),
                 )
                 .when(answer["recommended"] == true, |button| {
                     button
                         .aria_label(format!("{label}, Recommended"))
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Recommended").build(window, cx)
+                            crate::app::screenshot_mode::tooltip("Recommended").build(window, cx)
                         })
                         .child(
                             svg()
@@ -261,6 +361,15 @@ impl NativeChatView {
                                 .flex_shrink_0()
                                 .text_color(super::ask_card::ask_color(p).opacity(0.75)),
                         )
+                })
+                .when_some(answer_description(answer), |button, description| {
+                    button.child(answer_info_icon(
+                        gpui::SharedString::from(format!("work-answer-info:{key}:{index}")),
+                        &label,
+                        description,
+                        12.0,
+                        p,
+                    ))
                 })
                 .on_click(
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -516,7 +625,7 @@ impl NativeChatView {
         )
         .tooltip(|window, cx| {
             with_next_waiting(
-                gpui_component::tooltip::Tooltip::new("Details")
+                crate::app::screenshot_mode::tooltip("Details")
                     .keys(super::composer::hotkey_chord(Some("inboxOpenItem"))),
             )
             .build(window, cx)
@@ -562,7 +671,7 @@ impl NativeChatView {
                 )
                 .tooltip(move |window, cx| {
                     with_next_waiting(
-                        gpui_component::tooltip::Tooltip::new(label)
+                        crate::app::screenshot_mode::tooltip(label)
                             .keys(super::composer::hotkey_chord(Some("inboxOpenItem"))),
                     )
                     .build(window, cx)
@@ -777,6 +886,10 @@ impl NativeChatView {
         let widths: Vec<f32> = answers
             .iter()
             .map(|answer| {
+                // A picked answer is its check alone (`picked_tooltip`), at the button's least width.
+                if check_only(answer) {
+                    return 34.0;
+                }
                 let picked = answer["picked"] == true;
                 let reply = answer["reply"].is_object();
                 let mut mark = 0.0;
@@ -786,6 +899,7 @@ impl NativeChatView {
                 if answer["recommended"] == true {
                     mark += 13.0;
                 }
+                mark += answer_info_width(answer);
                 compact_answer_width(&text(answer, "label"), mark, p, cx)
             })
             .collect();
@@ -885,7 +999,9 @@ impl NativeChatView {
                         "work-answer-compact:{key}:{index}"
                     )))
                     .role(gpui::Role::Button)
-                    .aria_label(if recommended {
+                    .aria_label(if picked {
+                        picked_tooltip(answer)
+                    } else if recommended {
                         format!("{label}, Recommended")
                     } else {
                         label.clone()
@@ -920,8 +1036,16 @@ impl NativeChatView {
                                 .text_color(p.foreground),
                         )
                     })
-                    .child(div().min_w_0().truncate().child(label.clone()))
-                    .when(recommended, |this| {
+                    .when(picked, |this| {
+                        let tip = picked_tooltip(answer);
+                        this.justify_center().tooltip(move |window, cx| {
+                            crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
+                        })
+                    })
+                    .when(!picked, |this| {
+                        this.child(div().min_w_0().truncate().child(label.clone()))
+                    })
+                    .when(recommended && !picked, |this| {
                         this.child(
                             svg()
                                 .path("titlebar/star-filled.svg")
@@ -930,8 +1054,19 @@ impl NativeChatView {
                                 .text_color(super::ask_card::ask_color(p).opacity(0.75)),
                         )
                         .tooltip(|window, cx| {
-                            gpui_component::tooltip::Tooltip::new("Recommended").build(window, cx)
+                            crate::app::screenshot_mode::tooltip("Recommended").build(window, cx)
                         })
+                    })
+                    .when_some(answer_description(answer), |this, description| {
+                        this.child(answer_info_icon(
+                            gpui::SharedString::from(format!(
+                                "work-answer-compact-info:{key}:{index}"
+                            )),
+                            &label,
+                            description,
+                            11.0,
+                            p,
+                        ))
                     })
                     .when(!locked, |this| {
                         this.chat_cursor_pointer().on_click(cx.listener(
@@ -987,7 +1122,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.08)))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label).build(window, cx)
             })
             .child(
                 svg()

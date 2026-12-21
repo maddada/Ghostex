@@ -251,8 +251,12 @@ enum Act {
     Leave {
         note: String,
     },
-    /// Answer its open Ghostex forms with their recommended choices.
-    Forms,
+    /// Answer its open Ghostex forms and/or Live pages with their recommended choices.
+    Forms {
+        forms: bool,
+        live_pages: bool,
+        more_after_ms: Option<i64>,
+    },
     /// Hand it to the supervisor.
     Judge {
         why: String,
@@ -366,31 +370,30 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         return Vec::new();
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let projects: HashMap<String, Value> = repository
-        .list_projects()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|project| {
-            autopilot::remember_project(&project);
-            Some((project["projectId"].as_str()?.to_string(), project))
-        })
-        .collect();
     let Ok(sessions) = repository.list_sessions_excluding_stopped(None) else {
         return Vec::new();
     };
     let now_iso = crate::presentation::now_iso();
     let gave_up = crate::session_self_heal::gave_up_sessions();
     let supervisor = super::autopilot_judge::supervisor_key(&state.paths);
-    let mut plans = Vec::new();
-    let mut covered = HashSet::new();
-    for session in &sessions {
-        let key = (
-            text_field(session, "projectId"),
-            text_field(session, "sessionId"),
-        );
-        let Some(project) = projects.get(&key.0) else {
-            continue;
-        };
+    let Ok((plans, covered)) = repository.with_projects(|all_projects| {
+            let projects: HashMap<&str, &Value> = all_projects
+                .iter()
+                .filter_map(|project| {
+                    autopilot::remember_project(project);
+                    Some((project["projectId"].as_str()?, project))
+                })
+                .collect();
+            let mut plans = Vec::new();
+            let mut covered = HashSet::new();
+            for session in &sessions {
+                let key = (
+                    text_field(session, "projectId"),
+                    text_field(session, "sessionId"),
+                );
+                let Some(&project) = projects.get(key.0.as_str()) else {
+                    continue;
+                };
         // The supervisor gets only the update-prompt rule: a Codex supervisor reloaded or started
         // anew shows it, and nothing else would get it past it.
         if supervisor.as_ref() == Some(&key) {
@@ -496,6 +499,10 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
             &now_iso,
         );
     }
+    (plans, covered)
+    }) else {
+        return Vec::new();
+    };
     // A session whose turn ended too recently to judge is looked at again after its settle.
     for (key, pilot) in memory.pilots.iter_mut() {
         if std::mem::take(&mut pilot.recheck) {
@@ -517,7 +524,7 @@ fn checkup(
     state: &AppState,
     memory: &mut Memory,
     sessions: &[Value],
-    projects: &HashMap<String, Value>,
+    projects: &HashMap<&str, &Value>,
     supervisor: Option<&SessionKey>,
     period_ms: i64,
     now: i64,
@@ -562,7 +569,7 @@ fn checkup(
         super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
             title: text_field(session, "title"),
             project: projects
-                .get(&key.0)
+                .get(key.0.as_str())
                 .map(|project| text_field(project, "name"))
                 .unwrap_or_default(),
             key,
@@ -628,6 +635,20 @@ fn shows_update_prompt(session: &Value) -> bool {
     })
 }
 
+/// Whether a quiet `working` session can hold a hung command: a turn is running
+/// (`runs_a_turn`) and its transcript does not say the turn already ended. No transcript lifecycle
+/// (an agent that writes none, or no transcript yet) leaves the stall clock to decide.
+///
+/// CDXC:Autopilot 2026-12-16 WHY:
+/// GitHub #1718: a Claude coordinator sitting idle at its prompt, waiting on its threads or the user's answers, was interrupted and told "carry on" every 8-12 minutes as "a command looks hung", which woke it and grew its context. `working` alone also reads background work left after the turn, an idle compaction or a stale status as work, and the quiet clock it read may come from the coordinator's idle-wait watch; only a turn still open in the transcript can hold a hung command.
+fn runs_a_command(
+    runs_a_turn: bool,
+    turn: Option<crate::session_chat::SessionChatTurnLifecycleState>,
+) -> bool {
+    use crate::session_chat::SessionChatTurnLifecycleState as Turn;
+    runs_a_turn && !matches!(turn, Some(Turn::Completed | Turn::Interrupted))
+}
+
 /// "1 minute", "9 minutes".
 fn minutes_text(minutes: i64) -> String {
     match minutes.max(1) {
@@ -637,6 +658,25 @@ fn minutes_text(minutes: i64) -> String {
 }
 
 /// The words of a failed call's answer: its `message` when it is gxserver's JSON error.
+/// What the log says when an answer arrived after its card had gone (`Outcome::Stale`).
+const STALE_DID: &str = "Skipped: the card was already answered, closed or replaced when Autopilot's answer arrived, so nothing was sent.";
+
+/// Whether the answer path refused an answer because the card it names is no longer the one
+/// waiting (answered by a rule or the user, closed, or replaced by a newer one): it sent nothing,
+/// so this is no failure (log.rs `Outcome::Stale`).
+fn card_gone(error: &str) -> bool {
+    let text = error_text(error);
+    text == crate::session_chat_send::prompt_changed().message
+        || [
+            "changed before your answer",
+            "changed before the answer could be sent",
+            "is no longer on screen",
+            "has no pending question prompt",
+        ]
+        .iter()
+        .any(|phrase| text.contains(phrase))
+}
+
 fn error_text(error: &str) -> String {
     serde_json::from_str::<Value>(error)
         .ok()
@@ -657,7 +697,7 @@ fn plan_kind(act: &Act) -> Option<Kind> {
         } => Some(Kind::Interrupt),
         Act::Reload => Some(Kind::Reload),
         Act::Keys { .. } => Some(Kind::CarryOn),
-        Act::Answer { .. } | Act::Forms => Some(Kind::Answer),
+        Act::Answer { .. } | Act::Forms { .. } => Some(Kind::Answer),
         Act::Decline { .. } | Act::Leave { .. } | Act::Judge { .. } | Act::Check { .. } => None,
         Act::Switch => Some(Kind::Switch),
         Act::Park => None,
@@ -747,7 +787,7 @@ fn decide(
         let fingerprint = super::autopilot_answers::current_fingerprint(&pilot.prompts);
         let mut changed = card::seen(&key.0, &key.1, fingerprint.as_deref());
         let line = match &prompt.act {
-            PromptAct::Wait | PromptAct::Forms => None,
+            PromptAct::Wait | PromptAct::Forms { .. } => None,
             PromptAct::Hold { after_ms } => Some(Line::AnswersAt(now + after_ms)),
             PromptAct::Answer { .. } | PromptAct::Decline { .. } => Some(Line::Looking),
             PromptAct::Leave { note } => Some(Line::WontRun(card::wont_run_reason(note))),
@@ -780,7 +820,15 @@ fn decide(
                 did,
             },
             PromptAct::Leave { note } => Act::Leave { note },
-            PromptAct::Forms => Act::Forms,
+            PromptAct::Forms {
+                forms,
+                live_pages,
+                more_after_ms,
+            } => Act::Forms {
+                forms,
+                live_pages,
+                more_after_ms,
+            },
             PromptAct::Judge { why, detail } => Act::Judge { why, detail },
             PromptAct::Check { why, detail, check } => Act::Check { why, detail, check },
         };
@@ -910,6 +958,16 @@ fn decide(
     }
     let working = running && presentation_activity(session, now_iso) == "working";
     if working {
+        if !runs_a_command(
+            super::session_stall_runtime::runs_a_turn(session, now_iso),
+            pilot
+                .gate
+                .tail(session, TURN_TAIL_MESSAGES)
+                .and_then(|tail| tail.lifecycle.as_ref())
+                .map(|lifecycle| lifecycle.state),
+        ) {
+            return None;
+        }
         let quiet = coordinators::session_quiet(&key.0, &key.1)?;
         if !quiet.stuck || pilot.quiet_parked == Some(quiet.quiet_since) {
             return None;
@@ -1156,6 +1214,10 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
                     }
                     mark_prompt_done(&memory, &key);
                 }
+                Err(error) if card_gone(&error) => {
+                    log(&state, &plan, STALE_DID, Outcome::Stale);
+                    mark_prompt_done(&memory, &key);
+                }
                 Err(error) => log(
                     &state,
                     &plan,
@@ -1214,13 +1276,21 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             finish(&memory, &key, None, now, |_| {});
             return;
         }
-        Act::Forms => {
+        Act::Forms {
+            forms,
+            live_pages,
+            more_after_ms,
+        } => {
             use crate::voice_agent::question_forms::{
                 autopilot_answer_recommended, AutopilotForms,
             };
-            match autopilot_answer_recommended(&state, &key.0, &key.1).await {
+            match autopilot_answer_recommended(&state, &key.0, &key.1, *forms, *live_pages).await {
                 Ok(AutopilotForms::Answered(picked)) => {
-                    mark_prompt_done(&memory, &key);
+                    if let Some(after_ms) = *more_after_ms {
+                        requeue_after(key.clone(), after_ms + 1_000);
+                    } else {
+                        mark_prompt_done(&memory, &key);
+                    }
                     Ok(format!(
                         "Answered with the recommended choices: {}.",
                         picked.join("; ")
@@ -1248,12 +1318,20 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
                         why: "Its chat asks questions without a recommended choice, and the user didn't answer in time.".to_string(),
                         detail: format!("Its open questions (answer them in this order with --answer):\n- {}", questions.join("\n- ")),
                     });
-                    mark_prompt_done(&memory, &key);
+                    if let Some(after_ms) = *more_after_ms {
+                        requeue_after(key.clone(), after_ms + 1_000);
+                    } else {
+                        mark_prompt_done(&memory, &key);
+                    }
                     finish(&memory, &key, None, now, |_| {});
                     return;
                 }
                 Ok(AutopilotForms::None) => {
-                    mark_prompt_done(&memory, &key);
+                    if let Some(after_ms) = *more_after_ms {
+                        requeue_after(key.clone(), after_ms + 1_000);
+                    } else {
+                        mark_prompt_done(&memory, &key);
+                    }
                     finish(&memory, &key, None, now, |_| {});
                     return;
                 }
@@ -1282,11 +1360,17 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             // An agent that refuses a message while its own approval or question card is open is
             // not a failure: the card waits for the user, so the log says that.
             let waiting = text.starts_with("Answer the pending ");
+            let stale = matches!(plan.act, Act::Answer { .. }) && card_gone(&text);
+            if stale {
+                mark_prompt_done(&memory, &key);
+            }
             let (did, outcome) = if waiting {
                 (
                     "Waiting for you: an approval or question is open, and the agent takes no new message until it is answered.".to_string(),
                     Outcome::Parked,
                 )
+            } else if stale {
+                (STALE_DID.to_string(), Outcome::Stale)
             } else {
                 (format!("Tried, but it failed: {text}"), Outcome::Failed)
             };
@@ -1415,6 +1499,20 @@ pub(super) async fn answer(
             .unwrap_or_default();
         Err(error_text(&String::from_utf8_lossy(&bytes)))
     };
+    if result.is_ok() {
+        let mut details = serde_json::Map::new();
+        details.insert("projectId".to_string(), json!(key.0));
+        details.insert("sessionId".to_string(), json!(key.1));
+        if let Some(prompt_kind) = params.get("kind").and_then(Value::as_str) {
+            details.insert("promptKind".to_string(), json!(prompt_kind));
+        }
+        crate::answer_sender_log::log_answer_submitted(
+            state,
+            &crate::answer_sender_log::AnswerOrigin::autopilot("autopilot_prompt"),
+            "chat_prompt",
+            details,
+        );
+    }
     // A question's answer is the agent's own choice; anything else (an approval, a permission or
     // trust prompt in the terminal) is Autopilot letting the agent do something.
     if params.get("kind").and_then(Value::as_str) != Some("question") {
@@ -1605,6 +1703,28 @@ pub(super) async fn reload(
     )
     .await?;
     Ok("Reloaded it on its own conversation and sent \"carry on\".".to_string())
+}
+
+#[cfg(test)]
+mod hung_command_tests {
+    use super::runs_a_command;
+    use crate::session_chat::SessionChatTurnLifecycleState as Turn;
+
+    #[test]
+    fn an_idle_session_at_its_prompt_never_holds_a_hung_command() {
+        // GitHub #1718: the coordinator's turn ended and it waits on threads or the user.
+        assert!(!runs_a_command(true, Some(Turn::Completed)));
+        assert!(!runs_a_command(true, Some(Turn::Interrupted)));
+        // Background work, a wait on the user or an idle compaction: no turn runs.
+        assert!(!runs_a_command(false, Some(Turn::Working)));
+        assert!(!runs_a_command(false, None));
+    }
+
+    #[test]
+    fn a_turn_still_open_can_hold_a_hung_command() {
+        assert!(runs_a_command(true, Some(Turn::Working)));
+        assert!(runs_a_command(true, None));
+    }
 }
 
 #[cfg(test)]

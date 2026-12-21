@@ -49,8 +49,19 @@ pub(crate) fn after_side_chat_start(state: &AppState, params: &Map<String, Value
         .get("question")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let first_message =
-        ghostex_gx_chat_core::composer::side_chat::side_chat_first_message(question);
+    let first_message = ghostex_gx_chat_core::composer::side_chat::side_chat_first_message_for(
+        question,
+        open_gxserver_database(&state.paths)
+            .ok()
+            .zip(params.get("projectId").and_then(Value::as_str))
+            .zip(params.get("sessionId").and_then(Value::as_str))
+            .map_or(
+                ghostex_gx_chat_core::composer::side_chat::SideChatParentRole::Plain,
+                |((db, project_id), session_id)| {
+                    crate::side_chats::parent_role(&db, project_id, session_id)
+                },
+            ),
+    );
     if let Err(error) =
         queue_session_chat_prompt(state, project_id, session_id, &first_message, true)
     {

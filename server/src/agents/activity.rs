@@ -800,7 +800,19 @@ fn coordinator_session_start_context_for_key(
             } else {
                 None
             };
+        // A side chat whose conversation was compacted or cleared may have lost its first message's
+        // note, while the summary still reads as its main session's role (CDXC:SideChats
+        // 2026-12-13 in packages/gx-chat-core/src/composer/side_chat.rs).
+        let side_chat_note = matches!(source.as_str(), "compact" | "clear")
+            .then(|| crate::side_chats::parent_of(session))
+            .flatten()
+            .map(|parent| {
+                ghostex_gx_chat_core::composer::side_chat::side_chat_note(
+                    crate::side_chats::parent_role(repository.connection(), &key.0, &parent),
+                )
+            });
         let combined = [
+            side_chat_note.as_deref(),
             base_context.as_deref(),
             codex_workspace_note.as_deref(),
             repos_note.as_deref(),
@@ -826,7 +838,12 @@ fn coordinator_session_start_context_for_key(
     let thread = crate::coordinators::read_thread(repository.connection(), project_id, session_id)?
         .is_some();
     let paths = crate::paths::get_gxserver_paths(None);
-    let marked = if coordinator {
+    // A GBot chat is a coordinator launch but replies in short plain text (gbots/playbook.md
+    // "How you reply"), so it never takes the marked note (CDXC:GBots 2026-12-11).
+    let gbot = super::is_gbot_chat(session.get("runtimeSettings").and_then(Value::as_object));
+    let marked = if gbot {
+        false
+    } else if coordinator {
         super::coordinator_marks_replies(&paths)
     } else {
         thread || super::marked_handovers_enabled(&paths)
@@ -1247,7 +1264,7 @@ pub(crate) fn is_first_prompt_claim_generic_title(
                 .to_ascii_lowercase()
         })
         .unwrap_or_default();
-    if normalized_title.is_empty() {
+    if normalized_title.is_empty() || is_shell_warning_title(&normalized_title) {
         return true;
     }
     let normalized_agent = normalize_first_prompt_claim_agent_name(agent_name);

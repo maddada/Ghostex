@@ -17,8 +17,9 @@
 //! - Integers stay integers. A JSON `1` written back as `1.0` is a contract break.
 //! - `chatLook` (`transcript/chat_look.rs`) is absent while every chat look setting is Default,
 //!   which is today's chat; otherwise it is
-//!   `{"messageLayout":"default|left","userStyle":"default|band","agentWork":"default|reduced|quiet","spacing"?:"compact"}`,
-//!   and `messageLayout` is the effective layout (Left whenever `userStyle` is Band).
+//!   `{"messageLayout":"default|left","userStyle":"default|band","agentWork":"default|reduced|quiet","spacing"?:"compact","agentBubble"?:true,"senderNames"?:true}`,
+//!   and `messageLayout` is the effective layout (Left whenever `userStyle` is Band). While
+//!   `senderNames` is on, `replySender` is `{"name","icon"}` (the chat's agent); else absent.
 //! - With `agentWork` Reduced or Quiet, the transcript carries `grouped-work` items
 //!   (`transcript/grouped_work.rs`) where it carried `completed-work`:
 //!   `{"kind":"grouped-work","id":"<first turn id>","label","stats"?,"filesCard","files","filesLabel","simpleFilesLabel","expandable","work","turns","readImages"?,"workButton","workCarrier"?}`.
@@ -37,6 +38,17 @@
 //!   (`transcript/grouped_work.rs` `hide_work`); finished rows outside grouped rows keep theirs.
 //!   `workCarrier` is a final reply with actions (assistant, `actionContent.copyable`, in
 //!   `finalIds`). Find walks the same order.
+//! - Chat extensions (`extras/chat_extensions.rs`; the host sends `chatExtensionsChanged
+//!   {extensions, origin}`): the Extensions pill in `chatPills` (id `chatExtensions`, `menu` rows
+//!   `{label, iconPath, icon?, key?, disabled?, command: {type: "runChatExtensionAction",
+//!   extension, action}}` plus `{label, heading: true}` rows naming each extension while several
+//!   add actions; the label reads "<action title>…" while one runs), `chatExtensionSlots`
+//!   (`[{extension, id, title, height, revision, url}]`, always present, `[]` when none),
+//!   `chatExtensionBusy` (`{extension, action, title}` or `null`) and `chatExtensionUndo`
+//!   (`{id, text, remainingMs, command: {type: "undoChatExtension", id}}` or `null`; raise its
+//!   toast once per `id`). "Replace your draft?" is a `composerCards` card (id
+//!   `chatExtensionReplace`). A slot's answer goes back in as `applyChatExtensionEffects
+//!   {extension, effects, draftText, error?}` (`error`: a failed call's message, shown as a toast).
 //! - No callbacks into the core, no generics and no lifetimes at the public boundary, so the same
 //!   API works over UniFFI.
 //!
@@ -59,6 +71,7 @@ pub mod menus;
 pub mod query;
 pub mod questions;
 pub mod read_aloud;
+pub mod screen_mask;
 pub mod session;
 pub mod state;
 pub mod transcript;
@@ -84,10 +97,10 @@ pub use crate::event::{
 };
 pub use crate::read_aloud::{ReadAloudDocument, ReadAloudEvent, SegmentKind, SpeechSegment};
 pub use crate::state::{
-    ChatContext, ChatState, CommandMarker, ComposerState, CoreState, ExtrasState, FormattedTime,
-    FormattedTimeStyle, FramePosition, LoadEarlierRequest, MenusState, MessagesState, PendingSend,
-    PendingState, QuestionsState, ResyncState, SessionIdentity, SessionState, TerminalStream,
-    TranscriptViewState,
+    ChatContext, ChatState, ClockFormat, CommandMarker, ComposerState, CoreState, DateOrder,
+    ExtrasState, FormattedTime, FormattedTimeStyle, FramePosition, LoadEarlierRequest, MenusState,
+    MessagesState, PendingSend, PendingState, QuestionsState, ResyncState, SessionIdentity,
+    SessionState, TerminalStream, TranscriptViewState,
 };
 pub use crate::wire::{
     ChatAppendedFrame, ChatBlock, ChatFrame, ChatFrameBase, ChatMessage, ChatRole, ChatRpcMethod,

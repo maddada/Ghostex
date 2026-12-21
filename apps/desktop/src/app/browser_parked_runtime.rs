@@ -125,7 +125,8 @@ impl GhostexGpuiApp {
             | cef::BrowserPageMetadataEvent::AnnotateRequested
             | cef::BrowserPageMetadataEvent::SettingsRequested
             | cef::BrowserPageMetadataEvent::QuestionStepRequested(_)
-            | cef::BrowserPageMetadataEvent::ContextMenuRequested(_) => {}
+            | cef::BrowserPageMetadataEvent::ContextMenuRequested(_)
+            | cef::BrowserPageMetadataEvent::EscapePressed => {}
             cef::BrowserPageMetadataEvent::AddressChanged(url) => {
                 let Some(parked_tabs) = self.parked_browser_tabs_by_project.get_mut(project_id)
                 else {
@@ -465,7 +466,7 @@ impl GhostexGpuiApp {
         let workspace_width = crate::app::model::command_pane_workspace_width(
             window,
             self.sidebar_width,
-            self.sidebar_collapsed,
+            self.sidebar_layout_collapsed(),
         );
         let (x, width) = background_browser_page_columns(
             window_size.width.as_f32(),

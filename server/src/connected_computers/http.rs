@@ -13,6 +13,7 @@ use crate::{
 use super::registry::{self, Registration};
 
 pub(crate) const CONNECTED_COMPUTER_ENDPOINTS: &[&str] = &[
+    super::pairs::ENDPOINT,
     "/api/registerConnectedComputer",
     "/api/unregisterConnectedComputer",
     "/api/listConnectedComputers",
@@ -72,7 +73,7 @@ pub(crate) fn handle_connected_computers_http(
             rpc_error(
                 "forbidden",
                 if linked {
-                    "That computer is linked to this one as a server: only you can change its link (ghostex computers, or Settings › Remote)."
+                    "That computer is linked to this one as a server: only you can change its link (ghostex computers, or Settings › Devices)."
                 } else {
                     "Only this computer's Ghostex app can connect or disconnect other computers."
                 },
@@ -81,6 +82,24 @@ pub(crate) fn handle_connected_computers_http(
         );
     }
     let result = match endpoint_path.as_str() {
+        super::pairs::ENDPOINT => {
+            match super::pairs::manage_with_security(
+                &state.paths,
+                Some(&state.security),
+                &state.metadata.server_id,
+                caller,
+                &params,
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    return routed_json(
+                        Some(endpoint_path),
+                        StatusCode::FORBIDDEN,
+                        rpc_error("pairRefused", error.to_string(), Some(request_id)),
+                    )
+                }
+            }
+        }
         "/api/registerConnectedComputer" => {
             match Registration::from_params(&params, &state.metadata.server_id) {
                 Ok(registration) => {
@@ -106,7 +125,16 @@ pub(crate) fn handle_connected_computers_http(
                 .get("serverId")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            json!({ "unregistered": registry::unregister(server_id) })
+            let existing_mid = registry::find(server_id).and_then(|c| c.machine_id);
+            let explicit_removed = params.get("removed").and_then(Value::as_bool) == Some(true);
+            let gone_from_settings = existing_mid
+                .as_deref()
+                .is_some_and(|mid| !super::pairs::machine_exists_in_settings(&state.paths, mid));
+            let unregistered = registry::unregister(server_id);
+            if explicit_removed || gone_from_settings {
+                super::pairs::forget_computer(&state.paths, server_id);
+            }
+            json!({ "unregistered": unregistered })
         }
         "/api/issueComputerGrant" => {
             let server_id = params
@@ -141,10 +169,18 @@ pub(crate) fn handle_connected_computers_http(
                 .map(std::time::Duration::from_millis)
                 .unwrap_or(registry::DEFAULT_REGISTRATION_TTL);
             let had_grant = registry::has_grant(server_id);
+            let was_owner_issued = registry::owner_issued(server_id);
+            let was_app_connected = registry::app_connected(server_id);
             // Only owner-level callers get this far (above): the desktop app issued it.
             let grant =
                 registry::issue_grant(server_id, name, agent_access, rotate, ttl, owner, true);
-            if matches!(grant, Ok(Some(_))) && (!had_grant || rotate) {
+            /*
+            CDXC:RemoteMachines 2026-12-16 WHY:
+            W521: the security log got "Let agents on Macbook 16 use this computer" every 16 seconds while an Easy Connect link flapped, since every reconnect rotates the token (CDXC:RemoteMachines 2026-11-03 at `registry::issue_grant`). A new token for a computer that already had access lets in no one new, so only a grant where there was none, or one that now counts as the owner's or the app's (more it may do, `registry::owner_issued`, `registry::app_connected`), is logged.
+            */
+            let widened = (!was_owner_issued && registry::owner_issued(server_id))
+                || (!was_app_connected && registry::app_connected(server_id));
+            if matches!(grant, Ok(Some(_))) && (!had_grant || widened) {
                 crate::audit::record(
                     crate::audit::Action::new(
                         "computers.grant",
@@ -159,6 +195,9 @@ pub(crate) fn handle_connected_computers_http(
             json!({
                 "serverId": state.metadata.server_id,
                 "name": this_computer_name(),
+                // What this computer runs: the other app registers it with this, so GBots there
+                // offer computer use only on a Mac (gbots/computer/ops.rs).
+                "platform": crate::remote_access::RemoteAccessPlatform::current(),
                 // This computer's own switch is off for that computer: nothing is minted.
                 "denied": grant.is_err(),
                 "peerToken": grant.ok().flatten(),

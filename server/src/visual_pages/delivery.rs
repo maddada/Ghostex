@@ -233,71 +233,8 @@ async fn attempt(
     job: Delivery,
 ) -> Result<(), String> {
     let owner_ref = record["sessionRef"].as_str().unwrap_or_default().trim();
-    // Coordinators v2: when a worker thread published this question page directly into its
-    // coordinator's Inbox (`replyToSessionRef`), deliver the user's answers straight back to that
-    // worker thread while it is still open and unresolved, and record only a passive digest note
-    // on the coordinator (avoiding a needless coordinator wake-up).
-    let direct_worker_target: Option<(String, String, String)> = record["replyToSessionRef"]
-        .as_str()
-        .map(str::trim)
-        .filter(|r| !r.is_empty() && r.starts_with(&format!("{}:", state.metadata.server_id)))
-        .and_then(|worker_ref| {
-            let (Some(wp), Some(ws)) =
-                crate::agent_hooks::probing::parse_global_session_ref(worker_ref)
-            else {
-                return None;
-            };
-            let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-            let thread = crate::coordinators::read_thread(&db, &wp, &ws).ok()??;
-            if thread.is_resolved() {
-                return None;
-            }
-            let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-            let title = repo
-                .get_session(&wp, &ws)
-                .ok()??
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or("thread")
-                .to_string();
-            Some((wp, ws, title))
-        });
-    if let Some((wp, ws, thread_title)) = direct_worker_target {
-        let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
-        let started = Instant::now();
-        let (error, _) = super::answers::deliver_message(
-            state,
-            wp,
-            ws,
-            job.message,
-            request_id,
-            job.as_user,
-            job.collab,
-        )
-        .await;
-        log_timing(
-            state,
-            "visualPageWorkerDirectSend",
-            started.elapsed(),
-            json!({"pageId": id}),
-        );
-        if error.is_none() {
-            if let (Some(cp), Some(cs)) =
-                crate::agent_hooks::probing::parse_global_session_ref(owner_ref)
-            {
-                let page_title = record["title"].as_str().unwrap_or("Live page");
-                if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-                    crate::coordinators::record_coordinator_digest(
-                        &db,
-                        &(cp, cs),
-                        &format!(
-                            "User answered Live page \"{page_title}\" (routed directly to thread \"{thread_title}\")"
-                        ),
-                    );
-                }
-            }
-        }
-        return error.map_or(Ok(()), |error| Err(plain_reason(&error)));
+    if let Some(target) = thread_target(state, record, owner_ref).await {
+        return send_to_thread(state, id, key, record, job, target).await;
     }
     let reference = owner_ref;
     let Some((server_id, _)) = reference.split_once(':') else {
@@ -348,7 +285,290 @@ async fn attempt(
     error.map_or(Ok(()), |error| Err(plain_reason(&error)))
 }
 
-fn plain_reason(error: &str) -> String {
+/// A coordinator thread or linked lead worker a page's answers go straight to.
+struct ThreadTarget {
+    thread: crate::coordinators::SessionKey,
+    title: String,
+    coordinator: crate::coordinators::SessionKey,
+    is_lead: bool,
+}
+
+/// The thread or lead worker a page's answers go straight to (CDXC:Coordinators 2026-12-08 in
+/// thread_answers.rs): the worker that published the page into its coordinator's Inbox or lead's
+/// chat (`replyToSessionRef`, publish.rs), or a v2 coordinator's thread or lead worker that
+/// published the page in its own chat.
+async fn thread_target(
+    state: &Arc<AppState>,
+    record: &Value,
+    owner_ref: &str,
+) -> Option<ThreadTarget> {
+    let (state, record, owner_ref) = (state.clone(), record.clone(), owner_ref.to_string());
+    tokio::task::spawn_blocking(move || {
+        let server_id = state.metadata.server_id.as_str();
+        let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+        let reply_to = record["replyToSessionRef"]
+            .as_str()
+            .map(str::trim)
+            .filter(|r| !r.is_empty() && r.starts_with(&format!("{server_id}:")));
+        let (thread, coordinator, is_lead) = match reply_to {
+            Some(worker_ref) => {
+                let (Some(project), Some(session)) =
+                    crate::agent_hooks::probing::parse_global_session_ref(worker_ref)
+                else {
+                    return None;
+                };
+                if let Some(record) = crate::coordinators::read_thread(&db, &project, &session)
+                    .ok()
+                    .flatten()
+                {
+                    let owner_coord =
+                        match crate::agent_hooks::probing::parse_global_session_ref(&owner_ref) {
+                            (Some(cp), Some(cs)) => (cp, cs),
+                            _ => record.coordinator_key(),
+                        };
+                    // Prefer the thread's current coordinator when it was re-linked after publishing
+                    // so passive digest lines never leak back to the previous coordinator.
+                    let coord = if record.coordinator_project_id.is_empty()
+                        || record.coordinator_session_id.is_empty()
+                    {
+                        owner_coord
+                    } else {
+                        record.coordinator_key()
+                    };
+                    ((project, session), coord, false)
+                } else if let Some(link) =
+                    crate::agents::lead_links::read_lead_link(&db, &project, &session)
+                        .ok()
+                        .flatten()
+                {
+                    ((project, session), link.lead_key(), true)
+                } else {
+                    return None;
+                }
+            }
+            None => {
+                if let Some((thread, coord)) =
+                    super::thread_answers::v2_thread(&db, server_id, &owner_ref)
+                {
+                    (thread, coord, false)
+                } else if let Some((worker, lead)) =
+                    super::thread_answers::lead_linked_worker(&db, server_id, &owner_ref)
+                {
+                    (worker, lead, true)
+                } else {
+                    return None;
+                }
+            }
+        };
+        let title = super::thread_answers::deliverable_thread_title(&db, server_id, &thread)?;
+        Some(ThreadTarget {
+            thread,
+            title,
+            coordinator,
+            is_lead,
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Types the answers into the thread (or lead worker). For coordinator threads, reopens when
+/// marked done and leaves a passive digest line on the coordinator; for lead workers, skips
+/// coordinator-only reopen/digest bookkeeping.
+async fn send_to_thread(
+    state: &Arc<AppState>,
+    id: &str,
+    key: &str,
+    record: &Value,
+    job: Delivery,
+    target: ThreadTarget,
+) -> Result<(), String> {
+    let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
+    let started = Instant::now();
+    let plan = if target.is_lead {
+        None
+    } else {
+        crate::session_chat_send::plan_page_answer_reopen(
+            state,
+            &target.thread,
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .await
+    };
+    let (error, _) = super::answers::deliver_message(
+        state,
+        target.thread.0.clone(),
+        target.thread.1.clone(),
+        job.message.clone(),
+        request_id.clone(),
+        job.as_user,
+        job.collab,
+    )
+    .await;
+    if let Some(error) = error {
+        return Err(plain_reason(&error));
+    }
+    if target.is_lead {
+        log_timing(
+            state,
+            "visualPageLeadWorkerDirectSend",
+            started.elapsed(),
+            json!({"pageId": id}),
+        );
+        return Ok(());
+    }
+    let (pick_summary, autopilot) = summarize_answer_picks(&job.message);
+    let reopened = match plan {
+        Some(plan) => {
+            crate::session_chat_send::apply_page_answer_reopen(state, plan, job.message, request_id)
+                .await
+        }
+        None => false,
+    };
+    log_timing(
+        state,
+        "visualPageWorkerDirectSend",
+        started.elapsed(),
+        json!({"pageId": id, "reopenedThread": reopened}),
+    );
+    let (state, page_id, page_title) = (
+        state.clone(),
+        id.to_string(),
+        record["title"].as_str().unwrap_or("Live page").to_string(),
+    );
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            crate::coordinators::forget_unlinked_coordinator_pages(
+                &db,
+                &target.coordinator,
+                std::slice::from_ref(&page_id),
+            );
+            let source_note = if autopilot { ", autopilot" } else { "" };
+            let reopened_note = if reopened { ", which it reopened" } else { "" };
+            let summary_suffix = match pick_summary {
+                Some(summary) => format!(": {summary}"),
+                None => String::new(),
+            };
+            crate::coordinators::record_coordinator_digest(
+                &db,
+                &target.coordinator,
+                &format!(
+                    "User answered Live page \"{page_title}\" (sent straight to thread \"{}\"{reopened_note}{source_note}){summary_suffix}",
+                    target.title,
+                ),
+            );
+        }
+    })
+    .await;
+    Ok(())
+}
+
+/// Builds a compact `Qtag: pick; ...` summary from a `<ghostex-page-answers>` message so the
+/// coordinator's passive digest shows what the user chose without waking it
+/// (CDXC:Coordinators 2026-12-09, W151 Q1061 A).
+fn summarize_answer_picks(message: &str) -> (Option<String>, bool) {
+    const MAX_PAIRS: usize = 6;
+    const MAX_KEY_CHARS: usize = 24;
+    const MAX_VAL_CHARS: usize = 36;
+    const MAX_ARRAY_CHARS: usize = 40;
+    const MAX_TOTAL_CHARS: usize = 240;
+
+    let clip = |raw: &str, max_chars: usize| -> String {
+        let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut out = String::new();
+        for (idx, ch) in collapsed.chars().enumerate() {
+            if idx >= max_chars {
+                out.push('\u{2026}');
+                break;
+            }
+            out.push(ch);
+        }
+        out
+    };
+
+    let (pages, _) =
+        ghostex_gx_chat_core::transcript::page_answers::split_all_page_answers(message);
+    let Some(page) = pages.first() else {
+        return (None, false);
+    };
+    let Some(obj) = page.answers.as_object() else {
+        return (None, page.autopilot);
+    };
+    let mut pairs: Vec<String> = Vec::new();
+    for (idx, (key, value)) in obj.iter().enumerate() {
+        let key_trimmed = key.trim();
+        if key_trimmed.eq_ignore_ascii_case("seen") && value.is_boolean() {
+            continue;
+        }
+        let formatted_val = match value {
+            Value::String(s) => {
+                let c = clip(s, MAX_VAL_CHARS);
+                if c.is_empty() || c.eq_ignore_ascii_case("skipped") {
+                    continue;
+                }
+                c
+            }
+            Value::Array(items) => {
+                let parts: Vec<String> = items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("skipped"))
+                    .collect();
+                if parts.is_empty() {
+                    continue;
+                }
+                clip(&parts.join("+"), MAX_ARRAY_CHARS)
+            }
+            Value::Bool(b) => {
+                if *b {
+                    "yes".to_string()
+                } else {
+                    "no".to_string()
+                }
+            }
+            Value::Number(n) => n.to_string(),
+            Value::Null | Value::Object(_) => continue,
+        };
+        let label = page
+            .tags
+            .get(idx)
+            .map(|tag| tag.trim())
+            .filter(|tag| !tag.is_empty() && *tag != "-")
+            .map(str::to_string)
+            .unwrap_or_else(|| clip(key_trimmed, MAX_KEY_CHARS));
+        if label.is_empty() {
+            continue;
+        }
+        pairs.push(format!("{label}: {formatted_val}"));
+    }
+    if pairs.is_empty() {
+        return (None, page.autopilot);
+    }
+    let mut out = String::new();
+    let mut shown = 0usize;
+    for pair in &pairs {
+        if shown >= MAX_PAIRS {
+            break;
+        }
+        let sep = if out.is_empty() { "" } else { "; " };
+        let next_len = out.chars().count() + sep.len() + pair.chars().count();
+        if !out.is_empty() && next_len > MAX_TOTAL_CHARS {
+            break;
+        }
+        out.push_str(sep);
+        out.push_str(pair);
+        shown += 1;
+    }
+    let hidden = pairs.len().saturating_sub(shown);
+    if hidden > 0 {
+        out.push_str(&format!("; +{hidden} more"));
+    }
+    (Some(out), page.autopilot)
+}
+
+pub(crate) fn plain_reason(error: &str) -> String {
     let error = serde_json::from_str::<Value>(error).ok();
     let code = error
         .as_ref()

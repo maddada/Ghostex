@@ -101,18 +101,25 @@ pub fn document_with_board(
         .extend(crate::extras::autopilot::pill(state));
     // The phone's Share pill (the desktop has the header's Share button).
     into.chat_pills.extend(crate::extras::collab::pill(state));
+    // The Extensions pill: script extensions' chat box actions (`chat_extensions.rs`).
+    into.chat_pills
+        .extend(crate::extras::chat_extensions::pill(state));
+    into.chat_extension_slots = crate::extras::chat_extensions::slots(state);
+    into.chat_extension_busy = crate::extras::chat_extensions::busy(state);
+    into.chat_extension_undo = crate::extras::chat_extensions::undo(state, context);
     let side_chats_panel = side_chats::project(state.session.side_chats.as_ref());
     if let Some(pill) = side_chats::pill(&side_chats_panel) {
         into.chat_pills.insert(0, pill);
     }
-    // The model warning goes first, after the Needs you pill (coordinator_quality.rs).
-    into.chat_pills
-        .splice(0..0, crate::extras::coordinator_quality::pill(state));
-    // The Needs you pill leads the strip while a thread's relayed card waits on the user.
+    // The Needs you pill leads the panel pills while a thread's relayed card waits on the user.
     let approvals = relayed_approvals::project(state, context);
     if let Some(pill) = relayed_approvals::pill(&approvals) {
         into.chat_pills.insert(0, pill);
     }
+    // The Low effort warning comes first of all, right after the renderers' History pill
+    // (coordinator_quality.rs has the user's words).
+    into.chat_pills
+        .splice(0..0, crate::extras::coordinator_quality::pill(state));
     into.relayed_approvals = Tri::Value(approvals);
     into.chat_pills.extend(chat_pills::stashed_pill(
         state.composer.chrome.stashed_prompt_count(),
@@ -127,8 +134,12 @@ pub fn document_with_board(
     into.agent_tasks_panel = Tri::Value(tasks_panel);
     into.coordinator_threads_panel = Tri::Value(threads_panel);
     into.side_chats_panel = Tri::Value(side_chats_panel);
+    into.can_attach_secret = Tri::Value(state.session.can_attach_secret);
     into.secret_requests = Tri::Value(secret_requests::project(state));
     into.composer_cards = Tri::Value(crate::extras::composer_cards::project(state, context));
+    into.coordinator_control = Tri::Value(Value::Bool(coordinator_threads::is_coordinator(
+        state.session.coordinator_threads.as_deref(),
+    )));
     into.coordinator_v2 = Tri::Value(
         state
             .session
@@ -144,6 +155,11 @@ pub fn document_with_board(
     // settle in the dock too (`dock_approvals`).
     into.approval_in_dock = crate::extras::dock_approvals::in_dock(state);
     into.inbox_reply_in_chat = state.core.inbox_reply_in_chat;
+    into.agent_message_bubbles = crate::extras::agent_message_bubbles::is_worker_thread(
+        &state.transcript_view.session_directory,
+        &state.identity.project_id,
+        &state.identity.session_id,
+    );
     into.side_chat_of = Tri::Value(side_chats::bar(
         state.session.side_chat_of.as_ref(),
         &state.identity.project_id,
@@ -239,6 +255,8 @@ pub fn document_with_board(
         .map(|threads| {
             crate::extras::chief_welcome::build(threads.get("chiefWelcome").unwrap_or(&Value::Null))
         });
+    // A GBot chat's desk (gbot_desk.rs).
+    into.gbot_desk = crate::extras::gbot_desk::build(state);
     into.loading_stage =
         (view_kind == "loading" && !show_welcome).then(|| extras.loading_stage.clone());
     // CDXC:SessionChat 2026-10-08 in `session/constants.rs`: while Ghostex's service is not

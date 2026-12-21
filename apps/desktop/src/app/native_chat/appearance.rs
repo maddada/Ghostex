@@ -41,6 +41,9 @@ pub(crate) struct ChatAppearance {
     /// The tinted menu tone the sidebar's menus use, for this chat's own theme variant.
     menu: Hsla,
     pub(crate) scale: f32,
+    /// Status line text size (`chatStatusLineFontSize`, px before Chat zoom): the Chat Status Line
+    /// row scales with it (context_meter.rs).
+    pub(crate) status_line_font_size: f32,
     pub(crate) font: String,
     pub(crate) light: bool,
     /// The Normal look (Simple renamed), which Summary shows too: tool runs and file edits fold
@@ -170,6 +173,20 @@ impl ChatAppearance {
         }
     }
 
+    /// The chat box's fill made opaque, for the box's own chrome that has to hide what scrolls under
+    /// it (the Inbox's stuck section headers, and the "N new" pill while glass is off).
+    ///
+    /// CDXC:Theming 2026-12-09 WHY:
+    /// Under window glass `composer_background` is a see-through wash (6% white in a dark theme, 50% white in a light one, `on_window_glass`), and a theme's Chat box role may be translucent too.
+    /// Raising that colour's alpha to 1 kept the wash's white and painted the Inbox's Pings, Recent and In progress headers as solid white bars in dark themes.
+    /// The wash is laid over the chat's own opaque background first, as the account-switch card's surface does (`account_switch_card_view.rs`, `base.blend(p.composer_background).alpha(1.0)`).
+    pub(crate) fn composer_background_opaque(&self) -> Hsla {
+        self.background
+            .alpha(1.0)
+            .blend(self.composer_background)
+            .alpha(1.0)
+    }
+
     /// The `--destructive` tone the React transcript painted failed tool results and failed writes in.
     /// The Danger theme role when it is set (helpers/theme_roles.rs).
     pub(crate) fn error(&self) -> Hsla {
@@ -246,14 +263,20 @@ impl ChatAppearance {
     }
 
     pub(crate) fn current(state: &serde_json::Value) -> Self {
+        Self::current_with_glass(state, false)
+    }
+
+    pub(crate) fn current_with_glass(state: &serde_json::Value, glass: bool) -> Self {
         let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
-        Self::resolve(state, gpui_session_chat_uses_light_theme(snapshot.object()))
+        let light = gpui_session_chat_uses_light_theme(snapshot.object());
+        Self::resolve_cached(state, snapshot.revision(), light, glass)
     }
 
     /// The chat's look in one appearance, for chat content drawn outside a chat: the app's
     /// Markdown table popup follows the app's appearance, which can differ from the chat theme.
     pub(crate) fn for_variant(light: bool) -> Self {
-        Self::resolve(&serde_json::Value::Null, light)
+        let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
+        Self::resolve_cached(&serde_json::Value::Null, snapshot.revision(), light, false)
     }
 
     /// The chat's look in one appearance with no theme role laid over it: what each role paints
@@ -265,6 +288,67 @@ impl ChatAppearance {
     /// A link's colour while neither the Links nor the Accent role is set.
     pub(crate) fn own_link(light: bool) -> Option<Hsla> {
         super::markdown_links::own_link_color(light)
+    }
+
+    fn resolve_cached(
+        state: &serde_json::Value,
+        settings_rev: u64,
+        light: bool,
+        glass: bool,
+    ) -> Self {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        struct CacheKey {
+            settings_rev: u64,
+            roles_rev: u64,
+            light: bool,
+            glass: bool,
+            detailed: bool,
+            collapse_page_cards: bool,
+            marked_heading_bits: Option<u64>,
+            text_strength: Option<u64>,
+        }
+        struct Entry {
+            key: CacheKey,
+            chat_look: serde_json::Value,
+            appearance: ChatAppearance,
+        }
+        thread_local! {
+            static CACHE: std::cell::RefCell<Vec<Entry>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let key = CacheKey {
+            settings_rev,
+            roles_rev: crate::app::helpers::theme_roles_revision(),
+            light,
+            glass,
+            detailed: state["viewLevel"].as_str() == Some("detailed"),
+            collapse_page_cards: state["collapsePageCards"] == true,
+            marked_heading_bits: state["markedHeadingStrength"].as_f64().map(f64::to_bits),
+            text_strength: state["chatTextStrength"].as_u64(),
+        };
+        let chat_look = &state["chatLook"];
+        if let Some(hit) = CACHE.with_borrow(|cache| {
+            cache
+                .iter()
+                .find(|entry| entry.key == key && entry.chat_look == *chat_look)
+                .map(|entry| entry.appearance.clone())
+        }) {
+            return hit;
+        }
+        let mut appearance = Self::resolve(state, light);
+        if glass {
+            appearance = appearance.on_window_glass(true);
+        }
+        CACHE.with_borrow_mut(|cache| {
+            if cache.len() >= 8 {
+                cache.remove(0);
+            }
+            cache.push(Entry {
+                key,
+                chat_look: chat_look.clone(),
+                appearance: appearance.clone(),
+            });
+        });
+        appearance
     }
 
     fn resolve(state: &serde_json::Value, light: bool) -> Self {
@@ -428,6 +512,19 @@ impl ChatAppearance {
                 lifted(0.03, 0.0)
             },
             scale: zoom_scale(super::zoom::chat_zoom_percent(settings)),
+            status_line_font_size: settings
+                .get("chatStatusLineFontSize")
+                .and_then(serde_json::Value::as_f64)
+                .filter(|size| size.is_finite())
+                .map_or(
+                    ghostex_settings_catalog::DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX,
+                    |size| {
+                        size.clamp(
+                            ghostex_settings_catalog::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
+                            ghostex_settings_catalog::MAX_CHAT_STATUS_LINE_FONT_SIZE_PX,
+                        )
+                    },
+                ) as f32,
             // A picked app font replaces this through `crate::ui_fonts`, and a saved font that
             // is not installed leaves the chat on it.
             font: CHAT_BODY_FONT.to_string(),

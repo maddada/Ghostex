@@ -138,17 +138,19 @@ impl PanelColors {
     }
 }
 
-/// The state's colour dot: green while it listens, blue while you talk, amber while it works,
-/// violet while it speaks.
-fn state_color(state: &str) -> Hsla {
+/// The state's dot: full text colour while someone talks, dimmer while it listens or works, grey
+/// otherwise.
+///
+/// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Glow and colour: tone these down?" on the UI
+/// consistency page ("Voice panel: green dot, blue button, red button at once → red only"): the
+/// state dot, the hold-to-talk button and the Space keycap are neutral, so Hang up's red is the
+/// panel's only colour besides a muted microphone. The state's words say which state it is.
+fn state_color(state: &str, colors: &PanelColors) -> Hsla {
     match state {
-        "listening" => rgba(0x4ade80ff),
-        "userSpeaking" => rgba(0x38bdf8ff),
-        "thinking" | "toolRunning" => rgba(0xfbbf24ff),
-        "speaking" => rgba(0xa78bfaff),
-        _ => rgba(0x9ca3afff),
+        "userSpeaking" | "speaking" => colors.text,
+        "listening" | "thinking" | "toolRunning" => colors.text.opacity(0.6),
+        _ => colors.muted,
     }
-    .into()
 }
 
 /// What the panel draws, copied out of the app and pushed into the window.
@@ -988,7 +990,7 @@ impl VoicePanelWindow {
             let color = if snapshot.muted {
                 colors.muted
             } else {
-                state_color(&snapshot.state)
+                state_color(&snapshot.state, colors)
             };
             div()
                 .size(px(9.0))
@@ -1042,7 +1044,7 @@ impl VoicePanelWindow {
                             .text_size(px(13.0))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(colors.ink.opacity(0.96))
-                            .child(label),
+                            .child(crate::app::screenshot_mode::masked_string(label)),
                     )
                     .children(
                         snapshot
@@ -1524,7 +1526,7 @@ impl VoicePanelWindow {
                     .gap(px(2.0))
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(11.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(colors.muted)
                             .child(if you { "You" } else { "Agent" }),
@@ -1559,7 +1561,13 @@ impl VoicePanelWindow {
                 .text_size(px(11.5))
                 .text_color(colors.muted)
                 .child(titlebar_svg_icon(ICON_TOOL, 12.0, colors.muted))
-                .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(crate::app::screenshot_mode::masked_string(label.clone())),
+                )
                 .when(*ok == Some(true), |this| {
                     this.child(titlebar_svg_icon(ICON_CHECK, 12.0, rgba(0x4ade80ff).into()))
                 })
@@ -1571,7 +1579,7 @@ impl VoicePanelWindow {
                 .text_size(px(11.5))
                 .italic()
                 .text_color(colors.muted)
-                .child(text.clone())
+                .child(crate::app::screenshot_mode::masked_string(text.clone()))
                 .into_any_element(),
             // Drawn by `confirm_row`, which needs the panel for its buttons.
             VoiceRow::Confirm(_) => div().into_any_element(),
@@ -1674,7 +1682,7 @@ impl VoicePanelWindow {
                         .p(px(10.0))
                         .gap(px(8.0))
                         .items_start()
-                        .rounded(px(8.0))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                         .bg(rgba(0xfbbf2418))
                         .border_1()
                         .border_color(rgba(0xfbbf2440))
@@ -1690,7 +1698,7 @@ impl VoicePanelWindow {
                                 .text_size(px(12.0))
                                 .line_height(px(17.0))
                                 .text_color(colors.text)
-                                .child(problem.message),
+                                .child(crate::app::screenshot_mode::masked_string(problem.message)),
                         ),
                 )
             })
@@ -1819,7 +1827,7 @@ impl VoicePanelWindow {
                                 .text_size(px(12.0))
                                 .line_height(px(16.5))
                                 .text_color(colors.text.opacity(0.85))
-                                .child(gist),
+                                .child(crate::app::screenshot_mode::masked_string(gist)),
                         )
                         .child(
                             h_flex()
@@ -1857,7 +1865,7 @@ impl VoicePanelWindow {
                         .mt(px(10.0))
                         .p(px(6.0))
                         .gap(px(6.0))
-                        .rounded(px(8.0))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                         .bg(accent.opacity(0.08))
                         .border_1()
                         .border_color(accent.opacity(0.22))
@@ -1940,7 +1948,9 @@ impl VoicePanelWindow {
                                     .text_size(px(12.0))
                                     .line_height(px(16.5))
                                     .text_color(colors.text.opacity(0.85))
-                                    .child(memory.summary.clone()),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        memory.summary.clone(),
+                                    )),
                             )
                         })
                         .into_any_element(),

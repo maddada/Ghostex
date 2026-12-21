@@ -81,13 +81,26 @@ pub(super) fn audit_caller(state: &AppState, headers: &HeaderMap) -> crate::audi
     )
 }
 
-/// The DevTools target ids of `project_id`'s Browser tabs, live or parked, as the app lists them.
+/// The DevTools target ids of `project_id`'s Browser tabs, live or parked, as the app lists them,
+/// and the tab the user lent agent session `session_id`, if they lent it one.
+///
+/// CDXC:Browser 2026-12-08 DECISION:
+/// User (W400, picked "Lend this tab to an agent"): the user can lend the Browser tab they are looking at to one agent session, which then drives that exact tab, with their logins, until they take it back. The app answers `listBrowserPages` for the asking agent with that one tab added (apps/desktop/src/app/browser_tab_lend.rs), so a session's token reaches its own project's tabs and the one tab lent to it, never another project's tab it was not lent, and taking the tab back ends its open sockets to it (`end_agent_page_sessions`, server/src/browser_tab_lends.rs).
 pub(super) async fn project_page_ids(
     state: &AppState,
     project_id: &str,
+    session_id: &str,
 ) -> Result<HashSet<String>, String> {
     let mut payload = Map::new();
     payload.insert("projectId".to_string(), json!(project_id));
+    payload.insert(
+        "agentSessionId".to_string(),
+        json!(crate::ids::create_global_session_ref(
+            state.metadata.server_id.as_str(),
+            project_id,
+            session_id,
+        )),
+    );
     let answer = state
         .event_hub
         .dispatch_renderer_command(

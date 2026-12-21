@@ -162,7 +162,9 @@ where
                 .flex_shrink_0()
                 .text_size(px(12.0))
                 .text_color(hsla(p.destructive))
-                .child(SharedString::from(editor.error.clone()))
+                .child(SharedString::from(
+                    crate::app::screenshot_mode::masked_string(editor.error.clone()),
+                ))
         }))
         .child(
             h_flex()
@@ -361,7 +363,9 @@ where
                             .px(px(5.0))
                             .text_size(px(12.0))
                             .text_color(hsla(p.destructive))
-                            .child(SharedString::from(composer.error.clone()))
+                            .child(SharedString::from(
+                                crate::app::screenshot_mode::masked_string(composer.error.clone()),
+                            ))
                     }))
                     .child(
                         h_flex()

@@ -482,10 +482,14 @@ impl GhostexGpuiApp {
         12.5.0 smoke: the ☰ menu's Browser row (and a project header's New Browser Tab) showed nothing on a fresh home while Cmd+T showed the Browser's Install prompt, because the row's launch page took the link fallback above and went to the system browser. A New Browser Tab is the user asking for the Browser, not a link, so it opens the Browser here like Cmd+T, which says the browser component is loading until it is in. The web page keeps its own browser's tab. `ghostex browser open` never falls back either (`open_browser_url_behind_install_prompt`).
         */
         let new_tab_wants_browser = cfg!(not(ghostex_web)) && message.is_new_browser_tab();
+        // After the user uninstalled the runtime, links go to the system browser even while
+        // Chromium still runs until the next launch (CDXC:CefRuntime 2026-12-08 in
+        // app/helpers/web_runtime_removed.rs).
         if link_fallback
             && remote_machine_id.is_none()
             && !new_tab_wants_browser
-            && !crate::app::helpers::web_runtime::web_runtime_available()
+            && (!crate::app::helpers::web_runtime::web_runtime_available()
+                || crate::app::helpers::web_runtime_removed::web_runtime_removed())
         {
             if let Some(url) = normalize_address(&message.url) {
                 let _ = gpui_open_external_http_url(&url);
@@ -599,7 +603,9 @@ impl GhostexGpuiApp {
         }
         let remote_machine_id = gpui_remote_project_reference_from_project_id(project_id)
             .map(|reference| reference.remote_machine_id);
-        if remote_machine_id.is_none() && !crate::app::helpers::web_runtime::web_runtime_available()
+        if remote_machine_id.is_none()
+            && (!crate::app::helpers::web_runtime::web_runtime_available()
+                || crate::app::helpers::web_runtime_removed::web_runtime_removed())
         {
             return Err(crate::app::helpers::web_runtime::web_runtime_not_ready_agent_message());
         }
@@ -745,16 +751,16 @@ impl GhostexGpuiApp {
         `agents_chat_mode_sessions`, and arming the launch intent for it would pull a tab the user deliberately put back
         in Terminal into Chat on the next click, so only a session with no tab yet takes the intent.
         */
-        let session_has_tab = self
+        let mapped_tab = self
             .local_workspace_session_mappings
             .get(&key)
-            .copied()
-            .is_some_and(|shell_session_id| {
+            .and_then(|&id| {
                 self.agents_workspace
-                    .pane_id_for_session(shell_session_id)
-                    .is_some()
+                    .pane_id_for_session(id)
+                    .map(|pane| (pane, id))
             });
-        if message.preferred_interface == GpuiPreferredAgentInterface::Chat && !session_has_tab {
+        if message.preferred_interface == GpuiPreferredAgentInterface::Chat && mapped_tab.is_none()
+        {
             self.pending_agents_chat_launch_intents
                 .insert(GpuiWorkspaceTerminalSessionKey::Local(key.clone()));
         }
@@ -778,6 +784,19 @@ impl GhostexGpuiApp {
             && self.select_sleeping_local_workspace_tab(&key, keeps_view, cx)
         {
             return;
+        }
+        // A deferred Native draft already has a chat tab, so it skips the launch preview.
+        // CLI focus must show that chat like a sidebar click even if provider startup fails.
+        if let Some((pane_id, session_id)) = mapped_tab
+            && !message.startup_restore
+            && !message.force_remount
+            && !message.wake_sleeping
+            && message.placement_target_session_id.is_none()
+            && self.agents_chat_mode_sessions.contains(&session_id)
+            && self.agents_tab_selected_local_runtime_missing(pane_id, session_id)
+            && self.gx_store_selection_names_local_session(&key)
+        {
+            self.stage_mapped_local_session_tab(&key, pane_id, session_id, keeps_view, cx);
         }
         if keeps_view {
             self.select_local_workspace_terminal_keeping_view(&key, message.wake_sleeping, cx);
@@ -1062,7 +1081,7 @@ impl GhostexGpuiApp {
     }
 
     /// CDXC:AppModal 2026-10-24 WHY:
-    /// The restore pass (`attach_surfaced_local_workspace_terminals`) runs on every sidebar snapshot and re-asked gxserver to attach the shown tab of a session whose account was removed; its refusal came back as the sidebar focus it had turned into and raised "Session attach unavailable" again each time, a stream of the same toast. gxserver's `accountUnavailable` refusal cannot change until the session's account does, so the pass waits for that: the account the row names now differs from the one refused, or the user clicks, forks or wakes the session. Other refusals (a restart, a slow wake) still retry on their own.
+    /// The restore pass (`attach_surfaced_local_workspace_terminals`) runs on every sidebar snapshot and re-asked gxserver to attach the shown tab of a session whose account was removed; its refusal came back as the sidebar focus it had turned into and raised "Terminal didn't open" again each time, a stream of the same toast. gxserver's `accountUnavailable` refusal cannot change until the session's account does, so the pass waits for that: the account the row names now differs from the one refused, or the user clicks, forks or wakes the session. Other refusals (a restart, a slow wake) still retry on their own.
     pub(crate) fn local_workspace_attach_refused_still(
         &mut self,
         key: &GpuiLocalWorkspaceSessionKey,

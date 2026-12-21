@@ -26,3 +26,31 @@ pub(crate) fn random_bytes() -> [u8; 16] {
 pub(super) fn uuid_v4() -> String {
     crate::app::helpers::gpui_random_uuid_string().unwrap_or_default()
 }
+
+/// How this browser writes dates and times, for the chat's timestamps (GitHub #1417): the page's
+/// own rendering of 22 November 2000, 13:00, read back for its order, separator and clock.
+pub(super) fn clock_format() -> ghostex_gx_chat_core::ClockFormat {
+    use ghostex_gx_chat_core::ClockFormat;
+    let sample = js_sys::Date::new_with_year_month_day_hr_min_sec(2000, 10, 22, 13, 0, 0);
+    let options = js_sys::Object::new();
+    for (key, value) in [
+        ("year", "numeric"),
+        ("month", "2-digit"),
+        ("day", "2-digit"),
+    ] {
+        let _ = js_sys::Reflect::set(&options, &key.into(), &value.into());
+    }
+    let date: String = sample.to_locale_date_string("default", &options).into();
+    let time: String = sample.to_locale_time_string("default").into();
+    // Rendered text back into a pattern the core reads: 2000 is the year, 11 the month, 22 the day.
+    let date = date
+        .replace("2000", "yyyy")
+        .replace("11", "MM")
+        .replace("22", "dd");
+    let time = if time.contains("13") {
+        "HH:mm"
+    } else {
+        "h:mm a"
+    };
+    ClockFormat::from_patterns(&date, time, ClockFormat::default())
+}

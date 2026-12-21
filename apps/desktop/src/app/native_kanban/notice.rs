@@ -2,6 +2,7 @@
 //! prompt to hand an agent, the Beads guide where one applies, and Install Beads when the CLI is
 //! missing (`install_beads.rs`).
 
+use crate::app::link_menu::LinkMenuExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClipboardItem, Context, IntoElement, ParentElement as _,
@@ -96,18 +97,15 @@ impl GhostexGpuiApp {
                         .gap(px(4.0))
                         .min_w_0()
                         .flex_1()
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .text_color(p.foreground)
-                                .child(notice.title.clone()),
-                        )
+                        .child(div().text_size(px(13.0)).text_color(p.foreground).child(
+                            crate::app::screenshot_mode::masked_string(notice.title.clone()),
+                        ))
                         .children(notice.lines.iter().chain(status_lines.iter()).map(|line| {
                             div()
                                 .text_size(px(12.0))
                                 .line_height(px(18.0))
                                 .text_color(p.muted)
-                                .child(line.clone())
+                                .child(crate::app::screenshot_mode::masked_string(line.clone()))
                         }))
                         .child(
                             div()
@@ -143,6 +141,7 @@ impl GhostexGpuiApp {
                                             false,
                                             p,
                                         )
+                                        .link_menu(Some(url.clone()))
                                         .on_click(
                                             move |_, _, cx| {
                                                 crate::app::helpers::gpui_open_external_url(

@@ -41,6 +41,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "plus",
         ],
         "updatesReleaseNotes" => RELEASE_NOTES,
+        // Settings > Updates > Downloads (CDXC:Updates 2026-12-10 in download_proxy.rs, #1538).
+        "downloadProxy" | "downloadProxyUrl" => &[
+            "proxy",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+            "network",
+            "firewall",
+        ],
         // Each language by its English name too, and the words people type for the row.
         "language" => &[
             "translate",
@@ -68,7 +77,17 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "terminalFontSize"
         | "linuxDisplayScale" => INTERFACE_SCALE,
         "secretReferenceCheck" => &["check a reference"],
+        // Its name until 2026-12-17 (CDXC:CefRuntime 2026-12-17 in help/mod.rs) and the menu row.
+        "windowlessWebViews" => &[
+            "windowless",
+            "windowless web views",
+            "page looks wrong",
+            "web view",
+            "cef",
+        ],
         "agentboxBoxes" => &["your boxes"],
+        // The log was the security log until 2026-12-08 (CDXC:Security in pages/security.rs).
+        "securityLog" | "securityLogCheck" => &["security", "security log", "audit log"],
         // CDXC:HelperNames 2026-11-21: what people see in a macOS or Windows prompt and search for.
         "helperNames" => &[
             "zmx",
@@ -102,9 +121,50 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         ],
         // CDXC:SessionChat 2026-11-19: Live pages were Ghostex pages (gx page) and inline HTML
         // until the user renamed them (Q4207, Q4208); a search for the old names still finds them.
+        // CDXC:AgentLauncher 2026-12-20 in default_agent.rs: the user searched for it and found nothing.
+        "defaultAgentId" => &[
+            "default",
+            "new chat agent",
+            "new session agent",
+            "starting agent",
+            "main agent",
+            "preferred agent",
+            "which agent",
+            "change agent",
+        ],
+        "defaultPromptAgent" | "defaultPromptAgentId" => &["default prompt agent", "prompt agent"],
+        "titleGenerationAgent" | "sessionTitleGenerationAgent" => &[
+            "title agent",
+            "title generation",
+            "quick tasks",
+            "quick tasks model",
+            "helper model",
+            "auto title",
+        ],
+        "customTitleCommand" | "customSessionTitleGenerationCommand" => &[
+            "custom title command",
+            "title command",
+            "background command",
+        ],
+        "chatQueueWhileWorking" => &[
+            "busy",
+            "enter",
+            "follow-up",
+            "wait for idle",
+            "steer",
+            "next turn",
+        ],
         "chatPageOpenTarget" | "chatAnswersWaitForIdle" => {
             &["ghostex page", "gx page", "inline html"]
         }
+        "chatModelPickScope" => &[
+            "model picker",
+            "effort",
+            "reasoning",
+            "default model",
+            "this session only",
+            "save as default",
+        ],
         "chatInboxReplyArrow" => &[
             "reply in chat box",
             "needs you",
@@ -156,6 +216,25 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "needs input",
             "permission sound",
         ],
+        "keepAwakeAlways" => &["stay awake", "prevent sleep", "caffeinate", "insomnia"],
+        "keepAwakeScreenUnlocked" => &[
+            "lock screen",
+            "screen saver",
+            "screensaver",
+            "stay unlocked",
+            "display off",
+            "idle",
+        ],
+        "notificationSoundVolume" => &[
+            "loudness",
+            "louder",
+            "quieter",
+            "loud",
+            "quiet",
+            "mute",
+            "notification volume",
+        ],
+        "keepAwakeWhileWorkingSessions" => &["stay awake", "prevent sleep", "caffeinate"],
         _ => &[],
     }
 }

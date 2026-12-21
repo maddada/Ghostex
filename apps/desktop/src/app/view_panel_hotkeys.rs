@@ -33,7 +33,7 @@ impl GhostexGpuiApp {
         let entries = self.view_strip_entries();
         // Side chats are one mode drawn as many tabs: the one on screen is where the step starts.
         let current = match mode {
-            TitlebarMode::SideChat => self.side_chat_tab_on_screen().map(ViewStripEntry::SideChat),
+            TitlebarMode::SideChat => self.active_side_chat_tab().map(ViewStripEntry::SideChat),
             mode => Some(ViewStripEntry::View(mode)),
         };
         let Some(current) = entries.iter().position(|entry| Some(*entry) == current) else {

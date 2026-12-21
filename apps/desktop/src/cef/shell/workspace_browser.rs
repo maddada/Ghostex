@@ -252,6 +252,16 @@ pub(crate) fn clear_workspace_browser_site_cookies(profile: &str, urls: &[&str])
     Ok(())
 }
 
+pub(super) fn flush_workspace_cookies() {
+    WORKSPACE_CONTEXTS.with(|contexts| {
+        for entry in contexts.borrow().values() {
+            if entry.init.status.get() == CONTEXT_READY {
+                super::flush_persistent_cookies(&entry.context);
+            }
+        }
+    });
+}
+
 pub(super) fn clear_workspace_browser_contexts() {
     WORKSPACE_CONTEXTS.with(|contexts| {
         for (_, entry) in contexts.borrow_mut().drain() {

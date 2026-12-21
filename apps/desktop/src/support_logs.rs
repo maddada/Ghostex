@@ -25,6 +25,9 @@ const MAX_LOG_FILE_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_ROTATED_LOG_FILES: u32 = 3;
 const MAX_RETAINED_LOG_LINES: usize = 25_000;
 pub const RETENTION_STARTUP_DELAY: Duration = Duration::from_secs(60);
+/// Repeat GPUI support-log retention daily for long-running desktop sessions (Q1709, 2026-12-16).
+pub const RETENTION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+const SESSION_CHAT_SEND_FAILURES_LOG_FILE: &str = "gpui-session-chat-send-failures.jsonl";
 const MAX_SANITIZED_STRING_CHARS: usize = 120;
 const MAX_CRASH_MESSAGE_CHARS: usize = 1_000;
 #[cfg(target_os = "macos")]
@@ -401,7 +404,7 @@ pub fn append_session_chat_send_failure(details: serde_json::Value) {
     let write = || -> std::io::Result<()> {
         let directory = logs_directory();
         fs::create_dir_all(&directory)?;
-        let path = directory.join("gpui-session-chat-send-failures.jsonl");
+        let path = directory.join(SESSION_CHAT_SEND_FAILURES_LOG_FILE);
         let line = serde_json::json!({
             "ts": timestamp_now(),
             "event": "sessionChat.sendFailure",
@@ -680,13 +683,37 @@ fn redact_source_location(source: &str) -> String {
         .collect()
 }
 
+/// A Rust source location word (`…/file.rs:12` or `…/file.rs:12:5`, optionally followed by
+/// punctuation such as `;`), split into the location and that trailing punctuation.
+fn split_source_location_word(word: &str) -> Option<(&str, &str)> {
+    let location = word.trim_end_matches([';', ',', '.', ')', ']', '\'', '"', '`']);
+    let mut parts = location.rsplitn(3, ':');
+    let last = parts.next()?;
+    let middle = parts.next()?;
+    let file = match parts.next() {
+        Some(file) if middle.bytes().all(|byte| byte.is_ascii_digit()) => file,
+        _ => middle,
+    };
+    (!last.is_empty() && last.bytes().all(|byte| byte.is_ascii_digit()) && file.ends_with(".rs"))
+        .then(|| (location, &word[location.len()..]))
+}
+
 /// Replaces every whitespace-separated word holding a path separator with `[path]`, turns control
 /// characters into spaces and caps the length.
+///
+/// CDXC:CrashReports 2026-12-11 WHY: a source location inside the message keeps its file name
+/// and line, as [`redact_source_location`] does for the panic's own location. GPUI's
+/// "RefCell already borrowed" panic names the line that tried to borrow App and the line whose
+/// borrow was still open, and both became `[path]`, so GitHub #1559 named no code at all.
 fn redact_crash_text(text: &str, max_chars: usize) -> String {
     let mut redacted = String::with_capacity(text.len());
     for word in text.split_inclusive(char::is_whitespace) {
         let trimmed = word.trim_end();
-        if trimmed.contains('/') || trimmed.contains('\\') {
+        if let Some((location, punctuation)) = split_source_location_word(trimmed) {
+            redacted.push_str(&redact_source_location(location));
+            redacted.push_str(punctuation);
+            redacted.push_str(&word[trimmed.len()..]);
+        } else if trimmed.contains('/') || trimmed.contains('\\') {
             redacted.push_str("[path]");
             redacted.push_str(&word[trimmed.len()..]);
         } else {
@@ -706,25 +733,28 @@ fn redact_crash_text(text: &str, max_chars: usize) -> String {
         .collect()
 }
 
-/// One-minute-after-startup retention pass (macOS
-/// `scheduleSupportLogLineRetentionAfterStartup` parity), scoped strictly to
-/// this app's `gpui-*` files so the macOS app's writers in the same shared
+/// Startup and daily retention pass (macOS `scheduleSupportLogLineRetentionAfterStartup` parity),
+/// scoped strictly to this app's `gpui-*` files so the macOS app's writers in the same shared
 /// directory are untouched.
 pub fn prune_gpui_support_logs() {
     let logs_directory = logs_directory();
-    for log in [
-        GpuiSupportLog::HostLifecycle,
-        GpuiSupportLog::RemoteGxserverInstall,
-        GpuiSupportLog::SidebarRefresh,
-        GpuiSupportLog::TerminalFocus,
-        GpuiSupportLog::ProjectBoard,
-        GpuiSupportLog::AppModal,
-        GpuiSupportLog::ExtensionPanels,
-        GpuiSupportLog::CrashReports,
-        GpuiSupportLog::HelpChatTiming,
-        GpuiSupportLog::StartupTiming,
-    ] {
-        let retained = logs_directory.join(log.file_name());
+    let file_names = [
+        GpuiSupportLog::HostLifecycle.file_name(),
+        GpuiSupportLog::RemoteGxserverInstall.file_name(),
+        GpuiSupportLog::SidebarRefresh.file_name(),
+        GpuiSupportLog::TerminalFocus.file_name(),
+        GpuiSupportLog::SessionChat.file_name(),
+        GpuiSupportLog::ProjectBoard.file_name(),
+        GpuiSupportLog::AppModal.file_name(),
+        GpuiSupportLog::ExtensionPanels.file_name(),
+        GpuiSupportLog::CrashReports.file_name(),
+        GpuiSupportLog::Performance.file_name(),
+        GpuiSupportLog::HelpChatTiming.file_name(),
+        GpuiSupportLog::StartupTiming.file_name(),
+        SESSION_CHAT_SEND_FAILURES_LOG_FILE,
+    ];
+    for file_name in file_names {
+        let retained = logs_directory.join(file_name);
         for index in 1..=MAX_ROTATED_LOG_FILES {
             let rotated = rotated_log_path(&retained, index);
             if rotated.exists() {

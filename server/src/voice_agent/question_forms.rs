@@ -549,6 +549,21 @@ pub(super) async fn answer(
     session: &SessionInfo,
     args: &Value,
 ) -> Result<Value, String> {
+    answer_from(
+        state,
+        session,
+        args,
+        crate::answer_sender_log::AnswerOrigin::voice_agent("voice_agent"),
+    )
+    .await
+}
+
+async fn answer_from(
+    state: &Arc<AppState>,
+    session: &SessionInfo,
+    args: &Value,
+    origin: crate::answer_sender_log::AnswerOrigin,
+) -> Result<Value, String> {
     if let Some(computer) = &session.computer {
         return Err(format!("Ghostex forms and Live pages in a chat on {} can't be answered from here, so nothing was sent. The user can answer them in Ghostex.", computer.name));
     }
@@ -685,6 +700,18 @@ pub(super) async fn answer(
                 };
                 let answers = form_answers(form, &drafts, notes);
                 let millis = chrono::Utc::now().timestamp_millis();
+                let answer_keys = serde_json::to_value(&answers)
+                    .map(|val| crate::answer_sender_log::answer_keys_from_value(&val))
+                    .unwrap_or_default();
+                let form_text = if origin.is_autopilot() {
+                    ghostex_gx_visual::questions::answers_message_autopilot(
+                        form,
+                        &answers,
+                        origin.autopilot_label(),
+                    )
+                } else {
+                    answers_message(form, &answers)
+                };
                 // The chat's Send answers queues the same message (gx-chat-core questions/forms.rs `send`).
                 loopback::call(
                     state,
@@ -692,17 +719,29 @@ pub(super) async fn answer(
                     json!({
                         "projectId": session.project_id,
                         "sessionId": session.session_id,
-                        "text": answers_message(form, &answers),
+                        "text": form_text,
                         "sendRequestId": format!("question-form-{}-{millis}", form.id),
                     }),
                     Duration::from_secs(30),
                 )
                 .await?;
+                let mut details = serde_json::Map::new();
+                details.insert("formId".to_string(), json!(form.id));
+                details.insert("pageTitle".to_string(), json!(asked.title));
+                details.insert("projectId".to_string(), json!(session.project_id));
+                details.insert("sessionId".to_string(), json!(session.session_id));
+                details.insert("answerKeys".to_string(), json!(answer_keys));
+                crate::answer_sender_log::log_answer_submitted(
+                    state,
+                    &origin,
+                    "chat_form",
+                    details,
+                );
             }
             _ => {
                 let given: Vec<Option<&Given>> = given.iter().map(Option::as_ref).collect();
                 let body = json!({"answers": page_answers(asked, &given)}).to_string();
-                let routed = crate::visual_pages::submit_answers(
+                let routed = crate::visual_pages::submit_answers_from(
                     state.clone(),
                     format!(
                         "{}{}/answers",
@@ -710,6 +749,7 @@ pub(super) async fn answer(
                         asked.id
                     ),
                     axum::body::Body::from(body),
+                    origin.clone(),
                 )
                 .await;
                 let status = routed.response.status();
@@ -763,13 +803,37 @@ pub(crate) enum AutopilotForms {
     NeedsJudgment(Vec<String>),
 }
 
-/// Autopilot's answer to a session's open Ghostex forms and pages: each question's recommended
-/// choice, the same way the voice agent's "recommended" pick answers it, or nothing when any
-/// question lacks one.
+/// Counts open Ghostex forms and open Live pages with at least one question in `session`:
+/// `(form_count, live_page_count)`.
+pub(crate) fn open_question_counts(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> (usize, usize) {
+    let mut forms = 0usize;
+    let mut pages = 0usize;
+    for asked in collect(state, project_id, session_id) {
+        if asked.questions.is_empty() {
+            continue;
+        }
+        match asked.kind {
+            AskerKind::Page => pages += 1,
+            AskerKind::Form => forms += 1,
+        }
+    }
+    (forms, pages)
+}
+
+/// Autopilot's answer to a session's open Ghostex forms and/or Live pages: each question's
+/// recommended choice, the same way the voice agent's "recommended" pick answers it, or nothing
+/// when any question lacks one. `allow_forms` and `allow_live_pages` let Live pages be configured
+/// separately from normal questions and Ghostex forms.
 pub(crate) async fn autopilot_answer_recommended(
     state: &Arc<AppState>,
     project_id: &str,
     session_id: &str,
+    allow_forms: bool,
+    allow_live_pages: bool,
 ) -> Result<AutopilotForms, String> {
     let session = SessionInfo {
         project_id: project_id.to_string(),
@@ -794,7 +858,13 @@ pub(crate) async fn autopilot_answer_recommended(
     let asked: Vec<Asked> = collect_async(state, &session)
         .await
         .into_iter()
-        .filter(|asked| !asked.questions.is_empty())
+        .filter(|asked| {
+            !asked.questions.is_empty()
+                && match asked.kind {
+                    AskerKind::Page => allow_live_pages,
+                    AskerKind::Form => allow_forms,
+                }
+        })
         .collect();
     if asked.is_empty() {
         return Ok(AutopilotForms::None);
@@ -840,7 +910,13 @@ pub(crate) async fn autopilot_answer_recommended(
             format!("{}: {}", question.reference, labels.join(", "))
         })
         .collect();
-    answer(state, &session, &json!({ "answers": answers })).await?;
+    answer_from(
+        state,
+        &session,
+        &json!({ "answers": answers }),
+        crate::answer_sender_log::AnswerOrigin::autopilot("autopilot_sweep"),
+    )
+    .await?;
     Ok(AutopilotForms::Answered(picked))
 }
 
@@ -868,7 +944,15 @@ pub(crate) async fn autopilot_answer_with(
         computer: None,
         older_open_questions: 0,
     };
-    let asked = collect_async(state, &session).await;
+    let config = crate::autopilot::read_config(&state.paths);
+    let asked: Vec<Asked> = collect_async(state, &session)
+        .await
+        .into_iter()
+        .filter(|asked| match asked.kind {
+            AskerKind::Page => config.answer_live_pages,
+            AskerKind::Form => config.answer_questions,
+        })
+        .collect();
     let questions: Vec<&Question> = asked.iter().flat_map(|asked| &asked.questions).collect();
     if questions.is_empty() {
         return Ok(false);
@@ -884,6 +968,12 @@ pub(crate) async fn autopilot_answer_with(
             }
         })
         .collect();
-    answer(state, &session, &json!({ "answers": answers })).await?;
+    answer_from(
+        state,
+        &session,
+        &json!({ "answers": answers }),
+        crate::answer_sender_log::AnswerOrigin::autopilot_supervisor("autopilot_supervisor"),
+    )
+    .await?;
     Ok(true)
 }

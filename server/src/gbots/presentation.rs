@@ -65,6 +65,8 @@ pub(crate) fn refresh_presented_bots(db: &Connection) {
         .collect();
     // Where each one's chats run, and its chats on other computers (computer/).
     super::computer::decorate_presented_bots(db, &mut map);
+    // Its face, pin and next routine run (look.rs).
+    super::look::decorate_presented_bots(db, &mut map);
     *BOTS
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(map);
@@ -114,8 +116,13 @@ pub(crate) fn insert_gbots_session_presentation(session: &Value, output: &mut Ma
     if !super::gbots_shown() {
         return;
     }
-    output.insert(
-        "gbotsChat".to_string(),
-        json!({ "botId": bot_id, "openedBy": opened_by }),
-    );
+    let mut chat = json!({ "botId": bot_id, "openedBy": opened_by });
+    // Its bot's main chat, and what it said last (look.rs).
+    if super::look::is_main(session) {
+        chat["main"] = json!(true);
+    }
+    if let Some(last) = super::look::last_message(session) {
+        chat["lastMessage"] = last;
+    }
+    output.insert("gbotsChat".to_string(), chat);
 }

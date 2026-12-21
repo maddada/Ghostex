@@ -201,6 +201,8 @@ prepare_cef_component() {
 	mkdir -p "$APP_DIR/resources"
 	# Collab, the sharing extension gxserver downloads when the owner installs it (server/src/collab_shim/install.rs); release builds only.
 	"$REPO_ROOT/tooling/collab/seal-component.sh" "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
+	# The Storage extension's disk scanner, downloaded when the owner installs Storage (server/src/storage_extension/install.rs); release builds only.
+	"$REPO_ROOT/tooling/storage/seal-component.sh" "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
 	# The language files gxserver downloads when the Language setting picks one (server/src/languages.rs); release builds only.
 	"$REPO_ROOT/tooling/i18n/seal-languages.sh" "$component_manifest"
 	# The grammars of the ten heaviest languages, downloaded on first use (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only.
@@ -267,6 +269,10 @@ else
 		--output "$APP_DIR/resources/on-demand-resources.json"; then
 		echo "warning: no published code-server component matches .dependencies/code-server; the Code view will be unavailable in this build" >&2
 	fi
+	# The released Storage scanner a local build installs (CDXC:Storage 2026-12-19 in
+	# server/src/components/mod.rs `released_manifest_path`).
+	mkdir -p "$APP_DIR/resources"
+	cp "$REPO_ROOT/tooling/collab/released-components.json" "$APP_DIR/resources/released-components.json"
 	# A release downloads the code-grammars component the first time it is needed; a local build
 	# has no sealed record for it, so it carries the library (CDXC:Highlighting 2026-12-03 in
 	# apps/desktop/src/app/native_docs/code_grammars.rs). GHOSTEX_LOCAL_CODE_GRAMMARS=0 leaves it out.

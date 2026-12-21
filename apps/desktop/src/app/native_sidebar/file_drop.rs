@@ -147,7 +147,7 @@ impl GhostexGpuiApp {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(px(5.0 * scale))
+                    .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                     .border_1()
                     .border_color(ring)
                     .shadow(vec![

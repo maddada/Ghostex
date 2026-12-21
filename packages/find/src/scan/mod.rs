@@ -32,6 +32,7 @@ mod cursor;
 mod dates;
 mod droid;
 mod empryo;
+mod file_cache;
 mod files;
 mod grok;
 mod hermes;

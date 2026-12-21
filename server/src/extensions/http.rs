@@ -112,6 +112,11 @@ pub(crate) async fn handle_extensions_http(
                 "/api/installExtension" | "/api/uninstallExtension" | "/api/updateExtensionState"
             ) {
                 super::ext_api::publish_extension_panels(state);
+                // Script extensions start, stop or (after an install) restart with their new code.
+                let installed = (endpoint_path == "/api/installExtension")
+                    .then(|| answered("/extension/id"))
+                    .flatten();
+                super::script::service::after_extensions_changed(state, installed);
             }
             routed_json(
                 Some(endpoint_path),

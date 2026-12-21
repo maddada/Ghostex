@@ -40,6 +40,8 @@
 //! apps/desktop/src/app/native_chat/send_watch.rs (the box's half), startup_delivery.rs and
 //! apps/mobile/app/src/chat/native/transcript/SystemRows.tsx (the row's note).
 
+use std::sync::Arc;
+
 use ghostex_gx_protocol::StartupDelivery;
 
 use crate::composer::send::SendPhase;
@@ -491,7 +493,7 @@ pub struct SentRow<'a> {
     /// It has waited a moment: the row carries the spinner of a message on its way.
     pub on_its_way: bool,
     /// The host's session list, which names the sessions a message mentions.
-    pub sessions: &'a [KnownSession],
+    pub sessions: Arc<Vec<KnownSession>>,
 }
 
 /// A chat holding only `row`'s message as the echo the core draws at Enter, for [`sent_row`].
@@ -499,7 +501,7 @@ pub struct SentRow<'a> {
 pub fn sent_row_state(row: &SentRow, now_ms: i64) -> ChatState {
     let mut state = ChatState::default();
     state.session.agent = row.agent.map(str::to_string);
-    state.transcript_view.session_directory = row.sessions.to_vec();
+    state.transcript_view.session_directory = Arc::clone(&row.sessions);
     state.transcript_view.session_directory_revision = 1;
     let echo = PendingSend {
         id: row.id.to_string(),
@@ -552,17 +554,8 @@ pub fn rows_reading_as(items: &[TranscriptItem], key: &str) -> usize {
 }
 
 fn user_model_reads_as(model: &serde_json::Value, key: &str) -> bool {
-    if model["role"] != "user" {
-        return false;
-    }
-    let row = serde_json::json!({
-        "id": model["id"],
-        "role": "user",
-        "blocks": model["blocks"],
-        "source": model["source"],
-    });
-    serde_json::from_value::<ghostex_gx_protocol::ChatMessage>(row)
-        .is_ok_and(|message| crate::session::pending::user_row_content_key(&message) == key)
+    crate::session::pending::user_model_content_key(model)
+        .is_some_and(|model_key| model_key == key)
 }
 
 /// The transcript row of the one message in a [`sent_row_state`], projected as every row is.
@@ -570,4 +563,29 @@ pub fn sent_row(state: &ChatState, context: &ChatContext) -> Option<TranscriptIt
     crate::transcript::rows::rows(state, context)
         .into_iter()
         .next()
+}
+
+/// Produces the `on_its_way = true` ("sending" spinner) variant from a single projected
+/// [`sent_row`] by patching the projected JSON in place instead of running projection twice.
+pub fn sent_row_on_its_way(plain: &TranscriptItem, id: &str) -> TranscriptItem {
+    let mut waiting = plain.clone();
+    if let TranscriptItem::Message { message } = &mut waiting {
+        let model = Arc::make_mut(message);
+        if let Some(map) = model.as_object_mut() {
+            // Mirrors `pending_sends_as_messages`: `queued` is false once `startup_delivery` is
+            // set, and `ChatMessage::queued` is omitted when false.
+            map.remove("queued");
+            map.insert(
+                "startupDelivery".to_string(),
+                serde_json::json!({
+                    "promptId": format!("{SENDING_PROMPT_PREFIX}{id}"),
+                    "state": "sending",
+                }),
+            );
+        }
+        if model["interAgentMessage"].is_object() {
+            crate::transcript::agent_message_card::dress_received(model);
+        }
+    }
+    waiting
 }

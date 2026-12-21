@@ -203,7 +203,6 @@ pub(crate) fn start_on_computer(
         "agentId": bot.agent_id,
         "launchSettings": launch,
         "title": title,
-        "markedHandovers": true,
         "runtimeSettings": {
             HOME_KEY: {
                 "serverId": state.metadata.server_id,

@@ -44,8 +44,6 @@ pub struct DriftRecord {
     problems_digest: Option<String>,
     /// The turn the last automatic work-items problem note went with.
     problems_reminded_at_turn: Option<u64>,
-    /// Digest of the last "Finished since you looked" pile reminder sent (Card 3).
-    unseen_finished_digest: Option<String>,
 }
 
 impl DriftRecord {
@@ -57,7 +55,6 @@ impl DriftRecord {
             compaction: value["compaction"].as_str().map(str::to_string),
             problems_digest: value["problemsDigest"].as_str().map(str::to_string),
             problems_reminded_at_turn: value["problemsRemindedAtTurn"].as_u64(),
-            unseen_finished_digest: value["unseenFinishedDigest"].as_str().map(str::to_string),
         }
     }
 
@@ -69,7 +66,6 @@ impl DriftRecord {
             "compaction": self.compaction,
             "problemsDigest": self.problems_digest,
             "problemsRemindedAtTurn": self.problems_reminded_at_turn,
-            "unseenFinishedDigest": self.unseen_finished_digest,
         })
     }
 }
@@ -114,7 +110,7 @@ pub fn record_coordinator_drift(db: &Connection, key: &SessionKey, delivery: &Dr
     );
 }
 
-fn text_of(message: &SessionChatMessage) -> String {
+pub(super) fn text_of(message: &SessionChatMessage) -> String {
     message
         .blocks
         .iter()
@@ -128,7 +124,7 @@ fn text_of(message: &SessionChatMessage) -> String {
 }
 
 /// The transcript tail of a session, newest last; `None` when it cannot be read.
-fn transcript_tail(session: &Value) -> Option<Vec<SessionChatMessage>> {
+pub(super) fn transcript_tail(session: &Value) -> Option<Vec<SessionChatMessage>> {
     use crate::presentation::read_runtime_text;
     let agent = crate::session_chat::resolve_session_chat_transcript_agent(
         crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
@@ -138,10 +134,11 @@ fn transcript_tail(session: &Value) -> Option<Vec<SessionChatMessage>> {
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    match crate::session_chat::read_session_chat_tail_page(agent, &path, DRIFT_SCAN_LIMIT, None)
-        .ok()?
-    {
-        crate::session_chat::SessionChatTailPage::Page { messages, .. } => Some(messages),
+    let page =
+        crate::session_chat::read_session_chat_tail_page(agent, &path, DRIFT_SCAN_LIMIT, None)
+            .ok()?;
+    match &*page {
+        crate::session_chat::SessionChatTailPage::Page { messages, .. } => Some(messages.clone()),
         crate::session_chat::SessionChatTailPage::NotFound => None,
     }
 }
@@ -236,17 +233,87 @@ fn asks_in_text(reply: &str) -> bool {
     line.trim_end_matches(['*', '_', '`', ' ']).ends_with('?') && !names_ask_tag(last)
 }
 
-/// Whether `reply` is a long text wall (over a few lines or carrying a multi-row Markdown table)
-/// with no Live page or question form attached. Shared with `stop_guard.rs`.
-fn is_long_reply_without_page(reply: &str) -> bool {
-    super::stop_guard::is_long_reply_without_page(reply, super::stop_guard::StopRole::Coordinator)
-}
-
 /// The reply goes without the marked sections it owes.
 fn misses_marked_sections(reply: &str) -> bool {
     reply.chars().count() >= MIN_UNMARKED_REPLY_CHARS
         && !reply.contains("```questions")
         && !ghostex_gx_chat_core::transcript::marked_sections::has_any_marker(reply)
+}
+
+/// Whether the newest turn's triggering user prompt was an internal wake/report (not typed by
+/// the user).
+fn turn_prompt_is_internal_wake(messages: &[SessionChatMessage]) -> bool {
+    let Some(prompt) = messages.iter().rposition(|message| {
+        message.role == SessionChatRole::User
+            && !message.queued
+            && message.blocks.iter().any(
+                |block| matches!(block, SessionChatBlock::Text { text } if !text.trim().is_empty()),
+            )
+    }) else {
+        return false;
+    };
+    let text = messages[prompt]
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            SessionChatBlock::Text { text } => Some(text.trim()),
+            _ => None,
+        })
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    super::is_internal_coordinator_wake_text(&text)
+}
+
+/// Whether the newest turn invoked `start-thread`.
+fn turn_ran_start_thread(messages: &[SessionChatMessage]) -> bool {
+    turn_tool_calls(messages).is_some_and(|calls| {
+        calls.iter().any(|(name, input)| {
+            shell_command(name, input).is_some_and(|cmd| cmd.contains("start-thread"))
+        })
+    })
+}
+
+/// Detects Coordinator v2 chat replies that echo Inbox bucket headings (`Needs you:`, `Blocked:`,
+/// `Done:`, `In progress:`, `Kicked off:`, `Since last time:`) or legacy marked-section emojis.
+fn has_v2_inbox_echo_section(reply: &str) -> bool {
+    if ghostex_gx_chat_core::transcript::marked_sections::has_any_marker(reply) {
+        return true;
+    }
+    let mut in_code = false;
+    for raw in reply.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_code = !in_code;
+            continue;
+        }
+        if in_code || trimmed.is_empty() {
+            continue;
+        }
+        let cleaned = trimmed
+            .trim_start_matches(['#', '*', '_', '-', ' '])
+            .trim_end_matches(['*', '_'])
+            .trim()
+            .to_ascii_lowercase();
+        for prefix in [
+            "needs you:",
+            "needs you",
+            "blocked:",
+            "done:",
+            "in progress:",
+            "kicked off:",
+            "since last time:",
+            "also since last time:",
+        ] {
+            if cleaned == prefix
+                || (prefix.ends_with(':') && cleaned.starts_with(prefix))
+                || (cleaned.starts_with(prefix) && cleaned[prefix.len()..].starts_with(':'))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The tool calls of the newest turn: those after the last prompt in `messages`. `None` when the
@@ -366,8 +433,10 @@ fn is_project_file(path: &str, cwd: Option<&str>) -> bool {
 }
 
 /// A shell command that builds or tests (cargo build/test, bun run, npm, xcodebuild and the like).
-/// A `ghostex` call and `cargo xtask` (coordinators run `cargo xtask rebuild`) never count.
-fn builds_or_tests(command: &str) -> bool {
+/// A `ghostex` call never counts; `cargo xtask` is exempt on v1 coordinators, while v2 coordinators
+/// offload local rebuilds/builds (`cargo xtask rebuild|start|build|test`) to a reusable worker
+/// thread (`Q1095 offload-linux-rebuilds`).
+fn builds_or_tests_for(command: &str, is_v2: bool) -> bool {
     const BUILDS: [&str; 16] = [
         "cargo build",
         "cargo test",
@@ -386,10 +455,26 @@ fn builds_or_tests(command: &str) -> bool {
         "go build",
         "go test",
     ];
+    const V2_XTASK_BUILDS: [&str; 5] = [
+        "cargo xtask rebuild",
+        "cargo xtask start",
+        "cargo xtask build",
+        "cargo xtask test",
+        "cargo xtask typecheck",
+    ];
     command.split(['\n', ';', '|', '&']).any(|part| {
         let part = part.trim();
-        !part.starts_with("ghostex")
-            && !part.contains("cargo xtask")
+        if part.starts_with("ghostex") {
+            return false;
+        }
+        if is_v2
+            && V2_XTASK_BUILDS
+                .iter()
+                .any(|build| part.starts_with(build) || part.contains(&format!(" {build}")))
+        {
+            return true;
+        }
+        !part.contains("cargo xtask")
             && BUILDS
                 .iter()
                 .any(|build| part.starts_with(build) || part.contains(&format!(" {build}")))
@@ -398,7 +483,7 @@ fn builds_or_tests(command: &str) -> bool {
 
 /// The newest turn did the work itself: it edited its project's files or ran a build or test, and
 /// started no thread.
-fn worked_itself(messages: &[SessionChatMessage], session: &Value) -> bool {
+fn worked_itself(messages: &[SessionChatMessage], session: &Value, is_v2: bool) -> bool {
     let Some(calls) = turn_tool_calls(messages) else {
         return false;
     };
@@ -409,7 +494,7 @@ fn worked_itself(messages: &[SessionChatMessage], session: &Value) -> bool {
             if command.contains("start-thread") {
                 return false;
             }
-            worked |= builds_or_tests(&command);
+            worked |= builds_or_tests_for(&command, is_v2);
         }
         worked |= edited_files(name, input)
             .iter()
@@ -797,21 +882,28 @@ fn tags_asked_in_reply(reply: &str) -> std::collections::HashSet<String> {
     out
 }
 
-/// Q tags cited under Needs you / Blocked in `reply` that do not exist in the user's real Needs
-/// you (no open/recently-settled ask, to-do, form, or active published page holds them) (Q675).
-pub fn phantom_question_tags(
-    reply: &str,
-    written_at: Option<i64>,
+/// Whether `key` is a Ghostex-wide coordinator (Chief of Staff / Ghostex AI, or a coordinator
+/// created in the system no-project container), which legitimately relays real open `Q` tags owned
+/// by project coordinators (GitHub #1459 Part B, Q1066 `fix-relay-tag-nag`).
+fn is_wide_coordinator(db: &Connection, key: &SessionKey) -> bool {
+    if crate::chief::read_record(db).is_some_and(|record| record.key() == *key) {
+        return true;
+    }
+    crate::domain::DomainRepository::new(db, "")
+        .get_project(&key.0)
+        .ok()
+        .flatten()
+        .is_some_and(|project| crate::no_project::is_no_project_project(&project))
+}
+
+fn collect_valid_question_tags_for(
     root_dir: &std::path::Path,
     db: &Connection,
     key: &SessionKey,
-    session: &Value,
-) -> Vec<String> {
-    let cited = cited_needs_you_tags(reply);
-    if cited.is_empty() {
-        return Vec::new();
-    }
-    let mut valid: std::collections::HashSet<String> = tags_asked_in_reply(reply);
+    session: Option<&Value>,
+    written_at: Option<i64>,
+    valid: &mut std::collections::HashSet<String>,
+) {
     let settled_since = |at: &str| {
         written_at.is_some_and(|since_ms| {
             chrono::DateTime::parse_from_rfc3339(at)
@@ -829,8 +921,10 @@ pub fn phantom_question_tags(
             }
         }
     }
-    for tag in crate::session_needs_you::open_or_recent_todo_tags(session, written_at) {
-        valid.insert(tag);
+    if let Some(session) = session {
+        for tag in crate::session_needs_you::open_or_recent_todo_tags(session, written_at) {
+            valid.insert(tag);
+        }
     }
     for (tag, settled) in crate::session_chat_open_questions::asked_question_tags(&key.0, &key.1) {
         if !settled {
@@ -851,6 +945,61 @@ pub fn phantom_question_tags(
             valid.insert(format!("Q{n}"));
         }
     }
+}
+
+fn collect_other_coordinators_valid_tags(
+    root_dir: &std::path::Path,
+    db: &Connection,
+    wide_key: &SessionKey,
+    written_at: Option<i64>,
+    valid: &mut std::collections::HashSet<String>,
+) {
+    let Ok(coordinators) = super::records::list_coordinators(db) else {
+        return;
+    };
+    let repository = crate::domain::DomainRepository::new(db, "");
+    for coord in coordinators {
+        let other_key = (coord.project_id, coord.session_id);
+        if other_key == *wide_key || super::v2_rollout::is_v1_silenced(db, &other_key) {
+            continue;
+        }
+        let other_session = repository
+            .get_session(&other_key.0, &other_key.1)
+            .ok()
+            .flatten();
+        collect_valid_question_tags_for(
+            root_dir,
+            db,
+            &other_key,
+            other_session.as_ref(),
+            written_at,
+            valid,
+        );
+    }
+}
+
+/// Q tags cited under Needs you / Blocked in `reply` that do not exist in the user's real Needs
+/// you (no open/recently-settled ask, to-do, form, or active published page holds them) (Q675).
+/// For a Ghostex-wide coordinator (Chief of Staff / Ghostex AI), real open/recent tags held by
+/// active project coordinators also count so relaying a child coordinator's tag never triggers
+/// false phantom-tag reminders (GitHub #1459 Part B, Q1066).
+pub fn phantom_question_tags(
+    reply: &str,
+    written_at: Option<i64>,
+    root_dir: &std::path::Path,
+    db: &Connection,
+    key: &SessionKey,
+    session: &Value,
+) -> Vec<String> {
+    let cited = cited_needs_you_tags(reply);
+    if cited.is_empty() {
+        return Vec::new();
+    }
+    let mut valid: std::collections::HashSet<String> = tags_asked_in_reply(reply);
+    collect_valid_question_tags_for(root_dir, db, key, Some(session), written_at, &mut valid);
+    if cited.iter().any(|tag| !valid.contains(tag)) && is_wide_coordinator(db, key) {
+        collect_other_coordinators_valid_tags(root_dir, db, key, written_at, &mut valid);
+    }
     cited
         .into_iter()
         .filter(|tag| !valid.contains(tag))
@@ -859,12 +1008,22 @@ pub fn phantom_question_tags(
 
 /// Human-readable `<ghostex-system>` correction note naming phantom Q tags claimed in a reply.
 pub fn phantom_tags_note(missing: &[String]) -> Option<String> {
+    phantom_tags_note_for(missing, false)
+}
+
+/// Same as [`phantom_tags_note`], without telling v2 coordinators to paste a ```` ```visual ```` block.
+pub fn phantom_tags_note_for(missing: &[String], is_v2: bool) -> Option<String> {
     if missing.is_empty() {
         return None;
     }
     let range = ghostex_gx_chat_core::transcript::open_questions::tag_range(missing);
+    let page_hint = if is_v2 {
+        "or publish a page with `ghostex show`"
+    } else {
+        "or paste the `ghostex show` ```visual block"
+    };
     Some(format!(
-        "Reminder: your last reply listed {range} under Needs you/Blocked, but no open ask, to-do, form, or Live page in the user's Needs you holds {verb} {noun}. Create real pings (`ghostex coordinator item ask`, `ghostex needs-you add`, or paste the `ghostex show` ```visual block), or correct your reply.",
+        "Reminder: your last reply listed {range} under Needs you/Blocked, but no open ask, to-do, form, or Live page in the user's Needs you holds {verb} {noun}. Create real pings (`ghostex coordinator item ask`, `ghostex needs-you add`, {page_hint}), or correct your reply.",
         verb = if missing.len() == 1 { "that" } else { "those" },
         noun = if missing.len() == 1 { "tag" } else { "tags" },
     ))
@@ -873,6 +1032,7 @@ pub fn phantom_tags_note(missing: &[String]) -> Option<String> {
 fn unpinged_needs_you(
     reply: &str,
     written_at: Option<i64>,
+    root_dir: &std::path::Path,
     db: &Connection,
     key: &SessionKey,
     session: &Value,
@@ -880,11 +1040,26 @@ fn unpinged_needs_you(
     let Some(written_at) = written_at else {
         return false;
     };
-    (ghostex_gx_chat_core::transcript::marked_sections::waits_on_reader(reply)
+    let unpinged = (ghostex_gx_chat_core::transcript::marked_sections::waits_on_reader(reply)
         || plain_waits_on_reader(reply))
         && !reply.contains("```questions")
         && !reply.contains("```visual")
-        && !had_ping_since(db, key, session, written_at)
+        && !had_ping_since(root_dir, db, key, session, written_at);
+    if !unpinged {
+        return false;
+    }
+    // GitHub #1459 Part B (Q1066): if a Ghostex-wide coordinator cites explicit Q tags under
+    // Needs you / Blocked that all belong to real active project coordinators, do not fire an
+    // unpinged-section false positive when it relays them.
+    let cited = cited_needs_you_tags(reply);
+    if !cited.is_empty() && is_wide_coordinator(db, key) {
+        let mut child_tags = std::collections::HashSet::new();
+        collect_other_coordinators_valid_tags(root_dir, db, key, Some(written_at), &mut child_tags);
+        if cited.iter().all(|tag| child_tags.contains(tag)) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether anything the coordinator `key` asked waited on the user at `since_ms`: an ask on one of
@@ -893,7 +1068,13 @@ fn unpinged_needs_you(
 /// question open in its chat, or a question the user dismissed that the coordinator has not been
 /// told of yet. An unreadable work list counts as a ping, so a read error never sends a false
 /// reminder.
-fn had_ping_since(db: &Connection, key: &SessionKey, session: &Value, since_ms: i64) -> bool {
+fn had_ping_since(
+    root_dir: &std::path::Path,
+    db: &Connection,
+    key: &SessionKey,
+    session: &Value,
+    since_ms: i64,
+) -> bool {
     let settled_since = |at: &str| {
         chrono::DateTime::parse_from_rfc3339(at)
             .map_or(true, |at| at.timestamp_millis() >= since_ms)
@@ -905,7 +1086,12 @@ fn had_ping_since(db: &Connection, key: &SessionKey, session: &Value, since_ms: 
             .flat_map(|item| item.asks.iter())
             .any(|ask| ask.settled_at.as_deref().map_or(true, settled_since))
     });
-    asks || crate::session_needs_you::had_open_todo_since(session, since_ms)
+    let open_published_page =
+        crate::session_chat_open_questions::published_page_tags(root_dir, db, key)
+            .values()
+            .any(|(answered, _, _)| !*answered);
+    asks || open_published_page
+        || crate::session_needs_you::had_open_todo_since(session, since_ms)
         || crate::session_chat_open_questions::open_question_count(session) > 0
         || !crate::session_chat_dismissed::untold(db, &key.0, &key.1).is_empty()
 }
@@ -936,10 +1122,14 @@ pub fn coordinator_drift_delivery(
     let mut summary_digest: Option<String> = None;
     if let Some(compaction) = newest_compaction(&messages) {
         if record.compaction.as_deref() != Some(compaction.as_str()) {
+            super::compaction_policy::record_compaction_observed(
+                db,
+                key,
+                Some(compaction.as_str()),
+            );
             if !first_look {
                 record.problems_digest = None;
                 record.problems_reminded_at_turn = None;
-                record.unseen_finished_digest = None;
                 if !hook_hands_role_back {
                     notes.push(CONTEXT_COMPACTED_NOTE.to_string());
                     if let Some((summary, digest)) = super::work::compaction_summary(db, key) {
@@ -953,6 +1143,9 @@ pub fn coordinator_drift_delivery(
         }
     }
 
+    // What a compaction hands back is not a reminder; the project's Coordinator reminders switch
+    // (project_checks.rs) drops every note after these.
+    let compaction_notes = notes.len();
     let mid_turn = crate::session_chat_follower::session_chat_hook_working(session);
     if let Some((identity, reply, written_at)) = newest_reply(&messages).filter(|_| !mid_turn) {
         if identity != record.judged {
@@ -962,15 +1155,31 @@ pub fn coordinator_drift_delivery(
             let due = record
                 .reminded_at_turn
                 .is_none_or(|at| record.turns >= at + DRIFT_REMINDER_TURNS);
+            let is_v2 = super::v2_rollout::is_coordinator_v2(db, key);
             let mut slips = Vec::new();
             if due {
                 if asks_in_text(&reply) && !asked_this_turn(db, key) {
                     slips.push(DriftSlip::AskedInText);
                 }
-                if worked_itself(&messages, session) {
-                    slips.push(DriftSlip::WorkedItself);
+                if worked_itself(&messages, session, is_v2) {
+                    let server_id = session
+                        .get("serverId")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let repo = crate::domain::DomainRepository::new(db, server_id);
+                    if !is_v2 || !super::playbook::overrides_self_work_rule(db, &repo, key) {
+                        slips.push(DriftSlip::WorkedItself);
+                    }
                 }
-                if crate::agents::coordinator_marks_replies(paths) && misses_marked_sections(&reply)
+                // GBots and Coordinator v2 sessions reply in plain short sentences
+                // (gbots/playbook.md "How you reply", Q1096 `plain-short-replies`); only v1
+                // coordinators still use legacy Marked handovers sections.
+                if !is_v2
+                    && crate::agents::coordinator_marks_replies(paths)
+                    && !crate::agents::is_gbot_chat(
+                        session.get("runtimeSettings").and_then(Value::as_object),
+                    )
+                    && misses_marked_sections(&reply)
                 {
                     slips.push(DriftSlip::Unmarked);
                 }
@@ -978,7 +1187,8 @@ pub fn coordinator_drift_delivery(
             // Only the paced slips wait their turns; the unpinged one goes every time it happens
             // (CDXC:Coordinators 2026-11-28 at `unpinged_needs_you`).
             let paced = !slips.is_empty();
-            if unpinged_needs_you(&reply, written_at, db, key, session) {
+            let v2_inbox_echo = is_v2 && has_v2_inbox_echo_section(&reply);
+            if !is_v2 && unpinged_needs_you(&reply, written_at, &paths.root_dir, db, key, session) {
                 slips.push(DriftSlip::Unpinged);
             }
             if let Some(reminder) = drift_reminder(&slips) {
@@ -987,13 +1197,61 @@ pub fn coordinator_drift_delivery(
                     record.reminded_at_turn = Some(record.turns);
                 }
             }
-            // Q675: also catch replies naming specific phantom Q tags even when another unrelated
-            // ask is open (where `unpinged_needs_you` stays silent).
-            if !slips.contains(&DriftSlip::Unpinged) {
+            if v2_inbox_echo {
+                // CDXC:Coordinators 2026-12-18 DECISION (Q1125 `stop-needs-you-loop`):
+                // Forbid `Needs you:` / `Done:` / `In progress:` / `Since last time:` chat
+                // footers on Coordinator v2 instead of nudging with legacy phantom-tag reminders.
+                notes.push(
+                    "Reminder: never write `Needs you:`, `Blocked:`, `Done:`, `In progress:`, or `Since last time:` sections in chat (Inbox already tracks them). Keep start replies to 1 line and internal wakes to `ok`.".to_string(),
+                );
+            } else if !is_v2 && !slips.contains(&DriftSlip::Unpinged) {
+                // Q675: also catch replies naming specific phantom Q tags even when another unrelated
+                // ask is open (where `unpinged_needs_you` stays silent).
                 let missing =
                     phantom_question_tags(&reply, written_at, &paths.root_dir, db, key, session);
-                if let Some(note) = phantom_tags_note(&missing) {
+                if let Some(note) = phantom_tags_note_for(&missing, is_v2) {
                     notes.push(note);
+                }
+            }
+            // CDXC:Coordinators 2026-12-18 DECISION (Q1123/Q1124/Q1125):
+            // Enforce v2 Inbox-first chat discipline across BOTH CLI and Native Chat (ACP):
+            // (1) internal wakes (thread reports/notes/pipeline/peer messages) must reply only `ok`
+            //     in chat (routing any user-facing result to Inbox);
+            // (2) start-thread turns keep chat to 1 short line (putting catches in Inbox > Pings);
+            // (3) direct answers longer than a quick 1-2 line lookup belong in Inbox via
+            //     `ghostex coordinator answer` or a Live page.
+            if is_v2 {
+                let server_id = session
+                    .get("serverId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let repo = crate::domain::DomainRepository::new(db, server_id);
+                let checks = super::control::checks(paths, &repo, &key.0, &key.1);
+                if checks.reply_length_check {
+                    let internal_wake = turn_prompt_is_internal_wake(&messages);
+                    if internal_wake && !super::is_quiet_ack_text(&reply) {
+                        notes.push(
+                            "Reminder: your last turn replied in chat to an internal wake/report instead of replying `ok`. Never narrate merges, releases, or thread updates in chat; put user-facing results into Inbox (`item done`, `ghostex coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok`.".to_string(),
+                        );
+                    } else if !internal_wake
+                        && !v2_inbox_echo
+                        && !reply.contains("```visual")
+                        && !reply.contains("```questions")
+                        && super::stop_guard::is_long_reply_without_page_for_v2(
+                            &reply,
+                            super::stop_guard::StopRole::Coordinator,
+                        )
+                    {
+                        if turn_ran_start_thread(&messages) {
+                            notes.push(
+                                "Reminder: after starting work, reply in 1 crisp line naming what started (no brief recap, bullet plan, or W<n>); put any catch, offline computer, or needed approval in Inbox > Pings (`item ask` / `needs-you add`).".to_string(),
+                            );
+                        } else {
+                            notes.push(
+                                "Reminder: keep Coordinator v2 chat to 1-2 short lines for quick factual questions; put longer answers or steps in Inbox with `ghostex coordinator answer \"<headline>\" --detail \"<markdown>\"` or a Live page.".to_string(),
+                            );
+                        }
+                    }
                 }
             }
             // Coordinators v2: `start-thread` auto-attaches or auto-creates a `moving` work item
@@ -1020,18 +1278,6 @@ pub fn coordinator_drift_delivery(
                 ) {
                     notes.push(leftover);
                 }
-            }
-            if due
-                && crate::session_chat_catch_up::chat_setting_enabled(
-                    paths,
-                    "coordinatorAnswersAsLivePages",
-                )
-                && is_long_reply_without_page(&reply)
-            {
-                notes.push(
-                    "Reminder: \"Answers as Live pages\" is on and your last reply was long with no Live page. Build a page from your items with `ghostex coordinator item page` or publish one with `ghostex show <file.html>`.".to_string(),
-                );
-                record.reminded_at_turn = Some(record.turns);
             }
         }
     }
@@ -1060,18 +1306,15 @@ pub fn coordinator_drift_delivery(
         changed = true;
     }
 
-    // Surface "Finished since you looked" once all running threads settle (work-items review
-    // Card 3) so quietly completed items become one Live page and one ping instead of being lost.
-    if let Some((digest, note)) = super::work::unseen_finished_note(db, key) {
-        if record.unseen_finished_digest.as_deref() != Some(digest.as_str()) {
-            notes.push(note);
-            record.unseen_finished_digest = Some(digest);
-            changed = true;
-        }
-    } else if record.unseen_finished_digest.is_some() {
-        record.unseen_finished_digest = None;
-        changed = true;
+    let server_id = session
+        .get("serverId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let repo = crate::domain::DomainRepository::new(db, server_id);
+    if !super::control::checks(paths, &repo, &key.0, &key.1).reminders {
+        notes.truncate(compaction_notes);
     }
+
     Some(DriftDelivery {
         notes,
         record,

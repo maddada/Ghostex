@@ -86,7 +86,7 @@ fn count_badge(count: usize, p: &DocsPalette) -> gpui::Div {
         .bg(p.glass_wash(2.0, p.raised))
         .border_1()
         .border_color(p.border_strong)
-        .text_size(px(10.5))
+        .text_size(px(11.0))
         .text_color(p.muted)
         .child(count.to_string())
 }
@@ -368,7 +368,7 @@ impl GhostexGpuiApp {
             .items_center()
             .justify_center()
             .size(px(TOGGLE_SIZE))
-            .rounded(px(4.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .cursor_pointer()
             .border_1()
             .border_color(if active {
@@ -491,7 +491,7 @@ impl GhostexGpuiApp {
                         .justify_center()
                         .w(px(26.0))
                         .h(px(16.0))
-                        .rounded(px(4.0))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                         .cursor_pointer()
                         .when(details_open, |this| this.bg(hover))
                         .hover(move |style| style.bg(hover))
@@ -570,8 +570,10 @@ impl GhostexGpuiApp {
                             ))
                             // Below the icon, right edges aligned, opening leftwards (CDXC:Tooltips
                             // 2026-10-25 DECISION in window/frosted_host.rs).
-                            .managed_tooltip_with_placement(
+                            .managed_tooltip_staying_on_press(
                                 ManagedTooltipPlacement::BelowLeft,
+                                None,
+                                None,
                                 move |window, cx| search_card_tooltip(note, 4.0, window, cx),
                             ),
                     )
@@ -587,7 +589,7 @@ impl GhostexGpuiApp {
                     .text_size(px(11.5))
                     .line_height(px(15.0))
                     .text_color(p.danger)
-                    .child(error.clone())
+                    .child(crate::app::screenshot_mode::masked_string(error.clone()))
                     .into_any_element(),
             );
         }
@@ -685,7 +687,7 @@ impl GhostexGpuiApp {
             .items_center()
             .justify_center()
             .size(px(20.0))
-            .rounded(px(4.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .invisible()
             .group_hover(group.clone(), |style| style.visible())
             .hover(move |style| style.bg(hover_bg))
@@ -858,8 +860,11 @@ impl GhostexGpuiApp {
                     return base.into_any_element();
                 };
                 let text = format!("{}{}{}", found.before, found.matched, found.after);
-                let start = found.before.len();
-                let end = start + found.matched.len();
+                let (text, start, end) = broadcast_match_line(
+                    text,
+                    found.before.chars().count(),
+                    found.matched.chars().count(),
+                );
                 let highlight = HighlightStyle {
                     background_color: Some(match_highlight()),
                     color: Some(p.row_text_strong),
@@ -897,4 +902,26 @@ impl GhostexGpuiApp {
             }
         }
     }
+}
+
+/// A match line as Broadcast mode shows it, with its highlight's byte range: masked one bullet per
+/// character (`mask_text_cells`), so the highlight keeps its characters.
+fn broadcast_match_line(
+    text: String,
+    start_chars: usize,
+    len_chars: usize,
+) -> (String, usize, usize) {
+    let text = if crate::app::screenshot_mode::screenshot_mode_on() {
+        ghostex_gx_chat_core::screen_mask::mask_text_cells(&text).into_owned()
+    } else {
+        text
+    };
+    let byte_at = |chars: usize| {
+        text.char_indices()
+            .nth(chars)
+            .map_or(text.len(), |(index, _)| index)
+    };
+    let start = byte_at(start_chars);
+    let end = byte_at(start_chars + len_chars);
+    (text, start, end)
 }

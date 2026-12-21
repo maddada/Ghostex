@@ -1,5 +1,5 @@
 //! Idle compaction for the agents that can compact a chat but never do it to an idle one:
-//! Antigravity, OpenCode and Grok. Which sessions qualify and when; the pass that sends the
+//! Antigravity, OpenCode, Grok, and Claude Code in a Native chat. Which sessions qualify and when; the pass that sends the
 //! command is server/src/server/session_idle_compaction_sweep.rs.
 //!
 //! CDXC:AgentProviders 2026-11-30 DECISION:
@@ -10,6 +10,8 @@
 //! Copilot has a `/compact` too but gets no switch: Ghostex has no reading of a Copilot chat's size (its footer names only the model and mode, and its session log records token counts only around Copilot's own compactions), so "at or above Compact chats above" cannot be decided for it.
 //! A chat is compacted once it has been idle 25 minutes and not after 30, counted from the end of its last turn (`IdleClock`). No provider behind these agents publishes one prompt cache life, and Ghostex already counts 30 minutes for agents other than Claude (packages/gx-chat-core/src/composer/compact_prompt.rs), so the compaction starts while that cache is still counted warm and reads the conversation at the cached price. After 30 minutes it would re-read the whole chat at full price for a user who may not come back, which is the cost the feature exists to avoid; Claude Code likewise never compacts an idle chat once its cache is gone.
 //! A chat is compacted once per size reading: the send leaves `idleCompactionSentAt` on the session, and it comes off when the size reads below Compact chats above again. Antigravity's size comes from its last model step, so it still reads large after the compaction until the next message; without the mark the chat would be compacted again every time it sat idle.
+//! CDXC:AgentProviders 2026-12-16 WHY:
+//! GitHub #1697: Claude Code's own idle compaction never ran in a Native Claude chat (0 of 165 idle gaps above the size over three weeks, against 37 of 76 while the same chats were Terminal-based; in 139 of 147 the same Claude process was still there after the gap). A Native chat runs Claude Code in stream-json print mode (acp/driver_claude.rs), and Claude arms its idle timer only in its interactive app. So Ghostex compacts a Native Claude chat itself, under the same Claude Code switch and size (`claudeIdleCompaction`, `claudeCodeIdleCompactAbove`), and only on a 1-hour prompt cache as Claude would: due 52 minutes after its last turn ended and not after 58, so the compaction reads the conversation while the cache is still warm. A Terminal-based Claude chat keeps Claude Code's own timer, and a coordinator keeps its own compaction (server/src/server/coordinator_compaction.rs).
 //! SEE-ALSO: packages/settings-catalog/src/data/defaults.rs (the three keys), apps/desktop/src/app/window/settings_modal/tabs/agents/idle_compaction.rs (the rows), server/src/zmx/endpoint.rs and server/src/server/session_auto_sleep_sweep.rs (automatic sleeps wait for it).
 
 use std::collections::HashSet;
@@ -26,6 +28,10 @@ use crate::paths::GxserverPaths;
 const IDLE_MINUTES: i64 = 25;
 /// Minutes of idle after which a chat is no longer compacted: its prompt cache is counted gone.
 const TOO_LATE_MINUTES: i64 = 30;
+/// The same two times for a Native Claude chat on its 1-hour prompt cache (Claude Code's own
+/// compacts at about 54 minutes).
+const CLAUDE_IDLE_MINUTES: i64 = 52;
+const CLAUDE_TOO_LATE_MINUTES: i64 = 58;
 /// Minutes an automatic sleep waits after the command was sent.
 const AFTER_SEND_MINUTES: i64 = 5;
 /// The smallest size that is ever compacted, as Claude Code's own floor (100K).
@@ -45,10 +51,12 @@ pub(crate) enum IdleCompactAgent {
     Antigravity,
     OpenCode,
     Grok,
+    /// A Native Claude chat only (CDXC:AgentProviders 2026-12-16 above).
+    Claude,
 }
 
 impl IdleCompactAgent {
-    const ALL: [Self; 3] = [Self::Antigravity, Self::OpenCode, Self::Grok];
+    const ALL: [Self; 4] = [Self::Antigravity, Self::OpenCode, Self::Grok, Self::Claude];
 
     /// From an agent id as the composer resolves it (a custom agent reads as the agent it works
     /// like).
@@ -57,11 +65,13 @@ impl IdleCompactAgent {
             "antigravity" => Some(Self::Antigravity),
             "opencode" => Some(Self::OpenCode),
             "grok" => Some(Self::Grok),
+            "claude" => Some(Self::Claude),
             _ => None,
         }
     }
 
-    /// The session's agent, when it is one of these.
+    /// The session's agent, when it is one of these. A Terminal-based Claude chat is not: Claude
+    /// Code compacts it itself (claude_idle_compaction.rs).
     pub(crate) fn of_session(session: &Value) -> Option<Self> {
         crate::session_chat_composer::session_chat_composer_agent_id(session)
             .or_else(|| {
@@ -69,6 +79,7 @@ impl IdleCompactAgent {
             })
             .as_deref()
             .and_then(Self::of_agent_id)
+            .filter(|agent| *agent != Self::Claude || crate::acp::session_is_non_cli(session))
     }
 
     /// The agent id the screen readers know it by.
@@ -77,6 +88,7 @@ impl IdleCompactAgent {
             Self::Antigravity => "antigravity",
             Self::OpenCode => "opencode",
             Self::Grok => "grok",
+            Self::Claude => "claude",
         }
     }
 
@@ -86,6 +98,7 @@ impl IdleCompactAgent {
             Self::Antigravity => "antigravityIdleCompaction",
             Self::OpenCode => "opencodeIdleCompaction",
             Self::Grok => "grokIdleCompaction",
+            Self::Claude => super::claude_idle_compaction::IDLE_COMPACTION_SETTING,
         }
     }
 
@@ -95,6 +108,7 @@ impl IdleCompactAgent {
             Self::Antigravity => "antigravityIdleCompactAbove",
             Self::OpenCode => "opencodeIdleCompactAbove",
             Self::Grok => "grokIdleCompactAbove",
+            Self::Claude => super::claude_idle_compaction::OWN_IDLE_COMPACT_MIN_TOKENS_SETTING,
         }
     }
 
@@ -104,20 +118,33 @@ impl IdleCompactAgent {
     }
 
     /// Whether Ghostex types into this agent's terminal app to send to it. OpenCode's Terminal-based
-    /// chat takes sends through OpenCode's own service, so nothing typed in its terminal is touched.
+    /// chat takes sends through OpenCode's own service, so nothing typed in its terminal is touched;
+    /// a Claude chat is compacted here only when it is Native.
     pub(crate) fn sends_through_terminal(self) -> bool {
-        !matches!(self, Self::OpenCode)
+        !matches!(self, Self::OpenCode | Self::Claude)
+    }
+
+    /// Whether the compaction must find a 1-hour prompt cache (Claude's rule for its own).
+    pub(crate) fn needs_one_hour_cache(self) -> bool {
+        self == Self::Claude
+    }
+
+    /// Minutes idle before it is compacted, and after which it no longer is.
+    fn idle_window_minutes(self) -> (i64, i64) {
+        match self {
+            Self::Claude => (CLAUDE_IDLE_MINUTES, CLAUDE_TOO_LATE_MINUTES),
+            _ => (IDLE_MINUTES, TOO_LATE_MINUTES),
+        }
     }
 }
 
 /// The switches and the size, read from this computer's settings file with the catalog's defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IdleCompactionSettings {
-    antigravity: bool,
-    opencode: bool,
-    grok: bool,
+    /// Each agent's switch, in `IdleCompactAgent::ALL`'s order.
+    enabled: [bool; 4],
     /// Each agent's size, in `IdleCompactAgent::ALL`'s order: its own, or the shared one.
-    min_tokens: [u64; 3],
+    min_tokens: [u64; 4],
 }
 
 /// The settings keys of every agent's own Compact chats above, Claude Code's first.
@@ -168,9 +195,7 @@ impl IdleCompactionSettings {
             )
             .unwrap_or(DEFAULT_MIN_TOKENS);
         Self {
-            antigravity: flag(IdleCompactAgent::Antigravity),
-            opencode: flag(IdleCompactAgent::OpenCode),
-            grok: flag(IdleCompactAgent::Grok),
+            enabled: IdleCompactAgent::ALL.map(flag),
             min_tokens: IdleCompactAgent::ALL.map(|agent| {
                 own_min_tokens(settings, agent.size_setting())
                     .unwrap_or(min_tokens)
@@ -179,12 +204,16 @@ impl IdleCompactionSettings {
         }
     }
 
-    /// The size at and above which this agent's idle chats are compacted.
-    pub(crate) fn min_tokens(&self, agent: IdleCompactAgent) -> u64 {
-        self.min_tokens[IdleCompactAgent::ALL
+    fn index(agent: IdleCompactAgent) -> usize {
+        IdleCompactAgent::ALL
             .iter()
             .position(|other| *other == agent)
-            .unwrap_or(0)]
+            .unwrap_or(0)
+    }
+
+    /// The size at and above which this agent's idle chats are compacted.
+    pub(crate) fn min_tokens(&self, agent: IdleCompactAgent) -> u64 {
+        self.min_tokens[Self::index(agent)]
     }
 
     /// This computer's settings.
@@ -193,16 +222,16 @@ impl IdleCompactionSettings {
     }
 
     pub(crate) fn enabled(&self, agent: IdleCompactAgent) -> bool {
-        match agent {
-            IdleCompactAgent::Antigravity => self.antigravity,
-            IdleCompactAgent::OpenCode => self.opencode,
-            IdleCompactAgent::Grok => self.grok,
-        }
+        self.enabled[Self::index(agent)]
     }
 
-    /// Each agent's switch under its settings key, for the phone's Settings.
-    pub(crate) fn switches(&self) -> [(&'static str, bool); 3] {
-        IdleCompactAgent::ALL.map(|agent| (agent.setting(), self.enabled(agent)))
+    /// The switches of Antigravity, OpenCode and Grok under their settings keys, for the phone's
+    /// Settings (Claude Code's switch goes there as `idleCompaction`).
+    pub(crate) fn switches(&self) -> impl Iterator<Item = (&'static str, bool)> + '_ {
+        IdleCompactAgent::ALL
+            .into_iter()
+            .filter(|agent| *agent != IdleCompactAgent::Claude)
+            .map(|agent| (agent.setting(), self.enabled(agent)))
     }
 
     /// Whether any agent's switch is on, so the pass has anything to look at.
@@ -218,19 +247,20 @@ impl IdleCompactionSettings {
 pub(crate) enum IdleTiming {
     /// Not idle long enough yet.
     Early,
-    /// Idle 25 minutes or more and under 30: compact it now.
+    /// Idle 25 minutes or more and under 30 (a Native Claude chat: 52 and 58): compact it now.
     Due,
-    /// Idle 30 minutes or more, or never to be idle 25 minutes inside the 30: left as it is.
+    /// Idle past the window, or never to be idle long enough inside it: left as it is.
     TooLate,
 }
 
-fn idle_ms() -> i64 {
-    crate::coordinators::test_scaled(IDLE_MINUTES * 60_000)
+fn idle_ms(agent: IdleCompactAgent) -> i64 {
+    crate::coordinators::test_scaled(agent.idle_window_minutes().0 * 60_000)
 }
 
-fn too_late_ms() -> i64 {
+fn too_late_ms(agent: IdleCompactAgent) -> i64 {
     // On a test server's shortened clock the two times must still be apart by more than one pass.
-    crate::coordinators::test_scaled(TOO_LATE_MINUTES * 60_000).max(idle_ms() + 10_000)
+    crate::coordinators::test_scaled(agent.idle_window_minutes().1 * 60_000)
+        .max(idle_ms(agent) + 10_000)
 }
 
 /// How long after the command went out an automatic sleep still leaves the agent running, so a
@@ -273,9 +303,9 @@ impl IdleClock {
         })
     }
 
-    pub(crate) fn timing(self, now_ms: i64) -> IdleTiming {
-        let too_late_at = self.turn_ended_ms + too_late_ms();
-        let due_at = self.last_active_ms + idle_ms();
+    pub(crate) fn timing(self, agent: IdleCompactAgent, now_ms: i64) -> IdleTiming {
+        let too_late_at = self.turn_ended_ms + too_late_ms(agent);
+        let due_at = self.last_active_ms + idle_ms(agent);
         if now_ms >= too_late_at || due_at >= too_late_at {
             IdleTiming::TooLate
         } else if now_ms < due_at {

@@ -25,6 +25,11 @@ pub(crate) struct HiddenVisualPage {
 }
 
 impl HiddenVisualPage {
+    /// Whether `window` is this page's, ordered out while the page is hidden.
+    pub(crate) fn is_window(&self, window: gpui::AnyWindowHandle) -> bool {
+        gpui::AnyWindowHandle::from(self.window) == window
+    }
+
     /// The page window, still running.
     pub(crate) fn view(&self) -> Entity<GpuiVisualPageModalWindow> {
         self.view.clone()

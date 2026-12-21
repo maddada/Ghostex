@@ -8,14 +8,10 @@ use serde_json::json;
 /// User (Q4262 "B"): Ghostex's own skills are retired for CLI help. The `ghostex-agents` skill's habits (Copy Details, other computers, stuck sessions, reading another thread, renaming, the final report) live here now, with the title rules of the retired `ghostex-auto-rename-session` and the Codex fork steps of `ghostex-move-codex-session`; `ghostex agents --help` keeps the verbs.
 pub(crate) const AGENTS_GUIDE_MD: &str = include_str!("guide.md");
 
-/// `ghostex agents guide leads`: lead links, read only when the user asks for a lead.
+/// `ghostex agents guide leads`: lead links, read only when the user says "use ghostex leads command".
 ///
-/// CDXC:LeadLinks 2026-11-20 DECISION:
-/// User, building #678: "I want to avoid agents using the lead things unless the user really asks
-/// for this, and agents shouldn't have unneeded info/context about this." So lead links are taught
-/// only here and in `ghostex agents link --help`, never in the always-read `ghostex agent-guide`
-/// or the `ghostex` skill; `ghostex agents guide` names the topic in one line and `agents --help`
-/// in one usage line.
+/// CDXC:LeadLinks 2026-12-16 DECISION:
+/// Maintainer on GitHub #1697: "I will make it necessary to say 'use ghostex leads command' because most people are just using coordinators and I don't want the agent to be confused between coordinator and 'lead' when it works with worker agents." So the guide, `agents --help`, `agents link --help` and `ghostex agents guide` all say lead links are used only when the user writes those words; any other request for sessions that report back goes to a coordinator or the agent's own subagents. Lead links are still taught only here and in `ghostex agents link --help`, never in the always-read `ghostex agent-guide` or the `ghostex` skill (the 2026-11-20 decision, "agents shouldn't have unneeded info/context about this"). Supersedes the 2026-11-20 rule that any request for sessions to report back was enough.
 pub(crate) const AGENTS_GUIDE_LEADS_MD: &str = include_str!("guide_leads.md");
 
 fn focused_help(command: &str) {

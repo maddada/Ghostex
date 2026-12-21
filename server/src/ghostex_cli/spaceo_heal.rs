@@ -28,7 +28,7 @@ fn spaceo() -> CliResult<Spaceo> {
     let home = home_dir();
     let exe = ghostex_spaceo_heal::locate(&home).ok_or_else(|| {
         CliError::Other(
-            "SpaceO isn't installed. Install it from Settings > Integrations.".to_string(),
+            "SpaceO isn't installed. Install it from Settings > Computer Use.".to_string(),
         )
     })?;
     Ok(Spaceo {
@@ -52,7 +52,7 @@ pub fn status_command(args: &[String]) -> CliResult<()> {
         }
         if health.state == State::Stuck {
             println!(
-                "Fix it with Repair in Settings > Integrations (`ghostex settings open --tab integrations`), or have the user run `ghostex spaceo repair` in a terminal."
+                "Fix it with Repair in Settings > Computer Use (`ghostex settings open --tab computerUse`), or have the user run `ghostex spaceo repair` in a terminal."
             );
         }
     }
@@ -67,12 +67,12 @@ fn refuse_unless_person_at_terminal() -> CliResult<()> {
         .find(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
     if let Some(name) = agent {
         return Err(CliError::Other(format!(
-            "ghostex spaceo repair runs SpaceO's operator recovery, so only you can start it, not an agent ({name} is set). Click Repair in Ghostex (Settings > Integrations > SpaceO), or run it in a plain terminal."
+            "ghostex spaceo repair runs SpaceO's operator recovery, so only you can start it, not an agent ({name} is set). Click Repair in Ghostex (Settings > Computer Use > SpaceO), or run it in a plain terminal."
         )));
     }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Err(CliError::Other(
-            "ghostex spaceo repair asks you to confirm, so run it in a terminal (or click Repair in Settings > Integrations > SpaceO).".to_string(),
+            "ghostex spaceo repair asks you to confirm, so run it in a terminal (or click Repair in Settings > Computer Use > SpaceO).".to_string(),
         ));
     }
     Ok(())

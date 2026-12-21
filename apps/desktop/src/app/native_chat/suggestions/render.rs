@@ -244,6 +244,8 @@ impl Render for SuggestionPanel {
             let section_icon = row["sectionIcon"].as_str().map(str::to_owned);
             // A model under its agent's heading draws no file icon.
             let file_row = files && !row["agentIcon"].is_string();
+            // A folder row (gx-chat-core `project_folders`): the folder icon, "Folder" at its end.
+            let folder_row = file_row && row["folder"] == true;
             let pull_request = pull_requests.then(|| {
                 let state = row["state"].as_str().unwrap_or("open");
                 (
@@ -294,7 +296,11 @@ impl Render for SuggestionPanel {
                 .when(file_row, |row| {
                     row.child(
                         gpui::svg()
-                            .path("titlebar/file.svg")
+                            .path(if folder_row {
+                                "titlebar/folder.svg"
+                            } else {
+                                "titlebar/file.svg"
+                            })
                             .size(px(spec.icon_px * s))
                             .flex_shrink_0()
                             .text_color(p.muted),
@@ -385,6 +391,15 @@ impl Render for SuggestionPanel {
                             .child(detail),
                     )
                 })
+                .when(folder_row, |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(spec.detail_font_size_px * s))
+                            .text_color(p.muted)
+                            .child("Folder"),
+                    )
+                })
                 // A `+` row ends with its computer's own icon, named on hover, while the list holds
                 // more than one computer's sessions (CDXC:SessionChat 2026-12-03 in gx-chat-core
                 // session_mentions.rs `session_choices`).
@@ -395,7 +410,7 @@ impl Render for SuggestionPanel {
                             .flex_shrink_0()
                             .when_some(name, |mark, name| {
                                 mark.aria_label(name.clone()).tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(name.clone())
+                                    crate::app::screenshot_mode::tooltip(name.clone())
                                         .build(window, cx)
                                 })
                             })

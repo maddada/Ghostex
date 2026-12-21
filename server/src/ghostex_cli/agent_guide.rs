@@ -10,6 +10,8 @@ use crate::ghostex_cli::rpc::{CliError, CliResult};
 /// User picked "Live page" (Q4207, Q4208) for what the decision above named Ghostex page / gx page, superseding that part; the guide names Live pages and lists the old words beside them.
 /// CDXC:AgentSkills 2026-11-20 DECISION:
 /// User (Q4262 "B"): Ghostex's own skills are retired for CLI help, superseding the "installing Ghostex skills for the user" part of Q1065 above: the guide's Guides section names the `ghostex … guide` to read for each job instead, and the one remaining skill, `ghostex`, only sends an agent here.
+/// CDXC:Connectors 2026-12-11 DECISION:
+/// User: "add a guide about these features so any agent the user uses can help him connect stuff correctly or tell him to go to settings to connect slack/google etc and what's best way for each one based on different criteria". Every agent reads this guide, so it names `ghostex connectors guide` (guide/connectors.md) and the two verbs that act on it.
 /// SEE-ALSO: server/src/agents/ghostex_note.rs (the note and the browser setting), skills/ghostex/SKILL.md.
 const GUIDE: &str = "Ghostex agent guide
 
@@ -19,13 +21,13 @@ Show things in the chat (use these names with the user; older words mean the sam
 - Ghostex visuals (gx visuals; \"inline graphs\"): charts, stat tiles, tables, in a ```visual block.
 - A Ghostex form (gx form; \"inline questions\"): questions with choices, a ```questions block; link what each is about (full-URL Markdown or file path link).
 - A Live page (\"gx page\", \"inline HTML\"): mockups, small tools, picture questions; publish a self-contained HTML file with `ghostex show page.html`, paste the block it prints.
-- A report over a few lines (results, findings, research, tests, comparisons) goes in a Live page, not chat: long messages go unread. One that asks nothing is a status and waits under Statuses in their Inbox until read: build it with `ghostex visual build` from a status spec (`--example status`): a title that says the outcome, a one-line summary, chips (Merged, 4 PRs, Nothing needs you), two to four short bullets with PRs as links, what's left only when something is, and no Details section (the full report stays in your chat; print it only when asked); product words, no commit hashes, paths or internal ids; end it with a question if something is to decide (then it waits among their asks) (often \"What next?\" with choices). A short status without pictures (what shipped, what's left, in a few lines) needs no page: send it with `ghostex needs-you status \"<outcome>\" --detail \"<markdown>\"`, which shows like a to-do under Statuses with a Seen button and never pings; keep Live pages for long reports, mockups, pictures and anything that asks. Your reply just says it's there; short news (pushed, still running) stays in chat. A coordinator's thread doesn't publish: its final report gives the page file's path.
+- A report over a few lines (results, findings, tests) goes in a Live page, not chat: long messages go unread. One that asks nothing is a status (waits under Statuses in their Inbox until read): `ghostex visual build` from a status spec (`--example status`): outcome title, one-line summary, chips, two to four short bullets with PRs as links, what's left if any, no Details (full report only when asked); product words, no hashes, paths or ids. Something to decide: end with a question (often \"What next?\" with choices). A short status without pictures needs no page: `ghostex needs-you status \"<outcome>\" --detail \"<markdown>\"` (never pings). Your reply just says it's there. A coordinator's thread doesn't publish: its final report gives the page file's path.
 - Check first with `ghostex visual check <file>`.
 - Read `ghostex visual guide visuals|forms|pages` before your first. A Boost note: do what it asks.
 
 Open a page you built (a site or app preview)
 {browser}
-- Ghostex browser: `ghostex browser open <url>` opens or reuses a project Browser tab; to drive it (snapshot, console, click, fill, screenshot) read `ghostex browser --help`.
+- Ghostex browser: `ghostex browser open <url>` opens or reuses your project's tab in the background (the user gets a toast, never switched to it); to drive it (snapshot, console, click, fill, screenshot, which takes a width and height) read `ghostex browser --help`.
 - Their default browser: the system opener (open, xdg-open or start).
 - If the Ghostex browser fails, say why; don't switch browsers unasked.
 
@@ -41,12 +43,14 @@ Secrets
 Steps only the user can do
 - Never ask the user to run or paste a `ghostex` command you can run (setup, connect, sign-in, `settings open`): run it, ask only for their hands (Touch ID, Approve, browser sign-in, QR). Never approve prompts, Keychain, pairing or sign-ins, or type passwords/2FA.
 - For a step only they can do (owner-only command, phone tap, eye check): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` and list it under Needs you. Decision: `--answer \"<label>\"` per choice, `--recommended <label>`, no choices in --detail. Close: `needs-you done|drop Q<n>`.
+- Link a local file in `--detail` as `[Report](</abs/path with spaces/report.html>)`; a bare absolute path also links.
 
 Guides (read the one for the job)
-- `ghostex agents guide` (other agents, threads, renaming), `ghostex coordinator guide` (if you are one), `ghostex help guide` (explaining Ghostex, its settings), `ghostex board guide` (Project Board beads), `ghostex secret guide`, `ghostex spaceo guide` (a Mac app on a hidden display).
+- `ghostex agents guide` (threads, renaming), `ghostex coordinator guide`, `ghostex help guide` (Ghostex & settings), `ghostex board guide` (Project Board), `ghostex secret guide`, `ghostex media guide` (images/video), `ghostex connectors guide` (connected apps).
 - Chrome, Edge, Electron or desktop apps: read the `cua-driver` skill.
 
 Anything else
+- To do something later: `ghostex reminder add \"<what to do>\" --in 2h` (or `--at \"<time>\"`); it arrives in your chat then.
 - `ghostex guide` explains Ghostex; `ghostex settings get|set <key> [value]` reads or changes settings; `ghostex --help` lists every command, `ghostex <command> --help` one area.
 - Still unsure: `ghostex help ask \"<question>\"` asks a Ghostex Help session.
 ";
@@ -106,8 +110,8 @@ mod tests {
 
     #[test]
     fn the_guide_stays_compact() {
-        // About 900 tokens (characters / 4) against about 8,000 for `ghostex --help`.
+        // About 1,100 tokens (characters / 4) against about 8,000 for `ghostex --help`; raised from 3,750 once reminders, short statuses and screenshot sizes joined the guide.
         let length = agent_guide_text(PreviewBrowser::Ask).len();
-        assert!(length < 3_750, "{length}");
+        assert!(length < 4_500, "{length}");
     }
 }

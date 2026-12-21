@@ -113,7 +113,7 @@ fn pending_pill(row: PendingActionRow, appearance: &SidebarAppearance) -> AnyEle
                 .min_w_0()
                 .truncate()
                 .text_color(appearance.foreground)
-                .child(row.subject),
+                .child(crate::app::screenshot_mode::masked_string(row.subject)),
         )
         .into_any_element()
 }
@@ -176,7 +176,7 @@ fn failed_card(
                 .min_w_0()
                 .truncate()
                 .text_color(appearance.muted)
-                .child(row.subject),
+                .child(crate::app::screenshot_mode::masked_string(row.subject)),
         )
         .child(
             h_flex()

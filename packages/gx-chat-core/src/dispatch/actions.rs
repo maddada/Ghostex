@@ -157,6 +157,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::DismissIncomingDraft
         | ActionKind::UseIncomingDraft
         | ActionKind::RetryQueue
+        | ActionKind::PauseQueue
         | ActionKind::RemoveQueue
         | ActionKind::TakeBackQueued
         | ActionKind::FirstMessageStart
@@ -227,8 +228,12 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::CoordinatorBoardAnswer
         | ActionKind::JumpToWorkCard
         | ActionKind::LoadPageQuestionCounts
+        | ActionKind::PageSubmitPending
+        | ActionKind::PageSubmitSettled
+        | ActionKind::PageSubmitFailed
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
+        | ActionKind::MarkInboxUnread
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk
@@ -243,6 +248,9 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::ShowWorkDock
         | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::RunChatExtensionAction
+        | ActionKind::ApplyChatExtensionEffects
+        | ActionKind::UndoChatExtension
         | ActionKind::LeaveAutopilotCard
         | ActionKind::ToggleBoost
         | ActionKind::SetBoostTab
@@ -250,7 +258,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SaveAsBoost
         | ActionKind::DismissBoostHint
         | ActionKind::DismissNativeSwitchOffer
-        | ActionKind::DismissCoordinatorQuality
+        | ActionKind::SetCoordinatorQualityCollapsed
+        | ActionKind::SetGbotDeskOpen
         | ActionKind::SetCollabGuest
         | ActionKind::ResolveCollabMessage
         | ActionKind::ToggleBackgroundTasks
@@ -286,6 +295,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SessionDetailsList
         | ActionKind::SessionDetailsStop
         | ActionKind::SessionDetailsOpen
+        | ActionKind::SessionDetailsReloadConnectors
         | ActionKind::StopBackgroundWork
         | ActionKind::WherePill => Family::Extras,
 
@@ -449,8 +459,12 @@ fn clears_error(kind: &ActionKind) -> bool {
             | ActionKind::CoordinatorBoardAnswer
         | ActionKind::JumpToWorkCard
         | ActionKind::LoadPageQuestionCounts
+        | ActionKind::PageSubmitPending
+        | ActionKind::PageSubmitSettled
+        | ActionKind::PageSubmitFailed
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
+        | ActionKind::MarkInboxUnread
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk
@@ -465,6 +479,9 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::RunChatExtensionAction
+        | ActionKind::ApplyChatExtensionEffects
+        | ActionKind::UndoChatExtension
         | ActionKind::LeaveAutopilotCard
         | ActionKind::ToggleBoost
         | ActionKind::SetBoostTab
@@ -472,7 +489,8 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::SaveAsBoost
         | ActionKind::DismissBoostHint
         | ActionKind::DismissNativeSwitchOffer
-        | ActionKind::DismissCoordinatorQuality
+        | ActionKind::SetCoordinatorQualityCollapsed
+        | ActionKind::SetGbotDeskOpen
         | ActionKind::SetCollabGuest
         | ActionKind::ResolveCollabMessage
             | ActionKind::ToggleBackgroundTasks
@@ -554,6 +572,9 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
             | ActionKind::ToggleAutopilot
+            | ActionKind::RunChatExtensionAction
+            | ActionKind::ApplyChatExtensionEffects
+            | ActionKind::UndoChatExtension
             | ActionKind::LeaveAutopilotCard
             | ActionKind::ToggleBoost
             | ActionKind::SetBoostTab
@@ -561,7 +582,8 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::SaveAsBoost
             | ActionKind::DismissBoostHint
             | ActionKind::DismissNativeSwitchOffer
-            | ActionKind::DismissCoordinatorQuality
+            | ActionKind::SetCoordinatorQualityCollapsed
+            | ActionKind::SetGbotDeskOpen
             | ActionKind::SetCollabGuest
             | ActionKind::ResolveCollabMessage
             | ActionKind::ToggleBackgroundTasks

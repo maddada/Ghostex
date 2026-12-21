@@ -72,6 +72,7 @@ pub(crate) fn send_chat_text(
     session_id: &str,
     text: &str,
     has_images: bool,
+    boost_usage: crate::telemetry::BoostUsage,
 ) -> Option<Result<(), DomainStateError>> {
     let record = {
         let db = open(state).ok()?;
@@ -95,7 +96,11 @@ pub(crate) fn send_chat_text(
             params.insert("task".to_string(), json!(text));
             let state = state.clone();
             std::thread::spawn(move || {
-                let _ = start_cloud_session(&state, &params);
+                if let Ok(result) = start_cloud_session(&state, &params) {
+                    if result.get("state").and_then(Value::as_str) == Some("running") {
+                        boost_usage.record();
+                    }
+                }
             });
             Ok(())
         }
@@ -106,7 +111,7 @@ pub(crate) fn send_chat_text(
         }
         CloudState::Running => {
             params.insert("text".to_string(), json!(text));
-            send_to_cloud_session(state, &params).map(|_| ())
+            send_to_cloud_session(state, &params).map(|_| boost_usage.record())
         }
         CloudState::Moved => Err(DomainStateError::bad_request(
             "This session continues on this computer. Send this in its new row.",

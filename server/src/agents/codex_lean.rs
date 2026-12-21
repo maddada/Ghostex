@@ -45,6 +45,11 @@ pub(crate) const LEAN_CODEX_FEATURES: [&str; 11] = [
     "skill_mcp_dependency_install",
 ];
 
+/// The Codex multi-agent features a coordinator runs without so it starts Ghostex worker threads
+/// instead of native Codex subagents (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs).
+/// Worker threads and ordinary sessions keep them.
+pub(crate) const COORDINATOR_CODEX_SUBAGENT_FEATURES: [&str; 2] = ["multi_agent", "multi_agent_v2"];
+
 /// Settings > Agents > Lean Codex workers.
 pub(crate) const LEAN_CODEX_WORKERS_SETTING: &str = "leanCodexWorkers";
 
@@ -62,15 +67,19 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 struct KnownFeatures {
     checked_at: Instant,
     version: String,
-    flags: String,
+    known: Vec<String>,
 }
 
-/// ` --disable <feature>` for each lean feature the installed Codex knows, or an empty string when
-/// Codex can't be asked.
-pub(crate) fn lean_codex_flags() -> String {
+/// First-column feature names from `codex features list`, cached once per installed Codex version.
+fn installed_codex_feature_names() -> Vec<String> {
+    installed_codex_features().1
+}
+
+/// The installed Codex's `--version` line (empty when it can't be asked) and its feature names.
+fn installed_codex_features() -> (String, Vec<String>) {
     // Unit tests assert exact commands, which must not depend on the Codex installed here.
     if cfg!(test) {
-        return String::new();
+        return (String::new(), Vec::new());
     }
     static CACHE: Mutex<Option<KnownFeatures>> = Mutex::new(None);
     let mut cache = CACHE
@@ -80,42 +89,82 @@ pub(crate) fn lean_codex_flags() -> String {
         .as_ref()
         .filter(|known| known.checked_at.elapsed() < VERSION_CHECK_INTERVAL)
     {
-        return known.flags.clone();
+        return (known.version.clone(), known.known.clone());
     }
     let Some(version) = run_installed_codex(&["--version"])
         .map(|output| output.trim().to_string())
         .filter(|version| !version.is_empty())
     else {
-        return String::new();
+        return (String::new(), Vec::new());
     };
     if let Some(known) = cache.as_mut().filter(|known| known.version == version) {
         known.checked_at = Instant::now();
-        return known.flags.clone();
+        return (version, known.known.clone());
     }
     let Some(listed) = run_installed_codex(&["features", "list"]) else {
-        return String::new();
+        return (version, Vec::new());
     };
-    let flags = lean_flags_from_feature_list(&listed);
-    eprintln!("[codex-lean] {version}: background calls and lean workers run with{flags}");
+    let known = parse_codex_feature_names(&listed);
+    let lean_flags = format_disable_flags(&LEAN_CODEX_FEATURES, &known);
+    eprintln!("[codex-lean] {version}: background calls and lean workers run with{lean_flags}");
     *cache = Some(KnownFeatures {
         checked_at: Instant::now(),
-        version,
-        flags: flags.clone(),
+        version: version.clone(),
+        known: known.clone(),
     });
-    flags
+    (version, known)
 }
 
-/// The flags for the lean features `codex features list` names (its first column).
-fn lean_flags_from_feature_list(listed: &str) -> String {
-    let known = listed
+fn parse_codex_feature_names(listed: &str) -> Vec<String> {
+    listed
         .lines()
         .filter_map(|line| line.split_whitespace().next())
-        .collect::<Vec<_>>();
-    LEAN_CODEX_FEATURES
+        .map(str::to_string)
+        .collect()
+}
+
+fn matching_features(wanted: &[&str], known: &[String]) -> Vec<String> {
+    wanted
         .iter()
-        .filter(|feature| known.contains(feature))
+        .filter(|feature| known.iter().any(|name| name == **feature))
+        .map(|feature| (*feature).to_string())
+        .collect()
+}
+
+fn format_disable_flags(wanted: &[&str], known: &[String]) -> String {
+    matching_features(wanted, known)
+        .into_iter()
         .map(|feature| format!(" --disable {feature}"))
         .collect()
+}
+
+/// ` --disable <feature>` for each lean feature the installed Codex knows, or an empty string when
+/// Codex can't be asked.
+pub(crate) fn lean_codex_flags() -> String {
+    format_disable_flags(&LEAN_CODEX_FEATURES, &installed_codex_feature_names())
+}
+
+/// Feature names to pass to `--disable` for a Codex coordinator so native subagents are off at
+/// launch, filtered to features the installed Codex actually lists.
+pub(crate) fn coordinator_codex_disabled_features() -> Vec<String> {
+    matching_features(
+        &COORDINATOR_CODEX_SUBAGENT_FEATURES,
+        &installed_codex_feature_names(),
+    )
+}
+
+/// Feature names to pass to `--disable` for a Coordinator v2 Codex session: native subagents plus
+/// the lean Codex feature set (plugins, apps, browser/computer use, image generation, skill
+/// search), filtered to features the installed Codex actually lists (Q1094).
+pub(crate) fn coordinator_v2_codex_disabled_features() -> Vec<String> {
+    let known = installed_codex_feature_names();
+    let mut features = matching_features(&COORDINATOR_CODEX_SUBAGENT_FEATURES, &known);
+    for feat in matching_features(&LEAN_CODEX_FEATURES, &known) {
+        if !features.contains(&feat) {
+            features.push(feat);
+        }
+    }
+    features
 }
 
 /// Whether "Lean Codex workers" is on (off by default).
@@ -210,4 +259,54 @@ fn run_installed_codex(args: &[&str]) -> Option<String> {
             .join(" ");
         crate::agent_hooks::probing::cli_script_stdout(&script, &home, PROBE_TIMEOUT)
     }
+}
+
+/// The flags that turn on Codex's own background compaction (`async_compaction`) for a Native
+/// Codex chat while Background compaction is on, or none when the installed Codex lacks it.
+///
+/// CDXC:AgentProviders 2026-12-17 WHY: Codex writes its summary beside the turn by itself once a
+/// thread passes `model_async_compact_threshold_percent` of its compaction point (65 by default)
+/// and applies it as soon as it is ready, so starting it at 65% would compact chats earlier and
+/// more often than with the switch off. As T3 Code found, 85% compacts about as rarely as Codex's
+/// own 90% stop and still finishes beside the turn. Codex before 0.163.0 takes only a boolean,
+/// and a compact limit the user set (`model_auto_compact_token_limit`) can sit below 85%, so both
+/// keep the plain switch. The feature is still marked under development, hence the warning off.
+pub(crate) fn codex_background_compaction_flags(
+    codex_home: Option<&std::path::Path>,
+) -> Vec<String> {
+    let (version, known) = installed_codex_features();
+    if !known.iter().any(|name| name == "async_compaction") {
+        return Vec::new();
+    }
+    let own_limit = codex_home
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| Some(crate::resume_lookup::home_dir().join(".codex")))
+        .and_then(|home| std::fs::read_to_string(home.join("config.toml")).ok())
+        .and_then(|config| config.parse::<toml_edit::DocumentMut>().ok())
+        .is_some_and(|config| config.contains_key("model_auto_compact_token_limit"));
+    let feature = if !own_limit && codex_takes_compaction_threshold(&version) {
+        "features.async_compaction={enabled=true,model_async_compact_threshold_percent=85}"
+    } else {
+        "features.async_compaction=true"
+    };
+    vec![
+        "-c".to_string(),
+        feature.to_string(),
+        "-c".to_string(),
+        "suppress_unstable_features_warning=true".to_string(),
+    ]
+}
+
+/// Whether `codex --version` names 0.163.0 or later, not a prerelease of 0.163.
+fn codex_takes_compaction_threshold(version: &str) -> bool {
+    let Some(number) = version
+        .split_whitespace()
+        .find(|word| word.chars().next().is_some_and(|c| c.is_ascii_digit()))
+    else {
+        return false;
+    };
+    let (core, prerelease) = number.split_once('-').unwrap_or((number, ""));
+    let mut parts = core.split('.').map(|part| part.parse::<u64>().unwrap_or(0));
+    let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    major > 0 || minor > 163 || (minor == 163 && prerelease.is_empty())
 }

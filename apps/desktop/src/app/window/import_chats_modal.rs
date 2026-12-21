@@ -33,6 +33,8 @@ pub(crate) const IMPORT_CHATS_MODAL_INITIAL_HEIGHT: f32 = 660.0;
 
 const CHECK_ICON: &str = "modals/settings/check.svg";
 const CLAUDE_LOGO: &str = "agent-icons/claude.svg";
+/// The ChatGPT and Codex apps' chats are Codex chats, drawn with Codex's mark in the text colour.
+const CODEX_LOGO: &str = "agent-icons/codex.svg";
 /// Claude's own orange, as every Claude logo in the app is drawn.
 const CLAUDE_LOGO_COLOR: u32 = 0xd97757;
 /// T3 Code's "T3" letters, drawn on a small neutral tile as its logo has them on a black one.
@@ -81,8 +83,8 @@ impl Default for ImportChatsFilters {
 
 impl ImportChatsFilters {
     pub(crate) fn params(&self) -> Value {
-        // The sources still on, of the three gxserver knows.
-        let sources: Vec<&str> = ["claudeCode", "claudeDesktop", "t3Code"]
+        // The sources still on, of the four gxserver knows.
+        let sources: Vec<&str> = ["claudeCode", "claudeDesktop", "t3Code", "codex"]
             .into_iter()
             .filter(|id| !self.off_sources.contains(*id))
             .collect();
@@ -408,6 +410,16 @@ pub(crate) fn import_source_logo(p: &ModalPalette, source: &str, size: f32) -> A
             .child(modal_icon(T3_CODE_LOGO, size * 0.8, p.foreground))
             .into_any_element();
     }
+    if source == "codex" {
+        return div()
+            .flex_shrink_0()
+            .size(px(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(modal_icon(CODEX_LOGO, size * 0.9, p.foreground))
+            .into_any_element();
+    }
     div()
         .flex_shrink_0()
         .size(px(size))
@@ -678,11 +690,11 @@ impl GpuiImportChatsWindow {
             let selected = project["selected"] == true;
             let folder_gone = project["folderExists"] == false;
             let path = project["path"].as_str().unwrap_or_default().to_string();
-            let detail = if folder_gone {
+            let detail = crate::app::screenshot_mode::masked_string(if folder_gone {
                 format!("Folder gone, read-only \u{b7} {path}")
             } else {
                 path
-            };
+            });
             panel = panel.child(
                 h_flex()
                     .id(SharedString::from(format!("import-chats-project-{key}")))
@@ -720,9 +732,9 @@ impl GpuiImportChatsWindow {
                                     .whitespace_nowrap()
                                     .overflow_hidden()
                                     .text_ellipsis()
-                                    .child(
-                                        project["name"].as_str().unwrap_or_default().to_string(),
-                                    ),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        project["name"].as_str().unwrap_or_default(),
+                                    )),
                             )
                             .child(
                                 div()

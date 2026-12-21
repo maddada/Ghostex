@@ -169,6 +169,26 @@ pub fn parse_page_href(href: &str) -> Option<String> {
         .then(|| id.to_ascii_lowercase())
 }
 
+/// Opens the Live page `id` (a `page:` link, or a page's Reply pill `regarding:page:<id>`), as
+/// its card's Open does; a toast when this chat no longer has it.
+pub fn open_page(state: &mut crate::state::ChatState, id: &str) -> Vec<crate::effect::Effect> {
+    use crate::effect::{Effect, OpenTarget};
+    match crate::questions::open_questions::page_url(state, id) {
+        Some(url) => {
+            let mut effects = crate::questions::later::seen_on_open(state, &url);
+            effects.push(Effect::Open(OpenTarget::Url {
+                url,
+                external: false,
+            }));
+            effects
+        }
+        None => vec![Effect::Toast {
+            level: "info".to_string(),
+            message: "That page isn't in this chat any more.".to_string(),
+        }],
+    }
+}
+
 /// A question's link: `[<label of its title>](question:<tags>)`, the session first when
 /// `session_id` is given (Copy reference, for pasting into any chat). `None` with no valid tag.
 pub fn question_link(title: &str, session_id: Option<&str>, tags: &[String]) -> Option<String> {
@@ -181,7 +201,9 @@ pub fn question_link(title: &str, session_id: Option<&str>, tags: &[String]) -> 
         .collect();
     let first = tags.first()?.clone();
     let reference = QuestionRef {
-        session_id: session_id.filter(|id| is_session_id(id)).map(str::to_string),
+        session_id: session_id
+            .filter(|id| is_session_id(id))
+            .map(str::to_string),
         tags,
     };
     Some(format!(
@@ -217,7 +239,11 @@ pub fn work_item_link(title: &str, reference: &str) -> Option<String> {
 /// A session's link with its title cut as every reference's words are: what a session's Copy
 /// Reference and Reference in chat write. The Global Ref stays whole.
 pub fn session_link(title: &str, global_ref: &str) -> String {
-    format!("[{}]({})", reference_label(title, "Session"), global_ref.trim())
+    format!(
+        "[{}]({})",
+        reference_label(title, "Session"),
+        global_ref.trim()
+    )
 }
 
 /// A sent message's pill for a `question:` link, named by its link text. Its hover names the tags
@@ -320,7 +346,13 @@ pub fn pointed_at(text: &str) -> PointedAt {
             if !found.questions.contains(&reference) {
                 found.questions.push(reference);
             }
-        } else if let Some(id) = parse_page_href(href) {
+        } else if let Some(id) = parse_page_href(href).or_else(|| {
+            // A page's Reply pill (`regarding:page:<id>`, `questions::answer_pills`): its quote
+            // names the questions still open on the page, which the pill no longer lists.
+            href.trim()
+                .strip_prefix(crate::questions::answer_pills::REGARDING)
+                .and_then(parse_page_href)
+        }) {
             if !found.pages.contains(&id) {
                 found.pages.push(id);
             }
@@ -371,7 +403,10 @@ pub fn items_block(items: &[QuotedItem], unquoted: &[String]) -> Option<String> 
                 }
                 part
             }
-            None => format!("{}: Ghostex has nothing with this tag in this chat.", item.heading),
+            None => format!(
+                "{}: Ghostex has nothing with this tag in this chat.",
+                item.heading
+            ),
         })
         .collect();
     if !unquoted.is_empty() {

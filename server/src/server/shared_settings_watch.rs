@@ -5,13 +5,32 @@
 //! The web page drew every setting at its default, and a change in Settings (Tool call cards, the chat and terminal widths) never reached it, because gxserver had no settings read and the page only had its `?settings=` test link. The desktop needs neither: it reads the file itself and re-checks it every second (shared_settings/service.rs). The settings file has several writers (the app, `ghostex settings` through the app, gxserver on a headless computer, Settings sync, a person's editor), so gxserver checks the file's size and time every second (and reads it every 30 seconds anyway, for a file replaced with the same size and time) and sends a frame with no content when what it holds changed; the page then reads it here. A refused read is not "nothing configured": it changes nothing, is retried at the next check, and answers this route with an error, so a client keeps the settings it has. The frame carries no settings, so nothing in them goes to a client that cannot read them through this route.
 //! SEE-ALSO: apps/gpui-web/src/app/gx_store/shared_settings_sync.rs (the page's reader), apps/gpui-web/src/shared_settings.rs.
 
+use std::sync::OnceLock;
 use std::time::SystemTime;
+
+use tokio::sync::watch;
 
 use super::*;
 use crate::security::Principal;
 
 pub(crate) const READ_SHARED_SETTINGS_ENDPOINT: &str = "/api/readSharedSettings";
 const SHARED_SETTINGS_CHANGED_EVENT_TYPE: &str = "sharedSettingsChanged";
+
+fn settings_change_channel() -> &'static watch::Sender<u64> {
+    static CHANNEL: OnceLock<watch::Sender<u64>> = OnceLock::new();
+    CHANNEL.get_or_init(|| watch::channel(0).0)
+}
+
+/// Subscribes to shared-settings file changes noticed by `shared_settings_watch`, so settings
+/// followers (`sidebar_spaces_switch`, `workspaces_switch`, `computer_startup`, `session_auto_sleep`)
+/// wake only when the file actually changes instead of polling on separate 5 s timers.
+pub(crate) fn subscribe_shared_settings_changes() -> watch::Receiver<u64> {
+    settings_change_channel().subscribe()
+}
+
+fn notify_shared_settings_changed() {
+    settings_change_channel().send_modify(|gen| *gen = gen.wrapping_add(1));
+}
 
 /// How often the settings file's size and time are compared.
 const SETTINGS_FILE_CHECK: Duration = Duration::from_secs(1);
@@ -89,7 +108,8 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
         // new words, or the last try failed); CDXC:Languages 2026-12-03 in server/src/languages.rs.
         let settings = watch.published.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            crate::languages::settings_read(settings.as_ref());
+            crate::components::proxy::settings_read(settings.as_ref());
+            crate::languages::settings_read(settings.as_ref(), false);
         })
         .await;
         let mut check = crate::ticks::steady_interval(SETTINGS_FILE_CHECK);
@@ -117,8 +137,10 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
                 crate::ghostex_apps::settings_read(watch.published.as_ref());
                 // A new Language, from Settings, the CLI or the web page, downloads its file.
                 let settings = watch.published.clone();
+                // A new download proxy (Settings > Updates > Downloads) tries a failed one again.
                 let _ = tokio::task::spawn_blocking(move || {
-                    crate::languages::settings_read(settings.as_ref());
+                    let proxy_changed = crate::components::proxy::settings_read(settings.as_ref());
+                    crate::languages::settings_read(settings.as_ref(), proxy_changed);
                 })
                 .await;
                 let paths = state.paths.clone();
@@ -146,6 +168,7 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
                 // Remote screen's switches: the shared-screen bar and the Open screen entries
                 // follow them, and turning it off stops sharing (remote_screen/watch.rs).
                 crate::remote_screen::note_settings_changed(&state);
+                notify_shared_settings_changed();
             }
         }
     });
@@ -185,7 +208,18 @@ pub(crate) fn handle_read_shared_settings_http(
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,
-        rpc_success(request_id, json!({ "settings": settings })),
+        rpc_success(
+            request_id,
+            json!({
+                "settings": settings,
+                "serverId": state.metadata.server_id,
+                // CDXC:ScreenshotMode 2026-12-16 WHY: the GPUI web build masks this computer's home
+                // folder and user name in Broadcast mode (OrcDev: "Hide the user name and home
+                // folder"), and a page has no other way to learn them. Owner devices only, as above.
+                "homeFolder": std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                    .map(|home| home.to_string_lossy().to_string()),
+            }),
+        ),
     )
 }
 

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use ghostex_gx_protocol::{
-    ClientMessage, GXSERVER_EVENTS_PATH, GXSERVER_EVENTS_STREAM_SESSION_CHAT,
+    ChatStreamResume, ClientMessage, GXSERVER_EVENTS_PATH, GXSERVER_EVENTS_STREAM_SESSION_CHAT,
     GXSERVER_PROTOCOL_VERSION,
 };
 use serde_json::Value;
@@ -15,7 +15,7 @@ use serde_json::Value;
 /// It now stops at the user's 2 s retry interval (`UNREACHABLE_RETRY_DELAY_MS` in
 /// packages/gx-chat-core/src/session/constants.rs), one connect attempt at a time, for as long as
 /// a chat follows the machine.
-pub const RECONNECT_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
+pub const RECONNECT_DELAYS_MS: [u64; 3] = [150, 500, 2_000];
 
 /// The four chat frame types a chat-only stream carries.
 const FRAME_TYPES: [&str; 4] = [
@@ -81,16 +81,101 @@ pub enum Inbound {
 /// A followed conversation: `(projectId, sessionId)`, the pair gxserver routes by.
 pub(crate) type StreamKey = (String, String);
 
-/// Every conversation one machine's socket follows, with the window each asked for.
-pub(crate) type Followers = BTreeMap<StreamKey, u32>;
+/// Per-conversation follow state kept by the socket: requested window size and the newest stream
+/// position handed to the host, so a reconnect can resume from it (`chatResume`).
+#[derive(Clone, Debug)]
+pub(crate) struct FollowerState {
+    pub(crate) limit: u32,
+    pub(crate) position: Option<ChatStreamResume>,
+}
 
-/// `subscribeSessionChat`. The reply is a fresh `sessionChatSnapshot`; a repeat on the same socket
-/// is not a new subscriber, so it only re-sends the snapshot and can raise the follower's window.
-pub(crate) fn subscribe_message(key: &StreamKey, limit: u32) -> String {
+impl FollowerState {
+    pub(crate) fn new(limit: u32) -> Self {
+        Self {
+            limit,
+            position: None,
+        }
+    }
+}
+
+/// Every conversation one machine's socket follows, with the window each asked for and its last
+/// delivered stream position.
+pub(crate) type Followers = BTreeMap<StreamKey, FollowerState>;
+
+/// Stream position carried by an [`Inbound::Frame`], extracted before handing the frame to the
+/// host sink so we only advance the follower's resume cursor once the frame is admitted.
+pub(crate) struct PositionUpdate {
+    pub(crate) key: StreamKey,
+    pub(crate) position: ChatStreamResume,
+    pub(crate) authoritative: bool,
+}
+
+pub(crate) fn position_update(inbound: &Inbound) -> Option<PositionUpdate> {
+    let Inbound::Frame {
+        project_id,
+        session_id,
+        frame,
+        ..
+    } = inbound
+    else {
+        return None;
+    };
+    let object = frame.as_object()?;
+    let kind = object.get("type")?.as_str()?;
+    if !FRAME_TYPES.contains(&kind) {
+        return None;
+    }
+    let server_id = object.get("serverId")?.as_str()?.to_string();
+    let epoch = object.get("epoch")?.as_i64()?;
+    let seq = object.get("seq")?.as_i64()?;
+    let authoritative = matches!(kind, "sessionChatSnapshot" | "sessionChatReplaced");
+    Some(PositionUpdate {
+        key: (project_id.clone(), session_id.clone()),
+        position: ChatStreamResume {
+            server_id,
+            epoch,
+            seq,
+        },
+        authoritative,
+    })
+}
+
+pub(crate) fn apply_position_update(followers: &mut Followers, update: PositionUpdate) {
+    let Some(follower) = followers.get_mut(&update.key) else {
+        return;
+    };
+    let advance = match &follower.position {
+        None => true,
+        Some(held) => {
+            update.authoritative
+                || held.server_id != update.position.server_id
+                || update.position.epoch > held.epoch
+                || (update.position.epoch == held.epoch && update.position.seq > held.seq)
+        }
+    };
+    if advance {
+        follower.position = Some(update.position);
+    }
+}
+
+/// `subscribeSessionChat`. When `resume` is provided on a reconnect, a gxserver with `chatResume`
+/// answers `sessionChatResumed` plus only missed frames (falling back to a full snapshot if the
+/// generation changed or the buffer cannot bridge the gap); older servers ignore `resume` and send
+/// a fresh `sessionChatSnapshot`. When `coordinator_threads_patch` is true (remote/web links),
+/// requests compact `coordinatorThreadsPatch` diffs instead of resending the full list on every
+/// state update.
+pub(crate) fn subscribe_message(
+    key: &StreamKey,
+    limit: u32,
+    resume: Option<ChatStreamResume>,
+    coordinator_threads_patch: bool,
+) -> String {
     serde_json::to_string(&ClientMessage::SubscribeSessionChat {
         project_id: key.0.clone(),
         session_id: key.1.clone(),
         limit: Some(limit),
+        resume,
+        coordinator_threads_patch: coordinator_threads_patch.then_some(true),
     })
     .unwrap_or_default()
 }
@@ -110,16 +195,51 @@ pub(crate) fn reconnect_delay_ms(attempts: usize) -> u64 {
 
 /// `ws://<host>:<port>/api/events?protocolVersion=1&stream=sessionChat`, from `http://<host>:<port>`
 /// (`https` becomes `wss`). The token is added by the caller only where a header cannot carry it.
-pub(crate) fn events_url(base_url: &str) -> Option<String> {
+///
+/// When `deflate` is true (remote native links), appends `encoding=deflate` so daemons with
+/// `linkCompression` send deflated binary frames; older daemons ignore the parameter and send
+/// plain text frames. When `catalog_revision` is set, appends `catalogRevision=<rev>` so daemons
+/// with `modelCatalogRevision` skip resending an unchanged catalog. When `cut_tool_outputs` is
+/// true, appends `toolOutputs=cut` so long tool outputs are trimmed to head+facts+tail and fetched
+/// lazily via `readSessionChatToolOutput` when opened; older daemons ignore the parameter.
+pub(crate) fn events_url_with_options(
+    base_url: &str,
+    deflate: bool,
+    catalog_revision: Option<&str>,
+    cut_tool_outputs: bool,
+) -> Option<String> {
     let base = base_url.trim().trim_end_matches('/');
     let rest = base
         .strip_prefix("http://")
         .map(|rest| ("ws://", rest))
         .or_else(|| base.strip_prefix("https://").map(|rest| ("wss://", rest)))?;
-    Some(format!(
+    let mut url = format!(
         "{}{}{GXSERVER_EVENTS_PATH}?protocolVersion={GXSERVER_PROTOCOL_VERSION}&stream={GXSERVER_EVENTS_STREAM_SESSION_CHAT}",
         rest.0, rest.1
-    ))
+    );
+    if deflate {
+        url.push_str("&encoding=deflate");
+    }
+    if let Some(revision) = catalog_revision.filter(|rev| {
+        !rev.is_empty()
+            && rev
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    }) {
+        url.push_str("&catalogRevision=");
+        url.push_str(revision);
+    }
+    if cut_tool_outputs {
+        url.push_str("&toolOutputs=cut");
+    }
+    Some(url)
+}
+
+/// One routed socket message plus the optional `catalogRevision` carried on
+/// `agentModelCatalogChanged` frames.
+pub(crate) struct RoutedFrame {
+    pub(crate) inbound: Inbound,
+    pub(crate) catalog_revision: Option<String>,
 }
 
 /// Routes one socket message, or `None` when it is not for anyone this socket follows.
@@ -128,15 +248,27 @@ pub(crate) fn events_url(base_url: &str) -> Option<String> {
 /// chat types, string `projectId` / `sessionId` / `serverId`, numeric `epoch` / `seq`, and this
 /// build's protocol version. Anything else (the `eventStreamReady` header, a frame for a
 /// conversation unfollowed a moment ago) is dropped here.
-pub(crate) fn route(machine_id: &str, text: &str, followers: &Followers) -> Option<Inbound> {
+pub(crate) fn route_with_revision(
+    machine_id: &str,
+    text: &str,
+    followers: &Followers,
+) -> Option<RoutedFrame> {
     let frame: Value = serde_json::from_str(text).ok()?;
     let object = frame.as_object()?;
     let kind = object.get("type")?.as_str()?;
     if kind == MODEL_CATALOG_CHANGED {
         let catalog = object.get("catalog")?.clone();
-        return Some(Inbound::ModelCatalog {
-            machine_id: machine_id.to_string(),
-            catalog,
+        let catalog_revision = object
+            .get("catalogRevision")
+            .and_then(Value::as_str)
+            .filter(|rev| !rev.is_empty())
+            .map(str::to_string);
+        return Some(RoutedFrame {
+            inbound: Inbound::ModelCatalog {
+                machine_id: machine_id.to_string(),
+                catalog,
+            },
+            catalog_revision,
         });
     }
     if kind == CHAT_VIEW_CHANGED {
@@ -145,11 +277,14 @@ pub(crate) fn route(machine_id: &str, text: &str, followers: &Followers) -> Opti
         if !followers.contains_key(&(project_id.clone(), session_id.clone())) {
             return None;
         }
-        return Some(Inbound::Frame {
-            machine_id: machine_id.to_string(),
-            project_id,
-            session_id,
-            frame,
+        return Some(RoutedFrame {
+            inbound: Inbound::Frame {
+                machine_id: machine_id.to_string(),
+                project_id,
+                session_id,
+                frame,
+            },
+            catalog_revision: None,
         });
     }
     if !FRAME_TYPES.contains(&kind)
@@ -165,10 +300,13 @@ pub(crate) fn route(machine_id: &str, text: &str, followers: &Followers) -> Opti
     if !followers.contains_key(&(project_id.clone(), session_id.clone())) {
         return None;
     }
-    Some(Inbound::Frame {
-        machine_id: machine_id.to_string(),
-        project_id,
-        session_id,
-        frame,
+    Some(RoutedFrame {
+        inbound: Inbound::Frame {
+            machine_id: machine_id.to_string(),
+            project_id,
+            session_id,
+            frame,
+        },
+        catalog_revision: None,
     })
 }

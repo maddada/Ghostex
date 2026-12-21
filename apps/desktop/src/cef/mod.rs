@@ -9,6 +9,18 @@ child WindowInfo construction). Each supported OS provides that module via
 adapter keep the explicit `unsupported` stub instead of a fallback backend.
 */
 pub(crate) mod sidebar_bridge_manifest;
+// Settings > Browser > Pages > Draw web pages in the window, fixed once per run, and the ways
+// back to windowed pages.
+mod windowless_pages;
+pub(crate) use windowless_pages::{
+    WINDOWLESS_WEB_VIEWS_KEY, WindowedReason, arm_blank_page_watchdog, note_finished_start,
+    note_windowless_frame, start_windowless_pages, take_switched_back, windowed_reason,
+    windowless_pages, windowless_patch, windowless_saved_at_start, windowless_setting_saved_as,
+};
+// The chat extension slot bridge's renderer half and shared names (shell/offscreen/ is the
+// browser half); the helper binary includes the same file.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) mod offscreen_slot_bridge;
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod shell;
@@ -27,6 +39,11 @@ mod platform;
 // libcef.so is loaded by full path when CEF starts (the app does not link it).
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_libcef_loader;
+// The monitor refresh rate under an X11 window (windowless pages' frame rate).
+#[cfg(target_os = "linux")]
+mod linux_x11_refresh;
+#[cfg(target_os = "linux")]
+pub(crate) use linux_x11_refresh::x11_window_refresh_interval;
 // Pure bookkeeping for the X11 adapter, also compiled into tests on every OS.
 #[cfg(any(target_os = "linux", test))]
 mod linux_x11_lost_scroll;
@@ -36,6 +53,13 @@ pub use shell::*;
 
 #[cfg(target_os = "linux")]
 pub(crate) use platform::x11_input_focus_belongs_to_ghostex;
+#[cfg(target_os = "macos")]
+pub(crate) use platform::{current_scroll_wheel_phases, main_menu_takes_current_function_key};
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn current_scroll_wheel_phases() -> Option<(u32, u32)> {
+    None
+}
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod unsupported;

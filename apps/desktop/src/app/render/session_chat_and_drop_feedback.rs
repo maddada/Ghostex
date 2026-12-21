@@ -30,7 +30,7 @@ impl GhostexGpuiApp {
     /// A cached view is reused until it is notified or its bounds change, so anything the chat reads from outside itself has to notify it; shared settings and the system appearance do so through `notify_native_chat_views`.
     /// With the chat's repeating indicators drawn over it here, so their ticks leave the chat
     /// cached (native_chat/indicator_overlay.rs).
-    fn cached_native_chat(
+    pub(crate) fn cached_native_chat(
         view: gpui::Entity<crate::app::native_chat::state::NativeChatView>,
     ) -> impl IntoElement {
         let chat_view = view.entity_id();
@@ -205,7 +205,7 @@ impl GhostexGpuiApp {
                                                 .when(labelled, |this| {
                                                     this.child(div().relative()
                                                         .text_color(if progress.provider == "codex" { gpui::rgb(0x7db8fb).into() } else { workspace_terminal_placeholder_message_color() })
-                                                        .text_size(px(9.9)).line_height(px(9.9)).font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
+                                                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_MARK)).line_height(px(9.9)).font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
                                                         .font_weight(gpui::FontWeight::SEMIBOLD).child(progress.indicator.clone()))
                                                 }),
                                         )

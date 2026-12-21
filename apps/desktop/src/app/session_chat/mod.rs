@@ -6,6 +6,7 @@
 //
 // Cluster: sidebar/app-modal/session-chat CEF bridge handlers and chat host actions
 
+mod coordinator_v2_upgrade;
 mod drafts_and_attachments;
 mod file_browser;
 mod file_open;

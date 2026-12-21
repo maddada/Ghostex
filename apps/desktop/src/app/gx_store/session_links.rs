@@ -397,6 +397,10 @@ impl GhostexGpuiApp {
             .get("sessionLinkOpenTarget")
             .and_then(Value::as_str)
             == Some("external");
+        // Without the built-in browser the link goes straight out, with no project switch first
+        // (CDXC:CefRuntime 2026-12-08 in app/helpers/web_runtime_removed.rs).
+        #[cfg(not(ghostex_web))]
+        let external = external || crate::app::helpers::web_runtime_removed::web_runtime_removed();
         if external {
             crate::app::helpers::gpui_open_external_url(&url, cx);
             return;

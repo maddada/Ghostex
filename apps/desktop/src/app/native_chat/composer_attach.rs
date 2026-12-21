@@ -22,6 +22,21 @@ const UPLOAD_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis
 /// The words under the failed tiles: what happened, and that Send uploads them again.
 pub(super) const UPLOAD_FAILED_WORDS: &str = "Couldn't upload. Press Send to try again.";
 
+/// The toast when Send meets a stand-in nothing uploads any more (a draft kept from an earlier
+/// run): what happened, what to do.
+const LOST_STAND_IN_TITLE: &str = "Image didn't finish uploading";
+const LOST_STAND_IN_WORDS: &str = "Remove it from the message, then paste it again.";
+
+/// Where a stand-in's upload stands (gx-chat-core `composer/upload_tokens.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StandInState {
+    Uploading,
+    /// Failed twice; Send uploads it again.
+    Failed,
+    /// Nothing uploads it any more (a draft kept from an earlier run).
+    Lost,
+}
+
 /// One thing pasted, dropped or picked into the chat box, uploaded on its own.
 #[derive(Clone)]
 pub(super) enum Upload {
@@ -54,6 +69,8 @@ pub(super) struct FailedUpload {
     pub(super) error: String,
     /// The chat box picture a marked-up copy takes the place of (picture_markup.rs).
     pub(super) replacing: Option<String>,
+    /// Its stand-in in the chat box's text, which shows it failed and which a retry lands in.
+    pub(super) token: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +232,7 @@ fn upload_failed_message(noun: &str, reason: &str) -> String {
 /// Where an upload goes: the parts of the chat's config it needs, which cross threads.
 #[derive(Clone)]
 struct UploadTarget {
+    machine_id: String,
     remote: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
     project_id: String,
     session_id: String,
@@ -222,6 +240,13 @@ struct UploadTarget {
 
 /// One try at saving a picture or copying a file onto the session's machine.
 async fn upload_once(config: UploadTarget, upload: &Upload) -> Attached {
+    if config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID && config.remote.is_none() {
+        return Attached {
+            paths: Vec::new(),
+            pictures: Vec::new(),
+            error: Some("Remote gxserver tunnel is not reachable.".to_string()),
+        };
+    }
     let image = match upload {
         Upload::Text { text, .. } => {
             let saved = super::long_paste::save_pasted_text(
@@ -345,6 +370,25 @@ impl NativeChatView {
             || self.snapshot["pendingAttachments"].as_u64().unwrap_or(0) > 0
     }
 
+    /// Whether this view owns unfinished composer uploads (`paste_tiles`, including tokenless long
+    /// pastes, image-markup uploads, uploads whose stand-in token was removed while in flight, and
+    /// optimistic-send-claimed uploads), live failed upload tiles awaiting retry or dismissal, an
+    /// active clipboard read, or cross-computer attachment copies in flight.
+    ///
+    /// Warm-pool eviction checks this alongside `draft.trim().is_empty()` so an in-flight paste or
+    /// upload cannot vanish when switching sessions before `finish_composer_attach` settles.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn has_unfinished_composer_uploads(&self) -> bool {
+        let has_live_failed_upload = self
+            .failed_uploads
+            .iter()
+            .any(|failed| failed.token.is_none_or(|token| self.has_stand_in(token)));
+        self.paste_tiles.has_pending()
+            || has_live_failed_upload
+            || self.paste_reading()
+            || self.carry.in_flight()
+    }
+
     /// The answers an exported page gave, as a `.json` file dropped, pasted or picked into the chat
     /// box: each goes to the chat core's import (packages/gx-chat-core/src/questions/page_import.rs)
     /// instead of being attached; the other paths are handed back. Files are read where the app
@@ -389,11 +433,21 @@ impl NativeChatView {
         }
     }
 
-    /// Saves pasted pictures, or copies pasted, dropped or picked files, onto the session's
-    /// machine and writes their references into the chat box, or into the message a send took
-    /// them with. Each picture or file is its own upload with its own tile, so one that fails
-    /// stays in the chat box on its own while the others land. The uploading tiles show on this
-    /// frame.
+    pub(super) fn drop_composer_files(
+        &mut self,
+        paths: &gpui::ExternalPaths,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths = paths
+            .paths()
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        self.attach_to_composer(Vec::new(), paths, cx);
+        cx.stop_propagation();
+    }
+
     /// Files dropped on this chat's row in the sidebar (native_sidebar/file_drop.rs), attached as a
     /// drop on the chat box attaches them.
     #[cfg(not(ghostex_web))]
@@ -401,6 +455,11 @@ impl NativeChatView {
         self.attach_to_composer(Vec::new(), paths, cx);
     }
 
+    /// Saves pasted pictures, or copies pasted, dropped or picked files, onto the session's
+    /// machine and writes their references into the chat box, or into the message a send took
+    /// them with. Each picture or file is its own upload with its own tile, so one that fails
+    /// stays in the chat box on its own while the others land. The uploading tiles show on this
+    /// frame.
     pub(super) fn attach_to_composer(
         &mut self,
         images: Vec<gpui::Image>,
@@ -408,13 +467,99 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) {
         let external_paths = self.import_exported_answers(external_paths, cx);
-        let uploads = images
+        let names: Vec<String> = images
+            .iter()
+            .enumerate()
+            .map(|(index, _)| format!("clipboard-image-{}.png", index + 1))
+            .chain(external_paths.iter().cloned())
+            .collect();
+        let uploads: Vec<Upload> = images
             .into_iter()
             .map(Upload::Picture)
-            .chain(external_paths.into_iter().map(Upload::File));
-        for upload in uploads {
-            self.start_upload(upload, None, cx);
+            .chain(external_paths.into_iter().map(Upload::File))
+            .collect();
+        let tokens = self.place_stand_ins(&names, cx);
+        for (upload, token) in uploads.into_iter().zip(tokens) {
+            self.start_upload_into(upload, None, Some(token), cx);
         }
+    }
+
+    /// One stand-in per upload (`names` its files) at the chat box's caret, over any selection, on
+    /// this frame; answers each one's token, in order. The upload lands in it wherever it is by then
+    /// (gx-chat-core `composer/upload_tokens.rs`, where the user's words are).
+    fn place_stand_ins(&mut self, names: &[String], cx: &mut Context<Self>) -> Vec<u64> {
+        use ghostex_gx_chat_core::composer::upload_tokens;
+        if names.is_empty() {
+            return Vec::new();
+        }
+        // The field's own text: the paste hook runs after its update, so it is the newest.
+        if let Some(input) = &self.input {
+            let value = input.read(cx).value().to_string();
+            if value != self.draft && !self.input_needs_sync {
+                self.draft = value;
+            }
+        }
+        // A stand-in a saved draft kept from an earlier run keeps its number.
+        self.last_upload_token = self
+            .last_upload_token
+            .max(upload_tokens::highest_upload_token(&self.draft));
+        let uploads: Vec<(u64, &str)> = names
+            .iter()
+            .map(|name| {
+                self.last_upload_token += 1;
+                (self.last_upload_token, name.as_str())
+            })
+            .collect();
+        let (start, end) = self.upload_selection(cx);
+        let edit = upload_tokens::insert_upload_tokens(&self.draft, start, end, &uploads);
+        let tokens = uploads.iter().map(|(token, _)| *token).collect();
+        self.replace_draft(&edit.text, false, false, cx);
+        self.input_caret = Some(edit.caret);
+        tokens
+    }
+
+    /// Whether the chat box still holds upload `token`'s stand-in.
+    pub(super) fn has_stand_in(&self, token: u64) -> bool {
+        ghostex_gx_chat_core::composer::upload_tokens::find_upload_tokens(&self.draft)
+            .iter()
+            .any(|entry| entry.token == token)
+    }
+
+    /// Where a stand-in's upload stands: on its way, failed (Send uploads it again), or lost (a
+    /// draft kept from an earlier run, with nothing to upload any more).
+    pub(super) fn stand_in_state(&self, token: u64) -> StandInState {
+        if self
+            .uploading_stand_ins
+            .iter()
+            .any(|(_, uploading)| *uploading == token)
+        {
+            StandInState::Uploading
+        } else if self
+            .failed_uploads
+            .iter()
+            .any(|failed| failed.token == Some(token))
+        {
+            StandInState::Failed
+        } else {
+            StandInState::Lost
+        }
+    }
+
+    /// Send with a stand-in nothing uploads any more: the words never go without their picture
+    /// (CDXC:Clipboard 2026-11-08 above), so the send is refused with a toast saying what to do.
+    pub(super) fn refuse_send_for_lost_stand_ins(&mut self, cx: &mut Context<Self>) -> bool {
+        let lost = ghostex_gx_chat_core::composer::upload_tokens::find_upload_tokens(&self.draft)
+            .iter()
+            .any(|entry| self.stand_in_state(entry.token) == StandInState::Lost);
+        if lost {
+            cx.emit(super::state::NativeChatEvent::Host(json!({
+                "type": "toast",
+                "level": "error",
+                "title": LOST_STAND_IN_TITLE,
+                "description": LOST_STAND_IN_WORDS,
+            })));
+        }
+        lost
     }
 
     /// One picture's or file's upload, tried once more by itself after a short wait (a link that
@@ -432,7 +577,21 @@ impl NativeChatView {
         replacing: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.start_upload_into(upload, replacing, None, cx);
+    }
+
+    /// [`Self::start_upload`] for an upload with a stand-in (`token`) in the chat box.
+    fn start_upload_into(
+        &mut self,
+        upload: Upload,
+        replacing: Option<String>,
+        token: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
         let paste = self.paste_tiles.started();
+        if let Some(token) = token {
+            self.uploading_stand_ins.push((paste, token));
+        }
         if matches!(
             upload,
             Upload::Text {
@@ -447,6 +606,7 @@ impl NativeChatView {
         // and a send made before this lands takes it by this id.
         self.invoke(json!({"type":"attachmentsStarted","id":paste}), cx);
         let config = UploadTarget {
+            machine_id: self.config.machine_id.clone(),
             remote: self.config.remote.clone(),
             project_id: self.config.project_id.clone(),
             session_id: self.config.session_id.clone(),
@@ -477,7 +637,11 @@ impl NativeChatView {
     pub(super) fn retry_failed_uploads(&mut self, cx: &mut Context<Self>) {
         self.failed_upload_undo.clear();
         for failed in std::mem::take(&mut self.failed_uploads) {
-            self.start_upload(failed.upload, failed.replacing, cx);
+            // One whose stand-in the user took out of the chat box is gone with it.
+            if failed.token.is_some_and(|token| !self.has_stand_in(token)) {
+                continue;
+            }
+            self.start_upload_into(failed.upload, failed.replacing, failed.token, cx);
         }
     }
 
@@ -632,6 +796,26 @@ impl NativeChatView {
         } = attached;
         // A send took this paste while it was on its way: its references go to that message.
         let sent = self.paste_tiles.finished(Some(paste), false);
+        let token = self
+            .uploading_stand_ins
+            .iter()
+            .position(|(uploading, _)| *uploading == paste)
+            .map(|at| self.uploading_stand_ins.remove(at).1);
+        // A send took it after the user deleted its stand-in: the message waited for it, and it
+        // goes nowhere.
+        if let Some(at) = self
+            .dropped_uploads
+            .iter()
+            .position(|dropped| *dropped == paste)
+        {
+            self.dropped_uploads.remove(at);
+            self.invoke(
+                json!({"type":"attachmentsFinished","id":paste,"paths":[]}),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
         self.carry
             .note_on_session_computer(paths.iter().map(String::as_str));
         for (path, picture) in pictures {
@@ -647,7 +831,14 @@ impl NativeChatView {
             (Some(old), [new]) if !sent => self.replace_composer_picture(old, new, cx),
             _ => false,
         };
-        if let (Upload::Text { text, .. }, [path], false) = (&upload, paths.as_slice(), sent) {
+        if let (Some(token), false) = (token, sent) {
+            // Its stand-in becomes the references where it stands now; one the user deleted keeps
+            // the upload out of the text, and a failed one stays, marked failed.
+            if !paths.is_empty() {
+                self.land_stand_in(token, &paths, cx);
+            }
+        } else if let (Upload::Text { text, .. }, [path], false) = (&upload, paths.as_slice(), sent)
+        {
             let selection = self.upload_selection(cx);
             self.insert_long_paste(path, text.clone(), selection, cx);
         } else if !paths.is_empty() && !sent && !replaced {
@@ -682,6 +873,7 @@ impl NativeChatView {
                 upload,
                 error: reason.clone(),
                 replacing: replacing.clone(),
+                token,
             });
             upload_failed_message(noun, &reason)
         });
@@ -696,16 +888,36 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// Upload `token`'s stand-in becomes `paths`' references where it stands; the caret keeps its
+    /// place in the text around it.
+    fn land_stand_in(&mut self, token: u64, paths: &[String], cx: &mut Context<Self>) {
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let Some(landed) =
+            ghostex_gx_chat_core::composer::upload_tokens::land_upload(&self.draft, token, &paths)
+        else {
+            return;
+        };
+        let caret = self
+            .input
+            .as_ref()
+            .map(|input| input.read(cx).selected_range().end)
+            .unwrap_or(self.draft.len())
+            .min(self.draft.len());
+        let caret = landed.map_offset(caret);
+        let caret = landed
+            .text
+            .get(..caret)
+            .map(|before| before.encode_utf16().count());
+        self.replace_draft(&landed.text, false, false, cx);
+        self.input_caret = caret;
+    }
+
     /// Puts `new` in the place of the chat box's reference to `old`, where it sits in the text. A
     /// pasted picture keeps its label (`Image #2`); a mentioned file's label names that file, so the
     /// new picture gets a label of its own. False when `old` has left the chat box meanwhile, so
     /// the picture goes in at the caret as a new one.
     fn replace_composer_picture(&mut self, old: &str, new: &str, cx: &mut Context<Self>) -> bool {
-        let references = ghostex_gx_chat_core::composer::queries::composer_references(&self.draft);
-        let Ok(references) = serde_json::to_value(references) else {
-            return false;
-        };
-        let Some(reference) = super::composer_references::parse(&self.draft, &references)
+        let Some(reference) = super::composer_references::parse_draft(&self.draft)
             .into_iter()
             .find(|reference| reference.kind == "image" && reference.path == old)
         else {
@@ -758,7 +970,7 @@ impl NativeChatView {
     /// after every reference and count change).
     pub(super) fn release_held_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         super::paste_watch::watch();
-        if self.held_send.is_none() {
+        if self.held_send.is_none() || !self.composer_ready {
             return;
         }
         // A reference's file still being copied to the session's computer

@@ -36,15 +36,18 @@ impl ChangesView {
             if results.is_none() && merge.is_none() {
                 return None;
             }
+            let backdrop = crate::app::helpers::SettingsBackdrop::current();
             return Some(
-                v_flex()
+                backdrop
+                    .strip()
+                    .flex()
+                    .flex_col()
                     .flex_none()
                     .w_full()
                     .gap(px(6.0))
                     .p(px(8.0))
                     .border_t_1()
-                    .border_color(hsla(s.hairline))
-                    .bg(hsla(s.panel))
+                    .border_color(backdrop.line)
                     .when_some(results, |this, results| this.child(results))
                     .when_some(merge, |this, merge| this.child(merge))
                     .into_any_element(),
@@ -106,16 +109,20 @@ impl ChangesView {
                 ghostex_gx_protocol::plural(uncommitted, "file", "files")
             )
         };
-        let bar = v_flex()
+        // The bar is the Settings window's backdrop (CDXC:DesignSystem 2026-12-14 on
+        // `SettingsBackdrop`).
+        let backdrop = crate::app::helpers::SettingsBackdrop::current();
+        let bar = backdrop
+            .strip()
             .id("changes-commit-bar")
+            .flex()
+            .flex_col()
             .flex_none()
             .w_full()
-            .relative()
             .gap(px(6.0))
             .p(px(8.0))
             .border_t_1()
-            .border_color(hsla(s.hairline))
-            .bg(hsla(s.panel))
+            .border_color(backdrop.line)
             .when_some(results, |this, results| this.child(results))
             .child(modal_text_area(&s.p, &input, Some(40.0), false, window, cx))
             .when(confirming_merge, |this| {
@@ -181,7 +188,7 @@ impl ChangesView {
                             .rounded(px(8.0))
                             .hover(|this| this.bg(hsla(s.p.raised_hover)))
                             .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new(
+                                crate::app::screenshot_mode::tooltip(
                                     "Writes the commit message when you leave it empty",
                                 )
                                 .build(window, cx)
@@ -236,7 +243,15 @@ impl ChangesView {
                                     .child(modal_icon(ICON_CHEVRON_DOWN, ICON_SIZE - 3.0, s.muted)),
                             ),
                     ),
-            )
+            );
+        // The menus open upward over the diff, so they hang off an unclipped box the bar's size:
+        // the strip clips its frosted artwork, and as its children they were cut at its top edge
+        // (#1743).
+        let bar = div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .child(bar)
             .when(self.commit_menu_open, |this| {
                 let multi_repo = self.is_multi_repo();
                 this.child(self.render_commit_menu(s, on_default, &base, multi_repo, cx))

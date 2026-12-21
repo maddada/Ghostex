@@ -91,22 +91,20 @@ impl NativeChatView {
         if expandable {
             let toggle_key = key.to_string();
             let hover = card_hover_fill(p);
+            let disclosure_row = self.current_disclosure_row();
             row = row
                 .role(gpui::Role::Button)
                 .aria_label(title)
                 .aria_expanded(expanded)
                 .chat_cursor_pointer()
+                .map(|header| super::cards::header_corners(header, p))
                 .hover(move |style| style.bg(hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.expanded.remove(&toggle_key) {
-                        this.expanded.insert(toggle_key.clone());
-                    }
-                    cx.notify();
+                    this.toggle_marker_disclosure(toggle_key.clone(), expanded, disclosure_row, cx)
                 }));
         }
         let opened = (expanded || motion.is_some()).then(|| {
             let body = div()
-                .map(|body| shape.open_body(body, p))
                 .px(px(12.0 * s))
                 .pt(px(8.0 * s))
                 .pb(px(10.0 * s))
@@ -129,6 +127,7 @@ impl NativeChatView {
                     )
                 })
                 .into_any_element();
+            let body = self.card_fold_body(key, body, p, cx);
             self.disclosure_body_motion(key, motion, 0.0, body)
         });
         shape

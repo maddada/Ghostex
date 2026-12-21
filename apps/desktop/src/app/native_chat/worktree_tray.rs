@@ -43,7 +43,7 @@ const FAILED_COLOR: u32 = 0xef4444;
 const STAR_COLOR: u32 = 0xf5b301;
 const MENU_WIDTH: f32 = 280.0;
 /// The message box's corner radius (`composer.rs`), which the tray is inset by.
-const COMPOSER_RADIUS: f32 = 22.0;
+const COMPOSER_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_CHAT;
 /// The gap the composer's footer leaves between the tray and the box (`composer.rs`).
 const FOOTER_GAP: f32 = 8.0;
 /// The tray's own padding at its sides.
@@ -129,7 +129,7 @@ impl NativeChatView {
     /// setup bar while it is still an unsent draft. When the user picked a pending target project
     /// before Send, overlays its prewarmed `/api/draftWorktree` options (or hides stale source
     /// project branches while loading) without moving the session.
-    fn effective_draft_tray(&self) -> Option<Value> {
+    pub(super) fn effective_draft_tray(&self) -> Option<Value> {
         let base = if let Some(tray) = self
             .snapshot
             .get("worktreeTray")
@@ -484,8 +484,17 @@ impl NativeChatView {
         let clickable = !busy && !matches!(part.action, PartAction::None);
         let cut = width + 0.5 < natural;
         let bounds = part.bounds.clone();
-        let tooltip = part.tooltip.clone();
-        let hotkey = part.hotkey;
+        let visible = if cut { "" } else { part.label.as_str() };
+        let title = part
+            .tooltip
+            .rsplit_once(": ")
+            .filter(|(_, value)| !cut && *value == visible)
+            .map_or(part.tooltip.as_str(), |(kind, _)| kind);
+        let tooltip = crate::app::window::native_modal_kit::button_tooltip(
+            visible,
+            title,
+            &hotkey_chord(part.hotkey),
+        );
         let action = part.action.clone();
         let icon = if let Some(agent_icon) = part.agent_icon.as_deref() {
             Some(
@@ -530,11 +539,7 @@ impl NativeChatView {
                         chat.open_tray_part(&action, trigger.get(), window, cx);
                     }))
             })
-            .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone())
-                    .keys(hotkey_chord(hotkey))
-                    .build(window, cx)
-            })
+            .when_some(tooltip, |part, tip| part.tooltip(tip))
             .children(icon)
             .when_some(part.prefix, |this, prefix| {
                 this.child(div().flex_shrink_0().text_color(p.muted).child(prefix))
@@ -808,7 +813,7 @@ impl NativeChatView {
                                 .whitespace_nowrap()
                                 .child(message.clone())
                                 .tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new(message.clone())
+                                    crate::app::screenshot_mode::tooltip(message.clone())
                                         .build(window, cx)
                                 }),
                         )

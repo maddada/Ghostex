@@ -16,6 +16,7 @@ use crate::ghostex_cli::{
         create_cli_tailcat_forward_plan, start_tailcat_tunnel, TailcatForwardPlan, TailcatTunnel,
     },
 };
+use crate::server::request_once::REQUEST_ONCE_HEADER;
 
 pub const GXSERVER_PRODUCT: &str = "gxserver";
 pub const GXSERVER_PROTOCOL_VERSION: u64 = 1;
@@ -364,7 +365,7 @@ pub(crate) fn where_to_approve(status: &Value) -> Option<String> {
 CDXC:Security 2026-11-08 WHY:
 An agent or the user's own terminal can only ask for a sensitive action (GitHub #495): gxserver answers `approvalRequired` and shows the request on the computer and phone. The CLI says so on stderr, waits for the answer (`--no-wait` returns at once), and repeats the same call with the approval id, which gxserver spends only on that exact change.
 */
-fn wait_for_approval(
+pub(super) fn wait_for_approval(
     target: &Target,
     message: &str,
     response: &Value,
@@ -383,6 +384,10 @@ fn wait_for_approval(
         .pointer("/approval/summary")
         .and_then(Value::as_str)
         .unwrap_or("this change");
+    let executor_setup = matches!(
+        response.pointer("/approval/action").and_then(Value::as_str),
+        Some("installExecutor" | "useLocalExecutor")
+    );
     let status = request_gxserver_envelope(
         target,
         crate::security::SECURITY_STATUS_ENDPOINT,
@@ -392,6 +397,7 @@ fn wait_for_approval(
     .ok()
     .and_then(|envelope| envelope.get("result").cloned());
     match status.as_ref().and_then(where_to_approve) {
+        _ if executor_setup => eprintln!("Waiting for the owner to approve in the Ghostex app on an owner computer. {summary} Ctrl+C only stops waiting."),
         Some(place) => eprintln!(
             "Waiting for your approval: {summary}. Approve it {place}, where it shows as a card while Ghostex is open. (Ctrl+C to stop waiting.)"
         ),
@@ -413,6 +419,16 @@ fn wait_for_approval(
             .unwrap_or_default();
         match status {
             "approved" => return Ok(id),
+            "denied" if executor_setup => {
+                return Err(CliError::Other(
+                    "The Executor request was denied or cancelled.".into(),
+                ))
+            }
+            "consumed" if executor_setup => {
+                return Err(CliError::Other(
+                    "This Executor request was already used. Check status.".into(),
+                ))
+            }
             "denied" => return Err(CliError::Other(format!("You denied this: {summary}."))),
             "expired" | "consumed" => {
                 return Err(CliError::Other(format!(
@@ -527,10 +543,10 @@ fn send_gxserver_envelope(
     let marked = with_agent_caller(pathname, body);
     let body = marked.as_ref().unwrap_or(body);
     let _tunnel = ensure_gxserver_tunnel_for_rpc(target, flags)?;
-    let timeout_ms = flags
+    let explicit_timeout_ms = flags
         .number("timeout")
-        .or_else(|| flags.number("timeoutMs"))
-        .unwrap_or(15_000.0);
+        .or_else(|| flags.number("timeoutMs"));
+    let timeout_ms = explicit_timeout_ms.unwrap_or(15_000.0);
     let body_text = body.to_string();
     let request_id = uuid::Uuid::new_v4().to_string();
     // The security log names the session a sensitive request came from (server/src/audit/caller.rs).
@@ -538,31 +554,43 @@ fn send_gxserver_envelope(
     // The token goes only to a listener of this account (ghostex_paths::loopback_owner).
     ghostex_paths::loopback_owner::check_url(&target.base_url)
         .map_err(|error| CliError::Other(error.to_string()))?;
-    // A gxserver still starting is waited out within the same time limit (packages/gx-protocol/src/starting.rs).
-    let outcome = crate::http_client::wait_out_server_starting(
-        Instant::now() + Duration::from_millis(timeout_ms.max(0.0) as u64),
-        |remaining| {
-            let mut request = crate::http_agent::answering_agent()
-                .post(format!("{}{}", target.base_url, pathname))
-                .header("authorization", format!("Bearer {}", target.token))
-                .header("content-type", "application/json")
-                .header("x-request-id", &request_id)
-                .header(
-                    GXSERVER_PROTOCOL_HEADER,
-                    GXSERVER_PROTOCOL_VERSION.to_string(),
-                );
-            if let Some(session) = &caller_session {
-                request = request.header(crate::audit::CALLER_SESSION_HEADER, session.as_str());
-            }
-            request
-                .config()
-                .timeout_global(Some(remaining.max(Duration::from_millis(1))))
-                .build()
-                .send(body_text.as_str())
-                .map(status_and_json_body)
-        },
-        starting_retry_after,
-    );
+    let attempt = |limit: Duration| {
+        // A gxserver still starting is waited out within the same time limit (packages/gx-protocol/src/starting.rs).
+        crate::http_client::wait_out_server_starting(
+            Instant::now() + limit,
+            |remaining| {
+                let mut request = crate::http_agent::answering_agent()
+                    .post(format!("{}{}", target.base_url, pathname))
+                    .header("authorization", format!("Bearer {}", target.token))
+                    .header("content-type", "application/json")
+                    .header("x-request-id", &request_id)
+                    .header(
+                        GXSERVER_PROTOCOL_HEADER,
+                        GXSERVER_PROTOCOL_VERSION.to_string(),
+                    );
+                // Its card goes away with its caller, so it doesn't run on without one.
+                if pathname != "/api/callGhostexTool" {
+                    request = request.header(REQUEST_ONCE_HEADER, &request_id);
+                }
+                if let Some(session) = &caller_session {
+                    request = request.header(crate::audit::CALLER_SESSION_HEADER, session.as_str());
+                }
+                request
+                    .config()
+                    .timeout_global(Some(remaining.max(Duration::from_millis(1))))
+                    .build()
+                    .send(body_text.as_str())
+                    .map(status_and_json_body)
+            },
+            starting_retry_after,
+        )
+    };
+    let started = Instant::now();
+    let mut outcome = attempt(Duration::from_millis(timeout_ms.max(0.0) as u64));
+    // A caller that set its own time limit keeps it; a relayed call has its own slow-side report.
+    if explicit_timeout_ms.is_none() && target.kind != "computer" {
+        outcome = retry_while_busy(target, pathname, started, outcome, &attempt);
+    }
     let (status_ok, status, response_body) = match outcome {
         Ok(answer) => answer,
         Err(error) if timed_out_after_connecting(&error) => {
@@ -571,7 +599,7 @@ fn send_gxserver_envelope(
                 pathname,
                 body,
                 &request_id,
-                timeout_ms,
+                (started.elapsed().as_millis() as f64).max(timeout_ms),
                 flags.text("computer").as_deref(),
             ));
         }
@@ -600,6 +628,9 @@ fn send_gxserver_envelope(
         .map(|body| body.get("ok") == Some(&Value::Bool(false)))
         .unwrap_or(false);
     if !status_ok || body_not_ok {
+        if let Some(copy) = other_copy_that_refused(target, status) {
+            return Err(rpc_error(copy));
+        }
         return Err(rpc_error(response_body.unwrap_or_else(|| {
             json!({
                 "error": format!("http-{status}"),
@@ -609,6 +640,128 @@ fn send_gxserver_envelope(
         })));
     }
     Ok(response_body.unwrap_or_else(|| json!({})))
+}
+
+/// The error when another copy of Ghostex, which has this one's port, refused this one's token.
+fn other_copy_that_refused(target: &Target, status: u16) -> Option<Value> {
+    if status != 401 || target.kind != "local" {
+        return None;
+    }
+    let port = url::Url::parse(&target.base_url).ok()?.port()?;
+    let copy = ghostex_paths::port_conflict::other_copy(port)?;
+    Some(json!({
+        "error": ghostex_paths::port_conflict::OTHER_COPY_CODE,
+        "message": copy.to_string(),
+        "ok": false,
+    }))
+}
+
+type EnvelopeOutcome = Result<(bool, u16, Option<Value>), ureq::Error>;
+
+/// How long the CLI keeps retrying a gxserver that is running but busy, or briefly gone.
+const BUSY_RETRY_TOTAL: Duration = Duration::from_secs(5 * 60);
+/// Each retry waits this long for its answer (a repeat joins the run still going on gxserver).
+const BUSY_RETRY_ATTEMPT: Duration = Duration::from_secs(30);
+/// A gxserver that refuses connections for this long is not restarting: it is gone.
+const REFUSED_RETRY_TOTAL: Duration = Duration::from_secs(20);
+
+/// CDXC:Cli 2026-12-08 DECISION:
+/// User, after coordinator updates were lost while a rebuild kept the computer busy: "yea retry
+/// when he's back and available". A request gxserver accepted but did not answer in time is sent
+/// again, with the same once key, until it answers or [`BUSY_RETRY_TOTAL`] has passed; a refused
+/// connection (gxserver restarting) is retried for [`REFUSED_RETRY_TOTAL`]. A write is repeated
+/// only when gxserver's health lists `requestOnce`, so the repeat joins the first run instead of
+/// applying twice (server/src/server/request_once.rs); against an older gxserver only reads are
+/// retried. One line on stderr says the CLI is waiting, so an agent knows not to give up.
+fn retry_while_busy(
+    target: &Target,
+    pathname: &str,
+    started: Instant,
+    mut outcome: EnvelopeOutcome,
+    attempt: &dyn Fn(Duration) -> EnvelopeOutcome,
+) -> EnvelopeOutcome {
+    let local = is_local_gxserver_target(target);
+    let mut said_busy = false;
+    let mut timed_out = false;
+    let mut repeat_safe: Option<bool> = None;
+    let mut pause = Duration::from_millis(500);
+    loop {
+        let refused = match &outcome {
+            Err(error) if timed_out_after_connecting(error) => false,
+            Err(error) if local && refused_connection(error) => true,
+            _ => return outcome,
+        };
+        // Refused after a timeout: gxserver restarted, and the run it lost may have applied.
+        if refused && timed_out {
+            return outcome;
+        }
+        timed_out |= !refused;
+        let limit = if refused {
+            REFUSED_RETRY_TOTAL
+        } else {
+            BUSY_RETRY_TOTAL
+        };
+        let left = limit.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return outcome;
+        }
+        if !refused && repeat_safe.is_none() {
+            // Ask once whether this gxserver answers a repeat from the first run. A health check
+            // that does not answer either means it is still busy: wait and ask again.
+            match fetch_gxserver_health(target, 5_000) {
+                Ok(Some(health)) => {
+                    repeat_safe = Some(answers_repeats(&health) || reads_only(pathname))
+                }
+                Ok(None) => repeat_safe = Some(reads_only(pathname)),
+                Err(_) => {}
+            }
+            if repeat_safe == Some(false) {
+                return outcome;
+            }
+        }
+        if !said_busy {
+            eprintln!(
+                "gxserver is busy, retrying until it answers (up to {} min)...",
+                limit.as_secs() / 60
+            );
+            said_busy = true;
+        }
+        if refused {
+            std::thread::sleep(pause.min(left));
+            pause = (pause * 2).min(Duration::from_secs(4));
+        }
+        let left = limit.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return outcome;
+        }
+        if refused || repeat_safe == Some(true) {
+            outcome = attempt(BUSY_RETRY_ATTEMPT.min(left));
+        }
+    }
+}
+
+fn refused_connection(error: &ureq::Error) -> bool {
+    matches!(error, ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::ConnectionRefused)
+        || matches!(error, ureq::Error::ConnectionFailed)
+}
+
+fn answers_repeats(health: &Value) -> bool {
+    health
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|capabilities| {
+            capabilities.iter().any(|capability| {
+                capability.as_str() == Some(crate::server::request_once::REQUEST_ONCE_CAPABILITY)
+            })
+        })
+}
+
+/// A route that only reads, safe to send twice to a gxserver without once keys.
+fn reads_only(pathname: &str) -> bool {
+    let name = pathname.strip_prefix("/api/").unwrap_or(pathname);
+    ["list", "get", "read", "find", "search", "health"]
+        .iter()
+        .any(|verb| name.starts_with(verb))
 }
 
 /// The advised wait when an answer is a starting gxserver's.
@@ -702,20 +855,6 @@ pub(super) fn append_send_retry_hint(message: &mut String, pathname: &str, body:
     }
 }
 
-/// Whether this command runs inside a Codex sandbox that has the network off: Codex marks the
-/// commands it sandboxes with these variables.
-///
-/// CDXC:AgentSandbox 2026-11-26 WHY:
-/// GitHub #755: in a Native Codex's `workspace-write` sandbox, `ghostex needs-you add` failed with
-/// "Could not connect to local gxserver … Start it with gx server start", while gxserver was up.
-/// Codex's Ghostex rule (agent_folder_trust/codex_ghostex_rule.rs) runs only a command that starts
-/// with `ghostex` outside the sandbox, so `cd <folder> && ghostex …` stayed inside it (reproduced
-/// on a test copy, 26 Nov). The error now says what cut it off and the shape that gets through,
-/// instead of sending the agent to start a server that is running.
-fn in_codex_sandbox_without_network() -> bool {
-    std::env::var("CODEX_SANDBOX_NETWORK_DISABLED").is_ok_and(|value| value.trim() == "1")
-}
-
 fn connection_error_for_target(target: &Target, _detail: &str) -> CliError {
     let message = if target.kind == "tailcat" {
         format!(
@@ -734,11 +873,8 @@ fn connection_error_for_target(target: &Target, _detail: &str) -> CliError {
             target.profile_suffix(),
             target.base_url
         )
-    } else if is_local_gxserver_target(target) && in_codex_sandbox_without_network() {
-        format!(
-            "Could not connect to local gxserver at {}: Codex's sandbox cuts this command off from Ghostex. Run the ghostex command as a command of its own that starts with `ghostex` (not after `cd … &&`, in a pipe or `$(…)`, or by its full path), so Codex runs it outside the sandbox.",
-            target.base_url
-        )
+    } else if is_local_gxserver_target(target) && super::codex_shell::in_sandbox_without_network() {
+        super::codex_shell::sandbox_error(&target.base_url)
     } else if is_local_gxserver_target(target) {
         format!(
             "Could not connect to local gxserver at {}. Start it with \"gx server start\" and retry.",
@@ -854,7 +990,7 @@ pub fn resolve_gxserver_server_target(flags: &Flags, params: &Value) -> CliResul
         }
         let Some(profile) = find_gxserver_connection_profile_by_server_id(&server_id) else {
             return Err(CliError::Other(format!(
-                "{global_ref} is a session on a computer this one isn't connected to. Open Settings > Remote > Remote machines (`ghostex settings open --tab remote`) so the user can connect it, or list connected sessions with `ghostex sessions --computer <name>`."
+                "{global_ref} is a session on a computer this one isn't connected to. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect it, or list connected sessions with `ghostex sessions --computer <name>`."
             )));
         };
         return resolve_gxserver_profile_target(&profile, flags);
@@ -1646,7 +1782,7 @@ fn start_gxserver_tailcat_tunnel(
 
 fn tailcat_missing_error(target: &Target) -> CliError {
     CliError::Connection(format!(
-        "Could not set up tailcat gxserver profile{} because no \"tailcat\" {} or newer was found. Install it in Settings › Remote › Easy Connect, or point GHOSTEX_TAILCAT_BIN at one.",
+        "Could not set up tailcat gxserver profile{} because no \"tailcat\" {} or newer was found. Install it in Settings › Devices › Easy Connect, or point GHOSTEX_TAILCAT_BIN at one.",
         target.profile_suffix(),
         ghostex_paths::tailcat::TAILCAT_MIN_VERSION
     ))

@@ -111,6 +111,7 @@ impl GpuiEasyConnectHelperNoticeWindow {
     }
 
     fn text(size: f32, line: f32, color: Rgba, text: impl Into<SharedString>) -> gpui::Div {
+        let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
         div()
             .text_size(px(size))
             .line_height(px(line))
@@ -216,7 +217,12 @@ impl GpuiEasyConnectHelperNoticeWindow {
                                     .truncate(),
                             ),
                     )
-                    .child(Self::text(12.0, 16.0, p.muted, device.detail.clone())),
+                    .child(Self::text(
+                        12.0,
+                        16.0,
+                        p.muted,
+                        crate::app::screenshot_mode::masked_string(device.detail.clone()),
+                    )),
             )
             .child(value)
             .into_any_element()

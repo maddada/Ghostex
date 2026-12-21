@@ -71,9 +71,14 @@ pub(super) enum Asker {
 }
 
 impl Asker {
-    fn of(caller: &Principal) -> Self {
+    /*
+    CDXC:GBots 2026-12-11 WHY:
+    User, on a red "Only you can give a GBot another computer, a Cloud Box or computer use" in their own GBot Settings > Computer on both computers: "pls fix". The desktop app calls gxserver on the token file since plain approvals (2026-11-10), so every one of its calls read as the terminal here and the owner-only steps (another computer, computer use, an approval level above ask) refused the owner. The app now sends its owner (door) session with those calls (`is_door_call` in apps/desktop/src/app/owner_security/mod.rs, `/api/gbots` in `DOOR_SESSION_ENDPOINTS`), and the token file counts as your device only while this computer has no owner device, the same rule as the pairing door (`SecurityState::keeps_door`). Agents' session tokens, and the token file on a computer you own, are still refused.
+    */
+    fn of(caller: &Principal, security: &crate::security::SecurityState) -> Self {
         match caller {
             Principal::Owner { .. } | Principal::Device { .. } => Self::OwnerDevice,
+            Principal::LocalAgent if security.keeps_door(caller) => Self::OwnerDevice,
             Principal::LocalAgent => Self::Terminal,
             caller if caller.is_head() => Self::Chief,
             Principal::Session { .. } => Self::Agent,
@@ -137,7 +142,7 @@ pub(crate) async fn handle_gbots_http(
     }
     // A retry restarts a chat, which awaits gxserver's own lifecycle calls (problems/ops.rs).
     if text(&params, "op") == Some("problemRetry") {
-        let may_manage = Asker::of(&caller).may_manage();
+        let may_manage = Asker::of(&caller, &state.security).may_manage();
         return match super::problems::retry(state, may_manage, params).await {
             Ok(result) => routed_json(
                 Some(endpoint_path),
@@ -205,7 +210,7 @@ fn run(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
-    let asker = Asker::of(caller);
+    let asker = Asker::of(caller, &state.security);
     let op = text(params, "op").unwrap_or("list");
     match op {
         "list" => list(state, &db, &repository),
@@ -214,6 +219,15 @@ fn run(
             let bot = require_bot(&db, required(params, "bot")?)?;
             chats(state, &repository, &bot)
         }
+        // Its desk (desk.rs): a GBot's own chat may leave `bot` out.
+        "desk" => {
+            let bot = match (text(params, "bot"), own_bot(&db, caller)?) {
+                (Some(reference), _) => require_bot(&db, reference)?,
+                (None, Some(own)) => own,
+                (None, None) => return Err(DomainStateError::bad_request("Pass bot.")),
+            };
+            super::desk::desk_op(state, &db, &repository, &bot)
+        }
         "brief" => brief(state, &db, caller, asker, text(params, "bot")),
         "create" => {
             if !asker.may_manage() {
@@ -221,11 +235,11 @@ fn run(
                     "Only you and Ghostex AI can add GBots. Ask Ghostex AI for one.",
                 ));
             }
-            // Fields left out come from a preset (team_file/presets.rs), its starter notes after.
-            let (params, preset) = super::team_file::with_preset(&state.paths, params)?;
-            let answer = create(state, &db, &repository, asker, &params, asker.label())?;
-            super::team_file::after_preset_create(state, &db, &answer, preset.as_ref(), asker.label());
-            Ok(answer)
+            // New GBots are made on the main computer (main_computer/ops.rs).
+            if let Some(answer) = super::main_computer::create_on_main(state, asker, params)? {
+                return Ok(answer);
+            }
+            create_op(state, &db, &repository, asker, params)
         }
         "edit" => {
             let mut by = asker.label().to_string();
@@ -239,6 +253,16 @@ fn run(
             }
             edit(state, &db, &repository, asker, &by, params)
         }
+        op if super::main_computer::handles(op) => super::main_computer::run(state, asker, op, params),
+        op if super::look::handles(op) => super::look::run(
+            state,
+            &db,
+            &repository,
+            asker.may_manage(),
+            asker.label(),
+            op,
+            params,
+        ),
         op if super::department_ops::handles(op) => super::department_ops::run(
             state,
             &db,
@@ -435,9 +459,14 @@ fn run(
         // "Keep an eye on my day" (day_watch/).
         op if super::day_watch::handles(op) => super::day_watch::run(state, &db, &repository, asker, op, params),
         // A GBot's routines (routines.rs).
-        op if op.starts_with("routine") => super::routines::run(state, &db, &repository, caller, asker, op, params),
+        op if op.starts_with("routine") => {
+            let answer = super::routines::run(state, &db, &repository, caller, asker, op, params);
+            // A row's tooltip names the next run (look.rs).
+            super::presentation::refresh_presented_bots(&db);
+            answer
+        }
         other => Err(DomainStateError::bad_request(format!(
-            "Unknown GBots op {other}: use list, show, chats, brief, create, edit, remove, newChat, closeChat, ask, assignments, changes, change, undo, a department op (departments, departmentCreate, …), a memory op (memoryShow, memoryAdd, …), a routine op, a problem op (problems, problemRetry, problemRebrief, problemClose), flag, a team op (teamExport, teamPreview, teamImport) or a preset op (presets, preset, presetSave, presetRemove, presetExport)."
+            "Unknown GBots op {other}: use list, show, chats, desk, brief, create, edit, remove, newChat, closeChat, setFace, pin, pause, openMain, clearMain, ask, assignments, changes, change, undo, a department op (departments, departmentCreate, …), a memory op (memoryShow, memoryAdd, …), a routine op, a problem op (problems, problemRetry, problemRebrief, problemClose), flag, a team op (teamExport, teamPreview, teamImport) or a preset op (presets, preset, presetSave, presetRemove, presetExport)."
         ))),
     }
 }
@@ -469,14 +498,21 @@ fn list(
                         .unwrap_or(0)
             );
             summary["computerInfo"] = super::computer::computer_status(state, db, &bot.bot_id);
+            let look = super::look::shown_look(db, &bot.bot_id);
+            summary["face"] = look["face"].clone();
+            summary["picture"] = look["picture"].clone();
             summary["voice"] = json!(super::call::read_voice(db, &bot.bot_id));
             summary["voiceChoices"] = crate::voice_agent::gbot_voice_choices(&state.paths);
             summary
         })
         .collect::<Vec<_>>();
+    // Where the GBots live when that is another computer (main_computer/), so a list here can
+    // point there.
+    let main = super::main_computer::main_elsewhere(state);
     Ok(json!({
         "bots": bots,
         "departments": super::departments::list(db)?["departments"].take(),
+        "mainComputer": main,
     }))
 }
 
@@ -511,6 +547,9 @@ fn show(
     }
     summary["chats"] = chats(state, repository, &bot)?["chats"].take();
     summary["computerInfo"] = super::computer::computer_status(state, db, &bot.bot_id);
+    let look = super::look::shown_look(db, &bot.bot_id);
+    summary["face"] = look["face"].clone();
+    summary["picture"] = look["picture"].clone();
     summary["voice"] = json!(super::call::read_voice(db, &bot.bot_id));
     summary["voiceChoices"] = crate::voice_agent::gbot_voice_choices(&state.paths);
     summary["remoteChats"] = json!(super::computer::list_remote_chats(db, Some(&bot.bot_id))?
@@ -633,10 +672,39 @@ fn brief(
 fn check_approval(asker: Asker, fields: &BotFields) -> Result<(), DomainStateError> {
     if fields.raises_approval() && asker != Asker::OwnerDevice {
         return Err(forbidden(
-            "Only you can let a GBot do more than ask first: set its approval level from Ghostex on your computer or phone.",
+            "Only you can let a GBot do more than ask first. Set its approval level in the Ghostex app or on your phone.",
         ));
     }
     Ok(())
+}
+
+/// `create` here: a preset's fields, the new GBot, and its hello when asked (`greet`).
+pub(super) fn create_op(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    asker: Asker,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    // Fields left out come from a preset (team_file/presets.rs), its starter notes after.
+    let (params, preset) = super::team_file::with_preset(&state.paths, params)?;
+    let mut answer = create(state, db, repository, asker, &params, asker.label())?;
+    super::team_file::after_preset_create(state, db, &answer, preset.as_ref(), asker.label());
+    // New GBot asks the new bot to say hello in its main chat (look.rs).
+    if params.get("greet").and_then(Value::as_bool) == Some(true) {
+        if let Some(bot) = answer["bot"]["botId"]
+            .as_str()
+            .or_else(|| answer["bot"]["id"].as_str())
+            .and_then(|id| super::record::read_bot(db, id).ok().flatten())
+        {
+            if let Ok((chat, _)) =
+                super::look::open_main(state, db, repository, &bot, asker.label(), true)
+            {
+                answer["chat"] = super::session::chat_summary(&state.metadata.server_id, &chat);
+            }
+        }
+    }
+    Ok(answer)
 }
 
 pub(super) fn create(
@@ -947,18 +1015,75 @@ fn close_chat(
             "That chat isn't a GBot's. Close it from the sidebar or with `ghostex agents close`.",
         ));
     };
-    let allowed = asker.is_user() || (asker == Asker::Chief && opened_by == "chief");
+    let mut matched_grant_id: Option<String> = None;
+    let allowed = if asker.is_user() || (asker == Asker::Chief && opened_by == "chief") {
+        true
+    } else if asker == Asker::Chief && opened_by.starts_with("routine:") {
+        // CDXC:GBots 2026-12-13 WHY:
+        // GitHub #1604: Chief could not archive old GBot routine chats left behind when bots
+        // switched scheduled runs to fresh chats because `openedBy` is `routine:<id>`. Chief may
+        // now archive a completed routine chat ONLY when the owner granted a matching scoped
+        // archive grant (`cleanup_scope_grants`) AND fresh live-dependency guards confirm the
+        // chat is no longer an active standing chat or holding open work/approvals. User-opened
+        // chats and GBot API chats remain strictly closed to Chief.
+        let targets = vec![format!("bot:{bot_id}"), format!("project:{project_id}")];
+        if let Some(grant) =
+            crate::cleanup::find_matching_archive_grant(db, "chief", "gbot_routine_chats", &targets)
+        {
+            let now = crate::coordinators::now_iso();
+            let guard =
+                crate::cleanup::inspect_session_protection(state, db, repository, &session, &now);
+            if !guard.eligible {
+                return Err(forbidden(&format!(
+                    "Cannot archive this routine chat because live work or dependencies protect it ({}).",
+                    guard.reasons.join(", ")
+                )));
+            }
+            matched_grant_id = Some(grant.grant_id);
+            true
+        } else {
+            return Err(forbidden(&format!(
+                "Ghostex AI needs an owner-granted archive scope to close routine GBot chats. Ask the owner to run `ghostex cleanup grant --to chief --scope gbot_routine_chats --target bot:{bot_id}`."
+            )));
+        }
+    } else {
+        false
+    };
     if !allowed {
         return Err(forbidden(if asker == Asker::Chief {
-            "Ghostex AI closes only the GBot chats it opened, never yours."
+            "Ghostex AI closes only the GBot chats it opened (or completed routine chats under an owner-granted cleanup scope), never yours."
         } else {
-            "Only you, and Ghostex AI for the chats it opened, can close a GBot's chat."
+            "Only you, and Ghostex AI for the chats it opened or under an owner-granted scope, can close a GBot's chat."
         }));
+    }
+    if let Some(ref gid) = matched_grant_id {
+        let mut runtime = session
+            .get("runtimeSettings")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        runtime.insert(
+            crate::cleanup::ARCHIVED_META_KEY.to_string(),
+            json!({
+                "archivedAt": crate::coordinators::now_iso(),
+                "archivedBy": "chief",
+                "category": "gbot_routine_chats",
+                "grantId": gid,
+                "restorable": true,
+            }),
+        );
+        let mut upd = Map::new();
+        upd.insert("projectId".into(), json!(project_id));
+        upd.insert("sessionId".into(), json!(session_id));
+        upd.insert("runtimeSettings".into(), Value::Object(runtime));
+        let _ = repository.update_session(&upd);
     }
     let bot = read_bot(db, bot_id)?;
     super::session::close_chat(state, &project_id, &session_id)?;
     Ok(json!({
         "closed": super::session::chat_summary(&state.metadata.server_id, &session),
         "bot": bot.as_ref().map(bot_summary),
+        "archived": matched_grant_id.is_some(),
+        "grantId": matched_grant_id,
     }))
 }

@@ -111,7 +111,10 @@ impl GhostexGpuiApp {
                     .spawn(report_agent_activity(remote, session, report, agent_name))
                     .detach();
             }
-            Effect::AcknowledgeCoordinatorThreads { session } => {
+            Effect::AcknowledgeCoordinatorThreads { session, on_screen } => {
+                if on_screen && !crate::app::gx_store::client_presence::user_is_at_ghostex(cx) {
+                    return;
+                }
                 let remote = match session.machine.remote_id() {
                     None => None,
                     Some(machine_id) => match self.remote_gxserver_connections.get(machine_id) {
@@ -181,6 +184,7 @@ impl GhostexGpuiApp {
                     body,
                     icon_data_url: None,
                     session_id: session.to_sidebar_session_id(),
+                    subtitle: None,
                     title,
                 },
             ],

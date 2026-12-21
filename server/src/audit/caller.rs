@@ -101,6 +101,18 @@ impl Caller {
             return Self::Unknown;
         };
         if is_expected_gxserver_auth_token(token, auth_token) {
+            if let Some(owner_header) = headers
+                .get(crate::connected_computers::pairs::OWNER_SESSION_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                if let Some(principal) = session_tokens.resolve(owner_header).or_else(|| {
+                    session_tokens.resolve_door(owner_header, crate::security::now_ms())
+                }) {
+                    return Self::Principal(principal);
+                }
+            }
             let claimed_session = headers
                 .get(CALLER_SESSION_HEADER)
                 .and_then(|value| value.to_str().ok())
@@ -139,16 +151,18 @@ impl Caller {
 /// CLI inside a Ghostex session pane that does not use its own session token). `false` outside a
 /// request.
 pub(crate) fn token_file_names_session() -> bool {
+    claimed_session().is_some()
+}
+
+/// The session a request that came with the token file says it runs in.
+pub(crate) fn claimed_session() -> Option<String> {
     CALLER
-        .try_with(|caller| {
-            matches!(
-                caller,
-                Caller::SharedToken {
-                    claimed_session: Some(_)
-                }
-            )
+        .try_with(|caller| match caller {
+            Caller::SharedToken { claimed_session } => claimed_session.clone(),
+            _ => None,
         })
-        .unwrap_or(false)
+        .ok()
+        .flatten()
 }
 
 pub(super) fn current_actor() -> Actor {

@@ -941,6 +941,21 @@ mod tests {
     }
 
     #[test]
+    fn mobile_summary_carries_the_default_agent_once_one_is_picked() {
+        let result = json!({ "ok": true, "projects": [], "sessions": [] });
+        let mut settings = serde_json::Map::new();
+        for (saved, sent) in [("", None), (" codex ", Some("codex"))] {
+            settings.insert("defaultAgentId".to_string(), json!(saved));
+            assert_eq!(
+                to_mobile_session_list(&result, &settings)
+                    .get("defaultAgentId")
+                    .and_then(Value::as_str),
+                sent
+            );
+        }
+    }
+
+    #[test]
     fn mobile_summary_carries_sidebar_session_links_only_when_not_badge() {
         let result = json!({ "ok": true, "projects": [], "sessions": [] });
         let unset = to_mobile_session_list(&result, &serde_json::Map::new());
@@ -1159,4 +1174,62 @@ mod tests {
             "a new stint replaces the previous start"
         );
     }
+}
+
+#[test]
+fn mobile_summary_recent_preview_preserves_history() {
+    use flate2::{write::DeflateEncoder, Compression};
+    use serde_json::Map;
+    use std::io::Write;
+    let recent: Vec<_> = (0..1115).map(|i| {
+        let name = format!("job-{:016x}", (i as u64).wrapping_mul(0x9e3779b97f4a7c15));
+        let root = match i {
+            0..1022 => "/private/var/folders/example/T",
+            1022..1045 => "/Volumes/Offline",
+            _ => "/Users/example/work",
+        };
+        json!({"projectId":format!("P{i}"), "title":name, "path":format!("{root}/{name}"),
+            "recentClosedAt":format!("2026-12-20T12:{:02}:{:02}Z", (1115-i)/60, (1115-i)%60), "sessionCount":1})
+    }).collect();
+    let result = json!({
+        "recentProjects":recent,
+        "projects":(0..35).map(|i|json!({"projectId":format!("A{i}"),"path":format!("/repo/{i}")})).collect::<Vec<_>>(),
+        "sessions":(0..120).map(|i|json!({"projectId":format!("A{}",i%35),"sessionId":format!("S{i}"),"running":true})).collect::<Vec<_>>()
+    });
+    let full = to_mobile_session_list(&result, &Map::new());
+    let flags = crate::ghostex_cli::args::parse_args(&["--recent-preview".into()]).flags;
+    let preview =
+        mobile_session_list_with_preview(&result, &Map::new(), flags.truthy("recentPreview"));
+    let small = json!({"recentProjects": &recent[..30]});
+    assert_eq!(
+        mobile_session_list_with_preview(&small, &Map::new(), true),
+        to_mobile_session_list(&small, &Map::new())
+    );
+    for summary in [&full, &preview] {
+        let frame =
+            serde_json::to_vec(&json!({"type":"sessionsListSummary","seq":1,"summary":summary}))
+                .unwrap();
+        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::new(6));
+        encoder.write_all(&frame).unwrap();
+        encoder.flush().unwrap();
+        eprintln!(
+            "recent={} ssh={} frame={} deflate={}",
+            summary["recentProjects"].as_array().unwrap().len(),
+            crate::ghostex_cli::output::render_json(summary).len() + 1,
+            frame.len(),
+            encoder.get_ref().len()
+        );
+    }
+    assert_eq!(full["recentProjects"].as_array().unwrap().len(), 1115);
+    assert_eq!(full["recentProjects"][1022]["path"], recent[1022]["path"]);
+    assert_eq!(full["projects"].as_array().unwrap().len(), 35);
+    assert_eq!(full["sessions"].as_array().unwrap().len(), 120);
+    assert_eq!(preview["recentProjects"].as_array().unwrap().len(), 30);
+    let mut expected = full;
+    expected["recentProjects"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(30);
+    expected["moreRecentProjects"] = json!(true);
+    assert_eq!(preview, expected);
 }

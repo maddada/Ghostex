@@ -4,7 +4,7 @@
 //! registers it as a connected computer, and, after `ghostex computers add` here, asks it to pair
 //! back. It also answers `/api/serverLinks` for this computer's own CLI and apps.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,6 +54,24 @@ struct LiveLink {
 fn live() -> &'static Mutex<HashMap<String, LiveLink>> {
     static LIVE: OnceLock<Mutex<HashMap<String, LiveLink>>> = OnceLock::new();
     LIVE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Only count an Easy Connect hit if the request used this dialer's current forward.
+/// A paired computer can also have a direct SSH route.
+pub(crate) fn uses_live_tunnel(server_id: &str, base_url: &str) -> bool {
+    live()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(server_id)
+        .is_some_and(|tunnel| base_url == format!("http://127.0.0.1:{}", tunnel.local_port))
+}
+
+pub(crate) fn diagnostic_address(server_id: &str) -> Option<String> {
+    live()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(server_id)
+        .map(|tunnel| format!("http://127.0.0.1:{}", tunnel.local_port))
 }
 
 fn polls() -> &'static Mutex<HashMap<String, Instant>> {
@@ -223,6 +241,12 @@ pub fn start_link_pairing(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    let pin = started
+        .get("pin")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|pin| !pin.is_empty())
+        .map(str::to_string);
     let words: Vec<String> = started
         .get("words")
         .and_then(Value::as_array)
@@ -245,6 +269,7 @@ pub fn start_link_pairing(
             peer_device_key: Some(peer_key),
             state: LinkState::Pairing,
             pending_id: Some(pending_id.clone()),
+            pin: pin.clone(),
             words: words.clone(),
             connect_back,
             reverse: None,
@@ -255,6 +280,7 @@ pub fn start_link_pairing(
     wake();
     Ok(json!({
         "pendingId": pending_id,
+        "pin": pin,
         "words": words,
         "computerName": name,
         "serverId": server_id,
@@ -273,6 +299,22 @@ fn wake() {
     wake_signal().notify_one();
 }
 
+fn in_flight_links() -> &'static Mutex<HashSet<String>> {
+    static IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+struct InFlightLinkGuard(String);
+
+impl Drop for InFlightLinkGuard {
+    fn drop(&mut self) {
+        in_flight_links()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.0);
+    }
+}
+
 /// Starts keeping this computer's server links up: every few seconds while a pairing waits, and
 /// a fresh grant from each linked computer every minute.
 pub(crate) fn start(state: Arc<AppState>) {
@@ -282,7 +324,7 @@ pub(crate) fn start(state: Arc<AppState>) {
     let _ = links::read(&state.paths);
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
-        static RUNNING: AtomicBool = AtomicBool::new(false);
+        static PREP_RUNNING: AtomicBool = AtomicBool::new(false);
         let mut tick = crate::ticks::steady_interval(PAIRING_POLL_EVERY);
         loop {
             tokio::select! {
@@ -294,32 +336,56 @@ pub(crate) fn start(state: Arc<AppState>) {
             if !links::has_links() {
                 continue;
             }
-            if RUNNING.swap(true, Ordering::SeqCst) {
+            if PREP_RUNNING.swap(true, Ordering::SeqCst) {
                 continue;
             }
-            let state = state.clone();
-            tokio::task::spawn_blocking(move || {
-                sweep(&state);
-                RUNNING.store(false, Ordering::SeqCst);
-            });
+            let prep_state = state.clone();
+            let due_links = tokio::task::spawn_blocking(move || {
+                let links = sweep_prepare(&prep_state);
+                PREP_RUNNING.store(false, Ordering::SeqCst);
+                links
+            })
+            .await
+            .unwrap_or_default();
+            for link in due_links {
+                let admitted = in_flight_links()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(link.address.clone());
+                if !admitted {
+                    continue;
+                }
+                let guard = InFlightLinkGuard(link.address.clone());
+                let link_state = state.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _guard = guard;
+                    match link.state {
+                        LinkState::Pairing => poll_pairing(&link_state, &link),
+                        LinkState::Linked => keep_linked(&link_state, &link),
+                        LinkState::Ended => {}
+                    }
+                });
+            }
         }
-        for (_, link) in live()
+        let tunnels: Vec<TailcatTunnel> = live()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .drain()
-        {
-            link.tunnel.stop();
+            .map(|(_, link)| link.tunnel)
+            .collect();
+        for tunnel in tunnels {
+            tunnel.stop();
         }
     });
 }
 
-fn sweep(state: &AppState) {
+fn sweep_prepare(state: &AppState) -> Vec<OutgoingLink> {
     let paths = &state.paths;
     let now_ms = crate::security::now_ms();
     if let Ok(db) = crate::storage::open_gxserver_database(paths) {
         links::prune_pins(paths, &db);
     }
-    let file = links::read(paths);
+    let mut file = links::read(paths);
     // Ended links are listed a while, then dropped.
     if file
         .outgoing
@@ -332,8 +398,8 @@ fn sweep(state: &AppState) {
             })
         });
     }
-    // Tunnels of links that are gone close.
-    {
+    // Tunnels of links that are gone close (outside the `live` lock).
+    let removed_tunnels: Vec<TailcatTunnel> = {
         let keep: Vec<String> = file
             .outgoing
             .iter()
@@ -343,21 +409,95 @@ fn sweep(state: &AppState) {
         let mut live = live()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        live.retain(|server_id, link| {
-            let kept = keep.contains(server_id);
-            if !kept {
-                link.tunnel.stop();
-            }
-            kept
-        });
+        let drop_ids: Vec<String> = live
+            .keys()
+            .filter(|server_id| !keep.contains(server_id))
+            .cloned()
+            .collect();
+        drop_ids
+            .into_iter()
+            .filter_map(|server_id| live.remove(&server_id).map(|link| link.tunnel))
+            .collect()
+    };
+    for tunnel in removed_tunnels {
+        tunnel.stop();
     }
-    for link in file.outgoing {
-        match link.state {
-            LinkState::Pairing => poll_pairing(state, &link),
-            LinkState::Linked => keep_linked(state, &link),
-            LinkState::Ended => {}
+    let outgoing = std::mem::take(&mut file.outgoing);
+    outgoing
+        .into_iter()
+        .filter(|link| link_has_due_work(state, &file, link))
+        .collect()
+}
+
+/// Fast in-memory check so idle ticks spawn zero blocking tasks while due links run in parallel.
+fn link_has_due_work(state: &AppState, file: &links::LinksFile, link: &OutgoingLink) -> bool {
+    match link.state {
+        LinkState::Ended => false,
+        LinkState::Pairing => {
+            let Some(pending_id) = link.pending_id.as_deref() else {
+                return false;
+            };
+            let polls = polls()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            polls
+                .get(pending_id)
+                .is_none_or(|at| at.elapsed() >= PAIRING_POLL_EVERY)
+        }
+        LinkState::Linked => {
+            let Some(server_id) = link.server_id.as_deref() else {
+                return false;
+            };
+            if file.access_off.contains(server_id) {
+                let has_live = live()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .contains_key(server_id);
+                let registered_on = crate::connected_computers::find(server_id)
+                    .is_none_or(|computer| computer.agent_access);
+                return has_live || registered_on;
+            }
+            let grant_due = live()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(server_id)
+                .is_none_or(|open| open.last_grant.is_none_or(|at| at.elapsed() >= RENEW_EVERY));
+            if grant_due && !backing_off(server_id) {
+                return true;
+            }
+            connect_back_due(state, file, link, server_id)
         }
     }
+}
+
+fn connect_back_due(
+    state: &AppState,
+    file: &links::LinksFile,
+    link: &OutgoingLink,
+    server_id: &str,
+) -> bool {
+    if !link.connect_back
+        || link
+            .reverse
+            .as_ref()
+            .is_some_and(|r| r.error.is_none() || r.settled())
+        || file.pin_for_server(server_id).is_some()
+    {
+        return false;
+    }
+    if !state.security.has_owner_device() {
+        return !link.reverse.as_ref().is_some_and(|r| r.waits_for_owner);
+    }
+    if link.peer_device_key.is_none() {
+        return false;
+    }
+    let tries = connect_back_tries()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some((last, failures)) = tries.get(server_id).copied() else {
+        return true;
+    };
+    failures < CONNECT_BACK_MAX_TRIES && (failures == 0 || last.elapsed() >= CONNECT_BACK_RETRY)
 }
 
 fn poll_pairing(state: &AppState, link: &OutgoingLink) {
@@ -448,16 +588,23 @@ fn end(paths: &GxserverPaths, link: &OutgoingLink, why: &str) {
 }
 
 /// The tunnel to a linked computer, opened (or opened again) when needed; its local port.
+/// Never holds the global `live()` mutex while spawning or stopping tailcat.
 fn ensure_tunnel(link: &OutgoingLink, server_id: &str) -> Result<u16> {
-    let mut live = live()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(open) = live.get(server_id) {
-        if open.address == link.address {
-            return Ok(open.local_port);
+    let stale_tunnel = {
+        let mut live = live()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(open) = live.get(server_id) {
+            if open.address == link.address {
+                return Ok(open.local_port);
+            }
+            live.remove(server_id).map(|old| old.tunnel)
+        } else {
+            None
         }
-        open.tunnel.stop();
-        live.remove(server_id);
+    };
+    if let Some(stale) = stale_tunnel {
+        stale.stop();
     }
     let binary = crate::tailcat::resolve_client_tailcat_binary()
         .ok_or_else(|| anyhow!("no Easy Connect helper on this computer"))?;
@@ -470,25 +617,52 @@ fn ensure_tunnel(link: &OutgoingLink, server_id: &str) -> Result<u16> {
         client_key: Some(link.key_file.clone()),
     };
     let tunnel = start_tailcat_tunnel(&binary, &plan).map_err(|error| anyhow!("{error}"))?;
-    live.insert(
-        server_id.to_string(),
-        LiveLink {
-            tunnel,
-            local_port,
-            address: link.address.clone(),
-            last_grant: None,
-            rotate: true,
-        },
-    );
-    Ok(local_port)
+    let (chosen_port, discard) = {
+        let mut live = live()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = live.get(server_id) {
+            if existing.address == link.address {
+                (existing.local_port, Some(tunnel))
+            } else {
+                let replaced = live.insert(
+                    server_id.to_string(),
+                    LiveLink {
+                        tunnel,
+                        local_port,
+                        address: link.address.clone(),
+                        last_grant: None,
+                        rotate: true,
+                    },
+                );
+                (local_port, replaced.map(|old| old.tunnel))
+            }
+        } else {
+            live.insert(
+                server_id.to_string(),
+                LiveLink {
+                    tunnel,
+                    local_port,
+                    address: link.address.clone(),
+                    last_grant: None,
+                    rotate: true,
+                },
+            );
+            (local_port, None)
+        }
+    };
+    if let Some(discard) = discard {
+        discard.stop();
+    }
+    Ok(chosen_port)
 }
 
 fn drop_tunnel(server_id: &str) {
-    if let Some(link) = live()
+    let removed = live()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(server_id)
-    {
+        .remove(server_id);
+    if let Some(link) = removed {
         link.tunnel.stop();
     }
 }
@@ -657,6 +831,13 @@ fn keep_linked(state: &AppState, link: &OutgoingLink) {
                             off_on_other_computer: false,
                             machine_id: None,
                             waiting: None,
+                            platform: answer
+                                .get("platform")
+                                .and_then(Value::as_str)
+                                .filter(|platform| {
+                                    crate::connected_computers::is_platform(platform)
+                                })
+                                .map(str::to_string),
                         },
                     );
                 }
@@ -697,6 +878,7 @@ fn register_off(server_id: &str, name: &str, other_computer: bool) {
         off_on_other_computer: other_computer,
         machine_id: None,
         waiting: None,
+        platform: None,
     });
 }
 
@@ -734,6 +916,7 @@ pub fn forget_link(paths: &GxserverPaths, link: &OutgoingLink, tell: bool) -> bo
         super::computer_pairing::cancel_computer_pairing(pending_id);
     }
     if let Some(server_id) = &link.server_id {
+        crate::connected_computers::pairs::forget_computer(paths, server_id);
         if tell && link.state == LinkState::Linked {
             let own = OWN_SERVER_ID.get().cloned();
             if let (Some(own), Ok(port)) = (own, ensure_tunnel(link, server_id)) {
@@ -814,6 +997,7 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
             links::update(&state.paths, |file| {
                 if let Some(saved) = file.outgoing.iter_mut().find(|l| l.address == address) {
                     saved.reverse = Some(ReverseAsk {
+                        pin: None,
                         words: Vec::new(),
                         asked_at_ms: crate::security::now_ms(),
                         error: Some(why),
@@ -873,6 +1057,12 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
     }
     let reverse = match outcome {
         Ok(answer) => ReverseAsk {
+            pin: answer
+                .get("pin")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|pin| !pin.is_empty())
+                .map(str::to_string),
             words: answer
                 .get("words")
                 .and_then(Value::as_array)
@@ -890,6 +1080,7 @@ fn maybe_connect_back(state: &AppState, link: &OutgoingLink, server_id: &str) {
             refused: false,
         },
         Err(error) => ReverseAsk {
+            pin: None,
             words: Vec::new(),
             asked_at_ms: crate::security::now_ms(),
             error: Some(error),
@@ -1020,6 +1211,7 @@ pub(crate) fn answer_local(
                 }
             });
             if !on {
+                crate::connected_computers::pairs::disable(&server_id);
                 crate::connected_computers::revoke_grant(
                     &server_id,
                     false,
@@ -1085,6 +1277,7 @@ fn remove(state: &AppState, server_id: &str) -> std::result::Result<Value, (u16,
     links::update(paths, |file| {
         file.access_off.remove(server_id);
     });
+    crate::connected_computers::pairs::forget_computer(paths, server_id);
     crate::connected_computers::revoke_grant(server_id, false, Duration::from_secs(10));
     crate::connected_computers::unregister(server_id);
     crate::audit::record(
@@ -1120,6 +1313,7 @@ fn list(state: &AppState) -> Value {
             "serverId": server_id,
             "name": link.name,
             "state": link.state,
+            "pin": link.pin,
             "words": link.words,
             "error": link.error,
             // This side reaches it (its agents can use that computer).
@@ -1130,6 +1324,7 @@ fn list(state: &AppState) -> Value {
             "incomingLive": crate::connected_computers::has_grant(&server_id),
             "deviceId": pin.map(|(id, _)| id.clone()),
             "reverse": link.reverse.as_ref().map(|reverse| json!({
+                "pin": reverse.pin,
                 "words": reverse.words,
                 "error": reverse.error,
                 "askedAtMs": reverse.asked_at_ms,

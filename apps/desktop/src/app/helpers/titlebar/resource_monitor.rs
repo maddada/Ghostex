@@ -431,7 +431,12 @@ pub(crate) fn gpui_read_native_resource_process_cwds(
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let Ok(output) = Command::new("/usr/sbin/lsof")
+    // Linux distributions install lsof in /usr/bin, macOS in /usr/sbin.
+    #[cfg(target_os = "macos")]
+    let executable = "/usr/sbin/lsof";
+    #[cfg(not(target_os = "macos"))]
+    let executable = "lsof";
+    let Ok(output) = Command::new(executable)
         .args(["-nP", "-a", "-d", "cwd", "-p", &pid_list, "-F", "pn"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

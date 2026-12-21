@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::core::Core;
 use crate::keys::SessionKey;
+use crate::protocol::PresentationSession;
 
 use super::inputs::{CloseAfterDoneInput, SidebarHostInputs};
 use super::rows::delayed_send;
@@ -35,6 +36,47 @@ pub struct ArmedAction {
     pub label: String,
 }
 
+/// Whether any session on any machine has an armed Delayed Send or Close After Done timer right
+/// now. Short-circuits on the first match and allocates nothing in the common idle case.
+pub fn has_armed_actions(core: &Core, host: &SidebarHostInputs) -> bool {
+    for (machine, presentation) in core.presentation().machines() {
+        let Some(loaded) = presentation.loaded() else {
+            continue;
+        };
+        for session in loaded.server_sessions() {
+            let close = CloseAfterDoneInput::from_session(session);
+            let close = close.as_ref();
+            let has_server_armed = session_has_server_armed(session, close);
+            if !has_server_armed && host.local_delayed_sends.is_empty() {
+                continue;
+            }
+            let local = if host.local_delayed_sends.is_empty() {
+                None
+            } else {
+                let key = SessionKey {
+                    machine: machine.clone(),
+                    project_id: session.project_id.clone(),
+                    session_id: session.session_id.clone(),
+                };
+                host.local_delayed_sends.get(&key.to_sidebar_session_id())
+            };
+            if !has_server_armed && local.is_none() {
+                continue;
+            }
+            let Some(effective) =
+                presentation.effective_session(&session.project_id, &session.session_id)
+            else {
+                continue;
+            };
+            let delayed = delayed_send(&effective, local);
+            if session_has_armed_action(delayed.as_ref(), close) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Every session that has an armed timer right now, by its sidebar session id. A session with
 /// neither is absent rather than present with an empty list.
 pub fn armed_actions_by_session(
@@ -48,25 +90,22 @@ pub fn armed_actions_by_session(
             continue;
         };
         for session in loaded.server_sessions() {
+            let close = CloseAfterDoneInput::from_session(session);
+            let close = close.as_ref();
+            let has_server_armed = session_has_server_armed(session, close);
+            // Common idle case: no server-side armed timer and no local delayed sends anywhere,
+            // so skip allocating `SessionKey` and formatting `sidebar_session_id`.
+            if !has_server_armed && host.local_delayed_sends.is_empty() {
+                continue;
+            }
             let key = SessionKey {
                 machine: machine.clone(),
                 project_id: session.project_id.clone(),
                 session_id: session.session_id.clone(),
             };
             let sidebar_session_id = key.to_sidebar_session_id();
-            let close = CloseAfterDoneInput::from_session(session);
-            let close = close.as_ref();
             let local = host.local_delayed_sends.get(&sidebar_session_id);
-            // Nothing to say about this row at all: the common case, and the one that keeps a tick
-            // over a workspace with hundreds of sessions to one map lookup each.
-            if close.is_none()
-                && local.is_none()
-                && session.delayed_send_deadline_at.is_none()
-                && session.delayed_send_remaining_label.is_none()
-                && session.delayed_send_remaining_ms.is_none()
-                && session.send_when_all_project_sessions_stop_active != Some(true)
-                && session.send_when_agent_stops_active != Some(true)
-            {
+            if !has_server_armed && local.is_none() {
                 continue;
             }
             // The row as the sidebar would build it: a locally hidden session has none.
@@ -83,6 +122,32 @@ pub fn armed_actions_by_session(
         }
     }
     armed
+}
+
+fn session_has_server_armed(
+    session: &PresentationSession,
+    close: Option<&CloseAfterDoneInput>,
+) -> bool {
+    close.is_some()
+        || session.delayed_send_deadline_at.is_some()
+        || session.delayed_send_remaining_label.is_some()
+        || session.delayed_send_remaining_ms.is_some()
+        || session.send_when_all_project_sessions_stop_active == Some(true)
+        || session.send_when_agent_stops_active == Some(true)
+}
+
+fn session_has_armed_action(
+    delayed: Option<&DelayedSendView>,
+    close: Option<&CloseAfterDoneInput>,
+) -> bool {
+    delayed.is_some_and(|delayed| {
+        text(delayed.deadline_at.as_deref()).is_some()
+            || text(delayed.remaining_label.as_deref()).is_some()
+    }) || close.is_some_and(|close| {
+        close.armed
+            || text(close.deadline_at.as_deref()).is_some()
+            || text(close.remaining_label.as_deref()).is_some()
+    })
 }
 
 /// `sessionChatArmedActions`.

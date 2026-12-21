@@ -3,6 +3,7 @@
 //!
 //! CDXC:Browser 2026-10-31 WHY:
 //! Without a page id the tools used the first page of the DevTools endpoint's list, which holds every page of every project and puts the one the user last brought up first, and the bridge is started afresh for most calls, so it remembered nothing: an agent drove the user's tab, and lost its own each time the user switched tabs (a Discord report, 2026-10-27). The app says which pages are the agent's project's (`listBrowserPages`), and the bridge picks among those only: the page this bridge already uses, the one this agent chose or used last (kept on disk per agent session, since a new bridge starts for most calls), the one it opened last with `ghostex browser open`, then the page in front of its project. An agent with no page of its own gets an error saying so, never someone else's tab. An explicit page id still reaches any page.
+//! A tab the user lent this agent (Lend to Agent, CDXC:Browser 2026-12-08 in server/src/browser_tab_lends.rs) comes before all of these while it is lent: the user handed it over so the agent works there.
 //! SEE-ALSO: apps/desktop/src/app/browser_agent_pages.rs (the list), command.rs (`browser open` forgets the remembered page, so the page it opens is the one used next).
 
 use std::collections::BTreeMap;
@@ -72,6 +73,8 @@ pub(super) struct OwnPage {
     pub(super) title: String,
     pub(super) front: bool,
     pub(super) agent_page: bool,
+    /// The user lent this tab to the asking agent (it may be another project's tab).
+    pub(super) lent: bool,
 }
 
 /// The agent's project and its Browser pages.
@@ -107,6 +110,7 @@ impl ProjectPages {
                             title: text(page, "title"),
                             front: flag(page, "front"),
                             agent_page: flag(page, "agentPage"),
+                            lent: flag(page, "lent"),
                         })
                         .collect()
                 })
@@ -189,8 +193,8 @@ fn ask_for_project_pages(scope: &AgentScope) -> CliResult<AgentPages> {
     Ok(AgentPages::NoProject)
 }
 
-/// The page to drive when the call names none: the bridge's own choice and the agent's remembered
-/// page while the DevTools endpoint still lists them (`live`; each was the agent's own pick or one
+/// The page to drive when the call names none: the tab the user lent the agent, then the bridge's
+/// own choice and the agent's remembered page while the DevTools endpoint still lists them (`live`; each was the agent's own pick or one
 /// of its project's pages), then the page it opened, then its project's front page, each only
 /// while it is one of the project's pages still listed. `None` when the project has none.
 pub(super) fn choose_agent_page(
@@ -208,8 +212,8 @@ pub(super) fn choose_agent_page(
             .filter_map(|page| page.target_id.as_deref())
             .find(|target_id| usable(target_id))
     };
-    in_process
-        .filter(|target_id| live.contains(target_id))
+    listed(|page| page.lent)
+        .or_else(|| in_process.filter(|target_id| live.contains(target_id)))
         .or_else(|| remembered.filter(|target_id| live.contains(target_id)))
         .or_else(|| listed(|page| page.agent_page))
         .or_else(|| listed(|page| page.front))
@@ -321,6 +325,7 @@ mod tests {
             title: target.to_string(),
             front,
             agent_page,
+            lent: false,
         }
     }
 

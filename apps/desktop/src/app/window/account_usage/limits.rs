@@ -5,54 +5,30 @@ use serde_json::Value;
 impl AccountUsagePanel {
     /// CDXC:AgentProviders 2026-09-12 DECISION:
     /// User: Claude's Fable limit must stay visible beside the five-hour and weekly limits; additional models start collapsed.
-    /// SEE-ALSO: packages/shared/account-usage-windows.ts (deleted 2026-10-01) and apps/desktop/src/app/titlebar/account_usage.rs select the two tightest headline limits.
+    /// SEE-ALSO: titlebar/account_readings.rs, limit_rows. When there is no five-hour window the chip starts with Fable.
     pub(super) fn render_limits(&self, cx: &mut gpui::Context<Self>) -> AnyElement {
         let p = self.palette;
         if p.provider.usage_only() {
             return self.render_usage_only_limits();
         }
         let windows = array(&self.account, "usage");
-        let main: Vec<_> = windows
-            .iter()
-            .filter(|w| w["model"].is_null() && w["id"] != "spend")
-            .collect();
-        let session = main
-            .iter()
-            .copied()
-            .find(|w| w["id"] == "fiveHour" || w["limitWindowSeconds"] == 18000);
-        let weekly = main.iter().copied().find(|w| {
-            w["id"] == "sevenDay" || w["limitWindowSeconds"].as_i64().unwrap_or(0) >= 604800
-        });
-        let scoped: Vec<_> = windows
-            .iter()
-            .filter(|w| !text(w, "model").is_empty())
-            .collect();
-        let fable = (!p.codex)
-            .then(|| {
-                scoped
-                    .iter()
-                    .copied()
-                    .find(|w| text(w, "model").to_lowercase().contains("fable"))
-                    .or_else(|| scoped.first().copied())
-            })
-            .flatten();
+        let rows = crate::app::titlebar::account_readings::limit_rows(windows, p.codex);
         let other: Vec<_> = windows
             .iter()
             .filter(|w| {
                 w["id"] != "spend"
-                    && ![session, weekly, fable]
-                        .into_iter()
-                        .flatten()
-                        .any(|selected| std::ptr::eq(*w, selected))
+                    && !rows
+                        .iter()
+                        .any(|(row, _)| row.is_some_and(|selected| std::ptr::eq(*w, selected)))
             })
             .collect();
-        let mut bars = v_flex()
-            .w_full()
-            .gap(px(LIMIT_GAP))
-            .child(self.render_bar(session, "5h limit".into(), 13.0))
-            .child(self.render_bar(weekly, "7d limit".into(), 13.0));
-        if let Some(fable) = fable {
-            bars = bars.child(self.render_bar(Some(fable), model_limit_label(fable), 13.0));
+        let mut bars = v_flex().w_full().gap(px(LIMIT_GAP));
+        for (row, label) in rows {
+            let title = match (label, row) {
+                (None, Some(model)) => model_limit_label(model),
+                _ => label.unwrap_or_default().to_string(),
+            };
+            bars = bars.child(self.render_bar(row, title, 13.0));
         }
         let mut card = p.card().child(bars);
         if !other.is_empty() {
@@ -66,7 +42,7 @@ impl AccountUsagePanel {
                     .self_start()
                     .gap(px(6.0))
                     .py(px(3.0))
-                    .rounded(px(4.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .text_size(px(12.0))
                     .line_height(px(16.0))
                     .text_color(p.muted)
@@ -254,7 +230,12 @@ impl AccountUsagePanel {
                         .text_size(px(13.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(p.ink)
-                        .child(format!("{}%", percent.round())),
+                        .child(if text(&self.account, "provider") != "claude" {
+                            format!("{}%", percent.round())
+                        } else {
+                            let used = percent.round();
+                            format!("{used}% used · {}% left", (100.0 - used).max(0.0))
+                        }),
                 )
                 .when(!reset.is_empty(), |this| {
                     this.child(div().ml(px(4.0)).child(format!("\u{b7} {reset}")))

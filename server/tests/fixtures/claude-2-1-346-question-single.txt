@@ -1,0 +1,13 @@
+⏺ Asking you now.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Color
+
+  Test 1: pick a color?
+  ❯ 1. Red
+       warm color
+    2. Blue
+       cool color
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

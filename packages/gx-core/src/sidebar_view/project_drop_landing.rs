@@ -11,8 +11,9 @@
 //! SEE-ALSO: packages/gx-core/src/sidebar_drag/project_move.rs (the writes),
 //! apps/desktop/src/app/native_sidebar/drag.rs (the line).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::assemble::owner_project_group_id;
 use super::collections::{project_sidebar_collections, CollectionItem, CollectionsState};
 use super::view::SidebarView;
 
@@ -80,15 +81,40 @@ impl SidebarView {
         };
         let is_moved = |row: &ProjectDropRow| row.kind == moved_kind && row.id == moved_id;
         let drawn_before = flatten(&before, &row_of);
+        let drawn_ids: BTreeSet<&str> = drawn.iter().map(String::as_str).collect();
+        // The project a row is drawn inside: a session group whose project is drawn sits in that
+        // project's block (the desktop's session_group_tree.rs); every other row stands on its own.
+        let nested_in = |row: &ProjectDropRow| {
+            (row.kind == "group")
+                .then(|| owner_project_group_id(&row.id))
+                .flatten()
+                .filter(|owner| drawn_ids.contains(owner.as_str()))
+        };
+        let moved_row = ProjectDropRow {
+            kind: if moved_kind == "collection" {
+                "collection"
+            } else {
+                "group"
+            },
+            id: moved_id.to_string(),
+        };
+        let level = nested_in(&moved_row);
         let neighbours = |rows: Vec<ProjectDropRow>, collection_id: Option<String>| {
             let index = rows.iter().position(is_moved)?;
             // A project's worktrees move with it, so the row below the landing slot is the first
             // one after the rows that travel along.
             let carried = carried_rows(&drawn_before, &rows[index..], &is_moved);
+            // The neighbours are rows drawn at the moved row's own level: a project's session
+            // groups are drawn inside it, so they are never the row a project lands next to, and
+            // a session group lands among its own project's groups.
+            let sibling = |row: &&ProjectDropRow| nested_in(row) == level;
             Some(ProjectDropLanding {
                 collection_id,
-                after: index.checked_sub(1).map(|previous| rows[previous].clone()),
-                before: rows.get(index + 1 + carried).cloned(),
+                after: rows[..index].iter().rev().find(sibling).cloned(),
+                before: rows[(index + 1 + carried).min(rows.len())..]
+                    .iter()
+                    .find(sibling)
+                    .cloned(),
                 unchanged,
             })
         };

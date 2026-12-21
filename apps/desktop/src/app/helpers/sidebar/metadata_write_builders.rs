@@ -232,6 +232,11 @@ pub(crate) fn gpui_sidebar_agent_mutation_params(
         "target".to_string(),
         serde_json::Value::String("agent".to_string()),
     );
+    // Settings consumes only itemIds. Older servers ignore this and still send every project.
+    params.insert(
+        "confirmationOnly".to_string(),
+        serde_json::Value::Bool(true),
+    );
     if let Some(active_project_id) = active_project_id
         .as_deref()
         .and_then(|value| gpui_trimmed_nonempty_str(Some(value)))

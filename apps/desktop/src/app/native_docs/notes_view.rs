@@ -185,7 +185,7 @@ impl GhostexGpuiApp {
                         .min_w(px(14.0))
                         .h(px(14.0))
                         .px(px(3.0))
-                        .rounded(px(4.0))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -194,7 +194,7 @@ impl GhostexGpuiApp {
                         .bg(p.glass_wash(2.0, p.raised))
                         .border_1()
                         .border_color(p.border_strong)
-                        .text_size(px(9.0))
+                        .text_size(px(11.0))
                         .text_color(p.text)
                         .child(total.to_string()),
                 )
@@ -793,7 +793,7 @@ impl GhostexGpuiApp {
             .child(
                 div()
                     .h(px(116.0))
-                    .rounded(px(8.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL))
                     .border_1()
                     .border_color(p.border_strong)
                     .text_size(px(12.0))
@@ -809,7 +809,7 @@ impl GhostexGpuiApp {
                     .child(
                         div()
                             .px(px(5.0))
-                            .rounded(px(4.0))
+                            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                             .border_1()
                             .border_color(p.border)
                             .text_size(px(11.0))
@@ -823,7 +823,7 @@ impl GhostexGpuiApp {
                             .px(px(12.0))
                             .flex()
                             .items_center()
-                            .rounded(px(7.0))
+                            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                             .border_1()
                             .border_color(p.border_strong)
                             .cursor_pointer()
@@ -888,7 +888,7 @@ impl GhostexGpuiApp {
                     .pl(px(9.0))
                     .pb(px(9.0))
                     .pr(px(33.0))
-                    .rounded(px(4.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .bg(color.opacity(0.04))
                     .border_1()
                     .border_color(color.opacity(if redline { 0.28 } else { 0.24 }))
@@ -934,7 +934,7 @@ impl GhostexGpuiApp {
                                 .max_h(px(96.0))
                                 .overflow_hidden()
                                 .when(redline, |this| this.line_through())
-                                .child(note.quote.clone()),
+                                .child(crate::app::screenshot_mode::masked_string(note.quote.clone())),
                         )
                     })
                     .when(!note.display_note().is_empty(), |this| {
@@ -942,7 +942,7 @@ impl GhostexGpuiApp {
                             div()
                                 .text_size(px(12.0))
                                 .text_color(p.text)
-                                .child(note.display_note().to_string()),
+                                .child(crate::app::screenshot_mode::masked_string(note.display_note())),
                         )
                     })
                     // The note's images, each a thumbnail and its name that opens the picture.
@@ -965,7 +965,7 @@ impl GhostexGpuiApp {
                                                 div()
                                                     .flex_none()
                                                     .size(px(34.0))
-                                                    .rounded(px(4.0))
+                                                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                                                     .overflow_hidden()
                                                     .bg(p.text.opacity(0.06))
                                                     .children(image.map(|image| {
@@ -978,9 +978,11 @@ impl GhostexGpuiApp {
                                                 div()
                                                     .min_w_0()
                                                     .truncate()
-                                                    .text_size(px(10.0))
+                                                    .text_size(px(11.0))
                                                     .text_color(p.muted)
-                                                    .child(attachment.name.clone()),
+                                                    .child(crate::app::screenshot_mode::masked_string(
+                                                        attachment.name.clone(),
+                                                    )),
                                             )
                                             .on_click(move |_, _, cx| {
                                                 cx.stop_propagation();
@@ -1001,7 +1003,7 @@ impl GhostexGpuiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(5.0))
+                                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                                 .cursor_pointer()
                                 .hover(|style| style.bg(p.control_hover))
                                 .child(titlebar_svg_icon("titlebar/pencil.svg", 13.0, p.muted))
@@ -1027,7 +1029,7 @@ impl GhostexGpuiApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(5.0))
+                            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                             .cursor_pointer()
                             .hover(|style| style.bg(p.control_hover))
                             .child(titlebar_svg_icon("titlebar/x.svg", 13.0, p.muted))
@@ -1045,7 +1047,7 @@ impl GhostexGpuiApp {
             .max_h(px(max_height))
             .flex()
             .flex_col()
-            .rounded(px(5.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             // CDXC:Theming 2026-11-20 (decision in helpers/chrome_palette.rs): lifted under
             // glass, not the near-black #161616.
             .bg(p.glass_lifted(p.raised))
@@ -1172,7 +1174,7 @@ impl GhostexGpuiApp {
             .pb(px(10.0))
             .pl(px(12.0))
             .pr(px(36.0))
-            .rounded(px(8.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL))
             // CDXC:Theming 2026-11-20 (decision in helpers/chrome_palette.rs): lifted under
             // glass, not the near-black #161616.
             .bg(p.glass_lifted(p.raised))
@@ -1183,7 +1185,7 @@ impl GhostexGpuiApp {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(px(8.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL))
                     .bg(color.opacity(0.04)),
             )
             .child(
@@ -1191,7 +1193,7 @@ impl GhostexGpuiApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::MEDIUM)
                     .line_height(px(11.0))
                     .child(
@@ -1213,7 +1215,9 @@ impl GhostexGpuiApp {
                     .max_h(px(12.0 * 1.4 * 2.0))
                     .overflow_hidden()
                     .text_color(p.text.opacity(0.9))
-                    .child(note.preview_text()),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        note.preview_text(),
+                    )),
             )
             .child(
                 div()
@@ -1225,7 +1229,7 @@ impl GhostexGpuiApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(5.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .cursor_pointer()
                     .child(titlebar_svg_icon(
                         "titlebar/x.svg",

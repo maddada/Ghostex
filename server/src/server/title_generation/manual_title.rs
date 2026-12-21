@@ -70,6 +70,16 @@ pub(crate) async fn handle_generate_session_title_http(
             },
         );
     }
+    if quick_tasks_off_here(&state.paths) {
+        return domain_error_response(
+            endpoint_path,
+            request_id,
+            DomainStateError {
+                code: "quickTasksOff",
+                message: QUICK_TASKS_OFF_MESSAGE.to_string(),
+            },
+        );
+    }
     let (generation_agent, generation_command) = manual_title_generator(&params);
     let attempt_id = Uuid::new_v4().to_string();
     {
@@ -232,12 +242,13 @@ pub(crate) async fn run_manual_session_title_generation_job(
     } else {
         (text, GXSERVER_FIRST_PROMPT_TITLE_SOURCE_MAX_LENGTH)
     };
-    let title = generate_first_prompt_session_title(
+    let title = generate_first_prompt_session_title_for_job(
         &state,
         Some(&project_path),
         &source_text,
         source_max_length,
         &session,
+        "Generate name",
     )
     .await
     .map_err(|_| ())?;

@@ -167,9 +167,24 @@ pub enum BrowserPageMetadataEvent {
     CopyFailed(&'static str),
     /// A right-click on the page, shown in Ghostex's own menu instead of CEF's.
     ContextMenuRequested(BrowserPageContextMenu),
+    /// Escape, pressed while the page had the keyboard. The page still gets it.
+    EscapePressed,
 }
 
 pub type BrowserPageMetadataHandler = StdRc<dyn Fn(BrowserPageMetadataEvent)>;
+
+/// Find in a page that has no page metadata handler (the Live page Catch up shows,
+/// app/native_chat/catch_up_page.rs), set after the browser is made (`CefBrowser::set_find_callbacks`).
+/// Both run inside CEF's message pump.
+#[derive(Clone)]
+pub struct BrowserFindCallbacks {
+    /// Ctrl+F while the page has the keyboard (Windows and Linux; macOS hands Cmd+F to the app).
+    pub requested: StdRc<dyn Fn()>,
+    /// What Chromium counted: matches, the selected one, and whether the count is final.
+    pub result: StdRc<dyn Fn(i32, i32, bool)>,
+}
+
+pub type BrowserFindSink = StdRc<RefCell<Option<BrowserFindCallbacks>>>;
 
 /*
 CDXC:Browser 2026-07-27:

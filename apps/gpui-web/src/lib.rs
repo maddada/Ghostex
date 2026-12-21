@@ -55,9 +55,13 @@ mod fold_motion;
 mod ghostty_vt;
 mod host_name;
 mod hotkey_label;
-/// The desktop's notification feed reads a bridge the browser build does not have; the bell stays hidden, so its state is always empty.
+/// The desktop's notification feed reads a bridge the browser build does not have; the bell stays hidden, so its state is always empty. Its count bubble and colours are also the extension mode buttons'.
 #[allow(dead_code)]
 mod notification_feed {
+    use gpui::{FontWeight, ParentElement as _, Styled as _, div, px, rgb};
+
+    use crate::{shared_settings, titlebar_background};
+
     include!(concat!(env!("OUT_DIR"), "/notification_feed.rs"));
 
     #[derive(Default)]
@@ -79,6 +83,7 @@ mod terminal_scrollbar_reveal;
 #[allow(dead_code)]
 mod terminal_wheel;
 mod ui_fonts;
+mod web_owner_keys;
 
 // Linux-only window identity on the desktop; a canvas has neither.
 fn gpui_platform_window_app_id() -> Option<String> {
@@ -121,14 +126,8 @@ pub fn run() -> Result<(), JsValue> {
 
     #[cfg(target_family = "wasm")]
     gpui_platform::web_init();
-    // CDXC:Settings 2026-10-08 SEE-ALSO: `?retention=on` (with `?a11y=off`, since GPUI Fast retains
-    // nothing while the accessibility mirror is on) turns on the desktop's Faster rendering for
-    // this page, so a retained frame can be tested in a browser (`app/view_retention.rs`).
-    gpui::set_default_view_retention(
-        web_sys::window()
-            .and_then(|window| window.location().search().ok())
-            .is_some_and(|search| search.contains("retention=on")),
-    );
+    // Every window draws in full, as on the desktop (Faster rendering was removed 2026-12-11).
+    gpui::set_default_view_retention(false);
     #[cfg(not(target_family = "wasm"))]
     let app = gpui_platform::application();
     #[cfg(target_family = "wasm")]
@@ -197,8 +196,17 @@ pub fn run() -> Result<(), JsValue> {
         // CDXC:WebGpui 2026-10-22 DECISION: The user asked for Noto Sans Arabic in the web build: a browser page has no system fonts and the Canvas fallback only covers emoji and CJK, so Arabic, Persian and Urdu text drew as boxes. Text shaping finds it as a fallback face for those letters; the desktop app keeps using the system's fonts. The OFL licence sits beside the file (`fonts/NotoSansArabic-OFL.txt`).
         let arabic_font =
             Cow::Borrowed(include_bytes!("../fonts/NotoSansArabic-Regular.ttf").as_slice());
+        // CDXC:WebGpui 2026-12-08 WHY: none of the bundled faces has U+2217 (`∗`), the mark before
+        // an agent session's placeholder title ("∗ Claude Session"), nor most of the dingbat
+        // asterisks and half-filled circles agents put before their terminal titles, so the page
+        // drew a missing-glyph box where the desktop draws the mark (Quick Access, the sidebar).
+        // A 4KB subset of Noto Sans Math (U+2217, U+22C5, U+25C7, U+25D0-25D3, U+25E6,
+        // U+2720-273F; `pyftsubset --no-hinting --layout-features=''`) is found as their fallback
+        // face. The OFL licence sits beside the file (`fonts/NotoSansMath-OFL.txt`).
+        let marks_font =
+            Cow::Borrowed(include_bytes!("../fonts/NotoSansMath-Marks.ttf").as_slice());
         cx.text_system()
-            .add_fonts(vec![emoji_font, mono_font, arabic_font])
+            .add_fonts(vec![emoji_font, mono_font, arabic_font, marks_font])
             .expect("Failed to load fonts");
         cx.text_system()
             .add_fonts(platform_fonts())

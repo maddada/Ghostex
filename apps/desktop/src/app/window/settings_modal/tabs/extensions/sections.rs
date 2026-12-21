@@ -15,7 +15,7 @@ use super::super::super::store::{SettingsValues, post_store_message};
 use super::ExtensionsTab;
 use super::cards::{
     EXTENSION_LIST_COLUMNS, GridCardSpec, GridCell, add_view_card, card_grid, card_group,
-    card_option_row, card_status, empty_state, extension_icon_tile, grid_card, tabler_tile,
+    card_status, empty_state, extension_icon_tile, grid_card, tabler_tile,
 };
 use super::data::{
     InstalledExtension, OfficialExtension, custom_views, extension_view_scope_key, filter_store,
@@ -318,7 +318,7 @@ impl ExtensionsTab {
                 ),
                 super::page_tabs::PageTab::PanelsMenus => (
                     "",
-                    "Buttons in the work area header and entries in the sidebar's menu.",
+                    "Buttons in the work area header and entries in the sidebar's and the rail's menus.",
                 ),
                 super::page_tabs::PageTab::Experimental => {
                     ("", "Early features. Each one is off until you turn it on.")
@@ -585,6 +585,7 @@ impl ExtensionsTab {
         if let Some(error) = self.browser.error.clone() {
             children.push(error_banner(p, error));
         }
+        children.extend(self.render_download_failure(p, cx));
         if self.browser.loading && self.browser.catalog.is_none() {
             children.push(empty_state(
                 p,
@@ -756,39 +757,7 @@ impl ExtensionsTab {
                 cx,
             )
         };
-        let extra = extension
-            .placements()
-            .iter()
-            .any(|placement| placement == "chat-bar")
-            .then(|| {
-                let id = id.clone();
-                card_option_row(
-                    p,
-                    "Open automatically in sessions",
-                    small_switch_control(
-                        p,
-                        SharedString::from(format!("installed-{id}-autoopen")),
-                        "Open automatically in sessions",
-                        extension.chat_bar_auto_open(),
-                        pending,
-                        None,
-                        move |page: &mut Self, next, _window, cx| {
-                            page.set_extension_state(
-                                id.clone(),
-                                json!({ "chatBarAutoOpen": next }),
-                                cx,
-                            )
-                        },
-                        cx,
-                    ),
-                )
-            });
-        // A card with its chat-bar option has two switches: only the switches toggle.
-        let (control, toggle) = if extra.is_some() {
-            (control.into_any_element(), None)
-        } else {
-            control.into_row_parts()
-        };
+        let (control, toggle) = control.into_row_parts();
         let editing = self
             .scope_editor
             .as_ref()
@@ -801,17 +770,23 @@ impl ExtensionsTab {
             .catalog_entry(&id)
             .map(super::data::CatalogEntry::version)
             .filter(|version| update_available(version, &extension.version()));
+        let is_new = self
+            .browser
+            .catalog_entry(&id)
+            .is_some_and(super::data::CatalogEntry::is_new);
         grid_card(
             p,
             GridCardSpec {
-                badge: update_to.map(|version| SharedString::from(format!("Update to v{version}"))),
+                badge: update_to
+                    .map(|version| SharedString::from(format!("Update to v{version}")))
+                    .or_else(|| is_new.then(|| SharedString::from("New"))),
                 id: SharedString::from(format!("installed-{id}")),
                 icon: extension_icon_tile(p, icon_bytes, has_source, false),
                 control: Some(control.into_any_element()),
                 leading: None,
                 title: title.into(),
                 description: extension.description().into(),
-                extra,
+                extra: None,
                 scope_summary: self.describe_scope(&key, cx),
                 meta: [
                     extension.author(),
@@ -841,7 +816,7 @@ impl ExtensionsTab {
     }
 
     /// `StoreExtensionCard`.
-    fn store_card(
+    pub(super) fn store_card(
         &mut self,
         p: &SettingsPalette,
         entry: &super::data::CatalogEntry,
@@ -874,6 +849,8 @@ impl ExtensionsTab {
                 },
             ),
             None => {
+                // Its page has the reason and the button that installs the browser again.
+                let blocked = self.install_needs_removed_browser(&name, cx);
                 let name = name.clone();
                 settings_sized_button(
                     p,
@@ -887,8 +864,12 @@ impl ExtensionsTab {
                     None,
                     SizedButtonVariant::Outline,
                     SizedButtonSize::Xs,
-                    installing,
-                    None,
+                    installing || blocked,
+                    blocked.then(|| {
+                        SharedString::from(ghostex_i18n::tr(
+                            super::data::NEEDS_BUILT_IN_BROWSER_REASON,
+                        ))
+                    }),
                     move |page: &mut Self, window, cx| page.open_consent(name.clone(), window, cx),
                     cx,
                 )
@@ -900,7 +881,7 @@ impl ExtensionsTab {
         grid_card(
             p,
             GridCardSpec {
-                badge: None,
+                badge: entry.is_new().then(|| SharedString::from("New")),
                 id: SharedString::from(format!("store-{name}")),
                 icon: extension_icon_tile(p, icon_bytes, has_source, false),
                 control: Some(control.into_any_element()),
@@ -1245,7 +1226,7 @@ pub(crate) fn error_banner(p: &SettingsPalette, error: String) -> AnyElement {
         .text_size(px(13.0))
         .line_height(px(18.57))
         .text_color(hsla(p.destructive))
-        .child(error)
+        .child(crate::app::screenshot_mode::masked_string(error))
         .into_any_element()
 }
 

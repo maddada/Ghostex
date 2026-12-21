@@ -38,8 +38,9 @@ const MATH_SCALE: f32 = 1.21;
 /// The most formulas remembered before the memory starts over.
 const REMEMBERED: usize = 1024;
 
-/// What a formula node carries: its LaTeX without the dollar signs.
-struct MathSource(String);
+/// What a formula node carries: its LaTeX without the dollar signs, and the real LaTeX Copy LaTeX
+/// takes while Broadcast mode masked it.
+struct MathSource(String, Option<String>);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
@@ -94,6 +95,8 @@ struct MathPlugin {
     /// The answer's text size in logical pixels, which a formula on its own line is set from.
     text_size: f32,
     scale: f32,
+    /// The text view's real twin while Broadcast mode masked it (`extensions`).
+    real: Option<gpui::SharedString>,
 }
 
 impl MarkdownPlugin for MathPlugin {
@@ -130,8 +133,17 @@ impl MarkdownPlugin for MathPlugin {
         if latex.is_empty() {
             return None;
         }
+        // The same characters of the twin, by position (gx-chat-core `transcript::real_selection`).
+        let copy = self.real.as_ref().and_then(|real| {
+            let start = node.position()?.start.offset + source.find(latex)?;
+            ghostex_gx_chat_core::transcript::real_selection::real_range(
+                cx.source(),
+                real,
+                start..start + latex.len(),
+            )
+        });
         Some(
-            MarkdownNode::new(self.name().to_owned(), MathSource(latex.to_owned()))
+            MarkdownNode::new(self.name().to_owned(), MathSource(latex.to_owned(), copy))
                 .text(source.to_owned())
                 .markdown(source.to_owned()),
         )
@@ -143,6 +155,9 @@ impl MarkdownPlugin for MathPlugin {
             .data::<MathSource>()
             .map(|source| source.0.clone())
             .unwrap_or_default();
+        let real = node
+            .data::<MathSource>()
+            .and_then(|source| source.1.clone());
         let typeset = formula(
             &latex,
             true,
@@ -161,7 +176,7 @@ impl MarkdownPlugin for MathPlugin {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         latex.hash(&mut hash);
         let id = hash.finish();
-        let copied = latex.clone();
+        let copied = real.unwrap_or_else(|| latex.clone());
         let hover = self.border;
         // The card a fenced code block sits in (`markdown_style::text_style`): the code fill, the
         // chat's border, 12px corners, and a header row with its label and Copy
@@ -208,8 +223,7 @@ impl MarkdownPlugin for MathPlugin {
                             .chat_cursor_pointer()
                             .hover(move |style| style.bg(hover.opacity(0.7)))
                             .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new("Copy LaTeX")
-                                    .build(window, cx)
+                                crate::app::screenshot_mode::tooltip("Copy LaTeX").build(window, cx)
                             })
                             .child(
                                 svg()
@@ -269,19 +283,86 @@ impl MarkdownPlugin for MathPlugin {
 }
 
 /// The maths plugins for an answer's text view, drawing formulas in `color` at `text_size`
-/// (unscaled) logical pixels.
-pub(super) fn extensions(color: Hsla, text_size: f32, p: &ChatAppearance) -> MarkdownExtensions {
+/// (unscaled) logical pixels. Cached per appearance key so scrolling past messages containing
+/// multiple `$` characters reuses the `Arc`-backed plugin list instead of reallocating per frame.
+///
+/// `real` is the text view's real twin while Broadcast mode masked it; such a view gets plugins of
+/// its own (not cached), whose Copy LaTeX copies the real formula.
+pub(super) fn extensions(
+    color: Hsla,
+    text_size: f32,
+    p: &ChatAppearance,
+    real: Option<gpui::SharedString>,
+) -> MarkdownExtensions {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct ExtKey {
+        color: [u32; 4],
+        muted: [u32; 4],
+        border: [u32; 4],
+        fill: [u32; 4],
+        text_size: u32,
+        scale: u32,
+    }
+    fn bits(c: Hsla) -> [u32; 4] {
+        [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()]
+    }
+    let fill = super::markdown_style::fenced_code_fill(p);
+    let key = ExtKey {
+        color: bits(color),
+        muted: bits(p.muted),
+        border: bits(p.border),
+        fill: bits(fill),
+        text_size: text_size.to_bits(),
+        scale: p.scale.to_bits(),
+    };
+    thread_local! {
+        static CACHE: std::cell::RefCell<Vec<(ExtKey, MarkdownExtensions)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let fill_for = fill;
+    if let Some(real) = real {
+        let plugin = |display| MathPlugin {
+            display,
+            color,
+            muted: p.muted,
+            border: p.border,
+            fill: fill_for,
+            text_size: text_size * p.scale,
+            scale: p.scale,
+            real: Some(real.clone()),
+        };
+        return MarkdownExtensions::default()
+            .parser_revision(PARSER_REVISION)
+            .plugin(plugin(true))
+            .plugin(plugin(false));
+    }
+    if let Some(hit) = CACHE.with_borrow(|cache| {
+        cache
+            .iter()
+            .find(|(cached, _)| *cached == key)
+            .map(|(_, ext)| ext.clone())
+    }) {
+        return hit;
+    }
     let plugin = |display| MathPlugin {
         display,
         color,
         muted: p.muted,
         border: p.border,
-        fill: super::markdown_style::fenced_code_fill(p),
+        fill,
         text_size: text_size * p.scale,
         scale: p.scale,
+        real: None,
     };
-    MarkdownExtensions::default()
+    let built = MarkdownExtensions::default()
         .parser_revision(PARSER_REVISION)
         .plugin(plugin(true))
-        .plugin(plugin(false))
+        .plugin(plugin(false));
+    CACHE.with_borrow_mut(|cache| {
+        if cache.len() >= 16 {
+            cache.remove(0);
+        }
+        cache.push((key, built.clone()));
+    });
+    built
 }

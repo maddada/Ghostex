@@ -365,7 +365,14 @@ impl NativeChatView {
         let collapsible = card["scriptCollapsible"] == true;
         let expanded = !collapsible || self.expanded.contains(&key);
         let lines = card["scriptPreviewLines"].as_u64().unwrap_or(6) as f32;
-        let block = self.markdown(key.clone(), markdown, &Value::Null, p, cx);
+        let block = self.markdown_real(
+            key.clone(),
+            markdown,
+            card["realScriptMarkdown"].as_str(),
+            &Value::Null,
+            p,
+            cx,
+        );
         let clipped = div()
             .min_w_0()
             .when(!expanded, |clip| {

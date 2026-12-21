@@ -278,7 +278,7 @@ fn terminal_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g.search.subsection_visible("terminal", g.power_visible) {
+    if !g.search.subsection_visible("terminal") {
         return None;
     }
     let s = "terminal";
@@ -334,7 +334,8 @@ fn terminal_section(
                 "windowsWslDistribution",
                 "WSL distribution",
                 "Leave blank to use an initialized WSL2 distribution, or enter its exact name from wsl.exe --list --verbose.",
-            );
+            )
+            .dependent();
             let value = g.values.string("windowsWslDistribution");
             rows.push(text_field(
                 page,
@@ -404,6 +405,7 @@ fn terminal_section(
                     "Terminal width (%)",
                     "The centered terminal body's width. 100% uses the whole pane; panes 1070px wide or narrower always stay full-width.",
                 )
+                .dependent()
                 .modified(
                     g.values.is_modified("terminalViewWidthPercent")
                         || g.values.is_modified("terminalViewWidthMode"),
@@ -590,10 +592,7 @@ fn behavior_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g
-        .search
-        .subsection_visible("terminalBehavior", g.power_visible)
-    {
+    if !g.search.subsection_visible("terminalBehavior") {
         return None;
     }
     let s = "terminalBehavior";
@@ -691,10 +690,7 @@ fn scrolling_section(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
-    if !g
-        .search
-        .subsection_visible("terminalScrolling", g.power_visible)
-    {
+    if !g.search.subsection_visible("terminalScrolling") {
         return None;
     }
     let s = "terminalScrolling";

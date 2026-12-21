@@ -60,7 +60,7 @@ fn a_long_transcript_refreshes_without_rebuilding_what_is_settled() {
     state.session.agent = export["agent"].as_str().map(str::to_string);
     state.messages.composed = shared(&rows);
     state.messages.list = shared(&rows);
-    state.transcript_view.session_directory = directory(0);
+    state.transcript_view.session_directory = std::sync::Arc::new(directory(0));
     state.transcript_view.session_directory_revision = 1;
     let context = ChatContext {
         now_ms: 1_800_000_000_000.0,
@@ -91,7 +91,7 @@ fn a_long_transcript_refreshes_without_rebuilding_what_is_settled() {
     let mut renamed = 0;
     let resettled = timed("refresh after a session rename (settled afresh)", 5, || {
         renamed += 1;
-        state.transcript_view.session_directory = directory(renamed);
+        state.transcript_view.session_directory = std::sync::Arc::new(directory(renamed));
         state.transcript_view.session_directory_revision += 1;
         refresh(&mut state);
     });
@@ -105,7 +105,7 @@ fn a_long_transcript_refreshes_without_rebuilding_what_is_settled() {
         if !KnownSession::same_names(&state.transcript_view.session_directory, &sessions) {
             state.transcript_view.session_directory_revision += 1;
         }
-        state.transcript_view.session_directory = sessions;
+        state.transcript_view.session_directory = std::sync::Arc::new(sessions);
         refresh(&mut state);
     });
 
@@ -115,7 +115,7 @@ fn a_long_transcript_refreshes_without_rebuilding_what_is_settled() {
     for session in twins.iter_mut().step_by(3) {
         session.title = "Claude Session".into();
     }
-    state.transcript_view.session_directory = twins.clone();
+    state.transcript_view.session_directory = std::sync::Arc::new(twins.clone());
     state.transcript_view.session_directory_revision += 1;
     refresh(&mut state);
     let mut bumps = 0;
@@ -125,7 +125,7 @@ fn a_long_transcript_refreshes_without_rebuilding_what_is_settled() {
             state.transcript_view.session_directory_revision += 1;
             bumps += 1;
         }
-        state.transcript_view.session_directory = twins.clone();
+        state.transcript_view.session_directory = std::sync::Arc::new(twins.clone());
         refresh(&mut state);
     });
     assert_eq!(

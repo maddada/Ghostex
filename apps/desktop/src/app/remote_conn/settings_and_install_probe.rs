@@ -103,11 +103,37 @@ impl GhostexGpuiApp {
                 }
             }
         }
+        crate::app::screenshot_mode::settle_auto_marker(
+            &previous_settings_object,
+            &mut settings_object,
+            source,
+        );
+        // The agent of Ghostex's own prompts goes along with a new Default agent, whoever saves it
+        // (Settings, `ghostex settings`, settings sync, the phone).
+        if ghostex_settings_catalog::default_agent::carry_prompt_agent(
+            &previous_settings_object,
+            &mut settings_object,
+            crate::app::gx_store::read_primary_agent_launcher_id().as_deref(),
+        ) {
+            crate::app::settings_modal_lifecycle::clear_prompt_agent_overrides(cx);
+        }
+        let broadcast_turned_on =
+            crate::app::screenshot_mode::turned_on(&previous_settings_object, &settings_object);
+        let broadcast_changed = previous_settings_object
+            .get(crate::app::screenshot_mode::SCREENSHOT_MODE_KEY)
+            != settings_object.get(crate::app::screenshot_mode::SCREENSHOT_MODE_KEY);
         let Ok(write_result) =
             shared_settings::write_shared_sidebar_settings_object(settings_object)
         else {
             return;
         };
+        if broadcast_turned_on {
+            self.show_broadcast_mode_on_toast(cx);
+        }
+        if broadcast_changed {
+            // Open chats mask or unmask at once, not on their next settings check (gx_chat/world.rs).
+            crate::app::gx_chat::nudge_settings();
+        }
         #[cfg(not(ghostex_web))]
         if source == "settings:control" {
             let effective_native = |obj: &serde_json::Map<String, serde_json::Value>,
@@ -187,6 +213,12 @@ impl GhostexGpuiApp {
             write_result.snapshot.object(),
             cx,
         );
+        #[cfg(not(ghostex_web))]
+        self.sync_gpui_removed_remote_machine_pairs_after_settings_save(
+            &previous_settings_object,
+            write_result.snapshot.object(),
+            cx,
+        );
         self.sync_gpui_disabled_remote_machine_connections_after_settings_save(
             write_result.snapshot.object(),
             cx,
@@ -261,6 +293,14 @@ impl GhostexGpuiApp {
         for (key, value) in patch_object {
             merged_settings.insert(key.clone(), value.clone());
         }
+        crate::app::screenshot_mode::clear_auto_marker_for_patch(
+            patch_object,
+            &mut merged_settings,
+            message
+                .get("source")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default(),
+        );
         let merged_message = serde_json::json!({
             "settings": merged_settings,
             "source": message.get("source").cloned().unwrap_or(serde_json::Value::Null),
@@ -337,7 +377,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "SSH password not saved",
-                "The remote machine changed before GPUI could update its saved password.",
+                "Enter the password again.",
                 cx,
             );
             return;
@@ -430,7 +470,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 gpui_remote_machine_password_failure_title(has_password),
-                "The remote machine changed before GPUI could update its saved password.",
+                "Enter the password again.",
                 cx,
             );
             return;
@@ -470,7 +510,11 @@ impl GhostexGpuiApp {
                 || self
                     .remote_machine_connect_states
                     .get(remote_machine_id.as_str())
-                    .is_some_and(|state| state == "authFailed" || state == "connecting"))
+                    .is_some_and(|state| state == "authFailed" || state == "connecting")
+                || self
+                    .gx_store
+                    .remote_reconnect
+                    .is_in_flight(remote_machine_id.as_str()))
         {
             self.remote_reconnect_from_sidebar(&remote_machine_id, cx);
         }

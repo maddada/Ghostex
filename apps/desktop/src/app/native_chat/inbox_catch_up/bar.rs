@@ -1,0 +1,295 @@
+use super::*;
+
+impl NativeChatView {
+    /// The bar at the card's bottom, in the same place on every card: Later, Snooze and Not
+    /// needed (an ask's) on the left; the card's own next step on the right (Read, an
+    /// ask's answers, Go to the asks, Back to the chat).
+    pub(super) fn catch_up_bar(
+        &mut self,
+        value: &Value,
+        phase: &str,
+        has_page: bool,
+        foot: Option<(Vec<AnyElement>, Vec<AnyElement>)>,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let fills = p.neutral_button_fills();
+        let mut left: Vec<AnyElement> = Vec::new();
+        let mut right: Vec<AnyElement> = Vec::new();
+        let (foot_lead, foot_buttons) = foot.unwrap_or_default();
+        match phase {
+            "status" => {
+                let card = value["card"].clone();
+                left.push(key_button(
+                    "inbox-catch-up-later",
+                    &text(&card, "laterLabel"),
+                    "Keep it in your Inbox for later",
+                    &bound_key("catchUpLater"),
+                    true,
+                    card["later"].clone(),
+                    fills,
+                    p,
+                    cx,
+                ));
+                // A to-do style status: its link, Details and Reply, then Read (its Seen).
+                right.extend(foot_lead);
+                right.extend(foot_buttons);
+                if let Some(reply) = self.catch_up_reply_button(&card["row"], fills, p, cx) {
+                    right.push(reply);
+                }
+                right.push(key_button(
+                    "inbox-catch-up-read",
+                    &text(&card, "readLabel"),
+                    "Mark it read and go on",
+                    &bound_key("catchUpRead"),
+                    false,
+                    card["read"].clone(),
+                    fills,
+                    p,
+                    cx,
+                ));
+            }
+            "ask" => {
+                let ask = value["ask"].clone();
+                let key = text(&ask, "key");
+                let snoozing = self.board.catch_up_snooze.as_deref() == Some(key.as_str());
+                if snoozing {
+                    left.push(quiet_text(&format!("Snooze for"), p));
+                    for (index, length) in ask["snooze"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let command = length["command"].clone();
+                        left.push(
+                            plain_button(
+                                ("inbox-catch-up-snooze-length", index),
+                                &text(&length, "label"),
+                                fills,
+                                p,
+                            )
+                            .with_tip(&format!("Bring it back in {}", text(&length, "label")))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.board.catch_up_snooze = None;
+                                this.invoke(command.clone(), cx);
+                            }))
+                            .into_any_element(),
+                        );
+                    }
+                    left.push(
+                        quiet_button("inbox-catch-up-snooze-cancel", "Cancel", p)
+                            .with_tip("Don't snooze it")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.board.catch_up_snooze = None;
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    );
+                } else {
+                    left.push(key_button(
+                        "inbox-catch-up-ask-later",
+                        &text(&ask["later"], "label"),
+                        if ask["gone"].is_object() {
+                            "Go on to the next one"
+                        } else {
+                            "Skip it; it stays in your Inbox"
+                        },
+                        &bound_key("catchUpLater"),
+                        true,
+                        ask["later"]["command"].clone(),
+                        fills,
+                        p,
+                        cx,
+                    ));
+                    if ask["snooze"].is_array() {
+                        let snooze_key = key.clone();
+                        left.push(
+                            plain_button("inbox-catch-up-snooze", "Snooze", fills, p)
+                                .with_tip_key("Hide it, then bring it back later", "inboxSnooze")
+                                .child(
+                                    svg()
+                                        .path("titlebar/chevron-down.svg")
+                                        .size(px(12.0 * s))
+                                        .text_color(p.card_muted),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.board.catch_up_snooze = Some(snooze_key.clone());
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                    if ask["dismiss"].is_object() {
+                        let command = ask["dismiss"]["command"].clone();
+                        let label = text(&ask["dismiss"], "label");
+                        left.push(
+                            plain_button("inbox-catch-up-dismiss", &label, fills, p)
+                                .with_tip(dismiss_tip(&label))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.invoke(command.clone(), cx)
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                    if ask["gone"].is_object() {
+                        // Its page was taken back: Next (the left key) moves on.
+                    } else if has_page {
+                        right.push(quiet_text("Answer on the page to move on", p));
+                    } else if foot_buttons.is_empty() && ask["row"]["needs"] == true {
+                        right.push(quiet_text(
+                            "Press \u{21b5} to answer it in its own window",
+                            p,
+                        ));
+                    }
+                    // Its floating card's foot: item pills, threads and a link, then its answers
+                    // (Seen, Done, Approve, a decision's choices) and Details.
+                    right.extend(foot_lead);
+                    right.extend(foot_buttons);
+                    if let Some(reply) = self.catch_up_reply_button(&ask["row"], fills, p, cx) {
+                        right.push(reply);
+                    }
+                }
+            }
+            "pause" => {
+                let pause = &value["pause"];
+                let stop = pause["stop"]["command"].clone();
+                left.push(
+                    quiet_button("inbox-catch-up-stop", &text(&pause["stop"], "label"), p)
+                        .with_tip("Close; the asks stay in your Inbox")
+                        .on_click(cx.listener(move |this, _, _, cx| this.invoke(stop.clone(), cx)))
+                        .into_any_element(),
+                );
+                right.push(key_button(
+                    "inbox-catch-up-go",
+                    &text(&pause["go"], "label"),
+                    "Go on to the questions",
+                    &bound_key("catchUpRead"),
+                    false,
+                    pause["go"]["command"].clone(),
+                    fills,
+                    p,
+                    cx,
+                ));
+            }
+            _ => {
+                let end = &value["end"];
+                right.push(key_button(
+                    "inbox-catch-up-back",
+                    &text(&end["back"], "label"),
+                    "Close Catch up",
+                    "\u{21b5}",
+                    false,
+                    end["back"]["command"].clone(),
+                    fills,
+                    p,
+                    cx,
+                ));
+            }
+        }
+        div()
+            .id("inbox-catch-up-bar")
+            .relative()
+            .child(crate::app::element::page_cover())
+            .w_full()
+            .flex_shrink_0()
+            .min_h(px(52.0 * s))
+            .flex()
+            .items_center()
+            .gap(px(8.0 * s))
+            .px(px(14.0 * s))
+            .py(px(10.0 * s))
+            .border_t_1()
+            .border_color(p.composer_border)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0 * s))
+                    .children(left),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .items_center()
+                    .gap(px(8.0 * s))
+                    .children(right),
+            )
+            .into_any_element()
+    }
+
+    /// CDXC:Coordinators 2026-12-10 DECISION:
+    /// User (W281 follow-up, #1553): a Reply button in Catch up next to Done, "behaving like the Inbox reply arrow (including the \"Reply in the chat\" setting from #771)", so replying needs no Pop out first. It is the bar's last button on an ask whose row can be replied to: the reply box at the press, or with Reply in the chat on, the reply goes into the chat box and Catch up closes so the chat box can be typed in (the row's floating panel steps aside the same way). Once replied it shows the words sent and takes no second reply, as the row's arrow does. The phone matches (InboxCatchUp.tsx).
+    fn catch_up_reply_button(
+        &self,
+        row: &Value,
+        fills: super::super::appearance::ChatButtonFills,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let reply = row["reply"].clone();
+        if !reply.is_object() {
+            return None;
+        }
+        let s = p.scale;
+        let replied = text(row, "replied");
+        let answer = Self::reply_answer(&reply, &replied, false);
+        let picked = answer["picked"] == true;
+        let label = if picked {
+            format!("Replied: {}", text(&answer, "label"))
+        } else {
+            "Reply".to_string()
+        };
+        let in_chat = self.snapshot["inboxReplyInChat"] == true;
+        let close = self.inbox_catch_up()["close"].clone();
+        Some(
+            plain_button("inbox-catch-up-reply", &label, fills, p)
+                .child(
+                    svg()
+                        .path(if picked {
+                            "titlebar/check.svg"
+                        } else {
+                            "titlebar/arrow-back-up.svg"
+                        })
+                        .size(px(13.0 * s))
+                        .flex_shrink_0()
+                        .text_color(p.card_muted),
+                )
+                .when(picked, |button| button.opacity(0.6))
+                .with_tip_key(
+                    if picked {
+                        "Already replied"
+                    } else if in_chat {
+                        "Reply in the chat box"
+                    } else {
+                        "Write a reply and send it"
+                    },
+                    "catchUpReply",
+                )
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        if picked {
+                            return;
+                        }
+                        let at = event.position();
+                        let command = json!({
+                            "question": reply.clone(),
+                            "at": [f32::from(at.x), f32::from(at.y)],
+                        });
+                        if this.snapshot["inboxReplyInChat"] == true {
+                            this.invoke(close.clone(), cx);
+                        }
+                        this.open_row_reply(&command, window, cx);
+                    }),
+                )
+                .into_any_element(),
+        )
+    }
+}

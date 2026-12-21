@@ -123,6 +123,9 @@ impl GhostexGpuiApp {
                 self.titlebar_git_popup_content_height() + self.header_menu_unpin_rows_height(kind)
             }
             GpuiTitlebarPopupKind::HeaderMore => self.header_more_popup_content_height(),
+            GpuiTitlebarPopupKind::Broadcast => {
+                super::broadcast_menu::titlebar_broadcast_popup_content_height()
+            }
             GpuiTitlebarPopupKind::Help => super::help_menu::titlebar_help_popup_content_height(),
             GpuiTitlebarPopupKind::Updates => {
                 super::updates_menu::titlebar_updates_popup_content_height(

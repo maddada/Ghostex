@@ -2,11 +2,28 @@ use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, canvas, div, px, svg,
 };
 use serde_json::Value;
 use std::{cell::Cell, rc::Rc};
+
+// The model and its suffix shrink separately. Measure their own text boxes after layout so
+// a narrow composer still reveals the full name, even when the pill is below its width cap.
+fn measure_pill_text(text: String, scale: f32, fits: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            let run = window.text_style().to_run(text.len());
+            let line = window
+                .text_system()
+                .shape_line(text.into(), px(13.0 * scale), &[run], None);
+            fits.set(line.width <= bounds.size.width);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset(px(0.0))
+}
 
 fn pill(
     kind: &'static str,
@@ -21,7 +38,16 @@ fn pill(
     let bounds = store.unwrap_or_else(|| Rc::new(Cell::new(gpui::Bounds::default())));
     let measured = bounds.clone();
     let scale = appearance.scale;
-    let loading = label.is_empty();
+    // The merged pill: the picker's own label, then its reasoning and context window, muted.
+    // Resolve `display` before `loading` so a concrete `modelMenu.pill.label` renders immediately
+    // instead of drawing the gray skeleton while `optionLabels.model` is still catching up
+    // (matching `option_pills_width` below).
+    let merged = kind == "model" && values["modelMenu"].is_object();
+    let display = values["modelMenu"]["pill"]["label"]
+        .as_str()
+        .filter(|value| merged && !value.is_empty())
+        .unwrap_or(label);
+    let loading = display.is_empty();
     let icon_only = kind == "mode";
     // CDXC:SessionChat 2026-10-27 WHY: Codex's permission mode can stay unknown until its next turn (a `/clear` wipes the line that named it), so an unread mode still opens the Mode menu, whose rows are known, instead of waiting on a reading that may not come.
     let title = if loading && kind == "mode" {
@@ -30,7 +56,7 @@ fn pill(
         format!("Reading {}…", kind)
     } else {
         format!(
-            "{}: {label}",
+            "{}: {display}",
             match kind {
                 "model" => "Model",
                 "mode" => "Mode",
@@ -44,9 +70,9 @@ fn pill(
         values["modelMenu"]["pill"]["tooltip"]
             .as_str()
             .filter(|_| merged_menu(values))
-            .unwrap_or(label)
+            .unwrap_or(display)
     } else {
-        label
+        display
     };
     let tooltip = if !loading && kind != "mode" {
         let shortcut = crate::app::hotkeys::gpui_configured_hotkey_label("openModelPicker");
@@ -68,13 +94,6 @@ fn pill(
     // CDXC:SessionChat 2026-10-18 WHY: The pill shows the full model name and lets its width cap
     // cut it, instead of the core's 20-character `modelDisplay`, which cut names short with the
     // row half empty.
-    let display = label;
-    // The merged pill: the picker's own label, then its reasoning and context window, muted.
-    let merged = kind == "model" && values["modelMenu"].is_object();
-    let display = values["modelMenu"]["pill"]["label"]
-        .as_str()
-        .filter(|_| merged)
-        .unwrap_or(display);
     let suffix = values["modelMenu"]["pill"]["suffix"]
         .as_str()
         .filter(|_| merged && !loading)
@@ -84,6 +103,12 @@ fn pill(
         .filter(|_| kind == "model" && !loading)
         .map(str::to_owned);
     let signed_out = sign_in_note.is_some();
+    let name_fits = Rc::new(Cell::new(false));
+    let suffix_fits = Rc::new(Cell::new(false));
+    let name_box = name_fits.clone();
+    let suffix_box = suffix_fits.clone();
+    let shown = display.to_owned();
+    let extra = suffix.clone().unwrap_or_default();
     let mut item = div()
         .id(format!("chat-{kind}-picker"))
         .group(format!("chat-{kind}-picker"))
@@ -107,16 +132,29 @@ fn pill(
         // React's ghost Button carried `aria-expanded:bg-muted`, so an open menu keeps its pill lit.
         .when(open, |item| item.bg(appearance.border))
         .hover(|style| style.bg(appearance.border))
-        .tooltip(move |window, cx| match &sign_in_note {
-            // The account is signed out on the session's computer (Q4198 A): the pill's own
-            // line, then why sending won't work, on the sidebar's small card.
-            Some(note) => crate::app::native_sidebar::tooltips::compact_card_tooltip(
-                format!("{tooltip}\n{note}"),
-                260.0,
-                window,
-                cx,
-            ),
-            None => gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx),
+        .tooltip(move |window, cx| {
+            use crate::app::window::native_modal_kit::{button_detail, button_tooltip};
+            let visible = if name_fits.get() { shown.as_str() } else { "" };
+            let visible = if suffix_fits.get() && !visible.is_empty() {
+                format!("{visible} · {extra}")
+            } else {
+                visible.to_owned()
+            };
+            if let Some(note) = &sign_in_note {
+                let detail = button_detail(&visible, &tooltip);
+                let message = if detail.is_empty() {
+                    note.clone()
+                } else {
+                    format!("{detail}\n{note}")
+                };
+                return crate::app::native_sidebar::tooltips::compact_card_tooltip(
+                    message, 260.0, window, cx,
+                );
+            }
+            match button_tooltip(&visible, &tooltip, "") {
+                Some(tip) => tip(window, cx),
+                None => cx.new(|_| gpui::Empty).into(),
+            }
         });
     if kind == "model"
         && let Some(icon) = values["agentIcon"].as_str()
@@ -171,7 +209,9 @@ fn pill(
                     div()
                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_size(px(9.9 * scale))
+                        .text_size(px(
+                            crate::app::window::native_modal_kit::UI_TEXT_MARK * scale
+                        ))
                         .line_height(px(9.9 * scale))
                         .text_color(if icon == "codex" {
                             gpui::Hsla::from(gpui::rgb(0x7db8fb))
@@ -233,7 +273,14 @@ fn pill(
     } else {
         item = item
             .when(!loading, |item| {
-                item.child(div().min_w_0().text_ellipsis().child(display.to_owned()))
+                item.child(
+                    div()
+                        .relative()
+                        .min_w_0()
+                        .text_ellipsis()
+                        .child(display.to_owned())
+                        .child(measure_pill_text(display.to_owned(), scale, name_box)),
+                )
             })
             .when_some(suffix, |item, suffix| {
                 item.child(
@@ -242,6 +289,8 @@ fn pill(
                         .flex_shrink(1000.0)
                         .text_ellipsis()
                         .text_color(appearance.muted.opacity(0.8))
+                        .relative()
+                        .child(measure_pill_text(suffix.clone(), scale, suffix_box))
                         .child(suffix),
                 )
             })
@@ -545,7 +594,7 @@ fn agent_chip(name: &str, icon: Option<&str>, appearance: &ChatAppearance) -> An
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(9.0 * scale))
+                .text_size(px(11.0 * scale))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(gpui::rgb(0x111111))
                 .child(name.chars().take(1).collect::<String>()),

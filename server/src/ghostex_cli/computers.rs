@@ -16,6 +16,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         return Ok(());
     }
     match args.first().map(String::as_str) {
+        Some("check") => return super::device_checks::run(&args[1..]),
         Some("add") => return super::server_links_cli::add(&args[1..]),
         Some("remove") => return super::server_links_cli::remove(&args[1..]),
         Some("access") => return super::server_links_cli::access(&args[1..]),
@@ -24,9 +25,11 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     let json = args.iter().any(|arg| arg == "--json");
     let local = super::rpc::resolve_local_gxserver_target()?;
     let computers = connected_computers(&local);
+    let (this_name, this_server_id) = this_computer(&local);
     if json {
         super::output::print_json(&json!({
             "ok": true,
+            "thisComputer": { "name": this_name, "serverId": this_server_id },
             "computers": computers
                 .iter()
                 .map(|computer| json!({
@@ -39,9 +42,13 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         }));
         return Ok(());
     }
+    println!(
+        "This computer: {this_name} ({})\n",
+        this_server_id.as_deref().unwrap_or("server id unknown")
+    );
     if computers.is_empty() {
         println!(
-            "No computer is connected to this one. Open Settings > Remote > Remote machines (`ghostex settings open --tab remote`) so the user can connect one."
+            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect one."
         );
         return Ok(());
     }
@@ -69,11 +76,17 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
 }
 
 const HELP: &str = "Usage: ghostex computers [--json]
+       ghostex computers check [--json]
        ghostex computers add <code>
        ghostex computers remove <name> [--force]
        ghostex computers access <name> on|off
 
-Lists the computers this one is connected to (Settings > Remote > Remote machines on either
+Check reads local services and paired devices and tests active agent links from here.
+A live channel can read the session list and exchange a temporary diagnostic message.
+It never starts a model, writes to a chat or changes a connection.
+
+Names this computer and its server id (the start of its session refs), then lists the computers
+this one is connected to (Settings > Devices > Saved computers on either
 computer, while the desktop app keeps the connection, or a server link). Agents on this computer
 can start, message and read sessions on each one, and its agents can do the same here, unless its
 Agent access switch is off.
@@ -84,10 +97,10 @@ your own terminal. You approve in Ghostex or on your phone, once for each comput
 other's agents in; when the Ghostex app you approve the first one in owns both computers, that one
 Approve links both ways. A terminal can't approve a link, so a computer with no owner yet (no
 Ghostex app enrolled, no phone paired) can't take one: add says so at once, before anything waits,
-and says to connect it from your other computer's Settings > Remote > Connect a Computer with its
+and says to connect it from your other computer's Settings > Devices > Connect a Computer with its
 code instead. The link stays up while both computers run gxserver. It gives no sign-in to either
 computer. ghostex computers remove <name> ends it on both, and so does removing the computer from
-either one's paired devices (Settings > Remote, or your phone). While a link still waits for your
+either one's paired devices (Settings > Devices, or your phone). While a link still waits for your
 approval, remove leaves it alone and says so; --force cancels it, and its code stops working.
 
   ghostex sessions --computer <name>                     Its sessions and projects (with ids)
@@ -103,6 +116,27 @@ approval, remove leaves it alone and says so; --force cancels it, and its code s
 Ghostex 10.44 or later; agents there can start, message, read, sleep, wake and close sessions,
 make one a coordinator, check or install Ghostex's hooks there, and read a project's git state
 there, nothing else. An agent started there from here gets its missing hook installed on its own.";
+
+/// This computer's name and server id (the one its session refs start with), as `project status`
+/// names it: gxserver's own answer first, else the name pairing uses.
+fn this_computer(local: &Target) -> (String, Option<String>) {
+    let name = request_gxserver_rpc(
+        local,
+        "/api/listConnectedComputers",
+        &json!({}),
+        &Flags::default(),
+    )
+    .ok()
+    .and_then(|answer| {
+        answer
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .filter(|name| !name.is_empty())
+    .unwrap_or_else(crate::connected_computers::this_computer_name);
+    (name, super::rpc::local_gxserver_server_id())
+}
 
 /// A computer this one is connected to, as `listConnectedComputers` reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,7 +250,7 @@ pub(crate) fn pick_computer<'a>(
     match matches.as_slice() {
         [one] => Ok(Some(one)),
         [] => Err(CliError::Other(if computers.is_empty() {
-            "No computer is connected to this one. Open Settings > Remote > Remote machines (`ghostex settings open --tab remote`) so the user can connect one and open it in the sidebar.".to_string()
+            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect one and open it in the sidebar.".to_string()
         } else {
             format!(
                 "No connected computer is called \"{wanted}\". Connected: {}.",
@@ -264,12 +298,12 @@ fn require_agent_access(computer: &ConnectedComputer) -> CliResult<()> {
     }
     if super::server_links_cli::is_server_link(&computer.server_id) {
         return Err(CliError::Other(format!(
-            "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on, on the computer that turned it off, with ghostex computers access {name} on there, or in Settings > Remote > Paired computers.",
+            "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on, on the computer that turned it off, with ghostex computers access {name} on there, or from its ••• menu in Settings > Devices > Paired computers.",
             name = computer.name
         )));
     }
     Err(CliError::Other(format!(
-        "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on with the Agent access switch in {name}'s Edit dialog (Settings > Remote > Remote machines) on the computer that connected to the other.",
+        "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on from {name}'s ••• menu in Settings > Devices > Saved computers on the computer that connected to the other.",
         name = computer.name
     )))
 }
@@ -663,7 +697,7 @@ mod tests {
             .to_string();
         assert!(error.contains("more than one"), "{error}");
         let error = pick_computer(&[], "omarchy", None).unwrap_err().to_string();
-        assert!(error.contains("Settings > Remote"), "{error}");
+        assert!(error.contains("Settings > Devices"), "{error}");
     }
 
     /// `findSessions` answers: Windows (S7a) has P7:G9, this computer (S9l) and Omarchy do not.

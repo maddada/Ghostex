@@ -471,8 +471,11 @@ fn snippet(text: &str, at: Option<usize>) -> String {
         start -= 1;
     }
     if start > 0 {
-        if let Some(space) = text[start..at].find(char::is_whitespace) {
-            start += space + 1;
+        if let Some((space, ch)) = text[start..at]
+            .char_indices()
+            .find(|(_, c)| c.is_whitespace())
+        {
+            start += space + ch.len_utf8();
         }
     }
     let mut raw_end = (start + SNIPPET_CHARS * 4).min(text.len());
@@ -494,4 +497,30 @@ fn snippet(text: &str, at: Option<usize>) -> String {
         out.push('…');
     }
     out
+}
+
+#[cfg(test)]
+mod snippet_tests {
+    use super::snippet;
+
+    fn check(sep: &str) {
+        let text = format!(
+            "{}{sep}word{sep}{}needle tail",
+            "x".repeat(10),
+            "y".repeat(20)
+        );
+        let at = text.find("needle").unwrap();
+        let out = snippet(&text, Some(at));
+        assert!(out.contains("needle"), "{out}");
+    }
+
+    #[test]
+    fn snippet_handles_multibyte_whitespace_and_emoji() {
+        check("\u{00A0}");
+        check("\u{3000}");
+        check(" 😀 ");
+        check("😀\u{3000}");
+        let text = format!("{}\u{3000}needle", "😀".repeat(12));
+        snippet(&text, text.find("needle"));
+    }
 }

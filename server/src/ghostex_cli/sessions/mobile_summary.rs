@@ -63,6 +63,14 @@ pub(super) fn fetch_session_list_result(flags: &Flags, write_cache: bool) -> Cli
 /// `settings` is the computer's settings file, which carries the two session-links choices the
 /// phone follows; the caller reads it, so this stays a pure reshaping of `result`.
 pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Value>) -> Value {
+    mobile_session_list_with_preview(result, settings, false)
+}
+
+pub(super) fn mobile_session_list_with_preview(
+    result: &Value,
+    settings: &Map<String, Value>,
+    recent_preview: bool,
+) -> Value {
     /*
      * CDXC:Mobile 2026-06-30-04:37:
      * The mobile summary JSON keeps only row/action identity fields so the
@@ -142,6 +150,14 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
     {
         map.insert("sidebarSessionLinks".to_string(), json!(display));
     }
+    // Like sidebarSessionLinks, this is the computer's choice. Older phones ignore it.
+    if settings
+        .get("showCoordinatorLinks")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        map.insert("showCoordinatorLinks".to_string(), json!(true));
+    }
     // CDXC:Changes 2026-11-07 SEE-ALSO: the Changes toolbar's Hide test files (apps/desktop/src/app/native_changes/render.rs); the phone's Changes screen starts with test files hidden by the computer's `changesHideTestFiles` (apps/mobile/app/src/screens/ChangesScreen.tsx). Sent only when on (the default is off).
     if settings
         .get("changesHideTestFiles")
@@ -162,7 +178,11 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
     {
         map.insert("newSessionAgentScope".to_string(), json!(scope));
     }
-    // CDXC:Sidebar 2026-10-30 SEE-ALSO: packages/gx-core/src/unified_sidebar/; the phone's session list follows the computer's Settings > Sidebar & Sessions > Sidebar (apps/mobile/app/src/contract/unified/). Sent only when it is not the default: `sidebarView` when Unified is picked, `unifiedWorkingSection` when its Working section is switched off, `enableSessionParking` when parking is.
+    // CDXC:AgentLauncher 2026-12-20 SEE-ALSO: packages/settings-catalog/src/default_agent.rs; the phone starts a project with no pick of its own with the computer's Settings > Agents > Default agent (agentChoice.ts). Sent only once one is picked.
+    if let Some(agent_id) = ghostex_settings_catalog::default_agent::default_agent_id(settings) {
+        map.insert("defaultAgentId".to_string(), json!(agent_id));
+    }
+    // CDXC:Sidebar 2026-10-30 SEE-ALSO: packages/gx-core/src/unified_sidebar/; the phone's session list follows the computer's Settings > Sessions > Sidebar (apps/mobile/app/src/contract/unified/). Sent only when it is not the default: `sidebarView` when Unified is picked, `unifiedWorkingSection` when its Working section is switched off, `enableSessionParking` when parking is.
     if settings.get("sidebarView").and_then(Value::as_str) == Some("unified") {
         map.insert("sidebarView".to_string(), json!("unified"));
     }
@@ -208,16 +228,13 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
             json!(true),
         );
     }
-    // CDXC:Chief 2026-11-08 SEE-ALSO: packages/gx-core/src/sidebar_view/assemble.rs (Show on all Spaces) and apps/desktop/src/app/native_sidebar/chief.rs (Ask before New Chat); the phone follows the computer's two switches. Sent only when they differ from the defaults (off, on).
+    // CDXC:Chief 2026-11-08 SEE-ALSO: packages/gx-core/src/sidebar_view/assemble.rs (Show on all Spaces); the phone follows the computer's switch, sent only when on. `chiefConfirmNewChat` is no longer sent (CDXC:Chief 2026-12-14 in apps/desktop/src/app/window/chief_new_chat_modal.rs), so every phone asks before New Chat, an older one included.
     if settings
         .get("chiefShowOnAllSpaces")
         .and_then(Value::as_bool)
         == Some(true)
     {
         map.insert("chiefShowOnAllSpaces".to_string(), json!(true));
-    }
-    if settings.get("chiefConfirmNewChat").and_then(Value::as_bool) == Some(false) {
-        map.insert("chiefConfirmNewChat".to_string(), json!(false));
     }
     // CDXC:Spaces 2026-11-12 SEE-ALSO: packages/gx-core/src/sidebar_view/active_projects.rs; the phone's Space row leads with the Active projects star while the computer's switch is on (apps/mobile/app/src/spaces/activeProjects.ts). Sent only when off (the default is on); an older phone ignores it.
     if settings
@@ -296,6 +313,13 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
                         let mut project_map = Map::new();
                         insert_present(&mut project_map, "name", project.get("name"));
                         insert_present(&mut project_map, "path", project.get("path"));
+                        // Extra folders beside the main folder (domain/project_folders.rs): additive,
+                        // older phones ignore the key.
+                        insert_present(
+                            &mut project_map,
+                            "extraFolders",
+                            project.get("extraFolders"),
+                        );
                         insert_present(&mut project_map, "projectId", project.get("projectId"));
                         // The project whose header is Main Hub's row (server/src/chief/home.rs `presents_as_home`).
                         if crate::chief::presents_as_home(project) {
@@ -332,6 +356,8 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
                             "gitRemoteOriginUrl",
                             project.get("gitRemoteOriginUrl"),
                         );
+                        // The hosting provider gxserver resolved for that origin, so the phone never guesses it from the URL.
+                        insert_present(&mut project_map, "gitProvider", project.get("gitProvider"));
                         // Which folder of that repository it is, so one computer's copies merge only at the same folder (packages/gx-core/src/sidebar_view/merged.rs).
                         insert_present(
                             &mut project_map,
@@ -366,6 +392,13 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
                             &mut project_map,
                             "discoveredIconDataUrl",
                             project.get("discoveredIconDataUrl"),
+                        );
+                        // The same icon as a content ref, when gxserver sent refs for an
+                        // `--icon-refs` summary (inventory.rs).
+                        insert_present(
+                            &mut project_map,
+                            "discoveredIconRef",
+                            project.get("discoveredIconRef"),
                         );
                         insert_present(
                             &mut project_map,
@@ -416,7 +449,11 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
             ),
         );
     }
-    let recent_projects = result
+    // CDXC:Projects 2026-12-21 WHY: Only a phone that can load listRecentProjects on
+    // demand asks for a preview. Preserve repository order and offline folders. Looking
+    // at one extra valid row tells the phone whether another read is needed.
+    const PREVIEW: usize = 30;
+    let mut recent_projects = result
         .get("recentProjects")
         .and_then(Value::as_array)
         .map(|projects| {
@@ -435,9 +472,18 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
                     insert_present(&mut recent, "title", project.get("title"));
                     Some(Value::Object(recent))
                 })
+                .take(if recent_preview {
+                    PREVIEW + 1
+                } else {
+                    usize::MAX
+                })
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    if recent_preview && recent_projects.len() > PREVIEW {
+        recent_projects.truncate(PREVIEW);
+        map.insert("moreRecentProjects".to_string(), json!(true));
+    }
     map.insert("recentProjects".to_string(), Value::Array(recent_projects));
     insert_present(&mut map, "revision", result.get("revision"));
     map.insert(
@@ -465,6 +511,8 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
     }
     // Already checked by gxserver (extensions/panel.rs); the phone draws them from phase 3.
     insert_present(&mut map, "extensionPanels", result.get("extensionPanels"));
+    // Built by gxserver (extensions/script/host.rs); the phone draws the chat's actions and slots.
+    insert_present(&mut map, "chatExtensions", result.get("chatExtensions"));
     // Already normalized by gxserver (`SidebarWorkspacesState`); the phone re-narrows it on parse.
     if crate::workspaces::workspaces_feature_enabled() {
         insert_present(
@@ -904,7 +952,11 @@ fn to_mobile_session_summary(session: &Value) -> Value {
      * summary reaches the phone. `queuedPromptCount` includes `failed` rows and
      * `queuedPromptFailedCount` turns the badge red; both absent means no badge.
      */
-    insert_js(&mut map, "queuedPromptCount", &[s("queuedPromptCount")]);
+    insert_js(
+        &mut map,
+        "queuedPromptCount",
+        &[s("queuedUserPromptCount"), s("queuedPromptCount")],
+    );
     insert_js(
         &mut map,
         "queuedPromptFailedCount",

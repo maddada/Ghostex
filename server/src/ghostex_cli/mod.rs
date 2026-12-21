@@ -2,6 +2,7 @@ pub(crate) mod account_login;
 mod account_login_codex;
 mod accounts;
 mod accounts_hub;
+mod accounts_hub_setup;
 pub mod acp_agents;
 pub mod actions;
 mod agent_cli;
@@ -18,21 +19,29 @@ pub mod automations;
 mod autopilot;
 pub mod board;
 mod box_cli;
+mod broadcast;
 pub mod browser_mcp;
 mod built_in_extensions;
 mod chief;
 mod claude_cloud_cli;
+mod cleanup;
 mod clear_command;
 mod cloud_attach;
 mod cloud_cli;
+mod codex_shell;
+mod compact_command;
 mod computer_code;
 mod computers;
 mod connectors;
 mod connectors_executor;
 mod connectors_mcp;
+mod connectors_servers;
+mod connectors_setup;
 mod coordinator;
 mod debug;
+mod device_checks;
 pub mod diagnostics;
+mod docs;
 pub mod editors;
 pub mod extension_panel;
 pub mod extensions;
@@ -43,22 +52,30 @@ mod gbots_cli;
 mod gbots_computer_cli;
 mod gbots_day_watch_cli;
 mod gbots_department_cli;
+mod gbots_look_cli;
+mod gbots_main_cli;
 mod gbots_memory_cli;
 mod gbots_problem_cli;
 mod gbots_routine_cli;
 mod gbots_team_cli;
 mod gbots_voice_cli;
 mod ghostex_app;
+mod ghostex_tools;
+mod ghostex_tools_mcp;
 mod grokbot_cli;
 pub mod guide;
 mod help_ask;
 mod hidden_input;
 mod hookless_activity;
+mod image_peek;
 mod import_chats;
 pub mod launchers;
+mod lead;
 mod mcp_stdio;
+mod media;
 mod message;
 mod move_project_folder;
+mod named_files;
 mod needs_you;
 pub mod notify;
 pub mod output;
@@ -68,10 +85,13 @@ pub mod picker;
 mod port_web_metadata;
 pub mod ports;
 mod previous_sessions;
+mod project_folders;
 mod project_status;
 mod projects;
 mod question;
+mod reminders;
 pub mod resources;
+mod role;
 pub mod rpc;
 mod run_in_terminal;
 pub mod saved_prompts;
@@ -98,11 +118,14 @@ pub mod skills;
 mod spaceo_heal;
 pub mod tailcat;
 pub mod tailcat_tunnel;
+mod task_wait;
 mod team;
 mod team_slack;
 mod theme_cli;
 pub mod usage;
 mod visual;
+#[cfg(unix)]
+pub(crate) use visual::check_output;
 mod visual_choice_mix;
 mod visual_export;
 mod visual_guide;
@@ -110,6 +133,7 @@ mod visual_page_build;
 pub(crate) mod visual_page_check;
 mod visual_page_fill;
 mod visual_page_media;
+pub(crate) use visual_page_media::mp4_needs_conversion;
 mod voice;
 pub mod wait;
 pub mod web;
@@ -145,7 +169,7 @@ pub fn run() -> i32 {
     if let Some(warning) = crate::paths::migrate_legacy_storage() {
         eprintln!("{warning}");
     }
-    let result = dispatch(&argv);
+    let result = codex_shell::check_address(&argv).and_then(|()| dispatch(&argv));
     rpc::stop_all_gxserver_tunnels();
     match result {
         Ok(code) => code,
@@ -230,8 +254,11 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "account-login",
     "app",
     "clear-command",
+    "compact-command",
     "theme",
     "chief",
+    "cleanup",
+    "role",
     "security",
     "agent-guide",
     "computer-code",
@@ -251,6 +278,8 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "grokbot",
     "cloud",
     "coordinator",
+    "lead",
+    "leads",
     "orchestrator",
     "automations",
     "bd",
@@ -272,12 +301,16 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "manage-beads",
     "notify",
     "needs-you",
+    "reminder",
+    "reminders",
     "messages",
     "question",
     "questions",
     "work",
     "secret",
     "secrets",
+    "media",
+    "image",
     "visual",
     "h",
     "history",
@@ -295,9 +328,25 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "server",
     "settings",
     "tailcat",
+    "tools",
     "voice",
     "web",
 ];
+
+/// Whether `ghostex <command> [<subcommand>…] --help` only prints help: the gate in [`dispatch`]
+/// does it, or the command was read to look for `--help` before it does anything.
+pub(crate) fn only_prints_help(command: &str) -> bool {
+    const PRINT_THEIR_OWN: &[&str] = &[
+        "agents",
+        "needs-you",
+        "work",
+        "coordinator",
+        "settings",
+        "secret",
+    ];
+    PRINT_THEIR_OWN.contains(&command)
+        || is_known_command(command) && !HELP_GATE_EXCLUDED.contains(&command)
+}
 
 fn dispatch(argv: &[String]) -> CliResult<i32> {
     if argv.is_empty() {
@@ -336,6 +385,11 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
                 _ => 0,
             },
         );
+    }
+    // The child's flags belong to it, including --help and --computer.
+    if command_name == "wait" {
+        task_wait::run(&args)?;
+        return Ok(exit_code());
     }
     if !is_known_command(command_name) {
         if launchers::is_existing_bare_path_argument(command_name) {
@@ -406,7 +460,11 @@ fn is_known_command(name: &str) -> bool {
         "grokbot",
         "cloud",
         "coordinator",
+        "lead",
+        "leads",
         "orchestrator",
+        "role",
+        "cleanup",
         "sessions",
         "s",
         "list-sessions",
@@ -474,6 +532,7 @@ fn is_known_command(name: &str) -> bool {
         "remove-project",
         "relocate-project",
         "rename-project",
+        "project-folder",
         "move-project-folder",
         "restore-recent-project",
         "read-sidebar-project-collections",
@@ -556,6 +615,7 @@ fn is_known_command(name: &str) -> bool {
         "wait-for-text",
         "rename-command",
         "clear-command",
+        "compact-command",
         "set-visible-count",
         "set-view-mode",
         "open-browser",
@@ -576,6 +636,7 @@ fn is_known_command(name: &str) -> bool {
         "resources",
         "project",
         "projects",
+        "tools",
         "computer-code",
         "computers",
         "chief",
@@ -599,24 +660,30 @@ fn is_known_command(name: &str) -> bool {
         "install-generate-title-skill",
         "move-codex-session",
         "install-move-codex-session-skill",
+        "docs",
         "guide",
         "agent-guide",
         "agent-sync",
         "feedback",
         "notify",
         "needs-you",
+        "reminder",
+        "reminders",
         "messages",
         "question",
         "questions",
         "work",
         "secret",
         "secrets",
+        "media",
+        "image",
         "show",
         "page",
         "visual",
         "install-help-skill",
         "screen",
         "settings",
+        "broadcast",
         "toggle-sidebar",
         "assert-card",
         "wait-for",
@@ -660,11 +727,15 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
             agentbox_cli::run(args)
         }
         "agents" => agents::run(args),
+        "lead" | "leads" => lead::run(args),
         "computer-code" => computer_code::run(args),
         "computers" => computers::run(args),
         "project" => project_status::run(args),
         "projects" => projects::run(args),
+        "tools" => ghostex_tools::run(args),
         "chief" => chief::run(args),
+        "cleanup" => cleanup::run(args),
+        "role" => role::run(args),
         "autopilot" => autopilot::autopilot_command(args),
         "security" => security::run(args),
         "box" => box_cli::run(args),
@@ -812,6 +883,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
             run_bridge_action("relocateProject", Parser::Project, fail_on_not_ok, args)
         }
         "rename-project" => actions::run_rename_project(args),
+        "project-folder" => project_folders::run(args),
         "move-project-folder" => move_project_folder::run(args),
         "restore-recent-project" => run_bridge_action(
             "restoreRecentProject",
@@ -1214,6 +1286,8 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         }
         // A session's agent starts a new conversation in place (GitHub #685, clear_command.rs).
         "clear-command" => clear_command::clear_command(args),
+        // A session's agent compacts its conversation (GitHub #1697, compact_command.rs).
+        "compact-command" => compact_command::compact_command(args),
         "set-visible-count" => {
             run_bridge_action("setVisibleCount", Parser::VisibleCount, plain, args)
         }
@@ -1227,7 +1301,10 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "board" => board::board_command(args),
         "notify" => notify::notify_command(args),
         "secret" | "secrets" => secret::secret_command(args),
+        "media" => media::media_command(args),
+        "image" => image_peek::image_command(args),
         "needs-you" => needs_you::needs_you_command(args),
+        "reminder" | "reminders" => reminders::reminder_command(args),
         "work" => work::work_command(args),
         "feedback" => feedback::feedback_command(args),
         "show" => show::show_command(args),
@@ -1263,12 +1340,14 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "install-move-codex-session-skill" => {
             skills::install_move_codex_session_skill_command(args)
         }
+        "docs" => docs::docs_command(args),
         "guide" => guide::guide_command(args),
         "agent-guide" => agent_guide::agent_guide_command(args),
         "voice" => voice::voice_command(args),
         "agent-sync" => agent_sync::agent_sync_command(args),
         "install-help-skill" => skills::install_help_skill_command(args),
         "settings" => settings::settings_command(args),
+        "broadcast" => broadcast::broadcast_command(args),
         "screen" => screen::screen_command(args),
         "theme" => theme_cli::run(args),
         "toggle-sidebar" => run_bridge_action("toggleSidebarCollapsed", Parser::None, plain, args),

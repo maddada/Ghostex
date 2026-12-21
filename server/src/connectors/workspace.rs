@@ -95,6 +95,29 @@ pub(crate) fn project_workspace(
     ))
 }
 
+/// The workspace of the session `caller` is, for a request from an agent that names none: an
+/// agent setting up a connection for the user sets it up where its own chat gets connections
+/// (CDXC:Connectors 2026-12-11 DECISION in connectors/owner_only.rs). `None` for other callers.
+pub(crate) fn caller_workspace(
+    paths: &GxserverPaths,
+    server_id: &str,
+    caller: &crate::security::Principal,
+) -> Option<String> {
+    let crate::security::Principal::Session {
+        project_id,
+        session_id,
+        ..
+    } = caller
+    else {
+        return None;
+    };
+    let db = crate::storage::open_gxserver_database(paths).ok()?;
+    let repository = crate::domain::DomainRepository::new(&db, server_id);
+    repository.get_session(project_id, session_id).ok()??;
+    let project = repository.get_project(project_id).ok()??;
+    project_workspace(&db, &repository, &project).ok()
+}
+
 /// The workspace a request names, by id or name; none names the default workspace. While
 /// Workspaces is off it is always the default workspace.
 pub(crate) fn resolve_workspace(

@@ -157,18 +157,28 @@ impl NativeChatView {
         if suppressed["expandable"] != true {
             return rows.into_any_element();
         }
-        self.expandable_status(id, &subject, rows, text(suppressed, "text"), p, cx)
+        self.expandable_status(
+            id,
+            &subject,
+            rows,
+            text(suppressed, "text"),
+            suppressed["realText"].as_str(),
+            p,
+            cx,
+        )
     }
 
     /// A slash command's output with more than one line (gx-chat-core `command_output_note`): the
     /// note shows the first line and a click opens the whole output under it, in the box a
     /// collapsed harness turn opens onto.
+    #[allow(clippy::too_many_arguments)]
     fn expandable_status(
         &self,
         id: &str,
         subject: &str,
         rows: gpui::Div,
         body: String,
+        real_body: Option<&str>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -192,17 +202,24 @@ impl NativeChatView {
                     .min_w_0()
                     .chat_cursor_pointer()
                     .child(rows)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.anchor_disclosure_toggle(&toggle_key, !expanded);
-                        if expanded {
-                            this.expanded.remove(&toggle_key);
-                            this.collapsed.insert(toggle_key.clone());
-                        } else {
-                            this.collapsed.remove(&toggle_key);
-                            this.expanded.insert(toggle_key.clone());
-                        }
-                        cx.notify();
-                    })),
+                    .on_click({
+                        let row = self.current_disclosure_row();
+                        cx.listener(move |this, _, _, cx| {
+                            this.anchor_disclosure_toggle(
+                                &toggle_key,
+                                !expanded,
+                                row.map(super::disclosure_anchor::DisclosureScope::Row),
+                            );
+                            if expanded {
+                                this.expanded.remove(&toggle_key);
+                                this.collapsed.insert(toggle_key.clone());
+                            } else {
+                                this.collapsed.remove(&toggle_key);
+                                this.expanded.insert(toggle_key.clone());
+                            }
+                            cx.notify();
+                        })
+                    }),
             )
             .when(expanded || motion.is_some(), |column| {
                 let detail_view: AnyElement = if is_delivery {
@@ -229,9 +246,10 @@ impl NativeChatView {
                             .border_1()
                             .border_color(p.border)
                             .bg(p.input)
-                            .child(self.markdown(
+                            .child(self.markdown_real(
                                 format!("suppressed-body:{id}"),
                                 fenced_verbatim_block(&body),
+                                real_body.map(fenced_verbatim_block).as_deref(),
                                 &Value::Null,
                                 p,
                                 cx,
@@ -252,6 +270,11 @@ impl NativeChatView {
         prompt_ids: Vec<String>,
         cx: &mut Context<Self>,
     ) {
+        if self.config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+            && self.config.remote.is_none()
+        {
+            return;
+        }
         if !self.retried_delivery_notices.insert(notice_id) {
             return;
         }
@@ -394,7 +417,7 @@ impl NativeChatView {
             )
             .children(trailing)
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(hint.clone()).build(window, cx)
             })
             .into_any_element()
     }
@@ -513,13 +536,19 @@ impl NativeChatView {
                                 .border_1()
                                 .border_color(p.border)
                                 .bg(p.input)
-                                .child(self.markdown(
-                                    format!("suppressed-body:{id}"),
-                                    fenced_verbatim_block(&body),
-                                    &Value::Null,
-                                    p,
-                                    cx,
-                                )),
+                                .child(
+                                    self.markdown_real(
+                                        format!("suppressed-body:{id}"),
+                                        fenced_verbatim_block(&body),
+                                        suppressed["realText"]
+                                            .as_str()
+                                            .map(fenced_verbatim_block)
+                                            .as_deref(),
+                                        &Value::Null,
+                                        p,
+                                        cx,
+                                    ),
+                                ),
                         ),
                     ),
                 )

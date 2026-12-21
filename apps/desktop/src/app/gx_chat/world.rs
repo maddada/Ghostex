@@ -4,7 +4,13 @@
 //! thread over a channel, in the GPUI web build from the page's own thread
 //! (`apps/gpui-web/src/app/gx_chat/worker.rs`). Everything here is the same code in both.
 
+mod host_effects;
+use host_effects::{
+    adopt_park_answer, flush_due_pending_writes, flush_pending_writes_for, perform,
+};
+
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -83,6 +89,12 @@ pub(super) struct Sink {
     pub(super) paused: bool,
     /// The view is the focused chat pane in an active window (`session_chat_focus.rs`).
     pub(super) focused: bool,
+    /// Whether the retained core holds an unrecorded sent message (`Retained::holds_unrecorded_send`,
+    /// GitHub #1050), mirrored lock-free for warm-pool eviction guards.
+    pub(super) holds_unrecorded_send: Arc<AtomicBool>,
+    /// Whether the retained core's composed transcript passes `MAX_RETAINED_MESSAGES`, mirrored
+    /// lock-free for warm-pool oversize eviction.
+    pub(super) oversized: Arc<AtomicBool>,
 }
 
 /// Everything a runner hands the host.
@@ -134,6 +146,15 @@ pub(super) enum HostCommand {
     /// A session's computer changed (`computers.rs`); the turn's computer pass hands it on.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     Computers,
+    /// Settings changed (Broadcast mode turned on or off, or its private values changed): compare
+    /// every chat's settings now instead of on the next two-second pass.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    Settings,
+    /// Synchronously flushes every debounced non-durable storage write to disk (app quit path).
+    #[cfg(not(ghostex_web))]
+    FlushStorage {
+        reply: mpsc::Sender<()>,
+    },
 }
 
 impl HostCommand {
@@ -152,6 +173,9 @@ impl HostCommand {
             Self::Inbound(_) => "inbound",
             Self::ReadAloud(_) => "readAloud",
             Self::Computers => "computers",
+            Self::Settings => "settings",
+            #[cfg(not(ghostex_web))]
+            Self::FlushStorage { .. } => "flushStorage",
         }
     }
 }
@@ -170,10 +194,30 @@ struct View {
     sent: ghostex_gx_chat_core::SentFrame,
 }
 
+/// One non-durable (`durable: false`) storage write coalesced in memory until its debounce fires,
+/// a durable write supersedes it, or the chat/app flushes.
+struct PendingStorageWrite {
+    chat_key: String,
+    session_key: String,
+    storage_key: ghostex_gx_chat_core::StorageKey,
+    value: Option<String>,
+    first_queued_at: Instant,
+    flush_at: Instant,
+}
+
+/// How long rapid non-durable writes (such as per-keystroke draft edits) coalesce before hitting
+/// SQLite WAL, and the maximum delay during continuous typing so a sudden crash loses at most a
+/// fraction of a second.
+const NON_DURABLE_WRITE_DEBOUNCE: Duration = Duration::from_millis(150);
+const NON_DURABLE_WRITE_MAX_WAIT: Duration = Duration::from_millis(500);
+
 /// Every chat, and what the host counts about them.
 #[derive(Default)]
 pub(super) struct World {
     pub(super) store: ChatStore,
+    /// Coalesced non-durable writes keyed by `(store, suffix)` so rapid edits overwrite in memory
+    /// and flush once per pause (or every `NON_DURABLE_WRITE_MAX_WAIT` while typing continuously).
+    pending_writes: std::collections::BTreeMap<(String, String), PendingStorageWrite>,
     /// The views of each chat, the ACTIVE one last.
     ///
     /// CDXC:AppWindows 2026-10-01 WHY:
@@ -205,10 +249,21 @@ pub(super) struct World {
     broadcasts: Vec<(String, Event)>,
     /// When the timer pass last compared the chats' settings with Settings.
     settings_checked_at: Option<Instant>,
+    /// The screen mask's private-values generation the chats were last handed
+    /// (gx-chat-core `screen_mask::known_values_generation`).
+    mask_generation: u64,
     /// The session list revision each chat was last handed (`session_directory.rs`).
     directory_sent: std::collections::HashMap<String, DirectorySent>,
-    /// The computers revision each chat was last handed (`computers.rs`).
-    computer_sent: std::collections::HashMap<String, u64>,
+    /// The computers revision and per-chat computer value each chat was last handed (`computers.rs`).
+    computer_sent: std::collections::HashMap<
+        String,
+        (
+            u64,
+            ghostex_gx_chat_core::session::computer::SessionComputer,
+        ),
+    >,
+    /// The chat extensions revision and origin each chat was last handed (`chat_extensions.rs`).
+    chat_extensions_sent: std::collections::HashMap<String, (u64, String)>,
     /// Read aloud's app-wide facts and the one speaker (`read_aloud.rs`).
     pub(super) read_aloud: ReadAloudHost,
     /// The chat whose drive took the longest this turn and how long, for the runner's slow-turn
@@ -228,13 +283,15 @@ struct DirectorySent {
 /// activity or recency, which the composer's `+` picker shows). A name that changed goes at once.
 const LIVE_DIRECTORY_EVERY: Duration = Duration::from_secs(2);
 
-/// When the host must wake with no command: the core's timers and the draft retry ladder.
+/// When the host must wake with no command: the core's timers, the draft retry ladder, and any
+/// coalesced non-durable storage writes.
 pub(super) fn next_wake(world: &World) -> Option<Instant> {
     world
         .wakes
         .values()
         .chain(world.retry_wakes.values())
         .copied()
+        .chain(world.pending_writes.values().map(|write| write.flush_at))
         .min()
 }
 
@@ -255,6 +312,7 @@ pub(super) fn turn(world: &mut World, command: Option<HostCommand>) {
         step(world, command);
         directory_pass(world);
         computer_pass(world);
+        chat_extensions_pass(world);
         flush_broadcasts(world);
         read_aloud::flush(world);
         world.store.prune()
@@ -287,6 +345,7 @@ pub(super) fn turn(world: &mut World, command: Option<HostCommand>) {
 fn disable_chat(world: &mut World) {
     world.counters.panics += 1;
     if let Some(key) = world.driving.take() {
+        flush_pending_writes_for(world, Some(&key), now_millis());
         world.store.remove(&key);
         purge(world, &key);
         world.disabled.insert(key.clone());
@@ -335,6 +394,7 @@ fn purge(world: &mut World, key: &str) {
     world.held_requests.remove(key);
     world.directory_sent.remove(key);
     world.computer_sent.remove(key);
+    world.chat_extensions_sent.remove(key);
     read_aloud::forget(world, key);
     // The chat is gone from the store, so its identity is read back from its key.
     if let Some(identity) = ChatIdentity::from_retention_key(key) {
@@ -361,9 +421,12 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             HostCommand::Endpoint { .. }
             | HostCommand::Inbound(_)
             | HostCommand::ReadAloud(_)
-            | HostCommand::Computers,
+            | HostCommand::Computers
+            | HostCommand::Settings,
         )
         | None => None,
+        #[cfg(not(ghostex_web))]
+        Some(HostCommand::FlushStorage { .. }) => None,
     };
     match command {
         Some(HostCommand::Attach {
@@ -387,11 +450,6 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 }
                 return;
             }
-            {
-                let retained = world.store.entry(&identity);
-                retained.listeners = 1;
-                retained.touched_at = Instant::now();
-            }
             // CDXC:SessionChat 2026-09-23 WHY:
             // A new view starts with no rows, and a RETAINED core remembers what the previous
             // view was sent: its next frame was a splice against rows the new view never had,
@@ -404,6 +462,22 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 sink,
                 sent: Default::default(),
             });
+            let listeners = views.len();
+            {
+                let retained = world.store.entry(&identity);
+                // Computer links grant sends and queue edits, but no cross-device draft sync.
+                #[cfg(not(ghostex_web))]
+                if crate::app::gx_store::linked::server(transport::machine(&identity)).is_some() {
+                    let methods = &mut retained.core.state_mut().composer.transport;
+                    methods.set_draft = false;
+                    methods.remove_queued_prompt = false;
+                    methods.reorder_queue = false;
+                    methods.send_queued_prompt = false;
+                }
+                retained.listeners = listeners;
+                retained.touched_at = Instant::now();
+            }
+            sync_view_pool_flags(world, &key);
             // `replayDraftSaves`: a save a previous run could not deliver is still in the
             // outbox, and opening its chat is what registers the writer that drains it.
             world.draft_workers.entry(key.clone()).or_default();
@@ -422,10 +496,14 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 return;
             };
             views.retain(|view| view.sink.id != sink);
-            if views.is_empty() {
+            let remaining = views.len();
+            if remaining == 0 {
+                flush_pending_writes_for(world, Some(&key), now_millis());
                 world.views.remove(&key);
-                if let Some(retained) = world.store.get_mut(&key) {
-                    retained.listeners = 0;
+            }
+            if let Some(retained) = world.store.get_mut(&key) {
+                retained.listeners = remaining;
+                if remaining == 0 {
                     retained.touched_at = Instant::now();
                 }
             }
@@ -451,13 +529,39 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             if method == "resolve" && saves::settle_retry_write(world, &key, &arguments) {
                 return;
             }
-            let events = if method == "resolve" {
+            let mut events = if method == "resolve" {
                 refusals::note_rpc_refusal(&mut world.counters, &arguments);
                 saves::settle_draft_save(world, &key, &arguments);
                 events::resolved(&arguments).into_iter().collect()
             } else {
                 events::events_for(method, &arguments)
             };
+            if method == "start" {
+                let machine_id = world
+                    .store
+                    .get(&key)
+                    .map(|retained| transport::machine(&retained.identity));
+                let socket_connected =
+                    machine_id.is_some_and(|machine_id| world.transport.is_connected(machine_id));
+                let is_remote = machine_id
+                    .is_some_and(|machine_id| machine_id != super::identity::LOCAL_MACHINE_ID);
+                for event in &mut events {
+                    if let Event::Start(config) = event {
+                        // When the machine's chat socket is already up, avoid duplicating the
+                        // full 300-row transcript via HTTP + WS (`issue_light_seed` asks for 1 row
+                        // and falls back to the full seed if no WS snapshot arrives in time).
+                        if socket_connected {
+                            config.light_seed = true;
+                        }
+                        // Cut oversized tool outputs (>8 KB) to head+facts+tail on remote and web
+                        // links only; local desktop loopback keeps full outputs so gxserver avoids
+                        // filling `session_chat_tool_outputs::KEPT` for local reads.
+                        if cfg!(ghostex_web) || is_remote {
+                            config.cut_tool_outputs = true;
+                        }
+                    }
+                }
+            }
             if events.is_empty() {
                 refusals::note_unrouted(&mut world.counters, method);
             }
@@ -501,6 +605,7 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             let resumed = view.sink.paused && !paused;
             view.sink.paused = paused;
             if paused {
+                flush_pending_writes_for(world, Some(&key), now_millis());
                 // Hidden: a view still on screen in another window takes over the requests.
                 if let Some(views) = world.views.get_mut(&key)
                     && views.last().is_some_and(|active| active.sink.id == sink)
@@ -556,7 +661,17 @@ fn step(world: &mut World, command: Option<HostCommand>) {
         Some(HostCommand::Inbound(inbound)) => transport::receive(world, inbound),
         Some(HostCommand::ReadAloud(input)) => read_aloud::receive(world, input),
         Some(HostCommand::Computers) => {}
+        Some(HostCommand::Settings) => {
+            world.settings_checked_at = None;
+            settings_pass(world);
+        }
+        #[cfg(not(ghostex_web))]
+        Some(HostCommand::FlushStorage { reply }) => {
+            flush_pending_writes_for(world, None, now_millis());
+            let _ = reply.send(());
+        }
         None => {
+            flush_due_pending_writes(world, now_millis());
             settings_pass(world);
             let due: Vec<String> = world
                 .retry_wakes
@@ -600,6 +715,9 @@ fn settings_moved(
         return None;
     }
     (settings.hide_account_emails != state.core.hide_account_emails
+        || settings
+            .screenshot_mode
+            .is_some_and(|on| on != state.core.screenshot_mode)
         || settings.title != state.core.title
         || settings
             .catch_up
@@ -611,6 +729,9 @@ fn settings_moved(
             .send_on_pick
             .is_some_and(|enabled| enabled != state.core.send_on_pick_enabled)
         || settings
+            .queue_while_working
+            .is_some_and(|on| on != state.core.queue_while_working)
+        || settings
             .branch_changed_card
             .is_some_and(|enabled| enabled != state.core.branch_changed_card_enabled)
         || settings
@@ -619,6 +740,9 @@ fn settings_moved(
         || settings
             .inbox_reply_in_chat
             .is_some_and(|enabled| enabled != state.core.inbox_reply_in_chat)
+        || settings
+            .model_picks_session_only
+            .is_some_and(|enabled| enabled != state.core.model_picks_session_only)
         || settings
             .tool_cards
             .is_some_and(|enabled| enabled != state.transcript_view.tool_cards)
@@ -718,11 +842,62 @@ fn settings_pass(world: &mut World) {
     read_aloud::settings_pass(world);
     // Read once for every chat: each read copies the whole settings object.
     let settings = boot::chat_settings();
+    // CDXC:ScreenshotMode 2026-12-16 WHY: new private values while Broadcast mode is on change what
+    // the chats mask (gx-chat-core `transcript::screen_mask::mask_key`), but no chat event carries
+    // them, so the chats are handed their settings again and project anew.
+    let generation = ghostex_gx_chat_core::screen_mask::known_values_generation();
+    let known_moved = std::mem::replace(&mut world.mask_generation, generation) != generation
+        && settings.screenshot_mode == Some(true);
     let keys: Vec<String> = world.views.keys().cloned().collect();
     for key in keys {
-        if let Some(event) = settings_moved(world, &key, &settings) {
+        sync_view_pool_flags(world, &key);
+        // Peer grants allow reads but no websocket. Use the core's single-flight
+        // refresh only while this conversation is on screen and the link is up.
+        #[cfg(not(ghostex_web))]
+        if shown(world, &key)
+            && world.store.get(&key).is_some_and(|chat| {
+                let id = transport::machine(&chat.identity);
+                crate::app::gx_store::linked::server(id).is_some()
+                    && super::computers::current()
+                        .1
+                        .get(id)
+                        .is_some_and(|pc| !pc.offline)
+            })
+        {
+            use ghostex_gx_chat_core::{ActionKind, UserAction};
+            drive(
+                world,
+                &key,
+                vec![Event::Action(Box::new(UserAction::new(
+                    ActionKind::Refresh,
+                )))],
+            );
+        }
+        let event = settings_moved(world, &key, &settings)
+            .or_else(|| known_moved.then(|| Event::SettingsChanged(Box::new(settings.clone()))));
+        if let Some(event) = event {
             drive(world, &key, vec![event]);
         }
+    }
+}
+
+/// Mirrors the chat's unrecorded-send and oversize-transcript flags onto its attached sinks so the
+/// desktop warm pool can evaluate eviction guards lock-free on the UI thread.
+fn sync_view_pool_flags(world: &World, key: &str) {
+    let Some(views) = world.views.get(key) else {
+        return;
+    };
+    let (holds, oversized) = world.store.get(key).map_or((false, false), |retained| {
+        (
+            retained.holds_unrecorded_send(),
+            retained.exceeds_message_limit(),
+        )
+    });
+    for view in views {
+        view.sink
+            .holds_unrecorded_send
+            .store(holds, Ordering::Release);
+        view.sink.oversized.store(oversized, Ordering::Release);
     }
 }
 
@@ -843,15 +1018,21 @@ fn focused(world: &World, key: &str) -> bool {
     })
 }
 
-/// Hands every chat whose copy is older the computer its session runs on (`computers.rs`). A chat
-/// on this computer is told so once, which is what keeps its "Couldn't reach Ghostex" words.
+/// Hands every chat whose own machine changed the computer its session runs on (`computers.rs`).
+/// A chat on this computer is told so once, which is what keeps its "Couldn't reach Ghostex" words;
+/// remote connect retries on another machine do not wake local or unrelated chats.
 fn computer_pass(world: &mut World) {
     let (revision, computers) = super::computers::current();
     let stale: Vec<String> = world
         .store
         .keys()
         .into_iter()
-        .filter(|key| world.computer_sent.get(key) != Some(&revision))
+        .filter(|key| {
+            world
+                .computer_sent
+                .get(key)
+                .is_none_or(|(sent_rev, _)| *sent_rev != revision)
+        })
         .filter(|key| {
             world
                 .store
@@ -860,13 +1041,65 @@ fn computer_pass(world: &mut World) {
         })
         .collect();
     for key in stale {
-        world.computer_sent.insert(key.clone(), revision);
         let Some(identity) = ChatIdentity::from_retention_key(&key) else {
             continue;
         };
         let computer = super::computers::for_machine(&computers, identity.machine_id.as_deref());
+        let unchanged = world
+            .computer_sent
+            .get(&key)
+            .is_some_and(|(_, sent)| sent == &computer);
+        world
+            .computer_sent
+            .insert(key.clone(), (revision, computer.clone()));
+        if unchanged {
+            continue;
+        }
         world.driving = Some(key.clone());
         drive(world, &key, vec![Event::ComputerChanged(Some(computer))]);
+    }
+    world.driving = None;
+}
+
+/// Hands every chat whose copy is older, or whose machine's gxserver moved, its own machine's chat
+/// extensions (`chat_extensions.rs`). Nothing is sent before the app published any.
+fn chat_extensions_pass(world: &mut World) {
+    let (revision, extensions) = super::chat_extensions::current();
+    if revision == 0 {
+        return;
+    }
+    let mut due = Vec::new();
+    for key in world.store.keys() {
+        let started = world
+            .store
+            .get(&key)
+            .is_some_and(|retained| retained.core.state().core.controller_started);
+        let Some(identity) = ChatIdentity::from_retention_key(&key).filter(|_| started) else {
+            continue;
+        };
+        let machine = identity
+            .machine_id
+            .clone()
+            .unwrap_or_else(|| super::LOCAL_MACHINE_ID.to_string());
+        let origin = world.transport.base_url(&machine).to_string();
+        let sent = (revision, origin.clone());
+        if world.chat_extensions_sent.get(&key) == Some(&sent) {
+            continue;
+        }
+        world.chat_extensions_sent.insert(key.clone(), sent);
+        due.push((
+            key,
+            extensions.get(&machine).cloned().unwrap_or_default(),
+            origin,
+        ));
+    }
+    for (key, extensions, origin) in due {
+        world.driving = Some(key.clone());
+        drive(
+            world,
+            &key,
+            vec![Event::ChatExtensionsChanged { extensions, origin }],
+        );
     }
     world.driving = None;
 }
@@ -948,6 +1181,12 @@ fn drive_chat(world: &mut World, key: &str, events: Vec<Event>) {
                         {
                             world.counters.effects_unrouted += 1;
                         }
+                        #[cfg(not(ghostex_web))]
+                        if let Some(chat) = world.store.get(key)
+                            && super::worker::dispatch_link_send(&chat.identity, &request)
+                        {
+                            continue;
+                        }
                         saves::note_draft_save(world, &session_key, &request);
                         requests.push(adopt_park_answer(world, key, *request));
                     }
@@ -976,323 +1215,9 @@ fn drive_chat(world: &mut World, key: &str, events: Vec<Event>) {
         world.counters.settle_rounds_exhausted += 1;
     }
     saves::record_deliveries(world, key);
+    sync_view_pool_flags(world, key);
     publish(world, key, requests);
     world.driving = None;
-}
-
-/// A handoff's `draftSubmitted` carries what `composer('park')` minted, which is the host's.
-///
-/// `native-host.ts` spread the park answer into the request (`{...handoff, text, version}`), and
-/// the view reads `nextVersion` out of it to start the composer's next draft. The core has no
-/// random source and no view state, so both the handoff id and the next revision are made here and
-/// merged on the way past.
-fn adopt_park_answer(world: &mut World, key: &str, mut request: HostRequest) -> HostRequest {
-    if request.kind != ghostex_gx_chat_core::RequestKind::DraftSubmitted {
-        return request;
-    }
-    // Every send adopts a fresh revision, which is what `composer('submitted')` answers with.
-    request
-        .params
-        .insert("nextVersion".into(), boot::next_draft_version());
-    if request.method != "handoff" {
-        return request;
-    }
-    if let Some(park) = world.parked.remove(key) {
-        request
-            .params
-            .insert("handoffId".into(), Value::String(park.handoff_id));
-        request
-            .params
-            .insert("content".into(), Value::String(park.content));
-        request
-            .params
-            .insert("draftVersion".into(), park.draft_version);
-    }
-    request
-}
-
-/// Performs one host-side effect and queues the event that answers it.
-fn perform(
-    world: &mut World,
-    key: &str,
-    session_key: &str,
-    effect: Effect,
-    answers: &mut Vec<Event>,
-    requests: &mut Vec<HostRequest>,
-) {
-    let now_ms = now_millis();
-    match effect {
-        Effect::ReadStorage { key: storage_key } => {
-            let value = read_storage(world, &storage_key, now_ms);
-            answers.push(Event::StorageLoaded {
-                key: storage_key,
-                value,
-            });
-        }
-        // One host operation that reads several records and answers once. The COUNT of round trips
-        // is part of the contract, not an optimisation, so the batch stays one answer.
-        Effect::ReadStorageBatch { keys } => {
-            let records = keys
-                .into_iter()
-                .map(|storage_key| {
-                    let value = read_storage(world, &storage_key, now_ms);
-                    ghostex_gx_chat_core::StorageRecord {
-                        key: storage_key,
-                        value,
-                    }
-                })
-                .collect();
-            answers.push(Event::StorageBatchLoaded { records });
-        }
-        Effect::WriteStorage {
-            key: storage_key,
-            value,
-            ..
-        } => {
-            // `durable` asks for a flush before the answer. Every write here lands in one immediate
-            // SQLite transaction with `synchronous=FULL`, so it is already durable when it returns.
-            let error = match write_storage(world, key, session_key, &storage_key, &value, now_ms) {
-                Ok(()) => {
-                    if let Some(event) =
-                        transport::context_preference_event(&storage_key.store, value.as_deref())
-                    {
-                        world.broadcasts.push((key.to_string(), event));
-                    }
-                    None
-                }
-                Err(reason) => {
-                    world.counters.storage_refused += 1;
-                    Some(reason.to_string())
-                }
-            };
-            answers.push(Event::StorageWritten {
-                key: storage_key,
-                error,
-            });
-        }
-        // One outcome for the whole batch, because the host operation it stands for is one call.
-        // The writes go out in the order given and the first refusal names the failure.
-        Effect::WriteStorageBatch { writes } => {
-            let mut keys = Vec::with_capacity(writes.len());
-            let mut error = None;
-            for write in writes {
-                if let Err(reason) =
-                    write_storage(world, key, session_key, &write.key, &write.value, now_ms)
-                {
-                    world.counters.storage_refused += 1;
-                    error.get_or_insert_with(|| reason.to_string());
-                }
-                keys.push(write.key);
-            }
-            answers.push(Event::StorageBatchWritten { keys, error });
-        }
-        // `composer('flush')` is `flushDraftSaves(sessionKey)`: every stored write this door makes
-        // is already on disk when it returns, so what is left to wait for is the outbox, and the
-        // send must not deliver while a revision gxserver has not acknowledged is still queued.
-        Effect::FlushStorage { store } => {
-            let drained = outbox::pending(session_key, now_ms).is_empty();
-            if !drained
-                && let Some(request) = saves::next_retry_write(world, key, session_key, now_ms)
-            {
-                requests.push(request);
-            }
-            answers.push(Event::StorageWritten {
-                key: ghostex_gx_chat_core::StorageKey {
-                    store,
-                    suffix: String::new(),
-                },
-                // A queued revision is a delivery the daemon has not taken yet, not a storage
-                // failure: the ladder keeps trying and the send goes on, which is what the
-                // TypeScript's already-resolved `flushDraftSaves` did for an empty queue.
-                error: None,
-            });
-        }
-        Effect::ReadComposerBoot { .. } => {
-            let mut errors = boot::BootReads::default();
-            let mut read = boot::read(session_key, now_ms, &mut errors);
-            world.counters.storage_refused += errors.errors as u64;
-            // The cached record is this computer's lineup; a chat on another computer starts on
-            // that computer's (or the bundled one until it pushes), never this one's.
-            if let Some(identity) = world
-                .store
-                .get(key)
-                .map(|retained| &retained.identity)
-                .filter(|identity| identity.machine_id.is_some())
-            {
-                read.model_catalog = world
-                    .transport
-                    .catalog(identity)
-                    .cloned()
-                    .unwrap_or(Value::Null);
-            }
-            // Client storage answered nothing at all, which is `composer('read')` rejecting rather
-            // than a profile with nothing saved. The core empties the transcript and draws
-            // `{status: 'error'}`; without this arm it never starts a controller and therefore
-            // never publishes again, so the pane stays blank with no explanation.
-            if errors.all_refused() {
-                answers.push(Event::ComposerBootFailed {
-                    error: BOOT_READ_FAILURE.to_string(),
-                });
-                return;
-            }
-            // `start` in `native-host.ts` pushed `{kind: 'composerInit', method: 'restore', params:
-            // result}` from the same answer. It is the ONLY path that gives the view its client id,
-            // its draft id and its draft revision, so without it every save is refused with "Two
-            // editors changed the same draft revision" and the composer never reports itself ready.
-            requests.push(HostRequest {
-                id: None,
-                kind: ghostex_gx_chat_core::RequestKind::ComposerInit,
-                method: "restore".to_string(),
-                params: match serde_json::to_value(&read) {
-                    Ok(Value::Object(params)) => params,
-                    _ => serde_json::Map::new(),
-                },
-            });
-            answers.push(Event::ComposerBootRead(Box::new(read)));
-        }
-        // The retained transcript cache, keyed by this chat's RETENTION key, which is what `key`
-        // already is (`identity.rs`: `JSON.stringify([machineId, projectId, sessionId])`, the same
-        // string `session::persistence::storage_key` builds).
-        Effect::ReadRetainedSnapshot => {
-            let value = match retained::read(key, now_ms) {
-                Ok(value) => value,
-                Err(_) => {
-                    world.counters.storage_refused += 1;
-                    None
-                }
-            };
-            answers.push(Event::RetainedSnapshotLoaded { value });
-        }
-        // The only writer of the record now: the app runtime's retained store that wrote it beside
-        // the core until 2026-09-25 is deleted with its socket. Nothing answers the effect; a failed
-        // cache write is not a failure the chat reports, and the live stream stays authoritative.
-        Effect::WriteRetainedSnapshot { value } => {
-            if retained::write(key, value.as_deref(), now_ms).is_err() {
-                world.counters.storage_refused += 1;
-            }
-        }
-        Effect::Subscribe { limit, catalog } => {
-            if let Some(identity) = world
-                .store
-                .get(key)
-                .map(|retained| retained.identity.clone())
-            {
-                world.transport.follow(key, &identity, limit);
-            }
-            // `broker.ts` posted the catalog in effect with every `catalog` subscribe.
-            if let Some(catalog) = catalog
-                .then(|| {
-                    let identity = &world.store.get(key)?.identity;
-                    world.transport.catalog(identity).cloned()
-                })
-                .flatten()
-            {
-                answers.push(Event::ModelCatalogChanged { catalog });
-            }
-        }
-        Effect::Unsubscribe => {
-            if let Some(identity) = world
-                .store
-                .get(key)
-                .map(|retained| retained.identity.clone())
-            {
-                world.transport.unfollow(key, &identity);
-            }
-        }
-        Effect::Reconnect => {
-            if let Some(identity) = world
-                .store
-                .get(key)
-                .map(|retained| retained.identity.clone())
-            {
-                world.transport.refresh(&identity);
-            }
-        }
-        Effect::SetTimer { delay_ms } => match delay_ms {
-            Some(delay) => {
-                world.wakes.insert(
-                    key.to_string(),
-                    Instant::now() + Duration::from_millis(delay.max(1)),
-                );
-            }
-            None => {
-                world.wakes.remove(key);
-            }
-        },
-        effect @ (Effect::Speak { .. }
-        | Effect::StopSpeaking { .. }
-        | Effect::SetReadAloudAuto { .. }) => read_aloud::perform(world, key, effect),
-        _ => {}
-    }
-}
-
-/// One stored read, or the one store the core names that is a QUERY rather than a record.
-///
-/// CDXC:SessionChat 2026-11-13 WHY:
-/// `composerHistory` is `composer('history')`, not a row: the suffix it arrives with is the session
-/// it was asked from, and the answer is that chat's own sent log (`host_records.rs`,
-/// `session_sent_contents`). Left to the catalog the read answers `unregistered`, which the core
-/// reads as an empty ring. The array is OLDEST FIRST, which is what `recall_previous` walks
-/// backwards from.
-fn read_storage(
-    world: &mut World,
-    storage_key: &ghostex_gx_chat_core::StorageKey,
-    now_ms: i64,
-) -> Option<String> {
-    if storage_key.store == ghostex_gx_chat_core::composer::storage::COMPOSER_HISTORY_STORE {
-        let entries = host_records::session_sent_contents(&storage_key.suffix, now_ms);
-        return serde_json::to_string(&entries).ok();
-    }
-    match storage::read(storage_key, now_ms) {
-        Ok(value) => value,
-        Err(_) => {
-            world.counters.storage_refused += 1;
-            None
-        }
-    }
-}
-
-/// One stored write, or one of the three draft operations the core names as a store.
-///
-/// `composer('submitted')`, `composer('park')` and `composer('receive')` are conditional on what is
-/// already on disk and touch records the core does not own, so they are performed here rather than
-/// written through (`draft_ops.rs`). Anything else is an ordinary catalogued row.
-fn write_storage(
-    world: &mut World,
-    key: &str,
-    session_key: &str,
-    storage_key: &ghostex_gx_chat_core::StorageKey,
-    value: &Option<String>,
-    now_ms: i64,
-) -> Result<(), &'static str> {
-    use ghostex_gx_chat_core::composer::storage::{
-        DRAFT_PARK_STORE, DRAFT_RECEIVE_STORE, DRAFT_SUBMITTED_STORE,
-    };
-    let operation = matches!(
-        storage_key.store.as_str(),
-        DRAFT_SUBMITTED_STORE | DRAFT_PARK_STORE | DRAFT_RECEIVE_STORE
-    );
-    if !operation {
-        return storage::write(storage_key, value.as_deref(), now_ms);
-    }
-    let payload: Value = value
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or(Value::Null);
-    match storage_key.store.as_str() {
-        DRAFT_SUBMITTED_STORE => {
-            let mut refusals = 0u64;
-            let settled = draft_ops::submitted(session_key, &payload, now_ms, &mut refusals);
-            world.counters.storage_refused += refusals;
-            settled
-        }
-        DRAFT_PARK_STORE => {
-            let park = draft_ops::park(session_key, &payload, now_ms)?;
-            world.parked.insert(key.to_string(), park);
-            Ok(())
-        }
-        _ => draft_ops::receive(session_key, &payload, now_ms),
-    }
 }
 
 /// Drains a frame and posts it, when it carries anything.
@@ -1438,6 +1363,7 @@ pub(super) fn context(state: &ghostex_gx_chat_core::ChatState) -> ChatContext {
             u128::from_be_bytes(platform::random_bytes()),
         ])
         .with_formatted_times(locale::formatted_times(state, utc_offset_minutes))
+        .with_clock_format(platform::clock_format())
 }
 
 pub(super) fn now_millis() -> i64 {

@@ -5,7 +5,7 @@ use super::command::{
     server_flags, target_coordinator, text_or_file,
 };
 use super::delivery::{confirm_brief_started, BriefOutcome};
-use crate::coordinators::{agent_message, thread_brief, BriefContext, MessageSender};
+use crate::coordinators::{agent_message, BriefContext, MessageSender};
 use crate::ghostex_cli::{
     agents,
     args::ParsedArgs,
@@ -94,7 +94,7 @@ fn update_remote_thread(
 
 /// The flags that reach the computer `--computer` names, and its server id; this computer's own
 /// flags and `None` without it (or when it names this computer).
-fn thread_computer_flags(
+pub(super) fn thread_computer_flags(
     parsed: &ParsedArgs,
     local_flags: &crate::ghostex_cli::args::Flags,
 ) -> CliResult<(crate::ghostex_cli::args::Flags, Option<String>)> {
@@ -170,22 +170,34 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     // (coordinators/coming_pages.rs).
     let task = match flag_text(&parsed.flags, "page") {
         Some(page) => format!(
-            "{}\n\nThe Live page you make is on the user's Being built list as \"{page}\": give the page's <title> exactly that.",
+            "{}\n\nThe Live page you make is on the user's In progress list as \"{page}\": give the page's <title> exactly that.",
             task.trim_end()
         ),
         None => task,
     };
     let (coordinator_row, flags) = target_coordinator(parsed)?;
+    let launch = super::control::Launch::resolve(&coordinator_row, &flags, parsed)?;
+    let parsed = &launch.parsed;
     let view = read_view(&coordinator_row, &flags)?;
     let coordinator = &view["coordinator"];
-    let brief = thread_brief(
-        &BriefContext {
-            goal: agents::text(coordinator, "goal"),
-            instructions: agents::text(coordinator, "instructions"),
-            worktree: parsed.flags.truthy("worktree"),
-        },
-        &task,
-    );
+    let custom_obj = &coordinator["customization"];
+    let build_brief = |task: &str| {
+        crate::coordinators::thread_brief_with_custom(
+            &BriefContext {
+                goal: agents::text(coordinator, "goal"),
+                instructions: agents::text(coordinator, "instructions"),
+                worktree: parsed.flags.truthy("worktree"),
+            },
+            &crate::coordinators::WorkerBriefCustom {
+                custom_mode: custom_obj["mode"].as_str() == Some("custom"),
+                worker_rules: agents::text(custom_obj, "workerRules"),
+                work_items: custom_obj["workItems"].as_bool().unwrap_or(true),
+                inbox_and_pages: custom_obj["inboxAndPages"].as_bool().unwrap_or(true),
+            },
+            task,
+        )
+    };
+    let brief = build_brief(&task);
     let mut sender_row = coordinator_row.clone();
     agents::resolve_names(std::slice::from_mut(&mut sender_row), &flags);
     let message = agent_message(&sender(&sender_row), &brief);
@@ -212,14 +224,8 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         (None, Some(_)) => remote_project_like(&coordinator_row, &flags)?,
     };
     // `--work`: the shared setup's pick for that kind of work (work_pick.rs).
-    let work_pick = super::work_pick::resolve(parsed, &view, &local_flags)?;
-    super::work_pick::check_computer(
-        flag_text(&parsed.flags, "computer").as_deref(),
-        &local_flags,
-    )?;
-    let agent_id = flag_text(&parsed.flags, "agent")
-        .or_else(|| work_pick.as_ref().map(|pick| pick.agent.clone()))
-        .unwrap_or_else(|| agents::text(coordinator, "agentId").to_string());
+    let (pick, why) = thread_pick(&launch, &view, &local_flags)?;
+    let agent_id = agents::text(&pick, "agentId").to_string();
     let agent_row =
         agents::require_launchable_agent(&agent_id, parsed.flags.truthy("allowHidden"), &flags)?;
     let agent_rows = [agent_row];
@@ -237,21 +243,23 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             create["projectPath"] = json!(folder);
         }
     }
-    // The pick's model and effort, unless the coordinator named another agent or its own.
-    let picked = work_pick.as_ref().filter(|pick| pick.agent == agent_id);
-    if let Some(model) = flag_text(&parsed.flags, "model")
-        .or_else(|| picked.map(|pick| pick.model.clone()))
-        .filter(|model| !model.is_empty())
-    {
-        create["agentModel"] = json!(model);
+    for field in ["agentModel", "agentEffort"] {
+        if let Some(v) = pick.get(field) {
+            create[field] = v.clone();
+        }
     }
-    if let Some(effort) = flag_text(&parsed.flags, "effort")
-        .or_else(|| picked.map(|pick| pick.effort.clone()))
-        .filter(|effort| !effort.is_empty())
-    {
-        create["agentEffort"] = json!(effort);
-    }
-    let work_note = picked.map(|pick| pick.note.clone());
+    let work_note = Some(format!(
+        "{} · {} · {} {} {} on {}",
+        why,
+        launch.pick["rule"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("default"),
+        agent_id,
+        agents::text(&create, "agentModel"),
+        agents::text(&create, "agentEffort"),
+        agents::text(&launch.pick["computer"], "name")
+    ));
     // gxserver resolves and checks it the way switch-account does (accounts/launch.rs `requested_account`).
     // `--user-named`: the user named this account, so a manual-only one is allowed (refused
     // otherwise, as switch-account refuses it).
@@ -269,9 +277,31 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             Some(text) => super::thread_account::parse_cap(&text).map_err(CliError::Other)?,
             None => super::thread_account::setup_cap(&local_flags),
         };
-        let choice = thread_account_choice(&agent_rows[0], &agent_id, &project_id, cap, &flags)?;
-        if let super::thread_account::Choice::Picked { number, .. } = &choice {
-            create["account"] = json!(number);
+        // The coordinator's own Manual (rigid) account is read on this computer, and passed on
+        // only to a thread that runs here too (thread_account.rs `coordinator_rigid`).
+        let coordinator_session = remote_server_id
+            .is_none()
+            .then(|| coordinator_session_ids(&coordinator_row))
+            .flatten();
+        let choice = thread_account_choice(
+            &agent_rows[0],
+            &agent_id,
+            &project_id,
+            cap,
+            coordinator_session.as_ref(),
+            &flags,
+        )?;
+        match &choice {
+            super::thread_account::Choice::Picked { number, .. } => {
+                create["account"] = json!(number);
+            }
+            super::thread_account::Choice::Coordinator { number, .. } => {
+                create["account"] = json!(number);
+                // A manual account is refused unless the user chose it; the user chose it by
+                // setting it to Manual (rigid) for this coordinator (accounts/launch.rs).
+                create["accountUserNamed"] = json!(true);
+            }
+            _ => {}
         }
         super::thread_account::receipt(&choice, cap)
     } else {
@@ -289,13 +319,23 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     }
     // The brief's send id: its delivery watch keeps it, and the confirmation below names it.
     let brief_send_id = uuid::Uuid::new_v4().to_string();
-    // An OpenCode thread's `--model`/`--effort` reach it as a `/model provider/model [variant]`
-    // line ahead of the brief, set for this session only, as a coordinator create does (GitHub
-    // #747; the create below checks them, agents/launch_plan.rs).
-    let model_line = agent_rows
+    // An OpenCode thread's `--model`/`--effort` are set for this session only by a deferred model
+    // pick the queue applies before the brief (GitHub #747 and #1845; the create below checks
+    // them, agents/launch_plan.rs). A ZCode thread's `--model` goes in as a `/model <model>` line
+    // ahead of the brief (GitHub #1698), and so does an OpenCode thread's on a connected
+    // computer, whose relay does not pass model picks (connected_computers/scope.rs).
+    let family = agent_rows
         .first()
-        .and_then(crate::coordinators::coordinator_launcher_family)
-        .filter(|family| *family == "opencode")
+        .and_then(crate::coordinators::coordinator_launcher_family);
+    let model_selection = family
+        .filter(|_| remote_server_id.is_none())
+        .and_then(|family| {
+            create
+                .as_object()
+                .and_then(|create| crate::coordinators::coordinator_model_selection(family, create))
+        });
+    let model_line = family
+        .filter(|_| model_selection.is_none())
         .and_then(|family| {
             create
                 .as_object()
@@ -303,7 +343,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         });
     // A create on another computer that runs past the CLI's wait is finished by this computer's
     // gxserver (`created_or_late`).
-    let computer_name = flag_text(&parsed.flags, "computer").unwrap_or_default();
+    let computer_name = agents::text(&launch.pick["computer"], "name").to_owned();
     let late_start = || {
         remote_server_id.as_deref().map(|server_id| LateStart {
             server_id,
@@ -361,6 +401,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         }
     };
     let worktree = parsed.flags.truthy("worktree");
+    launch.check(&local_flags, remote_server_id.as_deref(), &flags, &create)?;
     let (session_id, branch, worktree_path, created_project) = if worktree {
         if let Some(base) = flag_text(&parsed.flags, "baseBranch") {
             create["baseBranch"] = json!(base);
@@ -467,11 +508,13 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     };
     let explicit_item = flag_text(&parsed.flags, "item");
     let explicit_from = flag_text(&parsed.flags, "from");
+    let explicit_parent = flag_text(&parsed.flags, "parent");
+    let explicit_target = flag_text(&parsed.flags, "target");
+    let explicit_done_when = flag_text(&parsed.flags, "doneWhen");
     let no_item = parsed.flags.truthy("noItem");
     let linked = match &remote_server_id {
-        Some(server_id) => call_gxserver_rpc(
-            "/api/linkRemoteCoordinatorThread",
-            &json!({
+        Some(server_id) => {
+            let mut body = json!({
                 "coordinatorProjectId": coordinator["projectId"],
                 "coordinatorSessionId": coordinator["sessionId"],
                 "serverId": server_id,
@@ -482,9 +525,31 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 // The Live page it makes, for the user's Being built list (coming_pages.rs).
                 "page": flag_text(&parsed.flags, "page"),
                 "pageAsk": flag_text(&parsed.flags, "pageAsk"),
-            }),
-            &local_flags,
-        )?,
+            });
+            body[crate::coordinators::STARTED_BY_COORDINATOR_KEY] = json!(true);
+            if let Some(ref item_ref) = explicit_item {
+                body["item"] = json!(item_ref);
+            }
+            if let Some(ref from_ref) = explicit_from {
+                body["from"] = json!(from_ref);
+            }
+            if let Some(ref parent_ref) = explicit_parent {
+                body["parent"] = json!(parent_ref);
+            }
+            if let Some(ref target_val) = explicit_target {
+                body["target"] = json!(target_val);
+            }
+            if let Some(ref done_when_val) = explicit_done_when {
+                body["doneWhen"] = json!(done_when_val);
+            }
+            if !explicit_links.is_empty() {
+                body["links"] = json!(explicit_links);
+            }
+            if no_item {
+                body["noItem"] = json!(true);
+            }
+            call_gxserver_rpc("/api/linkRemoteCoordinatorThread", &body, &local_flags)?
+        }
         None => {
             let mut body = json!({
                 "coordinatorProjectId": coordinator["projectId"],
@@ -507,6 +572,15 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             if let Some(ref from_ref) = explicit_from {
                 body["from"] = json!(from_ref);
             }
+            if let Some(ref parent_ref) = explicit_parent {
+                body["parent"] = json!(parent_ref);
+            }
+            if let Some(ref target_val) = explicit_target {
+                body["target"] = json!(target_val);
+            }
+            if let Some(ref done_when_val) = explicit_done_when {
+                body["doneWhen"] = json!(done_when_val);
+            }
             if !explicit_links.is_empty() {
                 body["links"] = json!(explicit_links);
             }
@@ -527,14 +601,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     let message = match auto_item_ref.as_deref() {
         Some(item_ref) => {
             let tagged_task = format!("{}\n\nYour work item: {item_ref}.", task.trim_end());
-            let updated_brief = thread_brief(
-                &BriefContext {
-                    goal: agents::text(coordinator, "goal"),
-                    instructions: agents::text(coordinator, "instructions"),
-                    worktree: parsed.flags.truthy("worktree"),
-                },
-                &tagged_task,
-            );
+            let updated_brief = build_brief(&tagged_task);
             agent_message(&sender(&sender_row), &updated_brief)
         }
         None => message,
@@ -569,6 +636,16 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 )));
             }
         }
+    }
+    if let Some(mut selection) = model_selection {
+        selection["globalRef"] = json!(reference);
+        selection["projectId"] = json!(project_id);
+        selection["sessionId"] = json!(session_id);
+        call_gxserver_rpc("/api/selectSessionChatModel", &selection, &flags).map_err(|error| {
+            CliError::Other(format!(
+                "Started thread {reference}, but its model was not set ({error}), so its task was not sent. Resolve it with ghostex coordinator resolve {reference} and start it again."
+            ))
+        })?;
     }
     if let Some(line) = model_line {
         call_gxserver_rpc(
@@ -683,11 +760,28 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
 /// the agent's accounts fresh on the computer the thread runs on (`flags`) and picks one
 /// (thread_account.rs). An agent that is not Claude or Codex, or runs on its own login, has
 /// nothing to pick.
+/// The coordinator's project and session ids: its row's own fields, else its `S..:P..:G..` ref.
+fn coordinator_session_ids(row: &Value) -> Option<(String, String)> {
+    let project = agents::text(row, "projectId");
+    let session = agents::text(row, "sessionId");
+    if !project.is_empty() && !session.is_empty() {
+        return Some((project.to_string(), session.to_string()));
+    }
+    let mut parts = agents::text(row, "globalRef").split(':').skip(1);
+    match (parts.next(), parts.next()) {
+        (Some(project), Some(session)) if !project.is_empty() && !session.is_empty() => {
+            Some((project.to_string(), session.to_string()))
+        }
+        _ => None,
+    }
+}
+
 fn thread_account_choice(
     agent_row: &Value,
     agent_id: &str,
     project_id: &str,
     cap: Option<f64>,
+    coordinator: Option<&(String, String)>,
     flags: &crate::ghostex_cli::args::Flags,
 ) -> CliResult<super::thread_account::Choice> {
     use super::thread_account::Choice;
@@ -707,6 +801,19 @@ fn thread_account_choice(
     } else {
         "Codex"
     };
+    if let Some((coordinator_project, coordinator_session)) = coordinator {
+        let params = json!({
+            "operation": "session",
+            "projectId": coordinator_project,
+            "sessionId": coordinator_session,
+        });
+        if let Some(choice) = call_gxserver_rpc("/api/agentAccounts", &params, flags)
+            .ok()
+            .and_then(|reply| super::thread_account::coordinator_rigid(provider, label, &reply))
+        {
+            return Ok(choice);
+        }
+    }
     // A reading older than two minutes is read again (accounts/runtime.rs `refresh`); if that
     // fails, the last one kept.
     let mut params = json!({ "operation": "roster" });
@@ -928,6 +1035,50 @@ pub(super) fn unlink(parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
+/// The running threads of a coordinator on another computer that closing it there would stop,
+/// asked of that computer (GitHub #1554). One that runs an older Ghostex without the call is read
+/// from its coordinator list instead, which counts them without names; one that answers neither
+/// is closed as before.
+fn remote_running_threads(
+    remote: &RemoteRef,
+    flags: &crate::ghostex_cli::args::Flags,
+) -> CliResult<Vec<Value>> {
+    let ids = json!({ "projectId": remote.project_id, "sessionId": remote.session_id });
+    if let Ok(result) = call_gxserver_rpc("/api/readCoordinatorRunningThreads", &ids, flags) {
+        return Ok(result["threads"].as_array().cloned().unwrap_or_default());
+    }
+    let Ok(listed) = call_gxserver_rpc("/api/listCoordinators", &json!({}), flags) else {
+        return Ok(Vec::new());
+    };
+    let Some(row) = listed["coordinators"].as_array().and_then(|rows| {
+        rows.iter().find(|row| {
+            row["projectId"].as_str() == Some(remote.project_id.as_str())
+                && row["sessionId"].as_str() == Some(remote.session_id.as_str())
+        })
+    }) else {
+        return Ok(Vec::new());
+    };
+    let count = ["working", "waiting"]
+        .iter()
+        .map(|state| row["threadCounts"][state].as_u64().unwrap_or(0))
+        .sum::<u64>();
+    Ok((0..count)
+        .map(|_| json!({ "globalRef": "", "state": "working" }))
+        .collect())
+}
+
+/// ", and stopped 2 running threads: …" after a forced resolve, nothing otherwise.
+fn stopped_threads_suffix(stopped: &[Value]) -> String {
+    if stopped.is_empty() {
+        return String::new();
+    }
+    format!(
+        ", and stopped {} running: {}",
+        crate::coordinators::running_threads_count(stopped.len()),
+        crate::coordinators::running_threads_names(stopped)
+    )
+}
+
 /// `resolve` marks a thread done and closes its session (`--keep-open` only marks it done);
 /// `reopen` resumes a closed thread's session, then puts it back in its coordinator's tree.
 pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()> {
@@ -935,8 +1086,24 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
     let reference = parsed.rest.first().cloned().ok_or_else(|| {
         CliError::Other(format!("Usage: ghostex coordinator {verb} <thread-ref>"))
     })?;
+    let force = parsed.flags.truthy("force");
     if let Some(remote) = remote_ref(&reference, true) {
         let close_session = resolved && !parsed.flags.truthy("keepOpen");
+        // Its computer closes the session itself, so ask it first which threads that would stop.
+        let stopped_threads = match (&remote.flags, close_session) {
+            (Some(flags), true) => {
+                let running = remote_running_threads(&remote, flags)?;
+                if !running.is_empty() && !force {
+                    return Err(CliError::Other(format!(
+                        "{reference} is a coordinator with {} running: {}. It was not marked done and its session was not closed, because closing it stops them. Wait for them, pass --keep-open to only mark it done, or --force to stop them too.",
+                        crate::coordinators::running_threads_count(running.len()),
+                        crate::coordinators::running_threads_names(&running)
+                    )));
+                }
+                running
+            }
+            _ => Vec::new(),
+        };
         let result = update_remote_thread(
             &remote.server_id,
             &remote.project_id,
@@ -969,6 +1136,9 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
         if parsed.flags.truthy("json") {
             let mut result = result;
             result["computerConnected"] = json!(!away);
+            if session_result.is_ok() {
+                result["stoppedThreads"] = json!(stopped_threads);
+            }
             print_json(&result);
         } else {
             match (resolved, close_session, away, &session_result) {
@@ -976,9 +1146,10 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
                     "{} {reference} here. Its computer isn't connected (or its Agent access is off), so its session there was left as it is.",
                     if resolved { "Marked done" } else { "Reopened" }
                 ),
-                (true, true, false, Ok(())) => {
-                    println!("Marked {reference} done and closed its session on its computer.")
-                }
+                (true, true, false, Ok(())) => println!(
+                    "Marked {reference} done and closed its session on its computer{}.",
+                    stopped_threads_suffix(&stopped_threads)
+                ),
                 (true, true, false, Err(error)) => println!(
                     "Marked {reference} done; its session on its computer did not close: {error}"
                 ),
@@ -1000,6 +1171,7 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
         "sessionId": thread["sessionId"],
         "resolved": resolved,
         "keepOpen": !close_session,
+        "force": force,
     });
     if let Some(caller) = std::env::var("GHOSTEX_GLOBAL_SESSION_REF")
         .ok()
@@ -1017,6 +1189,16 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
                     "{error} Close it with ghostex agents close {global_ref}."
                 ))
             }
+            (true, CliError::Rpc { response, .. })
+                if response.get("error").and_then(Value::as_str)
+                    == Some("coordinatorThreadsRunning") =>
+            {
+                let message = response
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("It is a coordinator with running threads.");
+                CliError::Other(format!("{global_ref} was not marked done. {message}"))
+            }
             (true, _) => error,
             (false, _) => CliError::Other(format!("Could not reopen {global_ref}: {error}")),
         })?;
@@ -1024,8 +1206,13 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
     if parsed.flags.truthy("json") {
         print_json(&result);
     } else if close_session {
+        let stopped = result["stoppedThreads"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         println!(
-            "Marked {global_ref} done and closed its session. `ghostex coordinator reopen {global_ref}` or a message resumes the same conversation."
+            "Marked {global_ref} done and closed its session{}. `ghostex coordinator reopen {global_ref}` or a message resumes the same conversation.",
+            stopped_threads_suffix(&stopped)
         );
     } else if resolved {
         println!("Marked {global_ref} done; its session stays open under its coordinator.");
@@ -1119,7 +1306,7 @@ pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
     let note = note.trim();
     if note.is_empty() {
         return Err(CliError::Other(
-            "Usage: ghostex coordinator note \"<commit> <one line>\" [--json]".into(),
+            "Usage: ghostex coordinator note \"<commit> <one line>\" [--wake] [--json]".into(),
         ));
     }
     let caller = agents::caller()?;
@@ -1139,7 +1326,7 @@ pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
         print_json(&result);
     } else if result.get("silent").and_then(Value::as_bool) == Some(true) {
         println!(
-            "Recorded note silently (updated Being built; coordinator will see it in digest): {}",
+            "Recorded note silently (updated In progress; coordinator will see it in digest): {}",
             agents::text(&result, "note")
         );
     } else if result.get("queued").and_then(Value::as_bool) == Some(true) {
@@ -1154,4 +1341,47 @@ pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
         );
     }
     Ok(())
+}
+
+/// A read-only preview and a real launch must resolve the same manual overrides and shared picks.
+pub(super) fn thread_pick(
+    launch: &super::control::Launch,
+    view: &Value,
+    local_flags: &crate::ghostex_cli::args::Flags,
+) -> CliResult<(Value, String)> {
+    let parsed = &launch.parsed;
+    let coordinator = &view["coordinator"];
+    let work_pick = if agents::text(&launch.pick, "agent").is_empty() {
+        super::work_pick::resolve(parsed, view, local_flags)?
+    } else {
+        None
+    };
+    let agent_id = flag_text(&parsed.flags, "agent")
+        .or_else(|| work_pick.as_ref().map(|pick| pick.agent.clone()))
+        .unwrap_or_else(|| agents::text(coordinator, "agentId").to_string());
+    let mut create = json!({"agentId":agent_id});
+    // The pick's model and effort, unless the coordinator named another agent or its own.
+    let picked = work_pick.as_ref().filter(|pick| pick.agent == agent_id);
+    if let Some(model) = flag_text(&parsed.flags, "model")
+        .or_else(|| picked.map(|pick| pick.model.clone()))
+        .filter(|model| !model.is_empty())
+    {
+        create["agentModel"] = json!(model);
+    }
+    if let Some(effort) = flag_text(&parsed.flags, "effort")
+        .or_else(|| {
+            picked
+                .filter(|pick| create["agentModel"] == pick.model)
+                .map(|pick| pick.effort.clone())
+        })
+        .filter(|effort| !effort.is_empty())
+    {
+        create["agentEffort"] = json!(effort);
+    }
+    Ok((
+        create,
+        picked
+            .map(|p| p.note.clone())
+            .unwrap_or_else(|| "Thread pick".into()),
+    ))
 }

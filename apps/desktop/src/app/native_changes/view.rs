@@ -359,6 +359,9 @@ pub(crate) struct ChangesView {
     pub(crate) key_file: Option<String>,
     /// The file header under the pointer (its path, and whether it is the pinned copy).
     pub(crate) hovered_header: Option<(String, bool)>,
+    /// The pinned file header drawn on the last frame, so scroll ticks only repaint the view when
+    /// the pinned header actually moves or changes.
+    pub(crate) last_pinned_header: Option<(usize, gpui::Pixels)>,
     pub(crate) focus: FocusHandle,
     pub(crate) view_origin: gpui::Point<gpui::Pixels>,
     /// The view's width, so a menu opened near its right edge stays inside it.
@@ -392,6 +395,14 @@ impl ChangesView {
                 }
             }
         });
+        let list = ListState::new(0, ListAlignment::Top, px(800.0));
+        let scroll_view = cx.entity().downgrade();
+        list.set_scroll_handler(move |_, _, cx| {
+            let scroll_view = scroll_view.clone();
+            cx.defer(move |cx| {
+                let _ = scroll_view.update(cx, |this, cx| this.after_list_scrolled(cx));
+            });
+        });
         Self {
             host,
             target: None,
@@ -410,6 +421,7 @@ impl ChangesView {
             jump_open: false,
             key_file: None,
             hovered_header: None,
+            last_pinned_header: None,
             jump_anchor: gpui::Bounds::default(),
             scope_open: false,
             scope_page: ScopePage::Scopes,
@@ -422,7 +434,7 @@ impl ChangesView {
             collapsed: HashSet::new(),
             viewed: HashMap::new(),
             rows: Vec::new(),
-            list: ListState::new(0, ListAlignment::Top, px(800.0)),
+            list,
             drawn_files_zoom: None,
             comments: Vec::new(),
             next_comment_id: 1,
@@ -594,7 +606,19 @@ impl ChangesView {
         if reset {
             cx.notify();
         }
-        let params = self.scope_params();
+        let mut params = self.scope_params();
+        let previous_fp = (!reset)
+            .then(|| self.data.as_ref().map(|data| data.fingerprint))
+            .flatten();
+        if !reset {
+            if let Some(server_fp) = self
+                .data
+                .as_ref()
+                .and_then(|data| data.server_fingerprint.as_deref())
+            {
+                params["ifNoneMatch"] = json!(server_fp);
+            }
+        }
         cx.spawn(async move |this, cx| {
             let answer = calls::git_action(
                 target.remote.clone(),
@@ -603,44 +627,88 @@ impl ChangesView {
                 params,
             )
             .await;
+
+            enum LoadOutcome {
+                NotRepo,
+                Unchanged,
+                Updated(ChangesData),
+                Error(String),
+            }
+
+            let outcome = match answer {
+                Ok(answer)
+                    if answer.get("isRepo").and_then(serde_json::Value::as_bool) == Some(false) =>
+                {
+                    LoadOutcome::NotRepo
+                }
+                Ok(answer)
+                    if answer.get("unchanged").and_then(serde_json::Value::as_bool)
+                        == Some(true) =>
+                {
+                    LoadOutcome::Unchanged
+                }
+                Ok(answer) => {
+                    // Fingerprint check and full patch parse run off the UI thread so large diffs
+                    // never drop frames on 3-second refreshes.
+                    let parsed =
+                        cx.background_executor()
+                            .spawn(async move {
+                                ChangesData::from_answer_if_changed(&answer, previous_fp)
+                            })
+                            .await;
+                    match parsed {
+                        Some(data) => LoadOutcome::Updated(data),
+                        None => LoadOutcome::Unchanged,
+                    }
+                }
+                Err(error) => LoadOutcome::Error(error.message),
+            };
+
             let _ = this.update(cx, |this, cx| {
                 if generation != this.load_generation {
                     return;
                 }
                 this.loading = false;
-                match answer {
-                    Ok(answer)
-                        if answer.get("isRepo").and_then(serde_json::Value::as_bool)
-                            == Some(false) =>
-                    {
+                let mut should_notify = reset;
+                match outcome {
+                    LoadOutcome::NotRepo => {
                         this.error = Some("This project is not a Git repository.".to_string());
                         this.data = None;
                         this.rebuild_rows();
+                        should_notify = true;
                     }
-                    Ok(answer) => {
-                        let mut data = ChangesData::from_answer(&answer);
-                        let same = this
-                            .data
-                            .as_ref()
-                            .is_some_and(|old| old.fingerprint == data.fingerprint);
-                        this.error = None;
-                        if !same {
-                            auto_resolve(&mut this.comments, &data);
-                            let live: HashSet<&str> =
-                                data.uncommitted_paths.iter().map(String::as_str).collect();
-                            this.excluded.retain(|path| live.contains(path.as_str()));
-                            data.set_test_files_hidden(this.hide_test_files);
-                            this.data = Some(data);
-                            this.forget_stale_viewed();
-                            this.rebuild_rows();
+                    LoadOutcome::Unchanged => {
+                        if this.error.take().is_some() {
+                            should_notify = true;
                         }
-                        this.try_reveal(cx);
+                        if this.pending_reveal.is_some() {
+                            this.try_reveal(cx);
+                            should_notify = true;
+                        }
                     }
-                    Err(error) => {
-                        this.error = Some(error.message.clone());
+                    LoadOutcome::Updated(mut data) => {
+                        this.error = None;
+                        auto_resolve(&mut this.comments, &data);
+                        let live: HashSet<&str> =
+                            data.uncommitted_paths.iter().map(String::as_str).collect();
+                        this.excluded.retain(|path| live.contains(path.as_str()));
+                        data.set_test_files_hidden(this.hide_test_files);
+                        this.data = Some(data);
+                        this.forget_stale_viewed();
+                        this.rebuild_rows();
+                        this.try_reveal(cx);
+                        should_notify = true;
+                    }
+                    LoadOutcome::Error(message) => {
+                        if this.error.as_deref() != Some(message.as_str()) {
+                            this.error = Some(message);
+                            should_notify = true;
+                        }
                     }
                 }
-                cx.notify();
+                if should_notify {
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -656,6 +724,21 @@ impl ChangesView {
             .collect();
         self.viewed
             .retain(|path, hash| hashes.get(path.as_str()) == Some(hash));
+    }
+
+    /// Runs after the diff list scrolled. A header that scrolls away never hears the pointer leave
+    /// it; only repaint the view when hover state or the pinned header actually changed.
+    ///
+    /// CDXC:Changes 2026-12-15 WHY: GPUI calls a list's scroll handler while it still holds the
+    /// list's state mutably, so reading the scroll position there (`pinned_file_header` reads
+    /// `logical_scroll_top`) panicked with "RefCell already mutably borrowed" (GitHub #1632). The
+    /// handler defers this to after the scroll; never read or change `self.list` inside it.
+    pub(crate) fn after_list_scrolled(&mut self, cx: &mut Context<Self>) {
+        let cleared_hover = self.hovered_header.take().is_some();
+        let next_pinned = self.pinned_file_header();
+        if cleared_hover || next_pinned != self.last_pinned_header {
+            cx.notify();
+        }
     }
 
     /// Lays the rows out again, keeping the scroll position on the same row where it can.
@@ -1736,6 +1819,62 @@ mod tests {
     #[test]
     fn a_header_taller_than_the_view_goes_to_the_top() {
         assert_eq!(center_scroll_delta(40.0, 700.0, 600.0, 400.0, None), 40.0);
+    }
+
+    /// GitHub #1632: a wheel scroll over the diff list crashed the app ("RefCell already mutably
+    /// borrowed") because the view's scroll handler read the list while GPUI still held it.
+    #[cfg(feature = "modal-demo-snapshot")]
+    mod scroll {
+        use super::super::ChangesView;
+        use gpui::{
+            AppContext as _, Context, IntoElement, ListState, ParentElement as _, Render,
+            ScrollDelta, ScrollEvent, ScrollSource, Styled as _, TestAppContext, TouchPhase,
+            Window, div, list, point, px,
+        };
+        use std::rc::Rc;
+
+        /// Draws the view's own list state with plain rows, so the wheel reaches its handler.
+        struct ListHost {
+            list: ListState,
+        }
+
+        impl Render for ListHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    list(self.list.clone(), |index, _, _| {
+                        div()
+                            .h(px(30.0))
+                            .child(format!("row {index}"))
+                            .into_any_element()
+                    })
+                    .size_full(),
+                )
+            }
+        }
+
+        #[gpui::test]
+        fn a_wheel_scroll_over_the_diff_does_not_panic(cx: &mut TestAppContext) {
+            let view = cx.new(|cx| ChangesView::new(Rc::new(|_, _, _| {}), cx));
+            let list = view.read_with(cx, |view, _| view.list.clone());
+            list.reset(200);
+            let (_, cx) = cx.add_window_view({
+                let list = list.clone();
+                move |_, _| ListHost { list }
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            for _ in 0..3 {
+                cx.simulate_event(ScrollEvent {
+                    position: point(px(20.0), px(20.0)),
+                    delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+                    modifiers: Default::default(),
+                    touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
+                });
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            assert!(list.logical_scroll_top().item_ix > 0, "the list scrolled");
+        }
     }
 }
 

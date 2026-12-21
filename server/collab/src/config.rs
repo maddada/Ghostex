@@ -1,5 +1,5 @@
 //! Ghostex Collab's saved choices: what a new share starts with. The component owns them in one
-//! file in its data folder so Settings > Collab, the chat's Share popover and the phone read and
+//! file in its data folder so Settings > Shared Chats, the chat's Share popover and the phone read and
 //! change the same thing. Collab is on while it is installed: there is no switch here any more
 //! (installing it is the owner's signed approval; uninstalling deletes this folder).
 //!
@@ -180,7 +180,7 @@ fn write_config_in(folder: &std::path::Path, config: &CollabConfig) -> std::io::
     std::fs::rename(&temporary, &target)
 }
 
-/// Applies a partial JSON object of choices (Settings > Collab's and the CLI's edits). `relayUrl`,
+/// Applies a partial JSON object of choices (Settings > Shared Chats's and the CLI's edits). `relayUrl`,
 /// `requireCode` and a Send default are refused: the relay is the owner's (set where gxserver
 /// starts, never through the API), a code is always asked, and Send is turned on per share.
 pub fn apply_patch(config: &mut CollabConfig, patch: &Value) -> Result<(), String> {

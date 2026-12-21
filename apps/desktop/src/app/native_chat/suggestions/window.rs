@@ -337,7 +337,14 @@ impl SuggestionPanel {
     pub(super) fn choose(&mut self, command: serde_json::Value, cx: &mut Context<Self>) {
         let source = self.source;
         let chat = self.chat.clone();
-        chat.update(cx, |chat, _| chat.suggestions.clear_hover());
+        let picking = command.get("type").and_then(|v| v.as_str()) == Some("suggestionPick");
+        chat.update(cx, |chat, _| {
+            chat.suggestions.clear_hover();
+            if picking {
+                chat.pending_suggestion_pick = true;
+                chat.send_after_suggestion_pick = None;
+            }
+        });
         cx.defer(move |cx| {
             let _ = source.update(cx, |_, window, cx| {
                 chat.update(cx, |chat, cx| {

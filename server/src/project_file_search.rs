@@ -60,10 +60,11 @@ pub(crate) async fn handle_search_project_files_http(
             message: format!("SQLite gxserver state error: {error}"),
         })?;
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let mut roots: Vec<(String, Option<PathBuf>)> = Vec::new();
+        let mut roots: Vec<(String, Option<PathBuf>, bool)> = Vec::new();
         for project_id in &project_ids {
-            let root = repository
-                .get_project(project_id)?
+            let project = repository.get_project(project_id)?;
+            let root = project
+                .as_ref()
                 .and_then(|project| {
                     project
                         .get("path")
@@ -73,7 +74,20 @@ pub(crate) async fn handle_search_project_files_http(
                         .map(PathBuf::from)
                 })
                 .filter(|path| path.is_absolute() && path.is_dir());
-            roots.push((project_id.clone(), root));
+            roots.push((project_id.clone(), root, false));
+            // CDXC:Projects 2026-12-15 WHY: each extra folder (domain/project_folders.rs) is searched
+            // as one more answer for the same project, after the main folder's, marked
+            // `extraFolder`, so a client that takes the first answer per project sees what it did.
+            for extra in project
+                .as_ref()
+                .map(crate::domain::project_folders::extra_folders)
+                .unwrap_or_default()
+            {
+                let extra = PathBuf::from(extra);
+                if extra.is_absolute() && extra.is_dir() {
+                    roots.push((project_id.clone(), Some(extra), true));
+                }
+            }
         }
         Ok::<_, DomainStateError>(roots)
     })();
@@ -84,7 +98,7 @@ pub(crate) async fn handle_search_project_files_http(
     let searched = tokio::task::spawn_blocking(move || {
         roots
             .into_iter()
-            .map(|(project_id, root)| {
+            .map(|(project_id, root, extra_folder)| {
                 let Some(root) = root else {
                     return json!({ "projectId": project_id, "files": [], "total": 0, "unavailable": true });
                 };
@@ -100,6 +114,7 @@ pub(crate) async fn handle_search_project_files_http(
                     "files": outcome.matches.into_iter().map(|found| found.path).collect::<Vec<_>>(),
                     "total": outcome.total,
                     "incomplete": outcome.incomplete,
+                    "extraFolder": extra_folder,
                 })
             })
             .collect::<Vec<_>>()

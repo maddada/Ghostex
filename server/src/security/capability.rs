@@ -229,7 +229,11 @@ pub fn route_access(path: &str) -> RouteAccess {
         | super::APPROVER_KEYS_REMOVE_ENDPOINT
         // The owner's same-click Approve of a server link's way back; the handler takes only the
         // owner session or a paired phone (remote_access/server_link_back.rs).
-        | crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT => {
+        | crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT
+        // The owner has this computer connect to another; the handler takes only the owner
+        // session or a paired phone (remote_access/connect_back.rs).
+        | crate::connected_computers::pairs::ENDPOINT
+        | crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT => {
             RouteAccess::Needs(Capability::DecideApprovals)
         }
         // The asking caller polls its own request; the handler checks it is the requester.

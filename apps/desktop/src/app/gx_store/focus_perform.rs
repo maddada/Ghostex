@@ -116,13 +116,17 @@ impl GhostexGpuiApp {
             Some("focusSession") => {
                 if let Some(session_id) = message.get("sessionId").and_then(Value::as_str) {
                     let options = RowFocusOptions::from_focus_message(message);
-                    self.gx_store_focus_session_row(session_id, options, cx);
+                    if self.gx_store_focus_session_row(session_id, options, cx) {
+                        self.close_device_checks(cx);
+                    }
                 }
                 true
             }
             Some("focusGroup") => {
                 if let Some(group_id) = message.get("groupId").and_then(Value::as_str) {
-                    self.gx_store_focus_group_row(group_id, cx);
+                    if self.gx_store_focus_group_row(group_id, cx) {
+                        self.close_device_checks(cx);
+                    }
                 }
                 true
             }
@@ -175,7 +179,9 @@ impl GhostexGpuiApp {
                 let row_id = row_id.to_string();
                 cx.defer(move |cx| {
                     let _ = app.update(cx, |app, cx| {
-                        app.gx_store_focus_session_row(&row_id, options, cx)
+                        if app.gx_store_focus_session_row(&row_id, options, cx) {
+                            app.close_device_checks(cx);
+                        }
                     });
                 });
             }
@@ -351,7 +357,11 @@ impl GhostexGpuiApp {
         if let ProjectWindowRoute::Other(app) = route {
             let group_id = group_id.trim().to_string();
             cx.defer(move |cx| {
-                let _ = app.update(cx, |app, cx| app.gx_store_focus_group_row(&group_id, cx));
+                let _ = app.update(cx, |app, cx| {
+                    if app.gx_store_focus_group_row(&group_id, cx) {
+                        app.close_device_checks(cx);
+                    }
+                });
             });
             return true;
         }

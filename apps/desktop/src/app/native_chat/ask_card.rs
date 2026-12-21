@@ -199,7 +199,14 @@ pub(super) fn press_head(
     open_body: bool,
     p: &ChatAppearance,
 ) -> gpui::Stateful<Div> {
-    press_head_rounded(head, id, label, open_body, 14.0 * p.scale - 1.0, p)
+    press_head_rounded(
+        head,
+        id,
+        label,
+        open_body,
+        crate::app::window::native_modal_kit::UI_RADIUS_PANEL * p.scale - 1.0,
+        p,
+    )
 }
 
 /// The head of a one-line card (`single_line_ask_head`), rounded to that card's shell.
@@ -207,11 +214,12 @@ pub(super) fn single_line_press_head(
     head: Div,
     id: impl Into<gpui::ElementId>,
     label: &'static str,
-    open_body: bool,
+    _open_body: bool,
     p: &ChatAppearance,
 ) -> gpui::Stateful<Div> {
     let radius = (SINGLE_LINE_CARD.radius - 1.0) * p.scale;
-    press_head_rounded(head, id, label, open_body, radius, p)
+    // Every corner while open too: the card has no box around it (`cards::header_corners`).
+    press_head_rounded(head, id, label, false, radius, p)
 }
 
 fn press_head_rounded(
@@ -377,7 +385,9 @@ impl NativeChatView {
         p: &ChatAppearance,
     ) -> AnyElement {
         let shell = div()
-            .rounded(px(14.0 * p.scale))
+            .rounded(px(
+                crate::app::window::native_modal_kit::UI_RADIUS_PANEL * p.scale
+            ))
             .border_1()
             .border_color(p.input_border)
             .bg(p.card_panel);
@@ -396,7 +406,9 @@ impl NativeChatView {
         p: &ChatAppearance,
     ) -> AnyElement {
         let shell = div()
-            .rounded(px(14.0 * p.scale))
+            .rounded(px(
+                crate::app::window::native_modal_kit::UI_RADIUS_PANEL * p.scale
+            ))
             .border_1()
             .border_color(p.input_border)
             .bg(p.card_panel);
@@ -412,7 +424,9 @@ impl NativeChatView {
         p: &ChatAppearance,
     ) -> AnyElement {
         let shell = div()
-            .rounded(px(14.0 * p.scale))
+            .rounded(px(
+                crate::app::window::native_modal_kit::UI_RADIUS_PANEL * p.scale
+            ))
             .border_1()
             .border_color(p.input_border)
             .bg(p.card_panel);
@@ -435,22 +449,26 @@ impl NativeChatView {
         head: AnyElement,
         body: Option<AnyElement>,
         motion: Option<AskBodyMotion>,
+        close: super::disclosure_body::FoldClose,
         p: &ChatAppearance,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let shape = &*SINGLE_LINE_CARD;
         let shell = shape.shell(div(), p);
         let s = p.scale;
-        // Opened, the body sits indented under the head with the hairline on its left
-        // (`SingleLineCard::open_body`), so it carries its own padding.
+        // Opened, the body sits indented under the head with the line on its left that closes the
+        // card (`card_fold_body_with`), so it carries its own padding.
+        let key = motion.as_ref().map(|motion| motion.key.to_string());
         let body = body.map(|body| {
-            shape
-                .open_body(div().min_w_0(), p)
+            let inner = div()
+                .min_w_0()
                 .pl(px(12.0 * s))
                 .pr(px(shape.padding_x * s))
                 .pt(px(4.0 * s))
                 .pb(px(8.0 * s))
                 .child(body)
-                .into_any_element()
+                .into_any_element();
+            self.card_fold_body_with(key.as_deref().unwrap_or_default(), inner, close, p, cx)
         });
         self.ask_card_in(shell, 0.0, head, body, Vec::new(), motion, None, p)
     }
@@ -511,7 +529,10 @@ impl NativeChatView {
                         .gap(px(8.0 * s))
                         .px(px(14.0 * s))
                         .py(px(10.0 * s))
-                        .rounded_b(px((14.0 * s - 1.0).max(0.0)))
+                        .rounded_b(px((crate::app::window::native_modal_kit::UI_RADIUS_PANEL
+                            * s
+                            - 1.0)
+                            .max(0.0)))
                         .border_t_1()
                         .border_color(p.control_border.opacity(0.65))
                         .bg(p.card_footer)
@@ -686,6 +707,9 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
+        let tooltip = tooltip.filter(|_| !disabled).and_then(|(title, chord)| {
+            crate::app::window::native_modal_kit::button_tooltip(&label, &title, &chord)
+        });
         let fill = p.control_primary;
         div()
             .id(id)
@@ -698,7 +722,7 @@ impl NativeChatView {
             .items_center()
             .justify_center()
             .gap(px(6.0 * s))
-            .rounded(px(8.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
             .border_1()
             .border_color(fill)
             .bg(fill)
@@ -710,15 +734,11 @@ impl NativeChatView {
             .when_some(keys, |button, keys| {
                 button.child(keycap(keys, false, true, p))
             })
-            .when_some(tooltip.filter(|_| !disabled), |button, (title, chord)| {
+            .when_some(tooltip, |button, tip| {
                 button.managed_tooltip_with(
                     Some(gpui_component::Placement::Top),
                     Some(QUICK_TOOLTIP_DELAY),
-                    move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(title.clone())
-                            .keys(chord.clone())
-                            .build(window, cx)
-                    },
+                    tip,
                 )
             })
             .when(!disabled, |button| {
@@ -746,6 +766,9 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
+        let tooltip = tooltip.and_then(|(title, chord)| {
+            crate::app::window::native_modal_kit::button_tooltip(&label, &title, &chord)
+        });
         let hover_fill = p.foreground.opacity(hover);
         div()
             .id(id)
@@ -757,21 +780,17 @@ impl NativeChatView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(8.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
             .bg(p.foreground.opacity(rest))
             .text_color(p.foreground)
             .text_size(px(13.0 * s))
             .font_weight(FontWeight::MEDIUM)
             .child(label)
-            .when_some(tooltip, |button, (title, chord)| {
+            .when_some(tooltip, |button, tip| {
                 button.managed_tooltip_with(
                     Some(gpui_component::Placement::Top),
                     Some(QUICK_TOOLTIP_DELAY),
-                    move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(title.clone())
-                            .keys(chord.clone())
-                            .build(window, cx)
-                    },
+                    tip,
                 )
             })
             .chat_cursor_pointer()
@@ -806,7 +825,7 @@ impl NativeChatView {
             .items_center()
             .justify_center()
             .gap(px(5.0 * s))
-            .rounded(px(8.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
             .bg(p.foreground.opacity(rest))
             .text_color(p.foreground)
             .text_size(px(13.0 * s))
@@ -864,10 +883,11 @@ pub(super) fn ask_info_hint(hint: &'static str, p: &ChatAppearance) -> AnyElemen
                 .size(px(16.0 * s))
                 .text_color(p.muted),
         )
-        .managed_tooltip_with(
-            Some(gpui_component::Placement::Top),
+        .managed_tooltip_staying_on_press(
+            gpui_component::Placement::Top.into(),
+            None,
             Some(QUICK_TOOLTIP_DELAY),
-            move |window, cx| gpui_component::tooltip::Tooltip::new(hint).build(window, cx),
+            move |window, cx| crate::app::screenshot_mode::tooltip(hint).build(window, cx),
         )
         .into_any_element()
 }

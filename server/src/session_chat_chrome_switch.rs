@@ -264,12 +264,19 @@ pub(crate) async fn handle_set_session_claude_chrome_http(
         }
         if on == chat_starts_with_chrome(runtime(&session)) {
             write_restart(state, &project_id, &session_id, &Restart::default(), false);
-            return Ok(json!({ "pending": false, "on": on }));
+            return Ok(answer(state, &project_id, &session_id));
         }
         if on && !is_users_own_client(caller) {
             return Err(DomainStateError::bad_request(
                 "Only you can connect Chrome to a chat, from its Mode menu.",
             ));
+        }
+        // A chat that isn't running (a sleeping Native chat) has nothing to restart: it starts
+        // with the choice when it wakes, so the switch settles here and the answer says so.
+        if session["lifecycleState"].as_str() != Some("running") {
+            write_choice(state, &project_id, &session_id, on);
+            write_restart(state, &project_id, &session_id, &Restart::default(), false);
+            return Ok(answer(state, &project_id, &session_id));
         }
         write_restart(
             state,
@@ -283,7 +290,7 @@ pub(crate) async fn handle_set_session_claude_chrome_http(
             false,
         );
         spawn_restart(state, &project_id, &session_id);
-        Ok(json!({ "pending": true, "on": on }))
+        Ok(answer(state, &project_id, &session_id))
     }
     .await;
     match outcome {
@@ -294,6 +301,25 @@ pub(crate) async fn handle_set_session_claude_chrome_http(
         ),
         Err(error) => domain_error_response(endpoint_path, request_id, error),
     }
+}
+
+/// The answer to a move of the switch: `pending` and `on` (read by chat cores before 2026-12-11),
+/// and `claudeChrome`, the switch as gxserver now holds it, which a chat core adopts at once.
+///
+/// CDXC:SessionChat 2026-12-11 WHY:
+/// User, of a Native ShortPoint chat whose pill said "Chrome on when idle" and whose switch said
+/// "Waiting for Claude to be idle" while the chat was Idle: "no idea why this happens even full
+/// reload doesn't fix it". gxserver had saved the choice and dropped the wait the moment the chat
+/// went to sleep, but a sleeping chat has no follower, so no frame ever told the chat, and its saved
+/// copy kept the "pending" frame it got while the chat was awake. The answer now carries the
+/// switch's real state, so a chat core never waits on a guess (packages/gx-chat-core/src/menus/
+/// chrome_switch.rs `settled`), and a chat reopened without a live stream takes it from its read
+/// (session/events.rs `light_seed_settled`).
+fn answer(state: &AppState, project_id: &str, session_id: &str) -> Value {
+    let switch = read_session(state, project_id, session_id)
+        .map(|session| switch_state(&session))
+        .unwrap_or_default();
+    json!({ "pending": switch.pending, "on": switch.on, "claudeChrome": switch })
 }
 
 /// The user's own clients: the desktop app, a paired phone, the CLI in their terminal.

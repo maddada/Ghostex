@@ -1,10 +1,10 @@
 //! Preview host for the notice modal: every toast that used to carry a button, in the words the
 //! app raises it with. States: `approval-remote` (default, a plain Approve), `approval-local`,
-//! `approval-presence` (Settings > Security's switch on), `approval-pairing` (a computer joining,
+//! `approval-presence` (Settings > Permissions' switch on), `approval-pairing` (a computer joining,
 //! "Let m7-arch connect to M7-Desktop?"), `approval-link` (a server link, "Let m7-arch link its
 //! agents with this Mac?", opening with Deny focused; `GHOSTEX_NATIVE_MODAL_DEMO_KEYS=tab` shows
 //! Approve focused), `approval-phone` ("Add iPhone 17 to this Mac?"), `account`,
-//! `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
+//! `setup-failed` (a failed install: Retry and Copy details), `agent-not-installed` (Pick another agent and Install Codex), `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
 //! `file-too-big`, `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
 //! `terminal-unreachable`, `git-error`, `gxserver-failed`, `queue`
 //! (three waiting: "1 of 3"), `copied` (Copy details just pressed). Every click is printed and the
@@ -43,7 +43,7 @@ fn approval(id: &str, message: &str, asker: &str, computer: &str, hint: &str) ->
             ("Asked by".to_string(), asker.to_string()),
             ("Computer".to_string(), computer.to_string()),
         ],
-        // A plain Approve says nothing more; the hint shows only with Settings > Security's switch on.
+        // A plain Approve says nothing more; the hint shows only with Settings > Permissions' switch on.
         hint: (!hint.is_empty()).then(|| hint.to_string()),
         ..item(
             id,
@@ -71,7 +71,7 @@ fn case(state: &str) -> NoticeModalItem {
             "This computer",
             "",
         ),
-        // Settings > Security's "Require Touch ID or your password to approve" is on.
+        // Settings > Permissions' "Require Touch ID or your password to approve" is on.
         "approval-presence" => approval(
             "approval-presence",
             "Pair an iPhone that calls itself \"Mo's iPhone\". Approve only if the phone shows the same three words: harbor · koala · angle.",
@@ -89,8 +89,9 @@ fn case(state: &str) -> NoticeModalItem {
                 name: String::new(),
                 kind_label: String::new(),
                 phone: false,
-                words: vec!["candle".into(), "cobalt".into(), "river".into()],
-                check: "Approve only if m7-arch shows the same words.".to_string(),
+                pin: Some("K7M4".to_string()),
+                words: Vec::new(),
+                check: "Approve only if m7-arch shows the same PIN.".to_string(),
             }),
             ..item(
                 "approval-pairing",
@@ -113,8 +114,9 @@ fn case(state: &str) -> NoticeModalItem {
                 name: String::new(),
                 kind_label: String::new(),
                 phone: false,
-                words: vec!["harbor".into(), "koala".into(), "angle".into()],
-                check: "Approve only if m7-arch shows the same words.".to_string(),
+                pin: Some("R9P2".to_string()),
+                words: Vec::new(),
+                check: "Approve only if m7-arch shows the same PIN.".to_string(),
             }),
             ..item(
                 "approval-link",
@@ -137,8 +139,9 @@ fn case(state: &str) -> NoticeModalItem {
                 name: String::new(),
                 kind_label: String::new(),
                 phone: true,
-                words: vec!["lantern".into(), "pepper".into(), "orbit".into()],
-                check: "Approve only if your phone shows the same words.".to_string(),
+                pin: Some("H4W8".to_string()),
+                words: Vec::new(),
+                check: "Approve only if your phone shows the same PIN.".to_string(),
             }),
             ..item(
                 "approval-phone",
@@ -170,14 +173,19 @@ fn case(state: &str) -> NoticeModalItem {
             Some("Open Accounts"),
             None,
         ),
-        "agent-not-installed" => item(
-            "agent-not-installed",
-            Warning,
-            "Codex isn't installed",
-            "Codex isn't installed on this computer. Install it in Settings > Agents, or pick another agent.",
-            Some("Install or pick another agent"),
-            None,
-        ),
+        // What notice_modal_host.rs makes of the missing agent's notice (CDXC:AgentLauncher
+        // 2026-12-09): Pick another agent beside Install Codex, no Close.
+        "agent-not-installed" => NoticeModalItem {
+            middle_label: Some("Pick another agent".to_string()),
+            ..item(
+                "agent-not-installed",
+                Warning,
+                "Codex isn't installed",
+                "Install it now, or pick another agent.",
+                Some("Install Codex"),
+                None,
+            )
+        },
         "views-off" => item(
             "views-off",
             Info,
@@ -284,6 +292,17 @@ fn case(state: &str) -> NoticeModalItem {
             "Its background service didn't answer. Wait a moment and open the terminal again, or restart Ghostex.",
             None,
             Some("gxserver is not reachable on 127.0.0.1:58744."),
+        ),
+        // A failed setup step (CDXC:Onboarding 2026-12-08 in helpers/os_cli/setup_failure.rs).
+        "setup-failed" => item(
+            "setup-failed",
+            Warning,
+            "Cua Driver skill install failed",
+            "Couldn't reach the download server. Check your internet connection, then try again.",
+            Some("Retry"),
+            Some(
+                "Step: Cua Driver skill install\nResult: exit code 6\nCommand: cua-driver skills install\n\nOutput:\ncurl: (6) Could not resolve host: github.com",
+            ),
         ),
         "git-error" => item(
             "git-error",

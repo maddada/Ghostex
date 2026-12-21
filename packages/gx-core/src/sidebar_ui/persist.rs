@@ -18,8 +18,8 @@ use serde_json::{json, Map, Value};
 
 use crate::keys::encode_uri_component;
 use crate::sidebar_view::{
-    SectionCollapse, SidebarCollapseState, SidebarHiddenItems, SidebarMode, LOCAL_MACHINE_ID,
-    MAX_RECENT_SPACE_SESSION_IDS,
+    ExtensionDock, SectionCollapse, SidebarCollapseState, SidebarHiddenItems, SidebarMode,
+    LOCAL_MACHINE_ID, MAX_RECENT_SPACE_SESSION_IDS,
 };
 
 /// The unscoped part of the collapse key; the window scope is appended.
@@ -104,6 +104,10 @@ pub fn collapse_into_storage(state: &SidebarCollapseState, existing: Option<&str
         flag_map(&state.expanded_hover_actions),
     );
     object.insert(
+        "expandedProjectFoldersById".to_string(),
+        flag_map(&state.expanded_project_folders),
+    );
+    object.insert(
         "expandedCoordinatorOlderThreadsById".to_string(),
         flag_map(&state.expanded_coordinator_older_threads),
     );
@@ -136,6 +140,7 @@ pub fn collapse_into_storage(state: &SidebarCollapseState, existing: Option<&str
         recent_sessions_into_storage(&state.recent_sessions_by_space),
     );
     write_sidebar_mode(&mut object, state.sidebar_mode.clone());
+    write_extension_dock(&mut object, &state.extension_dock);
     // The one field this state does not own travels untouched: normalizing it here would be this
     // writer quietly editing another writer's value, and the reader on either side already
     // normalizes what it finds. A first write spells out the default a reader would otherwise
@@ -216,6 +221,7 @@ fn normalize_collapse_state(state: Option<&Value>) -> SidebarCollapseState {
         collapsed_groups: flag_set(state.get("collapsedGroupsById")),
         collapsed_collections: flag_set(state.get("collapsedProjectCollectionsByKey")),
         expanded_hover_actions: flag_set(state.get("expandedSessionCardHoverActionsById")),
+        expanded_project_folders: flag_set(state.get("expandedProjectFoldersById")),
         // Coordinators start folded on every launch; nothing is read back.
         expanded_coordinators: Default::default(),
         expanded_coordinator_older_threads: flag_set(
@@ -236,7 +242,67 @@ fn normalize_collapse_state(state: Option<&Value>) -> SidebarCollapseState {
             .and_then(Value::as_str)
             .and_then(SidebarMode::parse)
             .unwrap_or_default(),
+        extension_dock: read_extension_dock(state.get(EXTENSION_DOCK_KEY)),
     }
+}
+
+/// Where the collapse envelope keeps the panel below the Projects list ([`ExtensionDock`]).
+const EXTENSION_DOCK_KEY: &str = "extensionDock";
+
+/// The panel's height is kept between these, in points before zoom.
+pub(super) const EXTENSION_DOCK_HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 24..=4000;
+
+fn read_extension_dock(value: Option<&Value>) -> ExtensionDock {
+    let Some(Value::Object(dock)) = value else {
+        return ExtensionDock::default();
+    };
+    let mut docked: Vec<String> = Vec::new();
+    for id in dock
+        .get("docked")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| !id.is_empty())
+    {
+        if !docked.iter().any(|seen| seen == id) {
+            docked.push(id.to_string());
+        }
+    }
+    if docked.is_empty() {
+        return ExtensionDock::default();
+    }
+    ExtensionDock {
+        active: dock
+            .get("active")
+            .and_then(Value::as_str)
+            .filter(|active| docked.iter().any(|id| id == active))
+            .map(str::to_string),
+        height: dock
+            .get("height")
+            .and_then(Value::as_u64)
+            .and_then(|height| u32::try_from(height).ok())
+            .filter(|height| EXTENSION_DOCK_HEIGHT_RANGE.contains(height)),
+        folded: dock.get("folded").and_then(Value::as_bool).unwrap_or(false),
+        docked,
+    }
+}
+
+/// Absent while nothing is docked, so an envelope of a user who never split the sidebar is the
+/// one a build without the split writes; an older build keeps the key as a field it does not own.
+pub(super) fn write_extension_dock(object: &mut Map<String, Value>, dock: &ExtensionDock) {
+    if dock.docked.is_empty() {
+        object.remove(EXTENSION_DOCK_KEY);
+        return;
+    }
+    let mut stored = json!({ "docked": dock.docked, "folded": dock.folded });
+    if let Some(active) = &dock.active {
+        stored["active"] = json!(active);
+    }
+    if let Some(height) = dock.height {
+        stored["height"] = json!(height);
+    }
+    object.insert(EXTENSION_DOCK_KEY.to_string(), stored);
 }
 
 /// Where the collapse envelope keeps the computers a project hides
@@ -253,7 +319,10 @@ pub(super) fn write_sidebar_mode(object: &mut Map<String, Value>, mode: SidebarM
         SidebarMode::Projects => {
             object.remove(SIDEBAR_MODE_KEY);
         }
-        SidebarMode::Bots | SidebarMode::Autopilot | SidebarMode::Extension(_) => {
+        SidebarMode::Bots
+        | SidebarMode::Autopilot
+        | SidebarMode::Gbots
+        | SidebarMode::Extension(_) => {
             object.insert(SIDEBAR_MODE_KEY.to_string(), Value::from(mode.as_wire()));
         }
     }

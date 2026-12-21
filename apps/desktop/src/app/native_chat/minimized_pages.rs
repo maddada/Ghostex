@@ -194,7 +194,12 @@ impl NativeChatView {
         };
         let trailing_room = trailing.map_or(0.0, |width| GAP + width);
         let full_edge = 2.0 * (PAD_FULL + BORDER) + ICON + GAP;
-        let title = measure(page.title.trim()).ceil() + 1.0;
+        // Measured as drawn: masked while Broadcast mode is on (`minimized_page_pill`).
+        let title = measure(&crate::app::screenshot_mode::masked_string(
+            page.title.trim(),
+        ))
+        .ceil()
+            + 1.0;
         let full = (full_edge + title + trailing_room).min(PAGE_PILL_WIDTH);
         let bare_edge = 2.0 * (PAD_BARE + BORDER) + ICON;
         let count = bare_edge + trailing_room;
@@ -275,7 +280,7 @@ impl NativeChatView {
                 .hover(move |style| style.bg(gpui_app_toast_close_button_hover_color(light)))
                 .cursor_default()
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Close page").build(window, cx)
+                    crate::app::screenshot_mode::tooltip("Close page").build(window, cx)
                 })
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
                     window.prevent_default();
@@ -318,7 +323,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
             })
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.set_minimized_page_hover(key, false, *hovered, cx);
@@ -343,7 +348,9 @@ impl NativeChatView {
                         .overflow_hidden()
                         .text_ellipsis()
                         .text_color(p.foreground)
-                        .child(page.title.trim().to_string()),
+                        .child(crate::app::screenshot_mode::masked_string(
+                            page.title.trim(),
+                        )),
                 )
             })
             .children(trailing)

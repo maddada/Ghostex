@@ -196,6 +196,22 @@ fn save(store: &PinStore) {
     let _ = ghostex_paths::durable_file::write_durably(path, text.as_bytes());
 }
 
+/// Lets a client distinguish a newer saved pick from a pin already considered
+/// (and possibly rejected because the agent's settings changed) by the HUD.
+pub(crate) fn default_recorded_at(family: &str) -> Option<String> {
+    let family = pin_family(family)?;
+    Some(
+        store()
+            .lock()
+            .ok()?
+            .file
+            .defaults
+            .get(family)?
+            .recorded_at
+            .clone(),
+    )
+}
+
 /// Every agent's remembered default (model, effort and their labels) as settings sync carries it.
 pub(crate) fn default_pins() -> BTreeMap<String, Value> {
     let Ok(store) = store().lock() else {
@@ -411,6 +427,132 @@ pub(crate) fn resolve_launch_default(
         model_label: Some(label),
         effort_label: None,
     })
+}
+
+/// Fills human-readable display labels for a resolved launch default pin using the live catalog
+/// and remembered agent labels, matching `launch_selection.rs`.
+fn enriched_preview_pin(
+    family: &str,
+    model: String,
+    effort: Option<String>,
+    model_label: Option<String>,
+    effort_label: Option<String>,
+) -> ModelPin {
+    use ghostex_gx_chat_core::menus::catalog::{
+        humanize_raw_model_slug, is_placeholder_model_label,
+    };
+    let entry = crate::agent_model_catalog::catalog_model(family, &model);
+    let model_label = model_label
+        .filter(|l| !l.trim().is_empty() && !is_placeholder_model_label(l))
+        .or_else(|| {
+            entry
+                .as_ref()
+                .and_then(|row| row.get("label").and_then(Value::as_str))
+                .filter(|l| !l.trim().is_empty() && !is_placeholder_model_label(l))
+                .map(str::to_string)
+        })
+        .or_else(|| remembered_model_label(family, &model))
+        .or_else(|| humanize_raw_model_slug(&model))
+        .or_else(|| Some(model.clone()));
+    let effort = effort
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| {
+            !e.is_empty() && !ghostex_gx_chat_core::menus::catalog::is_placeholder_effort_value(e)
+        })
+        .or_else(|| {
+            entry
+                .as_ref()
+                .and_then(|row| row.get("defaultEffort").and_then(Value::as_str))
+                .map(|e| e.trim().to_ascii_lowercase())
+                .filter(|e| !e.is_empty())
+        });
+    let effort_label = effort.as_deref().map(|eff| {
+        effort_label
+            .filter(|l| !l.trim().is_empty())
+            .or_else(|| remembered_effort_label(family, eff))
+            .unwrap_or_else(|| crate::agent_model_catalog::effort_display_label(eff))
+    });
+    ModelPin {
+        model,
+        effort,
+        model_label,
+        effort_label,
+    }
+}
+
+/// Resolves the concrete `(model, effort)` and display labels a new session of `(agent_id,
+/// family, command)` will start on, for instant New Session model-pill display in `/api/readSidebarHud`
+/// and mobile summary without waiting for process boot or screen capture.
+pub(crate) fn preview_launch_default(
+    agent_id: &str,
+    family: &str,
+    command: Option<&str>,
+    settings: Option<&Map<String, Value>>,
+) -> Option<ModelPin> {
+    let family = pin_family(family)?;
+    // 1. Explicit model/effort flags baked into the configured command always win at launch.
+    if let Some(cmd) = command.map(str::trim).filter(|c| !c.is_empty()) {
+        if let Some(option_agent) =
+            crate::session_chat_options::session_chat_option_agent(Some(family))
+        {
+            if let Some(parsed) =
+                crate::session_chat_options::launch_command_selection(option_agent, cmd)
+            {
+                if let Some(model_choice) = parsed.model {
+                    return Some(enriched_preview_pin(
+                        family,
+                        model_choice.value,
+                        parsed.effort.map(|e| e.value),
+                        Some(model_choice.label),
+                        None,
+                    ));
+                }
+            }
+        }
+        // A custom agent that runs its own Command starts on that profile's model, not the
+        // built-in family default (`launch_plan.rs:pin_remembered_agent_model`).
+        if agent_id.starts_with("custom-")
+            && crate::acp::custom_command::runs_own_command(family, cmd)
+        {
+            return None;
+        }
+    }
+    // 2. Authoritative launch default (`agentDefaultModels` -> remembered pin -> catalog).
+    if let Some(pin) = resolve_launch_default(family, settings) {
+        return Some(enriched_preview_pin(
+            family,
+            pin.model,
+            pin.effort,
+            pin.model_label,
+            pin.effort_label,
+        ));
+    }
+    // 3. Families that don't force `--model` at launch (Cursor, OpenCode): surface their own
+    //    configured default for instant display without pinning the CLI command.
+    if family == "cursor" {
+        if let Some((model, effort)) = cursor_config_default_model() {
+            return Some(enriched_preview_pin(family, model, effort, None, None));
+        }
+    }
+    if family == "opencode" {
+        if let Some((model, effort)) = opencode_config_default_model() {
+            return Some(enriched_preview_pin(family, model, effort, None, None));
+        }
+        if let Some((model, label, effort)) =
+            crate::agent_model_catalog::preferred_default_model("opencode")
+        {
+            if launchable_model("opencode", &model) {
+                return Some(enriched_preview_pin(
+                    family,
+                    model,
+                    effort,
+                    Some(label),
+                    None,
+                ));
+            }
+        }
+    }
+    None
 }
 
 fn session_key(project_id: &str, session_id: &str) -> String {
@@ -1135,6 +1277,29 @@ pub(crate) fn cursor_config_default_model() -> Option<(String, Option<String>)> 
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())?;
     parse_cursor_cli_config_default(&config)
+}
+
+/// Concrete default `(model, variant)` configured in OpenCode's global config file, for display.
+fn opencode_config_default_model() -> Option<(String, Option<String>)> {
+    if cfg!(test) {
+        return None;
+    }
+    let path = crate::session_chat_opencode::global_config_path()?;
+    let text = fs::read_to_string(path).ok()?;
+    let config = crate::session_chat_opencode::read_config(&text).ok()?;
+    let model = config
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && launchable_model("opencode", v))?
+        .to_string();
+    let variant = config
+        .get("variant")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(|v| v.to_ascii_lowercase());
+    Some((model, variant))
 }
 
 fn settings_snapshot(family: &str) -> Value {

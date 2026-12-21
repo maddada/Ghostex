@@ -3,7 +3,8 @@
 use rusqlite::Connection;
 
 use crate::agents::lead_links::{
-    link_checked, read_lead_link, set_link_observed_working, settle_quiet, settle_waiting,
+    grant_lead_consent, link_checked, read_lead_link, set_link_observed_working, settle_quiet,
+    settle_waiting,
 };
 use crate::coordinators::SessionKey;
 
@@ -19,6 +20,10 @@ fn db() -> Connection {
         "../../storage/migrations/0091_lead_links_reported_turn.sql"
     ))
     .unwrap();
+    db.execute_batch(include_str!(
+        "../../storage/migrations/0105_lead_links_report_marker.sql"
+    ))
+    .unwrap();
     db
 }
 
@@ -30,6 +35,11 @@ fn key(session_id: &str) -> SessionKey {
 fn a_session_cannot_take_a_session_linked_to_another_lead_and_a_move_starts_afresh() {
     let db = db();
     let (worker, lead_a, lead_b) = (key("G1"), key("GA"), key("GB"));
+    // Both agents may lead, so B's refusal exercises ownership of the worker.
+    db.execute_batch("CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL, updatedAt TEXT NOT NULL);").unwrap();
+    for lead in [&lead_a, &lead_b] {
+        grant_lead_consent(&db, lead, false, None).unwrap();
+    }
     // Lead A starts it with a task, then hears it waiting and going quiet.
     link_checked(&db, true, &worker, &lead_a, true).unwrap();
     set_link_observed_working(&db, &worker, true).unwrap();
@@ -112,6 +122,7 @@ fn the_report_is_the_reply_to_the_leads_own_message_never_a_later_user_turn() {
         at: Some(at),
         hand_back: false,
         wake_up: false,
+        work: false,
     };
     let owed = 10_000;
     let lead_message = from(lead_ref, "Check the signing setup.");
@@ -174,6 +185,7 @@ fn a_long_lead_turn_is_found_and_notices_stop_once_the_user_types() {
         at: Some(at),
         hand_back: false,
         wake_up: false,
+        work: false,
     };
     // The lead's message, then a turn of 500 rows of the agent's own (the watcher reads back in
     // pages until it reaches the message, lead_runtime.rs `lead_turn_rows`).
@@ -193,4 +205,49 @@ fn a_long_lead_turn_is_found_and_notices_stop_once_the_user_types() {
     let turn = lead_turn(&rows, lead_ref, &[], 10_000).unwrap();
     assert!(turn.user_after);
     assert_eq!(turn.reply.as_deref(), Some("step 499"));
+}
+
+/// GitHub #1834: with a report marker, a marked final message followed within seconds by a
+/// background job's hand-back turn (unmarked) is still listed, so the marker filter reports it.
+/// Without a marker a hand-back stays inside the turn (#1529).
+#[test]
+fn a_marked_reply_before_a_hand_back_turn_is_still_listed() {
+    use crate::agents::lead_links::{earlier_lead_turn_replies, starts_with_marker, TurnRow};
+    use crate::coordinators::{agent_message, MessageSender};
+    let lead_ref = "S1:P1:GA";
+    let lead_message = agent_message(
+        &MessageSender {
+            agent_name: "Claude".into(),
+            title: "Lead".into(),
+            session_id: "GA".into(),
+            agent_id: "claude".into(),
+            agent_session_id: "x".into(),
+            global_ref: lead_ref.into(),
+        },
+        "Start the job, report DONE.",
+    );
+    let row = |user: bool, text: &str, at: i64| TurnRow {
+        user,
+        text: text.to_string(),
+        at: Some(at),
+        hand_back: false,
+        wake_up: false,
+        work: false,
+    };
+    let mut started = row(false, "", 10_800);
+    started.work = true;
+    let mut hand_back = row(false, "", 14_000);
+    hand_back.hand_back = true;
+    let rows = vec![
+        row(true, &lead_message, 10_500),
+        started,
+        row(false, "DONE first result", 11_000),
+        hand_back,
+        row(false, "nothing more to do", 15_000),
+    ];
+    let marked = earlier_lead_turn_replies(&rows, lead_ref, &[], 10_000, None, true);
+    assert_eq!(marked, vec!["DONE first result".to_string()]);
+    assert!(starts_with_marker(&marked[0], "DONE"));
+    let unmarked = earlier_lead_turn_replies(&rows, lead_ref, &[], 10_000, None, false);
+    assert!(unmarked.is_empty());
 }

@@ -15,7 +15,7 @@ use crate::domain::{
 use crate::ids::create_project_id;
 
 /// Every `projects` column `project_row_without_session_history_from_sql` reads.
-const PROJECT_COLUMNS_WITHOUT_SESSION_HISTORY: &str = "projectId, name, path, identityIconJson, isPinned, isFavorite, isRecentProject, recentClosedAt, visibility, systemKind, defaultCommand, worktreeJson, customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson, deletedDefaultCommandIdsJson, launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson, notificationRulesJson, gitConfigJson, projectBoardConfigJson, createdAt, updatedAt";
+const PROJECT_COLUMNS_WITHOUT_SESSION_HISTORY: &str = "projectId, name, path, identityIconJson, isPinned, isFavorite, isRecentProject, recentClosedAt, visibility, systemKind, defaultCommand, worktreeJson, customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson, deletedDefaultCommandIdsJson, launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson, notificationRulesJson, gitConfigJson, projectBoardConfigJson, createdAt, updatedAt, extraFoldersJson";
 
 pub(crate) const MAX_ID_GENERATION_ATTEMPTS: usize = 1024;
 
@@ -23,16 +23,15 @@ pub(crate) const MAX_ID_GENERATION_ATTEMPTS: usize = 1024;
 pub(crate) const PROJECT_CHANGED_DURING_UPDATE: &str =
     "The project changed while it was being updated. Try again.";
 
-/// How many times `update_project` reads, merges and writes before it gives up.
-const PROJECT_UPDATE_ATTEMPTS: usize = 3;
+/// How many times a project or shared agent update reads, merges and writes.
+pub(crate) const PROJECT_UPDATE_ATTEMPTS: usize = 3;
 
 impl DomainRepository<'_> {
-    /// The project and its two placement columns as stored, read in one statement, for
-    /// `update_project`'s compare-and-set.
+    /// Read the project and its protected columns together for `update_project`'s compare-and-set.
     fn get_project_for_update(
         &self,
         project_id: &str,
-    ) -> DomainResult<Option<(Value, StoredPlacement)>> {
+    ) -> DomainResult<Option<(Value, StoredProjectFields)>> {
         let row = self
             .db
             .prepare_cached("SELECT * FROM projects WHERE projectId = ?1")
@@ -40,9 +39,11 @@ impl DomainRepository<'_> {
             .query_row([project_id], |row| {
                 Ok((
                     project_row_from_sql(row)?,
-                    StoredPlacement {
+                    StoredProjectFields {
                         launch_settings_json: row.get("launchSettingsJson")?,
                         worktree_json: row.get("worktreeJson")?,
+                        agents_json: row.get("customAgentsJson")?,
+                        order_json: row.get("customAgentOrderJson")?,
                     },
                 ))
             })
@@ -53,10 +54,12 @@ impl DomainRepository<'_> {
     }
 }
 
-/// A project row's `launchSettingsJson` and `worktreeJson` as read, which hold its placement.
-struct StoredPlacement {
+/// A full-row write must not restore an old placement or an old shared agent list.
+struct StoredProjectFields {
     launch_settings_json: Option<String>,
     worktree_json: Option<String>,
+    agents_json: String,
+    order_json: String,
 }
 
 /// Holds an update between its read and its write once (`pause_project_update`).
@@ -106,13 +109,13 @@ impl<'a> DomainRepository<'a> {
                   customAgentsJson, customAgentOrderJson, customCommandsJson, customCommandOrderJson,
                   deletedDefaultCommandIdsJson, launchSettingsJson, runtimeSettingsJson, completionRulesJson,
                   attentionRulesJson, notificationRulesJson, gitConfigJson, projectBoardConfigJson,
-                  previousSessionHistoryJson, createdAt, updatedAt, visibility, systemKind
+                  previousSessionHistoryJson, createdAt, updatedAt, visibility, systemKind, extraFoldersJson
                 ) VALUES (
                   ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                   ?11, ?12, ?13, ?14,
                   ?15, ?16, ?17, ?18,
                   ?19, ?20, ?21, ?22,
-                  ?23, ?24, ?25, ?26, ?27
+                  ?23, ?24, ?25, ?26, ?27, ?28
                 )
                 "#,
                 project_insert_params(&project)?,
@@ -122,7 +125,7 @@ impl<'a> DomainRepository<'a> {
         Ok(project)
     }
 
-    /// Writes the merged row only while its placement columns still hold what was read, so an
+    /// Writes the merged row only while its placement and agent columns still hold what was read, so an
     /// update that read the row before a move never writes the old workspace back. When they
     /// changed, it reads and merges again, up to `PROJECT_UPDATE_ATTEMPTS` times, then fails with
     /// `PROJECT_CHANGED_DURING_UPDATE`, or with `notFound` when the row is gone by then.
@@ -142,6 +145,8 @@ impl<'a> DomainRepository<'a> {
             let mut values = project_insert_values(&project)?;
             values.push(stored.launch_settings_json.into());
             values.push(stored.worktree_json.into());
+            values.push(stored.agents_json.into());
+            values.push(stored.order_json.into());
             let written = self
                 .db
                 .execute(
@@ -171,8 +176,10 @@ impl<'a> DomainRepository<'a> {
                   previousSessionHistoryJson = ?23,
                   updatedAt = ?25,
                   visibility = ?26,
-                  systemKind = ?27
-                WHERE projectId = ?1 AND launchSettingsJson IS ?28 AND worktreeJson IS ?29
+                  systemKind = ?27,
+                  extraFoldersJson = ?28
+                WHERE projectId = ?1 AND launchSettingsJson IS ?29 AND worktreeJson IS ?30
+                  AND customAgentsJson IS ?31 AND customAgentOrderJson IS ?32
                 "#,
                     rusqlite::params_from_iter(values),
                 )
@@ -192,6 +199,51 @@ impl<'a> DomainRepository<'a> {
             code: "conflict",
             message: PROJECT_CHANGED_DURING_UPDATE.to_string(),
         })
+    }
+
+    /// Read before projecting the shared roster. A second writer must not overwrite a
+    /// newer list with one derived from a stale snapshot (migration 0063).
+    pub(crate) fn projects_revision(&self) -> DomainResult<String> {
+        self.db
+            .query_row(
+                "SELECT value FROM metadata WHERE key = 'projectsRevision'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)
+    }
+
+    /// Called inside the transaction that also reserves the presentation revisions.
+    /// CDXC:AgentLauncher 2026-12-21 WHY:
+    /// Recent projects can become the newest source of the shared roster on restore.
+    /// Update their copies too, without decoding or rewriting their session histories.
+    pub(crate) fn update_agent_roster(
+        &self,
+        revision: &str,
+        agents: &Value,
+        order: &Value,
+    ) -> DomainResult<Option<HashSet<String>>> {
+        // Only a stale snapshot is retryable. An empty set is a successful no-op.
+        if self.projects_revision()? != revision {
+            return Ok(None);
+        }
+        let agents = crate::domain::stringify_domain_json_field("customAgents", agents)?;
+        let order = crate::domain::normalize_string_array(Some(order));
+        let order = crate::domain::stringify_domain_json_field(
+            "customAgentOrder",
+            &serde_json::json!(order),
+        )?;
+        let mut statement = self.db.prepare_cached(
+            "UPDATE projects SET customAgentsJson = ?1, customAgentOrderJson = ?2, updatedAt = ?3
+             WHERE customAgentsJson IS NOT ?1 OR customAgentOrderJson IS NOT ?2
+             RETURNING projectId",
+        ).map_err(sql_error)?;
+        let rows = statement
+            .query_map(params![agents, order, now_iso()], |row| row.get(0))
+            .map_err(sql_error)?;
+        rows.collect::<rusqlite::Result<_>>()
+            .map(Some)
+            .map_err(sql_error)
     }
 
     pub fn relocate_project(&self, params: &Map<String, Value>) -> DomainResult<Value> {
@@ -347,6 +399,18 @@ impl<'a> DomainRepository<'a> {
         Ok(read(&self.list_projects()?))
     }
 
+    /// Fallible variant of [`Self::with_projects`] for background loops that borrow the cached
+    /// project slice without deep-cloning `Vec<Value>`.
+    pub(crate) fn try_with_projects<R>(
+        &self,
+        read: impl FnOnce(&[Value]) -> DomainResult<R>,
+    ) -> DomainResult<R> {
+        if let Some(set) = super::project_cache::cached_projects(self.db, true) {
+            return read(&set.projects);
+        }
+        read(&self.list_projects()?)
+    }
+
     /// `/api/listProjects`' result without copying the cached set (`ListProjectsResult`).
     pub(crate) fn list_projects_result(&self) -> DomainResult<super::ListProjectsResult> {
         if let Some(set) = super::project_cache::cached_projects(self.db, true) {
@@ -355,13 +419,37 @@ impl<'a> DomainRepository<'a> {
         self.list_projects().map(super::ListProjectsResult::Read)
     }
 
+    /// Opt-in slim `/api/listProjects` result dropping `customAgents`, `customAgentOrder`, and
+    /// `previousSessionHistory`, cached per `projectsRevision`.
+    pub(crate) fn list_projects_slim_result(&self) -> DomainResult<super::ListProjectsResult> {
+        if let Some(set) = super::project_cache::cached_projects(self.db, true) {
+            return Ok(super::ListProjectsResult::CachedSlim(set));
+        }
+        let projects = self
+            .list_projects()?
+            .into_iter()
+            .map(|project| super::project_cache::slim_project(&project))
+            .collect();
+        Ok(super::ListProjectsResult::Read(projects))
+    }
+
     /// `list_projects` without each project's `previousSessionHistory`, for readers that never
     /// look at it (the key is absent from every returned project).
     ///
     /// CDXC:StateSync 2026-10-23 WHY:
     /// A project's restorable session history is its largest column (130 KB on the machine this was profiled on), and every full read parsed it, including the session deltas and the sidebar HUD reads that only want the project's settings. The history is still part of `get_project`/`list_projects`, which updates, trusted titles and the presentation's domain projects need.
     pub fn list_projects_without_session_history(&self) -> DomainResult<Vec<Value>> {
-        if let Some(set) = super::project_cache::cached_projects(self.db, true) {
+        self.read_projects_without_session_history(true)
+    }
+
+    /// The HUD often runs just after an edit invalidated the project cache. Don't rebuild
+    /// the full history of every closed project for a reader that never needs it.
+    pub(crate) fn sidebar_projects(&self) -> DomainResult<Vec<Value>> {
+        self.read_projects_without_session_history(false)
+    }
+
+    fn read_projects_without_session_history(&self, build_cache: bool) -> DomainResult<Vec<Value>> {
+        if let Some(set) = super::project_cache::cached_projects(self.db, build_cache) {
             return Ok(set
                 .projects
                 .iter()
@@ -618,7 +706,11 @@ impl<'a> DomainRepository<'a> {
         let name =
             read_optional_text(create_params.get("name")).unwrap_or_else(|| path_basename(&path));
         create_params.insert("name".to_string(), Value::String(name.clone()));
-        let projects = self.list_projects()?;
+        let (worktree, existing) = self.with_projects(|projects| {
+            let worktree = detect_registered_git_worktree_metadata(projects, &path, &name);
+            let existing = find_project_by_path_in(projects, &path);
+            (worktree, existing)
+        })?;
         /*
         CDXC:Worktrees 2026-06-22-00:35:
         Rust gxserver must preserve the TypeScript Add Worktree/Add Project path-registration contract. When /api/addProjectPath receives a linked Git worktree path, detect the already registered main checkout and store worktree metadata under that canonical parent project ID; if the path was registered earlier without metadata, repair that existing row in place so the macOS sidebar groups it exactly like the old server.
@@ -626,8 +718,7 @@ impl<'a> DomainRepository<'a> {
         CDXC:Projects 2026-06-30-21:23:
         Project visibility and system-project roles belong to gxserver, because mobile, CLI, GPUI, and macOS all read project/session inventory from the daemon. `/api/addProjectPath` must repair an existing path row when a producer marks it hidden/system, otherwise old Remote Attach carrier rows can keep leaking into non-macOS project lists.
         */
-        let worktree = detect_registered_git_worktree_metadata(&projects, &path, &name);
-        if let Some(existing) = find_project_by_path_in(&projects, &path) {
+        if let Some(existing) = existing {
             let mut update_params = Map::new();
             update_params.insert(
                 "projectId".to_string(),
@@ -681,10 +772,7 @@ impl<'a> DomainRepository<'a> {
         &self,
         normalized_path: &str,
     ) -> DomainResult<Option<Value>> {
-        Ok(find_project_by_path_in(
-            &self.list_projects()?,
-            normalized_path,
-        ))
+        self.with_projects(|projects| find_project_by_path_in(projects, normalized_path))
     }
 
     fn create_unique_project_id(&self) -> DomainResult<String> {

@@ -31,7 +31,7 @@ impl GhostexGpuiApp {
     /// when nothing changed; called every render.
     pub(crate) fn web_report_chat_grid_claims(&mut self, cx: &mut gpui::Context<Self>) {
         let mut shown = ShownSessions::new();
-        if let Some(session) = self.open_session.as_ref().filter(|session| {
+        if let Some(session) = self.web_visible_session().filter(|session| {
             session.machine == MachineId::Local
                 && !self.web_shows_terminal(session)
                 && self.native_chats.contains_key(*session)

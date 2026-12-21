@@ -589,6 +589,19 @@ jobs:
       publish: ${{ !inputs.build_only }}
     secrets: inherit
 
+  # The Storage extension's disk scanner, an on-demand component (release-gpui-storage.yml). Like
+  # Collab, the macOS, Linux and Windows jobs wait for its published archive right before they seal.
+  storage:
+    needs: prepare
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/release-gpui-storage.yml
+    with:
+      publish: ${{ !inputs.build_only }}
+    secrets: inherit
+
   # The language files, one on-demand component per language (release-gpui-languages.yml). Like
   # Collab, the macOS, Linux and Windows jobs wait for them right before they seal.
   languages:
@@ -833,10 +846,9 @@ jobs:
       plan: ${{ needs.prepare.outputs.plan }}
     secrets: inherit
 
-  # The phone app's over-the-air update for this release (tooling/release-mobile/ota-server/README.md):
-  # the JavaScript the Android job exported, signed and uploaded to ota.ghostex.dev. It runs only
-  # after the Android stage published, so phones never run JavaScript from a release that did not
-  # come out, and never for a prerelease. Until the two secrets exist it says so and does nothing.
+  # CDXC:Release 2026-12-21 DECISION: Publish OTA after the desktop is live.
+  # Each download still publishes independently. Only OTA waits for all
+  # desktop downloads in this run, including those reused from an earlier release.
   publish_ota:
     if: >-
       ${{
@@ -844,11 +856,21 @@ jobs:
         !inputs.build_only &&
         !inputs.prerelease &&
         needs.prepare.outputs.job_android == 'build' &&
-        needs.publish_android.result == 'success'
+        needs.publish_android.result == 'success' &&
+        (needs.prepare.outputs.job_macos == 'skip' || needs.publish_macos.result == 'success') &&
+        (needs.prepare.outputs.job_linux_x64 == 'skip' || needs.publish_linux.result == 'success') &&
+        (needs.prepare.outputs.job_linux_arm64 == 'skip' || needs.publish_linux_arm64.result == 'success') &&
+        (needs.prepare.outputs.job_windows_x64 == 'skip' || needs.publish_windows_x64.result == 'success') &&
+        (needs.prepare.outputs.job_windows_arm64 == 'skip' || needs.publish_windows_arm64.result == 'success')
       }}
     needs:
       - prepare
       - publish_android
+      - publish_macos
+      - publish_linux
+      - publish_linux_arm64
+      - publish_windows_x64
+      - publish_windows_arm64
     permissions:
       contents: read
     # The OTA-only release (release-mobile-ota.yml) publishes through the same workflow.

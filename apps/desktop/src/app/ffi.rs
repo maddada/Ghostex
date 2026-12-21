@@ -107,6 +107,7 @@ thread_local! {
     // exists (macOS `pendingOSIntegrationCommands` parity); buffer them until
     // the callback target registers.
     pub(crate) static GPUI_PENDING_OS_INTEGRATION_URLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    pub(crate) static GPUI_PENDING_OS_INTEGRATION_ACTIVATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(target_os = "macos")]

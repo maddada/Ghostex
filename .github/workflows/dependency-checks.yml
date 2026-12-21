@@ -63,6 +63,7 @@ jobs:
           - packages/project-docs
           - server
           - server/collab
+          - server/storage-scan
           - server/push-relay
           - server/share-relay
           - tooling/xtask
@@ -81,6 +82,10 @@ jobs:
       - name: Check out the GPUI submodules
         if: matrix.root == 'apps/desktop' || matrix.root == 'apps/gpui-web'
         run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- .dependencies/zed .dependencies/gpui-component .dependencies/cef-rs
+      # The Storage scanner is built from disktree by path.
+      - name: Check out the disktree submodule
+        if: matrix.root == 'server/storage-scan'
+        run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- .dependencies/disktree
       - name: Install cargo-deny
         run: |
           archive="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
@@ -108,6 +113,7 @@ jobs:
         # The bridge ships in the iPhone and Android apps; each platform compiles different files.
         goos: [android, ios]
     env:
+      GOTOOLCHAIN: local
       GOVULNCHECK_VERSION: v1.10.0
     steps:
       - uses: actions/checkout@v6
@@ -115,7 +121,7 @@ jobs:
           submodules: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache-dependency-path: apps/mobile/tailcat-bridge/go.sum
       - name: Install govulncheck
         run: tooling/release-gpui/retry.sh 3 5 -- go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"

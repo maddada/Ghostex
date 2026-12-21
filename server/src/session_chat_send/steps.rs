@@ -409,6 +409,22 @@ pub fn build_session_chat_message_steps(
     image_paths: &[String],
     dismiss_claude_panel: bool,
 ) -> Vec<SessionChatSendStep> {
+    message_steps(agent, text, image_paths, dismiss_claude_panel, false)
+}
+
+/// CDXC:Drafts 2026-12-21 WHY:
+/// Grok receives a helper's report through the same terminal as the user's keystrokes. The usual clear sent Ctrl+C over an unsent line (#1997). Leave that line alone and check again at the paste and Return, including on queue retries.
+pub(crate) fn grok_report_steps(text: &str) -> Vec<SessionChatSendStep> {
+    message_steps(Some("grok"), text, &[], false, true)
+}
+
+fn message_steps(
+    agent: Option<&str>,
+    text: &str,
+    image_paths: &[String],
+    dismiss_claude_panel: bool,
+    preserve_input: bool,
+) -> Vec<SessionChatSendStep> {
     let empryo = crate::agents::identity::normalize_agent_id(agent).as_deref() == Some("empryo");
     let mut steps = Vec::new();
     if dismiss_claude_panel {
@@ -427,7 +443,9 @@ pub fn build_session_chat_message_steps(
             wait_ms: crate::session_chat_empryo_tabs::EMPRYO_SEND_TAB_WAIT_MS,
         });
     }
-    steps.extend(build_session_chat_clear_input_steps(agent, text));
+    if !preserve_input {
+        steps.extend(build_session_chat_clear_input_steps(agent, text));
+    }
     let guarded = |guard: InputGuard, payload: String| SessionChatSendStep::GuardedWrite {
         agent: agent.map(str::to_string),
         guard,
@@ -446,7 +464,11 @@ pub fn build_session_chat_message_steps(
             ));
         }
         steps.push(guarded(
-            InputGuard::InputBox,
+            if preserve_input {
+                InputGuard::Empty
+            } else {
+                InputGuard::InputBox
+            },
             if empryo {
                 build_empryo_input_bytes(text)
             } else {
@@ -482,6 +504,8 @@ pub fn build_session_chat_message_steps(
     steps.push(guarded(
         if text.trim().is_empty() {
             InputGuard::InputBox
+        } else if preserve_input {
+            InputGuard::HoldsOnly(text.to_string())
         } else {
             InputGuard::Holds(text.to_string())
         },

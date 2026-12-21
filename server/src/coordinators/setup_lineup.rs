@@ -593,14 +593,28 @@ pub(crate) fn setup_from_json(value: &Value, agents: &[Agent], base: &Setup) -> 
         if let Some(pick) = Pick::from_json(&value["work"][key]) {
             setup.work[index] = match find_agent(agents, &pick.agent) {
                 Some(agent) => {
-                    let model = agent.model(&pick.model).or_else(|| agent.main_model());
-                    Pick::of(
+                    // Keep an explicit unavailable pick visible. A launch must not silently
+                    // trade a saved model or effort for a nearby one after a catalog refresh.
+                    let model = if pick.model.is_empty() {
+                        agent.main_model()
+                    } else {
+                        agent.model(&pick.model)
+                    };
+                    let effective = Pick::of(
                         agent,
                         model,
                         Some(&pick.effort)
                             .filter(|e| !e.is_empty())
                             .map(String::as_str),
-                    )
+                    );
+                    if (!pick.model.is_empty() && model.is_none())
+                        || (!pick.effort.is_empty()
+                            && !effective.effort.eq_ignore_ascii_case(&pick.effort))
+                    {
+                        pick
+                    } else {
+                        effective
+                    }
                 }
                 None => pick,
             };

@@ -43,6 +43,9 @@ pub(crate) struct DraftArrivalsHost {
     project_created: DraftArrivals,
     /// Blank drafts opened by the user that are auto-removed on leave if still untouched.
     untouched_drafts: Vec<TrackedUntouchedDraft>,
+    /// The last session this client created that was revealed from outside the drawn list
+    /// (`created_outside_list`), so it is fetched back once and a later Space pick is left alone.
+    revealed_outside_list: Option<String>,
 }
 
 /// Whether `row` in the presentation store still looks like an untouched draft (no text, no pin,
@@ -84,6 +87,15 @@ impl GhostexGpuiApp {
             opened_from,
             has_been_focused,
         });
+    }
+
+    /// Stops tracking `session` as an untouched draft (e.g. when the user explicitly closes it),
+    /// so focus moving to the replacement session does not double-close or unhide the closing row.
+    pub(crate) fn gx_store_untrack_untouched_draft(&mut self, session: &SessionKey) {
+        self.gx_store
+            .draft_arrivals
+            .untouched_drafts
+            .retain(|entry| &entry.session != session);
     }
 
     /// Whether `session` is currently tracked as an untouched draft.
@@ -195,12 +207,22 @@ impl GhostexGpuiApp {
                         .then_some(*id)
                 })
                 .collect();
-            if session.machine.is_local() {
-                let local_key = crate::app::model::GpuiLocalWorkspaceSessionKey {
-                    project_id: session.project_id.clone(),
-                    session_id: session.session_id.clone(),
-                };
-                self.local_workspace_session_mappings.remove(&local_key);
+            match &session.machine {
+                MachineId::Local => {
+                    let local_key = crate::app::model::GpuiLocalWorkspaceSessionKey {
+                        project_id: session.project_id.clone(),
+                        session_id: session.session_id.clone(),
+                    };
+                    self.local_workspace_session_mappings.remove(&local_key);
+                }
+                MachineId::Remote(remote_machine_id) => {
+                    let remote_key = crate::GpuiRemoteAttachSessionKey {
+                        remote_machine_id: remote_machine_id.clone(),
+                        project_id: session.project_id.clone(),
+                        session_id: session.session_id.clone(),
+                    };
+                    self.remote_attach_sessions.remove(&remote_key);
+                }
             }
             let mut closed_any = false;
             for shell_id in shell_ids {
@@ -240,6 +262,19 @@ impl GhostexGpuiApp {
             if selected.as_ref() == Some(&entry.session) {
                 entry.has_been_focused = true;
                 keep.push(entry);
+                continue;
+            }
+            // A draft already hidden by an explicit close is on its way out; never fire a second
+            // `/api/draftWorktree` close that could race `/api/killSession` and unhide the row.
+            if self
+                .gx_store
+                .core
+                .presentation()
+                .machine(&entry.session.machine)
+                .is_some_and(|machine| {
+                    machine.is_session_hidden(&entry.session.project_id, &entry.session.session_id)
+                })
+            {
                 continue;
             }
             if self.gx_store_draft_is_visible(&entry.session) {
@@ -305,6 +340,19 @@ impl GhostexGpuiApp {
             "moved": true,
         });
         let unhide = |this: &mut Self, session: SessionKey, cx: &mut gpui::Context<Self>| {
+            let still_live = this
+                .gx_store
+                .core
+                .presentation()
+                .machine(&session.machine)
+                .and_then(|machine| machine.loaded())
+                .and_then(|loaded| loaded.server_session(&session.project_id, &session.session_id))
+                .is_some_and(|row| {
+                    row.lifecycle_state != ghostex_gx_core::protocol::LifecycleState::Stopped
+                });
+            if !still_live {
+                return;
+            }
             let output = this
                 .gx_store
                 .core
@@ -410,7 +458,9 @@ impl GhostexGpuiApp {
                 // whichever heading it is under.
                 let created = &mut self.gx_store.draft_arrivals.project_created;
                 created.observe(&rows, now_ms);
-                let reveal = created.take_focused(focused.as_deref(), now_ms);
+                let reveal = created
+                    .take_focused(focused.as_deref(), now_ms)
+                    .or_else(|| self.created_outside_list(&rows));
                 let mut intents = open_draft_headings(&arrivals, self.gx_store.sidebar_ui.state());
                 // The open arrival is put on screen the way a notification click puts its row
                 // there: its group, its collection and its Space too, not only the heading.
@@ -433,8 +483,28 @@ impl GhostexGpuiApp {
                     }
                 }
                 // Each intent rebuilds the list, which runs this again: the tracker has already
-                // recorded these drafts, so that pass finds nothing new.
+                // recorded these drafts, so that pass finds nothing new. A Space switch is the
+                // exception: the rows it brings on screen arrive in that inner pass, which opens
+                // their Drafts heading itself, so a heading toggle here applies only while it is
+                // still folded (applied again it would shut the heading over the new row).
                 for intent in intents {
+                    if let ghostex_gx_core::SidebarUiIntent::ToggleSection {
+                        storage_id,
+                        section,
+                    } = &intent
+                        && !self
+                            .gx_store
+                            .sidebar_ui
+                            .state()
+                            .collapse
+                            .section_collapse
+                            .get(storage_id)
+                            .copied()
+                            .unwrap_or_default()
+                            .get(*section)
+                    {
+                        continue;
+                    }
                     self.gx_store_apply_sidebar_ui_intent(intent, cx);
                 }
                 if let Some(sidebar_session_id) = reveal {
@@ -442,6 +512,51 @@ impl GhostexGpuiApp {
                 }
             }
         }
+    }
+
+    /// The open session when this client has just created it (`gx_store_is_created_attach`) and
+    /// the drawn list leaves it out, once per session.
+    ///
+    /// CDXC:Spaces 2026-12-17 WHY:
+    /// New session in a project the selected Space does not list opened the new chat with no row in
+    /// the sidebar and the old Space still selected: the arrival tracker above only sees drawn rows,
+    /// so the reveal that would select the project's Space never ran. The 2026-11-05 decision on
+    /// `space_for_new_session` (gx_store/unified_sidebar.rs, "a draft out of the scoped list is a
+    /// draft you can't see") already did this for the Unified sidebar. Revealed once, so picking
+    /// another Space afterwards is not undone.
+    fn created_outside_list(&mut self, rows: &[DraftRow]) -> Option<String> {
+        let focused = self.gx_store.core.focus().focused_session.clone()?;
+        if !focused.machine.is_local() {
+            return None;
+        }
+        let row_id = focused.to_sidebar_session_id();
+        if rows.iter().any(|row| row.sidebar_session_id == row_id)
+            || self
+                .gx_store
+                .draft_arrivals
+                .revealed_outside_list
+                .as_deref()
+                == Some(&row_id)
+        {
+            return None;
+        }
+        let key = crate::app::model::GpuiLocalWorkspaceSessionKey {
+            project_id: focused.project_id.clone(),
+            session_id: focused.session_id.clone(),
+        };
+        // Until its row is in the store there is nothing to reveal; a later rebuild asks again.
+        if !self.gx_store_is_created_attach(&key)
+            || self
+                .gx_store
+                .core
+                .presentation()
+                .session(&focused)
+                .is_none()
+        {
+            return None;
+        }
+        self.gx_store.draft_arrivals.revealed_outside_list = Some(row_id.clone());
+        Some(row_id)
     }
 
     /// Scrolls the row into view the next time it is drawn, as a previous or next session key

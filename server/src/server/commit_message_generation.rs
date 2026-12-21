@@ -230,13 +230,77 @@ pub(crate) async fn generate_commit_message_in(
         ));
     }
 
-    let agent = resolve_commit_message_generation_agent(project, params, settings)?;
     let prompt = build_gxserver_commit_message_generation_prompt(
         typed_result_stdout(&branch).trim(),
         read_project_generate_commit_body(project),
         &staged_summary,
         &staged_patch,
     );
+    let explicit_agent = params
+        .get("agentId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|value| !value.is_empty());
+    let shared_settings = crate::session_chat_catch_up::read_settings(&state.paths);
+    let use_background_model = !explicit_agent
+        && crate::server::title_generation::background_job_enabled(
+            &shared_settings,
+            crate::server::title_generation::BACKGROUND_MODEL_COMMIT_MESSAGES_KEY,
+        )
+        && !crate::server::title_generation::quick_tasks_off(&shared_settings);
+    if use_background_model {
+        let resolved = crate::server::title_generation::resolve_background_model_for_state(
+            state,
+            &shared_settings,
+            &json!({}),
+        )
+        .map_err(|message| DomainStateError {
+            code: "dependencyUnavailable",
+            message,
+        })?;
+        let label = crate::session_chat_catch_up::agent_label(&resolved.agent);
+        let account_command = crate::accounts::launch::one_shot_command(
+            state,
+            &resolved.agent,
+            &resolved.command,
+            None,
+        );
+        let (shell_command, stdin) =
+            match stdin_title_generation_command(&resolved.agent, &account_command, &resolved.pick)
+            {
+                Some(shell_command) => (shell_command, Some(prompt)),
+                None => {
+                    // Argument-based CLIs (Grok/Pi) have command-line length caps, so trim patch.
+                    let short_prompt: String = prompt.chars().take(8_000).collect();
+                    let shell_command = argument_title_generation_command(
+                        &resolved.agent,
+                        &account_command,
+                        &resolved.pick,
+                        &crate::session_chat_catch_up::quote_prompt_argument(&short_prompt),
+                    )
+                    .ok_or_else(|| DomainStateError {
+                        code: "badRequest",
+                        message: format!(
+                            "{label} does not support background commit message generation."
+                        ),
+                    })?;
+                    (shell_command, None)
+                }
+            };
+        let stdout = crate::session_chat_catch_up::run_agent(
+            state,
+            Some(project_path),
+            &shell_command,
+            stdin,
+            &label,
+            &resolved.command,
+            "Commit message",
+        )
+        .await?;
+        return parse_gxserver_generated_commit_message(&stdout, &label);
+    }
+
+    let agent = resolve_commit_message_generation_agent(project, params, settings)?;
     let stdout = run_commit_message_generation_agent(state, project_path, &agent, &prompt).await?;
     parse_gxserver_generated_commit_message(&stdout, &agent.name)
 }
@@ -459,6 +523,7 @@ pub(crate) fn resolve_commit_message_generation_agent(
         .map(str::to_string)
         .or_else(|| read_text_from_map(settings, "defaultPromptAgentId"))
         .unwrap_or_else(|| crate::agents::DEFAULT_PROMPT_AGENT_ID.to_string());
+    crate::agents::retired::refuse_new_session(Some(&agent_id))?;
     let agent_config = resolve_project_agent_config(project, &agent_id, None);
     let command = read_text_from_map(&agent_config, "command")
         .or_else(|| default_agent_command(&agent_id).map(str::to_string))
@@ -568,10 +633,11 @@ pub(crate) async fn run_commit_message_generation_agent(
     let (shell_command, stdin) =
         build_commit_message_generation_shell_command(&account_agent, prompt)?;
     let shell = command_shell();
+    let (shell_args, stdout_marker) = shell.interactive_command_output_args(&shell_command);
     let mut child = Command::new(&shell.executable);
     crate::platform::process::NoConsoleWindow::no_console_window(&mut child);
     child
-        .args(shell.interactive_script_args(&shell_command))
+        .args(shell_args)
         .current_dir(cwd)
         .envs(internal_prompt_generation_environment(
             &state.paths.home_dir,
@@ -606,7 +672,10 @@ pub(crate) async fn run_commit_message_generation_agent(
     })?
     .map_err(|_| start_failed())?;
     if !output.status.success() {
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stdout = crate::platform::shell::extract_interactive_command_stdout(
+            &String::from_utf8_lossy(&output.stdout),
+            &stdout_marker,
+        );
         let stderr = String::from_utf8_lossy(&output.stderr);
         let message = commit_message_generation_failure_message(
             &agent.name,
@@ -629,7 +698,11 @@ pub(crate) async fn run_commit_message_generation_agent(
             message,
         });
     }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    // See CDXC:SessionTitles 2026-12-08 on `interactive_command_output_args` and `strip_terminal_escapes`.
+    Ok(crate::platform::shell::extract_interactive_command_stdout(
+        &String::from_utf8_lossy(&output.stdout),
+        &stdout_marker,
+    ))
 }
 
 /// CDXC:Git 2026-10-01 WHY:
@@ -700,7 +773,7 @@ fn commit_message_generation_output_tail(output: &str) -> String {
 /// it from there (`None` when the prompt is part of the command).
 ///
 /// CDXC:Git 2026-10-17 WHY:
-/// The prompt used to reach Codex, Claude and a custom command through a POSIX heredoc (`codex exec … <<'DELIM'`), which PowerShell, the Windows command shell, cannot run, so commit message generation failed on Windows for every agent but Cursor. It now goes to the CLI's stdin, like the title job and Catch me up, and Cursor's argument is quoted for the shell that runs it.
+/// The prompt used to reach Codex, Claude and a custom command through a POSIX heredoc (`codex exec … <<'DELIM'`), which PowerShell, the Windows command shell, cannot run, so commit message generation failed on Windows. It now goes to the CLI's stdin, like the title job and Catch me up.
 pub(crate) fn build_commit_message_generation_shell_command(
     agent: &CommitMessageGenerationAgent,
     prompt: &str,
@@ -721,14 +794,6 @@ pub(crate) fn build_commit_message_generation_shell_command(
             );
             (command, stdin)
         }
-        "cursor" => (
-            format!(
-                "{} --print --mode ask --trust --output-format text {}",
-                one_shot_text_job_command(&agent.command, "cursor"),
-                crate::session_chat_catch_up::quote_prompt_argument(prompt)
-            ),
-            None,
-        ),
         "claude" => {
             let command = one_shot_text_job_command(&agent.command, "claude");
             (

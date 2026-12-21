@@ -54,6 +54,10 @@ pub fn held_while_hidden(key: &str) -> bool {
             | "menus.contextMeter"
             | "menus.switchClock"
             | "menus.accountsPoll"
+            // Off-screen historical placeholder projection only serves scrolling up inside a shown
+            // chat; the visible eager tail is already projected, and showing the chat fires a Tick
+            // that resumes backfill immediately.
+            | crate::transcript::settle::BACKFILL_TIMER
     )
 }
 

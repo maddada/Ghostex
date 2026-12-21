@@ -21,30 +21,35 @@ use futures::channel::oneshot;
 /// waits on (the queued messages as a JSON array of strings).
 const PAGE_BRIDGE_PRELUDE: &str = r#"(() => {
   if (window.__ghostexPageBridge) return;
-  const queue = [];
+  // The page may post, but only the host may drain the queue. Keep encoded
+  // messages out of page-mutable Array and JSON methods, including toJSON.
+  const encode = JSON.stringify, Pending = Promise;
+  let queue = '', count = 0;
   let waiter = null;
   const flush = () => {
     if (!waiter || !queue.length) return;
     const resolve = waiter;
     waiter = null;
-    resolve(JSON.stringify(queue.splice(0)));
+    const batch = '[' + queue + ']';
+    queue = ''; count = 0;
+    resolve(batch);
   };
   Object.defineProperty(window, '__ghostexPageBridge', {
     value: (message) => {
-      if (typeof message !== 'string' || queue.length >= 100) return;
-      queue.push(message);
+      if (typeof message !== 'string' || count >= 100) return;
+      queue += (count++ ? ',' : '') + encode(message);
       flush();
     },
   });
   Object.defineProperty(window, '__ghostexNextPageMessages', {
-    value: () => new Promise((resolve) => { waiter = resolve; flush(); }),
+    value: key => key === '__GX_READER__' ? new Pending((resolve) => { waiter = resolve; flush(); }) : null,
   });
 })();
 "#;
 
 /// The app's evaluate: the queued messages, `"[]"` after two seconds when the bridge is not in the
 /// page yet (so asking again at once does not spin).
-const NEXT_PAGE_MESSAGES: &str = "(window.__ghostexNextPageMessages ? window.__ghostexNextPageMessages() : new Promise((resolve) => setTimeout(() => resolve('[]'), 2000)))";
+const NEXT_PAGE_MESSAGES: &str = "(window.__ghostexNextPageMessages ? window.__ghostexNextPageMessages('__GX_READER__') : new Promise((resolve) => setTimeout(() => resolve('[]'), 2000)))";
 
 /// What one waiting evaluate answers: the JSON array of messages, or `None` when it failed (the
 /// page navigated away and its context went with it).
@@ -106,8 +111,9 @@ pub(crate) fn forget_page_bridge_wait(browser_id: c_int) {
 impl CefBrowser {
     /// Runs the bridge queue and `script` in every document this browser loads from now on, the
     /// current one included.
-    pub fn install_page_bridge_script(&self, script: &str) -> bool {
-        self.add_page_script(&format!("{PAGE_BRIDGE_PRELUDE}{script}"))
+    pub fn install_page_bridge_script(&self, script: &str, reader: uuid::Uuid) -> bool {
+        let prelude = PAGE_BRIDGE_PRELUDE.replace("__GX_READER__", &reader.to_string());
+        self.add_page_script(&format!("{prelude}{script}"))
     }
 
     /// Runs `script` in every document this browser loads from now on, the current one included,
@@ -135,7 +141,7 @@ impl CefBrowser {
     }
 
     /// Asks the page for its next messages; a question already on its way is replaced.
-    pub fn wait_for_page_messages(&self) -> Option<PageBridgeAnswer> {
+    pub fn wait_for_page_messages(&self, reader: uuid::Uuid) -> Option<PageBridgeAnswer> {
         let browser = self.browser.borrow().clone();
         let host = browser.host()?;
         let browser_id = browser.identifier();
@@ -155,7 +161,11 @@ impl CefBrowser {
         let mut params = cef::dictionary_value_create()?;
         params.set_string(
             Some(&CefString::from("expression")),
-            Some(&CefString::from(NEXT_PAGE_MESSAGES)),
+            Some(&CefString::from(
+                NEXT_PAGE_MESSAGES
+                    .replace("__GX_READER__", &reader.to_string())
+                    .as_str(),
+            )),
         );
         params.set_bool(Some(&CefString::from("awaitPromise")), 1);
         params.set_bool(Some(&CefString::from("returnByValue")), 1);

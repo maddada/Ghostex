@@ -58,6 +58,149 @@ pub(crate) fn resolve_session_chat_send_target(
     })
 }
 
+/// Metadata returned when a send to a retired/handed-off target was transparently routed to its
+/// verified open successor (GitHub #1604).
+#[derive(Clone, Debug)]
+pub(crate) struct SendRouteInfo {
+    pub from_ref: String,
+    pub to_ref: String,
+    pub reason: String,
+    pub handoff_id: Option<String>,
+    pub role_address: Option<String>,
+}
+
+/// Checks whether a chat send targets a retired/handed-off owner and either rewrites the body
+/// to the verified local successor BEFORE `send_once` (preserving `sendRequestId` duplicate
+/// protection), returns a structured cross-computer redirect error, or refuses waking a closed
+/// retired copy. Direct interactive user composer typing into a still-open backup chat is left
+/// untouched unless the target is closed (`stopped`).
+pub(crate) fn resolve_handoff_send_body(
+    state: &AppState,
+    body: &Value,
+    is_interactive_user_composer: bool,
+) -> Result<(Value, Option<SendRouteInfo>), DomainStateError> {
+    let Some(params) = body.get("params").and_then(Value::as_object) else {
+        return Ok((body.clone(), None));
+    };
+    if params
+        .get("key")
+        .and_then(Value::as_str)
+        .is_some_and(|v| !v.is_empty())
+        || params.get("allowWakeRetired").and_then(Value::as_bool) == Some(true)
+    {
+        return Ok((body.clone(), None));
+    }
+    let (Some(project_id), Some(session_id)) = (
+        params
+            .get("projectId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    ) else {
+        return Ok((body.clone(), None));
+    };
+    let db = open_gxserver_database(&state.paths)
+        .map_err(|_| DomainStateError::corrupt_state("Could not check the message destination."))?;
+    let server_id = state.metadata.server_id.as_str();
+    let repository = DomainRepository::new(&db, server_id);
+    let key = (project_id.to_string(), session_id.to_string());
+    let retired = crate::coordinators::is_session_retired_owner(&db, &key);
+    if !retired {
+        return Ok((body.clone(), None));
+    }
+    let target_lifecycle = repository
+        .get_session(&key.0, &key.1)
+        .ok()
+        .flatten()
+        .map(|s| crate::presentation::effective_lifecycle_state(&s).to_string())
+        .unwrap_or_else(|| "missing".to_string());
+    if is_interactive_user_composer && target_lifecycle == "running" {
+        return Ok((body.clone(), None));
+    }
+    if let Some(succ) =
+        crate::coordinators::resolve_verified_successor(&db, &repository, server_id, &key)
+    {
+        let from_ref = crate::ids::create_global_session_ref(server_id, &key.0, &key.1);
+        if !succ.same_server {
+            return Err(DomainStateError {
+                code: "roleRedirected",
+                message: format!(
+                    "Target {from_ref} handed off to {} ({}). Retry with the same sendRequestId against {}.",
+                    succ.global_ref, succ.reason, succ.global_ref
+                ),
+            });
+        }
+        let mut rewritten = body.clone();
+        if let Some(p) = rewritten.get_mut("params").and_then(Value::as_object_mut) {
+            p.insert("projectId".into(), json!(succ.project_id));
+            p.insert("sessionId".into(), json!(succ.session_id));
+            if p.contains_key("globalRef") {
+                p.insert("globalRef".into(), json!(succ.global_ref));
+            }
+        }
+        return Ok((
+            rewritten,
+            Some(SendRouteInfo {
+                from_ref,
+                to_ref: succ.global_ref,
+                reason: succ.reason,
+                handoff_id: succ.handoff_id,
+                role_address: succ.role_address,
+            }),
+        ));
+    }
+    Err(DomainStateError {
+        code: "targetRetired",
+        message: "No verified successor is available. Check the handoff before sending again."
+            .into(),
+    })
+}
+
+/// Stamps `routedFrom` / `routedTo` / `handoffId` / `roleAddress` onto a successful send JSON
+/// response when the message was transparently forwarded to a verified successor.
+pub(crate) async fn attach_send_route_info(
+    mut routed: RoutedResponse,
+    route: Option<SendRouteInfo>,
+) -> RoutedResponse {
+    let Some(route) = route else {
+        return routed;
+    };
+    if !routed.response.status().is_success() {
+        return routed;
+    }
+    let (mut parts, body) = routed.response.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 16 * 1024 * 1024).await else {
+        return RoutedResponse {
+            endpoint_path: routed.endpoint_path,
+            response: axum::http::Response::from_parts(parts, axum::body::Body::empty()),
+        };
+    };
+    let Ok(mut payload) = serde_json::from_slice::<Value>(&bytes) else {
+        routed.response = axum::http::Response::from_parts(parts, axum::body::Body::from(bytes));
+        return routed;
+    };
+    if let Some(result) = payload.get_mut("result").and_then(Value::as_object_mut) {
+        result.insert("routedFrom".into(), json!(route.from_ref));
+        result.insert("routedTo".into(), json!(route.to_ref));
+        result.insert("routeReason".into(), json!(route.reason));
+        if let Some(hid) = route.handoff_id {
+            result.insert("handoffId".into(), json!(hid));
+        }
+        if let Some(addr) = route.role_address {
+            result.insert("roleAddress".into(), json!(addr));
+        }
+    }
+    let next = serde_json::to_vec(&payload).unwrap_or_else(|_| bytes.to_vec());
+    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+    routed.response = axum::http::Response::from_parts(parts, axum::body::Body::from(next));
+    routed
+}
+
 /// Every chat send, including gxserver's own (coordinator reports), passes the send ledger, so a
 /// repeated `sendRequestId` answers with the first attempt's result instead of typing again.
 pub(crate) async fn handle_send_session_chat_message_http(
@@ -66,16 +209,21 @@ pub(crate) async fn handle_send_session_chat_message_http(
     request_id: String,
     body: &Value,
 ) -> RoutedResponse {
-    crate::session_chat_send_requests::send_once(
+    let (body, route_info) = match resolve_handoff_send_body(state, body, false) {
+        Ok(pair) => pair,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
+    let routed = crate::session_chat_send_requests::send_once(
         state,
         endpoint_path,
         request_id,
-        body,
+        &body,
         |state, endpoint_path, request_id, body| async move {
             send_session_chat_message_attempt(&state, endpoint_path, request_id, &body, false).await
         },
     )
-    .await
+    .await;
+    attach_send_route_info(routed, route_info).await
 }
 
 pub(super) async fn send_session_chat_message_attempt(
@@ -480,47 +628,34 @@ pub(super) async fn send_session_chat_message_attempt(
     // the queue, which applies the change first. A sleeping session keeps the wake path, which
     // queues behind it too.
     if crate::presentation::effective_lifecycle_state(&target.session) == "running" {
-        if let Some(pending) = crate::session_chat_model_selection::read_pending_for_state(
+        let pending = crate::session_chat_model_selection::read_pending_for_state(
             state,
             &target.project_id,
             &target.session_id,
-        ) {
+        );
+        let pending = match pending {
+            Some(failed) if failed.can_confirm_from_codex(&target.session) => {
+                crate::session_chat_codex_picker::confirm_failed_pick(state, &target, &failed)
+                    .await;
+                // Another device may have picked again while the terminal was being read.
+                crate::session_chat_model_selection::read_pending_for_state(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                )
+            }
+            other => other,
+        };
+        if let Some(pending) = pending {
+            // A failed change holds nothing: the message goes on the model the agent runs now
+            // (CDXC:SessionChat 2026-12-15 in session_chat_model_selection_alert.rs). An
+            // options/mode-only failure has no red dot to keep, so it is cleared.
             if pending.state == "failed" {
                 if pending.model.is_empty() {
-                    // An options/mode-only failure should never block sending messages.
                     crate::session_chat_model_selection::clear_failed_selection(
                         state,
                         &target.project_id,
                         &target.session_id,
-                    );
-                } else if draft_version.is_none() {
-                    // Non-composer sends (such as `ghostex agents send`) must fail loudly instead
-                    // of returning ok/pending while held behind a failed model change.
-                    let reason = pending
-                        .error_message
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("The previous model change failed.");
-                    return domain_error_response(
-                        endpoint_path,
-                        request_id,
-                        DomainStateError {
-                            code: "modelChangeFailed",
-                            message: format!(
-                                "Message not sent: the queued model change before it failed ({reason}). Pick a model again to clear it and continue."
-                            ),
-                        },
-                    );
-                } else {
-                    return crate::session_chat_send_wake::queue_startup_send_with_reason(
-                        state,
-                        endpoint_path,
-                        request_id,
-                        &params,
-                        &target,
-                        &text,
-                        Some("modelChangeFailed"),
                     );
                 }
             } else {
@@ -542,28 +677,99 @@ pub(super) async fn send_session_chat_message_attempt(
     the queue holds it as "Waiting for you to answer the agent's question." and sends it once the
     question is answered. Interrupt and send keeps its direct path: stopping the turn is what it
     asks for.
+
+    CDXC:SessionChat 2026-12-10 DECISION:
+    GitHub #1535 (@cagatay-io, user pick `fix-now-all` on Q1080): deliveries (thread reports,
+    system notes, chat sends) landing on an open permission prompt caused phantom "User rejected
+    tool use" cancellations (especially on Claude Code 2.1.339 where text typed at a permission
+    prompt rejects the tool call, and in Native/ACP sessions which skip terminal screen checks).
+    Hold every non-interrupt delivery while either a permission approval or a question waits on
+    the user, across CLI and Native (ACP) sessions alike.
     */
-    if !interrupt
-        && crate::presentation::effective_lifecycle_state(&target.session) == "running"
-        && claude_question_open(state, &target).await
-    {
-        crate::session_chat_send_diagnostics::record_send_recovery(
+    if !interrupt && crate::presentation::effective_lifecycle_state(&target.session) == "running" {
+        if let Some(reason) = session_prompt_open(state, &target).await {
+            crate::session_chat_send_diagnostics::record_send_recovery(
+                state,
+                "sessionChatSendHeldForQuestion",
+                &target.project_id,
+                &target.session_id,
+                reason,
+                &[],
+            );
+            return crate::session_chat_send_wake::queue_startup_send_with_reason(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
+                Some("waitingForAnswer"),
+            );
+        }
+        // CDXC:AgentProviders 2026-12-12 DECISION (Q3 `hold-switch-replay`):
+        // Hold deliveries when a session is already signed out or in login/account recovery
+        // instead of firing into a dead auth token (which wiped the sign-in card and flashed
+        // "Thinking..." on every incoming message during the 66-minute Codex blackout).
+        // Wake account recovery immediately so it self-heals or shows the card, then replays.
+        let recovery_status = target
+            .session
+            .pointer("/runtimeSettings/accountRecovery/status")
+            .and_then(Value::as_str);
+        let recovery_trigger = target
+            .session
+            .pointer("/runtimeSettings/accountRecovery/trigger")
+            .and_then(Value::as_str);
+        let sign_in_blocked = crate::session_chat_options::cached_session_chat_terminal_notice(
             state,
-            "sessionChatSendHeldForQuestion",
             &target.project_id,
             &target.session_id,
-            CLAUDE_QUESTION_OPEN,
-            &[],
-        );
-        return crate::session_chat_send_wake::queue_startup_send_with_reason(
-            state,
-            endpoint_path,
-            request_id,
-            &params,
-            &target,
-            &text,
-            Some("waitingForAnswer"),
-        );
+        )
+        .is_some_and(|notice| notice.sign_in_error())
+            || recovery_status == Some("retrying")
+            || (recovery_trigger == Some("loginExpired")
+                && matches!(
+                    recovery_status,
+                    Some("waiting" | "retrying" | "needsAttention")
+                ));
+        // CDXC:AgentProviders 2026-12-15 WHY: GitHub #1629: `/login` typed into a signed-out chat
+        // waited behind the sign-in with every other message, so the one thing that fixes the chat
+        // never reached Claude. A Terminal-based Claude signs in from it, the card's own Sign in;
+        // a Native chat can't run it, so it is refused with what to press instead of held.
+        let login_command = text.trim().eq_ignore_ascii_case("/login")
+            && crate::agents::identity::normalize_agent_id(
+                target
+                    .session
+                    .pointer("/runtimeSettings/agentName")
+                    .and_then(Value::as_str),
+            )
+            .as_deref()
+                == Some("claude");
+        if sign_in_blocked && login_command && crate::acp::session_is_acp(&target.session) {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "invalidState",
+                    message: "To sign in, press the sign-in button on the card above the chat box."
+                        .to_string(),
+                },
+            );
+        }
+        if sign_in_blocked && !login_command {
+            state
+                .accounts
+                .recovery
+                .wake(&target.project_id, &target.session_id);
+            return crate::session_chat_send_wake::queue_startup_send_with_reason(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
+                Some("accountRecovery"),
+            );
+        }
     }
     match crate::session_chat_queue_runtime::send_session_chat_message_with_draft(
         state,
@@ -571,7 +777,13 @@ pub(super) async fn send_session_chat_message_attempt(
         &target.session_id,
         &text,
         &image_paths,
-        SessionChatMessageSource::Composer,
+        // Like Send now on a queued prompt, a panel click owns its text independently
+        // of the composer. Even an identical unversioned draft must survive the send.
+        if endpoint_path == crate::extensions::ext_api::PANEL_ACTION_RPC_ENDPOINT {
+            SessionChatMessageSource::ManualQueue
+        } else {
+            SessionChatMessageSource::Composer
+        },
         draft_version.as_ref(),
         interrupt,
     )
@@ -585,7 +797,13 @@ pub(super) async fn send_session_chat_message_attempt(
                 json!({ "queued": true, "textBytes": text_bytes }),
             ),
         ),
-        Err(error) if error.code == crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY => {
+        Err(error)
+            if matches!(
+                error.code,
+                crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY
+                    | crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT
+            ) =>
+        {
             crate::session_chat_send_wake::queue_startup_send_with_reason(
                 state,
                 endpoint_path,
@@ -599,12 +817,13 @@ pub(super) async fn send_session_chat_message_attempt(
         Err(error)
             if error.code == crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING =>
         {
-            let reason = if crate::session_approval::session_awaits_answer(&target.session) {
+            let now_iso = chrono::Utc::now().to_rfc3339();
+            let reason = if crate::session_approval::session_awaits_answer(&target.session)
+                || crate::session_approval::session_awaits_approval(&target.session, &now_iso)
+            {
                 Some("waitingForAnswer")
-            } else if crate::presentation::presentation_activity(
-                &target.session,
-                &chrono::Utc::now().to_rfc3339(),
-            ) == "working"
+            } else if crate::presentation::presentation_activity(&target.session, &now_iso)
+                == "working"
             {
                 Some("agentBusy")
             } else {
@@ -724,6 +943,7 @@ pub(crate) fn record_session_chat_interrupt(
     target: &SessionChatSendTarget,
     request_id: &str,
 ) {
+    crate::coordinators::task_wait::cancel(&target.project_id, &target.session_id);
     let non_acp_antigravity_active =
         !crate::acp::session_is_acp(&target.session) && antigravity_turn_active(&target.session);
     // The interrupt is an Escape as far as the activity state machine is
@@ -842,6 +1062,32 @@ async fn settle_dead_acp_host_on_abort(
     true
 }
 
+/// Whether an interrupt is a person stopping the session (the chat's Stop or Escape, desktop or
+/// phone, or `ghostex interrupt-session-chat` from a terminal), which pauses Autopilot on it.
+///
+/// CDXC:Autopilot 2026-12-15 DECISION:
+/// User (Q1631, "Only a person's Stop pauses it"), after a coordinator's `ghostex agents send --interrupt` to its thread paused Autopilot on that thread for 30 minutes without a word, so every approval after it waited for the user. An interrupt that comes with a message (it names the send, `sendRequestId`) or from an agent's own token (a session, another computer's agents through a connected computer or a peer grant, an extension) is an agent steering the session, not a person taking it back, and leaves Autopilot on. Supersedes the 2026-11-07 rule that every interrupt through here pauses it.
+pub(super) fn interrupt_is_a_persons_stop(params: &serde_json::Map<String, Value>) -> bool {
+    if params
+        .get("sendRequestId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.trim().is_empty())
+    {
+        return false;
+    }
+    !matches!(
+        crate::audit::current_caller().map(|(caller, _)| caller),
+        Some(
+            crate::audit::Caller::ConnectedComputer { .. }
+                | crate::audit::Caller::Principal(
+                    crate::security::Principal::Session { .. }
+                        | crate::security::Principal::Peer { .. }
+                        | crate::security::Principal::Extension { .. }
+                )
+        )
+    )
+}
+
 pub(crate) async fn handle_interrupt_session_chat_http(
     state: &AppState,
     endpoint_path: String,
@@ -856,7 +1102,9 @@ pub(crate) async fn handle_interrupt_session_chat_http(
         Ok(target) => target,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    crate::autopilot::note_user_interrupt(&target.project_id, &target.session_id);
+    if interrupt_is_a_persons_stop(&params) {
+        crate::autopilot::note_user_interrupt(&target.project_id, &target.session_id);
+    }
     // An interrupt that precedes a send (`ghostex agents send --interrupt`) names that send; when
     // the send already went out, this is its retry, and a second Escape would stop the turn the
     // message started.
@@ -1070,29 +1318,116 @@ pub(crate) async fn handle_interrupt_session_chat_http(
 }
 
 const CLAUDE_QUESTION_OPEN: &str = "Claude is waiting for you to answer its question.";
+const AGENT_APPROVAL_OPEN: &str = "The agent is waiting for your approval before continuing.";
 
-/// Whether a Claude session's screen shows its question picker now. The screen is captured only
-/// when the cached screen verdict or the stored question card says a question may be open, so an
-/// ordinary send pays for no extra capture.
-async fn claude_question_open(state: &AppState, target: &SessionChatSendTarget) -> bool {
+/// Whether a running session is currently waiting on an open permission approval or question prompt
+/// (CLI or Native/ACP). An ordinary idle or working send with no stored card or cached prompt
+/// notice pays for no extra terminal capture or ACP host RPC.
+async fn session_prompt_open(
+    state: &AppState,
+    target: &SessionChatSendTarget,
+) -> Option<&'static str> {
+    if crate::session_chat_start_failure::agent_gone_confirmed(
+        &target.project_id,
+        &target.session_id,
+    ) {
+        return None;
+    }
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    let awaits_answer = crate::session_approval::session_awaits_answer(&target.session);
+    let awaits_approval =
+        crate::session_approval::session_awaits_approval(&target.session, &now_iso);
+    let holds_approval_card =
+        crate::session_approval::session_holds_approval_card(&target.session, &now_iso);
+
+    // Native (ACP) sessions skip terminal screen captures, so check the live host when a card is
+    // stored (fail closed on NoAnswer or offline host; only HostRequest::Nothing proves stale).
+    let live_acp = crate::acp::channel::live(&target.project_id, &target.session_id, "send");
+    if crate::acp::session_is_acp(&target.session) || live_acp.is_some() {
+        if !awaits_approval && !awaits_answer {
+            return None;
+        }
+        if live_acp.is_some() {
+            let (project, session) = (target.project_id.clone(), target.session_id.clone());
+            let host = tokio::task::spawn_blocking(move || {
+                crate::acp::waiting_request::host_front_request(&project, &session)
+            })
+            .await
+            .ok();
+            if matches!(
+                host,
+                Some(crate::acp::waiting_request::HostRequest::Nothing)
+            ) {
+                return None;
+            }
+        }
+        return Some(if awaits_approval {
+            AGENT_APPROVAL_OPEN
+        } else {
+            CLAUDE_QUESTION_OPEN
+        });
+    }
+
+    // Hook-stored approval card (PermissionRequest not yet cleared by PostToolUse/Stop/working):
+    // hold even if the CLI (e.g. Claude Code 2.1.339) keeps an input area on screen while waiting.
+    if holds_approval_card {
+        return Some(AGENT_APPROVAL_OPEN);
+    }
+
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(&target.session);
-    if !matches!(agent.as_deref(), Some("claude" | "openclaude")) {
-        return false;
+    let cached_composer = crate::session_chat_options::cached_session_chat_composer_readiness(
+        state,
+        &target.project_id,
+        &target.session_id,
+    );
+    let cached_notice = crate::session_chat_options::cached_session_chat_terminal_notice(
+        state,
+        &target.project_id,
+        &target.session_id,
+    );
+    let maybe_screen_prompt = cached_composer.waits_on_question()
+        || cached_notice.as_ref().is_some_and(|notice| {
+            notice.is_screen_approval() || notice.blocks_input() || notice.is_answerable()
+        });
+    if !awaits_answer && !awaits_approval && !maybe_screen_prompt {
+        return None;
     }
-    let maybe_open = crate::session_approval::session_awaits_answer(&target.session)
-        || crate::session_chat_options::cached_session_chat_composer_readiness(
-            state,
-            &target.project_id,
-            &target.session_id,
-        )
-        .waits_on_question();
-    if !maybe_open {
-        return false;
+
+    let Some(screen) = capture_session_terminal_text(&target.zmx_name).await else {
+        return (awaits_approval || awaits_answer).then_some(if awaits_approval {
+            AGENT_APPROVAL_OPEN
+        } else {
+            CLAUDE_QUESTION_OPEN
+        });
+    };
+    let plain = crate::session_chat_options::strip_ansi_sgr(&screen);
+    let shown = if agent.as_deref() == Some("codex") {
+        screen.as_str()
+    } else {
+        plain.as_str()
+    };
+    let notice =
+        crate::session_chat_notice::classify_session_chat_terminal_notice(agent.as_deref(), shown);
+    let verdict = crate::session_chat_composer::detect_session_chat_composer_readiness(
+        agent.as_deref(),
+        shown,
+        notice.as_ref(),
+    );
+    if verdict.should_dismiss() {
+        return None;
     }
-    capture_session_terminal_text(&target.zmx_name)
-        .await
-        .is_some_and(|screen| {
-            crate::session_chat_composer::session_composer_verdict(agent.as_deref(), &screen)
-                .waits_on_question()
-        })
+    if notice
+        .as_ref()
+        .is_some_and(|notice| notice.is_screen_approval())
+    {
+        return Some(AGENT_APPROVAL_OPEN);
+    }
+    if verdict.waits_on_question()
+        || notice
+            .as_ref()
+            .is_some_and(|notice| notice.blocks_input() || notice.is_answerable())
+    {
+        return Some(CLAUDE_QUESTION_OPEN);
+    }
+    None
 }

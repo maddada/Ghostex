@@ -34,6 +34,7 @@ pub(crate) struct RowContext<'a> {
     /// The Session Tags extension is on; while it is off a row's tag other than Favorite is not
     /// shown (no icon, no tooltip label, no checked Tag As row) and stays saved.
     pub(crate) session_tags: bool,
+    pub(crate) show_coordinator_links: bool,
     /// What the side chats of each main session wait on (`side_chat_needs`).
     pub(crate) side_chat_needs: &'a HashMap<(String, String), SideChatNeeds>,
 }
@@ -331,13 +332,16 @@ pub(crate) fn session_row(
         .or_else(|| Some(session.updated_at.clone()));
 
     let session_kind = session_kind(&session.kind);
-    let work = session
+    // CDXC:SessionLinks 2026-12-22 DECISION: With Links off, a coordinator row carries
+    // no linked information. Copy and cleanup read work, not links. The checkout branch
+    // belongs to the folder, and the unfiltered session stays in the presentation store.
+    let is_coordinator = session.coordinator_role.as_deref() == Some("coordinator");
+    let show_links = !is_coordinator || context.show_coordinator_links;
+    let branch = session
         .work
         .as_ref()
-        .map(super::work::SessionWork::from_presentation);
-    let branch = work
-        .as_ref()
         .and_then(|work| work.branch.clone())
+        .filter(|branch| !branch.trim().is_empty())
         .or_else(|| {
             session
                 .git_status
@@ -396,6 +400,13 @@ pub(crate) fn session_row(
             .gbots_chat
             .as_ref()
             .is_some_and(|chat| chat.opened_by == "chief"),
+        gbots_main: session.gbots_chat.as_ref().is_some_and(|chat| chat.main),
+        gbots_last_message: session
+            .gbots_chat
+            .as_ref()
+            .and_then(|chat| chat.last_message.as_ref())
+            .filter(|last| !last.text.is_empty())
+            .map(|last| (last.text.clone(), last.at)),
         sidebar_order: session
             .sidebar_order
             .filter(|order| order.is_finite())
@@ -418,7 +429,10 @@ pub(crate) fn session_row(
         session_note,
         favicon_data_url: None,
         has_composer_draft: session.has_composer_draft,
-        queued_prompt_count: session.queued_prompt_count.filter(|count| *count > 0),
+        queued_prompt_count: session
+            .queued_user_prompt_count
+            .or(session.queued_prompt_count)
+            .filter(|count| *count > 0),
         queued_prompt_failed_count: session
             .queued_prompt_failed_count
             .filter(|count| *count > 0),
@@ -450,7 +464,7 @@ pub(crate) fn session_row(
             can_schedule_delayed_send: remote_capable,
             can_toggle_close_after_done: remote_capable,
         },
-        is_coordinator: session.coordinator_role.as_deref() == Some("coordinator"),
+        is_coordinator,
         is_main_coordinator: session.is_main_coordinator
             && session.coordinator_role.as_deref() == Some("coordinator"),
         started_by_coordinator: session.started_by_coordinator,
@@ -492,6 +506,7 @@ pub(crate) fn session_row(
         computer_name: None,
         machine_name: None,
         machine_short_name: None,
+        thread_project: None,
         worktree: None,
         agentbox: session
             .agentbox
@@ -506,10 +521,15 @@ pub(crate) fn session_row(
             .cloud_box
             .as_ref()
             .map(crate::cloud_boxes::SessionCloudBoxBadge::from_presentation),
-        work,
+        work: session
+            .work
+            .as_ref()
+            .filter(|_| show_links)
+            .map(super::work::SessionWork::from_presentation),
         links: session
             .links
             .as_ref()
+            .filter(|_| show_links)
             .map(super::links::SessionLinks::from_presentation)
             .filter(|links| !links.is_empty()),
         forked_from_session_id: session

@@ -219,6 +219,27 @@ impl GhostexGpuiApp {
             return;
         }
 
+        // A mapped viewer must retry the same daemon, never start a default shell.
+        if self
+            .agents_workspace
+            .session(session_id)
+            .is_some_and(|session| {
+                session.presentation_state == TerminalSessionPresentationState::StartupFailed
+            })
+            && let Some(key) = self.local_workspace_key_for_shell_session(session_id)
+        {
+            self.focus_agents_pane(pane_id, cx);
+            self.spawn_local_workspace_attach_plan(
+                key,
+                GpuiLocalWorkspaceAttachIntent::Attach,
+                pane_id,
+                false,
+                GpuiLocalWorkspaceAttachOrigin::SidebarFocus,
+                cx,
+            );
+            return;
+        }
+
         if self.agents_terminal_session_is_mapped_sleeping(session_id) {
             if !self.request_mapped_sleeping_agents_terminal_wake(
                 pane_id,

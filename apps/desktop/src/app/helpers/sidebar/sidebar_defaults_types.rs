@@ -185,11 +185,6 @@ pub(crate) const GPUI_DEFAULT_SIDEBAR_AGENTS: &[GpuiDefaultSidebarAgent] = &[
         name: "Claude (cloud)",
     },
     GpuiDefaultSidebarAgent {
-        agent_id: "cursor",
-        icon: "cursor-cli",
-        name: "Cursor CLI",
-    },
-    GpuiDefaultSidebarAgent {
         agent_id: "pi",
         icon: "pi",
         name: "Pi Agent",

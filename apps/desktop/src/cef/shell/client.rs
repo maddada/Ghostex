@@ -23,9 +23,15 @@ wrap_client! {
         download_handler: Option<DownloadHandler>,
         jsdialog_handler: Option<JsdialogHandler>,
         app_initiated_close: StdRc<Cell<bool>>,
+        // A windowless page's frames, cursor, popups and IME boxes (offscreen/render_handler.rs).
+        render_handler: Option<cef::RenderHandler>,
     }
 
     impl Client {
+        fn render_handler(&self) -> Option<cef::RenderHandler> {
+            self.render_handler.clone()
+        }
+
         fn focus_handler(&self) -> Option<FocusHandler> {
             self.focus_handler.clone()
         }
@@ -229,11 +235,17 @@ wrap_load_handler! {
             if self.app_initiated_close.get() {
                 return;
             }
-            // Chromium drops the colour under the page with the page (browser_page_colours.rs).
             if let (Some(browser), Some(frame)) = (browser, frame)
                 && frame.is_main() != 0
             {
-                reapply_browser_page_backdrop_after_navigation(browser);
+                // A navigation can swap the page's renderer for one that starts unfocused; the
+                // page the user has in front gets Chromium's focus back (CDXC:FocusRouting
+                // 2026-12-09 in app/element/page_frame.rs).
+                if windowless_page_has_focus(browser.identifier())
+                    && let Some(host) = browser.host()
+                {
+                    host.set_focus(1);
+                }
             }
         }
 
@@ -246,6 +258,11 @@ wrap_load_handler! {
             let Some(frame) = frame else {
                 return;
             };
+            // Browser tabs only (they alone carry page metadata), every frame: a stuck video
+            // becomes a tile that opens the system player (stuck_video.rs).
+            if self.page_metadata_handler.is_some() && !self.app_initiated_close.get() {
+                stuck_video::watch_frame(frame);
+            }
             if frame.is_main() == 0 {
                 return;
             }
@@ -257,6 +274,12 @@ wrap_load_handler! {
                     );
                 }
                 return;
+            }
+            if self.page_metadata_handler.is_some()
+                && let Some(host) = browser.and_then(|browser| browser.host())
+                && let Some(context) = host.request_context()
+            {
+                flush_persistent_cookies(&context);
             }
             report_main_frame_load_end(&self.page_load_end_handler);
             let Some(origin) = self.code_editor_origin.as_deref() else {
@@ -459,9 +482,31 @@ wrap_render_process_handler! {
     pub(crate) struct GhostexGpuiRenderProcessHandler;
 
     impl RenderProcessHandler {
+        // Chat extension slot pages (cef/offscreen_slot_bridge.rs); the helper binary does the same.
+        fn on_browser_created(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            extra_info: Option<&mut DictionaryValue>,
+        ) {
+            super::super::offscreen_slot_bridge::slot_browser_created(browser, extra_info);
+        }
+
+        fn on_browser_destroyed(&self, browser: Option<&mut cef::Browser>) {
+            super::super::offscreen_slot_bridge::slot_browser_destroyed(browser);
+        }
+
+        fn on_context_created(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            frame: Option<&mut Frame>,
+            context: Option<&mut cef::V8Context>,
+        ) {
+            super::super::offscreen_slot_bridge::slot_context_created(browser, frame, context);
+        }
+
         fn on_process_message_received(
             &self,
-            _browser: Option<&mut cef::Browser>,
+            browser: Option<&mut cef::Browser>,
             frame: Option<&mut Frame>,
             source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
@@ -472,6 +517,9 @@ wrap_render_process_handler! {
             let Some(message) = message else {
                 return 0;
             };
+            if super::super::offscreen_slot_bridge::slot_render_process_message(browser, message) {
+                return 1;
+            }
             let message_name = CefString::from(&message.name()).to_string();
             let is_project_workarea_install_message =
                 message_name == PROJECT_WORKAREA_BRIDGE_INSTALL_MESSAGE_NAME;

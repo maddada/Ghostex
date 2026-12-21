@@ -60,6 +60,10 @@ impl NativeChatView {
         // the menu cannot be followed by a view opening behind it.
         self.composer_reference_click += 1;
         self.composer_reference_task = None;
+        // An upload's stand-in points at nothing yet; its tile and Delete remove it.
+        if super::composer_references::is_stand_in_kind(&reference.kind) {
+            return true;
+        }
         // A quote pill's own menu: Go to message and Expand text (quote_pill_drag.rs).
         if reference.kind == "quote" {
             let rows = self.quote_pill_menu_rows(&reference);

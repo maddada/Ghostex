@@ -46,7 +46,6 @@ use gpui::svg;
 use gpui_component::h_flex;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
-use gpui_component::tooltip::Tooltip;
 
 use crate::app::helpers::*;
 use crate::app::model::*;
@@ -1310,7 +1309,7 @@ fn terminal_agent_bar_session_id(
         .overflow_hidden()
         .cursor_default()
         .managed_tooltip(move |window, cx| {
-            Tooltip::new("Click to copy")
+            crate::app::screenshot_mode::tooltip("Click to copy")
                 .text_center()
                 .build(window, cx)
         })
@@ -1438,7 +1437,9 @@ fn terminal_agent_bar_button_base(
         .managed_discrete_tooltip_with_placement(
             ManagedTooltipPlacement::Auto,
             tooltip_delay,
-            move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx),
+            move |window, cx| {
+                crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
+            },
         )
 }
 
@@ -1469,7 +1470,7 @@ fn terminal_agent_bar_menu_row_badge(label: String) -> AnyElement {
         .justify_center()
         .rounded_full()
         .bg(terminal_agent_bar_indicator_background())
-        .text_size(px(10.0))
+        .text_size(px(11.0))
         .line_height(px(10.0))
         .text_color(terminal_agent_bar_accent_icon_color())
         .child(label)

@@ -83,14 +83,15 @@ done
 	echo "Linux build is missing bundled ghostex CLI" >&2
 	exit 1
 }
-# Optional staging of the standalone GPL remote-screen helper (`ghostex-screen`) beside gxserver
-# when built (GHOSTEX_BUILD_SCREEN_HELPER=1) or already present in apps/screen-helper/target/release.
-if [[ "${GHOSTEX_BUILD_SCREEN_HELPER:-0}" == "1" ]]; then
-	"$REPO_ROOT/tooling/build-screen-helper.sh" --dest "$APP_DIR/gxserver/bin"
-elif [[ -x "$REPO_ROOT/apps/screen-helper/target/release/ghostex-screen" && ! -x "$APP_DIR/gxserver/bin/ghostex-screen" ]]; then
-	install -m 755 "$REPO_ROOT/apps/screen-helper/target/release/ghostex-screen" "$APP_DIR/gxserver/bin/ghostex-screen"
-	install -m 644 "$REPO_ROOT/apps/screen-helper/vendor/voxl-server-0.4.0/LICENSE" "$APP_DIR/gxserver/bin/LICENSE.voxl"
-fi
+# CDXC:RemoteScreen 2026-12-17 WHY: this step used to be skipped unless a variable no workflow set
+# was on, so no Linux package through 13.6.0 could share its screen. Every package now carries the
+# remote screen helper (its own GPL program, beside gxserver), and packaging fails without it. It is
+# not in the gxserver package: that one also goes to servers, which have no screen.
+"$REPO_ROOT/tooling/build-screen-helper.sh" --static-libs --dest "$APP_DIR/gxserver/bin"
+[[ -x "$APP_DIR/gxserver/bin/ghostex-screen" ]] || {
+	echo "Linux build is missing the remote screen helper (ghostex-screen)" >&2
+	exit 1
+}
 # CDXC:RemotePairing 2026-12-03 DECISION:
 # User (Q5944, app-size page): "Linux packages: install the Easy Connect helper (tailcat) only when
 # used?": "Do it". This reverses the 2026-11-02 approval of shipping it (~20 MB installed, ~7 MB of

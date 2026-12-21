@@ -109,12 +109,16 @@ fn found(scan: &Value) -> Vec<(&'static str, &'static str, u64)> {
     // The CLI and the desktop app are one Claude Code here, as the page names them.
     let claude = new("claudeCode") + new("claudeDesktop");
     let t3 = new("t3Code");
+    let codex = new("codex");
     let mut found = Vec::new();
     if claude > 0 {
         found.push(("claudeCode", "Claude Code", claude));
     }
     if t3 > 0 {
         found.push(("t3Code", "T3 Code", t3));
+    }
+    if codex > 0 {
+        found.push(("codex", "ChatGPT and Codex", codex));
     }
     found
 }
@@ -209,11 +213,20 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let scale = appearance.scale;
-        let names = found
-            .iter()
-            .map(|(_, name, _)| *name)
-            .collect::<Vec<_>>()
-            .join(" and ");
+        let names = match found.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!(
+                "{} and {}",
+                rest.iter()
+                    .map(|(_, name, _)| *name)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                last.1
+            ),
+            _ => found
+                .first()
+                .map(|(_, name, _)| name.to_string())
+                .unwrap_or_default(),
+        };
         let logos = found.iter().map(|(source, _, count)| {
             h_flex()
                 .gap(px(5.0 * scale))
@@ -324,6 +337,13 @@ fn source_logo(source: &str, appearance: &SidebarAppearance) -> AnyElement {
                     .size(px(11.0 * scale))
                     .text_color(appearance.foreground),
             )
+            .into_any_element();
+    }
+    if source == "codex" {
+        return gpui::svg()
+            .path("agent-icons/codex.svg")
+            .size(px(14.0 * scale))
+            .text_color(appearance.foreground)
             .into_any_element();
     }
     gpui::svg()

@@ -78,6 +78,21 @@ impl GhostexGpuiApp {
                 .is_some_and(|computer| computer.offline);
             let trying = ghostex_gx_core::machine_state_is_busy(state);
             let offline = check.silent || (!connected && (!trying || was_offline));
+            // A link that failed on sign-in, pairing or install is not a network problem: the
+            // card leaves out "check Tailscale or your VPN" for it.
+            let setup_problem = !check.silent
+                && matches!(
+                    state,
+                    "authFailed"
+                        | "pairingRequired"
+                        | "installApprovalRequired"
+                        | "installFailed"
+                        | "invalid"
+                        | "tokenUnavailable"
+                        | "keychainFailed"
+                        | "unsupported"
+                        | "unsupportedRemotePlatform"
+                );
             let last_seen_ms = if connected && !check.silent {
                 None
             } else {
@@ -89,7 +104,9 @@ impl GhostexGpuiApp {
                     name: gpui_remote_machine_name_from_settings(&machine_id)
                         .unwrap_or_else(|| machine_id.clone()),
                     remote: true,
+                    session_only: false,
                     offline,
+                    setup_problem,
                     last_seen_ms,
                     server_id:
                         crate::app::remote_conn::connected_computers::gpui_remote_machine_server_id(
@@ -97,6 +114,26 @@ impl GhostexGpuiApp {
                         ),
                     machine_id: Some(machine_id.clone()),
                     answered_at_ms: check.answered_at_ms,
+                },
+            );
+        }
+        for (id, name, allowed) in self.linked_computers() {
+            computers.insert(
+                id.into(),
+                SessionComputer {
+                    name: name.into(),
+                    session_only: true,
+                    remote: true,
+                    machine_id: Some(id.into()),
+                    server_id: crate::app::gx_store::linked::server(id).map(str::to_owned),
+                    offline: !allowed
+                        || !self
+                            .remote_machine_connect_states
+                            .get(id)
+                            .is_some_and(|s| s == "connected"),
+                    answered_at_ms: checks().get(id).and_then(|c| c.answered_at_ms),
+                    setup_problem: !allowed,
+                    ..Default::default()
                 },
             );
         }
@@ -110,12 +147,22 @@ impl GhostexGpuiApp {
         machine_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        let started = std::time::Instant::now();
         let target = self.gpui_remote_gxserver_request_target(&machine_id);
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let answered = background
                 .spawn(async move {
                     target.is_some_and(|target| {
+                        if crate::app::gx_store::linked::server(&target.machine_id).is_some() {
+                            return gpui_remote_gxserver_rpc_result(
+                                &target,
+                                "/api/listProjects",
+                                &serde_json::json!({}),
+                                CHECK_TIMEOUT,
+                            )
+                            .is_ok();
+                        }
                         matches!(
                             gpui_remote_health_probe(
                                 target.local_port,
@@ -136,6 +183,9 @@ impl GhostexGpuiApp {
                         check.answered_at_ms = Some(now_ms());
                     }
                 }
+                if !answered && crate::app::gx_store::linked::server(&machine_id).is_some() {
+                    this.link_check_failed(&machine_id, started, cx);
+                }
                 this.publish_session_chat_computers();
                 cx.notify();
             });
@@ -149,7 +199,9 @@ impl GhostexGpuiApp {
         machine_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.remote_gxserver_connections.contains_key(machine_id) {
+        if self.remote_gxserver_connections.contains_key(machine_id)
+            || crate::app::gx_store::linked::server(machine_id).is_some()
+        {
             self.check_session_chat_computer(machine_id.to_string(), cx);
             return;
         }

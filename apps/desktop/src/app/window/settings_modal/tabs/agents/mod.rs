@@ -1,8 +1,9 @@
-//! The Agents page: the Agents card (a summary line when something needs fixing, one row per
-//! agent with an on/off switch, drag to order, the "More agents" grid of agents that are off and
-//! never used, the one-time tidy-up offer and "Add custom agent"), the Defaults card (Default
-//! Prompt Agent, Title Generation Agent and its custom command) and the Session resume hooks
-//! card. How agents ask before acting is on Settings > Permissions (tabs/permissions.rs).
+//! The Agents page: the Agent roles card at the top (Default agent, the agent for Ghostex's own prompts, Quick tasks model and
+//! its custom command, Remember the agent you pick), the Agents card (a summary line when
+//! something needs fixing, one row per agent with an on/off switch, drag to order, the "More
+//! agents" grid of agents that are off and never used, the one-time tidy-up offer and "Add custom
+//! agent"), the Defaults card and the Session resume hooks card. How agents ask before acting is
+//! on Settings > Permissions (tabs/permissions.rs).
 //!
 //! With a remote machine picked at the top (../machine_picker.rs) the page shows that machine's
 //! agent CLIs instead (remote_machine.rs).
@@ -13,23 +14,25 @@ mod antigravity_profile;
 mod chips;
 mod claude_context;
 mod cli;
+mod cli_switch;
 mod config;
-mod default_effort;
+mod default_agent;
+mod default_model_picker;
 mod editor;
 mod hooks_card;
 mod idle_compaction;
 mod inline_input;
 pub(crate) mod logos;
 mod memory;
-mod model;
+pub(super) mod model;
 mod panel;
 mod pi_messages;
 mod remote_hooks;
 mod remote_machine;
-mod retired_row;
 mod roster;
 mod roster_data;
 mod select;
+mod skills;
 mod status;
 mod turn_on;
 
@@ -37,7 +40,7 @@ use super::super::fields::{FieldStates, SettingsPage, push_power_user_flags};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::search::should_show_section;
+use super::super::search::{RowTier, should_show_section};
 use super::super::store::{SettingsStore, SettingsStoreEvent};
 use super::{machine_picker, windows_link_notice};
 use gpui::{
@@ -144,6 +147,8 @@ pub(crate) struct AgentsTab {
     antigravity_profile: antigravity_profile::ProfileAccount,
     /// Claude's and Codex's memory on the picked computer (memory.rs).
     memory: memory::MemoryState,
+    /// Which Agent Sync agent each row is and whether it sees the Ghostex skill (skills.rs).
+    skills: skills::SkillsState,
     /// The Uninstall hooks for all agents? confirmation is open (shares `confirm_focus`).
     confirming_uninstall_hooks: bool,
     confirm_focus: FocusHandle,
@@ -158,10 +163,20 @@ pub(crate) struct AgentsTab {
     /// The remote machine the page shows (the machine picker's pick); `None` is this computer.
     shown_machine: Option<String>,
     shown_machine_name: Option<String>,
+    /// The agent whose "Switch, no more passwords" confirmation shows (cli_switch.rs).
+    cli_confirm_switch: Option<String>,
     /// The picked machine's hook status (remote_hooks.rs), its last failure, and a call in flight.
     remote_hooks: Option<serde_json::Value>,
     remote_hooks_error: Option<String>,
     remote_hooks_loading: bool,
+    /// Each agent's Default model picker, by agent id (default_model_picker.rs).
+    default_model_pickers: HashMap<String, default_model_picker::DefaultModelPicker>,
+    /// The agent new chats start with and the projects that keep another one (default_agent.rs).
+    default_agent_facts: super::super::model::DefaultAgentFacts,
+    /// Which rows the Agent roles, Defaults, Home folder and hooks cards draw on this pass: the
+    /// page body's (no Power User Flags) or the flags fold's. `None` draws every row (a remote
+    /// machine's page).
+    row_tier: Option<RowTier>,
 }
 
 impl AgentsTab {
@@ -169,7 +184,15 @@ impl AgentsTab {
         cx.observe_in(&store, window, |page: &mut Self, _, window, cx| {
             page.sync_active(window, cx);
             page.follow_machine(cx);
+            page.default_agent_refresh(cx);
             cx.notify();
+        })
+        .detach();
+        // Chats started while Settings is behind the main window can change a project's agent.
+        cx.observe_window_activation(window, |page: &mut Self, window, cx| {
+            if window.is_window_active() {
+                page.default_agent_refresh(cx);
+            }
         })
         .detach();
         cx.subscribe(
@@ -194,6 +217,14 @@ impl AgentsTab {
                 }
             },
         )
+        .detach();
+        // Back in Settings from the Agents Hub, the rows check the Ghostex skill again (skills.rs).
+        cx.observe_window_activation(window, |page: &mut Self, window, cx| {
+            if window.is_window_active() {
+                page.recheck_skill_agents();
+                cx.notify();
+            }
+        })
         .detach();
         let mut page = Self {
             store,
@@ -222,6 +253,7 @@ impl AgentsTab {
             hooks_menu_trigger: Rc::new(Cell::new(None)),
             antigravity_profile: Default::default(),
             memory: Default::default(),
+            skills: Default::default(),
             confirming_uninstall_hooks: false,
             confirm_focus: cx.focus_handle(),
             cli: cli::CliModel::default(),
@@ -231,9 +263,13 @@ impl AgentsTab {
             pending_open_dropdown: None,
             shown_machine: None,
             shown_machine_name: None,
+            cli_confirm_switch: None,
+            row_tier: None,
             remote_hooks: None,
             remote_hooks_error: None,
             remote_hooks_loading: false,
+            default_model_pickers: HashMap::new(),
+            default_agent_facts: Default::default(),
         };
         page.follow_machine(cx);
         page.sync_active(window, cx);
@@ -272,6 +308,7 @@ impl AgentsTab {
             self.hooks_menu_open = false;
             // Read again on the next visit: a file may have changed meanwhile.
             self.reset_memory();
+            self.reset_skill_agents();
             self.cli_reset();
             self.dropdowns.clear();
             self.last_targeted_section = None;
@@ -297,6 +334,7 @@ impl AgentsTab {
                     page.request_hook_status(cx);
                 }
                 page.cli_list_refresh(cx);
+                page.default_agent_refresh(cx);
                 page.roster_refresh(cx);
                 machine_picker::request_machine_states(&page.store, cx);
             });
@@ -318,6 +356,7 @@ impl AgentsTab {
         self.shown_machine = machine;
         self.expanded.clear();
         self.reset_memory();
+        self.reset_skill_agents();
         self.cli_reset();
         self.cli_list_refresh(cx);
         self.remote_hooks = None;
@@ -415,6 +454,7 @@ impl AgentsTab {
                 self.expanded = vec!["zcode".into(), "claude".into(), "pi".into(), "grok".into()]
             }
             "agents-cli-running" => self.expanded = vec!["qoder".into()],
+            "agents-cli-pacman" => self.expanded = vec!["claude".into(), "codex".into()],
             "agents-cli-failed" | "agents-native" | "agents-terminal" => {
                 self.expanded = vec!["grok".into()]
             }
@@ -434,6 +474,9 @@ impl AgentsTab {
                 self.pending_open_dropdown = Some("agent-works-like-custom-my-agent".to_string());
             }
             "agents-acp-turned-plain" => self.expanded = vec!["custom-my-agent".into()],
+            "agents-default-dropdown" => {
+                self.pending_open_dropdown = Some("defaultAgentId".to_string())
+            }
             "agents-prompt-dropdown" => {
                 self.pending_open_dropdown = Some("defaultPromptAgent".to_string())
             }
@@ -541,6 +584,33 @@ impl Render for AgentsTab {
         ) {
             blocks.push(PageBlock::section("machinePicker", picker));
         }
+        if self.shown_machine.is_some()
+            && let Some(name) =
+                super::machine_picker::picked_machine_choice(&self.store.clone(), cx)
+                    .map(|c| c.name)
+            && let Some(note) = super::follow_main::picked_follows_this_section(
+                self,
+                &p,
+                "syncAgents",
+                "The agents you added and their settings",
+                &name,
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", note));
+        }
+        if self.shown_machine.is_none()
+            && !search.tab.is_searching
+            && let Some(row) = super::follow_main::follow_main_section(
+                self,
+                &p,
+                "syncAgents",
+                "The agents you added and their settings",
+                cx,
+            )
+        {
+            blocks.push(PageBlock::section("followMain", row));
+        }
         // A remote machine's own CLI answers say its platform; this computer's is the build's. The
         // notice waits for the machine's answers, which say when it can already make symbolic
         // links (Developer Mode on), so it never flashes before hiding; when this computer's list
@@ -599,6 +669,13 @@ impl Render for AgentsTab {
                 .children(dialog);
         }
         // CDXC:AgentLauncher 2026-10-06 DECISION: User: "ok implement the plan": the agents come first, the Defaults card (today's Config) below them, and the bulk hook tools in their own card at the bottom.
+        // CDXC:AgentLauncher 2026-12-09 DECISION: User (Q975, option A): the Agent roles card (Default Prompt Agent, Quick tasks model, Remember the agent you pick) now sits above the agents; the rest of the order above stands (CDXC:Settings 2026-12-09 in packages/settings-catalog/src/pages/agents.rs).
+        self.row_tier = Some(RowTier::Everyday);
+        if should_show_section(&search.section(config::AGENT_ROLES), None)
+            && let Some(section) = self.render_agent_roles(&p, &search, window, cx)
+        {
+            blocks.push(PageBlock::section(config::AGENT_ROLES, section));
+        }
         if (self.editor.is_some() || should_show_section(&search.section("agentList"), None))
             && let Some(section) = self.render_roster(&p, window, cx)
         {
@@ -631,13 +708,33 @@ impl Render for AgentsTab {
                 blocks.push(PageBlock::section(config::AGENTS_ADVANCED, section));
             }
         } else {
-            let flag_blocks: Vec<PageBlock> = self
-                .render_agents_advanced(&p, &search, cx)
-                .map(|section| PageBlock::section(config::AGENTS_ADVANCED, section))
-                .into_iter()
-                .collect();
+            // The rows of the cards above that are Power User Flags (CDXC:Settings 2026-12-10 in
+            // packages/settings-catalog/src/power_user_flags.rs), each card again under its title.
+            self.row_tier = Some(RowTier::PowerUserFlags);
+            let mut flag_blocks: Vec<PageBlock> = Vec::new();
+            flag_blocks.extend(
+                self.render_agent_roles(&p, &search, window, cx)
+                    .map(|section| PageBlock::section("agentRolesFlags", section)),
+            );
+            flag_blocks.extend(
+                self.render_config(&p, &search, window, cx)
+                    .map(|section| PageBlock::section("configFlags", section)),
+            );
+            flag_blocks.extend(
+                self.render_hooks_card(&p, &search, window, cx)
+                    .map(|section| PageBlock::section("hooksFlags", section)),
+            );
+            flag_blocks.extend(
+                self.render_home_folder(&p, &search, window, cx)
+                    .map(|section| PageBlock::section("homeFolderFlags", section)),
+            );
+            flag_blocks.extend(
+                self.render_agents_advanced(&p, &search, cx)
+                    .map(|section| PageBlock::section(config::AGENTS_ADVANCED, section)),
+            );
             push_power_user_flags(&self.store, &p, tab, &mut blocks, flag_blocks, cx);
         }
+        self.row_tier = None;
         let dialog = self.render_uninstall_hooks_dialog(&p, window, cx);
         div()
             .size_full()

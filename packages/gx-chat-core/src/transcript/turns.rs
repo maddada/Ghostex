@@ -34,6 +34,9 @@ pub struct CompletedWorkTurn {
     pub section: Option<DeferredWork>,
     /// The row that opens the next turn, where this turn's part of the section ends.
     pub next_opener: Option<String>,
+    /// The row whose answer `final_message` draws before its closing line, and whose words leave
+    /// the work (`kept_answer.rs`).
+    pub answer_id: Option<String>,
 }
 
 /// One compact row in summary mode.
@@ -190,6 +193,7 @@ fn has_text_content(message: &ChatMessage) -> bool {
 pub(crate) fn has_agent_response_content(message: &ChatMessage) -> bool {
     message.role == ChatRole::Assistant
         && message.id != STREAMING_ID
+        && !crate::transcript::published_pages::is_published_page_row(message)
         && message.blocks.iter().any(|block| match block {
             ChatBlock::ImageRef { .. } => true,
             ChatBlock::Text { text } => !js_trim(text).is_empty(),
@@ -215,6 +219,7 @@ pub fn summary_mode_turns(
     messages: &[ChatRow],
     final_assistant_message_ids: &[String],
     is_working: bool,
+    coordinator: bool,
 ) -> Vec<SummaryModeTurn> {
     let mut turns: Vec<SummaryModeTurn> = Vec::new();
     let wakes: Vec<&str> = (0..messages.len())
@@ -225,7 +230,12 @@ pub fn summary_mode_turns(
         // A held prompt (agent-CLI queue row, mid-turn send echo) has not started its own response
         // yet: it stays inside the working turn's activeWork instead of opening a turn whose reply
         // would never come.
-        if opens_turn(message) && (turns.is_empty() || !is_agent_conversation(message)) {
+        if opens_turn(message)
+            && (turns.is_empty()
+                || !(is_agent_conversation(message)
+                    || (coordinator
+                        && crate::transcript::internal_wake::is_system_prompt(message))))
+        {
             turns.push(SummaryModeTurn {
                 active: false,
                 active_work: Vec::new(),
@@ -265,7 +275,9 @@ pub fn summary_mode_turns(
                 is_command_output_turn(row)
                     || suppressed_turn_label(row).as_deref() == Some("Interrupted")
                     || crate::transcript::delivery_notice::is_delivery_notice(row)
-                    || (seam && is_turn_seam(row))
+                    || (seam
+                        && is_turn_seam(row)
+                        && !crate::transcript::published_pages::is_published_page_row(row))
                     // A side question stays in view in summary mode too.
                     || crate::transcript::side_question::is_side_question_message(row)
             })
@@ -431,6 +443,26 @@ pub fn wakes_settled_agent(messages: &[ChatRow], index: usize) -> bool {
     {
         return false;
     }
+    // CDXC:SessionChat 2026-12-12 DECISION (Q2 `full-quiet-coord`):
+    // Codex stamps every item inside a running turn (its user prompt, mid-turn `commentary`,
+    // mid-turn thread notes/reports, and `final_answer`) with the same `turn_id`. A report or note
+    // carrying the same `turn_id` as an earlier row arrived inside that turn rather than waking a
+    // settled agent, so it must never promote mid-turn commentary into a second visible reply.
+    if let Some(tid) = message
+        .turn_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if messages[..index]
+            .iter()
+            .rev()
+            .take(64)
+            .any(|row| row.turn_id.as_deref() == Some(tid))
+        {
+            return false;
+        }
+    }
     messages[..index]
         .iter()
         .rev()
@@ -575,6 +607,18 @@ pub fn mid_response_rows(raw: &[ChatRow]) -> HashSet<String> {
         } else {
             false
         };
+        let same_turn = row
+            .turn_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_some_and(|tid| {
+                raw[..at]
+                    .iter()
+                    .rev()
+                    .take(64)
+                    .any(|earlier| earlier.turn_id.as_deref() == Some(tid))
+            });
         let held_back = previous.role == ChatRole::User
             && !previous.queued
             && !is_command_turn(previous)
@@ -583,7 +627,7 @@ pub fn mid_response_rows(raw: &[ChatRow]) -> HashSet<String> {
                 .deferred_work
                 .as_ref()
                 .is_some_and(|work| work.completed_at == Some(time));
-        if continues || held_back {
+        if continues || same_turn || held_back {
             found.insert(row.id.clone());
         }
     }
@@ -682,7 +726,10 @@ pub fn final_assistant_message_ids(
             }
             continue;
         }
-        if message.role == ChatRole::Assistant && has_text_content(message) {
+        if message.role == ChatRole::Assistant
+            && has_text_content(message)
+            && !crate::transcript::published_pages::is_published_page_row(message)
+        {
             final_assistant_id = Some(message.id.clone());
         }
     }
@@ -813,7 +860,17 @@ pub fn completed_work_render_items(
             continue;
         }
 
-        let final_message = final_index.map(|at| turn_messages[at].clone());
+        // A short closing line after the agent's answer keeps the answer in view with it.
+        let answer_at = final_index
+            .and_then(|at| crate::transcript::kept_answer::kept_answer(turn_messages, at));
+        let answer_id = answer_at.map(|at| turn_messages[at].id.clone());
+        let final_message = final_index.map(|at| match answer_at {
+            Some(answer) => crate::transcript::kept_answer::with_answer(
+                &turn_messages[at],
+                &turn_messages[answer],
+            ),
+            None => turn_messages[at].clone(),
+        });
         /*
         CDXC:SessionChat 2026-09-28 WHY:
         A compaction the reader runs between turns (Hermes `/compress`, Codex `/compact`) is
@@ -852,20 +909,24 @@ pub fn completed_work_render_items(
         };
         items.push(RenderItem::CompletedWork(Box::new(CompletedWorkTurn {
             user: message.clone(),
-            work: raw_messages[work_start.min(raw_end)..raw_end]
-                .iter()
-                .filter(|row| {
-                    Some(&row.id) != final_id.as_ref()
-                        && !trailing_compactions.iter().any(|seam| seam.id == row.id)
-                })
-                .cloned()
-                .collect(),
+            work: crate::transcript::kept_answer::fold_without_answer(
+                raw_messages[work_start.min(raw_end)..raw_end]
+                    .iter()
+                    .filter(|row| {
+                        Some(&row.id) != final_id.as_ref()
+                            && !trailing_compactions.iter().any(|seam| seam.id == row.id)
+                    })
+                    .cloned()
+                    .collect(),
+                answer_id.as_deref(),
+            ),
             final_message,
             section: turn_section(section.as_ref(), turn_messages),
             // Only a wake-up's turn takes its rows from the same section.
             next_opener: (next_user_index < messages.len()
                 && opens_omp_turn(messages, next_user_index))
             .then(|| messages[next_user_index].id.clone()),
+            answer_id,
         })));
         items.extend(
             trailing_compactions
@@ -1023,7 +1084,12 @@ mod tests {
             row("u2", "user", "Thanks"),
             row("f2", "assistant", "You're welcome."),
         ];
-        let turns = summary_mode_turns(&messages, &["f1".to_string(), "f2".to_string()], false);
+        let turns = summary_mode_turns(
+            &messages,
+            &["f1".to_string(), "f2".to_string()],
+            false,
+            false,
+        );
         assert_eq!(turns.len(), 2);
         let ids: Vec<&str> = turns[0].cards.iter().map(|card| card.id.as_str()).collect();
         assert_eq!(
@@ -1076,7 +1142,7 @@ mod tests {
             row("r3", "assistant", "Anything else?"),
         ];
         let finals = ["r1", "r2", "r3"].map(str::to_string);
-        let turns = summary_mode_turns(&messages, &finals, false);
+        let turns = summary_mode_turns(&messages, &finals, false, false);
         assert_eq!(turns.len(), 2, "the report opens no turn of its own");
         assert_eq!(turns[0].user.id, "u1");
         assert_eq!(
@@ -1101,7 +1167,7 @@ mod tests {
             agent_message("b1", "Task: fix the sidebar"),
             row("r1", "assistant", "On it."),
         ];
-        let turns = summary_mode_turns(&messages, &["r1".to_string()], false);
+        let turns = summary_mode_turns(&messages, &["r1".to_string()], false, false);
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].user.id, "b1");
         assert!(is_agent_conversation(&messages[0]));

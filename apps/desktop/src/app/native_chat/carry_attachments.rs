@@ -96,7 +96,7 @@ impl NativeChatView {
                 .collect();
             self.retarget_draft(&moved, cx);
             let paths = self.unchecked_paths(&self.draft.clone());
-            let remote_session = self.config.remote.is_some();
+            let remote_session = self.config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID;
             let (copy, fine): (Vec<String>, Vec<String>) =
                 paths.into_iter().partition(|path| {
                     let here = on_this_computer(path);

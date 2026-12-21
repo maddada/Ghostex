@@ -18,11 +18,12 @@ use crate::domain::{DomainRepository, DomainStateError};
 use crate::logging::{GxserverLogInput, LogLevel};
 use crate::session_git_status::{
     cached_session_git_status, effective_session_git_cwd, gh_cli_is_available,
-    PullRequestDisposition,
+    glab_cli_is_available, PullRequestDisposition,
 };
 use crate::session_links::{
-    forget_session_link_mentions_except, needs_full_scan, of_linear_team, parse_github_url,
-    presentation_session_links, remember_session_link_mentions, scan_transcript,
+    forget_session_link_mentions_except, gitlab_merge_request_read_due, needs_full_scan,
+    of_linear_team, parse_github_url, parse_pull_request_or_issue_url, presentation_session_links,
+    refresh_gitlab_merge_requests, remember_session_link_mentions, scan_transcript,
     session_link_entries, session_links_read_snapshot, stored_session_links, write_session_links,
     SessionLinkKind, SessionLinkRef, SessionLinkSource, StoredSessionLink, MENTIONED_BY_USER,
 };
@@ -37,6 +38,8 @@ use crate::work_mode::{
 
 /// `gh` calls one pass may make (work mode's pass has its own).
 const MAX_GH_CALLS_PER_PASS: usize = 20;
+/// GitLab merge requests one pass may read (one or two `glab api` calls each).
+const MAX_GLAB_READS_PER_PASS: usize = 8;
 /// Requests one pass may send to Linear.
 const MAX_LINEAR_REQUESTS_PER_PASS: usize = 3;
 /// Transcripts one pass may read in full (a first read); later reads only add what is new.
@@ -46,6 +49,38 @@ const MAX_FULL_SCANS_PER_PASS: usize = 4;
 fn published_links() -> &'static Mutex<HashMap<(String, String), String>> {
     static PUBLISHED: OnceLock<Mutex<HashMap<(String, String), String>>> = OnceLock::new();
     PUBLISHED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Whether a session's checkout `cwd` is a worktree of its own rather than its project's main
+/// folder: a worktree project, or a session folder apart from the project's path.
+///
+/// CDXC:SessionLinks 2026-12-16 WHY:
+/// Issue #1696: a thread worked on branch X in its project's main folder and opened MR !1632; after the merge a new session in that folder switched to branch Y, and it and the project's coordinator both kept showing !1632 under Merged / Closed. An earlier branch's PR was kept for any session that was the only open one in its folder at some pass, so whichever session sat alone in the shared main folder while it was on X collected X's MR for good. The guide promises earlier branches' PRs only "when it has a worktree of its own", so only a worktree keeps them, and a session in the project's main folder drops the ones it collected (`forget_earlier_branch_links`).
+fn has_own_checkout(project: &Value, cwd: &str) -> bool {
+    let is_worktree_project = project
+        .get("worktree")
+        .and_then(|worktree| worktree.get("parentProjectId"))
+        .and_then(Value::as_str)
+        .is_some_and(|parent| !parent.trim().is_empty());
+    if is_worktree_project {
+        return true;
+    }
+    let folder = |path: &str| path.trim().trim_end_matches(['/', '\\']).to_string();
+    project
+        .get("path")
+        .and_then(Value::as_str)
+        .is_some_and(|path| folder(path) != folder(cwd))
+}
+
+/// Drops the earlier branches' PRs the pass kept for a session in its project's main folder
+/// (`has_own_checkout`); one a person pinned stays. Returns whether the list changed.
+fn forget_earlier_branch_links(stored: &mut crate::session_links::StoredSessionLinks) -> bool {
+    let pinned = stored.pinned.clone();
+    let before = stored.items.len();
+    stored.items.retain(|item| {
+        item.source != SessionLinkSource::Branch || pinned.contains(&item.link.key())
+    });
+    stored.items.len() != before
 }
 
 fn ids(session: &Value) -> Option<(String, String)> {
@@ -65,268 +100,297 @@ pub(crate) fn run_session_links_refresh_once(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let projects = repository.list_projects()?;
-    let projects_by_id: HashMap<String, &Value> = projects
-        .iter()
-        .filter_map(|project| Some((project.get("projectId")?.as_str()?.to_string(), project)))
-        .collect();
-    let mut sessions = Vec::new();
-    for project_id in projects_by_id.keys() {
-        sessions.extend(repository.list_sessions_excluding_stopped(Some(project_id))?);
-    }
-
-    // Each project's Linear key, remembered for the projection like work mode does for its own.
-    let mut linear_keys: HashMap<u64, String> = HashMap::new();
-    for (project_id, project) in &projects_by_id {
-        let workspace_id = crate::workspaces::stored_project_workspace_id(project);
-        let key = linear_api_key(&state.paths, Some(project_id), workspace_id);
-        let fingerprint = key.as_deref().map(linear_key_fingerprint);
-        remember_project_linear_key(project_id, fingerprint);
-        if let (Some(fingerprint), Some(key)) = (fingerprint, key) {
-            linear_keys.insert(fingerprint, key);
+    repository.try_with_projects(|projects| {
+        let projects_by_id: HashMap<String, &Value> = projects
+            .iter()
+            .filter_map(|project| Some((project.get("projectId")?.as_str()?.to_string(), project)))
+            .collect();
+        let mut sessions = Vec::new();
+        for project_id in projects_by_id.keys() {
+            sessions.extend(repository.list_sessions_excluding_stopped(Some(project_id))?);
         }
-    }
-    let mut linear_budget = MAX_LINEAR_REQUESTS_PER_PASS;
-    for key in linear_keys.values() {
-        if linear_budget > 0 && refresh_linear_team_keys(key) {
-            linear_budget -= 1;
-        }
-    }
 
-    // How many open sessions share each checkout: an earlier branch's PR is only kept for a
-    // session that has its checkout to itself (a worktree), or every session in the project's
-    // folder would collect it.
-    let mut sessions_per_cwd: HashMap<String, usize> = HashMap::new();
-    for session in &sessions {
-        let project = session
-            .get("projectId")
-            .and_then(Value::as_str)
-            .and_then(|id| projects_by_id.get(id));
-        if let Some(cwd) = effective_session_git_cwd(session, project.copied()) {
-            *sessions_per_cwd.entry(cwd).or_default() += 1;
+        // Each project's Linear key, remembered for the projection like work mode does for its own.
+        let mut linear_keys: HashMap<u64, String> = HashMap::new();
+        for (project_id, project) in &projects_by_id {
+            let workspace_id = crate::workspaces::stored_project_workspace_id(project);
+            let key = linear_api_key(&state.paths, Some(project_id), workspace_id);
+            let fingerprint = key.as_deref().map(linear_key_fingerprint);
+            remember_project_linear_key(project_id, fingerprint);
+            if let (Some(fingerprint), Some(key)) = (fingerprint, key) {
+                linear_keys.insert(fingerprint, key);
+            }
         }
-    }
+        let mut linear_budget = MAX_LINEAR_REQUESTS_PER_PASS;
+        for key in linear_keys.values() {
+            if linear_budget > 0 && refresh_linear_team_keys(key) {
+                linear_budget -= 1;
+            }
+        }
 
-    // The sessions used most recently are read first, so after a restart the ones in use get
-    // their links within a pass or two while the rest catch up a few per pass.
-    sessions.sort_by(|a, b| {
-        let at = |session: &Value| {
-            session
-                .get("lastActiveAt")
+        // How many open sessions share each checkout: an earlier branch's PR is only kept for a
+        // session that has its checkout to itself (a worktree), or every session in the project's
+        // folder would collect it.
+        let mut sessions_per_cwd: HashMap<String, usize> = HashMap::new();
+        for session in &sessions {
+            let project = session
+                .get("projectId")
                 .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string()
-        };
-        at(b).cmp(&at(a))
-    });
-    let mut full_scans = MAX_FULL_SCANS_PER_PASS;
-    let mut open_sessions: HashSet<(String, String)> = HashSet::new();
-    for session in &sessions {
-        let Some((project_id, session_id)) = ids(session) else {
-            continue;
-        };
-        open_sessions.insert((project_id.clone(), session_id.clone()));
-        let Some(project) = projects_by_id.get(&project_id) else {
-            continue;
-        };
-        let cwd = effective_session_git_cwd(session, Some(project));
-        if let Some(cwd) = cwd.as_deref() {
-            refresh_work_repo(cwd);
-        }
-        // The project's own GitHub repos (its checkout's origin and upstream): only their PRs and
-        // issues join or are suggested by themselves (`SessionLinkRef::in_repos`).
-        let own_repos = cwd.as_deref().map(cached_work_repos).unwrap_or_default();
-        let mut stored = stored_session_links(session);
-        let mut changed = false;
-        // Links to another repo that joined by themselves before this rule leave again; one a
-        // person added, the agent reported or anyone pinned stays.
-        if !own_repos.is_empty() {
-            let before = stored.items.len();
-            let pinned = stored.pinned.clone();
-            stored.items.retain(|item| {
-                !matches!(
-                    item.source,
-                    SessionLinkSource::AgentOpened | SessionLinkSource::Closes
-                ) || item.link.in_repos(&own_repos)
-                    || pinned.contains(&item.link.key())
-            });
-            changed |= stored.items.len() != before;
-        }
-        let found = |link: SessionLinkRef, source: SessionLinkSource, via: Option<String>| {
-            StoredSessionLink {
-                link,
-                source,
-                via,
-                url: None,
-                added_at: Some(crate::session_links::now_iso()),
-            }
-        };
-
-        // The branch's PR, kept so it stays listed after the session moves to another branch.
-        if let Some(cwd) = cwd.as_deref() {
-            if sessions_per_cwd.get(cwd) == Some(&1) {
-                if let Some(git) = cached_session_git_status(cwd) {
-                    let link = git
-                        .pull_request
-                        .as_ref()
-                        .and_then(|pull_request| pull_request.url.as_deref())
-                        .and_then(parse_github_url);
-                    if let (Some(link), Some(branch)) = (link, work_branch(git.branch.as_deref())) {
-                        changed |= stored.add_found(found(
-                            link,
-                            SessionLinkSource::Branch,
-                            Some(branch.to_string()),
-                        ));
-                    }
-                }
+                .and_then(|id| projects_by_id.get(id));
+            if let Some(cwd) = effective_session_git_cwd(session, project.copied()) {
+                *sessions_per_cwd.entry(cwd).or_default() += 1;
             }
         }
 
-        // What the transcript says.
-        if let Some((agent, path)) = session_transcript(session) {
-            let first_read = needs_full_scan(&path);
-            if !first_read || full_scans > 0 {
-                if first_read {
-                    full_scans -= 1;
+        // The sessions used most recently are read first, so after a restart the ones in use get
+        // their links within a pass or two while the rest catch up a few per pass.
+        sessions.sort_by(|a, b| {
+            let at = |session: &Value| {
+                session
+                    .get("lastActiveAt")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            at(b).cmp(&at(a))
+        });
+        let mut full_scans = MAX_FULL_SCANS_PER_PASS;
+        let mut open_sessions: HashSet<(String, String)> = HashSet::new();
+        for session in &sessions {
+            let Some((project_id, session_id)) = ids(session) else {
+                continue;
+            };
+            open_sessions.insert((project_id.clone(), session_id.clone()));
+            let Some(project) = projects_by_id.get(&project_id) else {
+                continue;
+            };
+            let cwd = effective_session_git_cwd(session, Some(project));
+            if let Some(cwd) = cwd.as_deref() {
+                refresh_work_repo(cwd);
+            }
+            // The project's own GitHub repos (its checkout's origin and upstream): only their PRs and
+            // issues join or are suggested by themselves (`SessionLinkRef::in_repos`).
+            let own_repos = cwd.as_deref().map(cached_work_repos).unwrap_or_default();
+            let mut stored = stored_session_links(session);
+            let mut changed = false;
+            // Links to another repo that joined by themselves before this rule leave again; one a
+            // person added, the agent reported or anyone pinned stays.
+            if !own_repos.is_empty() {
+                let before = stored.items.len();
+                let pinned = stored.pinned.clone();
+                stored.items.retain(|item| {
+                    !matches!(
+                        item.source,
+                        SessionLinkSource::AgentOpened | SessionLinkSource::Closes
+                    ) || item.link.in_repos(&own_repos)
+                        || pinned.contains(&item.link.key())
+                });
+                changed |= stored.items.len() != before;
+            }
+            let found = |link: SessionLinkRef, source: SessionLinkSource, via: Option<String>| {
+                StoredSessionLink {
+                    link,
+                    source,
+                    via,
+                    url: None,
+                    added_at: Some(crate::session_links::now_iso()),
                 }
-                if let Some(links) = scan_transcript(agent, &path, &project_id, &session_id) {
-                    // An orchestrator's own replies only repeat its threads' reports (Q683).
-                    let orchestrator =
-                        crate::coordinators::read_coordinator(&db, &project_id, &session_id)
-                            .ok()
-                            .flatten()
-                            .is_some();
-                    let team_keys = crate::work_mode::project_linear_key(&project_id)
-                        .and_then(cached_linear_team_keys)
-                        .unwrap_or_default();
-                    // A URL of another repo the chat read (research, a dependency) is not offered;
-                    // a Linear ticket only an agent named is offered, never linked (Q666).
-                    remember_session_link_mentions(
-                        &project_id,
-                        &session_id,
-                        links.suggestions(&own_repos, &team_keys, orchestrator),
-                    );
-                    for link in links
-                        .opened
-                        .into_iter()
-                        .filter(|link| link.in_repos(&own_repos))
-                    {
-                        changed |=
-                            stored.add_found(found(link, SessionLinkSource::AgentOpened, None));
-                    }
-                    // Tickets other agents' reports or the agent's replies linked before the
-                    // user's-own-words rule leave (`recheck_mentions`).
-                    changed |= stored.recheck_mentions(&links.linear_mentions);
-                    for identifier in links.linear_mentions {
-                        if of_linear_team(&identifier, &team_keys) {
-                            // Dismissed as a suggestion, then typed by the user: it links.
-                            changed |= stored.relink_typed(&format!("linear:{identifier}"));
+            };
+
+            // The branch's PR, kept so it stays listed after the session moves to another branch.
+            if let Some(cwd) = cwd.as_deref() {
+                let own_checkout = has_own_checkout(project, cwd);
+                if !own_checkout {
+                    changed |= forget_earlier_branch_links(&mut stored);
+                }
+                if own_checkout && sessions_per_cwd.get(cwd) == Some(&1) {
+                    if let Some(git) = cached_session_git_status(cwd) {
+                        let link = git
+                            .pull_request
+                            .as_ref()
+                            .and_then(|pull_request| pull_request.url.as_deref())
+                            .and_then(parse_pull_request_or_issue_url);
+                        if let (Some(link), Some(branch)) =
+                            (link, work_branch(git.branch.as_deref()))
+                        {
                             changed |= stored.add_found(found(
-                                SessionLinkRef::Linear { identifier },
-                                SessionLinkSource::Mentioned,
-                                Some(MENTIONED_BY_USER.to_string()),
+                                link,
+                                SessionLinkSource::Branch,
+                                Some(branch.to_string()),
                             ));
                         }
                     }
                 }
             }
-        }
 
-        // The issues a linked PR closes.
-        let repo = cwd.as_deref().and_then(cached_work_repo);
-        for entry in session_link_entries(project, session) {
-            if entry.link.kind() != SessionLinkKind::PullRequest {
-                continue;
+            // What the transcript says.
+            if let Some((agent, path)) = session_transcript(session) {
+                let first_read = needs_full_scan(&path);
+                if !first_read || full_scans > 0 {
+                    if first_read {
+                        full_scans -= 1;
+                    }
+                    if let Some(links) = scan_transcript(agent, &path, &project_id, &session_id) {
+                        // An orchestrator's own replies only repeat its threads' reports (Q683).
+                        let orchestrator =
+                            crate::coordinators::read_coordinator(&db, &project_id, &session_id)
+                                .ok()
+                                .flatten()
+                                .is_some();
+                        let team_keys = crate::work_mode::project_linear_key(&project_id)
+                            .and_then(cached_linear_team_keys)
+                            .unwrap_or_default();
+                        // A URL of another repo the chat read (research, a dependency) is not offered;
+                        // a Linear ticket only an agent named is offered, never linked (Q666).
+                        remember_session_link_mentions(
+                            &project_id,
+                            &session_id,
+                            links.suggestions(&own_repos, &team_keys, orchestrator),
+                        );
+                        for link in links
+                            .opened
+                            .into_iter()
+                            .filter(|link| link.in_repos(&own_repos))
+                        {
+                            changed |=
+                                stored.add_found(found(link, SessionLinkSource::AgentOpened, None));
+                        }
+                        // Tickets other agents' reports or the agent's replies linked before the
+                        // user's-own-words rule leave (`recheck_mentions`).
+                        changed |= stored.recheck_mentions(&links.linear_mentions);
+                        for identifier in links.linear_mentions {
+                            if of_linear_team(&identifier, &team_keys) {
+                                // Dismissed as a suggestion, then typed by the user: it links.
+                                changed |= stored.relink_typed(&format!("linear:{identifier}"));
+                                changed |= stored.add_found(found(
+                                    SessionLinkRef::Linear { identifier },
+                                    SessionLinkSource::Mentioned,
+                                    Some(MENTIONED_BY_USER.to_string()),
+                                ));
+                            }
+                        }
+                    }
+                }
             }
-            let Some(url) = entry.link.github_url() else {
-                continue;
-            };
-            let Some(info) = cached_work_pull_request("", &url) else {
-                continue;
-            };
-            let via = entry.link.label(repo.as_deref());
-            for issue in info
-                .closing_issues
-                .iter()
-                .filter_map(|url| parse_github_url(url))
-                .filter(|issue| issue.in_repos(&own_repos))
-            {
-                changed |=
-                    stored.add_found(found(issue, SessionLinkSource::Closes, Some(via.clone())));
+
+            // The issues a linked PR closes.
+            let repo = cwd.as_deref().and_then(cached_work_repo);
+            for entry in session_link_entries(project, session) {
+                if entry.link.kind() != SessionLinkKind::PullRequest {
+                    continue;
+                }
+                let Some(url) = entry.link.github_url() else {
+                    continue;
+                };
+                let Some(info) = cached_work_pull_request("", &url) else {
+                    continue;
+                };
+                let via = entry.link.label(repo.as_deref());
+                for issue in info
+                    .closing_issues
+                    .iter()
+                    .filter_map(|url| parse_github_url(url))
+                    .filter(|issue| issue.in_repos(&own_repos))
+                {
+                    changed |= stored.add_found(found(
+                        issue,
+                        SessionLinkSource::Closes,
+                        Some(via.clone()),
+                    ));
+                }
+            }
+
+            changed |= stored.fill_linear_urls();
+
+            if changed {
+                write_session_links(&db, &project_id, &session_id, &stored)?;
             }
         }
+        forget_session_link_mentions_except(&open_sessions);
+        // One owner per open PR watches it by itself when the setting asks (issue #1736).
+        super::session_links_auto_watch::run_pull_request_auto_watch(
+            state,
+            &db,
+            &projects_by_id,
+            &sessions,
+        )?;
 
-        changed |= stored.fill_linear_urls();
-
-        if changed {
-            write_session_links(&db, &project_id, &session_id, &stored)?;
+        // Re-read: the stored links may have changed above.
+        let mut sessions = Vec::new();
+        for project_id in projects_by_id.keys() {
+            sessions.extend(repository.list_sessions_excluding_stopped(Some(project_id))?);
         }
-    }
-    forget_session_link_mentions_except(&open_sessions);
+        refresh_link_caches(
+            state,
+            &projects_by_id,
+            &sessions,
+            &linear_keys,
+            linear_budget,
+        );
+        super::session_links_watch::run_pull_request_watch(state, &db, &projects_by_id, &sessions)?;
+        super::session_links_watch::observe_pull_requests_for_automations(
+            &projects_by_id,
+            &sessions,
+        );
+        // Who watches what, for the "Watched in …" line of the sessions that only share a PR. Read
+        // after Watch, which may have stopped watching a merged one.
+        let mut watched_now = Vec::new();
+        for project_id in projects_by_id.keys() {
+            watched_now.extend(repository.list_sessions_excluding_stopped(Some(project_id))?);
+        }
+        crate::session_links::remember_session_link_watchers(&watched_now);
+        let sessions = watched_now;
 
-    // Re-read: the stored links may have changed above.
-    let mut sessions = Vec::new();
-    for project_id in projects_by_id.keys() {
-        sessions.extend(repository.list_sessions_excluding_stopped(Some(project_id))?);
-    }
-    refresh_link_caches(
-        state,
-        &projects_by_id,
-        &sessions,
-        &linear_keys,
-        linear_budget,
-    );
-    super::session_links_watch::run_pull_request_watch(state, &db, &projects_by_id, &sessions)?;
-
-    let mut changed = Vec::new();
-    if let Ok(mut published) = published_links().lock() {
-        published.retain(|key, _| open_sessions.contains(key));
+        let mut changed = Vec::new();
+        if let Ok(mut published) = published_links().lock() {
+            published.retain(|key, _| open_sessions.contains(key));
+            for session in &sessions {
+                let Some(key) = ids(session) else {
+                    continue;
+                };
+                let Some(project) = projects_by_id.get(&key.0) else {
+                    continue;
+                };
+                let fingerprint = presentation_session_links(project, session)
+                    .map(|links| links.to_string())
+                    .unwrap_or_default();
+                if published.get(&key) != Some(&fingerprint) {
+                    published.insert(key.clone(), fingerprint);
+                    changed.push(key);
+                }
+            }
+        }
+        // What was read is kept with each session's links, so the lists show it right after the next
+        // start (`entry_value` in server/src/session_links/presentation.rs).
         for session in &sessions {
-            let Some(key) = ids(session) else {
+            let (Some((project_id, session_id)), Some(project)) = (
+                ids(session),
+                session
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .and_then(|id| projects_by_id.get(id)),
+            ) else {
                 continue;
             };
-            let Some(project) = projects_by_id.get(&key.0) else {
+            let Some(links) = presentation_session_links(project, session) else {
                 continue;
             };
-            let fingerprint = presentation_session_links(project, session)
-                .map(|links| links.to_string())
-                .unwrap_or_default();
-            if published.get(&key) != Some(&fingerprint) {
-                published.insert(key.clone(), fingerprint);
-                changed.push(key);
+            let snapshot = session_links_read_snapshot(&links);
+            // Read again right before writing, so a pin or a removal made meanwhile is kept.
+            let current = repository
+                .get_session(&project_id, &session_id)?
+                .unwrap_or_else(|| session.clone());
+            let mut stored = stored_session_links(&current);
+            if snapshot != stored.read {
+                stored.read = snapshot;
+                write_session_links(&db, &project_id, &session_id, &stored)?;
             }
         }
-    }
-    // What was read is kept with each session's links, so the lists show it right after the next
-    // start (`entry_value` in server/src/session_links/presentation.rs).
-    for session in &sessions {
-        let (Some((project_id, session_id)), Some(project)) = (
-            ids(session),
-            session
-                .get("projectId")
-                .and_then(Value::as_str)
-                .and_then(|id| projects_by_id.get(id)),
-        ) else {
-            continue;
-        };
-        let Some(links) = presentation_session_links(project, session) else {
-            continue;
-        };
-        let snapshot = session_links_read_snapshot(&links);
-        // Read again right before writing, so a pin or a removal made meanwhile is kept.
-        let current = repository
-            .get_session(&project_id, &session_id)?
-            .unwrap_or_else(|| session.clone());
-        let mut stored = stored_session_links(&current);
-        if snapshot != stored.read {
-            stored.read = snapshot;
-            write_session_links(&db, &project_id, &session_id, &stored)?;
+        for (project_id, session_id) in changed {
+            schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id)?;
         }
-    }
-    for (project_id, session_id) in changed {
-        schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id)?;
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// The session's transcript, when its agent writes one Ghostex can read.
@@ -390,6 +454,7 @@ fn refresh_link_caches(
         None => reads.push((read, max_age)),
     };
     let mut linear: HashMap<u64, Vec<String>> = HashMap::new();
+    let mut gitlab_due: Vec<SessionLinkRef> = Vec::new();
     for session in &sessions {
         let Some(project) = session
             .get("projectId")
@@ -453,6 +518,22 @@ fn refresh_link_caches(
                         if !finished && !list.contains(identifier) {
                             list.push(identifier.clone());
                         }
+                    }
+                }
+                // Read through `glab` (session_links/gitlab_merge_requests.rs), on the same
+                // schedule as a GitHub PR.
+                SessionLinkRef::Gitlab { .. } => {
+                    let finished = crate::session_links::cached_gitlab_merge_request(&entry.link)
+                        .is_some_and(|info| {
+                            info.state.disposition() == PullRequestDisposition::Finished
+                        });
+                    let watched = stored.is_watched(&entry.link.key());
+                    let max_age =
+                        (!finished).then(|| github_read_max_age(true, idle && !watched, is_wanted));
+                    if gitlab_merge_request_read_due(&entry.link, max_age)
+                        && !gitlab_due.contains(&entry.link)
+                    {
+                        gitlab_due.push(entry.link.clone());
                     }
                 }
                 // The Jira source's own card pass reads them (work_mode/source_jira.rs).
@@ -544,12 +625,29 @@ fn refresh_link_caches(
                     && github_read_due(read, github_read_max_age(read.pull_request, false, false)))
         })
         .count();
-    let calls = if due.is_empty() || !gh_cli_is_available() {
+    let gh_ready = gh_cli_is_available();
+    let calls = if due.is_empty() || !gh_ready {
         0
     } else {
         refresh_github_reads(&due, MAX_GH_CALLS_PER_PASS)
     };
+    // Unread because `gh` is missing or signed out: a watched PR says so (issue #1736).
+    if !due.is_empty() && !gh_ready {
+        let links: Vec<SessionLinkRef> = due
+            .iter()
+            .filter_map(|read| parse_pull_request_or_issue_url(&read.selector))
+            .collect();
+        crate::session_links::note_cli_unavailable(&links);
+    }
     log_session_link_reads(state, reads.len(), due_before, due.len(), calls);
+    if !gitlab_due.is_empty() {
+        if glab_cli_is_available() {
+            refresh_gitlab_merge_requests(&gitlab_due, MAX_GLAB_READS_PER_PASS);
+        } else {
+            // Unread because `glab` is missing or signed out (issue #1736).
+            crate::session_links::note_cli_unavailable(&gitlab_due);
+        }
+    }
 }
 
 /// The sessions whose links list was opened in the last minute (`want_session_links_now`).

@@ -16,15 +16,18 @@ pub(crate) const QUICK_ACCESS_ITEM_FONT_SIZE: f32 = 13.0;
 pub(crate) const QUICK_ACCESS_ROW_FONT_SIZE: f32 = 14.5;
 pub(crate) const QUICK_ACCESS_META_FONT_SIZE: f32 = 12.5;
 pub(crate) const QUICK_ACCESS_ROW_HEIGHT: f32 = 40.0;
-pub(crate) const QUICK_ACCESS_ROW_RADIUS: f32 = 9.0;
+pub(crate) const QUICK_ACCESS_ROW_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 pub(crate) const QUICK_ACCESS_ROW_PADDING_X: f32 = 10.0;
 pub(crate) const QUICK_ACCESS_LIST_PADDING: f32 = 6.0;
 pub(crate) const QUICK_ACCESS_GROUP_HEADING_HEIGHT: f32 = 26.0;
 pub(crate) const QUICK_ACCESS_CONTROL_HEIGHT: f32 = 32.0;
-pub(crate) const QUICK_ACCESS_RADIUS_CONTROL: f32 = 8.0;
+pub(crate) const QUICK_ACCESS_RADIUS_CONTROL: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 pub(crate) const QUICK_ACCESS_RADIUS_MENU_ITEM: f32 = 6.0;
 /// A row's actions menu and the Actions panel.
-pub(crate) const QUICK_ACCESS_RADIUS_ACTIONS_MENU: f32 = 11.0;
+pub(crate) const QUICK_ACCESS_RADIUS_ACTIONS_MENU: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 pub(crate) const QUICK_ACCESS_SEARCH_BAR_HEIGHT: f32 = 54.0;
 pub(crate) const QUICK_ACCESS_SEARCH_FONT_SIZE: f32 = 17.0;
 pub(crate) const QUICK_ACCESS_FILTER_HEIGHT: f32 = 28.0;
@@ -114,6 +117,10 @@ impl QuickAccessPalette {
 
     fn derive(light: bool, sidebar_theme: Option<&str>, window: Rgba) -> Self {
         let modal = ModalPalette::resolve(light, sidebar_theme);
+        // CDXC:DesignSystem 2026-12-09 DECISION: User picked "Hover: one 4% wash everywhere?" on
+        // the UI consistency page: the row under the pointer or the keys (hover selects here) and
+        // the dropdown rows take the UI scale's one hover wash (rows were 6 to 9%).
+        let wash = crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA;
         if light {
             let foreground = rgb(0x262626);
             let hairline = modal_rgba(0x000000, 0.14);
@@ -135,13 +142,13 @@ impl QuickAccessPalette {
                 menu_background: rgb(0xffffff),
                 hosted_menu_background: rgb(0xffffff),
                 menu_border: modal_rgba(0x000000, 0.16),
-                menu_hover: rgb(0xe9e9e9),
+                menu_hover: css_mix(rgb(0x000000), wash, rgb(0xffffff)),
                 footer: modal_rgba(0x000000, 0.03),
                 footer_active: modal_rgba(0x000000, 0.08),
                 rail_hotkey: rgb(0x8a8a8a),
                 rail_active_hotkey: rgb(0x525252),
                 keycap: modal_rgba(0x000000, 0.07),
-                row_selected: modal_rgba(0x000000, 0.06),
+                row_selected: modal_rgba(0x000000, wash),
                 status_dot: rgb(0x737373),
                 status_dot_open: rgb(0x26a7fc),
                 favorite: rgb(0xe3b341),
@@ -167,13 +174,13 @@ impl QuickAccessPalette {
                 menu_background: rgb(0x161616),
                 hosted_menu_background: rgb(0x161616),
                 menu_border: modal_rgba(0xffffff, 0.08),
-                menu_hover: rgb(0x232323),
+                menu_hover: css_mix(rgb(0xffffff), wash, rgb(0x161616)),
                 footer: modal_rgba(0x000000, 0.18),
                 footer_active: modal_rgba(0xffffff, 0.09),
                 rail_hotkey: rgb(0x6f737a),
                 rail_active_hotkey: rgb(0x92969d),
                 keycap: modal_rgba(0xffffff, 0.07),
-                row_selected: modal_rgba(0xffffff, 0.075),
+                row_selected: modal_rgba(0xffffff, wash),
                 status_dot: modal_rgba(0xffffff, 0.20),
                 status_dot_open: rgb(0xffffff),
                 favorite: rgb(0xe3b341),
@@ -211,17 +218,17 @@ impl QuickAccessPalette {
     /// On the popover glass (CDXC:AppModal 2026-10-29 on `frosted_dialog_fill`) its fields, the
     /// selected row and the hairlines take the dialogs' stronger washes (`frosted_dialog_washes`).
     pub(crate) fn frosted(mut self, light: bool, fill: Rgba) -> Self {
-        let (ink, menu_hover) = if light {
-            (0x000000, 0.06)
-        } else {
-            (0xffffff, 0.08)
-        };
+        let ink = if light { 0x000000 } else { 0xffffff };
+        let menu_hover = crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA;
         let washes = frosted_dialog_washes(light);
         self.glass = true;
         self.window = fill;
         self.raised = washes.raised;
         self.raised_hover = washes.raised_hover;
-        self.row_selected = washes.raised;
+        self.row_selected = modal_rgba(
+            ink,
+            crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA,
+        );
         self.hairline = washes.hairline;
         if light {
             // The light sheet pins the focus border to the hairline.

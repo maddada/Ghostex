@@ -23,7 +23,17 @@ impl NativeChatView {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        if self.note_input.is_none() {
+        // CDXC:ScreenshotMode 2026-12-18 WHY: the note is an editor seeded with its real text, and
+        // an editor can't draw masks without saving them. While Broadcast mode would mask part of
+        // it, the note is shown masked and read-only, and edits again once Broadcast mode is off.
+        let hidden = match crate::app::screenshot_mode::mask_for_screen(&value) {
+            std::borrow::Cow::Owned(masked) => Some(masked),
+            std::borrow::Cow::Borrowed(_) => None,
+        };
+        if hidden.is_some() {
+            self.note_input = None;
+            self.note_subscription = None;
+        } else if self.note_input.is_none() {
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(3, 8)
@@ -46,11 +56,38 @@ impl NativeChatView {
             input.read(cx).focus_handle(cx).focus(window, cx);
             self.note_input = Some(input);
         }
-        let input = self.note_input.as_ref().unwrap().clone();
-        if input.read(cx).value().as_ref() != value.as_str() {
-            input.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
-        }
         let s = p.scale;
+        let body = match (hidden, self.note_input.clone()) {
+            (Some(masked), _) => div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0 * s))
+                .child(
+                    div()
+                        .text_size(px(13.0 * s))
+                        .whitespace_normal()
+                        .child(masked),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5 * s))
+                        .text_color(p.muted)
+                        .child("Editing is off while Broadcast mode hides part of this note."),
+                )
+                .into_any_element(),
+            (None, Some(input)) => {
+                if input.read(cx).value().as_ref() != value.as_str() {
+                    input.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+                }
+                Textarea::new(&input)
+                    .appearance(false)
+                    .bordered(false)
+                    .caret_color(p.foreground)
+                    .text_size(px(13.0 * s))
+                    .into_any_element()
+            }
+            (None, None) => div().into_any_element(),
+        };
         Some(
             div()
                 .w_full()
@@ -114,13 +151,7 @@ impl NativeChatView {
                                 )),
                         ),
                 )
-                .child(
-                    Textarea::new(&input)
-                        .appearance(false)
-                        .bordered(false)
-                        .caret_color(p.foreground)
-                        .text_size(px(13.0 * s)),
-                )
+                .child(body)
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
                     if key.key == "escape"

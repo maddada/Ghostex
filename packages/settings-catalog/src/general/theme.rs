@@ -105,7 +105,7 @@ pub(crate) fn size_zoom(platform: Platform) -> Section {
         // CDXC:PlatformSupport 2026-11-08 DECISION: User (issue #503): a Linux-only Display scale row (interface_scale.rs has the full decision).
         // Last on the page, as Q4153 arranged it.
         rows.push(
-            row("linuxDisplayScale", "Display scale", "How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale; pick a fixed one if Ghostex gets it wrong. UI Scale applies on top. Takes effect when Ghostex restarts. Default: Automatic.").options(crate::interface_scale::LINUX_DISPLAY_SCALE_OPTIONS),
+            row("linuxDisplayScale", "Display scale", "How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). UI Scale applies on top. Default: Automatic.").options(crate::interface_scale::LINUX_DISPLAY_SCALE_OPTIONS),
         );
     }
     // Panel sizes, the page's second group (CDXC:Settings 2026-11-19 at [`theming`]).
@@ -119,8 +119,6 @@ pub(crate) fn size_zoom(platform: Platform) -> Section {
 /// Settings > Window & Layout (CDXC:Settings 2026-11-18 at [`theming`]).
 pub(crate) fn window_layout() -> Section {
     let rows = vec![
-            // CDXC:Settings 2026-11-08 DECISION: User: "please add setting under this [Frame the work area] to show traffic lights on macos when sidebar is collapsed (default to yes). only show this sub setting on macos. also please move this whole setting under a new advanced area in the interface page in settings". The Advanced fold is superseded by CDXC:Settings 2026-11-18 at [`theming`]: the row is shown on the Window & Layout page, and Frame the work area is gone (CDXC:Workarea 2026-11-20 DECISION in apps/desktop/src/app/helpers/work_area_frame.rs: always framed).
-            row("windowLayout", "Layout", "Framed work area draws the work area as a card beside the sidebar. Floating sidebar draws the sidebar as the card, floating over the work area, which runs to the window's edges.").options(WINDOW_LAYOUT_OPTIONS),
             // CDXC:AppModal 2026-11-10 DECISION in apps/desktop/src/app/window/round_close_button.rs: on macOS the close X of dialogs and toasts sits at their top left; this macOS-only row on the Window & Layout page puts it back on the right.
             row("closeButtonsOnRight", "Close buttons", "Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button."),
             row("scrollbars", "Scrollbars", "When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them.").options(SCROLLBARS_OPTIONS),

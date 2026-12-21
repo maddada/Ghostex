@@ -39,7 +39,7 @@ impl Rule {
 pub(crate) struct WorkspaceRules {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) default: Option<Rule>,
-    /// Keyed `composio:<TOOL_SLUG>` or `executor:<app>.<tool>`.
+    /// Keyed `composio:<TOOL_SLUG>`, `executor:<app>.<tool>` or `mcp:<connection id>.<tool>`.
     #[serde(default)]
     pub(crate) tools: BTreeMap<String, Rule>,
 }
@@ -124,12 +124,26 @@ fn save(paths: &GxserverPaths, workspace: &str, rules: &WorkspaceRules) -> Resul
 /// dot, Executor's (`linear.save_issue`).
 pub(crate) fn rule_key(tool: &str) -> String {
     let tool = tool.trim();
-    if tool.starts_with("composio:") || tool.starts_with("executor:") {
+    if tool.starts_with("composio:") || tool.starts_with("executor:") || tool.starts_with("mcp:") {
         tool.to_string()
     } else if tool.contains('.') {
         format!("executor:{tool}")
     } else {
         format!("composio:{}", tool.to_uppercase())
+    }
+}
+
+/// Drops the workspace's rules for tools whose key starts with `prefix` (a removed server
+/// connection's `mcp:<id>.`).
+///
+/// CDXC:Connectors 2026-12-11 WHY:
+/// A server connection's rules name it by its random id, and go when it is removed, so an Always allow given to one server's tool never carries over to another server added later, even under the same name (as security review M4 found for Executor's app names).
+pub(crate) fn forget_with_prefix(paths: &GxserverPaths, workspace: &str, prefix: &str) {
+    let mut rules = load(paths, workspace);
+    let before = rules.tools.len();
+    rules.tools.retain(|key, _| !key.starts_with(prefix));
+    if rules.tools.len() != before {
+        let _ = save(paths, workspace, &rules);
     }
 }
 

@@ -1,9 +1,9 @@
-//! Settings > Sharing (under Connections, beside Remote, Sync and Collab): on/off toggle,
+//! Settings > Share Links (under Connections, beside Remote, Sync and Collab): on/off toggle,
 //! tunnel provider + optional self-hosted OpenTunnel relay URL (`OPENTUNNEL_API`), default link
 //! expiry and passcode policy, and the list of active share links with Copy, Stop, and Stop all.
 //!
 //! CDXC:Sharing 2026-11-24 DECISION:
-//! User chose built-in Sharing in Settings > Sharing (under Connections): OpenTunnel by default
+//! User chose built-in Sharing in Settings > Share Links (under Connections): OpenTunnel by default
 //! with a custom relay URL setting (and a pluggable provider seam for cloudflared / Tailscale
 //! Funnel later), 24h default expiry, passcode off by default, and active shares with Stop /
 //! Stop all. Turning Sharing off hides dependent rows/sections (Settings dependent-row rule) and
@@ -403,7 +403,12 @@ impl SharingTab {
             let url = share["url"].as_str().unwrap_or_default().to_string();
             let passcode_on = share["passcodeRequired"].as_bool().unwrap_or(false);
             let passcode_note = if passcode_on {
-                match share["passcode"].as_str() {
+                // Broadcast mode shows no passcode (CDXC:ScreenshotMode 2026-12-16 in
+                // app/screenshot_mode.rs).
+                match share["passcode"]
+                    .as_str()
+                    .filter(|_| !crate::app::screenshot_mode::screenshot_mode_on())
+                {
                     Some(code) => format!("Passcode {code} \u{b7} "),
                     None => "Passcode on \u{b7} ".to_string(),
                 }

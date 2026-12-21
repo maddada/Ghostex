@@ -10,7 +10,7 @@ use crate::ghostex_cli::{
 };
 
 const HELP_HEAD: &str =
-    "GBots: your own team of bots, led by Ghostex AI in Main Hub. Each GBot keeps
+    "GBots: your own team of bots, in the GBots space on the rail and led by Ghostex AI. Each GBot keeps
 its name, instructions and memory in every chat; its chats run on any agent
 you have turned on in Settings > Agents.
 
@@ -21,9 +21,15 @@ USAGE
                        [--soul-file <file> | --soul <text>] [--agent <id>] [--model <m>]
                        [--effort <e>] [--icon <icon>] [--color <colour>]
                        [--department <department> [--lead]] [--json]
-  ghostex gbots edit <bot> [any create flag]     Change a GBot (new chats pick it up)
+  ghostex gbots edit <bot> [any create flag] [--auto-memory on|off]
+                                                 Change a GBot (new chats pick it up);
+                                                 --auto-memory turns its memory reflection and
+                                                 recall on or off
   ghostex gbots remove <bot>                     Close its chats, remove it, folder to the Trash
   ghostex gbots chats <bot> [--json]             Its open chats and who opened them
+  ghostex gbots desk [<bot>] [--json]            Its desk: what it is doing, next run, routines,
+                                                 open work, recent results, memory and files
+                                                 (in a GBot's own chat, leave out <bot>)
   ghostex gbots new-chat <bot> [--task <text>]   Open another chat with it
   ghostex gbots close-chat <chat>                Close a chat (S…:P…:G… or its session id)
   ghostex gbots guide                            The playbook every GBot chat runs by
@@ -57,7 +63,8 @@ const HELP_TAIL: &str = "
 
 fn help() -> String {
     format!(
-        "{HELP_HEAD}{}{}{}{}{}{}{}{}{}{HELP_TAIL}",
+        "{HELP_HEAD}{}{}{}{}{}{}{}{}{}{}{}{HELP_TAIL}",
+        super::gbots_look_cli::LOOK_HELP,
         super::gbots_department_cli::DEPARTMENT_HELP,
         super::gbots_memory_cli::MEMORY_HELP,
         super::gbots_routine_cli::ROUTINE_HELP,
@@ -66,6 +73,7 @@ fn help() -> String {
         super::gbots_team_cli::TEAM_HELP,
         super::gbots_api_cli::API_HELP,
         super::gbots_computer_cli::COMPUTER_HELP,
+        super::gbots_main_cli::MAIN_HELP,
         super::gbots_voice_cli::VOICE_HELP
     )
 }
@@ -96,6 +104,7 @@ fn bot_fields(flags: &Flags, params: &mut Map<String, Value>) -> CliResult<()> {
         ("color", "color"),
         ("colour", "color"),
         ("approval", "approval"),
+        ("autoMemory", "autoMemory"),
     ] {
         if let Some(value) = flags.string_value(flag) {
             params.insert(key.to_string(), json!(value));
@@ -125,6 +134,9 @@ fn print_chats(chats: &[Value]) {
             text(chat, "title"),
             text(chat, "openedBy")
         );
+        if let Some(wait) = chat["taskWait"].as_str() {
+            println!("  {wait}");
+        }
     }
 }
 
@@ -156,6 +168,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "problem" | "problems" => return super::gbots_problem_cli::run_problem(rest, &flags),
         "api" => return super::gbots_api_cli::run_api(rest, &flags),
         "computer" => return super::gbots_computer_cli::run_computer(rest, &flags),
+        "main-computer" => return super::gbots_main_cli::run_main(rest, &flags),
         "voice" => return super::gbots_voice_cli::run_voice(rest, &flags),
         "flag" => return super::gbots_problem_cli::run_flag(rest, &flags),
         "day-watch" => return super::gbots_day_watch_cli::run_day_watch(rest, &flags),
@@ -164,6 +177,9 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         }
         "team" => return super::gbots_team_cli::run_team(rest, &flags),
         "preset" | "presets" => return super::gbots_team_cli::run_preset(rest, &flags),
+        verb if super::gbots_look_cli::handles(verb) => {
+            return super::gbots_look_cli::run_look(rest, &flags)
+        }
         _ => {}
     }
     let answer = match verb {
@@ -173,6 +189,13 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             json!({ "op": "chats", "bot": bot_arg(rest, verb)? }),
             &flags,
         )?,
+        "desk" => {
+            let mut params = json!({ "op": "desk" });
+            if let Some(bot) = rest.get(1) {
+                params["bot"] = json!(bot);
+            }
+            gbots(params, &flags)?
+        }
         "brief" => {
             let mut params = json!({ "op": "brief" });
             if let Some(bot) = flags.string_value("bot") {
@@ -287,7 +310,10 @@ fn print_answer(verb: &str, answer: &Value) {
     match verb {
         "list" => {
             let bots = answer["bots"].as_array().cloned().unwrap_or_default();
-            if bots.is_empty() {
+            let main = text(&answer["mainComputer"], "name");
+            if !main.is_empty() {
+                println!("Your GBots live on {main}, your main computer: add --computer \"{main}\" to see them.");
+            } else if bots.is_empty() {
                 println!("No GBots yet. Add one with `ghostex gbots create --name <name>`.");
             }
             let row = |bot: &Value| {
@@ -357,6 +383,9 @@ fn print_answer(verb: &str, answer: &Value) {
                     println!("{label}: {value}");
                 }
             }
+            if let Some(on) = bot["autoMemory"].as_bool() {
+                println!("Auto memory: {}", if on { "on" } else { "off" });
+            }
             if let Some(message) = bot["soulDriftMessage"].as_str() {
                 println!("\nNote: {message}");
             }
@@ -367,16 +396,28 @@ fn print_answer(verb: &str, answer: &Value) {
         "chats" => {
             print_chats(answer["chats"].as_array().map(Vec::as_slice).unwrap_or(&[]));
         }
+        "desk" => print!("{}", crate::gbots::gbot_desk_text(&answer["desk"])),
         "brief" => print!("{}", text(answer, "brief")),
         "create" => {
             let bot = &answer["bot"];
-            println!(
-                "Added the GBot {} ({}). Its folder: {}\nOpen a chat with it: ghostex gbots new-chat \"{}\"",
-                text(bot, "name"),
-                text(bot, "botId"),
-                text(bot, "folder"),
-                text(bot, "name")
-            );
+            // Made on the main computer (gbots/main_computer/ops.rs `create_on_main`).
+            let main = text(&answer["computer"], "name");
+            if main.is_empty() {
+                println!(
+                    "Added the GBot {} ({}). Its folder: {}\nOpen a chat with it: ghostex gbots new-chat \"{}\"",
+                    text(bot, "name"),
+                    text(bot, "botId"),
+                    text(bot, "folder"),
+                    text(bot, "name")
+                );
+            } else {
+                println!(
+                    "Added the GBot {} ({}) on {main}, your main computer, where every GBot lives.\nOpen a chat with it: ghostex gbots new-chat \"{}\" --computer \"{main}\"",
+                    text(bot, "name"),
+                    text(bot, "botId"),
+                    text(bot, "name")
+                );
+            }
             // Chief of Staff's adds: the line its chat draws as the "GBot added" card.
             if answer["chatCard"].is_object() {
                 println!(

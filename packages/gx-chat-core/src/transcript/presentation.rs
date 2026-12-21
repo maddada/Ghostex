@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use crate::document::{TranscriptItem, WorkTally};
 use crate::state::{
@@ -62,7 +62,9 @@ use crate::transcript::transcript_rows::{file_rows, open_tool_detail, tool_fold,
 use crate::transcript::turns::{
     is_omp_wake_kind, partition_completed_work, worked_duration_label, RenderItem,
 };
-use crate::transcript::work_summary::{counted_work_stats, tool_call_count, tool_spans};
+use crate::transcript::work_summary::{
+    counted_work_stats, has_identified_tool_call, tool_call_count, tool_times, TimelineIndex,
+};
 
 /// A message's file changes and tool calls, in the order their rows are numbered.
 pub fn message_tool_rows(message: &ChatMessage) -> (Vec<FileChange<'_>>, Vec<ToolPair<'_>>) {
@@ -81,22 +83,40 @@ pub fn message_tool_rows(message: &ChatMessage) -> (Vec<FileChange<'_>>, Vec<Too
 /// gxserver now sends the pictures a tool returned (an MCP or browser screenshot, issue #680), and
 /// a call that read a picture file (Codex's `view_image`, Claude's Read) returns that file too,
 /// which its row already shows (`read_images.rs`): the copy would show the same picture twice.
-fn image_blocks(blocks: &[ChatBlock], messages: &[ChatRow]) -> Vec<ImageRef> {
+fn image_blocks(
+    blocks: &[ChatBlock],
+    messages: &[ChatRow],
+    scope: Option<&ProjectionScope<'_>>,
+) -> Vec<ImageRef> {
     let reads_a_picture = |id: &str| {
-        std::iter::once(blocks)
-            .chain(messages.iter().map(|message| message.blocks.as_slice()))
-            .flatten()
-            .find_map(|block| match block {
-                ChatBlock::ToolCall {
-                    name,
-                    input,
-                    call_id: Some(call),
-                } if call == id => Some((name, input)),
-                _ => None,
-            })
-            .is_some_and(|(name, input)| {
-                !crate::transcript::read_images::image_paths_in_call(name, input, None).is_empty()
-            })
+        let local = blocks.iter().find_map(|block| match block {
+            ChatBlock::ToolCall {
+                name,
+                input,
+                call_id: Some(call),
+            } if call == id => Some((name.as_str(), input)),
+            _ => None,
+        });
+        let found = local.or_else(|| {
+            if let Some(index) = scope.and_then(ProjectionScope::timeline_index_for_lookup) {
+                index.first_tool_call(id)
+            } else {
+                messages
+                    .iter()
+                    .flat_map(|message| message.blocks.iter())
+                    .find_map(|block| match block {
+                        ChatBlock::ToolCall {
+                            name,
+                            input,
+                            call_id: Some(call),
+                        } if call == id => Some((name.as_str(), input)),
+                        _ => None,
+                    })
+            }
+        });
+        found.is_some_and(|(name, input)| {
+            !crate::transcript::read_images::image_paths_in_call(name, input, None).is_empty()
+        })
     };
     let mut answering: Option<&str> = None;
     let mut images = Vec::new();
@@ -205,6 +225,8 @@ pub fn project_message(
         line_breaks,
         context,
         spans,
+        None,
+        None,
         question_tags,
         tool_cards,
         working,
@@ -224,6 +246,8 @@ fn project_message_quoting(
     line_breaks: AgentLineBreaks,
     context: &ChatContext,
     spans: &std::collections::HashMap<String, (i64, i64)>,
+    precomputed_starts: Option<&std::collections::HashMap<String, i64>>,
+    scope: Option<&ProjectionScope<'_>>,
     question_tags: &[QuestionTag],
     tool_cards: bool,
     working: bool,
@@ -237,7 +261,7 @@ fn project_message_quoting(
         .collect();
     let durations = &durations;
     let (prose, tools) = split_blocks(&message.blocks);
-    let images = image_blocks(&message.blocks, messages);
+    let images = image_blocks(&message.blocks, messages, scope);
     let body = js_trim(&prose_markdown(&message.blocks)).to_string();
     let is_user = message.role == ChatRole::User;
     // Answers a page or question form sent: the card stands for each envelope, and the bubble
@@ -259,7 +283,11 @@ fn project_message_quoting(
     // the message still gives the full blocks.
     // A quote of an earlier message's words shows as the quote pill it was sent from
     // (`quote_pills.rs`), linked to that message.
-    let displayed_body = if let Some(markdown) = &user_markdown {
+    let (words, secrets) = crate::extras::secret_requests::split_attachments(
+        user_markdown.as_deref().unwrap_or_default(),
+    );
+    let displayed_body = if is_user {
+        let markdown = words.as_ref();
         let comments = crate::composer::review_comments::collapse_review_comments(markdown);
         crate::composer::quote_pills::collapse_quotes(
             &comments,
@@ -341,6 +369,10 @@ fn project_message_quoting(
         }));
 
     let mut projected = message_keys(message);
+    let has_secrets = !secrets.is_empty();
+    if has_secrets {
+        projected.insert("secretAttachments".into(), Value::Array(secrets));
+    }
     projected.insert("text".to_string(), marked_body.into());
     projected.insert("copyText".to_string(), copy_text.clone().into());
     projected.insert(
@@ -435,14 +467,29 @@ fn project_message_quoting(
         // An in-chat form's answers show its choices' labels (`project_page_answers`).
         let forms = forms.get_or_init(|| question_forms(messages));
         let form = forms.iter().find(|form| form.id == answers.page_id);
-        let mut card = project_page_answers(answers, form);
+        // A Live page's own questions, once its gxserver said (`page_labels`).
+        let page_form = form
+            .is_none()
+            .then(|| {
+                scope.and_then(|scope| {
+                    crate::transcript::page_labels::page_form(scope, &answers.page_id)
+                })
+            })
+            .flatten();
+        let mut card = project_page_answers(answers, form.or(page_form));
         card["withText"] = Value::Bool(with_text);
-        // A page's folded card opens the page again (`answered_page_link`).
+        // A page's card opens the page again (`answered_page_link`), else from the chat's
+        // Resources index for a page a worker published straight to its coordinator.
         if form.is_none() {
             if let Some(link) = crate::transcript::page_answers::answered_page_link(
                 crate::state::messages_of(messages),
                 &answers.page_id,
-            ) {
+            )
+            .or_else(|| {
+                scope.and_then(|scope| {
+                    crate::transcript::page_labels::index_link(scope, &answers.page_id)
+                })
+            }) {
                 card["page"] = link;
             }
         }
@@ -524,6 +571,7 @@ fn project_message_quoting(
         "slashCommand".to_string(),
         (is_user
             && suppressed.is_null()
+            && !has_secrets
             && crate::transcript::local_command::is_slash_command_line(&copy_text))
         .into(),
     );
@@ -627,17 +675,22 @@ fn project_message_quoting(
         let (_, tool_blocks) = split_blocks(&message.blocks);
         // When each unanswered call started, for a running call's live time; only a working
         // session has running calls, and they are in the live rows.
-        let starts = if working {
-            crate::transcript::work_summary::tool_starts(message, [messages])
+        let owned_starts;
+        let starts = if let Some(precomputed) = precomputed_starts {
+            precomputed
+        } else if working {
+            owned_starts = crate::transcript::work_summary::tool_starts(message, [messages]);
+            &owned_starts
         } else {
-            Default::default()
+            owned_starts = Default::default();
+            &owned_starts
         };
         if let Some(card) = crate::transcript::tool_card::tool_card(
             &tool_blocks,
             &rows,
             &files,
             spans,
-            &starts,
+            starts,
             working_directory,
             working,
         ) {
@@ -743,7 +796,7 @@ fn placeholder(message: &ChatMessage) -> Value {
 pub struct Projection {
     pub items: Vec<TranscriptItem>,
     pub final_ids: Vec<String>,
-    /// The published pages whose answers arrived in this transcript (`page_answers.rs`).
+    /// Pages answered in this transcript or confirmed by gxserver.
     pub answered_pages: Vec<String>,
     /// The question forms the agent's replies hold (`question_forms.rs`).
     pub question_forms: Vec<QuestionForm>,
@@ -929,6 +982,16 @@ pub struct ProjectionScope<'a> {
     pub picture_digests: &'a std::collections::HashMap<String, u64>,
     /// [`ProjectionScope::seen_pictures`], read once per pass.
     pub seen_pictures: std::cell::OnceCell<crate::transcript::read_images::SeenPictures>,
+    /// `page_answers_in(messages)`, cached across `scope()` and `build_scope()` so a cold pass
+    /// never scans every message twice.
+    pub page_answers: std::cell::OnceCell<Vec<PageAnswers>>,
+    /// Lazily materialized O(1) lookup index for `tool_times` and `image_blocks`.
+    pub timeline_index: std::cell::OnceCell<TimelineIndex<'a>>,
+    /// Number of timeline lookups performed in this pass before materializing [`Self::timeline_index`].
+    pub timeline_lookups: std::cell::Cell<usize>,
+    /// Cached slice or id-set of the running turn (rows after the newest turn opener) so
+    /// [`edits_run`] avoids O(turn_len) rescans on long active turns.
+    pub running_turn: std::cell::OnceCell<RunningTurnIndex<'a>>,
     /// Settings > Chat > Expand the last turn in Quiet View, which the Summary view's open "Active
     /// work" follows (`quiet_view::summary_work_lines`).
     pub quiet_expand_last: bool,
@@ -936,9 +999,73 @@ pub struct ProjectionScope<'a> {
     pub coordinator: bool,
     /// Pages reported `answered: true` by `readVisualPageSource` (`PanelsState::answered_page_ids`).
     pub server_answered_pages: Option<&'a std::collections::BTreeSet<String>>,
+    /// Broadcast mode's screen mask (`transcript::screen_mask::mask_key`): `Some` masks each
+    /// projected row's words.
+    pub screen_mask: Option<u64>,
+    /// This session's index, absent in the separate subagent viewer.
+    pub resource_index: Option<&'a crate::questions::resource_index::IndexView>,
+    /// Each answered page's questions as its gxserver said (`transcript::page_labels`), absent in
+    /// the separate subagent viewer.
+    pub page_forms: Option<
+        &'a std::collections::BTreeMap<
+            String,
+            std::sync::Arc<crate::transcript::question_forms::QuestionForm>,
+        >,
+    >,
+}
+
+/// Fast membership check for the rows after the newest turn opener.
+pub enum RunningTurnIndex<'a> {
+    Slice(&'a [ChatRow]),
+    Set(std::collections::HashSet<&'a str>),
+}
+
+impl<'a> RunningTurnIndex<'a> {
+    fn from_messages(messages: &'a [ChatRow]) -> Self {
+        let len = messages
+            .iter()
+            .rev()
+            .take_while(|message| !crate::transcript::turns::opens_turn(message))
+            .count();
+        let tail = &messages[messages.len() - len..];
+        if tail.len() <= 16 {
+            Self::Slice(tail)
+        } else {
+            Self::Set(tail.iter().map(|message| message.id.as_str()).collect())
+        }
+    }
+
+    #[inline]
+    fn contains(&self, id: &str) -> bool {
+        match self {
+            Self::Slice(rows) => rows.iter().any(|row| row.id == id),
+            Self::Set(ids) => ids.contains(id),
+        }
+    }
 }
 
 impl<'a> ProjectionScope<'a> {
+    /// Materializes [`Self::timeline_index`] once a pass does enough lookups over a non-trivial
+    /// transcript to amortize building the `HashMap` (leaving single-message streaming deltas at
+    /// zero allocation cost while turning cold loads and backfill passes from O(N^2) to O(N)).
+    #[inline]
+    pub fn timeline_index_for_lookup(&self) -> Option<&TimelineIndex<'a>> {
+        if let Some(index) = self.timeline_index.get() {
+            return Some(index);
+        }
+        if self.messages.len() <= 32 {
+            return None;
+        }
+        let next = self.timeline_lookups.get().saturating_add(1);
+        self.timeline_lookups.set(next);
+        if next < 3 {
+            return None;
+        }
+        Some(self.timeline_index.get_or_init(|| {
+            TimelineIndex::build(self.messages, self.deferred.values().map(Vec::as_slice))
+        }))
+    }
+
     /// The pictures the user's own messages show, which a closed fold's strip leaves out
     /// (`read_images.rs`), read off every user message once per pass.
     ///
@@ -966,7 +1093,8 @@ pub fn line_breaks(state: &ChatState) -> AgentLineBreaks {
 pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> ProjectionScope<'a> {
     // The answers are read here too, so each tag's link carries whether its question is answered
     // or skipped; answers still sending or queued count already.
-    let mut sent = page_answers_in(crate::state::messages_of(&state.messages.composed));
+    let raw_answers = page_answers_in(crate::state::messages_of(&state.messages.composed));
+    let mut sent = raw_answers.clone();
     for pending in crate::questions::open_questions::answers_on_the_way(state) {
         if !sent.iter().any(|known| known.page_id == pending.page_id) {
             sent.push(pending);
@@ -1029,9 +1157,16 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         quiet_finished_before: crate::session::working::quiet_finished_before(state),
         picture_digests: &view.picture_digests,
         seen_pictures: std::cell::OnceCell::new(),
+        page_answers: std::cell::OnceCell::from(raw_answers),
+        timeline_index: std::cell::OnceCell::new(),
+        timeline_lookups: std::cell::Cell::new(0),
+        running_turn: std::cell::OnceCell::new(),
         quiet_expand_last: crate::transcript::quiet_view::expand_last(state),
         coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         server_answered_pages: Some(&state.extras.panels.answered_page_ids),
+        screen_mask: crate::transcript::screen_mask::mask_key(state),
+        resource_index: Some(state.session.resource_index.view()),
+        page_forms: Some(&state.extras.panels.page_forms),
     }
 }
 
@@ -1126,11 +1261,61 @@ fn project_entry(
     };
     let message = &*source;
     // How long each call ran comes from the rows as they arrived, before the fold merged them.
-    let mut spans = tool_spans(
-        message,
-        std::iter::once(scope.messages).chain(scope.deferred.values().map(Vec::as_slice)),
-    );
+    let need_starts = scope.tool_cards && scope.working;
+    let (mut spans, precomputed_starts) = if !has_identified_tool_call(message) {
+        (
+            std::collections::HashMap::new(),
+            need_starts.then(std::collections::HashMap::new),
+        )
+    } else if let Some(index) = scope.timeline_index_for_lookup() {
+        if need_starts && scope.deferred.is_empty() {
+            let times = index.tool_times(message, false);
+            let mut spans = std::collections::HashMap::new();
+            let mut starts = std::collections::HashMap::new();
+            for (id, (called, answered)) in times {
+                match answered {
+                    Some(end) => {
+                        spans.insert(id, (called, end));
+                    }
+                    None => {
+                        starts.insert(id, called);
+                    }
+                }
+            }
+            (spans, Some(starts))
+        } else {
+            let spans = index.tool_spans(message);
+            let starts = need_starts.then(|| index.tool_starts_in_main(message));
+            (spans, starts)
+        }
+    } else if need_starts && scope.deferred.is_empty() {
+        let times = tool_times(message, [scope.messages]);
+        let mut spans = std::collections::HashMap::new();
+        let mut starts = std::collections::HashMap::new();
+        for (id, (called, answered)) in times {
+            match answered {
+                Some(end) => {
+                    spans.insert(id, (called, end));
+                }
+                None => {
+                    starts.insert(id, called);
+                }
+            }
+        }
+        (spans, Some(starts))
+    } else {
+        let times = tool_times(
+            message,
+            std::iter::once(scope.messages).chain(scope.deferred.values().map(Vec::as_slice)),
+        );
+        let spans = times
+            .into_iter()
+            .filter_map(|(id, (called, answered))| Some((id, (called, answered?))))
+            .collect();
+        (spans, None)
+    };
     spans.extend(task_spans);
+    let is_edits_run = edits_run(scope, &arrived.id);
     let model = project_message_quoting(
         message,
         &scope.question_forms,
@@ -1140,10 +1325,12 @@ fn project_entry(
         scope.line_breaks,
         context,
         &spans,
+        precomputed_starts.as_ref(),
+        Some(scope),
         &scope.question_tags,
         scope.tool_cards,
         scope.working,
-        edits_run(scope, &arrived.id),
+        is_edits_run,
         scope.expanded_quotes,
     );
     // A prompt that quotes is drawn from the messages before it (`quote_pills::collapse_quotes`),
@@ -1158,10 +1345,16 @@ fn project_entry(
     } else {
         Vec::new()
     };
+    let mut model = model;
+    if scope.screen_mask.is_some() {
+        crate::transcript::screen_mask::mask_model(&mut model);
+    }
+    let page_facts = crate::transcript::page_labels::facts_of(scope, &model);
     ProjectedMessage {
+        page_facts,
         arrived: arrived_row,
         unanswered: crate::transcript::tool_card::has_unanswered_call(&message.blocks),
-        edits_run: edits_run(scope, &arrived.id),
+        edits_run: is_edits_run,
         source: source_row,
         model: Arc::new(model),
         in_work_fold: None,
@@ -1169,6 +1362,7 @@ fn project_entry(
         linked_tags: linked_words(&words, &scope.question_tags),
         tag_words: words,
         quote_key,
+        screen_mask: scope.screen_mask,
     }
 }
 
@@ -1186,6 +1380,8 @@ fn fresh(entry: &ProjectedMessage, message: &ChatRow, scope: &ProjectionScope<'_
         && entry
             .quote_key
             .is_none_or(|key| key == (scope.messages.len(), scope.expanded_quotes.len()))
+        && entry.screen_mask == scope.screen_mask
+        && entry.page_facts.iter().all(|fact| fact.holds(scope))
 }
 
 /// Whether an edit of the row `id` that has no result yet draws as running: the row is in the
@@ -1196,11 +1392,9 @@ fn fresh(entry: &ProjectedMessage, message: &ChatRow, scope: &ProjectionScope<'_
 fn edits_run(scope: &ProjectionScope<'_>, id: &str) -> bool {
     (scope.working || scope.approval_wait.is_some())
         && scope
-            .messages
-            .iter()
-            .rev()
-            .take_while(|message| !crate::transcript::turns::opens_turn(message))
-            .any(|message| message.id == id)
+            .running_turn
+            .get_or_init(|| RunningTurnIndex::from_messages(scope.messages))
+            .contains(id)
 }
 
 /// `pruneModels`: once the cache is well past the transcript's size, drop every entry whose id is
@@ -1239,8 +1433,8 @@ pub(crate) fn prune_cache(
     }
 }
 
-pub(crate) struct Builder<'a> {
-    pub(crate) scope: &'a ProjectionScope<'a>,
+pub(crate) struct Builder<'a, 's> {
+    pub(crate) scope: &'a ProjectionScope<'s>,
     context: &'a ChatContext,
     cache: &'a mut ProjectionCache,
     eager_from: usize,
@@ -1263,9 +1457,9 @@ pub(crate) struct Builder<'a> {
     pub(crate) off_cache: bool,
 }
 
-impl<'a> Builder<'a> {
+impl<'a, 's> Builder<'a, 's> {
     pub(crate) fn new(
-        scope: &'a ProjectionScope<'a>,
+        scope: &'a ProjectionScope<'s>,
         context: &'a ChatContext,
         cache: &'a mut ProjectionCache,
         eager_from: usize,
@@ -1394,6 +1588,7 @@ pub fn build_scope(
         &[],
         scope.live_side_question.as_deref(),
         scope.grouped_work && !scope.summary,
+        scope.coordinator,
     );
     let summary = scope.summary;
     let worked_turn = latest_worked_turn(&projection.items, scope.working);
@@ -1425,7 +1620,7 @@ pub fn build_scope(
         latest_reply,
     );
 
-    drop_hidden_rows(&mut items, &projection.hidden_rows);
+    drop_hidden_rows(&mut items, &projection, scope.coordinator);
     resolve_recipients(
         &mut items,
         scope.agent_fleet,
@@ -1450,40 +1645,20 @@ pub fn build_scope(
         .collect();
     let minimap = crate::extras::minimap::project_minimap_turns(&turns, &item_index);
     prune_cache(cache, scope, &used);
-    let page_answers = page_answers_in(crate::state::messages_of(scope.messages));
-    let mut answered_pages: Vec<String> = page_answers
-        .iter()
-        .map(|answers| answers.page_id.clone())
-        .collect();
-    if let Some(server_answered) = scope.server_answered_pages {
-        for id in server_answered {
-            if !answered_pages
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(id))
-            {
-                answered_pages.push(id.clone());
-            }
-        }
-    }
-    let askers = scope
-        .askers
-        .iter()
-        .cloned()
-        .map(|mut asker| {
-            let server_answered = asker.kind == crate::transcript::open_questions::AskerKind::Page
-                && scope
-                    .server_answered_pages
-                    .is_some_and(|ids| ids.contains(&asker.id.to_ascii_lowercase()));
-            asker.answered =
-                answered_pages.contains(&asker.id) || asker.answered_in_words() || server_answered;
-            asker
-        })
-        .collect();
+    let page_answers = scope
+        .page_answers
+        .get_or_init(|| page_answers_in(crate::state::messages_of(scope.messages)))
+        .clone();
+    let (answered_pages, askers) = scope.page_states(&page_answers);
+    let forms = scope
+        .question_forms
+        .get_or_init(|| question_forms(scope.messages))
+        .clone();
     Projection {
         items,
         final_ids: projection.final_ids,
         answered_pages,
-        question_forms: question_forms(scope.messages),
+        question_forms: forms,
         page_answers,
         askers,
         backfill,
@@ -1555,7 +1730,7 @@ pub(crate) fn item_index(items: &[TranscriptItem], first: usize) -> Vec<(String,
 /// The rows for `projection`'s render items (or its summary turns), the first of which is row
 /// `first` of the whole list; `latest_reply` is the whole list's newest summary turn with a reply.
 pub(crate) fn build_items(
-    builder: &mut Builder,
+    builder: &mut Builder<'_, '_>,
     projection: &TranscriptProjection,
     running_thinking: &crate::transcript::thinking_card::RunningThinking,
     first: usize,
@@ -1642,7 +1817,7 @@ fn hidden_live<'p>(
 ///
 /// CDXC:SessionChat 2026-11-09 WHY: the contributor of the chat look (sebastianarena) chose that Agent work Reduced and Quiet win over the Summary view's open running work (the 2026-10-13 decision on `summary_mode_turns`): under Reduced and Quiet the running turn's "Active work" starts shut and its newest row's calls start shut, and under Quiet its rows are hidden while the agent runs, as outside the Summary view (`grouped_work::hide_work`); what needs the user still shows at once (`grouped_work::keep_in_view_while_shut`). Default keeps the 2026-10-13 behaviour.
 fn turn_items(
-    builder: &mut Builder,
+    builder: &mut Builder<'_, '_>,
     projection: &TranscriptProjection,
     running_thinking: &crate::transcript::thinking_card::RunningThinking,
     first: usize,
@@ -2009,15 +2184,30 @@ fn turn_items(
     }
 }
 
-/// Takes the rows that keep their place in the turns but draw nothing out of the list.
-pub(crate) fn drop_hidden_rows(items: &mut Vec<TranscriptItem>, hidden: &[String]) {
+/// Takes the rows that keep their place in the turns but draw nothing out of the list: redone
+/// forms and, in a coordinator's chat, the prompts Ghostex typed for it (`internal_wake.rs`). Such
+/// a prompt still opens its turn, so the reply before it stays a reply of its own and the work
+/// gxserver holds under it still loads.
+pub(crate) fn drop_hidden_rows(
+    items: &mut Vec<TranscriptItem>,
+    projection: &TranscriptProjection,
+    coordinator: bool,
+) {
+    let prompts: std::collections::HashSet<&str> = projection
+        .normalized
+        .iter()
+        .filter(|row| coordinator && crate::transcript::internal_wake::is_system_prompt(row))
+        .map(|row| row.id.as_str())
+        .collect();
+    let mut hidden = prompts.clone();
+    hidden.extend(projection.hidden_rows.iter().map(String::as_str));
     if hidden.is_empty() {
         return;
     }
     let shown = |row: &Arc<Value>| {
         !row.get("id")
             .and_then(Value::as_str)
-            .is_some_and(|id| hidden.iter().any(|hidden| hidden == id))
+            .is_some_and(|id| hidden.contains(id))
     };
     items.retain(|item| match item {
         TranscriptItem::Message { message } => shown(message),
@@ -2026,12 +2216,29 @@ pub(crate) fn drop_hidden_rows(items: &mut Vec<TranscriptItem>, hidden: &[String
     for item in items.iter_mut() {
         match item {
             TranscriptItem::Summary {
+                user,
                 work,
                 outcome,
                 earlier_replies,
                 cards,
                 ..
             } => {
+                // Only the list's first turn can open with one (`turns::summary_mode_turns`), and
+                // its folds hang under the prompt: a quiet line stands in for the words.
+                if user["id"].as_str().is_some_and(|id| prompts.contains(id)) {
+                    *user = Arc::new(json!({
+                        "id": user["id"],
+                        "role": "user",
+                        "timestamp": user["timestamp"],
+                        "text": "",
+                        "copyText": "",
+                        "suppressed": {
+                            "kind": "inline",
+                            "label": "Ghostex checked in",
+                            "text": "",
+                        },
+                    }));
+                }
                 work.retain(shown);
                 outcome.retain(shown);
                 earlier_replies.retain(shown);

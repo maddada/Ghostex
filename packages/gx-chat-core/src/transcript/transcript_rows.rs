@@ -27,24 +27,33 @@ use crate::transcript::tool_rows::{
 use crate::transcript::tool_summary::{command_detail, format_tool_input, tool_description};
 use crate::transcript::work_summary::{failure_note, tool_duration_label};
 
+/// A command tool's command line, when the pair is one.
+fn tool_command(pair: &ToolPair<'_>) -> Option<String> {
+    pair.call_name()
+        .filter(|name| is_command_tool(name))
+        .and(pair.call_input())
+        .and_then(command_detail)
+}
+
 /// The arguments an open tool row shows: a command tool's command line, or the input as text.
 fn tool_input_text(pair: &ToolPair<'_>) -> String {
     match pair.call_input() {
-        Some(input) => pair
-            .call_name()
-            .filter(|name| is_command_tool(name))
-            .and_then(|_| command_detail(input))
-            .unwrap_or_else(|| format_tool_input(input)),
+        Some(input) => tool_command(pair).unwrap_or_else(|| format_tool_input(input)),
         None => String::new(),
     }
 }
 
-/// A tool's arguments and result as its open row shows them.
+/// A tool's arguments and result as its open row shows them. A command line is flagged so
+/// Broadcast mode masks it as a command (`screen_mask::COMMAND_INPUT_KEY`).
 pub fn tool_detail(pair: &ToolPair<'_>) -> Value {
-    json!({
+    let mut detail = json!({
         "input": clip_tool_body(&tool_input_text(pair)),
         "output": clip_tool_body(pair.result_output().unwrap_or_default()),
-    })
+    });
+    if tool_command(pair).is_some() {
+        detail[crate::transcript::screen_mask::COMMAND_INPUT_KEY] = true.into();
+    }
+    detail
 }
 
 /// What an open tool row's copy button puts on the clipboard: the tool's name, then its command

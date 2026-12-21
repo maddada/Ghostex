@@ -201,13 +201,13 @@ impl AgentsTab {
         let mut efforts = self
             .store
             .read(cx)
-            .value(super::default_effort::AGENT_DEFAULT_EFFORTS)
+            .value(super::default_model_picker::AGENT_DEFAULT_EFFORTS)
             .as_object()
             .cloned()
             .unwrap_or_default();
         if efforts.remove(&family).is_some() {
             self.save(
-                super::default_effort::AGENT_DEFAULT_EFFORTS,
+                super::default_model_picker::AGENT_DEFAULT_EFFORTS,
                 Value::Object(efforts),
                 cx,
             );
@@ -269,7 +269,12 @@ impl AgentsTab {
         self.refresh_hooks_after_switch(cx);
     }
 
-    fn set_default_model(&mut self, family: &str, model: String, cx: &mut Context<Self>) {
+    pub(super) fn set_default_model(
+        &mut self,
+        family: &str,
+        model: String,
+        cx: &mut Context<Self>,
+    ) {
         let mut map = self
             .store
             .read(cx)
@@ -511,9 +516,9 @@ impl AgentsTab {
                     RowSpec::new("Session mode").description(if family == "antigravity" {
                         // CDXC:AgentProviders 2026-11-27: Native Antigravity refuses agy older
                         // than 1.5.1 (server/src/acp/startup_error.rs), so its row says so.
-                        "Choose Native (faster, with live approvals; the default; needs Antigravity CLI 1.5.1 or newer) or Terminal-based (the agent's own app in a terminal, with instant switching between Chat and Terminal). Applies to new or resumed sessions."
+                        "Choose Native (best for most people, more stable; the default; needs Antigravity CLI 1.5.1 or newer) or Terminal-based (best if you prefer the terminal: the agent's own CLI, with all its options and instant switching between Chat and Terminal). Applies to new or resumed sessions."
                     } else {
-                        "Choose Native (faster, with live approvals; the default) or Terminal-based (the agent's own app in a terminal, with instant switching between Chat and Terminal). Applies to new or resumed sessions."
+                        "Choose Native (best for most people, more stable; the default) or Terminal-based (best if you prefer the terminal: the agent's own CLI, with all its options and instant switching between Chat and Terminal). Applies to new or resumed sessions."
                     }),
                     None,
                     control,
@@ -583,8 +588,33 @@ impl AgentsTab {
                             )
                             .map(|m| m.value.clone())
                             .unwrap_or_else(|| options[0].value.clone());
-                        let explicit_model = explicit.clone();
                         let current_model = explicit.or(remembered).unwrap_or(fallback);
+                        let picker_icon = agent.icon.as_deref().unwrap_or(&agent.agent_id);
+                        let current = cat_agent
+                            .models
+                            .iter()
+                            .find(|model| model.value == current_model);
+                        // An agent the new session's picker has a tab for picks its model and
+                        // effort there (default_model_picker.rs); any other keeps the list.
+                        if let Some(model) = current.filter(|_| {
+                            ghostex_gx_chat_core::menus::picker::model_picker::model_picker_provider(
+                                Some(picker_icon),
+                            )
+                            .is_some()
+                        }) {
+                            let row = self.default_model_picker_row(
+                                p,
+                                super::default_model_picker::DefaultModelRow {
+                                    agent_id: &agent_id,
+                                    icon: picker_icon,
+                                    family: &model_family,
+                                    model,
+                                    catalog: &catalog,
+                                },
+                                cx,
+                            );
+                            children.push(panel_child(row));
+                        } else {
                         let save_family = model_family.clone();
                         let select = settings_select(
                             self,
@@ -611,22 +641,6 @@ impl AgentsTab {
                             select,
                             cx,
                         )));
-                        // Its `↳ Default effort` row, only while a Default model is chosen
-                        // (default_effort.rs).
-                        if let Some(model) = explicit_model.as_deref().and_then(|value| {
-                            cat_agent.models.iter().find(|model| model.value == value)
-                        }) {
-                            if let Some(row) = self.default_effort_row(
-                                p,
-                                &agent_id,
-                                &model_family,
-                                model,
-                                &catalog,
-                                window,
-                                cx,
-                            ) {
-                                children.push(panel_child(row));
-                            }
                         }
                     }
                 }
@@ -637,12 +651,17 @@ impl AgentsTab {
                 let rows = self.claude_context_rows(p, window, cx);
                 children.extend(rows.into_iter().map(panel_child));
                 // Suggested prompts and Status line command (claude_context.rs `claude_chat_rows`).
-                children.push(group_title(p, "Chat"));
                 let rows = self.claude_chat_rows(p, window, cx);
-                children.extend(rows.into_iter().map(panel_child));
+                if !rows.is_empty() {
+                    children.push(group_title(p, "Chat"));
+                    children.extend(rows.into_iter().map(panel_child));
+                }
             }
             // Compact idle chats, for the agents Ghostex compacts itself (idle_compaction.rs).
-            if let Some(row) = super::idle_compaction::row_for(agent) {
+            // A Power User Flag since CDXC:Settings 2026-12-10 (claude_context.rs `panel_flag_hidden`).
+            if let Some(row) = super::idle_compaction::row_for(agent)
+                && !self.panel_flag_hidden(row.key, cx)
+            {
                 children.push(group_title(p, "Context"));
                 let rows = self.idle_compaction_rows(p, row, window, cx);
                 children.extend(rows.into_iter().map(panel_child));
@@ -673,6 +692,11 @@ impl AgentsTab {
             children.push(group_title(p, "Memory"));
             let rows = self.memory_rows(p, memory_agent, cx);
             children.extend(rows.into_iter().map(panel_child));
+        }
+        // The agent's skills in Agent Sync (skills.rs `render_skills_row`).
+        if let Some(row) = self.render_skills_row(p, agent, cx) {
+            children.push(group_title(p, "Skills"));
+            children.push(panel_child(row));
         }
         if let Some(controls) = self.render_cli_controls(p, cli_agent, window, cx) {
             children.push(group_title(p, "CLI"));

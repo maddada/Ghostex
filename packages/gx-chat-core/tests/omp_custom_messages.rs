@@ -176,7 +176,7 @@ fn ids(rows: &[ghostex_gx_chat_core::state::ChatRow]) -> Vec<&str> {
 
 /// The verbose transcript's items: `message:<id>` or `work:<opener>-><final or none>`.
 fn shape(messages: &[ChatMessage], working: bool) -> Vec<String> {
-    project_chat_transcript(&shared(messages), working, &[], None, false)
+    project_chat_transcript(&shared(messages), working, &[], None, false, false)
         .items
         .iter()
         .map(|item| match item {
@@ -194,7 +194,7 @@ fn shape(messages: &[ChatMessage], working: bool) -> Vec<String> {
 
 /// The work folded under the turn `opener` opened.
 fn folded(messages: &[ChatMessage], opener: &str) -> Vec<String> {
-    project_chat_transcript(&shared(messages), false, &[], None, false)
+    project_chat_transcript(&shared(messages), false, &[], None, false, false)
         .items
         .iter()
         .find_map(|item| match item {
@@ -579,7 +579,7 @@ fn an_omp_wake_up_after_the_reply_opens_its_own_turn() {
             messages[4].custom_message.as_ref().unwrap().custom_type
         );
         assert_eq!(
-            project_chat_transcript(&shared(&messages), false, &[], None, false).final_ids,
+            project_chat_transcript(&shared(&messages), false, &[], None, false, false).final_ids,
             ["a1", "a2"]
         );
         // The rows before the wake-up stay in the first turn's fold; the wake-up folds with its own.
@@ -644,7 +644,8 @@ fn summary_mode_keeps_the_reply_before_an_omp_wake_up() {
             T0 + 6 * MINUTE,
         ),
     ];
-    let turns = project_chat_transcript(&shared(&messages), false, &[], None, false).summary_turns;
+    let turns =
+        project_chat_transcript(&shared(&messages), false, &[], None, false, false).summary_turns;
     assert_eq!(turns.len(), 1, "a wake-up opens no summary turn of its own");
     assert_eq!(
         turns[0].final_message.as_ref().map(|row| row.id.as_str()),
@@ -1055,8 +1056,9 @@ fn without_custom_messages(rows: &[ChatMessage]) -> Vec<ChatMessage> {
     rows
 }
 
-/// The working card's "Worked for" line and the "Previous turn" fold stay with the prompt's turn
-/// through the wake-ups after it, timed from the prompt to the agent's newest reply, while each
+/// The working card's "Worked for" line and the fold without its time ("Worked" while the prompt is
+/// the chat's only one, "Previous turn" after) stay with the prompt's turn through the wake-ups
+/// after it, timed from the prompt to the agent's newest reply, while each
 /// wake-up keeps its own fold and time.
 #[test]
 fn omp_wake_ups_keep_the_worked_line_and_previous_turn_on_the_prompts_run() {
@@ -1074,13 +1076,13 @@ fn omp_wake_ups_keep_the_worked_line_and_previous_turn_on_the_prompts_run() {
     let phases: [(&[ChatMessage], &[(&str, &str)], &str); 3] = [
         (
             &run[..9],
-            &[("u1", "Previous turn"), ("j2", "Worked for 2s")],
+            &[("u1", "Worked"), ("j2", "Worked for 2s")],
             "Worked for 1m 3s",
         ),
         (
             &run,
             &[
-                ("u1", "Previous turn"),
+                ("u1", "Worked"),
                 ("j2", "Worked for 2s"),
                 ("v1", "Worked for 3s"),
             ],

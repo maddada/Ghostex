@@ -32,13 +32,20 @@ impl GhostexGpuiApp {
             _ => icon,
         };
         // CDXC:Coordinators 2026-11-25 WHY: the crown is what names a coordinator, and a user who did not know it could not tell the coordinator from its workers, so it says so in the sidebar's tooltip (a gold one says main coordinator, CDXC:Coordinators 2026-11-12), plus what a click does while it folds threads. Chief of Staff's crown and a clock keep their own meaning.
-        let crown_tooltip = (super::threads::is_coordinator(session)
-            && !session.is_chief
+        let is_coord = super::threads::is_coordinator(session);
+        let crown_tooltip = (((is_coord && !session.is_chief) || (!is_coord && fold.is_some()))
             && !(delayed || closing)
             && self.native_sidebar.pointer_inside
             && self.native_sidebar.menu.is_none()
             && !cx.has_active_drag())
         .then(|| {
+            if !is_coord {
+                return match fold {
+                    Some(true) => "Lead: click to show its workers".to_string(),
+                    Some(false) => "Lead: click to hide its workers".to_string(),
+                    None => "Lead".to_string(),
+                };
+            }
             let role = if super::threads::is_main_coordinator(session) {
                 "Main coordinator"
             } else {
@@ -82,7 +89,12 @@ impl GhostexGpuiApp {
                         })
                     })
                     .role(gpui::Role::Button)
-                    .aria_label(if collapsed { "Show threads" } else { "Hide threads" })
+                    .aria_label(match (is_coord, collapsed) {
+                        (true, true) => "Show threads",
+                        (true, false) => "Hide threads",
+                        (false, true) => "Show workers",
+                        (false, false) => "Hide workers",
+                    })
                     .cursor_pointer()
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |app, _, window, cx| {
@@ -148,54 +160,55 @@ impl GhostexGpuiApp {
                     .into_any_element(),
             );
         }
-        let queued = session.queued_prompt_count > 0;
         if session.has_composer_draft {
             // CDXC:Sessions 2026-09-21 DECISION:
             // User: the composer-draft dot is #B9D8FA in both themes (was white on dark, near-black on light).
             decorations.push(
                 div()
                     .absolute()
-                    .left(px((if queued { 19.0 } else { 15.0 }) * scale))
-                    .top(px((if queued { 4.5 } else { 8.5 }) * scale))
+                    .left(px(15.0 * scale))
+                    .top(px(8.5 * scale))
                     .size(px(6.0 * scale))
                     .rounded_full()
                     .bg(rgb(0xb9d8fa))
                     .into_any_element(),
             );
         }
-        if queued {
-            let failed = session
-                .details
-                .get("queuedPromptFailedCount")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                > 0;
-            decorations.push(
-                div()
-                    .absolute()
-                    .left(px(13.0 * scale))
-                    .top(px(6.5 * scale))
-                    .min_w(px(10.0 * scale))
-                    .h(px(10.0 * scale))
-                    .px(px(2.0 * scale))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(rgb(if failed { 0xff6b6b } else { 0xf6c945 }))
-                    .text_color(rgb(0x1d1704))
-                    .text_size(px(7.0 * scale))
-                    .font_weight(FontWeight::BOLD)
-                    .child(if session.queued_prompt_count > 99 {
-                        "99+".to_owned()
-                    } else {
-                        session.queued_prompt_count.to_string()
-                    })
-                    .into_any_element(),
-            );
-        }
         decorations
     }
+}
+
+// In the row's flex layout so the title gives up exactly the badge's width.
+pub(crate) fn queue_badge(session: &NativeSidebarSession, scale: f32) -> Option<AnyElement> {
+    let failed = session
+        .details
+        .get("queuedPromptFailedCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        > 0;
+    (session.queued_prompt_count > 0 || failed).then(|| {
+        div()
+            .flex_shrink_0()
+            .min_w(px(14.0 * scale))
+            .h(px(14.0 * scale))
+            .px(px(3.0 * scale))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(rgb(if failed { 0xff6b6b } else { 0xf6c945 }))
+            .text_color(rgb(0x1d1704))
+            .text_size(px(11.0 * scale))
+            .font_weight(FontWeight::BOLD)
+            .child(if session.queued_prompt_count == 0 {
+                "!".to_owned()
+            } else if session.queued_prompt_count > 99 {
+                "99+".to_owned()
+            } else {
+                session.queued_prompt_count.to_string()
+            })
+            .into_any_element()
+    })
 }
 
 pub(crate) fn selected_outline(appearance: &SidebarAppearance) -> AnyElement {
@@ -213,7 +226,7 @@ pub(crate) fn multi_selected_outline(scale: f32) -> AnyElement {
     div()
         .absolute()
         .inset_0()
-        .rounded(px(5.0 * scale))
+        .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
         .border_1()
         .border_color(rgb(0x2f8cff))
         .into_any_element()
@@ -227,13 +240,13 @@ fn outline(appearance: &SidebarAppearance, outline: gpui::Hsla) -> AnyElement {
         move |bounds, _, window, _| {
             window.paint_quad(gpui::quad(
                 bounds,
-                px(5.0 * scale),
+                px(super::appearance::SIDEBAR_ROW_RADIUS * scale),
                 gpui::transparent_black(),
                 px(1.0),
                 outline,
                 gpui::BorderStyle::Solid,
             ));
-            let inset = px(5.0 * scale);
+            let inset = px(super::appearance::SIDEBAR_ROW_RADIUS * scale);
             let line = gpui::Bounds {
                 origin: gpui::point(bounds.left() + inset, bounds.top() + px(1.0)),
                 size: gpui::size((bounds.size.width - inset * 2.0).max(px(0.0)), px(1.0)),

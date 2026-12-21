@@ -65,6 +65,7 @@ impl GhostexGpuiApp {
         crate::app::helpers::web_runtime::set_web_runtime_state(
             crate::app::helpers::web_runtime::WebRuntimeState::Running,
         );
+        self.show_windowless_switched_back_card(cx);
         if !cef::context_initialized() {
             if self.cef_context_initialization_waiting {
                 return;
@@ -154,6 +155,9 @@ impl GhostexGpuiApp {
         if let Some(tab_id) = self.browser_tab_window_visible_tab() {
             visible_tab_ids.insert(tab_id);
         }
+        // Broadcast mode hides the pages it covers, in the panel and in their own windows alike
+        // (app/broadcast_cover.rs).
+        visible_tab_ids.retain(|tab_id| !self.browser_tab_broadcast_covered(*tab_id));
 
         for (tab_id, surface) in &self.browser_surfaces {
             let surface_visible = visible_tab_ids.contains(tab_id);

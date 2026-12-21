@@ -28,14 +28,14 @@ pub(super) fn failed(message: String) -> DomainStateError {
 }
 
 /// gxserver's own origin on this computer, where Composio sends the browser back.
-fn redirect_base(state: &AppState) -> String {
+pub(super) fn redirect_base(state: &AppState) -> String {
     format!(
         "http://{}:{}",
         state.config.listeners.local.host, state.config.listeners.local.port
     )
 }
 
-fn composio_status(state: &AppState, workspace: &str) -> Value {
+pub(super) fn composio_status(state: &AppState, workspace: &str) -> Value {
     let signed_in = composio::signed_in(&state.paths, workspace);
     json!({
         "signedIn": signed_in,
@@ -46,7 +46,9 @@ fn composio_status(state: &AppState, workspace: &str) -> Value {
 }
 
 /// `/api/readConnectors`: every workspace's connectors (or the one `workspaceId` names), in the
-/// sidebar's order. Never waits on Composio.
+/// sidebar's order. Never waits on Composio unless asked: `recheckApps: "background"` (Settings
+/// opening Connectors) asks Composio again which apps are connected and announces a change,
+/// `recheckApps: "wait"` (`ghostex connectors status`) asks before answering.
 pub(crate) fn read_connectors(
     state: &AppState,
     params: &Map<String, Value>,
@@ -55,16 +57,30 @@ pub(crate) fn read_connectors(
         Some(_) => Some(workspace_param(state, params)?),
         None => None,
     };
+    let recheck = params.get("recheckApps").and_then(Value::as_str);
     let workspaces = connector_workspaces(&state.paths)?
         .into_iter()
         .filter(|workspace| only.as_deref().is_none_or(|only| only == workspace.id))
         .map(|workspace| {
+            let mut composio = None;
+            match recheck {
+                Some("background") => composio::recheck_connected_soon(&state.paths, &workspace.id),
+                Some("wait") if composio::signed_in(&state.paths, &workspace.id) => {
+                    if let Err(error) = composio::recheck_connected(&state.paths, &workspace.id) {
+                        let mut status = composio_status(state, &workspace.id);
+                        status["appsCheckFailed"] = json!(error);
+                        composio = Some(status);
+                    }
+                }
+                _ => {}
+            }
             json!({
                 "workspaceId": workspace.id,
                 "name": workspace.name,
-                "composio": composio_status(state, &workspace.id),
+                "composio": composio.unwrap_or_else(|| composio_status(state, &workspace.id)),
                 "rules": super::agent::connector_rules(state, &workspace.id),
                 "cli": super::cli::status(&state.paths, &workspace.id),
+                "servers": super::servers::servers_status(&state.paths, &workspace.id),
             })
         })
         .collect::<Vec<_>>();
@@ -73,6 +89,8 @@ pub(crate) fn read_connectors(
         "secretsSealedWith": crate::vault::vault_backend(&state.paths),
         "workspaces": workspaces,
         "executor": super::executor::status(&state.paths),
+        "serverCatalog": super::servers::catalog_json(),
+        "codexMcpFailures": super::codex_mcp::failures(&state.paths),
     }))
 }
 
@@ -127,6 +145,31 @@ pub(crate) fn connect_composio_app(
         "name": started.name,
         "alreadyConnected": started.already_connected,
         "url": started.url,
+    }))
+}
+
+/// `/api/disconnectComposioApp`: removes one app (`app`: a Composio toolkit slug such as
+/// `linear`) from the workspace's Composio account, leaving its sign-in and other apps alone.
+/// `wasConnected` is false when Composio had no account for it.
+pub(crate) fn disconnect_composio_app(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let workspace = workspace_param(state, params)?;
+    if !composio::signed_in(&state.paths, &workspace) {
+        return Err(failed(composio::NOT_CONNECTED.to_string()));
+    }
+    let app = params
+        .get("app")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let done = composio::disconnect(&state.paths, &workspace, app).map_err(failed)?;
+    Ok(json!({
+        "workspaceId": workspace,
+        "app": app.trim().to_lowercase(),
+        "name": done.name,
+        "wasConnected": done.was_connected,
+        "composio": composio_status(state, &workspace),
     }))
 }
 

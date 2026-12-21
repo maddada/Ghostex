@@ -43,6 +43,7 @@ impl ExtensionsTab {
         if let Some(error) = self.browser.error.clone() {
             children.push(super::sections::error_banner(p, error));
         }
+        children.extend(self.render_download_failure(p, cx));
         if let Some(extension) = self.browser.selected_installed().cloned() {
             children.push(self.render_installed_detail(p, &extension, window, cx));
         } else if let Some(entry) = self.browser.selected_store().cloned() {
@@ -380,11 +381,7 @@ impl ExtensionsTab {
                 .placements()
                 .into_iter()
                 .map(|placement| {
-                    let label = if placement == "chat-bar" {
-                        "Chat bar".to_string()
-                    } else {
-                        capitalize(&placement)
-                    };
+                    let label = capitalize(&placement);
                     (placement, label)
                 })
                 .collect();
@@ -551,7 +548,7 @@ impl ExtensionsTab {
             }
         } else if extension.is_terminal_pane() {
             format!(
-                "Open it from its header icon while pinned, Quick Access (Open {}), or Tools > Extensions in the sidebar's menu.",
+                "Open it from its header icon while pinned, Quick Access (Open {}), or Extensions in the rail's ⋯ menu.",
                 extension.title()
             )
         } else {
@@ -887,28 +884,30 @@ impl ExtensionsTab {
         };
         let mut main: Vec<AnyElement> = Vec::new();
         let urls = screenshot_urls(&self.browser, entry);
-        if !urls.is_empty() {
-            let mut shots: Vec<AnyElement> = Vec::new();
-            for url in &urls {
-                if let ScreenshotSlot::Ready(image, width, height) = self.screenshot(url, cx) {
-                    let shown_width = if height > 0.0 {
-                        176.0 * width / height
-                    } else {
-                        176.0
-                    };
-                    shots.push(
-                        img(image)
-                            .flex_shrink_0()
-                            .h(px(176.0))
-                            .w(px(shown_width))
-                            .rounded(px(MODAL_RADIUS_CONTROL))
-                            .border_1()
-                            .border_color(hsla(p.modal.hairline))
-                            .bg(hsla(p.modal.raised))
-                            .into_any_element(),
-                    );
-                }
+        let mut shots: Vec<AnyElement> = Vec::new();
+        for url in &urls {
+            if let ScreenshotSlot::Ready(image, width, height) = self.screenshot(url, cx) {
+                let shown_width = if height > 0.0 {
+                    176.0 * width / height
+                } else {
+                    176.0
+                };
+                shots.push(
+                    img(image)
+                        .flex_shrink_0()
+                        .h(px(176.0))
+                        .w(px(shown_width))
+                        .rounded(px(MODAL_RADIUS_CONTROL))
+                        .border_1()
+                        .border_color(hsla(p.modal.hairline))
+                        .bg(hsla(p.modal.raised))
+                        .into_any_element(),
+                );
             }
+        }
+        // Only screenshots that loaded are drawn: while none has (none listed, still loading, or
+        // every one failed) there is no strip at all, never an empty framed bar.
+        if !shots.is_empty() {
             let scroll = self.browser.screenshots_scroll.clone();
             main.push(
                 div()
@@ -977,6 +976,7 @@ impl ExtensionsTab {
                     .into_any_element(),
             );
         }
+        let blocked = self.install_needs_removed_browser(&name, cx);
         let install = {
             let name = name.clone();
             settings_sized_button(
@@ -987,13 +987,42 @@ impl ExtensionsTab {
                 None,
                 SizedButtonVariant::Outline,
                 SizedButtonSize::Sm,
-                installed_version.is_some() && !update_available,
+                (installed_version.is_some() && !update_available) || blocked,
                 None,
                 move |page: &mut Self, window, cx| page.open_consent(name.clone(), window, cx),
                 cx,
             )
         };
-        let aside = vec![
+        // The extension draws web views and the user uninstalled the built-in browser: one line
+        // why, and the button that installs the browser again (CDXC:CefRuntime 2026-12-08 in
+        // app/helpers/web_runtime_removed.rs).
+        let browser_needed = blocked.then(|| {
+            v_flex()
+                .w_full()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
+                        .text_color(hsla(p.muted))
+                        .child(ghostex_i18n::tr(super::data::NEEDS_BUILT_IN_BROWSER_REASON)),
+                )
+                .child(div().flex().child(settings_sized_button(
+                    p,
+                    "extension-store-install-browser",
+                    "Install built-in browser",
+                    Some("modals/settings/download.svg"),
+                    None,
+                    SizedButtonVariant::Outline,
+                    SizedButtonSize::Sm,
+                    false,
+                    None,
+                    |page: &mut Self, _window, cx| page.install_built_in_browser(cx),
+                    cx,
+                )))
+                .into_any_element()
+        });
+        let mut aside = vec![
             v_flex()
                 .w_full()
                 .gap(px(10.0))
@@ -1009,6 +1038,7 @@ impl ExtensionsTab {
             Self::permissions_section(p, &entry.permissions()),
             div().flex().child(install).into_any_element(),
         ];
+        aside.extend(browser_needed);
         let columns = self.detail_columns(main, aside, 24.0, window);
         v_flex()
             .w_full()
@@ -1245,6 +1275,7 @@ fn markdown_group(p: &SettingsPalette, content: AnyElement) -> AnyElement {
 /// `SessionChatMarkdown` of a README or changelog, on GPUI-Kit's Markdown `TextView`.
 fn markdown_view(p: &SettingsPalette, id: SharedString, markdown: String) -> AnyElement {
     TextView::markdown(id, markdown)
+        .on_link_secondary_click(crate::app::link_menu::text_view_link_menu())
         .w_full()
         .min_w_0()
         .selectable(true)

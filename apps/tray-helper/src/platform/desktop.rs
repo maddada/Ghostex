@@ -57,7 +57,7 @@ fn rows(entries: &[Entry], next_label: &mut usize) -> Vec<Row> {
         .iter()
         .map(|entry| match entry {
             Entry::Separator => Row::Separator(PredefinedMenuItem::separator()),
-            Entry::Label { text } => {
+            Entry::Label { text, .. } => {
                 *next_label += 1;
                 Row::Item(MenuItem::with_id(
                     format!("label:{next_label}"),
@@ -66,7 +66,7 @@ fn rows(entries: &[Entry], next_label: &mut usize) -> Vec<Row> {
                     None,
                 ))
             }
-            Entry::Item { text, action } => {
+            Entry::Item { text, action, .. } => {
                 Row::Item(MenuItem::with_id(action.as_str(), text, true, None))
             }
             Entry::Check {
@@ -80,7 +80,7 @@ fn rows(entries: &[Entry], next_label: &mut usize) -> Vec<Row> {
                 *checked,
                 None,
             )),
-            Entry::Submenu { text, entries } => {
+            Entry::Submenu { text, entries, .. } => {
                 let submenu = Submenu::new(text, true);
                 for row in rows(entries, next_label) {
                     let _ = submenu.append(row.item());
@@ -113,17 +113,25 @@ fn icon_for(_snapshot: &Snapshot) -> Option<Icon> {
 /// The number beside the flower, in the menu bar's text (the user's pick for macOS).
 #[cfg(target_os = "macos")]
 fn title_for(snapshot: &Snapshot) -> Option<String> {
-    (snapshot.working > 0).then(|| snapshot.working.to_string())
+    // The icon is a template image in the menu bar's colour, so Broadcast mode shows as a dot in
+    // the title beside it.
+    match (snapshot.broadcast_mode, snapshot.working) {
+        (false, 0) => None,
+        (false, working) => Some(working.to_string()),
+        (true, 0) => Some("●".to_string()),
+        (true, working) => Some(format!("● {working}")),
+    }
 }
 
 /// The badge on the flower (the user's pick for Windows), drawn at the taskbar's icon size.
 #[cfg(target_os = "windows")]
 fn icon_for(snapshot: &Snapshot) -> Option<Icon> {
-    tray_image(icon::flower_with_badge(
-        windows::icon_size(),
-        windows::ink(),
-        snapshot.working,
-    ))
+    let flower = icon::flower_with_badge(windows::icon_size(), windows::ink(), snapshot.working);
+    tray_image(if snapshot.broadcast_mode {
+        icon::with_broadcast_dot(flower)
+    } else {
+        flower
+    })
 }
 
 /// CDXC:Tray 2026-12-06 WHY: the user saw the Windows menu close by itself while they read it.
@@ -214,6 +222,8 @@ pub fn run(hello: Hello, quit: mpsc::Receiver<()>) -> Result<(), String> {
         use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS as _};
         // A menu bar item only: no Dock icon, no app menu.
         event_loop.set_activation_policy(ActivationPolicy::Accessory);
+        // CDXC:Tray 2026-12-10 WHY: tao activates an app ignoring other apps when it launches by default, so the helper gxserver starts on a fresh install took the foreground from the Ghostex window the user had just opened; Ghostex then held first-run onboarding "until the user comes back" and setup never appeared until they clicked the window (2nd-MacBook fresh-install smoke). A menu bar item never needs to be the active app.
+        event_loop.set_activate_ignoring_other_apps(false);
     }
 
     let menu_proxy = event_loop.create_proxy();

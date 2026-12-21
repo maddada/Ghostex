@@ -3,6 +3,9 @@
 //!
 //! CDXC:RemoteMachines 2026-11-08 DECISION:
 //! User, on the red "Couldn't reach Ghostex. It may be restarting." line a chat showed while its computer (a Windows PC) was simply switched off: "this notice ... sucks". Picked on the offline-notice page: the card above the chat box names the computer, "Windows PC is offline · last seen 2h ago" (Q1830 "offline", Q1831 "card", with the "Worked for …" bar below the card: "pls swap the placement of the working bar and this new card"); Retry is its only action (Q1835); a message sent meanwhile is held and goes out by itself when the computer is back (Q1832 "hold"), held on this computer's gxserver (Q1833) for at most 24 hours, then back to the box with a note (Q1834); a send that gets no answer for 10 s checks the computer at once instead of spinning until the link drops (Q1838 "check fast"); the phone does the same in this release (Q1839). The old "Couldn't reach Ghostex" words stay only for this computer's own Ghostex restarting. Since 2026-11-20 the card is a row of the dock above the chat box, the one bar there (CDXC:SessionChat 2026-11-20 in extras/dock_stack.rs); its words, last seen and Retry are the same.
+//!
+//! CDXC:RemoteMachines 2026-12-17 DECISION:
+//! User, on the "m7-arch is offline" card a Windows PC showed while only its own Tailscale was off: "it's wrong. actually just tailscale wasnt running on my windows machine so it couldn't access arch machine. pls fix this". This computer only knows it can't reach the other one, not why (switched off, asleep, or no route because Tailscale or a VPN is down on either side), so the card says "Can't reach m7-arch" and tells what to check, instead of "is offline", which blamed the other computer. Supersedes the "is offline" title of Q1830; the card, last seen, Retry and the hold are unchanged.
 //! SEE-ALSO: server/src/connected_computers/held_sends.rs (the hold itself), apps/desktop/src/app/gx_chat/computer.rs (the desktop host's half), apps/mobile/app/src/chat/rust/computer.ts (the phone's).
 
 use ghostex_gx_protocol::StartupDelivery;
@@ -32,8 +35,16 @@ pub struct SessionComputer {
     pub name: String,
     /// The session runs on another computer, not this one's own gxserver.
     pub remote: bool,
+    /// A computer link can read chats and projects but not the full session details.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub session_only: bool,
     /// The app can't reach it now.
     pub offline: bool,
+    /// The link to it failed for a reason that is not the network (a refused sign-in, a pairing
+    /// to redo, an install waiting for approval), which the app names where the computer is
+    /// listed: the card then leaves out its network hint. Hosts that do not tell leave it off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub setup_problem: bool,
     /// When this app was last connected to it, epoch milliseconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_seen_ms: Option<f64>,
@@ -126,7 +137,7 @@ fn ago(now_ms: f64, then_ms: f64) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComputerNotice {
-    /// "Windows PC is offline", or "Windows PC isn't answering" while it is being checked.
+    /// "Can't reach Windows PC", or "Windows PC isn't answering" while it is being checked.
     pub title: String,
     /// "last seen 2h ago", or "checking…".
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -134,7 +145,14 @@ pub struct ComputerNotice {
     /// It is being checked: the renderer draws a spinner instead of Retry.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub checking: bool,
+    /// What to check while it can't be reached, shown when the row is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
+
+/// What to check while another computer can't be reached: this computer can't tell a computer
+/// that is off from a network path that is down (CDXC:RemoteMachines 2026-12-17 above).
+pub const UNREACHABLE_HINT: &str = "Check that both computers are on and online, and that Tailscale or your VPN is running on both if you use one.";
 
 /// The card, while the session's computer is offline or a message to it got no answer.
 pub fn notice(state: &ChatState, context: &ChatContext) -> Option<ComputerNotice> {
@@ -142,11 +160,16 @@ pub fn notice(state: &ChatState, context: &ChatContext) -> Option<ComputerNotice
     let name = name(state);
     if computer.offline {
         return Some(ComputerNotice {
-            title: format!("{name} is offline"),
+            title: if computer.setup_problem {
+                format!("Can't connect to {name}")
+            } else {
+                format!("Can't reach {name}")
+            },
             detail: computer
                 .last_seen_ms
                 .map(|seen| format!("last seen {}", ago(context.now_ms, seen))),
             checking: false,
+            hint: (!computer.setup_problem).then(|| UNREACHABLE_HINT.to_string()),
         });
     }
     state
@@ -157,6 +180,7 @@ pub fn notice(state: &ChatState, context: &ChatContext) -> Option<ComputerNotice
             title: format!("{name} isn't answering"),
             detail: Some("checking\u{2026}".to_string()),
             checking: true,
+            hint: None,
         })
 }
 

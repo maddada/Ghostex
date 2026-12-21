@@ -317,6 +317,80 @@ pub fn feature_used(feature: &'static str, action: &'static str, client: Option<
     }
 }
 
+/// `coordinator.started`: a coordinator was created or promoted on `version` (coordinators/versions.rs).
+pub fn coordinator_started(version: String, agent: &'static str, model: &'static str) {
+    note_active_usage();
+    capture(
+        taxonomy::EVENT_COORDINATOR_STARTED,
+        &[
+            ("version", PropertyValue::Version(version)),
+            ("agent", PropertyValue::Enum(agent)),
+            ("model", PropertyValue::Enum(model)),
+        ],
+    );
+}
+
+/// `coordinator.upgraded`: a coordinator moved from one version to another, `kind` `minor` (the
+/// "What changed" note) or `major` (Upgrade to v2).
+pub fn coordinator_upgraded(
+    from: String,
+    to: String,
+    kind: &'static str,
+    agent: &'static str,
+    model: &'static str,
+) {
+    capture(
+        taxonomy::EVENT_COORDINATOR_UPGRADED,
+        &[
+            ("from_version", PropertyValue::Version(from)),
+            ("to_version", PropertyValue::Version(to)),
+            ("kind", PropertyValue::Enum(kind)),
+            ("agent", PropertyValue::Enum(agent)),
+            ("model", PropertyValue::Enum(model)),
+        ],
+    );
+}
+
+/// One open coordinator as the daily `coordinator.daily` reports it.
+#[derive(Clone, Debug)]
+pub struct CoordinatorDaily {
+    pub version: String,
+    pub agent: &'static str,
+    pub model: &'static str,
+    pub thread_count: usize,
+    pub open_thread_count: usize,
+}
+
+/// `coordinator.daily`: one event per open coordinator, sent in the daily heartbeat pass.
+pub fn coordinator_daily(coordinator: &CoordinatorDaily) {
+    capture(
+        taxonomy::EVENT_COORDINATOR_DAILY,
+        &coordinator_daily_properties(coordinator),
+    );
+}
+
+/// The properties of one `coordinator.daily` (also shown by `/api/telemetryPreview`).
+pub fn coordinator_daily_properties(
+    coordinator: &CoordinatorDaily,
+) -> Vec<(&'static str, PropertyValue)> {
+    vec![
+        (
+            "version",
+            PropertyValue::Version(coordinator.version.clone()),
+        ),
+        ("agent", PropertyValue::Enum(coordinator.agent)),
+        ("model", PropertyValue::Enum(coordinator.model)),
+        (
+            "thread_count",
+            PropertyValue::Number(coordinator.thread_count as f64),
+        ),
+        (
+            "open_thread_count",
+            PropertyValue::Number(coordinator.open_thread_count as f64),
+        ),
+    ]
+}
+
 /// The `feature.used` client a request came from: the desktop (owner), a paired
 /// phone (device), or the `ghostex` CLI and agents (session token).
 pub fn feature_client_for(caller: &crate::security::Principal) -> Option<&'static str> {
@@ -471,30 +545,88 @@ pub fn extension_toggled(extension: ExtensionRef, kind: &'static str, enabled: b
 /*
 CDXC:Telemetry 2026-11-20:
 A message went to an agent with Boosts on it. Ghostex's own Boosts are named by
-their id (gx-chat-core `extras::boosts::BOOSTS`, re-checked by the taxonomy);
-the user's own Boosts are only counted, so their label and prompt never leave.
+their id (gx-chat-core `extras::boosts::BOOSTS`, re-checked by the taxonomy).
 Sent beside `prompt.sent`, on the same success path, with the same agent and
 source.
+
+CDXC:Telemetry 2026-12-19:
+User: "lets please add stats to post hog about boost usage so we can tell which
+are being used. i wanna remove ones that aren't needed later." and before merge:
+"dont log custom boost usage pls at all only ours".
+Only Ghostex's built-in Boosts emit usage events: a user-created Boost sends no
+PostHog event at all (not even `"custom"` or a count). Alongside `boosts.used`
+(per-message list of built-in Boosts, kept for backward compatibility), emit one
+`boost.used` event per distinct built-in Boost so PostHog Trends can rank every
+built-in Boost directly by `boost` or `category` without HogQL array joins.
 */
-pub fn boosts_used(
+pub(super) fn boost_category(id: &str) -> Option<&'static str> {
+    match ghostex_gx_chat_core::extras::boosts::boost(id).map(|boost| boost.category) {
+        Some("show") => Some("show"),
+        Some("do") => Some("actions"),
+        Some("work") => Some("work"),
+        _ => None,
+    }
+}
+
+/// Deferred Boost usage payload handed to async/spawned delivery paths so events fire only when
+/// prompt dispatch actually succeeds (never on launch acceptance alone). Built-in Boosts only.
+#[derive(Clone, Debug)]
+pub struct BoostUsage {
+    pub session: Value,
+    pub source: &'static str,
+    pub built_in: Vec<&'static str>,
+}
+
+impl BoostUsage {
+    pub fn record(self) {
+        boosts_used(&self.session, self.source, self.built_in);
+    }
+}
+
+pub(super) fn boost_usage_events(
     session: &Value,
     source: &'static str,
-    built_in: Vec<&'static str>,
-    custom_count: usize,
-) {
-    if built_in.is_empty() && custom_count == 0 {
+    built_in: &[&'static str],
+) -> Vec<(&'static str, Vec<(&'static str, PropertyValue)>)> {
+    let resolved: Vec<(&'static str, &'static str)> = built_in
+        .iter()
+        .filter_map(|id| {
+            let boost = ghostex_gx_chat_core::extras::boosts::boost(id)?;
+            let category = boost_category(boost.id)?;
+            Some((boost.id, category))
+        })
+        .collect();
+    if resolved.is_empty() {
+        return Vec::new();
+    }
+    let agent = session_agent_id(session);
+    let mut events = Vec::with_capacity(resolved.len() + 1);
+    for (id, category) in &resolved {
+        let mut per_boost = agent_properties(agent);
+        per_boost.push(("source", PropertyValue::Enum(source)));
+        per_boost.push(("boost", PropertyValue::Enum(id)));
+        per_boost.push(("category", PropertyValue::Enum(category)));
+        events.push((taxonomy::EVENT_BOOST_USED, per_boost));
+    }
+    let mut summary = agent_properties(agent);
+    summary.push(("source", PropertyValue::Enum(source)));
+    summary.push((
+        "boosts",
+        PropertyValue::EnumList(resolved.into_iter().map(|(id, _)| id).collect()),
+    ));
+    events.push((taxonomy::EVENT_BOOSTS_USED, summary));
+    events
+}
+
+pub fn boosts_used(session: &Value, source: &'static str, built_in: Vec<&'static str>) {
+    let events = boost_usage_events(session, source, &built_in);
+    if events.is_empty() {
         return;
     }
     note_active_usage();
-    let mut properties = agent_properties(session_agent_id(session));
-    properties.push(("source", PropertyValue::Enum(source)));
-    // A range, not the number, and no raw total beside it that would give the number back.
-    properties.push((
-        "custom_boost_count",
-        PropertyValue::Enum(taxonomy::count_bucket(custom_count)),
-    ));
-    properties.push(("boosts", PropertyValue::EnumList(built_in)));
-    capture(taxonomy::EVENT_BOOSTS_USED, &properties);
+    for (event, properties) in events {
+        capture(event, &properties);
+    }
 }
 
 /// The sidebar's layout changed (Settings), forwarded from
@@ -612,12 +744,15 @@ pub fn session_mode_state_throttled(
 }
 
 /// One Terminal <-> Native switch (live session switch or Settings mode toggle). Also accumulates
-/// into the daily rollup counter when analytics are enabled.
+/// into the daily rollup counter when analytics are enabled. `chat_state` (one of
+/// `taxonomy::SESSION_MODE_CHAT_STATES`) is what the Native chat was doing when it was switched
+/// away from; `None` leaves the property out.
 pub fn session_mode_switched(
     agent: &'static str,
     direction: &'static str,
     source: &'static str,
     client: &'static str,
+    chat_state: Option<&'static str>,
 ) {
     let Some(telemetry) = super::queue::handle() else {
         return;
@@ -627,15 +762,16 @@ pub fn session_mode_switched(
     }
     note_active_usage();
     super::state::record_pending_switch(direction, source);
-    capture(
-        taxonomy::EVENT_SESSION_MODE_SWITCHED,
-        &[
-            ("agent", PropertyValue::Enum(agent)),
-            ("direction", PropertyValue::Enum(direction)),
-            ("source", PropertyValue::Enum(source)),
-            ("client", PropertyValue::Enum(client)),
-        ],
-    );
+    let mut properties = vec![
+        ("agent", PropertyValue::Enum(agent)),
+        ("direction", PropertyValue::Enum(direction)),
+        ("source", PropertyValue::Enum(source)),
+        ("client", PropertyValue::Enum(client)),
+    ];
+    if let Some(chat_state) = chat_state {
+        properties.push(("chat_state", PropertyValue::Enum(chat_state)));
+    }
+    capture(taxonomy::EVENT_SESSION_MODE_SWITCHED, &properties);
 }
 
 /// Live (running) sessions across Native-capable families, split by Native vs Terminal mode.

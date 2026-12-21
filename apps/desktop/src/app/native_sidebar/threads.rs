@@ -419,6 +419,18 @@ pub(crate) fn worktree_branch_label(session: &NativeSidebarSession) -> Option<St
         .map(str::to_owned)
 }
 
+/// The project a coordinator's thread runs in, when the list draws it under a coordinator of
+/// another project (gx-core `sidebar_view/thread_fold.rs`, `threadProject` in the row's details).
+pub(crate) fn thread_project_label(session: &NativeSidebarSession) -> Option<String> {
+    session
+        .details
+        .get("threadProject")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|project| !project.is_empty())
+        .map(str::to_owned)
+}
+
 /// The worktree's branch on its own muted line under the title, so the row stays recognisable
 /// among the project's own without taking the title's width.
 ///
@@ -428,12 +440,25 @@ pub(crate) fn worktree_branch_label(session: &NativeSidebarSession) -> Option<St
 /// The line sits under the title text like the links line (link_chips.rs) and comes before it; the
 /// phone's SessionRow.tsx does the same. This supersedes the branch badge after the title (up to
 /// 110px) of 2026-11-06.
+///
+/// A thread drawn under a coordinator of another project names that project on this line instead,
+/// with a folder icon, then its worktree's branch when it has one (`thread_project_label`).
 pub(crate) fn worktree_branch_line(
     session: &NativeSidebarSession,
     indent: f32,
     appearance: &SidebarAppearance,
 ) -> Option<AnyElement> {
-    let label = worktree_branch_label(session)?;
+    let branch = worktree_branch_label(session);
+    let (icon, label) = match thread_project_label(session) {
+        Some(project) => (
+            "titlebar/folder.svg",
+            match branch {
+                Some(branch) => format!("{project} · {branch}"),
+                None => project,
+            },
+        ),
+        None => ("titlebar/git-branch.svg", branch?),
+    };
     let scale = appearance.scale;
     Some(
         h_flex()
@@ -447,7 +472,7 @@ pub(crate) fn worktree_branch_line(
             .pr(px(6.0 * scale))
             .gap(px(4.0 * scale))
             .child(div().flex_shrink_0().child(titlebar_svg_icon(
-                "titlebar/git-branch.svg",
+                icon,
                 11.0 * scale,
                 appearance.muted,
             )))
@@ -457,7 +482,7 @@ pub(crate) fn worktree_branch_line(
                     .truncate()
                     .text_size(px(11.5 * scale))
                     .text_color(appearance.muted)
-                    .child(label),
+                    .child(crate::app::screenshot_mode::masked_string(label)),
             )
             .into_any_element(),
     )
@@ -596,7 +621,7 @@ impl GhostexGpuiApp {
             ))
             .flex()
             .items_center()
-            .rounded(px(5.0 * scale))
+            .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
             .text_size(px(11.5 * scale))
             .text_color(appearance.muted)
             .cursor_pointer()

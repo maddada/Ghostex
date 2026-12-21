@@ -365,7 +365,7 @@ impl GpuiRenameWorktreeModalWindow {
                     .text_size(px(12.0))
                     .line_height(px(17.4))
                     .text_color(hsla(lp.text(0.94)))
-                    .child(code),
+                    .child(crate::app::screenshot_mode::masked_string(code)),
             )
             .into_any_element()
     }
@@ -468,7 +468,7 @@ impl GpuiRenameWorktreeModalWindow {
             } else {
                 lp.text(0.84)
             }))
-            .child(text)
+            .child(crate::app::screenshot_mode::masked_string(text))
             .into_any_element()
     }
 
@@ -500,9 +500,8 @@ impl GpuiRenameWorktreeModalWindow {
                     .line_height(px(17.14))
                     .text_color(hsla(css_fade(lp.muted, 0.92)))
                     // The worktree's folder opens in Files (CDXC:PathLinks 2026-11-08).
-                    .child(path_link(
+                    .child(path_link_text(
                         "rename-worktree-current-path",
-                        self.draft.current_path.clone(),
                         self.draft.current_path.clone(),
                     )),
             )
@@ -552,15 +551,15 @@ impl Render for GpuiRenameWorktreeModalWindow {
             Some(branch) => format!("{} · {branch}", self.draft.worktree_name),
             None => self.draft.worktree_name.clone(),
         };
-        // `DialogTitle.text-xl` (20px with Tailwind's 28px line height, since tailwind-merge drops
-        // `leading-none` for `text-xl`, at the skin's 500) over `.worktree-rename-modal-subject`, 4px apart.
+        // The dialogs' title size (`UI_TEXT_TITLE`, CDXC:DesignSystem 2026-12-09) at the skin's 500
+        // over `.worktree-rename-modal-subject`, 4px apart.
         let header = v_flex()
             .min_w_0()
             .gap(px(4.0))
             .child(
                 div()
-                    .text_size(px(20.0))
-                    .line_height(px(28.0))
+                    .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TITLE))
+                    .line_height(px(19.5))
                     .font_weight(FontWeight::MEDIUM)
                     .child(TITLE),
             )
@@ -573,7 +572,7 @@ impl Render for GpuiRenameWorktreeModalWindow {
                     .text_size(px(13.0))
                     .line_height(px(20.15))
                     .text_color(hsla(lp.text(0.78)))
-                    .child(subject),
+                    .child(crate::app::screenshot_mode::masked_string(subject)),
             );
         let body = self.render_body(&preview, window, cx);
         let footer = self.render_footer(&preview, cx);

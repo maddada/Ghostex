@@ -173,7 +173,7 @@ impl NativeChatView {
             .h(px(ROW_HEIGHT * s))
             .text_size(px(13.0 * s))
             .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
             })
             .child(
                 div()

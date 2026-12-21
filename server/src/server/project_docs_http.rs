@@ -36,41 +36,35 @@ pub(super) async fn handle(
             crate::protocol::rpc_success(request_id, answer),
         );
     }
-    // A text file or picture the session's chat linked to, outside the project (CDXC:Docs
-    // 2026-11-07 and 2026-11-11 in server/src/project_docs/chat_file.rs): opened only when that
-    // chat names it.
-    if let Some(request) = read_domain_rpc_params(&body_json)
+    // A text file or picture outside the project, opened read-only from a chat link (CDXC:Docs
+    // 2026-12-10 in server/src/project_docs/chat_file.rs): any path, no "the chat names it" check.
+    if let Some(mut request) = read_domain_rpc_params(&body_json)
         .ok()
         .and_then(|params| project_docs::chat_file_request(&params))
     {
-        // A refused path (a network share) is answered without asking the chat or the disk, and
-        // only the Files view's frequent `stat` may use a remembered answer.
-        let remembered = request.action == "stat";
-        let names = |path: String| {
-            let state = state.clone();
-            let (project_id, session_id) = (request.project_id.clone(), request.session_id.clone());
-            async move {
-                crate::session_files_links::session_names_file(
-                    &state,
-                    &project_id,
-                    &session_id,
-                    &path,
-                    remembered,
-                )
-                .await
-            }
-        };
-        let named = request.refused.is_none() && names(request.path.clone()).await && {
-            // A file that is itself a link counts only when the chat names its target too.
-            let path = request.path.clone();
-            match tokio::task::spawn_blocking(move || project_docs::linked_target(&path)).await {
-                Ok(Some(target)) => names(target).await,
-                Ok(None) => true,
-                Err(_) => false,
-            }
-        };
+        let task_state = state.clone();
         let answer = tokio::task::spawn_blocking(move || {
-            project_docs::run_chat_file_action(&request, named)
+            // The project's folder, where a missing file is looked for by its names (GitHub #1583).
+            if request.refused.is_none() {
+                request.project_root = open_gxserver_database(&task_state.paths)
+                    .ok()
+                    .and_then(|db| {
+                        DomainRepository::new(&db, task_state.metadata.server_id.as_str())
+                            .get_project(&request.project_id)
+                            .ok()
+                            .flatten()
+                    })
+                    .and_then(|project| {
+                        project
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|path| !path.is_empty())
+                            .map(std::path::PathBuf::from)
+                    });
+            }
+            let allowed = request.refused.is_none();
+            project_docs::run_chat_file_action(&request, allowed)
         })
         .await;
         return match answer {
@@ -101,7 +95,7 @@ pub(super) async fn handle(
     let task_request_id = request_id.clone();
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        handle_domain_http(
+        handle_domain_http_blocking(
             &task_state,
             task_path,
             task_request_id,
@@ -170,7 +164,8 @@ async fn browser_link(
     let project_path = {
         let state = state.clone();
         let project_id = request.project_id.clone();
-        tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let session_id = request.session_id.clone();
+        tokio::task::spawn_blocking(move || -> Result<(String, Option<String>), String> {
             let db = open_gxserver_database(&state.paths)
                 .map_err(|error| format!("SQLite gxserver state error: {error}"))?;
             let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -179,12 +174,24 @@ async fn browser_link(
                 .ok()
                 .flatten()
                 .ok_or_else(|| format!("Project {project_id} does not exist."))?;
+            // The session's working folder, which a relative link is also read against.
+            let working_directory = (!session_id.is_empty())
+                .then(|| {
+                    repository
+                        .get_session(&project_id, &session_id)
+                        .ok()
+                        .flatten()
+                })
+                .flatten()
+                .and_then(|session| {
+                    crate::session_git_status::effective_session_git_cwd(&session, Some(&project))
+                });
             project
                 .get("path")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|path| !path.is_empty())
-                .map(str::to_string)
+                .map(|path| (path.to_string(), working_directory))
                 .ok_or_else(|| "Project has no filesystem path.".to_string())
         })
         .await
@@ -192,8 +199,16 @@ async fn browser_link(
     };
     let path = request.path.clone();
     let target = match project_path {
-        Ok(project_path) => tokio::task::spawn_blocking(move || {
-            project_docs::browser_link_target(&project_path, &path)
+        Ok((project_path, working_directory)) => tokio::task::spawn_blocking(move || {
+            let target = project_docs::browser_link_target(
+                &project_path,
+                working_directory.as_deref(),
+                &path,
+            );
+            if let Err(error) = &target {
+                log_file_link_not_opened(&project_path, working_directory.as_deref(), &path, error);
+            }
+            target
         })
         .await
         .unwrap_or_else(|error| Err(error.to_string())),
@@ -227,6 +242,39 @@ async fn browser_link(
         _ => false,
     };
     project_docs::browser_link_answer(request, target, named)
+}
+
+/// One warning line for a browser link that was refused, saying why without naming folders
+/// (`link_check_details`, CDXC:SessionChat 2026-12-11 in packages/paths/src/chat_link.rs).
+fn log_file_link_not_opened(
+    project_path: &str,
+    working_directory: Option<&str>,
+    path: &str,
+    error: &str,
+) {
+    let asked = project_docs::expanded_chat_file_path(path);
+    let tried: Vec<std::path::PathBuf> = if asked.is_absolute() {
+        vec![asked]
+    } else {
+        std::iter::once(project_path)
+            .chain(working_directory)
+            .map(|base| std::path::Path::new(base).join(path))
+            .collect()
+    };
+    static LOGGER: OnceLock<crate::logging::GxserverLogger> = OnceLock::new();
+    let logger = LOGGER.get_or_init(|| {
+        crate::logging::GxserverLogger::new(crate::paths::get_gxserver_paths(None))
+    });
+    let _ = logger.log(crate::logging::GxserverLogInput {
+        level: crate::logging::LogLevel::Warn,
+        event: "sessionChat.fileLinkNotOpened".to_string(),
+        server_id: None,
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: Some(error.to_string()),
+        details: Some(ghostex_paths::chat_link::link_check_details(path, &tried)),
+    });
 }
 
 /// The `openPage` answer: `{id, path, title, answerable}` for a Ghostex page file, `null` for any

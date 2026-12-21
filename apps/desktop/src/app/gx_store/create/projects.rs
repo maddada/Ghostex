@@ -112,7 +112,7 @@ impl GhostexGpuiApp {
                     this.gx_store_create_toast(
                         "warning",
                         "Remote project removal failed",
-                        Some("The remote gxserver could not remove that project."),
+                        Some("The project wasn't removed from that computer. Try again."),
                         cx,
                     );
                 });

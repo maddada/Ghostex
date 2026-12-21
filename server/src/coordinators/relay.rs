@@ -18,7 +18,7 @@ use serde_json::{json, Map, Value};
 
 use super::records::SessionKey;
 use crate::agents::session_chat_prompt_setting;
-use crate::connectors::{connector_card_outcome, ConnectorCardAnswer, CONNECTOR_CARD_LABELS};
+use crate::connectors::{connector_card_labels, connector_card_outcome, ConnectorCardAnswer};
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 use crate::session_chat_interactive::{
@@ -45,7 +45,7 @@ const AUDIT_FILE: &str = "coordinator-relayed-answers.json";
 /// Trust and Remember; since 2026-12-05 also an account wait's choices, a sign-in's or an exited
 /// agent's restart, and a key for a screen Ghostex cannot read row by row. Each goes through the
 /// same checks as on the thread's own card (answer_http.rs), with the caller who clicked.
-const RELAYED_KINDS: [&str; 13] = [
+const RELAYED_KINDS: [&str; 14] = [
     "question",
     "approval",
     "terminalChoice",
@@ -59,6 +59,9 @@ const RELAYED_KINDS: [&str; 13] = [
     "accountTurnOn",
     "restartAgent",
     "terminalKey",
+    // Switch to the other agent (`switch_agent_offer`): stops the wait like Stop, then asks the
+    // coordinator to carry the work on (session_chat_send/answer_http.rs).
+    "switchAgent",
 ];
 
 /// The answers that leave the card open: a key pressed on a screen Ghostex cannot read (the next
@@ -188,7 +191,7 @@ pub fn relay_card(session: &Value) -> Option<Value> {
         }
     }
     if kind == "connector" {
-        card["labels"] = json!(CONNECTOR_CARD_LABELS);
+        card["labels"] = json!(stored.as_ref().map(connector_card_labels));
     }
     // The thread's Switch account opens its own chat's account panel, which the coordinator's
     // chat cannot aim at another session: its card lists the other saved accounts instead, each
@@ -208,6 +211,11 @@ pub fn relay_card(session: &Value) -> Option<Value> {
                 .collect();
             if !others.is_empty() {
                 card["switchTo"] = Value::Array(others);
+            }
+            if kind == "account" {
+                if let Some(offer) = switch_agent_offer(provider) {
+                    card["switchAgent"] = offer;
+                }
             }
         }
         // A sign-in whose card only opens the terminal ("Finish signing in") and offers no other
@@ -236,6 +244,52 @@ pub fn relay_card(session: &Value) -> Option<Value> {
         card["agentName"] = json!(name);
     }
     Some(card)
+}
+
+/// The other agent a thread at its usage limit can move to (Codex to Claude, Claude to Codex):
+/// offered while that agent has a saved account a session could use. Picked, gxserver stops the
+/// thread's wait and asks its coordinator to carry the work on in a thread of that agent
+/// (`switch_agent_message`).
+///
+/// CDXC:Coordinators 2026-12-09 DECISION: User, about a Codex thread's limit card that offered only
+/// Turn on, Wait and Stop: "why isnt one of the options switch to claude for example or anothrr
+/// account". The coordinator starts the new thread because it owns the work item, the brief and the
+/// folder; gxserver has no way to move a running session to another agent.
+fn switch_agent_offer(provider: crate::accounts::model::Provider) -> Option<Value> {
+    use crate::accounts::model::Provider;
+    let (other, agent_id, label) = match provider {
+        Provider::Codex => (Provider::Claude, "claude", "Claude"),
+        Provider::Claude => (Provider::Codex, "codex", "Codex"),
+    };
+    (!crate::accounts::store::switchable(other).is_empty())
+        .then(|| json!({ "agentId": agent_id, "label": label }))
+}
+
+/// A thread's title as its coordinator's cards name it.
+pub fn thread_title_of(session: &Value) -> String {
+    super::endpoint::session_title_of(session)
+}
+
+/// What a lead is told when the user picks Switch to <agent> on a linked worker's limit card.
+pub fn switch_agent_lead_message(worker_ref: &str, worker_title: &str, agent_id: &str) -> String {
+    let label = match agent_id {
+        "codex" => "Codex",
+        _ => "Claude",
+    };
+    format!(
+        "The user picked \"Switch to {label}\" on the usage limit card of worker {worker_ref} (\"{worker_title}\"): its accounts are out of room, and Ghostex stopped its wait. Carry its work on in a new {label} worker: read what it did (`ghostex read-session-chat {worker_ref}`), then `ghostex lead start {agent_id}` with its original brief, what is already done, and the folder and branch to keep working in. Close the old one with `ghostex agents close {worker_ref}` when ready."
+    )
+}
+
+/// What the coordinator is told when the user picks Switch to <agent> on a thread's limit card.
+pub fn switch_agent_message(thread_ref: &str, thread_title: &str, agent_id: &str) -> String {
+    let label = match agent_id {
+        "codex" => "Codex",
+        _ => "Claude",
+    };
+    format!(
+        "The user picked \"Switch to {label}\" on the usage limit card of thread {thread_ref} (\"{thread_title}\"): its accounts are out of room, and Ghostex stopped its wait. Carry its work on now in a new {label} thread: read what it did (`ghostex read-session-chat {thread_ref}`), then `ghostex coordinator start-thread --agent {agent_id}` with its original brief, what is already done, and the folder and branch to keep working in. Move its work item to the new thread, then close the old one with `ghostex agents close {thread_ref}`."
+    )
 }
 
 /// Whether a usage limit's notice says the thread waits it out by itself: Wait was picked, the
@@ -346,10 +400,11 @@ fn ended(relay: &mut ThreadRelay, live: &LiveCard, replaced: bool, now: i64) -> 
         .then(|| live.card["prompt"]["toolUseId"].as_str())
         .flatten()
         .and_then(connector_card_outcome);
+    let label = |index: usize| live.card["labels"][index].as_str().unwrap_or_default();
     let (status, answer) = match connector_outcome {
-        Some(ConnectorCardAnswer::Approve) => ("answeredInThread", CONNECTOR_CARD_LABELS[0]),
-        Some(ConnectorCardAnswer::Always) => ("answeredInThread", CONNECTOR_CARD_LABELS[1]),
-        Some(ConnectorCardAnswer::Deny) => ("answeredInThread", CONNECTOR_CARD_LABELS[2]),
+        Some(ConnectorCardAnswer::Approve) => ("answeredInThread", label(0)),
+        Some(ConnectorCardAnswer::Always) => ("answeredInThread", label(1)),
+        Some(ConnectorCardAnswer::Deny) => ("answeredInThread", label(2)),
         Some(ConnectorCardAnswer::Expired) => ("expired", ""),
         Some(ConnectorCardAnswer::Cancelled | ConnectorCardAnswer::Restarting) => ("movedOn", ""),
         None if replaced => ("movedOn", ""),
@@ -601,7 +656,8 @@ fn relayed_thread(
     ))
 }
 
-/// Whether `thread` (on this computer or another) is a thread of `coordinator`.
+/// Whether `thread` (on this computer or another) is a thread of `coordinator` or a worker
+/// linked under a local lead (`lead_links`).
 fn thread_of(
     db: &rusqlite::Connection,
     thread: &RelayKey,
@@ -610,9 +666,13 @@ fn thread_of(
     Ok(if thread.0.is_empty() {
         super::records::read_thread(db, &thread.1, &thread.2)?
             .is_some_and(|record| record.coordinator_key() == *coordinator)
+            || crate::agents::lead_links::read_lead_link(db, &thread.1, &thread.2)?
+                .is_some_and(|link| link.lead_key() == *coordinator)
     } else {
         super::read_remote_thread(db, thread)?
             .is_some_and(|record| record.coordinator_key() == *coordinator)
+            || crate::agents::lead_links::read_remote_lead_link(db, &thread.0, &thread.1, &thread.2)
+                .is_some_and(|link| link.lead_key() == *coordinator)
     })
 }
 
@@ -975,6 +1035,32 @@ fn record_applied(state: &crate::server::AppState, answer: &RelayedAnswer) {
         }),
     );
     crate::server::republish_session_chat(state, &answer.thread.0, &answer.thread.1);
+}
+
+/// Writes the thread's "“<answer>” from <coordinator>" line for a question the user answered in
+/// that coordinator's Inbox (worker_question_ping.rs), the same line a relayed card's answer
+/// leaves, and republishes the thread's chat.
+pub(crate) fn record_inbox_answer_line(
+    state: &crate::server::AppState,
+    thread: &SessionKey,
+    coordinator: &SessionKey,
+    coordinator_title: &str,
+    label: &str,
+    question: &str,
+) {
+    record_audit(
+        &state.paths,
+        thread,
+        json!({
+            "at": iso(now_ms()),
+            "label": label.chars().take(200).collect::<String>(),
+            "from": coordinator_title,
+            "fromProjectId": coordinator.0,
+            "fromSessionId": coordinator.1,
+            "question": question.trim().chars().take(200).collect::<String>(),
+        }),
+    );
+    crate::server::republish_session_chat(state, &thread.0, &thread.1);
 }
 
 fn audit() -> &'static Mutex<Option<HashMap<String, Vec<Value>>>> {

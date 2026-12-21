@@ -31,7 +31,7 @@ pub(crate) async fn dispatch(
         .unwrap_or("read");
     let fresh = params.get("fresh").and_then(Value::as_bool) == Some(true);
     if action == "list" {
-        // Fast Computer & Browser Use and SpaceO only for a client that draws them (desktop_control.rs).
+        // Fast Computer Use and SpaceO only for a client that draws them (desktop_control.rs).
         let desktop_control =
             params.get("includeDesktopControl").and_then(Value::as_bool) == Some(true);
         let tools = tokio::task::spawn_blocking(move || {
@@ -268,7 +268,7 @@ async fn start(tool: ToolId, operation: &str, home: &Path) -> Result<Value, Doma
         let _turn = jobs::INSTALL_LOCK.lock().await;
         jobs::set_status(tool.id(), "running");
         let job_log = jobs::log_for(tool.id());
-        // CDXC:AgentSkills 2026-11-20: a desktop-control tool no longer brings a Ghostex skill (Ghostex Computer Use and SpaceO are retired for CLI help, Q4262): agents read the cua-driver skill this install adds, and `ghostex spaceo guide`.
+        // CDXC:AgentSkills 2026-11-20: a desktop-control tool no longer brings a Ghostex skill (Ghostex Computer Use and SpaceO are retired for CLI help, Q4262).
         let result = tokio::task::spawn_blocking(move || {
             run_operation(tool, &operation, &owned_home, &job_log)
         })

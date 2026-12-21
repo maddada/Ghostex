@@ -89,12 +89,14 @@ pub(crate) fn can_wake(row: &SessionRow) -> bool {
 
 /// `supportsFork`.
 ///
-/// CDXC:SessionFork 2026-11-30 WHY: OpenCode forks only through its Native host (the server's
-/// `/api/session/:id/fork`, `build_agent_fork_plan`), so a Terminal-based OpenCode row offers no Fork.
+/// CDXC:SessionFork 2026-12-09 WHY: OpenCode and Antigravity fork only through their Native hosts
+/// (the server's `/api/session/:id/fork`, `build_agent_fork_plan`; Antigravity through ACP
+/// `session/fork`), so a Terminal-based OpenCode or Antigravity row offers no Fork. Supersedes the
+/// 2026-11-30 OpenCode-only note.
 fn supports_fork(row: &SessionRow) -> bool {
     match row.agent_icon.as_deref().unwrap_or_default() {
         "codex" | "claude" | "copilot" | "pi" | "empryo" | "grok-build" | "muse" => true,
-        "opencode" => row.is_native_chat,
+        "opencode" | "antigravity-cli" => row.is_native_chat,
         _ => false,
     }
 }

@@ -7,12 +7,12 @@ use super::*;
 /// The agent cannot talk to its provider until the user signs in again.
 pub const SESSION_CHAT_NOTICE_LOGIN_EXPIRED: &str = "loginExpired";
 /// The title of the `loginExpired` notice for a Claude login whose organization disabled
-/// subscription access: the account itself is unusable, so the fix is another account. A session on
+/// subscription access or whose plan lapsed: the account itself is unusable, so the fix is another account. A session on
 /// a saved account names it instead (session_chat_account_sign_in.rs).
 pub const CLAUDE_ACCOUNT_DISABLED_TITLE: &str = "This account can't use Claude";
 /// That notice's detail, which stays the same whatever the title names, so it is what marks the
 /// notice (`account_disabled`).
-pub const CLAUDE_ACCOUNT_DISABLED_DETAIL: &str = "Its organization turned off Claude access. Ghostex moves this chat to another account when you send, or switch now.";
+pub const CLAUDE_ACCOUNT_DISABLED_DETAIL: &str = "Its plan or organization no longer allows Claude Code. Ghostex moves this chat to another account when you send, or switch now.";
 /// A workspace/directory trust dialog is blocking the composer.
 pub const SESSION_CHAT_NOTICE_TRUST_PROMPT: &str = "trustPrompt";
 /// A sibling blocking dialog about settings/permissions.
@@ -167,7 +167,8 @@ pub struct SessionChatTerminalNoticeAction {
     pub label: String,
     pub kind: SessionChatTerminalNoticeActionKind,
     /// Raw bytes for `SendKeys`, sent as `send`; the page an `OpenLink` action opens, sent as
-    /// `url`; never set for `SwitchToTerminal`.
+    /// `url`; the saved account a `RestartAgent` sign-in signs in to, sent as `accountId`; never
+    /// set for `SwitchToTerminal`.
     pub send: Option<String>,
 }
 
@@ -249,6 +250,9 @@ impl SessionChatTerminalNoticeAction {
         if let Some(send) = self.send.as_deref() {
             let key = match self.kind {
                 SessionChatTerminalNoticeActionKind::OpenLink => "url",
+                // The saved account a sign-in card's Sign in again signs in to
+                // (session_chat_account_sign_in.rs), for a device that signs it in elsewhere.
+                SessionChatTerminalNoticeActionKind::RestartAgent => "accountId",
                 _ => "send",
             };
             map.insert(key.to_string(), json!(send));
@@ -347,6 +351,9 @@ pub struct SessionChatTerminalNotice {
     /// server/src/coordinators/stopped_by_restart.rs, Q68).
     pub checkboxes: Option<Value>,
     pub checkboxes_detail: Option<String>,
+    /// The card's own actions already close it (a "Not now" that gxserver answers), so clients
+    /// leave out their own Dismiss (`ownsDismiss`); older clients ignore it and keep both.
+    pub owns_dismiss: bool,
     /// The failed queue row this card stands for (session_chat_send_failure.rs).
     pub send_failure_prompt_id: Option<String>,
     /// The agent's own sign-in this card offers or waits on (`signIn`: `agent`, `state`
@@ -395,6 +402,7 @@ impl SessionChatTerminalNotice {
             checkbox: None,
             checkboxes: None,
             checkboxes_detail: None,
+            owns_dismiss: false,
             send_failure_prompt_id: None,
             sign_in: None,
             blocks_input: session_chat_notice_kind_blocks_input(kind),
@@ -575,6 +583,7 @@ impl SessionChatTerminalNotice {
                     && self.checkbox == other.checkbox
                     && self.checkboxes == other.checkboxes
                     && self.checkboxes_detail == other.checkboxes_detail
+                    && self.owns_dismiss == other.owns_dismiss
                     && self.sign_in == other.sign_in
                     && self.same_permission_request(other)
             })
@@ -799,6 +808,9 @@ impl SessionChatTerminalNotice {
         }
         if let Some(detail) = self.checkboxes_detail.as_ref() {
             map.insert("checkboxesDetail".to_string(), json!(detail));
+        }
+        if self.owns_dismiss {
+            map.insert("ownsDismiss".to_string(), json!(true));
         }
         if let Some(prompt_id) = self.send_failure_prompt_id.as_deref() {
             map.insert("sendFailure".to_string(), json!({ "promptId": prompt_id }));

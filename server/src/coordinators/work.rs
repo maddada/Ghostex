@@ -26,6 +26,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
@@ -43,7 +44,7 @@ pub const WORK_STATUSES: [&str; 7] = [
 ];
 
 /// How many history events an item keeps.
-const HISTORY_KEEP: usize = 40;
+pub(super) const HISTORY_KEEP: usize = 40;
 /// How many of them the chat's copy carries.
 const PANEL_HISTORY: usize = 8;
 /// Finished items older than this are deleted.
@@ -306,6 +307,10 @@ pub struct WorkAsk {
     /// it. An answer now settles only the question it answers (`settle_answered_items`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_question: Option<bool>,
+    /// A short description per answer (`--answer-detail`), keyed by its label, shown behind an
+    /// "i" on that answer's button (session_needs_you/answer_details.rs). Additive.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub answer_details: std::collections::BTreeMap<String, String>,
 }
 
 impl WorkAsk {
@@ -528,7 +533,8 @@ pub struct WorkItem {
     pub updated_at: String,
     pub finished_at: Option<String>,
     pub dropped_at: Option<String>,
-    /// When the user marked this finished item seen (`userSeenAt`, migration 0097, Q637).
+    /// When the user marked this finished item seen (`userSeenAt`, migration 0097); no longer read
+    /// since the "Finished since you looked" feature went (2026-12-08), kept for going back.
     pub user_seen_at: Option<String>,
     /// Optional one-level parent item number (`parentNumber`, migration 0097, Q638).
     pub parent_number: Option<i64>,
@@ -545,7 +551,7 @@ impl WorkItem {
             .any(|thread| thread.project_id == project_id && thread.session_id == session_id)
     }
 
-    fn record(&mut self, kind: &str, text: impl Into<String>, at: &str) {
+    pub(super) fn record(&mut self, kind: &str, text: impl Into<String>, at: &str) {
         self.history.push(WorkEvent {
             at: at.to_string(),
             kind: kind.to_string(),
@@ -653,11 +659,50 @@ fn list_work_items_where(
     Ok(rows)
 }
 
-/// What `list_all_work_items` last read: each coordinator's items with a hash of their stored rows.
-fn all_items_cache() -> &'static std::sync::Mutex<HashMap<SessionKey, (u64, Arc<Vec<WorkItem>>)>> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<HashMap<SessionKey, (u64, Arc<Vec<WorkItem>>)>>,
-    > = std::sync::OnceLock::new();
+/// Monotonic counter bumped whenever any connection writes to `coordinator_work_items` (both via
+/// the SQLite `update_hook` on pooled connections and explicitly post-commit).
+static WORK_ITEMS_WRITE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Number of pooled connections with an uncommitted or not-yet-dropped write to
+/// `coordinator_work_items`. While non-zero, `list_all_work_items` refuses both the fast path and
+/// stamping `verified_at`, so a reader on another connection can never mark a pre-commit WAL
+/// snapshot as fresh.
+static WORK_ITEMS_ACTIVE_WRITERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Safety re-verification interval in case an external process edits `state.db` directly.
+const ALL_ITEMS_REVERIFY_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+pub fn note_work_items_write_started() {
+    WORK_ITEMS_ACTIVE_WRITERS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    WORK_ITEMS_WRITE_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
+pub fn note_work_items_write_finished() {
+    WORK_ITEMS_WRITE_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
+    WORK_ITEMS_ACTIVE_WRITERS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+pub fn note_work_items_written() {
+    WORK_ITEMS_WRITE_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
+pub fn work_items_write_generation() -> u64 {
+    WORK_ITEMS_WRITE_GEN.load(std::sync::atomic::Ordering::Acquire)
+}
+
+#[derive(Default)]
+struct AllItemsCache {
+    db_path: Option<String>,
+    write_gen: u64,
+    verified_at: Option<std::time::Instant>,
+    by_coordinator: HashMap<SessionKey, (u64, Arc<Vec<WorkItem>>)>,
+}
+
+/// What `list_all_work_items` last read: each coordinator's items with a hash of their stored rows,
+/// plus the database path and write generation so unchanged ticks skip full-table scans.
+fn all_items_cache() -> &'static std::sync::Mutex<AllItemsCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<AllItemsCache>> = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
@@ -686,6 +731,34 @@ fn hash_row_columns(row: &Row<'_>, hasher: &mut impl Hasher) -> rusqlite::Result
 /// so the panels' "built from the same items" check is a pointer comparison.
 pub fn list_all_work_items(db: &Connection) -> HashMap<SessionKey, Arc<Vec<WorkItem>>> {
     const SQL: &str = "SELECT * FROM coordinator_work_items ORDER BY itemNumber";
+    let db_path = db
+        .path()
+        .filter(|path| !path.is_empty())
+        .map(str::to_string);
+    let active_before = WORK_ITEMS_ACTIVE_WRITERS.load(std::sync::atomic::Ordering::Acquire);
+    let write_gen = WORK_ITEMS_WRITE_GEN.load(std::sync::atomic::Ordering::Acquire);
+    // Fast path: when no writer is active and no write to `coordinator_work_items` occurred since
+    // the last scan on this same file-backed database (within the safety re-check window), reuse
+    // the cached per-coordinator `Arc` lists without scanning and hashing 1,000+ rows every 2 s.
+    if active_before == 0 {
+        if let Some(path) = db_path.as_deref() {
+            let cache = all_items_cache()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if cache.db_path.as_deref() == Some(path)
+                && cache.write_gen == write_gen
+                && cache
+                    .verified_at
+                    .is_some_and(|at| at.elapsed() < ALL_ITEMS_REVERIFY_EVERY)
+            {
+                return cache
+                    .by_coordinator
+                    .iter()
+                    .map(|(key, (_, list))| (key.clone(), Arc::clone(list)))
+                    .collect();
+            }
+        }
+    }
     let mut items: HashMap<SessionKey, Arc<Vec<WorkItem>>> = HashMap::new();
     let Ok(mut statement) = db.prepare_cached(SQL) else {
         return items;
@@ -718,7 +791,7 @@ pub fn list_all_work_items(db: &Connection) -> HashMap<SessionKey, Arc<Vec<WorkI
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut stale: std::collections::HashSet<&SessionKey> = std::collections::HashSet::new();
     for (key, hash) in &hashes {
-        match cache.get(key) {
+        match cache.by_coordinator.get(key) {
             Some((cached, list)) if cached == hash => {
                 items.insert(key.clone(), Arc::clone(list));
             }
@@ -751,11 +824,26 @@ pub fn list_all_work_items(db: &Connection) -> HashMap<SessionKey, Arc<Vec<WorkI
             items.insert(key.clone(), Arc::new(list));
         }
     }
-    cache.clear();
+    cache.by_coordinator.clear();
     for (key, list) in &items {
         if let Some(hash) = hashes.get(key) {
-            cache.insert(key.clone(), (*hash, Arc::clone(list)));
+            cache
+                .by_coordinator
+                .insert(key.clone(), (*hash, Arc::clone(list)));
         }
+    }
+    // Only stamp the fast-path generation when no writer was active before or during our scan
+    // and no write completed concurrently, so a pre-commit WAL snapshot is never marked fresh.
+    if db_path.is_some()
+        && active_before == 0
+        && WORK_ITEMS_ACTIVE_WRITERS.load(std::sync::atomic::Ordering::Acquire) == 0
+        && WORK_ITEMS_WRITE_GEN.load(std::sync::atomic::Ordering::Acquire) == write_gen
+    {
+        cache.db_path = db_path;
+        cache.write_gen = write_gen;
+        cache.verified_at = Some(std::time::Instant::now());
+    } else {
+        cache.verified_at = None;
     }
     items
 }
@@ -942,6 +1030,7 @@ pub(crate) fn write_work_item(
         ],
     )
     .map_err(sql_error)?;
+    note_work_items_written();
     Ok(())
 }
 
@@ -955,6 +1044,7 @@ pub(crate) fn delete_work_item(
         params![key.0, key.1, number],
     )
     .map_err(sql_error)?;
+    note_work_items_written();
     Ok(())
 }
 
@@ -1003,11 +1093,15 @@ fn prune(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> {
             }
         }
     }
-    db.execute(
-        "DELETE FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND ((finishedAt IS NOT NULL AND finishedAt < ?3) OR (droppedAt IS NOT NULL AND droppedAt < ?4))",
-        params![key.0, key.1, finished_cutoff, dropped_cutoff],
-    )
-    .map_err(sql_error)?;
+    let deleted = db
+        .execute(
+            "DELETE FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND ((finishedAt IS NOT NULL AND finishedAt < ?3) OR (droppedAt IS NOT NULL AND droppedAt < ?4))",
+            params![key.0, key.1, finished_cutoff, dropped_cutoff],
+        )
+        .map_err(sql_error)?;
+    if deleted > 0 {
+        note_work_items_written();
+    }
     Ok(())
 }
 
@@ -1021,6 +1115,7 @@ pub fn parse_status(word: &str) -> Option<(&'static str, &'static str)> {
         "next" | "up-next" | "upnext" => ("later", "next"),
         "held" | "held-for-release" => ("later", "held"),
         "backlog" | "ideas" | "idea" => ("later", "backlog"),
+        "reminder" | "reminders" | "remind" => ("later", "reminder"),
         "needs" | "needs-you" | "you" => ("needs", ""),
         "blocked" | "block" => ("blocked", ""),
         "waiting" | "wait" | "hold" | "on-hold" | "onhold" | "paused" => ("waiting", ""),
@@ -1075,6 +1170,8 @@ pub struct WorkContext<'a> {
     deliveries: ProjectDeliveries,
     /// Current clock used for due-date checks and 24h unanswered question escalation.
     now: DateTime<Utc>,
+    /// gxserver state directory used to inspect stored Live pages (title, answered/retired status).
+    gxserver_state_dir: Option<PathBuf>,
 }
 
 impl<'a> WorkContext<'a> {
@@ -1090,6 +1187,7 @@ impl<'a> WorkContext<'a> {
             published_tags: HashMap::new(),
             deliveries: ProjectDeliveries::new(),
             now: Utc::now(),
+            gxserver_state_dir: None,
         }
     }
 
@@ -1106,8 +1204,18 @@ impl<'a> WorkContext<'a> {
             self.published_tags =
                 crate::session_chat_open_questions::cached_published_page_tags(&key.0, &key.1);
             self.deliveries = project_deliveries(&key.0);
+            self.gxserver_state_dir = Some(crate::paths::get_gxserver_paths(None).root_dir);
         }
         self
+    }
+
+    fn root_dir(&self) -> Option<&Path> {
+        self.gxserver_state_dir.as_deref()
+    }
+
+    fn open_question_live_page_tag(&self, item: &WorkItem) -> Option<String> {
+        let dir = self.gxserver_state_dir.as_deref()?;
+        open_question_live_page_tag_on_item(dir, item, None)
     }
 
     /// When the event a wait names happened after the wait was set: its name and time.
@@ -1168,6 +1276,41 @@ impl<'a> WorkContext<'a> {
             .copied()
     }
 
+    /// Whether `thread` has moved on from finished `item` to another non-dropped item of this
+    /// coordinator: either an open item (so `thread`'s active turn belongs there) or a more
+    /// recently finished item (so at most the single latest finished item on a reused thread can
+    /// resurface when follow-up work starts before a new item is created).
+    fn thread_moved_on(&self, item: &WorkItem, thread: &WorkThread) -> bool {
+        let item_finished = item.finished_at.as_deref().and_then(parse_time);
+        self.items.iter().any(|other| {
+            if other.number == item.number || other.dropped_at.is_some() {
+                return false;
+            }
+            if !other.threads.iter().any(|t| same_work_thread(t, thread)) {
+                return false;
+            }
+            let other_is_finished = other.finished_at.is_some() || other.status == "finished";
+            if !other_is_finished {
+                if other.for_thread {
+                    return match (parse_time(&other.created_at), item_finished) {
+                        (Some(created), Some(finished)) => created > finished,
+                        _ => false,
+                    };
+                }
+                return true;
+            }
+            match (
+                other.finished_at.as_deref().and_then(parse_time),
+                item_finished,
+            ) {
+                (Some(other_at), Some(item_at)) => {
+                    other_at > item_at || (other_at == item_at && other.number > item.number)
+                }
+                _ => false,
+            }
+        })
+    }
+
     fn ask(&self, tag: &str) -> Option<(&'a WorkItem, &'a WorkAsk)> {
         self.items.iter().find_map(|item| {
             item.asks
@@ -1192,6 +1335,15 @@ impl<'a> WorkContext<'a> {
         } else if is_bare_item_ref(&wait.on) {
             out["kind"] = json!("item");
             out["label"] = json!("another item");
+            // CDXC:Coordinators 2026-12-13 FIX (W181, Q1119 `unowned-pipeline-wake`):
+            // Finished items are pruned after `PRUNE_FINISHED_DAYS` (14d). When a waited-on
+            // `W<n>` has a lower number than existing items (so it existed and was pruned after
+            // finishing), treat it as settled (`open: false`) instead of leaving waits stuck open.
+            let max_num = self.items.iter().map(|it| it.number).max().unwrap_or(0);
+            if item_number_of(&wait.on).is_some_and(|n| n > 0 && n < max_num) {
+                out["open"] = json!(false);
+                out["label"] = json!(format!("{} (pruned)", wait.on.trim()));
+            }
         } else if let Some(tag) = question_tag(&wait.on) {
             out["kind"] = json!("ask");
             out["label"] = json!("your answer");
@@ -1284,7 +1436,7 @@ pub(super) fn thread_wait_needs_user(row: &Value) -> bool {
         return true;
     }
     match row.get("waitKind").and_then(Value::as_str) {
-        Some("approval" | "signIn") => true,
+        Some("approval" | "secret" | "signIn") => true,
         Some("usageLimit" | "agentExited" | "question") => false,
         None => row["state"] == "waiting",
         Some(_) => false,
@@ -1308,8 +1460,8 @@ fn thread_has_paused_wait(row: &Value) -> bool {
     row["waitKind"] == "usageLimit" || row["state"] == "waiting"
 }
 
-/// Normalizes a `--landed` argument (`main`, `app`, `release`, `phone`, `none` and common
-/// spellings), or `None` when unrecognized (work-items review Card 6).
+/// Normalizes a `--landed` argument (`main`, `app`, `release`, `phone`, `posted`, `none` and
+/// common spellings), or `None` when unrecognized (work-items review Card 6).
 pub fn parse_landed(word: &str) -> Option<&'static str> {
     let norm = word.trim().to_ascii_lowercase().replace(['_', ' '], "-");
     Some(match norm.as_str() {
@@ -1317,6 +1469,8 @@ pub fn parse_landed(word: &str) -> Option<&'static str> {
         "app" | "in-app" | "in-your-app" | "in-the-app" | "rebuilt" | "rebuild" | "live" => "app",
         "release" | "in-release" | "in-a-release" | "released" | "shipped" => "release",
         "phone" | "on-phone" | "on-the-phone" | "ota" | "over-the-air" | "mobile" => "phone",
+        "posted" | "post" | "sent" | "send" | "emailed" | "uploaded" | "upload" | "shared"
+        | "published" | "outward" => "posted",
         "none" | "no-code" | "no-code-change" | "doc" | "docs" | "answered" | "chore" | "check" => {
             "none"
         }
@@ -1448,6 +1602,7 @@ fn effective_landed(
             Some(("release", label, false, None))
         }
         "phone" => Some(("phone", "on the phone".to_string(), false, None)),
+        "posted" => Some(("posted", "posted".to_string(), false, None)),
         "none" => Some(("none", "no code change".to_string(), false, None)),
         _ => None,
     }
@@ -1461,24 +1616,85 @@ fn thread_is_active_work(row: &Value) -> bool {
         || !text(row, "unfinished").is_empty()
 }
 
-/// An attached thread that became active *after* `item.finished_at` (follow-up work started on an
-/// item already marked done, work-items review Card 6).
-fn reopening_thread<'a>(item: &WorkItem, threads: &[&'a Value]) -> Option<&'a Value> {
-    let finished = parse_time(item.finished_at.as_deref()?)?;
-    threads.iter().copied().find(|row| {
-        thread_is_active_work(row)
-            && parse_time(row["activeAt"].as_str().unwrap_or_default())
-                .is_some_and(|at| at > finished)
-    })
+fn same_work_thread(a: &WorkThread, b: &WorkThread) -> bool {
+    (a.server_id.is_empty()
+        || b.server_id.is_empty()
+        || a.server_id.eq_ignore_ascii_case(&b.server_id))
+        && a.project_id.eq_ignore_ascii_case(&b.project_id)
+        && a.session_id.eq_ignore_ascii_case(&b.session_id)
 }
 
-/// Whether any attached thread has activity recorded strictly after `item.finished_at`.
+/// Removes attached threads matching `raw` (`<sessionId>`, `<projectId>:<sessionId>`, or
+/// `<serverId>:<projectId>:<sessionId>`), preferring exact remote `serverId` matches before
+/// matching local threads whose stored `server_id` is empty. Returns the removed session IDs.
+fn detach_matching_threads(threads: &mut Vec<WorkThread>, raw: &str) -> Vec<String> {
+    let target = raw.trim();
+    if target.is_empty() {
+        return Vec::new();
+    }
+    let parts: Vec<&str> = target.split(':').collect();
+    let exact_remote = match parts.as_slice() {
+        [server, project, session] => threads.iter().any(|thread| {
+            !thread.server_id.is_empty()
+                && thread.server_id.eq_ignore_ascii_case(server)
+                && thread.project_id.eq_ignore_ascii_case(project)
+                && thread.session_id.eq_ignore_ascii_case(session)
+        }),
+        _ => false,
+    };
+    let mut removed = Vec::new();
+    threads.retain(|thread| {
+        let matches = match parts.as_slice() {
+            [session] => thread.session_id.eq_ignore_ascii_case(session),
+            [project, session] => {
+                thread.project_id.eq_ignore_ascii_case(project)
+                    && thread.session_id.eq_ignore_ascii_case(session)
+            }
+            [server, project, session] => {
+                let server_ok = if exact_remote {
+                    !thread.server_id.is_empty() && thread.server_id.eq_ignore_ascii_case(server)
+                } else {
+                    thread.server_id.is_empty() || thread.server_id.eq_ignore_ascii_case(server)
+                };
+                server_ok
+                    && thread.project_id.eq_ignore_ascii_case(project)
+                    && thread.session_id.eq_ignore_ascii_case(session)
+            }
+            _ => thread.session_id.eq_ignore_ascii_case(target),
+        };
+        if matches {
+            removed.push(thread.session_id.clone());
+        }
+        !matches
+    });
+    removed
+}
+
+/// An attached thread that became active *after* `item.finished_at` without having moved on to an
+/// open or more recently finished item (follow-up work started on an item already marked done,
+/// work-items review Card 6).
+fn reopening_thread<'a>(item: &WorkItem, context: &WorkContext<'a>) -> Option<&'a Value> {
+    let finished = parse_time(item.finished_at.as_deref()?)?;
+    item.threads
+        .iter()
+        .filter(|thread| !context.thread_moved_on(item, thread))
+        .filter_map(|thread| context.thread(thread))
+        .find(|row| {
+            thread_is_active_work(row)
+                && parse_time(row["activeAt"].as_str().unwrap_or_default())
+                    .is_some_and(|at| at > finished)
+        })
+}
+
+/// Whether any attached thread that has not moved on to another item has activity recorded
+/// strictly after `item.finished_at`.
 fn has_thread_activity_after_finish(item: &WorkItem, context: &WorkContext<'_>) -> bool {
     let Some(finished) = item.finished_at.as_deref().and_then(parse_time) else {
         return false;
     };
     item.threads
         .iter()
+        .filter(|thread| !context.thread_moved_on(item, thread))
         .filter_map(|thread| context.thread(thread))
         .any(|row| {
             parse_time(row["activeAt"].as_str().unwrap_or_default()).is_some_and(|at| at > finished)
@@ -1486,7 +1702,8 @@ fn has_thread_activity_after_finish(item: &WorkItem, context: &WorkContext<'_>) 
 }
 
 /// Attached threads that block marking an item done (still working, waiting, or unfinished),
-/// excluding `self_thread` when a worker thread itself is completing its own ticket.
+/// excluding `self_thread` when a worker thread itself is completing its own ticket and threads
+/// that already moved on from an already-finished item.
 fn active_threads_blocking_done(
     item: &WorkItem,
     context: &WorkContext<'_>,
@@ -1494,6 +1711,9 @@ fn active_threads_blocking_done(
 ) -> Vec<String> {
     let mut active = Vec::new();
     for thread in &item.threads {
+        if item.finished_at.is_some() && context.thread_moved_on(item, thread) {
+            continue;
+        }
         if let Some((pid, sid)) = self_thread {
             if thread.server_id.is_empty() && thread.project_id == pid && thread.session_id == sid {
                 continue;
@@ -1598,10 +1818,13 @@ pub fn ready_items(work: &Value) -> Vec<Value> {
             continue;
         }
         let status = row["status"].as_str().unwrap_or_default();
-        if matches!(
-            status,
-            "finished" | "dropped" | "needs" | "blocked" | "waiting"
-        ) {
+        let target_unmet = row["targetUnmet"] == true;
+        if !target_unmet
+            && matches!(
+                status,
+                "finished" | "dropped" | "needs" | "blocked" | "waiting"
+            )
+        {
             continue;
         }
         let has_open_ask = row["asks"]
@@ -1640,16 +1863,28 @@ pub fn ready_items(work: &Value) -> Vec<Value> {
             continue;
         }
         let delivered = text(row, "delivered");
-        let (rank, reason) = if !delivered.is_empty() {
+        let target_label = text(row, "target");
+        let (rank, reason) = if target_unmet {
+            (
+                0u8,
+                format!("merged to main, target {target_label} awaits rebuild/verification"),
+            )
+        } else if !delivered.is_empty() {
             (0u8, format!("delivered ({delivered})"))
         } else if status == "idle" {
-            (1u8, "not being worked on".to_string())
+            if !target_label.is_empty() {
+                (0u8, format!("not being worked on (target: {target_label})"))
+            } else {
+                (1u8, "not being worked on".to_string())
+            }
         } else if child_total > 0 && child_done == child_total {
             (2u8, format!("all {child_total} children done"))
         } else if status == "moving" {
             // Only cleared-wait or coordinator-owned items reach here (no active thread).
             if row["waits"].as_array().is_some_and(|w| !w.is_empty()) {
                 (2u8, "wait cleared".to_string())
+            } else if !target_label.is_empty() {
+                (1u8, format!("unowned outcome (target: {target_label})"))
             } else {
                 continue;
             }
@@ -1660,6 +1895,9 @@ pub fn ready_items(work: &Value) -> Vec<Value> {
                 "held" => (5u8, "held".to_string()),
                 "backlog" => (5u8, "backlog".to_string()),
                 "parked" => (6u8, "parked".to_string()),
+                // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `separate-reminders`):
+                // Intentional "remind me later" user ideas stay separate from ready backlog work.
+                "reminder" => continue,
                 other => (5u8, other.to_string()),
             }
         } else {
@@ -1705,8 +1943,9 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
         }
         // CDXC:Coordinators 2026-12-06 WHY (work-items review Card 6):
         // If a coordinator sent a follow-up to an attached thread after marking the item done, the
-        // work is active again and must not stay hidden under Finished.
-        if let Some(row) = reopening_thread(item, &threads) {
+        // work is active again and must not stay hidden under Finished (unless that thread moved on
+        // to an open or more recently finished item).
+        if let Some(row) = reopening_thread(item, context) {
             return ("moving", thread_owner(row));
         }
         return ("finished", nobody());
@@ -1797,6 +2036,16 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
         if said_done(item) || finished_before_asks(item) {
             return ("finished", nobody());
         }
+        // CDXC:Coordinators 2026-12-15 FIX:
+        // Legacy ask-less `needs` items (e.g. W464/W470 set via `--status needs-you` while a
+        // worker's question Live page was already open in Inbox > Pings) wait quietly on the
+        // Live page instead of rendering a second Done/Reply Ping card on desktop, web, or
+        // 11.2.1+ phones.
+        if !item.asks.iter().any(WorkAsk::is_open)
+            && context.open_question_live_page_tag(item).is_some()
+        {
+            return ("waiting", you());
+        }
         return ("needs", you());
     }
     ("later", nobody())
@@ -1886,10 +2135,21 @@ pub fn mark_answer_list(answers: &[String], recommended: &str) -> String {
 }
 
 fn ask_value(ask: &WorkAsk) -> Value {
+    // Each choice carries its `--answer-detail` as `detail` when it has one; older clients read
+    // only `label` and `recommended`.
+    let mut answers = parse_answers(&ask.answers);
+    for choice in &mut answers {
+        if let Some(detail) = choice["label"]
+            .as_str()
+            .and_then(|label| ask.answer_details.get(label))
+        {
+            choice["detail"] = json!(detail);
+        }
+    }
     let mut out = json!({
         "tag": ask.tag,
         "text": ask.text,
-        "answers": parse_answers(&ask.answers),
+        "answers": answers,
         "holds": ask.holds,
         "open": ask.is_open(),
         "askedAt": ask.asked_at,
@@ -1911,7 +2171,7 @@ fn ask_value(ask: &WorkAsk) -> Value {
         out["settledAt"] = json!(at);
     }
     // The thread whose to-do it is: its row's Jump to context opens that thread's chat
-    // (gx-chat-core extras/work_cards.rs `context_of`).
+    // (gx-chat-core extras/work_cards/questions.rs `context_of`).
     if let Some(thread) = &ask.from_thread {
         out["fromThread"] = json!(thread);
     }
@@ -2028,7 +2288,18 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         },
         "asks": item.asks.iter().map(ask_value).collect::<Vec<_>>(),
         "waits": if status != "dropped" && (status == "waiting" || item.status == "waiting") {
-            item.waits.iter().map(|wait| context.wait(wait)).collect::<Vec<_>>()
+            let mut waits: Vec<Value> = item.waits.iter().map(|wait| context.wait(wait)).collect();
+            if waits.is_empty() && status == "waiting" {
+                if let Some(tag) = context.open_question_live_page_tag(item) {
+                    waits.push(json!({
+                        "on": tag,
+                        "kind": "ask",
+                        "label": "your answer",
+                        "open": true,
+                    }));
+                }
+            }
+            waits
         } else {
             Vec::new()
         },
@@ -2131,12 +2402,18 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         out["askedBefore"] = json!(item.asked_before);
     }
     // All links (multi-link `linksJson` plus legacy single `link`): each a PR with checks, an
-    // issue, a ticket, or a file.
+    // issue, a ticket, a Live page titled from its record, or a file. On open items, omit
+    // already-answered or retired Live pages so multi-round tasks do not stack old page chips.
     let link_urls = super::work_requests::normalized_links(item);
     if !link_urls.is_empty() {
+        let hide_settled_pages = !matches!(status, "finished" | "dropped");
+        let root_dir = context.root_dir();
         let mut rendered_links = Vec::with_capacity(link_urls.len());
         let mut first_pr: Option<Value> = None;
         for url in &link_urls {
+            if hide_settled_pages && root_dir.is_some_and(|dir| is_settled_visual_link(dir, url)) {
+                continue;
+            }
             super::board::note_item_github_link(url);
             if let Some(pr) = super::board::item_pr(url) {
                 rendered_links.push(json!({
@@ -2150,10 +2427,12 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
                     first_pr = Some(pr);
                 }
             } else {
-                rendered_links.push(super::board::item_link(url));
+                rendered_links.push(super::board::item_link_in(url, root_dir));
             }
         }
-        out["links"] = json!(rendered_links);
+        if !rendered_links.is_empty() {
+            out["links"] = json!(rendered_links);
+        }
         if let Some(pr) = first_pr {
             out["pr"] = pr;
         }
@@ -2164,12 +2443,7 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
     if let Some(at) = &item.finished_at {
         out["finishedAt"] = json!(at);
         if status == "moving" {
-            let thread_rows: Vec<&Value> = item
-                .threads
-                .iter()
-                .filter_map(|thread| context.thread(thread))
-                .collect();
-            if let Some(row) = reopening_thread(item, &thread_rows) {
+            if let Some(row) = reopening_thread(item, context) {
                 let label = format!("{} {}", text(row, "sessionId"), text(row, "title"));
                 out["reopenedByThread"] = json!(label.trim());
             }
@@ -2210,6 +2484,7 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
                         }
                     }
                     Some("phone") => "On phone".to_string(),
+                    Some("posted") => "Posted".to_string(),
                     _ => "Finished".to_string(),
                 }
             } else {
@@ -2244,13 +2519,6 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
     }
     if let Some(at) = &item.user_seen_at {
         out["userSeenAt"] = json!(at);
-    }
-    if status == "finished"
-        && item.finished_at.is_some()
-        && item.user_seen_at.is_none()
-        && !item.for_thread
-    {
-        out["unseenFinished"] = json!(true);
     }
     if let Some(at) = &item.dropped_at {
         out["droppedAt"] = json!(at);
@@ -2443,6 +2711,12 @@ fn parked_reason(
     if item.for_thread || status != "later" {
         return None;
     }
+    // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `separate-reminders`):
+    // User reminders ("remind me later" notes like W106) stay separate from the bug/engineering
+    // backlog and must not trigger the 3-day stale-Later nag.
+    if item.reason == "reminder" {
+        return None;
+    }
     let running = item
         .threads
         .iter()
@@ -2590,24 +2864,7 @@ pub fn work_value(
             })
         })
         .collect();
-    let unseen_finished: Vec<Value> = rows
-        .iter()
-        .filter(|row| row["kind"] == "item" && row["unseenFinished"] == true)
-        .map(|row| {
-            json!({
-                "ref": row["ref"],
-                "title": row["title"],
-                "landedLabel": row.get("landedLabel").cloned().unwrap_or(Value::Null),
-                "finishedAt": row.get("finishedAt").cloned().unwrap_or(Value::Null),
-            })
-        })
-        .collect();
-    let mut payload = json!({ "items": rows, "asks": asks, "counts": counts });
-    if !unseen_finished.is_empty() {
-        payload["unseenFinishedCount"] = json!(unseen_finished.len());
-        payload["unseenFinished"] = json!(unseen_finished);
-    }
-    payload
+    json!({ "items": rows, "asks": asks, "counts": counts })
 }
 
 /// What `item list` and `status` tell the coordinator about its items: the delivered ones (what
@@ -2707,7 +2964,7 @@ pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 10] = [
         "reopened",
         "Marked done, but a thread is active again",
         "active after done",
-        "Move it back (`item now W<n> \"<line>\"`), wait for the thread, then finish again (`item done W<n> \"<line>\" --landed ...`).",
+        "Move it back (`item now W<n> \"<line>\"`), wait for the thread, then finish again (`item done W<n> \"<line>\" --landed ...`), or attach the thread to its new item / run `item edit W<n> --detach` if reused.",
     ),
     (
         "delivered",
@@ -2782,6 +3039,26 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
             .get("delivered")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        // CDXC:Coordinators 2026-12-12 DECISION (`Q1096 fix-check-false-positives`):
+        // Never flag "In progress on you, no thread on it" (`mine`) or "Not being worked on"
+        // (`idle`) when the item is already waiting on the user's open Live page question, has an
+        // open work-item ask, or is a parent container whose children are still open. Dead threads
+        // without an open Live page still surface so crashed workers are never hidden.
+        let has_open_live_page = item.get("openLivePage").and_then(Value::as_bool) == Some(true);
+        let has_open_ask = item["asks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|ask| ask["open"] == true);
+        let child_total = item
+            .pointer("/children/total")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let child_done = item
+            .pointer("/children/done")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let has_unfinished_children = child_total > 0 && child_done < child_total;
         if !delivered.is_empty() {
             add("delivered", delivered);
         } else if status == "idle" {
@@ -2789,8 +3066,16 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
                 .get("deadThread")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            add("idle", dead);
-        } else if status == "moving" && item["owner"]["kind"] == "coordinator" {
+            let waiting_elsewhere = has_open_live_page || has_unfinished_children || has_open_ask;
+            if !waiting_elsewhere || (!dead.is_empty() && !has_open_live_page) {
+                add("idle", dead);
+            }
+        } else if status == "moving"
+            && item["owner"]["kind"] == "coordinator"
+            && !has_open_live_page
+            && !has_unfinished_children
+            && !has_open_ask
+        {
             add("mine", "");
         }
         let overdue = item
@@ -2917,6 +3202,116 @@ fn problems_fingerprint(problems: &[WorkProblem]) -> String {
     keys.join("|")
 }
 
+/// Evaluates open work items that wait `--on <done_ref>` after `<done_ref>` finished.
+/// Returns `(unblocked_refs, still_waiting)`:
+/// - `unblocked_refs`: open waiter items whose EVERY wait is now cleared (0 remaining open waits,
+///   so the v2 coordinator should wake now).
+/// - `still_waiting`: `(waiter_ref, remaining_open_waits)` for batch/release meta-items that still
+///   wait on other unfinished items (`Q1095 batch-release-waiters`).
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User picked `batch-release-waiters` (Q1095): when a release meta-item waits on multiple
+/// sub-items (`--on W1 --on W2 ...`), finishing one sub-item while others remain open stays quiet
+/// in the passive digest and wakes the coordinator only when the last open wait clears (or on a
+/// failure/blocker or explicit `--wake`).
+pub fn waiters_after_item_done(
+    db: &Connection,
+    coordinator: &SessionKey,
+    threads: &[Value],
+    done_ref: &str,
+) -> (Vec<String>, Vec<(String, usize)>) {
+    load_deliveries(db);
+    let items = list_work_items(db, coordinator).unwrap_or_default();
+    let context = WorkContext::new(threads, &items).with_coordinator(Some(coordinator));
+    let mut unblocked = Vec::new();
+    let mut still_waiting = Vec::new();
+    for item in &items {
+        if item.dropped_at.is_some() || item.finished_at.is_some() || item.status == "finished" {
+            continue;
+        }
+        let references_done = item
+            .waits
+            .iter()
+            .any(|w| w.on.trim().eq_ignore_ascii_case(done_ref));
+        if !references_done {
+            continue;
+        }
+        let remaining_open = item
+            .waits
+            .iter()
+            .filter(|w| !w.on.trim().eq_ignore_ascii_case(done_ref))
+            .filter(|w| context.wait(w)["open"] == true)
+            .count();
+        if remaining_open == 0 {
+            unblocked.push(item.reference());
+        } else {
+            still_waiting.push((item.reference(), remaining_open));
+        }
+    }
+    (unblocked, still_waiting)
+}
+
+/// Items waiting on a `release|ota|rebuild` event whose waits are all clear after `kind` was
+/// delivered (`item delivered`). Returns `(ref, title)` pairs so the runtime can wake the
+/// coordinator immediately (CDXC:Coordinators 2026-12-13, W181 Q1119 `unowned-pipeline-wake`).
+pub fn waiters_after_delivered(
+    db: &Connection,
+    coordinator: &SessionKey,
+    threads: &[Value],
+    kind: &str,
+) -> Vec<(String, String)> {
+    load_deliveries(db);
+    let items = list_work_items(db, coordinator).unwrap_or_default();
+    let context = WorkContext::new(threads, &items).with_coordinator(Some(coordinator));
+    let mut unblocked = Vec::new();
+    for item in &items {
+        if item.dropped_at.is_some() || item.finished_at.is_some() || item.status == "finished" {
+            continue;
+        }
+        let waited_on_kind = item
+            .waits
+            .iter()
+            .any(|w| wait_event(&w.on).is_some_and(|k| k.eq_ignore_ascii_case(kind)));
+        if !waited_on_kind {
+            continue;
+        }
+        let remaining_open = item
+            .waits
+            .iter()
+            .filter(|w| context.wait(w)["open"] == true)
+            .count();
+        if remaining_open == 0 {
+            unblocked.push((item.reference(), item.title.clone()));
+        }
+    }
+    unblocked
+}
+
+/// Enriches every work item row inside `work["items"]` with additive outcome/target/scope fields.
+fn enrich_work_with_outcomes(
+    db: &Connection,
+    key: &SessionKey,
+    work: &mut Value,
+    items: &[WorkItem],
+    now_ms: i64,
+) {
+    let outcomes = super::active_pipeline::read_item_outcomes(db, key);
+    let by_num: HashMap<i64, &WorkItem> = items.iter().map(|it| (it.number, it)).collect();
+    if let Some(arr) = work.get_mut("items").and_then(Value::as_array_mut) {
+        for row in arr.iter_mut() {
+            if row["kind"] != "item" {
+                continue;
+            }
+            let Some(num) = row["number"].as_i64() else {
+                continue;
+            };
+            if let Some(item) = by_num.get(&num) {
+                super::active_pipeline::enrich_item_json(row, item, outcomes.get(&num), now_ms);
+            }
+        }
+    }
+}
+
 /// The next free `Q<n>` number for `key` across its work items, chat transcript, published pages
 /// and to-dos.
 pub fn next_free_question_tag(db: &Connection, key: &SessionKey, items: &[WorkItem]) -> u64 {
@@ -2942,8 +3337,423 @@ pub fn next_free_question_tag(db: &Connection, key: &SessionKey, items: &[WorkIt
 /// while idle, reported by `turn_problems`, `item list --check` and automatic `<ghostex-system>`
 /// notes) and `work["pendingPastePages"]` (published in the current working turn, shown in
 /// `ghostex coordinator status`). Older clients ignore these optional keys.
+/// True when `url` points at a `/visual/<id>` Live page that is already retired or answered.
+pub(crate) fn is_settled_visual_link(gxserver_state_dir: &Path, url: &str) -> bool {
+    crate::visual_pages::page_id_of(url).is_some_and(|id| {
+        crate::visual_pages::is_page_retired(gxserver_state_dir, &id)
+            || crate::visual_pages::page_answered(gxserver_state_dir, &id)
+    })
+}
+
+/// Active unanswered, non-retired question Live pages owned by a coordinator (from
+/// `session_chat_resources`), keyed by lowercase page ID and by originating worker thread.
+pub(crate) struct OpenQuestionLivePages {
+    pub(crate) page_tags: HashMap<String, String>,
+    pub(crate) thread_tags: HashMap<(String, String), String>,
+}
+
+/// Reads active unanswered, non-retired question Live pages for `key` from
+/// `session_chat_resources`.
+pub(crate) fn open_question_live_pages_for_coordinator(
+    gxserver_state_dir: &Path,
+    db: &Connection,
+    key: &SessionKey,
+) -> OpenQuestionLivePages {
+    let entries = crate::session_chat_resources::read_entries(db, &key.0, &key.1);
+    let mut page_tags: HashMap<String, String> = HashMap::new();
+    let mut thread_tags: HashMap<(String, String), String> = HashMap::new();
+    for entry in entries {
+        if entry.kind != "page"
+            || entry.status != "waiting"
+            || entry.awaits_seen
+            || entry.tags.is_empty()
+            || entry.id.trim().is_empty()
+        {
+            continue;
+        }
+        if crate::visual_pages::is_page_retired(gxserver_state_dir, &entry.id)
+            || crate::visual_pages::page_answered(gxserver_state_dir, &entry.id)
+        {
+            continue;
+        }
+        let Some(first_tag) = entry.tags.iter().find_map(|tag| question_tag(tag)) else {
+            continue;
+        };
+        page_tags.insert(entry.id.trim().to_ascii_lowercase(), first_tag.clone());
+        for thread_ref in [entry.from_thread.as_ref(), entry.thread.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let pid = thread_ref.project_id.trim();
+            let sid = thread_ref.session_id.trim();
+            if !pid.is_empty() && !sid.is_empty() {
+                thread_tags.insert((pid.to_string(), sid.to_string()), first_tag.clone());
+            }
+        }
+    }
+    OpenQuestionLivePages {
+        page_tags,
+        thread_tags,
+    }
+}
+
+/// Returns the first open `Q<n>` tag of an unanswered, non-retired question Live page linked on
+/// `item` (checked newest-first directly against stored page files, plus `coord_pages` when
+/// supplied) or published by one of `item`'s attached threads.
+pub(crate) fn open_question_live_page_tag_on_item(
+    gxserver_state_dir: &Path,
+    item: &WorkItem,
+    coord_pages: Option<&OpenQuestionLivePages>,
+) -> Option<String> {
+    let links = super::work_requests::normalized_links(item);
+    for url in links.iter().rev() {
+        let Some(page_id) = crate::visual_pages::page_id_of(url) else {
+            continue;
+        };
+        if crate::visual_pages::is_page_retired(gxserver_state_dir, &page_id)
+            || crate::visual_pages::page_answered(gxserver_state_dir, &page_id)
+        {
+            continue;
+        }
+        let lower = page_id.to_ascii_lowercase();
+        if let Some(tag) = coord_pages.and_then(|cp| cp.page_tags.get(&lower)) {
+            return Some(tag.clone());
+        }
+        let tags = crate::visual_pages::stored_page_tags(gxserver_state_dir, &page_id);
+        if let Some(tag) = tags.iter().find_map(|t| question_tag(t)) {
+            return Some(tag);
+        }
+    }
+    if let Some(cp) = coord_pages {
+        for thread in &item.threads {
+            if thread.server_id.is_empty() {
+                if let Some(tag) = cp
+                    .thread_tags
+                    .get(&(thread.project_id.clone(), thread.session_id.clone()))
+                {
+                    return Some(tag.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Attaches `url` (a Live page `/visual/<id>` address published directly by `worker`) to
+/// `worker`'s active open work item on `coordinator`, replacing any older `/visual/<old_id>` link
+/// listed in `replaced_ids` and pruning already-answered or retired Live pages so `Done:` cards
+/// and work-item detail never pile up superseded page URLs (CDXC:Coordinators 2026-12-09 W151
+/// Q1059; 2026-12-15 W464 fix). When the published page asks questions (`!awaits_seen` and
+/// non-empty `question_tags`), automatically moves an open `moving` (or ask-less `needs`) item to
+/// `waiting` on the page's first question tag so Active Pipeline never falsely wakes the
+/// coordinator and no duplicate Ping card is created.
+#[allow(clippy::too_many_arguments)]
+pub fn attach_page_link_to_thread_item(
+    gxserver_state_dir: &Path,
+    db: &Connection,
+    coordinator: &SessionKey,
+    worker: &SessionKey,
+    url: &str,
+    replaced_ids: &[String],
+    question_tags: &[String],
+    awaits_seen: bool,
+) -> bool {
+    let url = url.trim();
+    if url.is_empty() {
+        return false;
+    }
+    let Ok(items) = list_work_items(db, coordinator) else {
+        return false;
+    };
+    let mut candidate: Option<WorkItem> = items
+        .into_iter()
+        .filter(|item| {
+            !item.for_thread
+                && item.dropped_at.is_none()
+                && item.finished_at.is_none()
+                && item.status != "finished"
+                && item.has_thread(&worker.0, &worker.1)
+        })
+        .max_by(|left, right| {
+            let left_moving = left.status == "moving";
+            let right_moving = right.status == "moving";
+            left_moving
+                .cmp(&right_moving)
+                .then_with(|| left.updated_at.cmp(&right.updated_at))
+                .then_with(|| left.number.cmp(&right.number))
+        });
+    let Some(item) = candidate.as_mut() else {
+        return false;
+    };
+    let replaced_suffixes: Vec<String> = replaced_ids
+        .iter()
+        .map(|old_id| format!("/visual/{}", old_id.trim().to_ascii_lowercase()))
+        .filter(|suffix| suffix.len() > "/visual/".len())
+        .collect();
+    let matches_replaced = |link: &str| {
+        if replaced_suffixes.is_empty() {
+            return false;
+        }
+        let path = link
+            .trim()
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('/')
+            .to_ascii_lowercase();
+        replaced_suffixes
+            .iter()
+            .any(|suffix| path.ends_with(suffix.as_str()))
+    };
+    let mut links: Vec<String> = super::work_requests::normalized_links(item)
+        .into_iter()
+        .filter(|existing| {
+            existing.eq_ignore_ascii_case(url)
+                || (!matches_replaced(existing)
+                    && !is_settled_visual_link(gxserver_state_dir, existing))
+        })
+        .collect();
+    if !links
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(url))
+    {
+        links.push(url.to_string());
+    }
+    let first_link = links.first().cloned().unwrap_or_default();
+    let links_changed = item.links != links || item.link != first_link;
+    item.link = first_link;
+    item.links = links;
+
+    let now = now_iso();
+    let mut wait_changed = false;
+    let first_question_tag = (!awaits_seen)
+        .then(|| question_tags.iter().find_map(|tag| question_tag(tag)))
+        .flatten();
+    if let Some(tag) = first_question_tag {
+        let should_auto_wait = item.status == "moving"
+            || (item.status == "needs" && !item.asks.iter().any(WorkAsk::is_open));
+        if should_auto_wait {
+            item.status = "waiting".to_string();
+            item.reason.clear();
+            item.waits.retain(|w| !w.every.is_empty());
+            if !item.waits.iter().any(|w| w.on.eq_ignore_ascii_case(&tag)) {
+                item.waits.push(WorkWait {
+                    on: tag,
+                    until: String::new(),
+                    since: now.clone(),
+                    every: String::new(),
+                });
+            }
+            item.record("wait", "Waiting on your answer", &now);
+            wait_changed = true;
+        } else if item.status == "waiting" {
+            let published_tags = crate::session_chat_open_questions::cached_published_page_tags(
+                &coordinator.0,
+                &coordinator.1,
+            );
+            let chat_tags = crate::session_chat_open_questions::asked_question_tags(
+                &coordinator.0,
+                &coordinator.1,
+            );
+            let before_len = item.waits.len();
+            item.waits.retain(|w| {
+                if !w.every.is_empty() {
+                    return true;
+                }
+                let Some(existing_tag) = question_tag(&w.on) else {
+                    return true;
+                };
+                if existing_tag.eq_ignore_ascii_case(&tag) {
+                    return true;
+                }
+                published_tags.get(&existing_tag) != Some(&true)
+                    && chat_tags.get(&existing_tag) != Some(&true)
+            });
+            let added = if !item.waits.iter().any(|w| w.on.eq_ignore_ascii_case(&tag)) {
+                item.waits.push(WorkWait {
+                    on: tag,
+                    until: String::new(),
+                    since: now.clone(),
+                    every: String::new(),
+                });
+                true
+            } else {
+                false
+            };
+            if added || item.waits.len() != before_len {
+                item.record("wait", "Waiting on your answer", &now);
+                wait_changed = true;
+            }
+        }
+    }
+
+    if !links_changed && !wait_changed {
+        return false;
+    }
+    item.updated_at = now;
+    write_work_item(db, coordinator, item).is_ok()
+}
+
+/// Recent non-withdrawn Live pages owned by `key`, newest first, for v2 coordinator `status` and
+/// post-compaction context reset summaries (CDXC:Coordinators 2026-12-09, W151 Q1060).
+pub fn recent_live_pages_summary(
+    gxserver_state_dir: &std::path::Path,
+    db: &Connection,
+    key: &SessionKey,
+    limit: usize,
+) -> Vec<Value> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let entries = crate::session_chat_resources::read_entries(db, &key.0, &key.1);
+    let mut by_id: HashMap<String, ghostex_gx_chat_core::questions::resource_index::ResourceEntry> =
+        HashMap::new();
+    for entry in entries {
+        if entry.kind != "page" || entry.status == "withdrawn" || entry.id.trim().is_empty() {
+            continue;
+        }
+        if crate::visual_pages::is_page_retired(gxserver_state_dir, &entry.id) {
+            continue;
+        }
+        let lower_id = entry.id.to_ascii_lowercase();
+        let replace = match by_id.get(&lower_id) {
+            None => true,
+            Some(existing) => {
+                (existing.thread.is_some() && entry.thread.is_none())
+                    || (existing.thread.is_some() == entry.thread.is_some()
+                        && entry.at_ms.unwrap_or(0) >= existing.at_ms.unwrap_or(0))
+            }
+        };
+        if replace {
+            by_id.insert(lower_id, entry);
+        }
+    }
+    let mut pages: Vec<_> = by_id.into_values().collect();
+    pages.sort_by(|left, right| {
+        right
+            .at_ms
+            .unwrap_or(0)
+            .cmp(&left.at_ms.unwrap_or(0))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    pages
+        .into_iter()
+        .take(limit)
+        .map(|entry| {
+            let url = entry
+                .url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("/visual/{}", entry.id));
+            let bucket = if entry.awaits_seen || entry.tags.is_empty() {
+                "Statuses"
+            } else {
+                "Pings"
+            };
+            let from_thread = entry
+                .from_thread
+                .as_ref()
+                .or(entry.thread.as_ref())
+                .map(|t| t.title.trim().to_string())
+                .filter(|t| !t.is_empty());
+            let mut row = json!({
+                "id": entry.id,
+                "title": if entry.title.trim().is_empty() { "Live page" } else { entry.title.trim() },
+                "url": url,
+                "status": if entry.status.is_empty() { "other" } else { entry.status.as_str() },
+                "bucket": bucket,
+                "tags": entry.tags,
+            });
+            if entry.requested {
+                row["requested"] = json!(true);
+            }
+            if let Some(thread) = from_thread {
+                row["fromThread"] = json!(thread);
+            }
+            row
+        })
+        .collect()
+}
+
+/// Marks open work items in `work["items"]` with `openLivePage: true` whenever the item links
+/// to, or its attached thread published, an unanswered non-retired question Live page waiting on
+/// the user (`Q1096 fix-check-false-positives`). Older clients ignore the additive field.
+fn mark_items_with_open_live_pages(
+    work: &mut Value,
+    gxserver_state_dir: &Path,
+    db: &Connection,
+    key: &SessionKey,
+) {
+    let open = open_question_live_pages_for_coordinator(gxserver_state_dir, db, key);
+    let Some(items) = work.get_mut("items").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for row in items {
+        if row["kind"] != "item" {
+            continue;
+        }
+        let link_matches = row["links"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|link| link.get("url").and_then(Value::as_str))
+            .chain(row.get("link").and_then(Value::as_str))
+            .any(|url| {
+                let Some(id) = crate::visual_pages::page_id_of(url) else {
+                    return false;
+                };
+                if crate::visual_pages::is_page_retired(gxserver_state_dir, &id)
+                    || crate::visual_pages::page_answered(gxserver_state_dir, &id)
+                {
+                    return false;
+                }
+                open.page_tags.contains_key(&id.to_ascii_lowercase())
+                    || !crate::visual_pages::stored_page_tags(gxserver_state_dir, &id).is_empty()
+            });
+        let thread_matches = !link_matches
+            && row["threads"].as_array().into_iter().flatten().any(|t| {
+                let pid = t
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let sid = t
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                !pid.is_empty()
+                    && !sid.is_empty()
+                    && open
+                        .thread_tags
+                        .contains_key(&(pid.to_string(), sid.to_string()))
+            });
+        if link_matches || thread_matches {
+            row["openLivePage"] = json!(true);
+        }
+    }
+}
+
+/// Attaches `work["unpastedPages"]` (v1 coordinators) or `work["unlinkedPages"]` +
+/// `work["recentPages"]` (v2 coordinators). Older clients ignore these optional keys.
 pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &SessionKey) {
     let root = crate::paths::get_gxserver_paths(None).root_dir;
+    mark_items_with_open_live_pages(work, &root, db, key);
+    // Coordinators v2: `ghostex show` pages surface straight into the Inbox (both direct worker
+    // publishes and the coordinator's own pages on turn end), so nagging the coordinator to paste
+    // ```visual blocks bloats chat replies for nothing. Expose additive `unlinkedPages` and
+    // `recentPages` instead so `coordinator status` and compaction always have full URLs.
+    if super::v2_rollout::is_coordinator_v2(db, key) {
+        let unlinked = super::digest::list_unlinked_coordinator_pages(&root, db, key);
+        if !unlinked.is_empty() {
+            work["unlinkedPages"] = json!(unlinked);
+        }
+        let recent = recent_live_pages_summary(&root, db, key, 8);
+        if !recent.is_empty() {
+            work["recentPages"] = json!(recent);
+        }
+        return;
+    }
     let pages = crate::session_chat_open_questions::list_unpasted_pages(&root, db, key);
     if pages.is_empty() {
         return;
@@ -3008,73 +3818,6 @@ pub fn work_problems_note(
     Some((digest, note))
 }
 
-/// Marks one finished work item as already surfaced to the user (`user_seen_at`), e.g. when a
-/// worker's `quiet-self-done` completion auto-posted a `Done:` `StatusNote` directly into Inbox
-/// Statuses, so `unseen_finished_note` does not prompt the coordinator to build a duplicate
-/// "Finished since you looked" page. The `StatusNote` itself remains unread until marked Seen.
-pub fn mark_item_user_seen(db: &Connection, key: &SessionKey, item_ref: &str) -> bool {
-    let Some(number) = item_number_of(item_ref) else {
-        return false;
-    };
-    let Ok(items) = list_work_items(db, key) else {
-        return false;
-    };
-    let Some(mut item) = items.into_iter().find(|entry| entry.number == number) else {
-        return false;
-    };
-    if item.finished_at.is_none() || item.user_seen_at.is_some() {
-        return false;
-    }
-    item.user_seen_at = Some(now_iso());
-    write_work_item(db, key, &item).is_ok()
-}
-
-/// A compact `<ghostex-system>` reminder for the "Finished since you looked" pile (work-items
-/// review Card 3): when items finished quietly while other threads worked and all running threads
-/// have now settled, prompt the coordinator to put them into one Live page and one ping instead of
-/// leaving them buried or dumping them in chat. Returns `(digest, note)` or `None` while threads
-/// are still working or no unseen finished items exist.
-pub fn unseen_finished_note(db: &Connection, key: &SessionKey) -> Option<(String, String)> {
-    let threads = super::panel::cached_thread_rows(key);
-    if threads.iter().any(|row| row["state"] == "working") {
-        return None;
-    }
-    let (_, work) = cached_coordinator_work(db, key)?;
-    let rows = work["unseenFinished"].as_array()?;
-    if rows.is_empty() {
-        return None;
-    }
-    let mut refs: Vec<String> = rows
-        .iter()
-        .map(|row| text(row, "ref"))
-        .filter(|r| !r.is_empty())
-        .collect();
-    if refs.is_empty() {
-        return None;
-    }
-    refs.sort();
-    let digest = refs.join("|");
-    let max_named = 6usize;
-    let mut named: Vec<String> = rows
-        .iter()
-        .take(max_named)
-        .map(|row| {
-            let iref = text(row, "ref");
-            let title = short_work_title(&text(row, "title"), 44);
-            format!("{iref} {title}")
-        })
-        .collect();
-    if rows.len() > max_named {
-        named.push(format!("and {} more", rows.len() - max_named));
-    }
-    let note = format!(
-        "Finished since you looked ({}): {}. Build one Live page and one ping with `ghostex coordinator item page --unseen`, publish it with `ghostex show <file.html>`, then run `ghostex coordinator item mark-seen --all`.",
-        rows.len(),
-        named.join(", ")
-    );
-    Some((digest, note))
-}
-
 /// A short summary of a coordinator's open work, next free question tag, memory notes, global
 /// playbook overrides, and open item problems, sent right after a context reset (compaction or
 /// `/clear`) so the coordinator does not lose track of open problems or reuse question tags.
@@ -3107,24 +3850,37 @@ pub fn compaction_summary(db: &Connection, key: &SessionKey) -> Option<(String, 
         .ok()
         .flatten()
         .map_or(0, |record| record.memory.len());
-    let override_count = super::playbook::playbook_overrides(db)
-        .ok()
-        .map_or(0, |text| {
-            text.lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .count()
-        });
+    let is_v2 = super::v2_rollout::is_coordinator_v2(db, key);
+    let override_count = if is_v2 {
+        0
+    } else {
+        super::playbook::playbook_overrides(db)
+            .ok()
+            .map_or(0, |text| {
+                text.lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .count()
+            })
+    };
+    let rules_line = if is_v2 {
+        format!(
+            "- Rules & memory: {memory_count} memory {} (`ghostex coordinator status memory`), Control Panel (`ghostex coordinator panel show`).",
+            if memory_count == 1 { "note" } else { "notes" },
+        )
+    } else {
+        format!(
+            "- Rules & memory: {memory_count} memory {} (`ghostex coordinator status memory`), {override_count} playbook {} (`ghostex coordinator guide`).",
+            if memory_count == 1 { "note" } else { "notes" },
+            if override_count == 1 { "override" } else { "overrides" },
+        )
+    };
     let mut lines = vec![
         "Context reset summary:".to_string(),
         format!(
             "- Work items: {open_line}. Next free question tag: Q{next_tag} (`ghostex coordinator next-tag` reserves it)."
         ),
-        format!(
-            "- Rules & memory: {memory_count} memory {} (`ghostex coordinator status memory`), {override_count} playbook {} (`ghostex coordinator guide`).",
-            if memory_count == 1 { "note" } else { "notes" },
-            if override_count == 1 { "override" } else { "overrides" },
-        ),
+        rules_line,
     ];
     let problems = turn_problems(&work);
     let digest = if problems.is_empty() {
@@ -3138,6 +3894,63 @@ pub fn compaction_summary(db: &Connection, key: &SessionKey) -> Option<(String, 
         ));
         Some(problems_fingerprint(&problems))
     };
+    let clip_title = |raw: &str| -> String {
+        let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut out = String::new();
+        for (idx, ch) in collapsed.chars().enumerate() {
+            if idx >= 50 {
+                out.push('\u{2026}');
+                break;
+            }
+            out.push(ch);
+        }
+        if out.is_empty() {
+            "Live page".to_string()
+        } else {
+            out
+        }
+    };
+    if let Some(unlinked) = work["unlinkedPages"]
+        .as_array()
+        .filter(|arr| !arr.is_empty())
+    {
+        let refs: Vec<String> = unlinked
+            .iter()
+            .filter_map(|page| {
+                let url = page["url"].as_str()?.trim();
+                if url.is_empty() {
+                    return None;
+                }
+                let title = clip_title(page["title"].as_str().unwrap_or("Live page"));
+                Some(format!("[{title}]({url})"))
+            })
+            .collect();
+        if !refs.is_empty() {
+            lines.push(format!(
+                "- Unlinked Live pages (link in your next reply): {}.",
+                refs.join(", ")
+            ));
+        }
+    }
+    let root = crate::paths::get_gxserver_paths(None).root_dir;
+    let recent = recent_live_pages_summary(&root, db, key, 6);
+    if !recent.is_empty() {
+        let refs: Vec<String> = recent
+            .iter()
+            .filter_map(|page| {
+                let url = page["url"].as_str()?.trim();
+                if url.is_empty() {
+                    return None;
+                }
+                let title = clip_title(page["title"].as_str().unwrap_or("Live page"));
+                let status = page["status"].as_str().unwrap_or("other");
+                Some(format!("[{title}]({url}) ({status})"))
+            })
+            .collect();
+        if !refs.is_empty() {
+            lines.push(format!("- Recent Live pages: {}.", refs.join(", ")));
+        }
+    }
     Some((lines.join("\n"), digest))
 }
 
@@ -3229,7 +4042,7 @@ fn highest_ask_tag(items: &[WorkItem]) -> u64 {
 /// thank-you note on PR #537?" showed as Withdrawn after its item was done, and "a question that
 /// still waits for the user must outlive its item just like a task does". Only dropping the work
 /// withdraws its asks.
-fn withdraw_open_asks(item: &mut WorkItem, at: &str) {
+pub(super) fn withdraw_open_asks(item: &mut WorkItem, at: &str) {
     for ask in item.asks.iter_mut().filter(|ask| ask.is_open()) {
         ask.settled_at = Some(at.to_string());
         ask.withdrawn = true;
@@ -3289,11 +4102,21 @@ fn coordinator_idle_floor(
 /// What a request for an item answers: the item as clients and the CLI read it.
 fn answer(item: &WorkItem, threads: &[Value], db: &Connection, key: &SessionKey) -> Value {
     let items = list_work_items(db, key).unwrap_or_default();
-    let floor = coordinator_idle_floor(db, key, Utc::now());
+    let now_utc = Utc::now();
+    let floor = coordinator_idle_floor(db, key, now_utc);
     let context = WorkContext::new(threads, &items)
+        .with_now(now_utc)
         .with_idle_floor(floor)
         .with_coordinator(Some(key));
-    item_value(item, &context, PANEL_HISTORY)
+    let mut out = item_value(item, &context, PANEL_HISTORY);
+    let meta = super::active_pipeline::read_item_outcome(db, key, item.number);
+    super::active_pipeline::enrich_item_json(
+        &mut out,
+        item,
+        Some(&meta),
+        now_utc.timestamp_millis(),
+    );
+    out
 }
 
 /// `op: delivered`: records that `kind` (release, ota or rebuild) happened now for the
@@ -3370,6 +4193,7 @@ pub fn handle_work_request(
     if op == "delivered" {
         return delivered_request(db, key, threads, params, &now);
     }
+    // CDXC:Coordinators 2026-12-08 DECISION: User: "i dont like the idea of 'finished since u last looked'. we already share this info in the done area in inbox this is useless pls lets take this feature out". The reminder, `item page --unseen`, `item mark-seen` and the Work panel's "N finished since you looked" bar are gone; this op still answers so older desktops' Mark seen button and older CLIs keep working, and `userSeenAt` (migration 0097) stays in the database unused.
     if op == "markSeen" {
         let wanted: Vec<i64> = param_list(params, "items")
             .iter()
@@ -3461,7 +4285,8 @@ pub fn handle_work_request(
         let items = list_work_items(db, key)?;
         let now_utc = Utc::now();
         let floor = coordinator_idle_floor(db, key, now_utc);
-        let work = work_value(threads, &items, false, now_utc, floor, Some(key));
+        let mut work = work_value(threads, &items, false, now_utc, floor, Some(key));
+        enrich_work_with_outcomes(db, key, &mut work, &items, now_utc.timestamp_millis());
         let ready = ready_items(&work);
         return Ok((
             json!({
@@ -3502,6 +4327,7 @@ pub fn handle_work_request(
         let now = Utc::now();
         let floor = coordinator_idle_floor(db, key, now);
         let mut work = work_value(threads, &items, all, now, floor, Some(key));
+        enrich_work_with_outcomes(db, key, &mut work, &items, now.timestamp_millis());
         let next_tag = next_free_question_tag(db, key, &items);
         work["nextFreeTag"] = json!(format!("Q{next_tag}"));
         // The notice is worded for a coordinator; an ordinary session's agent is not told it.
@@ -3514,7 +4340,7 @@ pub fn handle_work_request(
     }
     if op == "add" {
         let title = param_text(params, "title").ok_or_else(|| bad("An item needs a title."))?;
-        let title_warning = super::work_requests::check_title_smell(&title)?;
+        let mut title_warning = super::work_requests::check_title_smell(&title)?;
         let existing_items = list_work_items(db, key)?;
         let incoming_threads = param_threads(params);
         let explicit_status = param_text(params, "status").is_some();
@@ -3590,13 +4416,79 @@ pub fn handle_work_request(
             item.now = line;
             item.status = "moving".to_string();
         }
-        apply_edit(&mut item, params, &now)?;
+        apply_edit(&mut item, params, &now, None)?;
+        if params.get("reminder").and_then(Value::as_bool) == Some(true) {
+            item.status = "later".to_string();
+            item.reason = "reminder".to_string();
+        }
         attach_threads(&mut item, incoming_threads, &now);
+        let matching_later: Vec<Value> = if item.status != "later" || !item.threads.is_empty() {
+            super::later_hygiene::find_matching_open_later(
+                &existing_items,
+                &item.title,
+                &super::work_requests::normalized_links(&item),
+            )
+            .into_iter()
+            .map(|m| {
+                json!({
+                    "ref": m.reference(),
+                    "title": m.title,
+                    "reason": m.reason,
+                })
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
         write_work_item(db, key, &item)?;
+        let earliest_req = item
+            .requests
+            .iter()
+            .filter_map(|r| (!r.at.trim().is_empty()).then_some(r.at.as_str()))
+            .min()
+            .unwrap_or(item.created_at.as_str());
+        let incoming_target = param_text(params, "target");
+        let incoming_done_when = param_text(params, "doneWhen");
+        super::active_pipeline::upsert_item_outcome(
+            db,
+            key,
+            item.number,
+            Some(earliest_req),
+            incoming_target.as_deref(),
+            incoming_done_when.as_deref(),
+        );
+        super::active_pipeline::record_item_milestone(
+            db,
+            key,
+            item.number,
+            "requested",
+            &item.title,
+        );
         prune(db, key)?;
         let mut out = answer(&item, threads, db, key);
         if !earlier.is_empty() {
             out["earlierMatches"] = json!(earlier);
+        }
+        if !matching_later.is_empty() {
+            out["matchingLater"] = json!(matching_later);
+            let refs: Vec<String> = matching_later
+                .iter()
+                .filter_map(|m| {
+                    Some(format!(
+                        "{} ({})",
+                        m.get("ref")?.as_str()?,
+                        m.get("title")?.as_str()?
+                    ))
+                })
+                .collect();
+            let later_note = format!(
+                "Matching open Later item(s) exist: {}. Reuse or close them if this covers the same work.",
+                refs.join("; ")
+            );
+            title_warning = Some(match title_warning {
+                Some(existing_warn) => format!("{existing_warn} {later_note}"),
+                None => later_note,
+            });
         }
         if let Some(warning) = title_warning {
             out["warning"] = json!(warning);
@@ -3756,7 +4648,19 @@ pub fn handle_work_request(
             let words = param_text(params, "text").ok_or_else(|| bad("Say what you ask."))?;
             let detail = param_text(params, "detail").unwrap_or_default();
             let items = list_work_items(db, key)?;
-            if params.get("fromThread").is_none() {
+            // CDXC:Coordinators 2026-12-10 FIX:
+            // W182 (G5dug) asked "Narrow window: what gives way so the browser panel fits?" via
+            // `ghostex coordinator item ask` with "Options: (A, recommended)... (B)... (C)... (D)..."
+            // in --detail and no --answer flags, so the user's Inbox card showed only Done / Reply
+            // with no choices or dropdown ("i got this inbox question but issue is it didn't give
+            // me the choices as a dropdown there ... so it can fix this later pls").
+            // `handle_thread_work_request` sets `fromThread` so answers route back to the worker,
+            // and checking `fromThread.is_none()` here previously bypassed every ask guard for
+            // direct worker `item ask` calls. Only `session_needs_you/thread.rs` (which already
+            // ran `NewItem::checked()`) sets `fromNeedsYou: true`; direct worker `item ask` calls
+            // now run the full ask guard suite, including `decision_title_refusal`.
+            let from_needs_you = params.get("fromNeedsYou").and_then(Value::as_bool) == Some(true);
+            if !from_needs_you {
                 // The same question still open on this item is not asked twice (issue #971, the
                 // why is at `open_ask_repeat`): the open one's tag comes back, nothing changes.
                 let answers = param_text(params, "answers").unwrap_or_default();
@@ -3784,9 +4688,22 @@ pub fn handle_work_request(
                 if let Some(refusal) = super::ask_guard::answers_refusal(&answers) {
                     return Err(bad(refusal));
                 }
+                // A question or decision title (ending with "?" or opening with Decide/Choose/Pick/
+                // Should/Which/What should/How should) must carry real `--answer` choices unless
+                // `--free-text` is passed or `--tag` links an already-open chat question.
+                let free_text = params.get("freeText").and_then(Value::as_bool) == Some(true);
+                let links_chat_question = param_text(params, "tag")
+                    .and_then(|tag| question_tag(&tag))
+                    .is_some_and(|tag| chat_tags.get(&tag) == Some(&false));
+                if !links_chat_question {
+                    if let Some(refusal) =
+                        super::ask_guard::decision_title_refusal(&words, &answers, free_text)
+                    {
+                        return Err(bad(refusal));
+                    }
+                }
                 // Choices written only in the description go on the card as answers (the why is
                 // at `choices_refusal`); `--free-text` keeps a question answered in words.
-                let free_text = params.get("freeText").and_then(Value::as_bool) == Some(true);
                 if let Some(refusal) =
                     super::ask_guard::choices_refusal(&detail, &answers, free_text)
                 {
@@ -3830,6 +4747,13 @@ pub fn handle_work_request(
             if item.asks.iter().any(|ask| ask.is_open() && ask.tag == tag) {
                 return Err(bad(format!("{name} already asks {tag}.")));
             }
+            // `--answer-detail "<label>=<text>"`: one short description per answer (the why is at
+            // session_needs_you/answer_details.rs).
+            let answer_details = crate::session_needs_you::checked_answer_details(
+                &param_list(params, "answerDetails"),
+                &split_answers(&param_text(params, "answers").unwrap_or_default()),
+            )
+            .map_err(bad)?;
             let multiple = params.get("multiple").and_then(Value::as_bool) == Some(true);
             if multiple
                 && parse_answers(&param_text(params, "answers").unwrap_or_default()).len() < 2
@@ -3854,6 +4778,7 @@ pub fn handle_work_request(
                     .get("fromThread")
                     .and_then(|thread| serde_json::from_value(thread.clone()).ok()),
                 chat_question: Some(chat_question),
+                answer_details,
                 ..WorkAsk::default()
             });
             // CDXC:Coordinators 2026-11-25 WHY:
@@ -3959,9 +4884,11 @@ pub fn handle_work_request(
                                 "{tag} on page “{title}” was already answered, so {name} cannot wait on it."
                             )));
                         }
-                        wait_warnings.push(format!(
-                            "{tag} is on published page “{title}”, which is not pasted in a chat reply yet. Paste its ```visual block in your reply (Ghostex will also put it in Needs you if missed)."
-                        ));
+                        if !super::v2_rollout::is_coordinator_v2(db, key) {
+                            wait_warnings.push(format!(
+                                "{tag} is on published page “{title}”, which is not pasted in a chat reply yet. Paste its ```visual block in your reply (Ghostex will also put it in Needs you if missed)."
+                            ));
+                        }
                     } else {
                         return Err(bad(format!(
                             "{tag} has not been sent to the user (no open ask, to-do, chat form/page, or active Live page has {tag}). Ask it with `ghostex coordinator item ask {name}` or publish the page with `ghostex show` first."
@@ -4097,10 +5024,14 @@ pub fn handle_work_request(
             });
             let force = params.get("force").and_then(Value::as_bool) == Some(true);
             let final_done = params.get("final").and_then(Value::as_bool) == Some(true);
+            let no_status = params.get("noStatus").and_then(Value::as_bool) == Some(true);
+            let incoming_headline = param_text(params, "headline")
+                .or_else(|| param_text(params, "title"));
+            let incoming_note = param_text(params, "note");
             let explicit_landed = match param_text(params, "landed") {
                 Some(raw) => Some(parse_landed(&raw).ok_or_else(|| {
                     bad(format!(
-                        "Unknown --landed value \"{raw}\". Use main, app, release, phone, or none."
+                        "Unknown --landed value \"{raw}\". Use main, app, release, phone, posted, or none."
                     ))
                 })?),
                 None => None,
@@ -4131,7 +5062,7 @@ pub fn handle_work_request(
             if !by_user {
                 let line = incoming_line.as_deref().ok_or_else(|| {
                     bad(format!(
-                        "Say what changed and where it landed: `ghostex coordinator item done {name} \"<what changed>\" --landed main|app|release|phone|none`."
+                        "Say what changed and where it landed: `ghostex coordinator item done {name} \"<what changed>\" --landed main|app|release|phone|posted|none`."
                     ))
                 })?;
                 if !force {
@@ -4199,9 +5130,23 @@ pub fn handle_work_request(
                         .or_else(|| infer_landed(line, effective_release))
                         .ok_or_else(|| {
                             bad(format!(
-                                "Say where {name} landed: pass `--landed main|app|release|phone|none`, or include it in the line (\"on main\", \"in your app\", \"in release v12.9\", \"on the phone\", \"no code change\")."
+                                "Say where {name} landed: pass `--landed main|app|release|phone|posted|none`, or include it in the line (\"on main\", \"in your app\", \"in release v12.9\", \"on the phone\", \"no code change\")."
                             ))
                         })?;
+                    // CDXC:Coordinators 2026-12-10 DECISION (Q1086-Q1090):
+                    // Enforce plain-English outcome headline and summary on Coordinator v2 `item done`
+                    // whenever an Inbox Done status card will be posted (bypassed on `--no-status`,
+                    // `--force`, repeating chores, or user board clicks).
+                    if !force && !no_status && super::is_coordinator_v2(db, key) {
+                        let effective_headline = incoming_headline
+                            .as_deref()
+                            .unwrap_or(item.title.as_str());
+                        if let Some(reason) =
+                            super::done_guard::check_done_card(effective_headline, line, &all_items)
+                        {
+                            return Err(bad(reason));
+                        }
+                    }
                     item.landed = landed.to_string();
                 } else {
                     item.landed.clear();
@@ -4263,6 +5208,7 @@ pub fn handle_work_request(
                     &now,
                 );
                 write_work_item(db, key, &item)?;
+                super::coming_pages::settle_coming_pages_for_threads(db, key, &item.threads);
                 prune(db, key)?;
                 let mut out = answer(&item, threads, db, key);
                 out["rearmedUntil"] = json!(next_due);
@@ -4274,8 +5220,69 @@ pub fn handle_work_request(
             item.user_seen_at = None;
             item.waits.clear();
             // Its open asks stay the user's (`withdraw_open_asks`).
-            let words = item.now.clone();
+            let words = match incoming_note.as_deref().filter(|n| !n.trim().is_empty()) {
+                Some(note) if !item.now.is_empty() => format!("{} ({})", item.now, note.trim()),
+                Some(note) => note.trim().to_string(),
+                None => item.now.clone(),
+            };
             item.record("done", words, &now);
+            super::coming_pages::settle_coming_pages_for_threads(db, key, &item.threads);
+            write_work_item(db, key, &item)?;
+            let milestone_kind = if item.landed.eq_ignore_ascii_case("main") {
+                "merged"
+            } else {
+                "verified"
+            };
+            super::active_pipeline::record_item_milestone(
+                db,
+                key,
+                item.number,
+                milestone_kind,
+                &item.now,
+            );
+            // CDXC:Coordinators 2026-12-12 DECISION (Q1102 `smart-match-auto-close`, Q1104
+            // `retire-older-releases`):
+            // Auto-close matching open threadless Later twins and superseded older `Release <ver>`
+            // Later items when real work finishes, so finished items never rot in Later.
+            let auto_candidates =
+                super::later_hygiene::find_auto_close_candidates_on_done(&all_items, &item);
+            let mut auto_closed_rows = Vec::new();
+            for cand in auto_candidates {
+                if let Ok(Some(mut twin)) = read_item(db, key, cand.number) {
+                    if twin.dropped_at.is_some()
+                        || twin.finished_at.is_some()
+                        || twin.status == "finished"
+                    {
+                        continue;
+                    }
+                    twin.status = "finished".to_string();
+                    twin.finished_at = Some(now.clone());
+                    twin.user_seen_at = Some(now.clone());
+                    twin.landed = cand.landed.clone();
+                    twin.waits.clear();
+                    twin.now = cand.reason.clone();
+                    twin.record("auto-close", cand.reason.clone(), &now);
+                    if write_work_item(db, key, &twin).is_ok() {
+                        auto_closed_rows.push(json!({
+                            "ref": twin.reference(),
+                            "title": twin.title,
+                            "reason": cand.reason,
+                        }));
+                    }
+                }
+            }
+            prune(db, key)?;
+            let mut out = answer(&item, threads, db, key);
+            if let Some(headline) = incoming_headline {
+                out["doneHeadline"] = json!(headline);
+            }
+            if let Some(note) = incoming_note {
+                out["doneNote"] = json!(note);
+            }
+            if !auto_closed_rows.is_empty() {
+                out["autoClosedLater"] = json!(auto_closed_rows);
+            }
+            return Ok((out, true));
         }
         "drop" => {
             item.dropped_at = Some(now.clone());
@@ -4286,6 +5293,7 @@ pub fn handle_work_request(
             }
             withdraw_open_asks(&mut item, &now);
             item.record("drop", "", &now);
+            super::coming_pages::settle_coming_pages_for_threads(db, key, &item.threads);
         }
         "restore" => {
             if item.dropped_at.is_some() {
@@ -4313,15 +5321,108 @@ pub fn handle_work_request(
                 return Err(bad(format!("{name} was neither dropped nor finished.")));
             }
         }
+        "scope" => {
+            // CDXC:Coordinators 2026-12-13 DECISION (W181, Q1119 `scope-version-guard`):
+            // Bumping scope on an active work item increments `scopeVersion`, records the updated
+            // criteria + milestone, and returns active threads + open asks so `coordinator_runtime`
+            // can push the new scope immediately and retire superseded reviews before Inbox.
+            let criteria = param_text(params, "text")
+                .or_else(|| param_text(params, "scope"))
+                .ok_or_else(|| bad("Say what changed in the scope."))?;
+            let (new_ver, updated_at, clean) =
+                super::active_pipeline::bump_item_scope(db, key, item.number, &criteria);
+            let retire_reviews = params
+                .get("retireReviews")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let mut retired_asks: Vec<String> = Vec::new();
+            if retire_reviews {
+                for ask in &mut item.asks {
+                    if ask.is_open() && !ask.withdrawn {
+                        ask.withdrawn = true;
+                        ask.settled_at = Some(now.clone());
+                        if !ask.tag.is_empty() {
+                            retired_asks.push(ask.tag.clone());
+                        }
+                    }
+                }
+            }
+            item.updated_at = now.clone();
+            item.record("scope", format!("Scope v{new_ver}: {clean}"), &now);
+            write_work_item(db, key, &item)?;
+            prune(db, key)?;
+            let mut out = answer(&item, threads, db, key);
+            out["scopeBumped"] = json!(true);
+            out["scopeVersion"] = json!(new_ver);
+            out["scopeNote"] = json!(clean);
+            out["scopeUpdatedAt"] = json!(updated_at);
+            out["retireReviews"] = json!(retire_reviews);
+            if !retired_asks.is_empty() {
+                out["retiredAsks"] = json!(retired_asks);
+            }
+            return Ok((out, true));
+        }
         "edit" => {
             let explicit_status = param_text(params, "status").is_some();
+            let was_later = item.status == "later";
+            let incoming_target = param_text(params, "target");
+            let incoming_done_when = param_text(params, "doneWhen");
+            let incoming_scope = param_text(params, "scope");
+            let outcome_changed =
+                incoming_target.is_some() || incoming_done_when.is_some() || incoming_scope.is_some();
+            let snapshot_before = (
+                item.status.clone(),
+                item.reason.clone(),
+                item.title.clone(),
+                item.link.clone(),
+                item.links.clone(),
+                item.release.clone(),
+                item.now.clone(),
+                item.untested,
+                item.parent_number,
+                item.threads.clone(),
+                item.requests.len(),
+            );
+            let explicit_nonempty_note = params
+                .get("note")
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.trim().is_empty());
             if params.get("clearParent").and_then(Value::as_bool) == Some(true) {
                 item.parent_number = None;
             } else if let Some(raw_parent) = param_text(params, "parent") {
                 let all_items = list_work_items(db, key)?;
                 item.parent_number = Some(validate_parent_ref(&all_items, Some(item.number), &raw_parent)?);
             }
-            apply_edit(&mut item, params, &now)?;
+            for raw_req in param_list(params, "unlinkRequest") {
+                if let Some(req_num) = super::work_requests::request_number_of(&raw_req) {
+                    let target_id = format!("R{req_num}");
+                    let before_len = item.requests.len();
+                    item.requests
+                        .retain(|r| !r.id.eq_ignore_ascii_case(&target_id));
+                    if item.requests.len() < before_len {
+                        item.record("edit", format!("Unlinked {target_id}"), &now);
+                    }
+                }
+            }
+            let open_live_page_tag = if param_text(params, "status")
+                .and_then(|word| parse_status(&word))
+                .is_some_and(|(s, _)| s == "needs")
+                && !item.asks.iter().any(WorkAsk::is_open)
+            {
+                let root = crate::paths::get_gxserver_paths(None).root_dir;
+                let coord_pages = open_question_live_pages_for_coordinator(&root, db, key);
+                open_question_live_page_tag_on_item(&root, &item, Some(&coord_pages))
+            } else {
+                None
+            };
+            apply_edit(&mut item, params, &now, open_live_page_tag.as_deref())?;
+            if params.get("reminder").and_then(Value::as_bool) == Some(true) {
+                if item.status != "later" || item.reason != "reminder" {
+                    item.status = "later".to_string();
+                    item.reason = "reminder".to_string();
+                    item.record("status", "Later (reminder)", &now);
+                }
+            }
             let threads_before = item.threads.len();
             attach_threads(&mut item, param_threads(params), &now);
             if item.threads.len() > threads_before && !explicit_status && item.status == "later" {
@@ -4329,11 +5430,92 @@ pub fn handle_work_request(
                 item.reason.clear();
                 item.record("status", status_heading("moving"), &now);
             }
-            for detached in param_list(params, "detach") {
-                item.threads
-                    .retain(|thread| !thread.session_id.eq_ignore_ascii_case(&detached));
+            let detach_all = params.get("detachAll").and_then(Value::as_bool) == Some(true)
+                || params.get("detach").and_then(Value::as_bool) == Some(true);
+            let mut unmatched_detach = Vec::new();
+            if detach_all {
+                for thread in std::mem::take(&mut item.threads) {
+                    item.record("thread", format!("Thread {} detached", thread.session_id), &now);
+                }
+            } else {
+                for detached in param_list(params, "detach") {
+                    let removed = detach_matching_threads(&mut item.threads, &detached);
+                    if removed.is_empty() {
+                        unmatched_detach.push(detached);
+                    } else {
+                        for sid in removed {
+                            item.record("thread", format!("Thread {sid} detached"), &now);
+                        }
+                    }
+                }
+            }
+            let snapshot_after = (
+                item.status.clone(),
+                item.reason.clone(),
+                item.title.clone(),
+                item.link.clone(),
+                item.links.clone(),
+                item.release.clone(),
+                item.now.clone(),
+                item.untested,
+                item.parent_number,
+                item.threads.clone(),
+                item.requests.len(),
+            );
+            let meaningfully_changed =
+                snapshot_before != snapshot_after || explicit_nonempty_note || outcome_changed;
+            // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `close-snooze-loophole`):
+            // A no-op `item edit W<n> --status later` with no real change or explicit `--note`
+            // must NOT reset `updated_at` (which silently snoozed 16 stale Later items for 3 days).
+            if was_later && item.status == "later" && !meaningfully_changed && unmatched_detach.is_empty() {
+                let mut out = answer(&item, threads, db, key);
+                out["timerNotReset"] = json!(true);
+                out["warning"] = json!(format!(
+                    "{name} is already Later with no change; its {RECHECK_PARKED_DAYS}d stale timer was not reset. Pass --note \"<why still later>\" after rechecking, start a thread, or close/drop it."
+                ));
+                return Ok((out, false));
+            }
+            if incoming_target.is_some() || incoming_done_when.is_some() {
+                super::active_pipeline::upsert_item_outcome(
+                    db,
+                    key,
+                    item.number,
+                    None,
+                    incoming_target.as_deref(),
+                    incoming_done_when.as_deref(),
+                );
+                if let Some(ref t) = incoming_target {
+                    item.record("edit", format!("Target: {t}"), &now);
+                }
+            }
+            let mut scope_bumped_info: Option<(u32, String, String)> = None;
+            if let Some(ref criteria) = incoming_scope {
+                let bumped = super::active_pipeline::bump_item_scope(db, key, item.number, criteria);
+                item.record("scope", format!("Scope v{}: {}", bumped.0, bumped.2), &now);
+                scope_bumped_info = Some(bumped);
             }
             item.updated_at = now.clone();
+            if !unmatched_detach.is_empty() {
+                write_work_item(db, key, &item)?;
+                prune(db, key)?;
+                let mut out = answer(&item, threads, db, key);
+                out["warning"] = json!(format!(
+                    "{name} has no attached thread matching {}.",
+                    unmatched_detach.join(", ")
+                ));
+                return Ok((out, true));
+            }
+            if let Some((ver, updated_at, clean)) = scope_bumped_info {
+                write_work_item(db, key, &item)?;
+                prune(db, key)?;
+                let mut out = answer(&item, threads, db, key);
+                out["scopeBumped"] = json!(true);
+                out["scopeVersion"] = json!(ver);
+                out["scopeNote"] = json!(clean);
+                out["scopeUpdatedAt"] = json!(updated_at);
+                out["retireReviews"] = json!(true);
+                return Ok((out, true));
+            }
         }
         // A card's one-click answer, recorded once: the client sends the coordinator its message
         // only after this succeeds, so a second click, another client or a reload cannot send it
@@ -4541,7 +5723,18 @@ pub fn handle_work_request(
                 .iter_mut()
                 .filter(|ask| ask.is_open())
                 .find(|ask| tag.as_ref().is_none_or(|tag| ask.tag == *tag))
-                .ok_or_else(|| bad(format!("{name} has no open ask{}.", tag.as_ref().map(|tag| format!(" {tag}")).unwrap_or_default())))?;
+                .ok_or_else(|| {
+                    let hint = match tag.as_deref() {
+                        Some(tag) => format!(
+                            " For a Live page or form question, run `ghostex question withdraw {tag}` (or `ghostex page retire <id>`)."
+                        ),
+                        None => String::new(),
+                    };
+                    bad(format!(
+                        "{name} has no open ask{}.{hint}",
+                        tag.as_ref().map(|tag| format!(" {tag}")).unwrap_or_default()
+                    ))
+                })?;
             ask.settled_at = Some(now.clone());
             if withdraw {
                 ask.withdrawn = true;
@@ -4622,6 +5815,7 @@ fn apply_edit(
     item: &mut WorkItem,
     params: &Map<String, Value>,
     at: &str,
+    open_live_page_tag: Option<&str>,
 ) -> Result<(), DomainStateError> {
     if let Some(word) = param_text(params, "status") {
         let (status, reason) = parse_status(&word).ok_or_else(|| {
@@ -4637,11 +5831,36 @@ fn apply_edit(
                 item.reference()
             )));
         }
+        // CDXC:Coordinators 2026-12-15 DECISION:
+        // User, on a bare W464 Needs you card showing six raw hex Live page IDs and a stale
+        // status line with only Done/Reply while the Live page was already open in Inbox > Pings:
+        // "this notice that i receieved on ghostex pm v2 is SO BAD please fix so users don't get
+        // this again". Never allow an agent to flip an item to `--status needs-you` without an
+        // open ask (matching `--status blocked`): point to `item wait --on Q<n>` when a Live page
+        // already holds the question, or `item ask` for a real question.
+        if status == "needs"
+            && params.get("byUser").and_then(Value::as_bool) != Some(true)
+            && !item.asks.iter().any(WorkAsk::is_open)
+        {
+            if let Some(tag) = open_live_page_tag {
+                return Err(bad(format!(
+                    "{} already has an open Live page waiting on the user ({tag}). Wait on it with `ghostex coordinator item wait {} --on {tag}` instead of `--status needs-you` so the user does not get a second Inbox ping.",
+                    item.reference(),
+                    item.reference()
+                )));
+            }
+            return Err(bad(format!(
+                "{} cannot be set to Needs you without an open ask: a bare Needs you item puts an unactionable Done/Reply card in the user's Inbox. Ask a real question with `ghostex coordinator item ask {} \"<question>\" --detail \"...\" --answer ...`, or wait on an open Live page with `ghostex coordinator item wait {} --on Q<n>`.",
+                item.reference(),
+                item.reference(),
+                item.reference()
+            )));
+        }
         if status == "finished" {
             let by_user = params.get("byUser").and_then(Value::as_bool) == Some(true);
             if !by_user {
                 return Err(bad(format!(
-                    "Finish {} with `ghostex coordinator item done {} \"<what changed>\" --landed main|app|release|phone|none` so open threads, open PRs, and where it landed are checked.",
+                    "Finish {} with `ghostex coordinator item done {} \"<what changed>\" --landed main|app|release|phone|posted|none` so open threads, open PRs, and where it landed are checked.",
                     item.reference(),
                     item.reference()
                 )));
@@ -4664,7 +5883,11 @@ fn apply_edit(
     if let Some(reason) = param_text(params, "reason") {
         item.reason = match parse_status(&reason) {
             Some(("later", reason)) if !reason.is_empty() => reason.to_string(),
-            _ => return Err(bad("A Later kind is next, held, parked or backlog.")),
+            _ => {
+                return Err(bad(
+                    "A Later kind is next, held, parked, backlog or reminder.",
+                ))
+            }
         };
     }
     if let Some(title) = param_text(params, "title") {
@@ -4923,6 +6146,59 @@ pub fn settle_chat_replies(
     Ok(changed)
 }
 
+/// Withdraws any open ask on `key`'s non-dropped work items (including asks with their own cards,
+/// `chat_question == Some(false)`) when `should_withdraw(tag, asked_at_ms)` returns `true`.
+/// Returns `(item_ref, tag)` for every ask withdrawn.
+pub fn withdraw_asks_with(
+    db: &Connection,
+    key: &SessionKey,
+    should_withdraw: impl Fn(&str, Option<i64>) -> bool,
+) -> Result<Vec<(String, String)>, DomainStateError> {
+    let mut withdrawn = Vec::new();
+    let now = now_iso();
+    let items = list_work_items_where(
+        db,
+        key,
+        "SELECT * FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND droppedAt IS NULL AND asksJson != '[]' ORDER BY itemNumber",
+    )?;
+    for mut item in items {
+        let mut touched = false;
+        let item_ref = item.reference();
+        for ask in &mut item.asks {
+            if !ask.is_open() || ask.tag.trim().is_empty() {
+                continue;
+            }
+            let asked_ms = chrono::DateTime::parse_from_rfc3339(ask.asked_at.trim())
+                .ok()
+                .map(|dt| dt.timestamp_millis());
+            if !should_withdraw(&ask.tag, asked_ms) {
+                continue;
+            }
+            ask.settled_at = Some(now.clone());
+            ask.withdrawn = true;
+            let tag = ask.tag.clone();
+            withdrawn.push((item_ref.clone(), tag));
+            touched = true;
+        }
+        if touched {
+            let tags: Vec<&str> = withdrawn
+                .iter()
+                .filter(|(r, _)| r == &item_ref)
+                .map(|(_, t)| t.as_str())
+                .collect();
+            for tag in tags {
+                item.record("settle", format!("{tag} withdrawn"), &now);
+            }
+            finish_if_only_asking(&mut item, &now);
+            write_work_item(db, key, &item)?;
+        }
+    }
+    if !withdrawn.is_empty() {
+        prune(db, key)?;
+    }
+    Ok(withdrawn)
+}
+
 /// Whether the coordinator has an open ask or Needs you item naming a tag, so its ledger is worth
 /// asking about tags (`settle_answered_items`).
 pub fn has_question_items(db: &Connection, key: &SessionKey) -> bool {
@@ -4973,7 +6249,7 @@ pub fn add_work_tag_looks(work: &mut Value, custom_tags: &Value) {
 
 /// Every question tag the coordinator's work items ask, open or settled, uppercased: a form or
 /// one-click question in its chat with only these tags is that ask, counted once as its card
-/// (server/src/session_chat_open_questions.rs, gx-chat-core extras/work_cards.rs `card_tags`).
+/// (server/src/session_chat_open_questions.rs, gx-chat-core extras/work_cards/cache.rs `card_tags`).
 /// The ask that holds `tag` as a question of its own card, named for a refusal ("W7's question
 /// “Post the reply?”"), when a Live page in the chat may not take that tag. An ask that is the
 /// chat's own question on the board (`item ask --tag`) holds nothing: the page asks it again.

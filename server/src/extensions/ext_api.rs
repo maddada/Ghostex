@@ -10,6 +10,7 @@
 //! | `GET /api/ext/v1/sessions?project=` | the extension, with `sessions.read` | Its sessions and what they are doing |
 //! | `GET /api/ext/v1/events` | the extension, and you and your agents (its panel events only) | Server-sent events: `panelChanged`, `checklistEdited`, `textEdited`, `panelAction`, and `projectsChanged` / `sessionsChanged` with the matching read permission |
 //! | `POST /api/ext/v1/openView` `{session? \| project?, background?}` | the extension, with `views.open` | Opens or focuses its own view in that project's side panel (open_view.rs: a toast unless the user lets agents open pages without asking) |
+//! | `POST /api/ext/v1/chat/action`, `chat/slotMessage`; `GET chat/slot` | your Ghostex apps and phones; the slot page by its token | Script extensions' chat actions and slots (script/routes.rs) |
 //! | `POST /api/ext/v1/panelAction` `{extension, surface?, session?, blockId, itemId?, edit? \| action?, data?, baseRevision?}` | your Ghostex apps and phones | A tap: an editable checklist's or text's edit gxserver applies, or an `extension` action passed to the extension |
 //!
 //! The extension is the one whose server holds the bearer token (`GHOSTEX_API_TOKEN`, given to
@@ -42,6 +43,8 @@ use super::{
     ChecklistEdit, ExtensionError, ExtensionPermission, PanelSurface, PanelWriter, SidebarExtension,
 };
 use crate::server::{routed_json, AppState, RoutedResponse};
+
+mod coordinator_send;
 
 /// Every route of the scoped extension API starts with this.
 pub(crate) const EXT_API_ROUTE_PREFIX: &str = "/api/ext/v1/";
@@ -175,6 +178,10 @@ pub(crate) async fn serve_ext_api(
     headers: HeaderMap,
     body: Body,
 ) -> RoutedResponse {
+    // A slot page is opened by its own address (its page token), not by a caller's token.
+    if method == Method::GET && path == super::script::host::SLOT_ROUTE {
+        return super::script::routes::slot_page_response(&state, query.as_deref());
+    }
     let Some(caller) = resolve_caller(&state, &headers) else {
         return refuse(
             StatusCode::UNAUTHORIZED,
@@ -187,11 +194,15 @@ pub(crate) async fn serve_ext_api(
         (&Method::GET, "events") => return events(state, caller, query).await,
         (&Method::GET, "panel" | "projects" | "sessions")
         | (&Method::PUT | &Method::PATCH, "panel")
-        | (&Method::POST, "panelAction" | "agentMessage" | "sessionMessage" | "openView") => {}
+        | (
+            &Method::POST,
+            "panelAction" | "agentMessage" | "sessionMessage" | "openView" | "chat/action"
+            | "chat/slotMessage",
+        ) => {}
         (
             _,
             "panel" | "projects" | "sessions" | "events" | "panelAction" | "agentMessage"
-            | "sessionMessage" | "openView",
+            | "sessionMessage" | "openView" | "chat/action" | "chat/slotMessage" | "chat/slot",
         ) => {
             return refuse(
                 StatusCode::METHOD_NOT_ALLOWED,
@@ -231,6 +242,22 @@ pub(crate) async fn serve_ext_api(
             }
         }
     };
+    if matches!(route, "chat/action" | "chat/slotMessage") {
+        if !matches!(caller, Caller::Owner) {
+            return refuse_error(forbidden(
+                "Chat extension clicks come from your Ghostex apps and phones; an extension or an agent can't send them.",
+            ));
+        }
+        let outcome = if route == "chat/action" {
+            super::script::routes::chat_action(&state, body).await
+        } else {
+            super::script::routes::chat_slot_message(&state, body).await
+        };
+        return match outcome {
+            Ok(result) => answer(StatusCode::OK, result),
+            Err(error) => refuse_error(error),
+        };
+    }
     if route == "openView" {
         return match open_view(&state, &caller, &body).await {
             Ok(result) => answer(StatusCode::OK, result),
@@ -650,6 +677,30 @@ pub(crate) async fn handle_panel_action_rpc(
         Ok(params) => Value::Object(params),
         Err(error) => return error_response(ExtensionError::bad_request(error.message)),
     };
+    // Only the device RPC accepts this built-in action. Never route it through an
+    // extension callback or the extension process's panelAction API.
+    if params.get("messageCoordinator").is_some() {
+        if !caller.is_users_own_caller() {
+            return error_response(forbidden("Only your devices can send from a panel."));
+        }
+        let blocking_state = state.clone();
+        let body = tokio::task::spawn_blocking(move || {
+            coordinator_send::prepare(&blocking_state, &params)
+        })
+        .await;
+        let body = match body {
+            Ok(Ok(body)) => body,
+            Ok(Err(error)) => return error_response(error),
+            Err(_) => return error_response(ExtensionError::internal("Could not read the panel.")),
+        };
+        return crate::session_chat_send::handle_send_session_chat_message_http(
+            &state,
+            endpoint_path,
+            request_id,
+            &body,
+        )
+        .await;
+    }
     let blocking_state = state.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         handle(
@@ -769,7 +820,7 @@ fn offers_extension_action(value: &Value, name: &str) -> bool {
     }
 }
 
-fn presentation_snapshot(state: &AppState) -> Result<Value, ExtensionError> {
+pub(crate) fn presentation_snapshot(state: &AppState) -> Result<Value, ExtensionError> {
     let internal = |error: String| ExtensionError::internal(error);
     let db = crate::storage::open_gxserver_database(&state.paths)
         .map_err(|error| internal(format!("Could not open the Ghostex database: {error}")))?;
@@ -938,6 +989,9 @@ fn sessions(
                         "activity": text(session, "activity"),
                         "lifecycleState": text(session, "lifecycleState"),
                         "awaitingAnswer": session.get("awaitingAnswer").and_then(Value::as_bool).unwrap_or(false),
+                        // The sidebar's own values (session_projection.rs), so the two never disagree.
+                        "pendingQuestionCount": session.get("pendingQuestionCount").and_then(Value::as_u64).unwrap_or(0),
+                        "awaitingApproval": session.get("awaitingApproval").and_then(Value::as_bool).unwrap_or(false),
                         "lastActiveAt": text(session, "lastActiveAt"),
                         // Its own work items while Work items is on (coordinators/session_work.rs),
                         // for that extension's sidebar list; null for none.
@@ -962,6 +1016,22 @@ pub(crate) fn publish_extension_panels(state: &AppState) {
         "type": ghostex_gx_protocol::extension_panel::EXTENSION_PANELS_CHANGED_EVENT_TYPE,
         "extensionPanels": state.extension_registry.extension_panels(),
     }));
+}
+
+/// Tells clients again when an extension's server stops or crashes on its own, so its badge goes.
+pub(crate) fn watch_extension_stops(state: Arc<AppState>) {
+    let mut stops = state.extension_registry.subscribe_server_stops();
+    let mut shutdown = state.shutdown_tx.subscribe();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = shutdown.recv() => return,
+                changed = stops.changed() => if changed.is_err() { return },
+            }
+            let state = state.clone();
+            let _ = tokio::task::spawn_blocking(move || publish_extension_panels(&state)).await;
+        }
+    });
 }
 
 /// Adds `extensionPanels` to a presentation snapshot while any sidebar extension is on (absent
@@ -1002,6 +1072,7 @@ async fn events(state: Arc<AppState>, caller: Caller, query: Option<String>) -> 
         grants_read_at: Instant::now(),
         panels: state.extension_registry.panels().subscribe(),
         hub: is_extension.then(|| state.event_hub.subscribe()),
+        shutdown: state.shutdown_tx.subscribe(),
         projects: BTreeSet::new(),
         sessions: BTreeSet::new(),
         pending_since: None,
@@ -1035,6 +1106,7 @@ struct EventStream {
     grants_read_at: Instant,
     panels: broadcast::Receiver<super::PanelEvent>,
     hub: Option<broadcast::Receiver<crate::events::EventPayload>>,
+    shutdown: broadcast::Receiver<()>,
     projects: BTreeSet<String>,
     sessions: BTreeSet<String>,
     pending_since: Option<Instant>,
@@ -1068,6 +1140,8 @@ impl EventStream {
                 }
             };
             tokio::select! {
+                biased;
+                _ = self.shutdown.recv() => return None,
                 panel = self.panels.recv() => match panel {
                     Ok(event) if event.extension_id == self.id => return Some(sse(&event.payload)),
                     Ok(_) => {}

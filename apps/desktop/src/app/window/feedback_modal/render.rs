@@ -1,6 +1,7 @@
 use super::images::FEEDBACK_MAX_IMAGES;
 use super::state::{FeedbackStep, GpuiFeedbackModalWindow, github_username};
 use crate::app::window::native_modal_kit::*;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, ExternalPaths, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -90,7 +91,7 @@ impl GpuiFeedbackModalWindow {
             .child(
                 modal_panel_row(
                     &p,
-                    "Collect more data with an agent",
+                    "Collect details with AI to help the developer",
                     Some(agent_hint),
                     modal_switch(&p, self.collect_with_agent, busy),
                     false,
@@ -98,7 +99,7 @@ impl GpuiFeedbackModalWindow {
                 .id("feedback-collect-with-agent")
                 .role(gpui::Role::Switch)
                 .aria_toggled(a11y_toggled(self.collect_with_agent))
-                .aria_label("Collect more data with an agent")
+                .aria_label("Collect details with AI to help the developer")
                 .switch_row_press(
                     switch_row_wash(p.foreground),
                     false,
@@ -107,6 +108,10 @@ impl GpuiFeedbackModalWindow {
                     }),
                 ),
             )
+            .children(self.render_agent_row(cx))
+            .when(!self.collect_with_agent, |panel| {
+                panel.child(self.render_fix_speed_note())
+            })
             .into_any_element();
         let subtitle = if self.collect_with_agent {
             "Tell us what is broken, confusing or missing. Start Agent opens a session where an \
@@ -119,6 +124,45 @@ impl GpuiFeedbackModalWindow {
         content.extend(self.render_newer_version(cx));
         content.extend([github, message, agent]);
         content
+    }
+
+    /// CDXC:Feedback 2026-12-11 DECISION:
+    /// User: "Rename that toggle to: Collect details with AI to help the developer" (was "Collect more data with an agent"), on the computer and the phone. Earlier decision (2026-12-09):
+    /// User: "please make the agent collecting more details enabled by default and say in a warning that issues that have agent details gathered by a good model will get fixed within 1 day", then "Dnt show this warning unless this toggle is off. Make it say also that sharing details from agent is completely private and you confirm before posting and can edit and also tell them they're helping ghostex improve faster with this." "Collect details with AI to help the developer" is on whenever the pop-up opens (the ☰ row, the sidebar's feedback bar, Copy Report); this amber note shows only while the switch is off. Supersedes the switch starting off and the note showing under an on switch.
+    fn render_fix_speed_note(&self) -> AnyElement {
+        let p = self.palette;
+        let amber = gpui::rgb(0xD2A024);
+        gpui_component::h_flex()
+            .id("feedback-fix-speed-note")
+            .mx(px(12.0))
+            .mb(px(12.0))
+            .px(px(10.0))
+            .py(px(8.0))
+            .gap(px(8.0))
+            .items_start()
+            .rounded(px(8.0))
+            .bg(rgba_of(amber, 0.12))
+            .border_1()
+            .border_color(rgba_of(amber, 0.35))
+            .child(div().pt(px(2.0)).child(modal_icon(
+                "modals/settings/alert-triangle.svg",
+                14.0,
+                amber,
+            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(12.0))
+                    .line_height(px(17.0))
+                    .text_color(hsla(p.foreground))
+                    .child(
+                        "Reports with details from an agent on a good model get fixed within \
+                         1 day and help Ghostex improve faster. What the agent gathers stays \
+                         completely private until you edit and confirm the post.",
+                    ),
+            )
+            .into_any_element()
     }
 
     /// The line that asks for the update first (CDXC:Feedback 2026-11-20 on `FeedbackNewerVersion`).
@@ -366,6 +410,7 @@ impl Render for GpuiFeedbackModalWindow {
             FeedbackStep::Sent { number, url } => self.render_sent(*number, url),
         };
         let footer = self.render_footer(cx);
+        let menu = self.render_agent_menu(window, cx);
         modal_shell(
             &p,
             "ghostex-gpui-feedback-modal",
@@ -374,7 +419,7 @@ impl Render for GpuiFeedbackModalWindow {
             Self::on_key_down,
             content,
             footer,
-            None,
+            menu,
             cx,
         )
         .capture_action(cx.listener(Self::on_enter_action))

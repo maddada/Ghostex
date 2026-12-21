@@ -267,7 +267,8 @@ impl UsageWindowRoot {
                                     .child(label("Didn't answer", 11.5, p.warm))
                                     // The raw reason stays behind a hover, as details.
                                     .tooltip(move |window, cx| {
-                                        Tooltip::new(reason.clone()).build(window, cx)
+                                        crate::app::screenshot_mode::tooltip(reason.clone())
+                                            .build(window, cx)
                                     }),
                             )
                             .child(

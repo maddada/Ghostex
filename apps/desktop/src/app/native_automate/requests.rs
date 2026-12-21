@@ -9,7 +9,7 @@ use crate::app::helpers::{
 use serde_json::{Value, json};
 
 /// Which automations the view shows, from the sidebar's active project.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct AutomateScope {
     /// The All Automations overview (`scope=all` on the React page).
     pub(crate) all_projects: bool,
@@ -59,6 +59,10 @@ pub(crate) enum AutomateRequest {
         run_id: String,
         project_id: String,
     },
+    CancelReminder {
+        reminder_id: String,
+        project_id: String,
+    },
 }
 
 impl AutomateRequest {
@@ -74,6 +78,7 @@ impl AutomateRequest {
             Self::MarkRunRead { .. } => "Could not mark automation run read.",
             Self::OpenRunSession { .. } => "Could not open automation session.",
             Self::OpenRunWorktree { .. } => "Could not open automation worktree.",
+            Self::CancelReminder { .. } => "Could not cancel the reminder.",
         }
     }
 
@@ -89,6 +94,7 @@ impl AutomateRequest {
             | Self::MarkRunRead { run_id, .. }
             | Self::OpenRunSession { run_id, .. }
             | Self::OpenRunWorktree { run_id, .. } => Some(run_id.clone()),
+            Self::CancelReminder { reminder_id, .. } => Some(reminder_id.clone()),
         }
     }
 
@@ -181,6 +187,14 @@ impl AutomateRequest {
                 "automationOpenWorktree",
                 project_id,
                 json!({ "sessionId": run_id }),
+            ),
+            Self::CancelReminder {
+                reminder_id,
+                project_id,
+            } => target(
+                "automationCancelReminder",
+                project_id,
+                json!({ "sessionId": reminder_id }),
             ),
         }
     }

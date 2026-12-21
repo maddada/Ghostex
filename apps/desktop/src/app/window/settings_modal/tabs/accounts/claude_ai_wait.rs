@@ -12,7 +12,8 @@ use super::AccountsTab;
 use gpui::Context;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// A sign-in nobody finished in this long stops showing as under way.
 const WAIT_LIMIT: Duration = Duration::from_secs(15 * 60);

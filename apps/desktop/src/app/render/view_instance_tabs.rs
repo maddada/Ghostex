@@ -318,7 +318,10 @@ impl GhostexGpuiApp {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(label),
+                        // Code window and Docs file names can carry a host or a home path.
+                        .child(crate::app::screenshot_mode::masked_string(
+                            label.to_string(),
+                        )),
                 )
             })
             // A pinned tab closes from its menu only, as the strip's pinned tabs do.
@@ -354,7 +357,7 @@ impl GhostexGpuiApp {
             .size(px(WORKAREA_VIEW_TAB_CLOSE_SIZE))
             .items_center()
             .justify_center()
-            .rounded(px(4.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .cursor_default()
             .when(!showing && !unsaved, |this| {
                 this.opacity(0.0)

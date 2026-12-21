@@ -22,7 +22,9 @@ use crate::paths::GxserverPaths;
 use crate::session_chat_files::SESSION_CHAT_IMAGE_MAX_BYTES;
 
 pub(crate) mod acp_mirror;
+pub(crate) mod agent_updating;
 pub(crate) mod antigravity_profile;
+pub(crate) mod antigravity_review;
 pub mod approval;
 pub(crate) mod approval_migration;
 pub(crate) mod channel;
@@ -30,16 +32,18 @@ mod child_lifetime;
 pub(crate) mod claude_add_dirs;
 mod claude_ask_rules;
 pub(crate) mod claude_chrome;
+pub(crate) mod claude_config_dir;
 mod claude_flagged;
+pub(crate) mod claude_prepared_compaction;
 mod claude_removal;
 pub mod claude_session_start_hook;
 mod cli_default;
 pub(crate) mod command_check;
+pub(crate) mod cursor_history;
 pub(crate) mod custom_command;
 pub(crate) mod delete_check;
 mod driver_claude;
 mod driver_codex;
-pub(crate) mod driver_cursor;
 mod driver_grok;
 pub(crate) mod driver_muse;
 pub(crate) mod driver_opencode;
@@ -237,7 +241,7 @@ pub(crate) fn host_process_running(zmx_name: &str) -> bool {
     }
 }
 
-/// Canonical Native-capable agent family (`"antigravity"`, `"claude"`, `"codex"`, or `"cursor"`).
+/// Canonical Native-capable agent family.
 pub fn canonical_native_family(agent_family: &str) -> Option<&'static str> {
     spec::spec_for_family(agent_family).map(|spec| spec.family)
 }

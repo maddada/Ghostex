@@ -568,6 +568,7 @@ impl GhostexGpuiApp {
         self.browser_tabs
             .active_tab_for_pane(pane_id)
             .filter(|tab| tab.state == BrowserTabState::Loaded)
+            .filter(|tab| !self.browser_tab_broadcast_covered(tab.id))
             .and_then(|tab| self.browser_surfaces.get(&tab.id).cloned())
     }
 
@@ -591,6 +592,10 @@ impl GhostexGpuiApp {
         let tab_id = self.browser_tabs.active_loaded_tab_id_for_leaf(leaf)?;
         // A tab out in its own window draws its page there (side_panel_window/tab_window.rs).
         if self.browser_tab_popped_out(tab_id) {
+            return None;
+        }
+        // Broadcast mode covers the page until its tab is allowed (app/broadcast_cover.rs).
+        if self.browser_tab_broadcast_covered(tab_id) {
             return None;
         }
         self.browser_surfaces.get(&tab_id).cloned()
@@ -654,12 +659,7 @@ impl GhostexGpuiApp {
             use sha2::{Digest, Sha256};
             let tunnel = self.ensure_remote_browser_tunnel(machine_id, false, cx)?;
             let identity = hex::encode(Sha256::digest(machine_id.as_bytes()));
-            let profile = format!(
-                "remote-{}-{}-{}",
-                tunnel.port,
-                &identity[..16],
-                profile_id.0
-            );
+            let profile = cef::remote_browser_profile(&identity[..16], profile_id.0);
             if !self.prepare_remote_browser_context(machine_id, &profile, tunnel.port, cx) {
                 return None;
             }
@@ -870,6 +870,15 @@ impl GhostexGpuiApp {
                 _ => None,
             };
             let navigation = matches!(&event, cef::BrowserPageMetadataEvent::AddressChanged(_));
+            // A new document while Broadcast mode is on gets its mask (app/broadcast_page_mask.rs).
+            let remask = navigation
+                || matches!(
+                    &event,
+                    cef::BrowserPageMetadataEvent::LoadingStateChanged {
+                        is_loading: false,
+                        ..
+                    }
+                );
             let save_metadata = navigation
                 || matches!(
                     &event,
@@ -910,6 +919,9 @@ impl GhostexGpuiApp {
                         }
                         if let Some(url) = remote_favicon_url {
                             this.fetch_remote_tab_favicon(runtime_key, tab_id, url, cx);
+                        }
+                        if remask {
+                            this.reapply_browser_page_mask(tab_id, cx);
                         }
                     });
                 })

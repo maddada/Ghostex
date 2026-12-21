@@ -5,6 +5,14 @@ fn main() {
     // CDXC:WebGpui 2026-11-13 WHY: the shared desktop files chose their web branches with `cfg(target_arch = "wasm32")`, so this crate's native test target (`cargo xtask web-test`) took their desktop branches and failed on desktop-only items. `ghostex_web` names this crate whatever the target is; the desktop declares it (apps/desktop/build.rs) and never sets it.
     println!("cargo::rustc-check-cfg=cfg(ghostex_web)");
     println!("cargo:rustc-cfg=ghostex_web");
+    // Settings > About reads the app version the desktop's build.rs sets the same way (`marketing_version` there): the release's stamp, else the root package.json.
+    println!("cargo:rerun-if-env-changed=GHOSTEX_GPUI_MARKETING_VERSION");
+    let (version, stamped) = marketing_version();
+    println!("cargo:rustc-env=GHOSTEX_BUILD_MARKETING_VERSION={version}");
+    println!(
+        "cargo:rustc-env=GHOSTEX_BUILD_VERSION_STAMPED={}",
+        u8::from(stamped)
+    );
     let manifest = env::var("CARGO_MANIFEST_DIR").unwrap();
     let desktop = Path::new(&manifest).join("../desktop/src");
     let list_path = Path::new(&manifest).join("extracted-items.txt");
@@ -144,4 +152,30 @@ fn extract(lines: &[&str], item: &str, file: &Path) -> String {
     let mut text = lines[first..=end].join("\n");
     text.push('\n');
     text
+}
+
+/// The app version and whether the release tooling stamped it (the desktop's build.rs, `marketing_version`).
+fn marketing_version() -> (String, bool) {
+    if let Some(version) = env::var("GHOSTEX_GPUI_MARKETING_VERSION")
+        .ok()
+        .map(|version| version.trim().to_string())
+        .filter(|version| !version.is_empty())
+    {
+        return (version, true);
+    }
+    let package_json =
+        Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../package.json");
+    println!("cargo:rerun-if-changed={}", package_json.display());
+    let text = fs::read_to_string(&package_json).unwrap_or_default();
+    let version = text
+        .lines()
+        .find_map(|line| {
+            let rest = line.trim().strip_prefix("\"version\"")?;
+            let rest = rest.trim_start().strip_prefix(':')?;
+            let rest = rest.trim_start().strip_prefix('"')?;
+            Some(rest.split('"').next()?.to_string())
+        })
+        .filter(|version| !version.is_empty())
+        .unwrap_or_else(|| "0.0.0".to_string());
+    (version, false)
 }

@@ -481,6 +481,24 @@ pub enum RecordRead {
 /// one thing NOT copied is the deletion `readManaged` then performs: a Rust door refuses where the
 /// service evicted, and a read never deletes. The clock is the caller's, because the
 /// store this feeds has none of its own.
+/// Decodes one stored `records.value` JSON blob into its payload, applying `max_age_ms` using the
+/// same numeric and numeric-string timestamp rules as [`read_record`].
+pub fn decode_record(text: &str, store: RecordStore, now_ms: i64) -> RecordRead {
+    let Some(row) = serde_json::from_str::<Value>(text).ok() else {
+        return RecordRead::Missing;
+    };
+    let Some(raw) = row.get("raw").and_then(Value::as_str) else {
+        return RecordRead::Missing;
+    };
+    if store
+        .max_age_ms
+        .is_some_and(|limit| now_ms - row_number(&row, "updatedAt") > limit)
+    {
+        return RecordRead::Expired;
+    }
+    RecordRead::Payload(raw.to_string())
+}
+
 pub fn read_record(
     connection: &Connection,
     store: RecordStore,
@@ -491,17 +509,8 @@ pub fn read_record(
         .prepare_cached("SELECT value FROM records WHERE key=?1")
         .and_then(|mut statement| statement.query_row([key], |row| row.get(0)).optional())
         .map_err(|_| "read")?;
-    let Some(row) = row.and_then(|text| serde_json::from_str::<Value>(&text).ok()) else {
+    let Some(text) = row else {
         return Ok(RecordRead::Missing);
     };
-    let Some(raw) = row.get("raw").and_then(Value::as_str) else {
-        return Ok(RecordRead::Missing);
-    };
-    if store
-        .max_age_ms
-        .is_some_and(|limit| now_ms - row_number(&row, "updatedAt") > limit)
-    {
-        return Ok(RecordRead::Expired);
-    }
-    Ok(RecordRead::Payload(raw.to_string()))
+    Ok(decode_record(&text, store, now_ms))
 }

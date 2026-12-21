@@ -72,12 +72,23 @@ pub(crate) fn read_record(db: &Connection) -> Option<ChiefRecord> {
     .and_then(|text| serde_json::from_str(&text).ok())
 }
 
-/// Saves the record and refreshes the head role's cache for this database.
+/// A model callback belongs to one pinned session. Never put the previous
+/// Chief back in charge if its callback finishes after a handoff.
 pub(super) fn write_record(
     db: &Connection,
-    paths: &GxserverPaths,
+    _paths: &GxserverPaths,
     record: &ChiefRecord,
 ) -> Result<(), DomainStateError> {
+    let sql = |e: rusqlite::Error| DomainStateError::corrupt_state(e.to_string());
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(sql)?;
+    if read_record(db).is_some_and(|current| current.key() == record.key()) {
+        store_record(db, record)?;
+    }
+    tx.commit().map_err(sql)
+}
+
+pub(super) fn store_record(db: &Connection, record: &ChiefRecord) -> Result<(), DomainStateError> {
     let text = serde_json::to_string(record).map_err(|error| DomainStateError {
         code: "internalError",
         message: format!("Could not save Ghostex AI's record: {error}"),
@@ -94,22 +105,28 @@ pub(super) fn write_record(
         code: "internalError",
         message: format!("SQLite Ghostex AI error: {error}"),
     })?;
-    remember(paths, Some(record.key()));
     Ok(())
 }
 
 /// The Chief records read so far, per state database, so the auth gate's check on every session
-/// request costs a map lookup. Only `write_record` changes a record, and it updates this.
+/// request costs a map lookup. Only a committed change of pinned session updates this key.
 fn cache() -> &'static Mutex<HashMap<PathBuf, Option<SessionKey>>> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<SessionKey>>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
-fn remember(paths: &GxserverPaths, key: Option<SessionKey>) {
-    cache()
+pub(super) fn commit_pin(
+    tx: rusqlite::Transaction<'_>,
+    paths: &GxserverPaths,
+    key: SessionKey,
+) -> Result<(), DomainStateError> {
+    let mut keys = cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(paths.state_db_file.clone(), key);
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    tx.commit()
+        .map_err(|e| DomainStateError::corrupt_state(e.to_string()))?;
+    keys.insert(paths.state_db_file.clone(), Some(key));
+    Ok(())
 }
 
 /// This computer's Chief session, if it has one.
@@ -123,6 +140,10 @@ pub(crate) fn chief_key(paths: &GxserverPaths) -> Option<SessionKey> {
     }
     let db = crate::storage::open_gxserver_database(paths).ok()?;
     let key = read_record(&db).map(|record| record.key());
-    remember(paths, key.clone());
-    key
+    cache()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .entry(paths.state_db_file.clone())
+        .or_insert(key)
+        .clone()
 }

@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, App, Bounds, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
 };
-use gpui_component::v_flex;
+use gpui_component::{h_flex, v_flex};
 
 /// `--settings-content-max-width`, 20% wider than the React 770px column so the page fills the
 /// 20% bigger window (CDXC:Settings 2026-10-14 in app/model/app_modal_kind.rs) instead of
@@ -51,40 +51,48 @@ impl PageBlock {
 /// Space above the page title, below the search field.
 const HEADER_TOP: f32 = 20.0;
 
-/// The page's intro: the catalog's line, and on Security a sentence about its log (the fold at the
-/// bottom of the page, CDXC:Security 2026-12-06 in tabs/security.rs).
+/// The page's intro: the catalog's line.
 fn page_intro(tab: SettingsTabId) -> Option<String> {
-    let intro = ghostex_settings_catalog::page_intro(tab.id())?.to_string();
-    if tab == SettingsTabId::Security {
-        return Some(format!(
-            "{intro} Below, the log of what was asked and approved, and whether anyone changed it."
-        ));
-    }
-    Some(intro)
+    ghostex_settings_catalog::page_intro(tab.id()).map(str::to_string)
 }
 
-/// The page's title with its one-line intro under it (`ghostex_settings_catalog::page_intro`),
-/// above the first section, whose own extra top space it takes over.
+/// A drawn preview a page keeps in view while only its rows scroll: above the rows across the
+/// page (Chat Box, Chat Transcript, small Experience windows) or on the left (Sidebar, Experience).
+///
+/// CDXC:Settings 2026-12-10 DECISION:
+/// User: "please make the settings all below the chat box demo / and also please make the below part scroll while the chat box demo stays shown up top sticky / do same thing in experience and in sidebar thing also (sidebar can stay on the left tho but only settings scorll)". The preview and the page title sit outside the scroll area, so only the rows (and the Power User Flags fold) scroll. Supersedes the same day's preview that slid along beside the rows (look_preview.rs, deleted).
+pub(crate) enum PinnedPreview {
+    Top(AnyElement),
+    Left(AnyElement),
+}
+
+/// The gap between a pinned preview and the rows.
+const PINNED_GAP: f32 = 16.0;
+
+/// The page's title with its one-line intro under it (`ghostex_settings_catalog::page_intro`).
 ///
 /// CDXC:Settings 2026-11-08 DECISION:
 /// User (Q1712 "Page title and line"): every Settings page shows its title with a one-line intro under it, no card; the lines are the catalog's (packages/settings-catalog/src/intros.rs).
-fn with_page_header(
-    tab: SettingsTabId,
-    p: &SettingsPalette,
-    intro: Option<String>,
-    blocks: Vec<PageBlock>,
-) -> Vec<PageBlock> {
-    let header = v_flex()
+fn page_header(tab: SettingsTabId, p: &SettingsPalette, intro: Option<String>) -> gpui::Div {
+    v_flex()
         .w_full()
         .px(px(2.0))
         .gap(px(4.0))
         .child(
-            div()
-                .text_size(px(20.0))
-                .line_height(px(26.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(hsla(p.foreground))
-                .child(ghostex_i18n::tr(tab.title())),
+            gpui_component::h_flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(20.0))
+                        .line_height(px(26.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(hsla(p.foreground))
+                        .child(ghostex_i18n::tr(tab.title())),
+                )
+                .when_some(tab.badge(), |line, badge| {
+                    line.child(super::fields::title_badge(badge, p))
+                }),
         )
         .when_some(intro, |header, intro| {
             header.child(
@@ -94,7 +102,18 @@ fn with_page_header(
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr(&intro).to_string()),
             )
-        });
+        })
+}
+
+/// The header as the page's first block, above the first section, whose own extra top space it
+/// takes over.
+fn with_page_header(
+    tab: SettingsTabId,
+    p: &SettingsPalette,
+    intro: Option<String>,
+    blocks: Vec<PageBlock>,
+) -> Vec<PageBlock> {
+    let header = page_header(tab, p, intro);
     let mut blocks = blocks;
     // Pages add 20px over their first section's own 12px; the header takes that place now.
     if let Some(first) = blocks.first_mut() {
@@ -154,30 +173,102 @@ pub(crate) fn settings_page(
     blocks: Vec<PageBlock>,
     cx: &mut App,
 ) -> AnyElement {
+    settings_page_pinned(store, tab, p, None, blocks, cx)
+}
+
+/// `settings_page` with a preview kept in view outside the scroll area (`PinnedPreview`).
+pub(crate) fn settings_page_pinned(
+    store: &Entity<SettingsStore>,
+    tab: SettingsTabId,
+    p: &SettingsPalette,
+    pinned: Option<PinnedPreview>,
+    blocks: Vec<PageBlock>,
+    cx: &mut App,
+) -> AnyElement {
     let intro = page_intro(tab);
-    let blocks = with_page_header(tab, p, intro, blocks);
-    let (handle, tracker) = store.update(cx, |store, _| {
-        (store.scroll_handle(tab), store.tracker(tab))
+    let mut blocks = blocks;
+    if let Some((text, offline)) = super::fields::primary_line::take_followed_banner(cx) {
+        blocks.insert(0, PageBlock::plain(followed_banner(p, text, offline)));
+    }
+    let (blocks, header) = if pinned.is_some() {
+        (blocks, Some(page_header(tab, p, intro)))
+    } else if tab == SettingsTabId::Remote && store.read(cx).request().preview_state.is_none() {
+        // Outside a preview, the section renders only inside the Devices page's tabs, whose top
+        // bar already says Devices and the open tab. A second title there repeated it.
+        (blocks, None)
+    } else if tab == SettingsTabId::Accounts && !blocks.is_empty() {
+        // Accounts owns its title row. Focused tasks replace it with Back.
+        let mut blocks = blocks;
+        blocks[0].margin_top = HEADER_TOP;
+        (blocks, None)
+    } else {
+        (with_page_header(tab, p, intro, blocks), None)
+    };
+    let left = matches!(pinned, Some(PinnedPreview::Left(_)));
+    let (handle, tracker, store_epoch) = store.update(cx, |store, _| {
+        (
+            store.scroll_handle(tab),
+            store.tracker(tab),
+            store.content_epoch(),
+        )
     });
     let anchors: Vec<Option<String>> = blocks.iter().map(|block| block.anchor.clone()).collect();
     tracker.borrow_mut().children = anchors.clone();
     let store_for_prepaint = store.clone();
     let prepaint_handle = handle.clone();
-    let children = blocks.into_iter().map(|block| {
-        div()
-            .w_full()
-            .max_w(px(CONTENT_MAX_WIDTH))
-            .flex_shrink_0()
-            // A negative margin joins a block to the one above it (Themes' Customize this look).
-            .when(block.margin_top != 0.0, |this| {
-                this.mt(px(block.margin_top))
-            })
-            .child(block.element)
-    });
+    let viewport = handle.bounds();
+    let viewport_w = f32::from(viewport.size.width);
+    let viewport_h = f32::from(viewport.size.height);
+    let scroll_top = (-f32::from(handle.offset().y)).max(0.0);
+    let cached_heights = {
+        let t = tracker.borrow();
+        if t.block_heights.len() == blocks.len()
+            && (t.block_width - viewport_w).abs() < 0.5
+            && t.content_epoch == store_epoch
+            && viewport_h > 0.0
+        {
+            Some(t.block_heights.clone())
+        } else {
+            None
+        }
+    };
+    let mut cursor_y = 0.0f32;
+    let children: Vec<_> = blocks
+        .into_iter()
+        .enumerate()
+        .map(|(index, block)| {
+            if index > 0 {
+                cursor_y += 24.0;
+            }
+            cursor_y += block.margin_top;
+            let skip = cached_heights.as_ref().and_then(|heights| {
+                let h = heights[index];
+                let top = cursor_y;
+                let bottom = top + h;
+                cursor_y = bottom;
+                let visible =
+                    bottom >= scroll_top - 300.0 && top <= scroll_top + viewport_h + 300.0;
+                (block.anchor.is_some() && !visible && h > 0.0).then_some(h)
+            });
+            let wrapper = div()
+                .w_full()
+                .max_w(px(CONTENT_MAX_WIDTH))
+                .flex_shrink_0()
+                // A negative margin joins a block to the one above it (Themes' Customize this look).
+                .when(block.margin_top != 0.0, |this| {
+                    this.mt(px(block.margin_top))
+                });
+            if let Some(h) = skip {
+                wrapper.h(px(h))
+            } else {
+                wrapper.child(block.element)
+            }
+        })
+        .collect();
     let column = v_flex()
         .w_full()
         .items_center()
-        .pl(px(CONTENT_GUTTER))
+        .pl(px(if left { PINNED_GAP } else { CONTENT_GUTTER }))
         // The scroll area reaches over the window's right padding (see `modal_edge_scrollbar`).
         .pr(px(CONTENT_GUTTER + BODY_PADDING))
         .pb(px(80.0))
@@ -185,6 +276,12 @@ pub(crate) fn settings_page(
         .on_children_prepainted(
             move |bounds: Vec<Bounds<Pixels>>, window: &mut Window, cx: &mut App| {
                 let viewport = prepaint_handle.bounds();
+                {
+                    let mut t = tracker.borrow_mut();
+                    t.block_heights = bounds.iter().map(|b| f32::from(b.size.height)).collect();
+                    t.block_width = f32::from(viewport.size.width);
+                    t.content_epoch = store_epoch;
+                }
                 let offset = prepaint_handle.offset();
                 let restore =
                     store_for_prepaint.update(cx, |store, _| store.take_scroll_restore(tab));
@@ -205,7 +302,7 @@ pub(crate) fn settings_page(
                         let target = restore.top.min(max);
                         let reached = max + 0.5 >= restore.top;
                         restore.last = Some(target);
-                        let waiting = !reached && std::time::Instant::now() < restore.until;
+                        let waiting = !reached && web_time::Instant::now() < restore.until;
                         let mut tracker = tracker.borrow_mut();
                         tracker.restoring = waiting.then_some(restore);
                         tracker.last_offset = Some(-target);
@@ -271,7 +368,7 @@ pub(crate) fn settings_page(
             },
         )
         .children(children);
-    div()
+    let scroll = div()
         .relative()
         .size_full()
         .child(
@@ -282,8 +379,65 @@ pub(crate) fn settings_page(
                 .track_scroll(&handle)
                 .child(column),
         )
-        .child(modal_edge_scrollbar(&handle))
-        .into_any_element()
+        .child(modal_edge_scrollbar(&handle));
+    let (Some(pinned), Some(header)) = (pinned, header) else {
+        return scroll.into_any_element();
+    };
+    // The page's centered column, as the scrolled blocks have it.
+    let centered = |child: AnyElement| {
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .justify_center()
+            .pl(px(CONTENT_GUTTER))
+            .pr(px(CONTENT_GUTTER + BODY_PADDING))
+            .child(div().w_full().max_w(px(CONTENT_MAX_WIDTH)).child(child))
+    };
+    match pinned {
+        PinnedPreview::Top(preview) => v_flex()
+            .size_full()
+            .child(centered(
+                v_flex()
+                    .w_full()
+                    .pt(px(HEADER_TOP))
+                    .gap(px(PINNED_GAP))
+                    .child(header)
+                    .child(preview)
+                    .into_any_element(),
+            ))
+            // 12px here and the first section's own 12px: 24px under the preview.
+            .child(div().w_full().flex_1().min_h_0().pt(px(12.0)).child(scroll))
+            .into_any_element(),
+        PinnedPreview::Left(preview) => v_flex()
+            .size_full()
+            .child(centered(
+                div()
+                    .w_full()
+                    .pt(px(HEADER_TOP))
+                    .child(header)
+                    .into_any_element(),
+            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    // The page's 24px between the header and the first section.
+                    .pt(px(24.0))
+                    .justify_center()
+                    .child(
+                        h_flex()
+                            .size_full()
+                            .max_w(px(CONTENT_MAX_WIDTH + 2.0 * CONTENT_GUTTER + BODY_PADDING))
+                            .items_start()
+                            .pl(px(CONTENT_GUTTER))
+                            // The preview's top lines up with the first section's (12px).
+                            .child(div().flex_shrink_0().pt(px(12.0)).child(preview))
+                            .child(div().flex_1().min_w_0().h_full().child(scroll)),
+                    ),
+            )
+            .into_any_element(),
+    }
 }
 
 /// The page's own hairline (`<Separator className='bg-border' />`).
@@ -292,5 +446,34 @@ pub(crate) fn page_separator(p: &SettingsPalette) -> AnyElement {
         .w_full()
         .h(px(1.0))
         .bg(hsla(p.hairline))
+        .into_any_element()
+}
+
+/// The one line a page shows about the main computer when some of its settings follow it
+/// (CDXC:SettingsSync 2026-12-19 in fields/row.rs).
+fn followed_banner(p: &SettingsPalette, text: String, _offline: bool) -> AnyElement {
+    gpui_component::h_flex()
+        .w_full()
+        .gap(px(8.0))
+        .items_center()
+        .px(px(14.0))
+        .py(px(10.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(hsla(p.hairline))
+        .child(super::fields::row::settings_icon(
+            "modals/settings/device-desktop.svg",
+            14.0,
+            p.muted,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .text_color(hsla(p.muted))
+                .child(SharedString::from(text)),
+        )
         .into_any_element()
 }

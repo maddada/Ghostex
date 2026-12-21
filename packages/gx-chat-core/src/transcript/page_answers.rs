@@ -26,8 +26,11 @@ const CLOSE: &str = "</ghostex-page-answers>";
 /// Rows the card lists before it summarises the rest.
 const MAX_ROWS: usize = 40;
 const MAX_VALUE_CHARS: usize = 600;
-/// The longest page answer still drawn as a pick's pill; a longer one reads as text.
+/// The longest page answer still drawn as a pick when the page's questions are not known; a
+/// longer one reads as typed words.
 const MAX_PICK_CHARS: usize = 48;
+/// Answered questions an opened receipt shows before "Show N more" (`foldAfter`).
+const FOLD_AFTER: usize = 4;
 /// How the question kit (server/src/visual_pages/kit.rs) names a question's note.
 const NOTE_SUFFIX: &str = " (note)";
 /// Between a question's key and a choice in the note a page keeps under that choice's mockup.
@@ -48,6 +51,8 @@ pub struct PageAnswers {
     /// True when submitted by an outside visitor via a shared Live page link (does not lock out
     /// the user from answering or overriding the page).
     pub outside: bool,
+    /// True when submitted automatically by Ghostex Autopilot (`source="autopilot"`).
+    pub autopilot: bool,
 }
 
 fn attribute(head: &str, name: &str) -> Option<String> {
@@ -243,8 +248,10 @@ pub fn parse_page_answers(text: &str) -> Option<PageAnswers> {
     let by = attribute(head, "by")
         .map(|name| js_trim(&name).to_string())
         .filter(|name| !name.is_empty());
-    let outside = attribute(head, "source").as_deref() == Some("shared-link")
+    let source = attribute(head, "source");
+    let outside = source.as_deref() == Some("shared-link")
         || attribute(head, "outside").as_deref() == Some("true");
+    let autopilot = source.as_deref() == Some("autopilot");
     Some(PageAnswers {
         page_id,
         title,
@@ -252,6 +259,7 @@ pub fn parse_page_answers(text: &str) -> Option<PageAnswers> {
         tags,
         by,
         outside,
+        autopilot,
     })
 }
 
@@ -286,6 +294,54 @@ pub fn page_answers_in<'a>(
         }
     }
     found
+}
+
+impl super::presentation::ProjectionScope<'_> {
+    /// CDXC:SessionChat 2026-12-13 WHY:
+    /// A worker's Live page sends its answers straight to the worker. Its coordinator gets
+    /// the saved status in the resource index, often without a new transcript row. Both the
+    /// full and cached projections need that status before the next thumbnail retry.
+    pub(super) fn page_states(
+        &self,
+        answers: &[PageAnswers],
+    ) -> (Vec<String>, Vec<super::open_questions::Asker>) {
+        use super::open_questions::AskerKind;
+
+        let mut ids: Vec<&str> = answers
+            .iter()
+            .map(|answer| answer.page_id.as_str())
+            .collect();
+        if let Some(confirmed) = self.server_answered_pages {
+            for id in confirmed {
+                if !ids.iter().any(|known| known.eq_ignore_ascii_case(id)) {
+                    ids.push(id);
+                }
+            }
+        }
+        let mut known: std::collections::HashSet<_> = ids.iter().copied().collect();
+        let indexed = self.resource_index.map(|index| index.settled_pages());
+        let mut askers = Vec::with_capacity(self.askers.len());
+        for asker in &self.askers {
+            let page = asker.kind == AskerKind::Page;
+            // A draft count, a shared tag or a withdrawal cannot confirm a submission.
+            if page
+                && indexed.is_some_and(|pages| pages.get(&asker.id) == Some(&"answered"))
+                && known.insert(&asker.id)
+            {
+                ids.push(&asker.id);
+            }
+            let mut asker = asker.clone();
+            asker.answered = known.contains(asker.id.as_str())
+                || asker.answered_in_words()
+                || (page
+                    && self
+                        .server_answered_pages
+                        .is_some_and(|pages| pages.contains(&asker.id.to_ascii_lowercase())));
+            askers.push(asker);
+        }
+        let ids = ids.into_iter().map(str::to_owned).collect();
+        (ids, askers)
+    }
 }
 
 fn clip(text: String) -> String {
@@ -370,7 +426,25 @@ fn shown_pick(text: &str, asked: Option<&FormQuestion>) -> String {
     asked
         .and_then(|asked| asked.choices.iter().find(|choice| choice.value == text))
         .map(|choice| choice.label.clone())
-        .unwrap_or_else(|| sentence_case(text))
+        .unwrap_or_else(|| sentence_case(&slug_words(text)))
+}
+
+/// A value a page made from its choice's words (`open-new-version-button`, `tiny_card`) read as
+/// words again, for a page whose questions the chat could not read; anything else as written.
+fn slug_words(text: &str) -> String {
+    let slug = text.contains(['-', '_'])
+        && text
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        && text.chars().any(|c| c.is_ascii_lowercase());
+    if slug {
+        text.split(['-', '_'])
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        text.to_string()
+    }
 }
 
 /// The choices a choice answer picked, as the card shows them one pill each, and whether
@@ -379,11 +453,8 @@ fn shown_pick(text: &str, asked: Option<&FormQuestion>) -> String {
 /// answer that is too long or more than a line to read as a pick (a page's question carries no
 /// choices here).
 ///
-/// CDXC:SessionChat 2026-11-17 DECISION:
-/// User picked Q3764 B from ~/.local/share/agent-work/Ghostex/answers-card/page.html: each answer on
-/// the answers card is a quiet pill under its question, so the card needs the picks one by one
-/// (`picks`, `other` on the row) rather than the comma-joined `value`, which stays for older apps
-/// and Quiet View's count.
+/// CDXC:SessionChat 2026-12-21 DECISION:
+/// User picked Q2219 B "Checklist" from ~/.local/share/agent-work/Ghostex/answer-receipts-w791/page.html: each pick is a line of its own after a check under its question, so the card needs the picks one by one (`picks`, `other` on the row) rather than the comma-joined `value`, which stays for older apps and Quiet View's count. Supersedes the 2026-11-17 quiet pills (Q3764 B).
 fn answer_picks(value: &Value, asked: Option<&FormQuestion>) -> Option<(Vec<String>, bool)> {
     if asked.is_some_and(|asked| asked.text || asked.choices.is_empty()) {
         return None;
@@ -579,6 +650,7 @@ pub fn project_page_answers(answers: &PageAnswers, form: Option<&QuestionForm>) 
         "summary": summary,
         "rows": rows,
         "more": more,
+        "foldAfter": FOLD_AFTER,
     });
     if let Some(by) = &answers.by {
         out["by"] = json!(by);
@@ -597,6 +669,10 @@ pub fn project_page_answers(answers: &PageAnswers, form: Option<&QuestionForm>) 
             "{who} answered \u{201c}{}\u{201d} via share link",
             plain_words(&answers.title)
         ));
+    }
+    if answers.autopilot {
+        out["autopilot"] = json!(true);
+        out["source"] = json!("autopilot");
     }
     out
 }
@@ -704,6 +780,7 @@ mod tests {
             tags: Vec::new(),
             by: None,
             outside: false,
+            autopilot: false,
         };
         let card = project_page_answers(&answers, None);
         assert_eq!(card["title"], "About the picker");

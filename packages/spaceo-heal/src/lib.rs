@@ -1,5 +1,5 @@
 //! Notices when SpaceO (the `spaceo` virtual-display tool) is stuck and heals it, for the
-//! desktop app (Settings > Integrations, the "SpaceO is stuck" notice) and `ghostex spaceo`.
+//! desktop app (Settings > Computer Use, the "SpaceO is stuck" notice) and `ghostex spaceo`.
 //!
 //! CDXC:ManagedTools 2026-11-16 DECISION:
 //! User: "please we need to add something to ghostex to manage this crap and self heal space o it's always failing with same errors and i have to repeat same steps". Ghostex checks SpaceO when it starts and whenever SpaceO's log shows a failure. What needs no operator authority it does on its own and logs (restart a stopped LaunchAgent daemon, end an MCP server whose agent is gone). What SpaceO reserves for the operator (`--operator` commands such as `safety clear-host-health`) runs only from the user's own Repair click or `ghostex spaceo repair` typed at a terminal, never from an agent.

@@ -378,6 +378,16 @@ pub fn published_project_icon_data_url(path: &str) -> Option<Value> {
     cached_project_icon(path).map(|icon| Value::String(icon.data_url))
 }
 
+/// The content ref of an icon or logo data URL: the first 16 hex characters of its SHA-256. The
+/// phone caches icons by it, so it must stay the same across runs and versions (the CLI's
+/// `--icon-refs` and gxserver's snapshot `iconRefs` both use it).
+pub fn icon_content_ref(data_url: &str) -> String {
+    use sha2::Digest;
+    let mut hex = hex::encode(sha2::Sha256::digest(data_url.as_bytes()));
+    hex.truncate(16);
+    hex
+}
+
 /*
 The path a project's icon is discovered from, and the cache key everywhere.
 

@@ -236,7 +236,7 @@ impl GhostexGpuiApp {
         self.receive_gpui_app_toast_bridge_message(
             &json!({
                 "level": "warning",
-                "title": "Could not open the project session.",
+                "title": "The project didn't open. Click it again in the sidebar.",
                 "type": "toast",
             }),
             cx,

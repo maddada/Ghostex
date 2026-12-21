@@ -103,11 +103,30 @@ pub(crate) enum SecretRequestStatus {
     Cancelled,
 }
 
+/// The coordinator chat this worker thread's secret card also appears in, so the user can answer
+/// it right on the main thread without jumping to the worker thread.
+///
+/// CDXC:Secrets 2026-12-16 DECISION:
+/// User: "please make cards that appear in one of the worker threads actually get forwarded and
+/// appear on the main thread" (after Project Management Coordinator told them to open the worker
+/// thread from the sidebar to type a password into its secret card). A worker thread's open and
+/// lingering secret requests now ride in its coordinator chat's `secretRequests` with additive
+/// `fromThread*` fields, and `answerSecretRequest` accepts the owner's answer from either the
+/// worker chat or its coordinator chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ForwardedSecretTarget {
+    pub(crate) coordinator_project_id: String,
+    pub(crate) coordinator_session_id: String,
+    pub(crate) thread_title: String,
+    pub(crate) global_ref: String,
+}
+
 #[derive(Clone, Debug)]
 struct SecretRequest {
     id: String,
     project_id: String,
     session_id: String,
+    forwarded_to: Option<ForwardedSecretTarget>,
     label: String,
     reason: String,
     placeholder: Option<String>,
@@ -151,6 +170,17 @@ pub(crate) struct SecretRequestView {
     /// A saved request's choice, so the card can say how long it is kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) keep: Option<SecretKeep>,
+    /// Set when this card is forwarded onto a coordinator's main chat from one of its worker
+    /// threads. Additive: older clients (v11.2.1+ phones) ignore these and still render and answer
+    /// the card directly on the main thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) from_thread_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) from_project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) from_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) from_global_ref: Option<String>,
 }
 
 /// What the waiting CLI gets back.
@@ -187,6 +217,7 @@ impl SecretRequestError {
 pub(crate) struct NewSecretRequest {
     pub(crate) project_id: String,
     pub(crate) session_id: String,
+    pub(crate) forwarded_to: Option<ForwardedSecretTarget>,
     pub(crate) label: String,
     pub(crate) reason: String,
     pub(crate) placeholder: Option<String>,
@@ -312,6 +343,7 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<String, SecretRequestErr
             id: id.clone(),
             project_id: input.project_id,
             session_id: input.session_id,
+            forwarded_to: input.forwarded_to,
             label,
             reason,
             placeholder,
@@ -329,15 +361,72 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<String, SecretRequestErr
     Ok(id)
 }
 
-/// The session `id` belongs to, for announcing its change.
-pub(crate) fn session_of(id: &str) -> Option<(String, String)> {
-    registry()
-        .requests
-        .get(id)
-        .map(|request| (request.project_id.clone(), request.session_id.clone()))
+/// The session `id` belongs to and, when forwarded from a worker thread, its coordinator chat.
+pub(crate) fn sessions_of(id: &str) -> Option<((String, String), Option<(String, String)>)> {
+    registry().requests.get(id).map(|request| {
+        (
+            (request.project_id.clone(), request.session_id.clone()),
+            request.forwarded_to.as_ref().map(|target| {
+                (
+                    target.coordinator_project_id.clone(),
+                    target.coordinator_session_id.clone(),
+                )
+            }),
+        )
+    })
 }
 
-/// The requests a session's chat shows, oldest first.
+/// Updates any active forwarded request when a closed coordinator is restored onto a new session.
+pub(crate) fn repoint_coordinator(
+    from_project: &str,
+    from_session: &str,
+    to_project: &str,
+    to_session: &str,
+) -> bool {
+    let mut registry = registry();
+    let mut moved = false;
+    for request in registry.requests.values_mut() {
+        if let Some(target) = request.forwarded_to.as_mut() {
+            if target.coordinator_project_id == from_project
+                && target.coordinator_session_id == from_session
+            {
+                target.coordinator_project_id = to_project.to_string();
+                target.coordinator_session_id = to_session.to_string();
+                moved = true;
+            }
+        }
+    }
+    moved
+}
+
+fn view_of(
+    request: &SecretRequest,
+    forwarded: Option<&ForwardedSecretTarget>,
+) -> SecretRequestView {
+    SecretRequestView {
+        id: request.id.clone(),
+        label: request.label.clone(),
+        reason: request.reason.clone(),
+        placeholder: request.placeholder.clone(),
+        status: request.status,
+        created_at_ms: request.created_at_ms,
+        expires_at_ms: request.expires_at_ms,
+        accepts_reference: request.accepts_reference,
+        dismissible: request.status == SecretRequestStatus::Saved,
+        keep_choice: true,
+        keep: request.kept.map(|kept| kept.keep),
+        from_thread_title: forwarded.map(|target| target.thread_title.clone()),
+        from_project_id: forwarded.map(|_| request.project_id.clone()),
+        from_session_id: forwarded.map(|_| request.session_id.clone()),
+        from_global_ref: forwarded
+            .map(|target| target.global_ref.trim())
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
+    }
+}
+
+/// The requests a session's chat shows, oldest first: its own requests plus any open or lingering
+/// requests forwarded from its open worker threads.
 pub(crate) fn list_for_session(project_id: &str, session_id: &str) -> Vec<SecretRequestView> {
     let mut registry = registry();
     if settle(&mut registry, now_ms()) {
@@ -346,23 +435,18 @@ pub(crate) fn list_for_session(project_id: &str, session_id: &str) -> Vec<Secret
     let mut views: Vec<SecretRequestView> = registry
         .requests
         .values()
-        .filter(|request| {
-            request.project_id == project_id
-                && request.session_id == session_id
-                && !request.dismissed
-        })
-        .map(|request| SecretRequestView {
-            id: request.id.clone(),
-            label: request.label.clone(),
-            reason: request.reason.clone(),
-            placeholder: request.placeholder.clone(),
-            status: request.status,
-            created_at_ms: request.created_at_ms,
-            expires_at_ms: request.expires_at_ms,
-            accepts_reference: request.accepts_reference,
-            dismissible: request.status == SecretRequestStatus::Saved,
-            keep_choice: true,
-            keep: request.kept.map(|kept| kept.keep),
+        .filter(|request| !request.dismissed)
+        .filter_map(|request| {
+            if request.project_id == project_id && request.session_id == session_id {
+                Some(view_of(request, None))
+            } else if let Some(target) = request.forwarded_to.as_ref().filter(|target| {
+                target.coordinator_project_id == project_id
+                    && target.coordinator_session_id == session_id
+            }) {
+                Some(view_of(request, Some(target)))
+            } else {
+                None
+            }
         })
         .collect();
     views.sort_by(|left, right| {
@@ -371,6 +455,56 @@ pub(crate) fn list_for_session(project_id: &str, session_id: &str) -> Vec<Secret
             .then_with(|| left.id.cmp(&right.id))
     });
     views
+}
+
+/// Pending secret requests owned directly by `(project_id, session_id)` (never forwarded ones),
+/// oldest first. Used by thread wait classification, sidebar attention and coordinator reports.
+pub(crate) fn pending_for_session(project_id: &str, session_id: &str) -> Vec<SecretRequestView> {
+    let mut registry = registry();
+    if settle(&mut registry, now_ms()) {
+        REGISTRY.1.notify_all();
+    }
+    let mut views: Vec<SecretRequestView> = registry
+        .requests
+        .values()
+        .filter(|request| {
+            request.status == SecretRequestStatus::Pending
+                && request.project_id == project_id
+                && request.session_id == session_id
+        })
+        .map(|request| view_of(request, None))
+        .collect();
+    views.sort_by(|left, right| {
+        left.created_at_ms
+            .cmp(&right.created_at_ms)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    views
+}
+
+/// Whether `(project_id, session_id)` itself currently has a pending secret request.
+pub(crate) fn has_pending_for_session(project_id: &str, session_id: &str) -> bool {
+    let mut registry = registry();
+    if settle(&mut registry, now_ms()) {
+        REGISTRY.1.notify_all();
+    }
+    registry.requests.values().any(|request| {
+        request.status == SecretRequestStatus::Pending
+            && request.project_id == project_id
+            && request.session_id == session_id
+    })
+}
+
+/// Whether any session on this computer currently has a pending secret request.
+pub(crate) fn has_any_pending() -> bool {
+    let mut registry = registry();
+    if settle(&mut registry, now_ms()) {
+        REGISTRY.1.notify_all();
+    }
+    registry
+        .requests
+        .values()
+        .any(|request| request.status == SecretRequestStatus::Pending)
 }
 
 /// Records the user's answer. A saved value is written to its private file before the request is
@@ -414,22 +548,7 @@ pub(crate) fn answer(
             request.status = SecretRequestStatus::Declined;
         }
         SecretAnswer::Save(value, keep) => {
-            if value.trim().is_empty() {
-                return Err(SecretRequestError::Invalid("Enter the secret, or decline."));
-            }
-            if value.len() > MAX_SECRET_BYTES {
-                return Err(SecretRequestError::Invalid(
-                    "That is too long for a key or a token.",
-                ));
-            }
-            let kept = KeepRecord {
-                keep,
-                expires_at_ms: keep
-                    .lifetime()
-                    .map(|lifetime| now + lifetime.as_millis() as i64),
-            };
-            let file = write_private_file(&files_dir(paths), &request.id, &value, &kept)
-                .map_err(|_| SecretRequestError::StoreFailed)?;
+            let (file, kept) = save_file(paths, &request.id, &value, keep)?;
             request.file = Some(file);
             request.kept = Some(kept);
             request.status = SecretRequestStatus::Saved;
@@ -524,6 +643,42 @@ pub(crate) fn files_dir(paths: &GxserverPaths) -> PathBuf {
     paths.app_state_dir.join(FILES_DIR)
 }
 
+/// An attachment has no waiting agent or public request row. The id and location
+/// are always chosen here, never taken from the name or the caller.
+pub(crate) fn attach(
+    paths: &GxserverPaths,
+    value: &str,
+    keep: SecretKeep,
+) -> Result<PathBuf, SecretRequestError> {
+    save_file(paths, &random_id(), value, keep).map(|(file, _)| file)
+}
+
+fn save_file(
+    paths: &GxserverPaths,
+    id: &str,
+    value: &str,
+    keep: SecretKeep,
+) -> Result<(PathBuf, KeepRecord), SecretRequestError> {
+    if value.trim().is_empty() {
+        return Err(SecretRequestError::Invalid("Enter the secret, or decline."));
+    }
+    if value.len() > MAX_SECRET_BYTES {
+        return Err(SecretRequestError::Invalid(
+            "That is too long for a key or a token.",
+        ));
+    }
+    let kept = KeepRecord {
+        keep,
+        expires_at_ms: keep
+            .lifetime()
+            .map(|lifetime| now_ms() + lifetime.as_millis() as i64),
+    };
+    let file = write_private_file(&files_dir(paths), id, value, &kept)
+        .map_err(|_| SecretRequestError::StoreFailed)?;
+
+    Ok((file, kept))
+}
+
 /// Writes `value` to `<dir>/<id>` and how long it is kept to `<dir>/<id>.keep`: the folder is 0700,
 /// the files 0600 and created fresh, never through an existing path. Expired files are swept first.
 /// The record goes first, so the sweep never finds the secret without it.
@@ -539,7 +694,7 @@ fn write_private_file(
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
-    crate::platform::owner_only::restrict_dir(dir);
+    crate::platform::owner_only::restrict_dir_or_fail(dir).map_err(std::io::Error::other)?;
     sweep_expired_files(dir);
     let record = serde_json::to_vec(kept).map_err(std::io::Error::other)?;
     let record_file = dir.join(format!("{id}{KEEP_RECORD_SUFFIX}"));

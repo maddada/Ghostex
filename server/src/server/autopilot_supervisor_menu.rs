@@ -40,7 +40,7 @@ pub(super) fn slot(params: &Map<String, Value>) -> Slot {
     }
 }
 
-fn catalog() -> Option<AgentModelCatalog> {
+pub(super) fn catalog() -> Option<AgentModelCatalog> {
     parse_agent_model_catalog(&crate::agent_model_catalog::current())
         .or_else(bundled_agent_model_catalog)
 }
@@ -55,6 +55,8 @@ fn providers(repository: &DomainRepository<'_>) -> Vec<ModelPickerProvider> {
         .map(|project| crate::agents::enabled_agent_icons(&project));
     MODEL_MENU_PROVIDERS
         .into_iter()
+        // ZCode's tab is Thread models' alone (its model goes as a `/model` line before a brief).
+        .filter(|provider| *provider != ModelPickerProvider::Zcode)
         .filter(|provider| super::autopilot_judge::supervisor_agent_allowed(provider.as_str()))
         .filter(|provider| {
             enabled.as_ref().is_none_or(|icons| {
@@ -83,7 +85,7 @@ fn slot_pick(config: &AutopilotConfig, slot: Slot) -> Option<SupervisorPick> {
     }
 }
 
-fn favorites(params: &Map<String, Value>) -> Vec<String> {
+pub(super) fn favorites(params: &Map<String, Value>) -> Vec<String> {
     params
         .get("favorites")
         .and_then(Value::as_array)
@@ -97,7 +99,9 @@ fn favorites(params: &Map<String, Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn view(params: &Map<String, Value>) -> ghostex_gx_chat_core::menus::picker::ModelMenuView {
+pub(super) fn view(
+    params: &Map<String, Value>,
+) -> ghostex_gx_chat_core::menus::picker::ModelMenuView {
     standalone_view(
         params.get("tab").and_then(Value::as_str),
         params
@@ -195,11 +199,16 @@ pub(super) fn apply(config: &mut AutopilotConfig, slot: Slot, pick: Option<Super
 /// How a pick reads on its row's button and in the status line: its agent's logo, the model's
 /// name and the effort ("Opus 5.5 · Medium"), and the agent's name.
 pub(super) fn pick_label(pick: &SupervisorPick) -> Value {
+    model_pick_label(&standalone(pick))
+}
+
+/// [`pick_label`] for any standalone pick (the Title Generation Agent's too, title_agent_menu.rs).
+pub(super) fn model_pick_label(pick: &StandalonePick) -> Value {
     let row = catalog().and_then(|catalog| {
         let menu = standalone_model_menu(
             &catalog,
             &MODEL_MENU_PROVIDERS,
-            Some(&standalone(pick)),
+            Some(pick),
             &standalone_view(Some(&pick.agent), "", true),
             &[],
         );

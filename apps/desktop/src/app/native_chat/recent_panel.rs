@@ -27,6 +27,16 @@ const DONE_GREEN: u32 = 0x2fa865;
 /// A Recent row's mark: the icon its open row had (`row_mark`: a page, a form, a question, a
 /// to-do, an approval) in green, a denied approval's red shield as before (Q414 B, the decision
 /// in gx-chat-core extras/recent_answers.rs).
+/// A Recent row's mark, shared by its row and the card it opens so the two always match
+/// (CDXC:Coordinators 2026-12-15 in work_cards.rs `dock_row_mark`).
+pub(super) fn recent_row_mark(row: &Value, p: &ChatAppearance) -> (&'static str, gpui::Hsla) {
+    if text(row, "kind") == "finished" {
+        super::work_cards::status_look("finished", p)
+    } else {
+        recent_mark(row)
+    }
+}
+
 pub(super) fn recent_mark(row: &Value) -> (&'static str, gpui::Hsla) {
     let green: gpui::Hsla = gpui::rgb(DONE_GREEN).into();
     let red: gpui::Hsla = gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into();
@@ -118,11 +128,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let (icon, color) = if text(row, "kind") == "finished" {
-            super::work_cards::status_look("finished", p)
-        } else {
-            recent_mark(row)
-        };
+        let (icon, color) = recent_row_mark(row, p);
         let outcome = text(row, "outcome");
         let age = text(row, "age");
         let clicked = row.clone();
@@ -146,6 +152,18 @@ impl NativeChatView {
                 cx.stop_propagation();
                 this.open_recent_row(&clicked, window, cx);
             }))
+            // Right-click: the row's menu with Mark as unread, as in the Inbox's Recent drawer.
+            .when(row["markUnread"].is_object(), |el| {
+                let menu_row = row.clone();
+                el.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let rows = this.row_menu(&menu_row, cx);
+                        this.show_dock_row_menu(rows, event.position, window, cx);
+                    }),
+                )
+            })
             .child(
                 svg()
                     .path(icon)
@@ -395,7 +413,7 @@ impl NativeChatView {
         let s = p.scale;
         let key = text(row, "key");
         let title = text(row, "title");
-        let (icon, color) = recent_mark(row);
+        let (icon, color) = recent_row_mark(row, p);
         let read_only = &row["readOnly"];
         let age = text(row, "age");
         // The core's age is "now", "5m", "2h", "yesterday" or "3d": only a duration takes "ago".
@@ -493,9 +511,24 @@ impl NativeChatView {
             column = column.child(self.ask_markdown(
                 &format!("recent-answer:{key}"),
                 &detail,
+                row["realBody"].as_str(),
                 p.card_muted,
                 PROSE_SIZE,
                 PROSE_LINE_HEIGHT,
+                p,
+                cx,
+            ));
+        }
+        let availability = text(row, "availability");
+        if !availability.is_empty() {
+            column = column.child(Self::status_availability_badge(&availability, p));
+        }
+        let details_body = text(row, "detailsBody");
+        if !details_body.is_empty() {
+            column = column.child(self.status_details_fold(
+                &key,
+                &details_body,
+                row["realDetailsBody"].as_str(),
                 p,
                 cx,
             ));
@@ -505,6 +538,7 @@ impl NativeChatView {
             column = column.child(self.ask_markdown(
                 &format!("recent-answer-command:{key}"),
                 &fenced(&command),
+                read_only["copyCommand"].as_str().map(fenced).as_deref(),
                 p.card_muted,
                 PROSE_SIZE,
                 PROSE_LINE_HEIGHT,
@@ -583,11 +617,24 @@ impl NativeChatView {
         }
 
         let show = row["showInChat"].clone();
-        let foot = show.is_object().then(|| {
+        let status_action = row["statusAction"]
+            .is_object()
+            .then(|| {
+                self.status_action_button(
+                    &format!("recent-answer:{key}:action"),
+                    &row["statusAction"],
+                    None,
+                    p,
+                    cx,
+                )
+            })
+            .flatten();
+        let foot = (show.is_object() || status_action.is_some()).then(|| {
             div()
                 .flex()
                 .flex_shrink_0()
-                .justify_end()
+                .items_center()
+                .justify_between()
                 .gap(px(8.0 * s))
                 .px(px(PANEL_PAD_X * s))
                 .py(px(12.0 * s))
@@ -595,34 +642,43 @@ impl NativeChatView {
                 .border_color(p.foreground.opacity(0.08))
                 .child(
                     div()
-                        .id("recent-answer-show")
-                        .role(gpui::Role::Button)
+                        .flex_shrink_0()
                         .flex()
                         .items_center()
-                        .gap(px(6.0 * s))
-                        .px(px(12.0 * s))
-                        .py(px(5.0 * s))
-                        .rounded(px(7.0 * s))
-                        .border_1()
-                        .border_color(p.foreground.opacity(0.1))
-                        .bg(p.foreground.opacity(0.05))
-                        .text_size(px(13.0 * s))
-                        .text_color(p.foreground)
-                        .chat_cursor_pointer()
-                        .hover(|style| style.bg(p.foreground.opacity(0.09)))
-                        .child(
-                            svg()
-                                .path("titlebar/message-share.svg")
-                                .size(px(13.0 * s))
-                                .text_color(p.muted),
-                        )
-                        .child("Show in chat")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.close_dock_ask_modal(cx);
-                            this.invoke(show.clone(), cx);
-                        })),
+                        .children(status_action),
                 )
+                .when(show.is_object(), |foot| {
+                    foot.child(
+                        div()
+                            .id("recent-answer-show")
+                            .role(gpui::Role::Button)
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0 * s))
+                            .px(px(12.0 * s))
+                            .py(px(5.0 * s))
+                            .rounded(px(7.0 * s))
+                            .border_1()
+                            .border_color(p.foreground.opacity(0.1))
+                            .bg(p.foreground.opacity(0.05))
+                            .text_size(px(13.0 * s))
+                            .text_color(p.foreground)
+                            .chat_cursor_pointer()
+                            .hover(|style| style.bg(p.foreground.opacity(0.09)))
+                            .child(
+                                svg()
+                                    .path("titlebar/message-share.svg")
+                                    .size(px(13.0 * s))
+                                    .text_color(p.muted),
+                            )
+                            .child("Show in chat")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.close_dock_ask_modal(cx);
+                                this.invoke(show.clone(), cx);
+                            })),
+                    )
+                })
         });
         let has_foot = foot.is_some();
         let measure = |part: usize, measured: Rc<Cell<(f32, f32, f32)>>| {

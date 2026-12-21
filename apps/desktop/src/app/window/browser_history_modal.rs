@@ -18,15 +18,17 @@ use super::quick_access::palette::{
 };
 use crate::app::consts::{BROWSER_ICON_HISTORY, BROWSER_ICON_WORLD};
 use crate::app::model::BrowserFaviconFetchSource;
-use crate::app::window::native_modal_kit::{MODAL_UI_FONT, neutral_button_fills, rgba_of};
+use crate::app::window::native_modal_kit::{
+    APP_SCROLLBAR_STRIP, MODAL_UI_FONT, app_vertical_scrollbar, neutral_button_fills, rgba_of,
+};
 use crate::browser_history::HistoryEntry;
 use chrono::TimeZone as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    Rgba, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, img, px, svg,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState,
+    ParentElement as _, Render, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, img, list, px, svg,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
@@ -51,6 +53,19 @@ enum BrowserHistoryScope {
     Current,
 }
 
+enum BrowserHistoryListItem {
+    Heading {
+        label: SharedString,
+        first: bool,
+    },
+    Entry(usize),
+    Status {
+        text: SharedString,
+        destructive: bool,
+    },
+    LoadMore,
+}
+
 pub(crate) struct GpuiBrowserHistoryModalWindow {
     host: BrowserHistoryModalHost,
     /// The project whose visits Current Project lists: the one showing in Browser view at open.
@@ -65,7 +80,8 @@ pub(crate) struct GpuiBrowserHistoryModalWindow {
     selected: usize,
     /// Each request's number; a result that is not the newest request's is dropped.
     request_generation: u64,
-    scroll: ScrollHandle,
+    list: ListState,
+    flat_items: Vec<BrowserHistoryListItem>,
     pending_scroll: Option<usize>,
     /// Window glass was on when the window opened, so its window blurs what is behind it
     /// (`open_native_app_modal`) and the palette is frosted to match.
@@ -122,7 +138,8 @@ impl GpuiBrowserHistoryModalWindow {
             error: None,
             selected: 0,
             request_generation: 0,
-            scroll: ScrollHandle::new(),
+            list: ListState::new(0, ListAlignment::Top, px(240.0)),
+            flat_items: Vec::new(),
             pending_scroll: None,
             glass: crate::app::helpers::window_glass_active(),
             focus_handle: cx.focus_handle(),
@@ -139,7 +156,63 @@ impl GpuiBrowserHistoryModalWindow {
     /// A failed open (the visit is gone, the store could not be read) stays in the window.
     pub(crate) fn show_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.error = Some(error);
+        self.sync_flat_items(false);
         cx.notify();
+    }
+
+    fn sync_flat_items(&mut self, preserve_scroll: bool) {
+        let old_len = self.flat_items.len();
+        self.flat_items.clear();
+        let mut previous_label: Option<String> = None;
+        for (index, entry) in self.entries.iter().enumerate() {
+            let label = day_label(entry.visited_at);
+            if previous_label.as_deref() != Some(label.as_str()) {
+                self.flat_items.push(BrowserHistoryListItem::Heading {
+                    label: SharedString::from(label.clone()),
+                    first: previous_label.is_none(),
+                });
+                previous_label = Some(label);
+            }
+            self.flat_items.push(BrowserHistoryListItem::Entry(index));
+        }
+        let status = if let Some(error) = self.error.as_ref() {
+            Some((error.clone(), true))
+        } else if self.loading {
+            Some(("Loading history...".to_string(), false))
+        } else if self.entries.is_empty() {
+            Some((
+                if !self.query.trim().is_empty() {
+                    "No matching history."
+                } else if self.scope == BrowserHistoryScope::Current {
+                    "No browser history for this project yet."
+                } else {
+                    "No browser history yet. Pages you visit will appear here."
+                }
+                .to_string(),
+                false,
+            ))
+        } else {
+            None
+        };
+        if let Some((text, destructive)) = status {
+            self.flat_items.push(BrowserHistoryListItem::Status {
+                text: SharedString::from(text),
+                destructive,
+            });
+        }
+        if self.has_more && !self.loading {
+            self.flat_items.push(BrowserHistoryListItem::LoadMore);
+        }
+        let new_len = self.flat_items.len();
+        if !preserve_scroll || old_len == 0 {
+            self.list.reset(new_len);
+        } else if new_len >= old_len {
+            let replace_from = old_len.saturating_sub(1);
+            self.list
+                .splice(replace_from..old_len, new_len - replace_from);
+        } else {
+            self.list.splice(0..old_len, new_len);
+        }
     }
 
     fn post(&self, command: BrowserHistoryModalCommand, cx: &mut App) {
@@ -170,6 +243,7 @@ impl GpuiBrowserHistoryModalWindow {
         };
         self.loading = true;
         self.error = None;
+        self.sync_flat_items(append);
         cx.notify();
         cx.spawn(async move |this, cx| {
             if !append {
@@ -196,6 +270,7 @@ impl GpuiBrowserHistoryModalWindow {
                     }
                     Err(error) => this.error = Some(error),
                 }
+                this.sync_flat_items(append);
                 cx.notify();
             });
         })
@@ -233,16 +308,10 @@ impl GpuiBrowserHistoryModalWindow {
 
     /// The list child that shows entry `index`, counting the day headings above it.
     fn flat_index(&self, index: usize) -> usize {
-        let mut headings = 0;
-        let mut previous: Option<String> = None;
-        for entry in self.entries.iter().take(index + 1) {
-            let label = day_label(entry.visited_at);
-            if previous.as_deref() != Some(label.as_str()) {
-                headings += 1;
-                previous = Some(label);
-            }
-        }
-        index + headings
+        self.flat_items
+            .iter()
+            .position(|item| matches!(item, BrowserHistoryListItem::Entry(i) if *i == index))
+            .unwrap_or(0)
     }
 
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -286,7 +355,7 @@ impl Render for GpuiBrowserHistoryModalWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = QuickAccessPalette::current(self.glass);
         if let Some(index) = self.pending_scroll.take() {
-            self.scroll.scroll_to_item(index);
+            self.list.scroll_to_reveal_item(index);
         }
         let scope = self.render_scope(&p, cx);
         div()
@@ -341,7 +410,7 @@ impl GpuiBrowserHistoryModalWindow {
                 .px(px(9.0))
                 .flex()
                 .items_center()
-                .rounded(px(5.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .text_color(hsla(if active { p.foreground } else { p.muted }))
@@ -359,7 +428,7 @@ impl GpuiBrowserHistoryModalWindow {
             .h(px(QUICK_ACCESS_FILTER_HEIGHT))
             .p(px(2.0))
             .gap(px(2.0))
-            .rounded(px(7.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .border_1()
             .border_color(hsla(p.hairline))
             .bg(hsla(p.raised))
@@ -378,105 +447,104 @@ impl GpuiBrowserHistoryModalWindow {
             .into_any_element()
     }
 
+    fn render_list_item(
+        &self,
+        p: &QuickAccessPalette,
+        index: usize,
+        show_project: bool,
+        now: i64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(item) = self.flat_items.get(index) else {
+            return div().into_any_element();
+        };
+        match item {
+            BrowserHistoryListItem::Heading { label, first } => div()
+                .w_full()
+                .flex_shrink_0()
+                .min_h(px(QUICK_ACCESS_GROUP_HEADING_HEIGHT))
+                .px(px(QUICK_ACCESS_ROW_PADDING_X))
+                .pt(px(if *first { 5.0 } else { 10.0 }))
+                .pb(px(5.0))
+                .text_size(px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .line_height(px(16.0))
+                .text_color(hsla(p.muted))
+                .child(label.clone())
+                .into_any_element(),
+            BrowserHistoryListItem::Entry(entry_index) => {
+                let Some(entry) = self.entries.get(*entry_index) else {
+                    return div().into_any_element();
+                };
+                self.render_row(p, *entry_index, entry, show_project, now, cx)
+            }
+            BrowserHistoryListItem::Status { text, destructive } => div()
+                .w_full()
+                .flex_shrink_0()
+                .py(px(18.0))
+                .px(px(12.0))
+                .text_center()
+                .text_size(px(QUICK_ACCESS_ITEM_FONT_SIZE))
+                .text_color(hsla(if *destructive { p.destructive } else { p.muted }))
+                .child(crate::app::screenshot_mode::masked_string(text.clone()))
+                .into_any_element(),
+            BrowserHistoryListItem::LoadMore => {
+                // A neutral filled button (CDXC:AppModal 2026-10-14 on `neutral_button_fills`).
+                let fills = neutral_button_fills(p.light);
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id("browser-history-load-more")
+                            .flex_shrink_0()
+                            .my(px(8.0))
+                            .h(px(28.0))
+                            .px(px(12.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
+                            .border_1()
+                            .border_color(hsla(rgba_of(p.hairline, 0.0)))
+                            .bg(hsla(fills.rest))
+                            .text_size(px(12.5))
+                            .text_color(hsla(p.item))
+                            .cursor_pointer()
+                            .hover(move |this| this.bg(hsla(fills.hover)))
+                            .active(move |this| this.bg(hsla(fills.pressed)))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.request(true, cx);
+                            }))
+                            .child(ghostex_i18n::tr("Load more")),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
     fn render_list(&self, p: &QuickAccessPalette, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let now = chrono::Utc::now().timestamp_millis();
         let show_project = self.scope == BrowserHistoryScope::All;
-        let mut children: Vec<AnyElement> = Vec::new();
-        let mut previous_label: Option<String> = None;
-        for (index, entry) in self.entries.iter().enumerate() {
-            let label = day_label(entry.visited_at);
-            if previous_label.as_deref() != Some(label.as_str()) {
-                children.push(
-                    div()
-                        .w_full()
-                        .flex_shrink_0()
-                        .min_h(px(QUICK_ACCESS_GROUP_HEADING_HEIGHT))
-                        .px(px(QUICK_ACCESS_ROW_PADDING_X))
-                        .pt(px(if previous_label.is_some() { 10.0 } else { 5.0 }))
-                        .pb(px(5.0))
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .line_height(px(16.0))
-                        .text_color(hsla(p.muted))
-                        .child(SharedString::from(label.clone()))
-                        .into_any_element(),
-                );
-                previous_label = Some(label);
-            }
-            children.push(self.render_row(&p, index, entry, show_project, now, cx));
-        }
-        let status = if let Some(error) = self.error.as_ref() {
-            Some((error.clone(), p.destructive))
-        } else if self.loading {
-            Some(("Loading history...".to_string(), p.muted))
-        } else if self.entries.is_empty() {
-            Some((
-                if !self.query.trim().is_empty() {
-                    "No matching history."
-                } else if self.scope == BrowserHistoryScope::Current {
-                    "No browser history for this project yet."
-                } else {
-                    "No browser history yet. Pages you visit will appear here."
-                }
-                .to_string(),
-                p.muted,
-            ))
-        } else {
-            None
-        };
-        if let Some((text, color)) = status {
-            children.push(
-                div()
-                    .w_full()
-                    .flex_shrink_0()
-                    .py(px(18.0))
-                    .px(px(12.0))
-                    .text_center()
-                    .text_size(px(QUICK_ACCESS_ITEM_FONT_SIZE))
-                    .text_color(hsla(color))
-                    .child(SharedString::from(text))
-                    .into_any_element(),
-            );
-        }
-        if self.has_more && !self.loading {
-            // A neutral filled button (CDXC:AppModal 2026-10-14 on `neutral_button_fills`).
-            let fills = neutral_button_fills(p.light);
-            children.push(
-                div()
-                    .id("browser-history-load-more")
-                    .flex_shrink_0()
-                    .mx_auto()
-                    .my(px(8.0))
-                    .h(px(28.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(7.0))
-                    .border_1()
-                    .border_color(hsla(rgba_of(p.hairline, 0.0)))
-                    .bg(hsla(fills.rest))
-                    .text_size(px(12.5))
-                    .text_color(hsla(p.item))
-                    .cursor_pointer()
-                    .hover(move |this| this.bg(hsla(fills.hover)))
-                    .active(move |this| this.bg(hsla(fills.pressed)))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.request(true, cx);
-                    }))
-                    .child(ghostex_i18n::tr("Load more"))
-                    .into_any_element(),
-            );
-        }
+        let rows_list = list(
+            self.list.clone(),
+            cx.processor(move |this, index, _window, cx| {
+                this.render_list_item(&p, index, show_project, now, cx)
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .p(px(QUICK_ACCESS_LIST_PADDING))
+        .pr(px(APP_SCROLLBAR_STRIP));
         v_flex()
-            .id("browser-history-list")
+            .relative()
             .flex_1()
             .min_h_0()
             .w_full()
-            .p(px(QUICK_ACCESS_LIST_PADDING))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .children(children)
+            .child(rows_list)
+            .child(app_vertical_scrollbar(&self.list).id("browser-history-list-scrollbar"))
             .into_any_element()
     }
 
@@ -492,8 +560,22 @@ impl GpuiBrowserHistoryModalWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = *p;
-        let title = entry.title.trim();
-        let url = entry.url.trim();
+        /*
+        CDXC:ScreenshotMode 2026-12-16 WHY: while Broadcast mode is on, the cards and their hover
+        show the site only and a masked title, never the full URL (the plan's change to Browser
+        history's full URLs, 2026-09-09), since a URL carries paths, ids and secret parameters.
+        Search still matches the real text.
+        */
+        let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
+        let (title, url) = if broadcast {
+            (
+                crate::app::screenshot_mode::masked_string(entry.title.trim()),
+                crate::app::broadcast_cover::site_of_url(entry.url.trim()),
+            )
+        } else {
+            (entry.title.trim().to_string(), entry.url.trim().to_string())
+        };
+        let (title, url) = (title.as_str(), url.as_str());
         let heading = if title.is_empty() { url } else { title };
         let second_line = (!title.is_empty() && title != url).then(|| url.to_string());
         let mut tooltip = vec![heading.to_string()];
@@ -579,7 +661,11 @@ impl GpuiBrowserHistoryModalWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(SharedString::from(entry.project_name.clone()))
+                            .child(SharedString::from(
+                                crate::app::screenshot_mode::masked_string(
+                                    entry.project_name.clone(),
+                                ),
+                            ))
                     }))
                     .children((entry.visited_at > 0).then(|| {
                         div()
@@ -632,7 +718,7 @@ impl GpuiBrowserHistoryModalWindow {
                     .pr(px(6.0))
                     .gap(px(7.0))
                     .items_center()
-                    .rounded(px(7.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .text_size(px(12.5))
                     .text_color(hsla(p.foreground))
                     .whitespace_nowrap()

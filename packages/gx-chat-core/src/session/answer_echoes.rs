@@ -526,8 +526,7 @@ fn observe_index(
                             .confirmed_queue_answers
                             .iter()
                             .any(|(id, _, (row_id, _))| id == prompt_id && row_id == message_id)
-                            || (entry.id.strip_prefix(FORM_ECHO_PREFIX)
-                                == Some(page_id.as_str())
+                            || (entry.id.strip_prefix(FORM_ECHO_PREFIX) == Some(page_id.as_str())
                                 && form.queued_prompt_id.is_none()
                                 && form.confirmed
                                 && form
@@ -541,15 +540,15 @@ fn observe_index(
                     continue;
                 };
                 let prompt_id = entry.queued_prompt_id.as_deref().unwrap_or_default();
-                if let Some((_, _, occurrence, _)) =
-                    form.queue_receipt_versions.get_mut(prompt_id)
+                if let Some((_, _, occurrence, _)) = form.queue_receipt_versions.get_mut(prompt_id)
                 {
                     *occurrence = None;
                 }
                 // Confirm the local form only when the matched row belongs to this form's own send
                 // (its receipt or paired local echo); another client's row reserves its occurrences
                 // without closing an unrelated local send still waiting on RPC or queue.
-                let is_local_echo = entry.id.strip_prefix(FORM_ECHO_PREFIX) == Some(page_id.as_str());
+                let is_local_echo =
+                    entry.id.strip_prefix(FORM_ECHO_PREFIX) == Some(page_id.as_str());
                 let local_answers = form
                     .send
                     .as_ref()
@@ -622,20 +621,7 @@ fn observe_index(
 /// Keeps the answer echoes in step: one for each form send in flight, none for answers the
 /// transcript already carries.
 pub fn settle(state: &mut ChatState, context: &ChatContext, transcript: &[ChatRow]) {
-    let confirmed: Vec<String> = page_answers_in(crate::state::messages_of(transcript))
-        .into_iter()
-        .map(|answers| answers.page_id)
-        .collect();
-    // gxserver's index saw the answers in the transcript, even when the loaded rows no longer hold
-    // them or the file has since lost them. Only a row that left counts: a failed row's Retry keeps
-    // its card whatever an earlier send of the same page did.
-    let indexed: Vec<&str> = state
-        .session
-        .resource_index
-        .iter()
-        .filter(|entry| entry.get("status").and_then(serde_json::Value::as_str) == Some("answered"))
-        .filter_map(|entry| entry.get("id").and_then(serde_json::Value::as_str))
-        .collect();
+    let mut confirmed: Option<Vec<String>> = None;
     let mut untracked_index: Option<AnswerIndex> = None;
     if !state.questions.untracked_indexed_claims.is_empty() {
         let index = untracked_index.get_or_insert_with(|| AnswerIndex::from_rows(transcript));
@@ -655,9 +641,8 @@ pub fn settle(state: &mut ChatState, context: &ChatContext, transcript: &[ChatRo
                             return None;
                         }
                         let target = (transcript[*at].id.clone(), *occurrence);
-                        let taken = existing_claims.is_some_and(|claims| {
-                            claims.iter().any(|(_, _, row)| row == &target)
-                        });
+                        let taken = existing_claims
+                            .is_some_and(|claims| claims.iter().any(|(_, _, row)| row == &target));
                         (!taken).then_some(target)
                     })
                 });
@@ -706,7 +691,9 @@ pub fn settle(state: &mut ChatState, context: &ChatContext, transcript: &[ChatRo
                     state.questions.forms.get(page_id).is_some_and(|form| {
                         form.confirmed_queue_answers
                             .iter()
-                            .filter(|(id, answers, _)| id == prompt_id && *answers == answer.answers)
+                            .filter(|(id, answers, _)| {
+                                id == prompt_id && *answers == answer.answers
+                            })
                             .count()
                             > slot
                     })
@@ -755,8 +742,8 @@ pub fn settle(state: &mut ChatState, context: &ChatContext, transcript: &[ChatRo
                 if prior_claimed + batch_claimed > slot {
                     true
                 } else {
-                    let index = untracked_index
-                        .get_or_insert_with(|| AnswerIndex::from_rows(transcript));
+                    let index =
+                        untracked_index.get_or_insert_with(|| AnswerIndex::from_rows(transcript));
                     let matched_target = index
                         .pages
                         .get(page_id)
@@ -769,16 +756,20 @@ pub fn settle(state: &mut ChatState, context: &ChatContext, transcript: &[ChatRo
                                 let target = (transcript[*at].id.clone(), *occurrence);
                                 let already_taken = claims_for_page.is_some_and(|claims| {
                                     claims.iter().any(|(_, _, row)| row == &target)
-                                }) || entry_untracked.iter().any(
-                                    |(p, _, row)| p == page_id && row == &target,
-                                );
+                                }) || entry_untracked
+                                    .iter()
+                                    .any(|(p, _, row)| p == page_id && row == &target);
                                 (!already_taken).then_some(target)
                             })
                         });
                     if let Some(target) = matched_target {
                         entry_untracked.push((page_id.clone(), answer.answers.clone(), target));
                         true
-                    } else if indexed.contains(&page_id.as_str())
+                    // gxserver's index saw the answers in the transcript, even when the loaded rows
+                    // no longer hold them or the file has since lost them. Only a row that left
+                    // counts: a failed row's Retry keeps its card whatever an earlier send of the
+                    // same page did.
+                    } else if state.session.resource_index.view().is_answered(page_id)
                         && !index.holds(page_id)
                         && claims_for_page.is_none_or(Vec::is_empty)
                         && entry_untracked.iter().all(|(p, _, _)| p != page_id)
@@ -801,12 +792,19 @@ pub fn settle(state: &mut ChatState, context: &ChatContext, transcript: &[ChatRo
             let answer_confirmed = confirmed_local_send
                 || untracked_queued_confirmed
                 || (!has_known_queue_prompt
-                    && confirmed.contains(page_id)
-                    && current_form.is_none_or(|form| form.confirmed))
+                    && current_form.is_none_or(|form| form.confirmed)
+                    && confirmed
+                        .get_or_insert_with(|| {
+                            page_answers_in(crate::state::messages_of(transcript))
+                                .into_iter()
+                                .map(|answers| answers.page_id)
+                                .collect()
+                        })
+                        .contains(page_id))
                 || (!has_known_queue_prompt
                     && entry.left_queue_at_ms.is_some()
-                    && indexed.contains(&page_id.as_str())
-                    && current_form.is_none_or(|form| form.confirmed));
+                    && current_form.is_none_or(|form| form.confirmed)
+                    && state.session.resource_index.view().is_answered(page_id));
             if !answer_confirmed {
                 all_confirmed = false;
                 if entry
@@ -831,10 +829,9 @@ pub fn settle(state: &mut ChatState, context: &ChatContext, transcript: &[ChatRo
                     .untracked_confirmed_queue_answers
                     .entry(page_id)
                     .or_default();
-                if !claims
-                    .iter()
-                    .any(|(id, val, row)| id == prompt_id && val == &answers_value && row == &target)
-                {
+                if !claims.iter().any(|(id, val, row)| {
+                    id == prompt_id && val == &answers_value && row == &target
+                }) {
                     claims.push((prompt_id.to_string(), answers_value, target));
                 }
             }

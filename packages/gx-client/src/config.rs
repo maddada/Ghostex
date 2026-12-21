@@ -12,7 +12,11 @@ use ghostex_gx_core::MachineId;
 /// the daemon was down said "Unable to load sessions." long after the daemon was back. It now
 /// stops at the user's 2 s retry interval, one connect attempt at a time, for as long as the client
 /// runs. SEE-ALSO: packages/gx-core/src/sidebar_view/daemon_wait.rs (`DAEMON_RETRY_INTERVAL_MS`).
-pub const RECONNECT_LADDER_MS: [u64; 3] = [250, 1000, ghostex_gx_core::DAEMON_RETRY_INTERVAL_MS];
+pub const RECONNECT_LADDER_MS: [u64; 3] = [100, 400, ghostex_gx_core::DAEMON_RETRY_INTERVAL_MS];
+
+/// Retry interval while gxserver answers HTTP 503 (`serverStarting`): the daemon is already up and
+/// finishing startup, so avoid escalating to the 2 s unreachable interval.
+pub(crate) const SERVER_STARTING_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 /// The ladder restarts from its first step only when the stream had been acknowledged for at
 /// least this long before it dropped. A stream that flaps faster keeps escalating.
@@ -37,10 +41,15 @@ pub const REMOTE_SUBSCRIBE_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 /// Lower bound between two resubscribes the client forces itself after a delta failed to parse.
 pub const FORCED_RESUBSCRIBE_INTERVAL: Duration = Duration::from_secs(10);
 
-/// How long one socket read may block. Bounds how late the thread notices a shutdown or a
-/// resubscribe request, so dropping the client never waits on the daemon.
+/// How long one socket read may block when `SocketWaker` is unavailable. Bounds how late the
+/// thread notices a shutdown or a resubscribe request, so dropping the client never waits on the
+/// daemon.
 pub(crate) const SOCKET_READ_TIMEOUT: Duration = Duration::from_millis(200);
 pub(crate) const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Per-read/write buffer chunk for tungstenite. Small deltas stay well below 16 KiB, and
+/// tungstenite reserves full capacity once from the frame header for large snapshots; keeping the
+/// read chunk small avoids zero-filling 128 KiB on every `read_in`.
+pub(crate) const SOCKET_BUFFER_BYTES: usize = 16 * 1024;
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// A remote machine's handshake crosses its SSH tunnel, where it waits behind whatever the link is

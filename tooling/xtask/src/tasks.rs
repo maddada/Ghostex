@@ -29,7 +29,7 @@ pub fn storage_check_command() -> Command {
     bun(["tooling/client-storage/check.mjs"])
 }
 
-/// The root gate: the storage lint, the generated Help files, the Annotate bundle's pinned commit, the root tsconfig, the release scripts and the formatting of
+/// The root gate: the storage lint, the generated Help files, the desktop's smallest text size (min_text_size.rs), the Annotate bundle's pinned commit, the coordinator version check, the root tsconfig, the release scripts and the formatting of
 /// app-owned files. The format check runs in the background alongside the others and reports last.
 pub fn typecheck(args: &[String]) -> Res<i32> {
     no_arguments("typecheck", args)?;
@@ -39,6 +39,11 @@ pub fn typecheck(args: &[String]) -> Res<i32> {
         return Ok(help);
     }
     crate::agentation::check_pinned()?;
+    crate::coordinator_versions::check()?;
+    let floor = crate::min_text_size::check()?;
+    if floor != 0 {
+        return Ok(floor);
+    }
     let code = steps(vec![
         storage_check_command(),
         bun_x("tsc", ["--noEmit", "--pretty", "false"]),
@@ -184,7 +189,66 @@ pub fn setup_windows(args: &[String]) -> Res<i32> {
         .arg(root().join("tooling/prepare-windows-build.ps1"))
         .arg("-Install");
     check(&mut install)?;
+    update_checked_out_submodules()?;
     crate::start::run(&["--prepare-only".to_string()])
+}
+
+/// Moves every submodule that is already checked out back to the commit the main repository pins (`git submodule update --init --recursive`), so a Windows checkout set up earlier does not keep building stale dependencies. A submodule with uncommitted changes (its own or a nested one's) is skipped with a warning instead of being reset; uninitialized submodules are left to the start's own on-demand initialization.
+fn update_checked_out_submodules() -> Res {
+    let git = || {
+        let mut git = command("git");
+        git.current_dir(root())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .arg("-c")
+            .arg(format!("safe.directory={}", root().display()));
+        git
+    };
+    let status = output(git().args(["submodule", "status"]))?;
+    if !status.status.success() {
+        bail!(
+            "Unable to list submodules: {}",
+            String::from_utf8_lossy(&status.stderr).trim()
+        );
+    }
+    for line in String::from_utf8_lossy(&status.stdout).lines() {
+        // `<flag><sha> <path> (<describe>)`; `-` marks an uninitialized submodule.
+        if line.starts_with('-') {
+            continue;
+        }
+        let Some(path) = line
+            .get(1..)
+            .and_then(|rest| rest.split_whitespace().nth(1))
+        else {
+            continue;
+        };
+        let dirty = output(
+            git()
+                .args(["-C", path, "status", "--porcelain", "--untracked-files=no"])
+                .arg("--ignore-submodules=none"),
+        )?;
+        if !dirty.status.success() || !dirty.stdout.is_empty() {
+            eprintln!(
+                "warning: skipping submodule {path}: it has uncommitted changes, so it was not moved to its pinned commit."
+            );
+            continue;
+        }
+        let mut update = git();
+        update.args([
+            "submodule",
+            "update",
+            "--init",
+            "--recursive",
+            "--checkout",
+            "--",
+            path,
+        ]);
+        if let Err(error) = check(&mut update) {
+            eprintln!("warning: could not move submodule {path} to its pinned commit: {error}");
+        }
+    }
+    Ok(())
 }
 
 /// `--debug` builds the wasm without optimization (works, but about 100 MB and slow).

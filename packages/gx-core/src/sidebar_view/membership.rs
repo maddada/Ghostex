@@ -101,6 +101,23 @@ pub(crate) fn project_members(
             }
         }
     }
+    if let Some(pending) = machine.pending_project_sessions(project_id) {
+        let mut extra: Vec<(&str, &str)> = pending
+            .iter()
+            .filter(|(session_id, _)| {
+                loaded.server_session(project_id, session_id).is_none()
+                    && !claimed.contains(session_id.as_str())
+                    && machine
+                        .effective_session(project_id, session_id)
+                        .is_some_and(|session| session.listed_in_sidebar())
+            })
+            .map(|(session_id, entry)| (entry.session.sort_key.as_str(), session_id.as_str()))
+            .collect();
+        extra.sort_unstable();
+        for (_, session_id) in extra {
+            members.session_ids.push(session_id.to_string());
+        }
+    }
     members
 }
 

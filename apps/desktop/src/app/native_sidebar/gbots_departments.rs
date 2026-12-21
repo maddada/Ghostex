@@ -1,10 +1,10 @@
-//! A department's sub-heading under Main Hub's GBots heading, and its bots under it: the
+//! A department's sub-heading in the rail's GBots space, and its bots under it: the
 //! department's name in the heading's quiet look, a click folds its bots, folded it shows their
 //! status and how many there are, and its right-click menu has Department Settings… (the lead's
 //! GBot Settings on its Department tab) and Remove Department, which asks in its row.
 //!
-//! CDXC:GBots 2026-11-09 DECISION:
-//! User (plan piece 6, mockup Q2101 A): GBots in a department sit under the department's sub-heading in Main Hub, under the GBots heading; its lead is marked with a small crown (gbots_rows.rs).
+//! CDXC:GBots 2026-12-10 DECISION:
+//! User (Q1214, departments kept as small headings): GBots in a department sit under the department's small heading in the GBots space (CDXC:GBots 2026-12-10 in packages/gx-core/src/sidebar_view/gbots.rs); its lead comes first, marked with a small crown. Supersedes the 2026-11-09 plan piece 6 placement under Main Hub's GBots heading (Q2101 A).
 //!
 //! CDXC:GBots 2026-12-06 DECISION:
 //! User (Q614): Remove Department asks "Are you sure?" in its own menu row, as the phone does (gx-core confirm_in_place.rs), instead of a dialog. That its GBots stay moves into the message shown once it is removed, in the phone's words: "<name> removed", "Its GBots stay, in no department." This replaces the 2026-11-09 rule that the confirmation dialog says the GBots stay.
@@ -92,7 +92,7 @@ impl GhostexGpuiApp {
             .gap(px(5.0 * scale))
             .text_size(px(11.5 * scale))
             .text_color(chrome_color(0xd8d8d8, 0x292929).opacity(0.42))
-            .rounded(px(5.0 * scale))
+            .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
             .hover(|row| {
                 row.bg(chrome_ink().opacity(0.06))
                     .text_color(chrome_color(0xd8d8d8, 0x292929).opacity(0.62))
@@ -106,7 +106,14 @@ impl GhostexGpuiApp {
                         .text_color(appearance.muted),
                 )
             })
-            .child(div().min_w_0().truncate().child(department.name.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(crate::app::screenshot_mode::masked_string(
+                        department.name.clone(),
+                    )),
+            )
             .when(hovered, |row| {
                 row.child(titlebar_svg_icon(
                     if collapsed {

@@ -1,6 +1,6 @@
 //! The Memory tab: what loads into the GBot when a chat starts (with the gauge of `MEMORY.md`
 //! against its 200 lines / 24 KB), `MEMORY.md` itself with an editor, its topic notes, its daily
-//! log and the journal of changes with Undo.
+//! log and the journal of changes with Undo; then the memory every GBot shares (shared_memory.rs).
 //!
 //! CDXC:GBots 2026-11-09 DECISION:
 //! User (Q2104 A, the mockup's Memory tab): the tab shows a gauge (lines and KB against the budget, amber from 80%), an editor that never overwrites what the bot wrote meanwhile, the topic list with Show in Finder, the daily log and Undo last change. The editor sends the text's hash from when it was read; gxserver refuses the save when MEMORY.md changed since, the tab keeps the typed text and says so, and Reload shows the newer file.
@@ -87,6 +87,7 @@ impl GpuiGbotSettingsModalWindow {
         }
         self.memory.requested = true;
         self.reload_memory(window, cx);
+        self.ensure_shared_memory(window, cx);
     }
 
     fn reload_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -180,6 +181,28 @@ impl GpuiGbotSettingsModalWindow {
         );
     }
 
+    fn toggle_auto_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(on) = self.memory.view.as_ref().and_then(|view| view.auto_memory) else {
+            return;
+        };
+        if self.memory.busy {
+            return;
+        }
+        self.memory.busy = true;
+        self.memory.error = None;
+        self.pending_memory_op = Some(MemoryOpTag::Read);
+        cx.notify();
+        let reply = self.memory_reply(window, cx);
+        (self.host)(
+            GbotSettingsModalCommand::MemoryAuto {
+                bot_id: self.original.bot_id.clone(),
+                on: !on,
+                reply,
+            },
+            cx,
+        );
+    }
+
     fn reveal(&mut self, path: String, cx: &mut Context<Self>) {
         (self.host)(GbotSettingsModalCommand::Reveal { path }, cx);
     }
@@ -236,10 +259,14 @@ impl GpuiGbotSettingsModalWindow {
             Some(view) => {
                 column = column
                     .child(self.render_loads(view))
+                    .when_some(self.render_auto_memory(view, cx), |this, auto| {
+                        this.child(auto)
+                    })
                     .child(self.render_memory_file(view, window, cx))
                     .child(self.render_topics(view, cx))
                     .child(self.render_log(view))
-                    .child(self.render_changes(view, cx));
+                    .child(self.render_changes(view, cx))
+                    .child(self.render_shared_memory(window, cx));
             }
         }
         div()
@@ -377,6 +404,58 @@ impl GpuiGbotSettingsModalWindow {
         )
     }
 
+    /// The "Saves memory on its own" switch (server/src/gbots/memory/reflect.rs, recall.rs).
+    fn render_auto_memory(
+        &self,
+        view: &GbotMemoryView,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let on = view.auto_memory?;
+        let p = self.palette;
+        let kit = self.kit;
+        let busy = self.memory.busy;
+        let label = "Saves memory on its own";
+        let switch_row = h_flex()
+            .id("gbot-memory-auto")
+            .role(gpui::Role::Switch)
+            .aria_toggled(a11y_toggled(on))
+            .aria_label(label)
+            .w_full()
+            .switch_row_press(
+                switch_row_wash(p.foreground),
+                busy,
+                bind_press(cx, |this: &mut Self, window, cx| {
+                    this.toggle_auto_memory(window, cx)
+                }),
+            )
+            .child(row(&p, label, modal_switch(&kit, on, busy)));
+        let note = if on {
+            "A few minutes after it finishes some work, it reads the conversation and keeps up to three notes worth remembering, marked (auto) under Changes. When work reaches it, it's told which older notes may matter. Uses your Background model (Settings > Background model)."
+        } else {
+            "It keeps only the notes it, you or Ghostex AI save."
+        };
+        Some(section(
+            &p,
+            "Remembering",
+            vec![
+                v_flex()
+                    .w_full()
+                    .child(switch_row)
+                    .child(
+                        div()
+                            .px(px(20.0))
+                            .pb(px(12.0))
+                            .mt(px(-6.0))
+                            .text_size(px(12.5))
+                            .line_height(px(17.5))
+                            .text_color(hsla(p.muted))
+                            .child(note),
+                    )
+                    .into_any_element(),
+            ],
+        ))
+    }
+
     fn memory_error_line(&self, cx: &mut Context<Self>) -> AnyElement {
         let kit = self.kit;
         let error = self.memory.error.clone().unwrap_or_default();
@@ -467,7 +546,7 @@ impl GpuiGbotSettingsModalWindow {
                 .text_size(px(13.0))
                 .line_height(px(19.0))
                 .text_color(hsla(p.foreground))
-                .child(text)
+                .child(crate::app::screenshot_mode::masked_string(text))
                 .into_any_element()
         };
         let head = h_flex()
@@ -540,21 +619,25 @@ impl GpuiGbotSettingsModalWindow {
                                     div()
                                         .text_size(px(14.0))
                                         .text_color(hsla(p.foreground))
-                                        .child(topic.title.clone()),
+                                        .child(crate::app::screenshot_mode::masked_string(
+                                            topic.title.clone(),
+                                        )),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(12.5))
                                         .line_height(px(17.5))
                                         .text_color(hsla(p.muted))
-                                        .child(if topic.description.is_empty() {
-                                            format!("memory/{}.md", topic.name)
-                                        } else {
-                                            format!(
-                                                "{} · memory/{}.md",
-                                                topic.description, topic.name
-                                            )
-                                        }),
+                                        .child(crate::app::screenshot_mode::masked_string(
+                                            if topic.description.is_empty() {
+                                                format!("memory/{}.md", topic.name)
+                                            } else {
+                                                format!(
+                                                    "{} · memory/{}.md",
+                                                    topic.description, topic.name
+                                                )
+                                            },
+                                        )),
                                 ),
                         )
                         .child(
@@ -615,7 +698,7 @@ impl GpuiGbotSettingsModalWindow {
                                 .text_size(px(13.0))
                                 .line_height(px(18.5))
                                 .text_color(hsla(p.muted))
-                                .child(line.clone())
+                                .child(crate::app::screenshot_mode::masked_string(line.clone()))
                         }))
                         .into_any_element()
                 })
@@ -660,11 +743,13 @@ impl GpuiGbotSettingsModalWindow {
                                 .min_w_0()
                                 .text_size(px(13.5))
                                 .text_color(hsla(p.foreground))
-                                .child(if change.undone {
-                                    format!("{} · {} (undone)", change.by, change.what)
-                                } else {
-                                    format!("{} · {}", change.by, change.what)
-                                }),
+                                .child(crate::app::screenshot_mode::masked_string(
+                                    if change.undone {
+                                        format!("{} · {} (undone)", change.by, change.what)
+                                    } else {
+                                        format!("{} · {}", change.by, change.what)
+                                    },
+                                )),
                         )
                         .when(change.undoable, |this| {
                             this.child(small_button(
@@ -706,7 +791,7 @@ fn empty_row(p: &super::super::settings_modal::palette::SettingsPalette, text: &
 }
 
 /// A compact neutral button for a row (Edit, Show in Finder, Undo).
-fn small_button(
+pub(super) fn small_button(
     p: &super::super::settings_modal::palette::SettingsPalette,
     id: SharedString,
     label: &'static str,

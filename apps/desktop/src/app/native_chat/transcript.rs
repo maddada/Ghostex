@@ -1,4 +1,6 @@
+use super::disclosure_anchor::DisclosureScope;
 use super::disclosure_body::{DisclosureRail, disclosure_body};
+use super::row_details::RowRef;
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use ghostex_gx_chat_core::TranscriptItem;
@@ -35,14 +37,16 @@ impl NativeChatView {
         &mut self,
         id: String,
         expanded: bool,
+        row: Option<RowRef>,
         cx: &mut Context<Self>,
     ) {
         self.closing_rail.clear_key(&id);
-        self.anchor_disclosure_toggle(&id, !expanded);
+        self.anchor_disclosure_toggle(&id, !expanded, row.map(DisclosureScope::Row));
         if expanded {
             self.expanded.remove(&id);
             self.collapsed.insert(id);
         } else {
+            self.close_folds_inside(&id);
             self.collapsed.remove(&id);
             self.expanded.insert(id);
         }
@@ -50,14 +54,37 @@ impl NativeChatView {
     }
 
     /// Flip a row that defaults to closed, and remeasure the list its height changed.
-    pub(super) fn toggle_disclosure(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.anchor_disclosure_toggle(id, !self.expanded.contains(id));
+    pub(super) fn toggle_disclosure(
+        &mut self,
+        id: &str,
+        row: Option<RowRef>,
+        cx: &mut Context<Self>,
+    ) {
+        self.anchor_disclosure_toggle(
+            id,
+            !self.expanded.contains(id),
+            row.map(DisclosureScope::Row),
+        );
         if self.expanded.contains(id) {
             self.expanded.remove(id);
         } else {
+            self.close_folds_inside(id);
             self.expanded.insert(id.to_string());
         }
         cx.notify();
+    }
+
+    /// Fold `key` opens again: every fold drawn inside it while it was last open starts closed,
+    /// with no motion of its own (gx-chat-core `transcript/fold_nesting.rs`, where the user's
+    /// decision is). Done on opening rather than closing, so the closing body keeps its look while
+    /// it eases shut.
+    pub(super) fn close_folds_inside(&mut self, key: &str) {
+        let inside = self.disclosure_motion.borrow_mut().nesting.close(key);
+        for inner in inside {
+            self.disclosure_motion.borrow_mut().forget_key(&inner);
+            self.expanded.remove(&inner);
+            self.collapsed.insert(inner);
+        }
     }
     pub(crate) fn transcript_row(
         &mut self,
@@ -71,9 +98,12 @@ impl NativeChatView {
             return self.sent_row(index, index - self.items.len(), window, cx);
         }
         let items = self.items.clone();
+        // Folds in one row do not hold the next row's (a Quiet View line's parts say so for theirs).
+        self.disclosure_motion.borrow_mut().nesting.start_pass();
         // The running tool calls in the row draw their motion over it (row_motion.rs).
         self.row_motion.start_row(index);
         let row = self.transcript_item_row(&items, index, true, window, cx);
+        self.disclosure_motion.borrow_mut().nesting.end_pass();
         self.row_motion.end_row();
         row
     }
@@ -149,11 +179,21 @@ impl NativeChatView {
         } else {
             items.len()
         };
-        self.detail_rows.start_row(main, index, rows);
+        self.detail_rows.borrow_mut().start_row(main, index, rows);
         let item = &items[index];
-        let mut p = ChatAppearance::current(&self.snapshot).on_window_glass(
-            crate::app::helpers::window_glass_active_for(self.main_window),
-        );
+        let mut p = if main {
+            self.transcript_appearance.clone().unwrap_or_else(|| {
+                ChatAppearance::current_with_glass(
+                    &self.snapshot,
+                    crate::app::helpers::window_glass_active_for(self.main_window),
+                )
+            })
+        } else {
+            ChatAppearance::current_with_glass(
+                &self.snapshot,
+                crate::app::helpers::window_glass_active_for(self.main_window),
+            )
+        };
         // CDXC:SessionChat 2026-09-09 DECISION:
         // User: subagent transcripts default to the same normal display as main chat, with verbose
         // and summarized modes off. React reached that by mounting its own list inside the dialog;
@@ -171,7 +211,7 @@ impl NativeChatView {
             Some(place) => match self.quiet_row_content(items, index, place, &p, window, cx) {
                 Some(content) => content,
                 None => {
-                    self.detail_rows.end_row();
+                    self.detail_rows.borrow_mut().end_row();
                     self.row_find = None;
                     self.row_label_find = None;
                     return div().w_full().into_any_element();
@@ -180,7 +220,7 @@ impl NativeChatView {
             None => self.item_content(item, items.get(index + 1), main, &p, window, cx),
         };
         let bottom = main.then(|| self.quiet_row_bottom(index, &p)).flatten();
-        self.detail_rows.end_row();
+        self.detail_rows.borrow_mut().end_row();
         self.row_find = None;
         self.row_label_find = None;
         if self.disclosure_motion.borrow().running() {
@@ -416,7 +456,8 @@ impl NativeChatView {
             }
             // A kind this build does not know draws its `message`, as every unknown kind did.
             TranscriptItem::Unknown(row) => {
-                self.message_item_row(&row["message"], next, &p, window, cx)
+                let message = std::sync::Arc::new(row["message"].clone());
+                self.message_item_row(&message, next, &p, window, cx)
             }
         }
     }
@@ -424,7 +465,7 @@ impl NativeChatView {
     /// A message row of the list, `next` the row below it.
     fn message_item_row(
         &mut self,
-        message: &Value,
+        message: &std::sync::Arc<Value>,
         next: Option<&TranscriptItem>,
         p: &ChatAppearance,
         window: &mut Window,
@@ -484,10 +525,13 @@ impl NativeChatView {
                     .size(px(14.0 * s))
                     .text_color(p.primary),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_marker_disclosure(id.clone(), expanded, cx);
-                cx.stop_propagation();
-            }))
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.toggle_marker_disclosure(id.clone(), expanded, row, cx);
+                    cx.stop_propagation();
+                })
+            })
             .into_any_element()
     }
 
@@ -533,38 +577,44 @@ impl NativeChatView {
                     ),
             )
             .child(div().flex_1().min_w_0().child(self.find_label(&id, label)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.anchor_disclosure_toggle(&id, !expanded);
-                if expanded {
-                    this.expanded.remove(&id);
-                    this.collapsed.insert(id.clone());
-                } else {
-                    this.collapsed.remove(&id);
-                    this.expanded.insert(id.clone());
-                    if let Some(action) = &action {
-                        this.invoke(action.clone(), cx);
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.anchor_disclosure_toggle(&id, !expanded, row.map(DisclosureScope::Row));
+                    if expanded {
+                        this.expanded.remove(&id);
+                        this.collapsed.insert(id.clone());
+                    } else {
+                        this.collapsed.remove(&id);
+                        this.expanded.insert(id.clone());
+                        if let Some(action) = &action {
+                            this.invoke(action.clone(), cx);
+                        }
                     }
-                }
-                cx.notify();
-            }))
+                    cx.notify();
+                })
+            })
             .into_any_element()
     }
 
-    pub(crate) fn markdown(
+    /// A card's Markdown field (`rich_markdown_real`), with its real twin (`real<Field>`): Copy
+    /// buttons copy the real text while Broadcast mode is on.
+    pub(crate) fn markdown_real(
         &self,
         id: String,
         content: String,
+        real: Option<&str>,
         references: &Value,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
-        self.rich_markdown(id, content, references, p, cx)
+        self.rich_markdown_real(id, content, real, references, p, cx)
     }
 
     /// A message row; the agent's reply that just arrived fades in (reply_arrival.rs).
     pub(super) fn message_row(
         &mut self,
-        message: &Value,
+        message: &std::sync::Arc<Value>,
         p: &ChatAppearance,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -605,23 +655,26 @@ impl NativeChatView {
         } else {
             row
         };
-        // A right press inside a prompt or a final reply opens its ⋯ menu (transcript_menu.rs).
-        let row = match self.message_menu_rows(message) {
-            Some(rows) => {
-                let id = text(message, "id");
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
-                            chat.message_secondary_press(&id, rows.clone(), event, window, cx)
-                        }),
-                    )
-                    .child(row)
-                    .into_any_element()
-            }
-            None => row,
+        // A selection made inside this message maps back to its real text (selection_bar.rs).
+        let row = self.selection_scope_row(message, row, cx);
+        // A right press inside a prompt or a final reply opens its ⋯ menu (transcript_menu.rs);
+        // the menu rows and quote text are computed lazily on right-click rather than per scroll frame.
+        let row = if self.has_message_menu(message) {
+            let id = text(message, "id");
+            let message_ref = std::sync::Arc::clone(message);
+            div()
+                .w_full()
+                .min_w_0()
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
+                        chat.message_secondary_press(&id, &message_ref, event, window, cx)
+                    }),
+                )
+                .child(row)
+                .into_any_element()
+        } else {
+            row
         };
         let row = match message["id"].as_str() {
             Some(id) if message["role"] == "assistant" => self.reply_arrival_row(id, row, window),
@@ -651,7 +704,7 @@ impl NativeChatView {
 
     fn message_row_drawn(
         &mut self,
-        message: &Value,
+        message: &std::sync::Arc<Value>,
         p: &ChatAppearance,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -732,6 +785,8 @@ impl NativeChatView {
                 .into_any_element();
         }
         if message["role"] == "user" && message["suppressed"].is_null() {
+            // Show who sent each message: "You" above your message, on its side (sender_line.rs).
+            row = row.children(self.you_sender_line(!p.left_aligned(), p));
             if p.left_aligned() {
                 return self.left_user_message(row, message, body, reply_focused, p, cx);
             }
@@ -741,7 +796,9 @@ impl NativeChatView {
             bubble_appearance.code_text = p.primary;
             // The delivery indicator sits left of the bubble, level with its last line, so it never drifts away from a short prompt. It hangs off the bubble's own left edge (6px gap, the 1px border counted) because a flex row around the bubble measured a prompt with an inline picture at min-content, one word per line.
             // A message with pictures and no words draws only its pictures and icons (as the phone does).
-            let has_body = !body.trim().is_empty() || self.attaching_pictures(&id) > 0;
+            let secrets = self.secret_tiles(Some(message), p, cx);
+            let has_body =
+                secrets.is_some() || !body.trim().is_empty() || self.attaching_pictures(&id) > 0;
             let indicator = self.delivery_indicator(message, p, cx);
             if !has_body {
                 let failed_delivery = self.render_startup_delivery(message, false, p, cx);
@@ -791,6 +848,7 @@ impl NativeChatView {
                     !body.trim().is_empty(),
                     p,
                 ))
+                .children(secrets)
                 .children(indicator);
             let failed_delivery = self.render_startup_delivery(message, false, p, cx);
             // The prompt's own pictures sit above the bubble, where their author put them.
@@ -846,6 +904,7 @@ impl NativeChatView {
         // Whether the lead itself rendered as a one-line card (a running thought inside an opened
         // Quiet View Working line).
         let mut lead_is_card = false;
+        let mut rail_thought = false;
         // Settings > Chat > Tool call cards: the calls and edits are one card after the text, which
         // owns none of them (`tool_card.rs`).
         let tool_card = message["toolCard"].is_object();
@@ -870,6 +929,7 @@ impl NativeChatView {
                         message,
                         self.quiet_working_here(),
                     );
+                rail_thought = self.quiet_boxed_here();
                 row = row.child(self.thinking_card(&id, message, body.clone(), p, cx));
                 tools_rendered = message["thinkingCard"]["calls"].is_string();
             } else if reasoning && tools {
@@ -893,9 +953,10 @@ impl NativeChatView {
                     let mut detail_rows: Vec<AnyElement> = Vec::new();
                     let detail = text(&message["reasoning"], "body");
                     if !detail.is_empty() {
-                        detail_rows.push(self.markdown(
+                        detail_rows.push(self.rich_markdown_real(
                             format!("reasoning-body:{id}"),
                             detail,
+                            message["reasoning"]["realBody"].as_str(),
                             &message["markdownReferences"],
                             thought,
                             cx,
@@ -909,6 +970,7 @@ impl NativeChatView {
                             8.0,
                             key.clone(),
                             "Collapse thinking",
+                            self.current_disclosure_row(),
                             detail_rows,
                             cx,
                         );
@@ -931,6 +993,7 @@ impl NativeChatView {
                 row = row.child(self.thinking_row(
                     &id,
                     body.clone(),
+                    message["realText"].as_str(),
                     &message["markdownReferences"],
                     p,
                     cx,
@@ -946,13 +1009,35 @@ impl NativeChatView {
                 let motion = self.disclosure_frame(&key, expanded, cx);
                 let flush = self.is_flush_reply(message);
                 let reply = p.reply_lane();
-                let prose = div().min_w_0().flex_1().child(self.markdown(
+                let words = self.rich_markdown_projected(
                     format!("body:{id}"),
                     body.clone(),
+                    message["realText"].as_str(),
                     &message["markdownReferences"],
                     reply.as_ref().unwrap_or(p),
                     cx,
-                ));
+                );
+                // Agent replies in a bubble: a turn's final reply wears one (agent_reply_bubble.rs).
+                let final_reply = message["role"] == "assistant" && self.is_final_reply(message);
+                let words = if p.agent_bubble() && final_reply {
+                    p.agent_reply_bubble(words)
+                } else {
+                    words
+                };
+                // Show who sent each message: the agent's name and model above a final reply,
+                // bubble or not (sender_line.rs).
+                let words = match final_reply.then(|| self.reply_sender_line(p)).flatten() {
+                    Some(sender) => div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0 * s))
+                        .min_w_0()
+                        .child(sender)
+                        .child(words)
+                        .into_any_element(),
+                    None => words,
+                };
+                let prose = div().min_w_0().flex_1().child(words);
                 let heading = div()
                     .flex()
                     .items_start()
@@ -973,6 +1058,7 @@ impl NativeChatView {
                 // selected text from counting as a click on the row.
                 row = row.child(if tools {
                     let toggle_key = key.clone();
+                    let disclosure_row = self.current_disclosure_row();
                     heading
                         .id(gpui::SharedString::from(format!("tools-heading:{id}")))
                         .rounded(px(4.0 * s))
@@ -981,7 +1067,12 @@ impl NativeChatView {
                         .hover(|style| style.bg(p.foreground.opacity(0.05)))
                         .on_click(cx.listener(move |this, event, window, cx| {
                             if super::row_click::acts_on_row(event, window, cx) {
-                                this.toggle_marker_disclosure(toggle_key.clone(), expanded, cx);
+                                this.toggle_marker_disclosure(
+                                    toggle_key.clone(),
+                                    expanded,
+                                    disclosure_row,
+                                    cx,
+                                );
                             }
                         }))
                         .into_any_element()
@@ -998,6 +1089,7 @@ impl NativeChatView {
                                 8.0,
                                 key.clone(),
                                 "Collapse tool calls",
+                                self.current_disclosure_row(),
                                 work,
                                 cx,
                             );
@@ -1079,7 +1171,9 @@ impl NativeChatView {
             // On an opened Quiet View line the edited files card and the calls' card sit the
             // rail's gap apart (`card_stack_gap`), as every other card there, not the message's
             // part gap (the 2026-12-05 decision on `RAIL_ROW_GAP`).
-            if self.quiet_boxed_here() && cards.len() > 1 {
+            // Flat calls can share the Thought's message. Match the gap they get
+            // as a separate row on this rail instead of adding the prose gap.
+            if self.quiet_boxed_here() && (cards.len() > 1 || (rail_thought && !cards.is_empty())) {
                 row = row.child(
                     div()
                         .flex()
@@ -1087,6 +1181,9 @@ impl NativeChatView {
                         .w_full()
                         .min_w_0()
                         .gap(px(self.card_stack_gap(p) * s))
+                        .when(rail_thought, |stack| {
+                            stack.mt(px((self.card_stack_gap(p) - MESSAGE_PART_GAP) * s))
+                        })
                         .children(cards),
                 );
             } else {
@@ -1166,9 +1263,10 @@ impl NativeChatView {
     ) -> AnyElement {
         let collapsed = text(message, "collapsedText");
         if collapsed.is_empty() {
-            return self.prompt_markdown(
+            return self.prompt_markdown_projected(
                 format!("user:{id}"),
                 body,
+                message["realText"].as_str(),
                 &message["markdownReferences"],
                 bubble,
                 cx,
@@ -1177,17 +1275,19 @@ impl NativeChatView {
         let key = format!("prompt:{id}");
         let expanded = self.expanded.contains(&key);
         let prose = if expanded {
-            self.prompt_markdown(
+            self.prompt_markdown_projected(
                 format!("user:{id}"),
                 body,
+                message["realText"].as_str(),
                 &message["markdownReferences"],
                 bubble,
                 cx,
             )
         } else {
-            self.prompt_markdown(
+            self.prompt_markdown_projected(
                 format!("user-collapsed:{id}"),
                 collapsed,
+                message["realCollapsedText"].as_str(),
                 &message["collapsedReferences"],
                 bubble,
                 cx,
@@ -1237,15 +1337,22 @@ impl NativeChatView {
                     .text_color(p.muted),
             )
             .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.anchor_disclosure_toggle(&toggle_key, !expanded);
-                if expanded {
-                    this.expanded.remove(&toggle_key);
-                } else {
-                    this.expanded.insert(toggle_key.clone());
-                }
-                cx.notify();
-            }));
+            .on_click({
+                let row = self.current_disclosure_row();
+                cx.listener(move |this, _, _, cx| {
+                    this.anchor_disclosure_toggle(
+                        &toggle_key,
+                        !expanded,
+                        row.map(DisclosureScope::Row),
+                    );
+                    if expanded {
+                        this.expanded.remove(&toggle_key);
+                    } else {
+                        this.expanded.insert(toggle_key.clone());
+                    }
+                    cx.notify();
+                })
+            });
         let column = div()
             .max_w(relative(0.8))
             .min_w_0()
@@ -1273,6 +1380,7 @@ impl NativeChatView {
                 .child(self.prompt_markdown(
                     format!("held-note:{id}:{index}"),
                     text(note, "body"),
+                    note["realBody"].as_str(),
                     &Value::Null,
                     p,
                     cx,

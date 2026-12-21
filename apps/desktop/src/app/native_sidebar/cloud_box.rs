@@ -80,7 +80,7 @@ pub(super) fn cloud_box_badge(
                     .truncate()
                     .text_size(px(11.5 * scale))
                     .text_color(appearance.muted)
-                    .child(name),
+                    .child(crate::app::screenshot_mode::masked_string(name)),
             )
             .when(tooltips && !tooltip.is_empty(), |badge| {
                 badge.managed_discrete_tooltip_with_placement(

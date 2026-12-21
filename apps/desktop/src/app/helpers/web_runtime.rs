@@ -165,6 +165,11 @@ pub(crate) const WEB_RUNTIME_DOWNLOAD_OFFLINE: &str =
     "You're offline. Ghostex tries again when you're back online.";
 /// The plain link under it that starts a download now.
 pub(crate) const WEB_RUNTIME_TRY_AGAIN: &str = "Try again";
+/// What a web view says while the user has uninstalled the runtime (CDXC:CefRuntime 2026-12-08 in
+/// app/helpers/web_runtime_removed.rs), and its link that installs it again.
+pub(crate) const WEB_RUNTIME_REMOVED_TITLE: &str = "The built-in browser is uninstalled";
+pub(crate) const WEB_RUNTIME_REMOVED_LINE: &str = "Links open in your default browser instead.";
+pub(crate) const WEB_RUNTIME_INSTALL_AGAIN: &str = "Install it again";
 
 /// Whether the runtime is still on its way: not on disk yet or being installed. Web views show
 /// `WEB_RUNTIME_LOADING_MESSAGE`, or the failed download (`web_runtime_download_failure`), and
@@ -182,6 +187,10 @@ pub(crate) enum WebRuntimeDownloadFailure {
     /// The download could not be reached (component_store's no-connection check, GitHub #889).
     Offline,
     Other,
+    /// Not a failure: the user uninstalled it in Settings > Browser, so nothing downloads it until
+    /// they install it again (app/helpers/web_runtime_removed.rs). Web views show it the way they
+    /// show a failed download, with its own title and an Install it again link.
+    Removed,
 }
 
 /// The last download's failure (0 none, 1 offline, 2 other), kept until the next download starts
@@ -191,7 +200,8 @@ static WEB_RUNTIME_DOWNLOAD_FAILURE: std::sync::atomic::AtomicU8 =
 
 pub(crate) fn set_web_runtime_download_failure(failure: Option<WebRuntimeDownloadFailure>) {
     let value = match failure {
-        None => 0,
+        // Removed is read from its own mark (app/helpers/web_runtime_removed.rs), not stored here.
+        None | Some(WebRuntimeDownloadFailure::Removed) => 0,
         Some(WebRuntimeDownloadFailure::Offline) => 1,
         Some(WebRuntimeDownloadFailure::Other) => 2,
     };
@@ -199,10 +209,13 @@ pub(crate) fn set_web_runtime_download_failure(failure: Option<WebRuntimeDownloa
 }
 
 /// The failed download web views show instead of the loading line: only while no runtime is on
-/// disk and no download is running.
+/// disk and no download is running. A runtime the user uninstalled shows as `Removed`.
 pub(crate) fn web_runtime_download_failure() -> Option<WebRuntimeDownloadFailure> {
     if web_runtime_state() != WebRuntimeState::NotInstalled {
         return None;
+    }
+    if super::web_runtime_removed::web_runtime_removed() {
+        return Some(WebRuntimeDownloadFailure::Removed);
     }
     match WEB_RUNTIME_DOWNLOAD_FAILURE.load(std::sync::atomic::Ordering::Relaxed) {
         1 => Some(WebRuntimeDownloadFailure::Offline),
@@ -218,6 +231,25 @@ pub(crate) fn web_runtime_download_failure_line(
     match failure {
         WebRuntimeDownloadFailure::Offline => WEB_RUNTIME_DOWNLOAD_OFFLINE,
         WebRuntimeDownloadFailure::Other => WEB_RUNTIME_DOWNLOAD_RETRY_LATER,
+        WebRuntimeDownloadFailure::Removed => WEB_RUNTIME_REMOVED_LINE,
+    }
+}
+
+/// The failed download's title.
+pub(crate) fn web_runtime_download_failure_title(
+    failure: WebRuntimeDownloadFailure,
+) -> &'static str {
+    match failure {
+        WebRuntimeDownloadFailure::Removed => WEB_RUNTIME_REMOVED_TITLE,
+        _ => WEB_RUNTIME_DOWNLOAD_FAILED_TITLE,
+    }
+}
+
+/// The link under it: Try again, or Install it again once the user uninstalled the runtime.
+pub(crate) fn web_runtime_try_again_label(failure: WebRuntimeDownloadFailure) -> &'static str {
+    match failure {
+        WebRuntimeDownloadFailure::Removed => WEB_RUNTIME_INSTALL_AGAIN,
+        _ => WEB_RUNTIME_TRY_AGAIN,
     }
 }
 
@@ -225,7 +257,16 @@ pub(crate) fn web_runtime_download_failure_line(
 /// is not on this computer: that the download failed (and how it is tried again) when it did,
 /// otherwise that it is still loading.
 pub(crate) fn web_runtime_not_ready_agent_message() -> &'static str {
-    match web_runtime_download_failure() {
+    // Removed counts while Chromium still runs until the next launch, too.
+    let failure = if super::web_runtime_removed::web_runtime_removed() {
+        Some(WebRuntimeDownloadFailure::Removed)
+    } else {
+        web_runtime_download_failure()
+    };
+    match failure {
+        Some(WebRuntimeDownloadFailure::Removed) => {
+            "The user uninstalled Ghostex's built-in browser in Settings > Browser, so pages open in their default browser instead and the browser tools cannot drive them. Ask the user before suggesting they install it again."
+        }
         Some(WebRuntimeDownloadFailure::Offline) => {
             "The Browser's web runtime could not be downloaded because this computer is offline. Ghostex tries again by itself once it is back online; the user can also press Try again in the Browser."
         }
@@ -270,7 +311,8 @@ pub(crate) fn web_runtime_loading_message() -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WebRuntimePromptAction {
     Retry,
-    /// The failed download's Try again link: start a download now.
+    /// The failed download's Try again link (Install it again after an uninstall): start a
+    /// download now.
     TryDownloadAgain,
 }
 
@@ -292,7 +334,9 @@ pub(crate) fn web_runtime_install_prompt() -> Option<WebRuntimePrompt> {
         WebRuntimeState::NotInstalled | WebRuntimeState::Installing(_) => {
             Some(match web_runtime_download_failure() {
                 Some(failure) => WebRuntimePrompt {
-                    title: Some(ghostex_i18n::tr(WEB_RUNTIME_DOWNLOAD_FAILED_TITLE).to_string()),
+                    title: Some(
+                        ghostex_i18n::tr(web_runtime_download_failure_title(failure)).to_string(),
+                    ),
                     message: ghostex_i18n::tr(web_runtime_download_failure_line(failure))
                         .to_string(),
                     action: Some(WebRuntimePromptAction::TryDownloadAgain),

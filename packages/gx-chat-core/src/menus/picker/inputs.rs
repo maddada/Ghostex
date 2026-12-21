@@ -130,6 +130,10 @@ fn model_menu_catalogs(
         if session_provider == Some(hermes) && provider != ModelPickerProvider::Hermes {
             continue;
         }
+        // A chat can't switch ZCode's model, so its tab is Thread models' alone (model_picker.rs).
+        if provider == ModelPickerProvider::Zcode {
+            continue;
+        }
         if shown.is_some_and(|shown| shown & (1 << slot) == 0) {
             continue;
         }
@@ -213,7 +217,12 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
     raw.insert("provider".into(), json!(provider.as_str()));
     raw.insert("modelId".into(), json!(model_id));
     // `modelDefault: undefined` is a key `JSON.stringify` leaves out.
-    if let Some(default_value) = &catalog.model.default_value {
+    if let Some(default_value) = catalog
+        .model
+        .default_value
+        .as_ref()
+        .filter(|_| state.messages.snapshot.is_some())
+    {
         raw.insert("modelDefault".into(), json!(default_value));
     }
     raw.insert("modelLabel".into(), json!(options.option_labels.model));
@@ -251,6 +260,7 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
         draft,
         orchestrator: crate::menus::options::limits_orchestrator_efforts(state),
         coordinator: crate::menus::options::is_orchestrator(state),
+        picks_session_only: state.core.model_picks_session_only,
         raw: Value::Object(raw),
         agent_tabs,
         draft_agent_id: state.session.session_agent_id.clone(),

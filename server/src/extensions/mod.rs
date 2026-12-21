@@ -8,6 +8,7 @@ pub(crate) mod open_view;
 pub(crate) mod panel;
 pub(crate) mod process;
 pub(crate) mod registry;
+pub(crate) mod script;
 pub(crate) mod serve;
 pub(crate) mod server_record;
 pub(crate) mod sidebar;

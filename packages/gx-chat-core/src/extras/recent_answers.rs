@@ -11,6 +11,16 @@
 //! staying red (Q414 B), and a click opens the same panel as an open ask, marked answered and
 //! read only (pages open as themselves, locked; forms in the Resources modal). Nothing in it can be
 //! changed or sent again.
+//!
+//! CDXC:Coordinators 2026-12-08 DECISION:
+//! User, dropping the "Marked 1 status seen · Undo" toast: "i want to be able to mark as unread
+//! from "recent" for everything there to bring them back to their original area tho". A Recent row
+//! that can come back carries `markUnread` (`markInboxUnread`): the computer's ⋯ and right-click
+//! menu and the phone's long press show Mark as unread, which puts it back where it was, unread,
+//! on every client through gxserver: a status under Statuses (a page un-seen and un-opened, a
+//! to-do style status unseen), a to-do (answered, done or not needed, which now also waits in
+//! Recent) open again under Pings or Blocked. An answered question, form, work item ask or
+//! approval has already reached the agent and a finished work item is done, so they carry none.
 
 use serde_json::{json, Value};
 

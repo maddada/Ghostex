@@ -289,7 +289,9 @@ pub(crate) struct PendingDevice {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) platform: String,
-    /// The three words the phone must show too.
+    /// The 4-character PIN the device must show too (`None` only from older peers).
+    pub(super) pin: Option<String>,
+    /// Legacy three words kept as fallback for older peers.
     pub(super) words: Vec<String>,
     /// Its `pairingApproveDevice` approval request.
     pub(super) approval_id: String,
@@ -307,16 +309,25 @@ pub(super) fn read_pending_devices(value: &Value) -> Vec<PendingDevice> {
             pending
                 .iter()
                 .filter_map(|device| {
+                    let pin = non_empty(device, "pin");
                     let words: Vec<String> = device
-                        .get("words")?
-                        .as_array()?
-                        .iter()
-                        .filter_map(|word| word.as_str().map(str::to_string))
-                        .collect();
+                        .get("words")
+                        .and_then(Value::as_array)
+                        .map(|words| {
+                            words
+                                .iter()
+                                .filter_map(|word| word.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if pin.is_none() && words.is_empty() {
+                        return None;
+                    }
                     Some(PendingDevice {
                         id: text(device, "id")?,
                         name: text(device, "name").unwrap_or_default(),
                         platform: text(device, "platform").unwrap_or_default(),
+                        pin,
                         words,
                         approval_id: text(device, "approvalId").unwrap_or_default(),
                         over_ssh: device.get("overSsh").and_then(Value::as_bool) == Some(true),
@@ -934,8 +945,8 @@ fn base36(mut value: u128) -> String {
 
 /// `createRemoteMachineDraft`: `remote-<Date.now() base 36>-<5 random base-36 digits>`.
 pub(super) fn create_remote_machine_draft() -> MachineDraft {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .unwrap_or_default();
     let mut seed = (now.as_nanos() as u64) ^ 0x9e37_79b9_7f4a_7c15;
     let mut random = String::new();

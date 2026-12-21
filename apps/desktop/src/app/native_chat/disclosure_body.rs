@@ -80,12 +80,14 @@ const RAIL_GROUP: &str = "native-chat-disclosure-rail";
 /// heading toggles; pressing the rail closes it and records the close against
 /// verbose mode's default, which is inert for the rows that default to closed.
 /// `label` is React's `aria-label` for that rail.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn disclosure_body(
     p: &ChatAppearance,
     rail: DisclosureRail,
     gap: f32,
     key: String,
     label: impl Into<SharedString>,
+    row: Option<super::row_details::RowRef>,
     children: impl IntoIterator<Item = AnyElement>,
     cx: &Context<NativeChatView>,
 ) -> AnyElement {
@@ -115,7 +117,7 @@ pub(super) fn disclosure_body(
                         .group_hover(RAIL_GROUP, |style| style.bg(p.foreground)),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_marker_disclosure(key.clone(), true, cx);
+                    this.toggle_marker_disclosure(key.clone(), true, row, cx);
                     cx.stop_propagation();
                 })),
         )
@@ -129,6 +131,85 @@ pub(super) fn disclosure_body(
                 .children(children),
         )
         .into_any_element()
+}
+
+/// What pressing an opened card's line does: close that card.
+pub(super) type FoldClose = std::rc::Rc<dyn Fn(&mut NativeChatView, &mut Context<NativeChatView>)>;
+
+/// How far left of a one-line card's body line its press target reaches (unscaled): the empty
+/// column under the header's tile, so the body's own text never moves.
+const CARD_RAIL_HIT: f32 = 12.0;
+
+/// Hovering a card's body line lights it.
+const CARD_RAIL_GROUP: &str = "native-chat-card-rail";
+
+impl NativeChatView {
+    /// An opened one-line card's body (the "Message to …" card, a plan, a thought, a tool group):
+    /// indented under the header with the line down its left that closes the card, as the header
+    /// does. The line sits where `SingleLineCard::open_body` drew its hairline, at the middle of the
+    /// header's tile, and its press target is the line plus the empty column to its left, so the
+    /// body keeps its place.
+    ///
+    /// CDXC:SessionChat 2026-12-08 DECISION: User, of the line down an opened card's left: "make clicking on the line on the left collapse it please". The line is a button that closes its card (pointer and a brighter line under the pointer); the phone's line closes it on a tap (singleLineCard.tsx `SingleLineOpenBody`).
+    pub(super) fn card_fold_body(
+        &self,
+        key: &str,
+        body: AnyElement,
+        p: &ChatAppearance,
+        cx: &Context<NativeChatView>,
+    ) -> AnyElement {
+        let close_key = key.to_string();
+        let row = self.current_disclosure_row();
+        let close: FoldClose = std::rc::Rc::new(move |this, cx| {
+            this.toggle_marker_disclosure(close_key.clone(), true, row, cx)
+        });
+        self.card_fold_body_with(key, body, close, p, cx)
+    }
+
+    /// `card_fold_body` for a card that closes some other way (a question form's core action).
+    pub(super) fn card_fold_body_with(
+        &self,
+        key: &str,
+        body: AnyElement,
+        close: FoldClose,
+        p: &ChatAppearance,
+        cx: &Context<NativeChatView>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let shape = &*super::cards::SINGLE_LINE_CARD;
+        let rest = shape.hairline(p);
+        let lit = p.foreground.opacity(0.35);
+        div()
+            .flex()
+            .min_w_0()
+            .ml(px(
+                (shape.body_indent() + RAIL_LINE_WIDTH - CARD_RAIL_HIT) * s
+            ))
+            .child(
+                div()
+                    .id(SharedString::from(format!("card-rail:{key}")))
+                    .group(CARD_RAIL_GROUP)
+                    .role(gpui::Role::Button)
+                    .aria_label("Collapse")
+                    .w(px(CARD_RAIL_HIT * s))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .chat_cursor_pointer()
+                    .child(
+                        div()
+                            .w(px(RAIL_LINE_WIDTH * s))
+                            .bg(rest)
+                            .group_hover(CARD_RAIL_GROUP, move |style| style.bg(lit)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        close(this, cx);
+                        cx.stop_propagation();
+                    })),
+            )
+            .child(div().flex().flex_col().flex_1().min_w_0().child(body))
+            .into_any_element()
+    }
 }
 
 /// Hover and press state shared across every segment of one quiet fold's rail (`closing_rail`).
@@ -261,6 +342,7 @@ impl NativeChatView {
         let out_key = key.clone();
         let out_part = part;
         let click_key = key;
+        let disclosure_row = self.current_disclosure_row();
         div()
             .flex()
             .min_w_0()
@@ -294,7 +376,12 @@ impl NativeChatView {
                         cx.listener(move |this, _, _, cx| {
                             if this.closing_rail.release_other_part(&up_key, &up_part) {
                                 this.closing_rail.clear_key(&up_key);
-                                this.toggle_marker_disclosure(up_key.clone(), true, cx);
+                                this.toggle_marker_disclosure(
+                                    up_key.clone(),
+                                    true,
+                                    disclosure_row,
+                                    cx,
+                                );
                                 cx.stop_propagation();
                             }
                         }),
@@ -314,7 +401,7 @@ impl NativeChatView {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.closing_rail.clear_key(&click_key);
-                        this.toggle_marker_disclosure(click_key.clone(), true, cx);
+                        this.toggle_marker_disclosure(click_key.clone(), true, disclosure_row, cx);
                         cx.stop_propagation();
                     })),
             )

@@ -78,10 +78,11 @@ impl NativeChatView {
         let stop = (self.snapshot["working"] == true || self.stop_cooldown_task.is_some())
             && !has_draft
             && !self.collab_guest();
+        let staged_launch = !self.composer_ready && self.snapshot["status"] == "starting";
         let disabled = if stop {
             self.stop_cooldown_task.is_some()
         } else {
-            !has_draft || !self.composer_ready
+            !has_draft || (!self.composer_ready && !staged_launch)
         };
         let blocked = !stop && self.snapshot["sendBlockedReason"].is_string();
         let clear_stop = stop && !p.light;
@@ -118,6 +119,8 @@ impl NativeChatView {
                 gpui::svg()
                     .path(if stop {
                         "titlebar/player-stop.svg"
+                    } else if self.snapshot["sendWillQueue"] == true {
+                        "titlebar/clock.svg"
                     } else {
                         "titlebar/arrow-up.svg"
                     })
@@ -136,10 +139,11 @@ impl NativeChatView {
         let stop = (self.snapshot["working"] == true || self.stop_cooldown_task.is_some())
             && !has_draft
             && !self.collab_guest();
+        let staged_launch = !self.composer_ready && self.snapshot["status"] == "starting";
         let disabled = if stop {
             self.stop_cooldown_task.is_some()
         } else {
-            !has_draft || !self.composer_ready
+            !has_draft || (!self.composer_ready && !staged_launch)
         };
         let blocked = !stop && self.snapshot["sendBlockedReason"].is_string();
         // With words to send, pointing at Send (or right-clicking it) opens its popup, which names
@@ -151,7 +155,16 @@ impl NativeChatView {
         let popup_ready = !stop && has_draft;
         let chord = super::keyboard::chat_chord_label;
         let (label, keys): (gpui::SharedString, String) = if stop {
-            ("Stop the agent".into(), String::new())
+            let label = "Stop the agent";
+            #[cfg(not(ghostex_web))]
+            let label = if crate::app::gx_store::linked::server(&self.config.machine_id).is_some() {
+                "Stop this task. Autopilot stays on if enabled."
+            } else {
+                label
+            };
+            (label.into(), String::new())
+        } else if self.snapshot["sendWillQueue"] == true {
+            ("Queue".into(), chord(super::keyboard::send_shortcut()))
         } else {
             ("Send".into(), chord(super::keyboard::send_shortcut()))
         };
@@ -199,7 +212,7 @@ impl NativeChatView {
             .when(disabled || blocked, |this| this.opacity(0.5))
             .when(!popup_ready, |this| {
                 this.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(label.clone())
+                    crate::app::screenshot_mode::tooltip(label.clone())
                         .keys(keys.clone())
                         .build(window, cx)
                 })
@@ -255,6 +268,8 @@ impl NativeChatView {
                 gpui::svg()
                     .path(if stop {
                         "titlebar/player-stop.svg"
+                    } else if self.snapshot["sendWillQueue"] == true {
+                        "titlebar/clock.svg"
                     } else {
                         "titlebar/arrow-up.svg"
                     })

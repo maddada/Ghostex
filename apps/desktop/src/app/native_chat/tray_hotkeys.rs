@@ -28,7 +28,10 @@ pub(super) struct TrayHotkey {
 }
 
 #[derive(Default)]
-struct RegisteredTrayHotkeys(HashSet<(String, String)>);
+struct RegisteredTrayHotkeys {
+    settings_rev: Option<u64>,
+    shortcuts: HashSet<(String, String)>,
+}
 impl gpui::Global for RegisteredTrayHotkeys {}
 
 /// The keystroke `action_id` is set to now (Settings > Hotkeys), or `None` while it has none.
@@ -41,16 +44,24 @@ fn shortcut(action_id: &str) -> Option<String> {
 /// on the next frame; the old chord's binding stays but no longer matches its hotkey
 /// ([`NativeChatView::tray_hotkey_action`] lets it through).
 pub(super) fn register(cx: &mut App) {
+    let rev = crate::shared_settings::shared_sidebar_settings_snapshot().revision();
+    if cx
+        .try_global::<RegisteredTrayHotkeys>()
+        .is_some_and(|reg| reg.settings_rev == Some(rev))
+    {
+        return;
+    }
     if !cx.has_global::<RegisteredTrayHotkeys>() {
         cx.set_global(RegisteredTrayHotkeys::default());
     }
+    cx.global_mut::<RegisteredTrayHotkeys>().settings_rev = Some(rev);
     for action_id in TRAY_HOTKEYS {
         let Some(shortcut) = shortcut(action_id) else {
             continue;
         };
         if cx
             .global_mut::<RegisteredTrayHotkeys>()
-            .0
+            .shortcuts
             .insert((action_id.to_string(), shortcut.clone()))
         {
             let binding = crate::app::hotkeys::gpui_runtime_key_binding(

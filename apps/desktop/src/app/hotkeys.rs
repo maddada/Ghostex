@@ -168,6 +168,17 @@ pub(crate) fn gpui_chat_owned_hotkey_action_id(action_id: &str) -> bool {
             | "inboxPreviousItem"
             | "inboxOpenItem"
             | "inboxSnooze"
+            | "inboxReply"
+            | "inboxOpenLink"
+            | "inboxMarkRead"
+            | "catchUpLater"
+            | "catchUpRead"
+            | "catchUpOpenLink"
+            | "catchUpReply"
+            | "catchUpDetails"
+            | "catchUpUndo"
+            | "replyAddToPrompt"
+            | "replySend"
             | "newChatPickProject"
             | "newChatPickComputer"
             | "newChatPickWhere"
@@ -361,6 +372,17 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("inboxPreviousItem", "up"),
     ("inboxOpenItem", "enter"),
     ("inboxSnooze", "s"),
+    ("inboxReply", "r"),
+    ("inboxOpenLink", "o"),
+    ("inboxMarkRead", "right"),
+    ("catchUpLater", "left"),
+    ("catchUpRead", "right"),
+    ("catchUpOpenLink", "o"),
+    ("catchUpReply", "r"),
+    ("catchUpDetails", "d"),
+    ("catchUpUndo", "z"),
+    ("replyAddToPrompt", "alt+enter"),
+    ("replySend", "enter"),
     // CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs.
     ("nextWaitingQuestion", "ctrl+alt+n"),
     ("previousWaitingQuestion", "ctrl+alt+b"),
@@ -777,7 +799,22 @@ pub(crate) fn gpui_configured_hotkey_key_in(
         .unwrap_or(default_key);
     let key = gpui_migrated_hotkey_for_action(action_id, key, default_key);
     let key = gpui_platform_hotkey_for_action(action_id, key);
-    gpui_keystroke_from_shared_hotkey(key)?;
+    if ghostex_settings_catalog::hotkeys::is_reply_hotkey(action_id) {
+        ghostex_settings_catalog::hotkeys::reply_keystroke(
+            key,
+            ghostex_settings_catalog::Platform::current(),
+        )?;
+    } else if gpui_chat_owned_hotkey_action_id(action_id) {
+        // CDXC:Hotkeys 2026-12-18 WHY:
+        // The chat answers these in its own key handler and never binds them natively, so a plain
+        // key (the Inbox's ↑ ↓ Enter S, Catch up's ← → O R D Z) is safe here. The native filter
+        // below drops every chord without Cmd, Ctrl or Alt, which left them all with no key.
+        if key.trim().is_empty() {
+            return None;
+        }
+    } else {
+        gpui_keystroke_from_shared_hotkey(key)?;
+    }
     Some(key.to_string())
 }
 

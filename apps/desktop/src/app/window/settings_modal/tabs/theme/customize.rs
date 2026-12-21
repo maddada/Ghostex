@@ -249,6 +249,11 @@ impl ThemeTab {
         let p = t.p;
         let mut groups: Vec<(Fold, bool, Option<GroupBody>)> = Vec::new();
         for fold in FOLDS {
+            // Fine-tune colours is one Power User Flag (`themeRoles`): while browsing it is drawn
+            // in the page's flags fold instead (mod.rs), so its group leaves this card.
+            if fold == Fold::FineTune && !t.searching && !t.visible(THEME_ROLES_SETTING) {
+                continue;
+            }
             if t.searching {
                 // A search shows the groups with a hit, open.
                 if let Some(body) = self.fold_body(fold, t, window, cx) {

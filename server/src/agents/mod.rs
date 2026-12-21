@@ -1,5 +1,6 @@
 pub mod accept_all;
 pub mod activity;
+pub(crate) mod broadcast_note;
 mod bypass_consent;
 pub(crate) mod claude_idle_compaction;
 mod claude_launch_ultracode;
@@ -13,6 +14,7 @@ mod draft_run_location;
 mod draft_switch;
 pub mod drafts;
 pub mod endpoint;
+pub(crate) mod extra_folders;
 pub mod fork;
 pub(crate) mod fork_claude_at;
 pub(crate) mod fork_copilot;
@@ -25,6 +27,7 @@ pub mod helpers;
 mod home_secret_folders;
 pub mod identity;
 pub(crate) mod idle_compaction;
+mod kept_out_files;
 pub mod launch_plan;
 pub mod lead_links;
 mod marked_handovers;
@@ -56,8 +59,8 @@ pub(crate) use claude_launch_ultracode::with_claude_launch_ultracode;
 pub(crate) use cli_missing::*;
 pub(crate) use codex_daemon::*;
 pub(crate) use codex_lean::{
-    is_lean_worker, lean_codex_disabled_features_if_enabled, lean_codex_flags,
-    with_lean_codex_worker,
+    coordinator_codex_disabled_features, coordinator_v2_codex_disabled_features, is_lean_worker,
+    lean_codex_disabled_features_if_enabled, lean_codex_flags, with_lean_codex_worker,
 };
 pub(crate) use codex_profile_roots::*;
 pub(crate) use draft_run_location::*;
@@ -74,6 +77,7 @@ pub(crate) use gone_activity::*;
 pub(crate) use helpers::*;
 pub(crate) use home_secret_folders::*;
 pub(crate) use identity::*;
+pub(crate) use kept_out_files::KeptOut;
 pub(crate) use launch_plan::*;
 pub(crate) use marked_handovers::*;
 pub(crate) use no_conversation::*;

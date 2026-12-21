@@ -30,7 +30,7 @@ USAGE
   ghostex agents role set "<line>" [--session <ref>] [--json]
   ghostex agents role show [--session <ref>] [--json]
   ghostex agents role clear [--session <ref>] [--json]
-  ghostex agents link | unlink | links  Only when the user asks for sessions to report to you:
+  ghostex agents link | unlink | links  Only when the user says "use ghostex leads command":
                                        ghostex agents link --help
 
 QUICK START
@@ -121,7 +121,7 @@ IDENTITY AND RECIPIENTS
   create, send, and close return JSON; --json is also accepted for errors.
 
 OTHER COMPUTERS
-  When the user has connected another computer (Settings > Remote > Remote
+  When the user has connected another computer (Settings > Devices > Remote
   machines on either side), any agent here can use its sessions, and its
   agents can use this computer's. `ghostex computers` lists them.
     ghostex sessions --computer <name>       its projects (ids) and sessions
@@ -148,7 +148,7 @@ SENDER BLOCK
   between agents never reads as the user's own words.
   From your own terminal (or Grok Bot running ghostex on this computer),
   agents send --as-user sends as you, with no block, labelled "Sent from the
-  terminal" (or "Sent via Grok Bot") and recorded in the security log. It is
+  terminal" (or "Sent via Grok Bot") and recorded in the activity log. It is
   refused inside a Ghostex session (on a Mac, also from a command detached
   from one); without it, a send with no session is refused ("Cannot identify
   the caller"). An agent never adds --as-user: it reruns the command from its

@@ -46,6 +46,20 @@ impl GhostexGpuiApp {
                     .workspace_terminal_key_for_shell_session(session_id)
                     .is_none())
         {
+            let needs_remote = {
+                let config = &view.read(cx).config;
+                config.remote.is_none()
+                    && config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
+            };
+            if needs_remote {
+                let machine_id = view.read(cx).config.machine_id.clone();
+                if let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) {
+                    if let Some(base_url) = target.tunnel_origin() {
+                        crate::app::gx_chat::set_endpoint(&machine_id, &base_url, &target.token);
+                    }
+                    view.update(cx, |view, cx| view.set_remote_target(Some(target), cx));
+                }
+            }
             return Some(view.clone());
         }
         let key = self.workspace_terminal_key_for_shell_session(session_id)?;
@@ -61,6 +75,9 @@ impl GhostexGpuiApp {
         };
         // The machine id is the same one `build_session_chat_runtime_request` puts on the broker's
         // `identity`, because the Rust brain's per-session storage keys are built from it.
+        // Mount remote views even before the tunnel connects (`remote: None`) so local
+        // `ReadRetainedSnapshot` paints cached messages immediately; `refresh_session_chat_runtime_endpoints`
+        // attaches the live target and WebSocket as soon as the tunnel comes up.
         let (machine_id, project_id, server_session_id, remote) = match &key {
             GpuiWorkspaceTerminalSessionKey::Local(key) => (
                 crate::app::gx_chat::LOCAL_MACHINE_ID.to_string(),
@@ -72,7 +89,7 @@ impl GhostexGpuiApp {
                 key.remote_machine_id.clone(),
                 key.project_id.clone(),
                 key.session_id.clone(),
-                Some(self.gpui_remote_gxserver_request_target(&key.remote_machine_id)?),
+                self.gpui_remote_gxserver_request_target(&key.remote_machine_id),
             ),
         };
         let config = NativeChatConfig {
@@ -427,6 +444,19 @@ impl GhostexGpuiApp {
         }
 
         // Remote target computer: rebind the live view to the remote session and open it in place.
+        #[cfg(not(ghostex_web))]
+        let linked = crate::app::gx_store::linked::server(&target_machine_id).is_some();
+        #[cfg(not(ghostex_web))]
+        if linked {
+            // A link has no subsequent SSH attach to move or adopt this tab.
+            self.swap_agents_workspace_to_project_id(
+                Some(gpui_remote_scoped_project_id(
+                    &target_machine_id,
+                    &target_project_id,
+                )),
+                cx,
+            );
+        }
         let remote_target = self.gpui_remote_gxserver_request_target(&target_machine_id);
         let remote_key = GpuiWorkspaceTerminalSessionKey::Remote(GpuiRemoteAttachSessionKey {
             remote_machine_id: target_machine_id.clone(),
@@ -473,6 +503,11 @@ impl GhostexGpuiApp {
                     cx,
                 );
             });
+            #[cfg(not(ghostex_web))]
+            if linked && let GpuiWorkspaceTerminalSessionKey::Remote(key) = &remote_key {
+                self.remote_attach_sessions
+                    .insert(key.clone(), new_shell_id);
+            }
             self.register_native_chat_view(new_shell_id, view, Some(remote_key), cx);
             if let Some(pane_id) = self.agents_workspace.pane_id_for_session(new_shell_id) {
                 self.focus_shell_target(ShellFocusTarget::AgentsPane(pane_id), cx);
@@ -486,6 +521,14 @@ impl GhostexGpuiApp {
             target_session_id.as_str(),
         );
         self.gx_store_select_opened_session(&session, cx);
+        #[cfg(not(ghostex_web))]
+        if linked {
+            // The view above already owns the new chat and its first send. A second
+            // attach would discard its pending RPCs before the first frame drains.
+            self.persist_shell_layout_state();
+            cx.notify();
+            return;
+        }
         let payload = ghostex_gx_core::open_remote_session_terminal(
             &session.to_sidebar_session_id(),
             true,

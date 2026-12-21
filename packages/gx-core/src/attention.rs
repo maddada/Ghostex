@@ -366,6 +366,7 @@ pub(crate) fn acknowledge(
     if has_finished_thread(store, key, &session) {
         output.effects.push(Effect::AcknowledgeCoordinatorThreads {
             session: key.clone(),
+            on_screen: false,
         });
     }
     if session.activity != SessionActivity::Attention {
@@ -431,7 +432,8 @@ fn has_finished_thread(
 
 /// A thread that went into attention (judged before `observe` records the change) while its orchestrator (at any depth above it) is the session
 /// on screen: the user is looking at the orchestrator, so its machine marks the thread's finished
-/// turn seen at once, as a click on the orchestrator would.
+/// turn seen at once, as a click on the orchestrator would. The host drops the request while
+/// nobody is at the computer (`on_screen`, user_presence.rs).
 ///
 /// CDXC:Coordinators 2026-10-24 SEE-ALSO: the user's decision on `acknowledge_coordinator_threads` in server/src/coordinators/seen_threads.rs; a click only reaches `acknowledge`, so without this a thread that finished while its orchestrator was already open kept its blue dot.
 pub(crate) fn acknowledge_threads_of_focused_coordinator(
@@ -456,11 +458,12 @@ pub(crate) fn acknowledge_threads_of_focused_coordinator(
     });
     if entered
         && !effects.iter().any(|effect| {
-            matches!(effect, Effect::AcknowledgeCoordinatorThreads { session } if session == focused)
+            matches!(effect, Effect::AcknowledgeCoordinatorThreads { session, .. } if session == focused)
         })
     {
         effects.push(Effect::AcknowledgeCoordinatorThreads {
             session: focused.clone(),
+            on_screen: true,
         });
     }
 }
@@ -800,7 +803,7 @@ mod tests {
         effects
             .iter()
             .filter(|effect| {
-                matches!(effect, Effect::AcknowledgeCoordinatorThreads { session }
+                matches!(effect, Effect::AcknowledgeCoordinatorThreads { session, .. }
                     if *session == SessionKey::local("P1", "lead"))
             })
             .count()
@@ -906,7 +909,7 @@ mod tests {
         )));
         assert!(output.effects.iter().any(|effect| matches!(
             effect,
-            Effect::AcknowledgeCoordinatorThreads { session } if *session == lead
+            Effect::AcknowledgeCoordinatorThreads { session, on_screen: false } if *session == lead
         )));
         let row = core
             .presentation()

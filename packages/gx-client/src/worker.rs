@@ -11,12 +11,14 @@ use ghostex_gx_protocol::{
     peek_event_type, ClientMessage, EventParseError, ServerEvent, EVENT_TYPE_API_REQUEST_HANDLED,
     GXSERVER_PROTOCOL_VERSION,
 };
+#[cfg(unix)]
+use ghostex_paths::socket_waker::SocketWaker;
 use tungstenite::{Error as SocketError, Message};
 
 use crate::config::{
     handshake_timeout, subscribe_ack_overdue, subscribe_ack_timeout, GxClientConfig,
     DOMAIN_PROJECTS_READ_TIMEOUT, FORCED_RESUBSCRIBE_INTERVAL, HEALTHY_STREAM_DURATION,
-    RECONNECT_LADDER_MS,
+    RECONNECT_LADDER_MS, SERVER_STARTING_RETRY_DELAY,
 };
 use crate::http;
 use crate::output::{bump, redact_quoted_values, ClientDiagnostic, ClientOutput, ClientStats};
@@ -34,6 +36,8 @@ pub(crate) enum Command {
 struct ConnectionEnd {
     /// `None` when the host asked the thread to stop.
     lost: Option<String>,
+    /// True when the daemon answered HTTP 503 (`serverStarting`) on the handshake.
+    server_starting: bool,
     /// When the daemon first acknowledged a subscribe on this socket.
     acknowledged_at: Option<Instant>,
 }
@@ -49,6 +53,8 @@ pub(crate) struct Worker {
     pub(crate) endpoint: Endpoint,
     pub(crate) outputs: Sender<ClientOutput>,
     pub(crate) commands: Receiver<Command>,
+    #[cfg(unix)]
+    pub(crate) waker: Option<SocketWaker>,
     pub(crate) shutdown: Arc<AtomicBool>,
     pub(crate) wake: Box<dyn Fn() + Send>,
     pub(crate) wake_pending: Arc<AtomicBool>,
@@ -124,19 +130,23 @@ impl Worker {
             ));
             // A close is the only signal that frames were lost, so every reconnect subscribes
             // again with the revision the store holds. The ladder starts over only after the
-            // stream had been healthy for a while; a flapping daemon keeps escalating.
-            if end
-                .acknowledged_at
-                .is_some_and(|at| at.elapsed() >= HEALTHY_STREAM_DURATION)
-            {
-                attempt = 0;
-            }
-            let step = (attempt as usize).min(RECONNECT_LADDER_MS.len() - 1);
-            attempt = attempt.saturating_add(1);
-            if self.wait(
-                Duration::from_millis(RECONNECT_LADDER_MS[step]),
-                &mut resubscribes,
-            ) {
+            // stream had been healthy for a while; a flapping daemon keeps escalating. While the
+            // daemon answers HTTP 503 (serverStarting), retry quickly without escalating into the
+            // 2 s unreachable interval.
+            let delay = if end.server_starting {
+                SERVER_STARTING_RETRY_DELAY
+            } else {
+                if end
+                    .acknowledged_at
+                    .is_some_and(|at| at.elapsed() >= HEALTHY_STREAM_DURATION)
+                {
+                    attempt = 0;
+                }
+                let step = (attempt as usize).min(RECONNECT_LADDER_MS.len() - 1);
+                attempt = attempt.saturating_add(1);
+                Duration::from_millis(RECONNECT_LADDER_MS[step])
+            };
+            if self.wait(delay, &mut resubscribes) {
                 return;
             }
         }
@@ -180,27 +190,43 @@ impl Worker {
         resubscribes: &mut Resubscribes,
     ) -> ConnectionEnd {
         let mut acknowledged_at = None;
-        let lost = match socket::connect(
+        #[cfg(unix)]
+        let use_nonblocking = self.waker.is_some();
+        #[cfg(not(unix))]
+        let use_nonblocking = false;
+        let compress = !matches!(self.config.machine, ghostex_gx_core::MachineId::Local);
+        let (lost, server_starting) = match socket::connect(
             &self.endpoint,
             &self.config.auth_token,
             handshake_timeout(&self.config.machine),
+            use_nonblocking,
+            compress,
         ) {
-            Err(error) => Some(error),
+            Err(error) => {
+                let starting = error.ends_with("HTTP 503");
+                (Some(error), starting)
+            }
             Ok(mut socket) => {
                 bump(&self.stats.connects);
-                let leave =
-                    self.read_socket(&mut socket, agent, resubscribes, &mut acknowledged_at);
+                let leave = self.read_socket(
+                    &mut socket,
+                    agent,
+                    resubscribes,
+                    &mut acknowledged_at,
+                    compress,
+                );
                 // Best effort: the daemon notices a vanished client either way.
                 let _ = socket.close(None);
                 let _ = socket.flush();
                 match leave {
-                    Leave::Stop => None,
-                    Leave::Lost(error) => Some(error),
+                    Leave::Stop => (None, false),
+                    Leave::Lost(error) => (Some(error), false),
                 }
             }
         };
         ConnectionEnd {
             lost,
+            server_starting,
             acknowledged_at,
         }
     }
@@ -211,7 +237,12 @@ impl Worker {
         agent: &ureq::Agent,
         resubscribes: &mut Resubscribes,
         acknowledged_at: &mut Option<Instant>,
+        compress: bool,
     ) -> Leave {
+        #[cfg(unix)]
+        if let Some(waker) = &self.waker {
+            waker.drain();
+        }
         if let Err(leave) = self.subscribe(socket, resubscribes) {
             return leave;
         }
@@ -224,6 +255,7 @@ impl Worker {
         let mut ack_deadline = Some(Instant::now() + ack_timeout);
         // When the read loop last got a whole message, for `subscribe_ack_overdue`.
         let mut last_message_at = None;
+        let mut inflater = compress.then(socket::FrameInflater::new);
         loop {
             loop {
                 match self.commands.try_recv() {
@@ -273,10 +305,33 @@ impl Worker {
             }
             let text = match message {
                 Ok(Message::Text(text)) => text,
-                // The daemon sends text; a binary frame is accepted when it is UTF-8 JSON.
-                Ok(Message::Binary(bytes)) => match String::from_utf8(bytes.to_vec()) {
-                    Ok(text) => text.into(),
-                    Err(_) => continue,
+                // Compressed remote streams carry raw-deflated UTF-8 JSON in binary frames;
+                // uncompressed streams accept plain UTF-8 binary frames too.
+                Ok(Message::Binary(bytes)) => match inflater.as_mut() {
+                    Some(state) => {
+                        let first_binary = state.bytes_in() == 0;
+                        match state.inflate(&bytes) {
+                            Ok(text) => text.into(),
+                            Err(error) => {
+                                let plain = first_binary
+                                    .then(|| String::from_utf8(bytes.to_vec()).ok())
+                                    .flatten()
+                                    .filter(|text| text.trim_start().starts_with('{'));
+                                if let Some(plain) = plain {
+                                    inflater = None;
+                                    plain.into()
+                                } else {
+                                    return Leave::Lost(format!(
+                                        "could not inflate the event stream frame: {error}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    None => match String::from_utf8(bytes.to_vec()) {
+                        Ok(text) => text.into(),
+                        Err(_) => continue,
+                    },
                 },
                 Ok(Message::Ping(_)) => {
                     // The pong is queued by the read; push it out now rather than with the next
@@ -291,7 +346,34 @@ impl Worker {
                 Err(SocketError::Io(error))
                     if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
                 {
-                    continue
+                    #[cfg(unix)]
+                    if let Some(waker) = &self.waker {
+                        let ack_due = ack_deadline.map(|deadline| {
+                            let last_byte = socket.get_ref().last_byte_at;
+                            let frame_arriving = match (last_byte, last_message_at) {
+                                (Some(byte), Some(message)) => byte > message,
+                                (Some(_), None) => true,
+                                (None, _) => false,
+                            };
+                            if frame_arriving {
+                                if let Some(byte) = last_byte {
+                                    return deadline.max(byte + ack_timeout);
+                                }
+                            }
+                            deadline
+                        });
+                        let next_deadline = match (resubscribes.forced_due_at, ack_due) {
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (a, b) => a.or(b),
+                        };
+                        let timeout =
+                            next_deadline.map(|due| due.saturating_duration_since(Instant::now()));
+                        if let Err(error) = waker.wait_readable(socket.get_ref().stream(), timeout)
+                        {
+                            return Leave::Lost(format!("the event stream failed: {error}"));
+                        }
+                    }
+                    continue;
                 }
                 Err(SocketError::ConnectionClosed | SocketError::AlreadyClosed) => {
                     return Leave::Lost("the event stream closed".to_string())
@@ -418,7 +500,8 @@ impl Worker {
             // daemon only closes a socket that falls 256 frames behind. Both events then reach
             // the host in one burst, so the store's first loaded state already knows which
             // projects are chat projects.
-            match http::list_projects(agent, &self.endpoint, &self.config.auth_token) {
+            let compress = !matches!(self.config.machine, ghostex_gx_core::MachineId::Local);
+            match http::list_projects(agent, &self.endpoint, &self.config.auth_token, compress) {
                 Ok(projects) => {
                     bump(&self.stats.domain_project_reads);
                     self.send(ClientOutput::Event(Event::DomainProjectsRead {

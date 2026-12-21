@@ -370,6 +370,7 @@ export interface CurrentSession {
   remote: boolean;
   machineName?: string | null;
   workMode: boolean;
+  hideLinks?: boolean;
   links: {
     pullRequest?: { number: number; url?: string | null } | null;
     linearIssues: string[];

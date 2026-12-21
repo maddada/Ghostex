@@ -155,7 +155,7 @@ pub(crate) const SCOPE_DEFAULT: &str = "default";
 /// User (Q287, asked whether to keep the rule that only your own devices pick Accept edits and Bypass on a Command Code session): "Keep it."
 /// CDXC:Security 2026-11-30 WHY:
 /// Command Code's Shift+Tab reaches every mode in any session, whatever flags it started with, and `/mode` sets one by name. So a mode pick that asks less, the chat's Shift+Tab key and a chat or queued message that starts with `/mode` are taken from the user's own devices only: when the pick is asked for, again when a queued pick is applied, and on those chat routes. Any caller may pick Default or Plan. Bytes typed straight into the terminal are not held to this, as for every agent.
-/// SEE-ALSO: server/src/session_chat_codex_picker.rs (the pick's two checks), server/src/server/security_gates.rs (`commandcode_mode_route_refusal`).
+/// SEE-ALSO: server/src/session_chat_codex_picker_http.rs (the pick's two checks), server/src/server/security_gates.rs (`commandcode_mode_route_refusal`).
 pub(crate) fn mode_needs_owner(provider: &str, is_acp: bool, mode: Option<&str>) -> bool {
     !is_acp
         && provider == "command-code"
@@ -174,7 +174,7 @@ pub(crate) fn owner_only_mode_error() -> DomainStateError {
 /// User: a chat model pick can apply to this session alone instead of changing the agent's saved default (2026-09-18), and Codex uses its own session choice too (2026-09-27).
 /// Claude's `/model` list answers `s` with "for this session only"; Codex 0.157 added `s session` to its reasoning lists, answered with "for this conversation". This supersedes Claude-only session picks, from when confirming Codex's picker always rewrote `model` and `model_reasoning_effort` in `~/.codex/config.toml`; an older Codex refuses the session pick instead of saving the default.
 /// An absent scope stays `default`, so a client that predates the field keeps its old behaviour.
-/// SEE-ALSO: server/src/session_chat_codex_picker.rs drives both scopes, packages/shared/session-chat-agents.ts carries the wire type.
+/// SEE-ALSO: server/src/session_chat_codex_picker_http.rs drives both scopes, packages/shared/session-chat-agents.ts carries the wire type.
 pub(crate) fn read_scope(
     provider: &str,
     params: &Map<String, Value>,
@@ -222,6 +222,22 @@ pub struct PendingModelSelection {
     pub retry_at: i64,
 }
 
+impl PendingModelSelection {
+    /// Only a session model and effort can both be proved from Codex's live footer.
+    /// Default persistence, mode and permission changes require their own confirmations.
+    pub(crate) fn can_confirm_from_codex(&self, session: &Value) -> bool {
+        self.state == "failed"
+            && self.scope == SCOPE_SESSION
+            && self.options.is_empty()
+            && !self.model.is_empty()
+            && !self.effort.is_empty()
+            && !crate::acp::session_is_acp(session)
+            && crate::session_chat_follower::session_chat_agent_for_session(session).as_deref()
+                == Some("codex")
+            && crate::presentation::effective_lifecycle_state(session) == "running"
+    }
+}
+
 pub type ModelSelectionSender = Arc<
     dyn Fn(String, String, PendingModelSelection) -> Pin<Box<dyn Future<Output = ()> + Send>>
         + Send
@@ -240,11 +256,20 @@ pub fn read_pending(
     project: &str,
     session: &str,
 ) -> Option<PendingModelSelection> {
+    read_pending_checked(db, project, session).ok().flatten()
+}
+
+/// A move must distinguish no pick from a pick it couldn't read.
+pub(crate) fn read_pending_checked(
+    db: &Connection,
+    project: &str,
+    session: &str,
+) -> rusqlite::Result<Option<PendingModelSelection>> {
     db.query_row(
         "SELECT selectionId, model, effort, state, errorMessage, retryAt, options, scope FROM session_chat_model_selections WHERE projectId = ?1 AND sessionId = ?2",
         params![project, session],
         |row| Ok(PendingModelSelection { id: row.get(0)?, model: row.get(1)?, effort: row.get(2)?, state: row.get(3)?, error_message: row.get(4)?, retry_at: row.get(5)?, options: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(error)))?, scope: row.get(7)? }),
-    ).optional().ok().flatten()
+    ).optional()
 }
 
 /// Read the session's pending or failed model selection, if any.
@@ -267,6 +292,17 @@ pub(crate) fn has_pending_selection(state: &AppState, project: &str, session: &s
 /// untouched), clear its failure alert, and broadcast updated queue state. Returns `true` when a
 /// failed row was cleared.
 pub(crate) fn clear_failed_selection(state: &AppState, project: &str, session: &str) -> bool {
+    clear_failed_selection_if(state, project, session, |_, _| true)
+}
+
+/// Check the selection under the same write reservation that retires it. A later pick may have
+/// replaced the failed one while we were waiting for the terminal.
+pub(crate) fn clear_failed_selection_if(
+    state: &AppState,
+    project: &str,
+    session: &str,
+    confirm: impl FnOnce(&Connection, &PendingModelSelection) -> bool,
+) -> bool {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return false;
     };
@@ -274,7 +310,7 @@ pub(crate) fn clear_failed_selection(state: &AppState, project: &str, session: &
         .ok()
         .and_then(|tx| {
             let existing = read_pending(&tx, project, session)?;
-            if existing.state != "failed" {
+            if existing.state != "failed" || !confirm(&tx, &existing) {
                 return None;
             }
             let count = tx
@@ -286,7 +322,7 @@ pub(crate) fn clear_failed_selection(state: &AppState, project: &str, session: &
             if count == 0 {
                 return None;
             }
-            let _ = crate::session_chat_queue::bump_queue_version(&tx, project, session);
+            crate::session_chat_queue::bump_queue_version(&tx, project, session).ok()?;
             tx.commit().ok()?;
             Some(existing.id)
         });
@@ -908,15 +944,45 @@ fn unconfirmed_attempts() -> &'static Mutex<HashMap<String, u32>> {
 }
 
 /// Counts an unconfirmed attempt and answers whether the pick has now used them all.
-fn unconfirmed_attempts_exhausted(selection_id: &str, error: &DomainStateError) -> bool {
+///
+/// CDXC:SessionChat 2026-12-15 WHY: GitHub #1596's log showed six timeouts with no way to tell
+/// which belonged to which try or pick. Each unconfirmed try now logs its number with the pick it
+/// belongs to (`sessionChatModelSelectionUnconfirmed` in gxserver.jsonl), next to the picker's own
+/// step and screen lines.
+fn unconfirmed_attempts_exhausted(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    pending: &PendingModelSelection,
+    error: &DomainStateError,
+) -> bool {
     let Ok(mut attempts) = unconfirmed_attempts().lock() else {
         return false;
     };
     if error.code != "timeout" {
         return false;
     }
-    let count = attempts.entry(selection_id.to_string()).or_insert(0);
+    let count = attempts.entry(pending.id.clone()).or_insert(0);
     *count += 1;
+    let _ = state.logger.log(crate::logging::GxserverLogInput {
+        level: crate::logging::LogLevel::Warn,
+        event: "sessionChatModelSelectionUnconfirmed".into(),
+        server_id: Some(state.metadata.server_id.clone()),
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: Some(error.message.clone()),
+        details: Some(json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+            "selectionId": pending.id,
+            "model": pending.model,
+            "effort": pending.effort,
+            "scope": pending.scope,
+            "attempt": *count,
+            "maxAttempts": MAX_UNCONFIRMED_ATTEMPTS,
+        })),
+    });
     *count >= MAX_UNCONFIRMED_ATTEMPTS
 }
 
@@ -957,6 +1023,21 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
             if hold_for_agent_switch(&state, &project, &session, &pending.id) {
                 return;
             }
+            if pending.state == "failed" {
+                // A held prompt can request a fresh observation. Never replay a failed picker.
+                let ids = json!({ "projectId": project, "sessionId": session });
+                if let Ok(target) = crate::session_chat_send::resolve_session_chat_send_target(
+                    &state,
+                    ids.as_object().unwrap(),
+                    "selectSessionChatModel",
+                ) {
+                    crate::session_chat_codex_picker::confirm_failed_pick(
+                        &state, &target, &pending,
+                    )
+                    .await;
+                }
+                return;
+            }
             let claimed = open_gxserver_database(&state.paths)
                 .ok()
                 .and_then(|db| {
@@ -967,7 +1048,7 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                     .ok()?;
                     let count = tx
                         .execute(
-                            "UPDATE session_chat_model_selections SET state = 'applying', errorMessage = NULL WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3",
+                            "UPDATE session_chat_model_selections SET state = 'applying', errorMessage = NULL WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3 AND state != 'failed'",
                             params![project, session, pending.id],
                         )
                         .ok()?;
@@ -1081,7 +1162,7 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                 busy_retry(&pending.id, error, now_ms, waiting)
             });
             let result = result.map_err(|error| {
-                if unconfirmed_attempts_exhausted(&pending.id, &error) {
+                if unconfirmed_attempts_exhausted(&state, &project, &session, &pending, &error) {
                     crate::session_chat_codex_picker::unsupported_selection(format!(
                         "The agent never confirmed this change after {MAX_UNCONFIRMED_ATTEMPTS} tries, so Ghostex stopped retrying it. {}",
                         error.message

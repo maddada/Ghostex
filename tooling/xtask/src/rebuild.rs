@@ -1,4 +1,4 @@
-//! `cargo xtask rebuild` (macOS and Linux): one unattended `cargo xtask start` for a coordinator's background shell. It refuses to build other sessions' uncommitted edits, checks that this shell can sign (macOS) or that there is a desktop to open the app in (Linux), writes the start into a numbered log, retries kache's known flake once, and ends with a short summary.
+//! `cargo xtask rebuild` (macOS and Linux): one unattended `cargo xtask start` for a coordinator's background shell. It refuses to build other sessions' uncommitted edits, checks that this shell can sign (macOS) or that there is a desktop to open the app in (Linux), writes the start into a numbered log, retries known kache failures once, and ends with a short summary.
 //!
 //! CDXC:Build 2026-11-05 DECISION:
 //! User (Q1233): the coordinator's rebuild should be "just a command for this repo", not a ghostex CLI verb, so a coordinator no longer starts a thread per rebuild only to run `cargo xtask start` into a log and check what restarted.
@@ -28,7 +28,8 @@ mod relay;
 const USAGE: &str = "cargo xtask rebuild [--dry-run] [--allow-dirty] [--no-health-check] [--wait[=<minutes>]] [--log-dir <dir>] [--optimized] [--debug-info[=<level>]] [-- <more start arguments>]";
 
 /// kunobi-ninja/kache#1810: kache sometimes fails to identify the compiler process; the same build passes when run again.
-const KACHE_FLAKE: &str = "cannot read compiler process identity";
+const KACHE_RUSTC_FLAKE: &str = "cannot read compiler process identity";
+const KACHE_CXX_FLAKE: &str = "cannot pin compiler task: 5";
 const DEFAULT_WAIT_MINUTES: u64 = 20;
 const WAIT_POLL: Duration = Duration::from_secs(20);
 #[cfg(target_os = "macos")]
@@ -238,27 +239,40 @@ pub fn run(args: &[String]) -> Res<i32> {
     let log_marks = health::LogMarks::now();
     println!("Rebuilding {built}; log: {}", log_path.display());
     let mut code = run_start(&mut start, &log_path, "")?;
-    let mut retried = false;
-    if code != 0 && log_contains(&log_path, KACHE_FLAKE) {
-        retried = true;
-        code = run_start(
-            &mut start,
-            &log_path,
-            "Retrying once after kache's \"cannot read compiler process identity\" (kunobi-ninja/kache#1810).",
-        )?;
+    let mut log_text = fs::read_to_string(&log_path).unwrap_or_default();
+    let mut retry = None;
+    if code != 0 {
+        if cfg!(target_os = "macos") && cef_kache_failure(&log_text) {
+            // CMake can keep the absolute path to kache's c++ shim. Disabling Cargo's
+            // rustc wrapper alone would still send the CEF build through kache.
+            start.env("KACHE_DISABLED", "1").env("RUSTC_WRAPPER", "");
+            retry = Some(format!(
+                "without kache after cef-dll-sys hit \"{KACHE_CXX_FLAKE}\""
+            ));
+        } else if log_text.contains(KACHE_RUSTC_FLAKE) {
+            retry = Some(format!(
+                "after kache's \"{KACHE_RUSTC_FLAKE}\" (kunobi-ninja/kache#1810)"
+            ));
+        }
+    }
+    let mut attempt_start = 0;
+    if let Some(reason) = &retry {
+        attempt_start = log_text.len();
+        code = run_start(&mut start, &log_path, &format!("Retrying once {reason}."))?;
+        log_text = fs::read_to_string(&log_path).unwrap_or_default();
     }
 
-    // 4. Summary.
+    // 4. Keep both attempts on disk, but summarize errors from the final attempt only.
+    let final_log = log_text.get(attempt_start..).unwrap_or(&log_text);
     let elapsed = format_duration(began.elapsed());
-    let log_text = fs::read_to_string(&log_path).unwrap_or_default();
     if code == 0 {
         println!("Rebuild succeeded in {elapsed}.");
     } else {
         println!("Rebuild FAILED (exit {code}) after {elapsed}.");
     }
-    if retried {
+    if let Some(reason) = retry {
         println!(
-            "Retried once after kache's \"{KACHE_FLAKE}\" (kunobi-ninja/kache#1810){}.",
+            "Retried once {reason}{}.",
             if code == 0 { "; the retry passed" } else { "" }
         );
     }
@@ -309,7 +323,7 @@ pub fn run(args: &[String]) -> Res<i32> {
     }
     println!("Log: {}", log_path.display());
     if code != 0 {
-        if log_text.contains("errSecInternalComponent") {
+        if final_log.contains("errSecInternalComponent") {
             let problem = stale_login_session().unwrap_or_default();
             println!(
                 "{}",
@@ -321,7 +335,7 @@ pub fn run(args: &[String]) -> Res<i32> {
             );
         }
         println!("Last error lines:");
-        for line in error_lines(&log_text) {
+        for line in error_lines(final_log) {
             println!("  {line}");
         }
     }
@@ -530,8 +544,12 @@ fn run_start(start: &mut Command, log_path: &Path, banner: &str) -> Res<i32> {
     Ok(code)
 }
 
-fn log_contains(log_path: &Path, needle: &str) -> bool {
-    fs::read_to_string(log_path).is_ok_and(|text| text.contains(needle))
+fn cef_kache_failure(log: &str) -> bool {
+    log.contains("kache")
+        && (log.contains("cef-dll-sys") || log.contains("libcef_dll_wrapper"))
+        && log
+            .lines()
+            .any(|line| line.trim_end().ends_with(KACHE_CXX_FLAKE))
 }
 
 /// The lines most likely to say why the start failed, or the end of the log.

@@ -8,7 +8,7 @@
 //!
 //! CDXC:SessionChat 2026-11-13 DECISION:
 //! User: "let's add the ability to do standalone briefs that gives you an html file you can download from Ghostex and attach anywhere so people can answer and give you back the json export of the answers", then: every Ghostex page can be exported this way (no special page type), inside Ghostex a page works exactly as before, and the action is named plainly: an Export button on every page card and page window downloads the "exported page", whose Send button reads Export answers (Q2909).
-//! SEE-ALSO: theme.rs `PAGE_API` (exported mode, the answers dialog), kit.rs `KIT_SCRIPT` (the per-question detail and the Export answers button), import.rs (taking the answers back), server/src/ghostex_cli/visual_guide.md and server/src/ghostex_cli/guide/features.md (described there).
+//! SEE-ALSO: theme.rs `PAGE_API` (exported mode, the answers dialog), kit/setup.js (the per-question detail and the Export answers button), import.rs (taking the answers back), server/src/ghostex_cli/visual_guide.md and server/src/ghostex_cli/guide/features.md (described there).
 
 use std::{fs, path::Path};
 
@@ -179,7 +179,8 @@ pub(crate) fn handle_export_http(
     };
     let state_dir = &state.paths.root_dir;
     let exported = if let Some(url) = params.get("url").and_then(Value::as_str) {
-        export_url(state_dir, url).map_err(DomainStateError::bad_request)
+        export_url(state_dir, url, state.config.listeners.local.port)
+            .map_err(DomainStateError::bad_request)
     } else if let Some(id) = params.get("pageId").and_then(Value::as_str) {
         let id = id.trim().to_ascii_lowercase();
         if !is_page_id(&id) {
@@ -221,17 +222,27 @@ pub(crate) fn handle_export_http(
 ///
 /// CDXC:SessionChat 2026-11-13 WHY:
 /// Export page on a page from another computer handed the system browser the page's tunnel address with `/export` (`http://127.0.0.1:50423/visual/<id>/export`): the other computer ran 11.5.0, which has no such route, so the browser showed a 404, and a tunnel port means nothing to a browser anyway. The desktop now asks its own gxserver, which reads the page over the tunnel the way the page window loads it and saves the file locally.
-fn export_url(gxserver_state_dir: &Path, url: &str) -> Result<ExportedPage, String> {
+fn export_url(
+    gxserver_state_dir: &Path,
+    url: &str,
+    local_port: u16,
+) -> Result<ExportedPage, String> {
     let parsed =
         url::Url::parse(url.trim()).map_err(|_| "That is not a page address.".to_string())?;
-    let id = parsed
+    let linked = parsed
         .path()
+        .strip_prefix(super::computer::PREFIX)
+        .and_then(super::computer::split);
+    let id = linked
+        .map_or(parsed.path(), |(_, path)| path)
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
         .map(|id| id.trim_end_matches('/').to_ascii_lowercase())
         .filter(|id| is_page_id(id))
         .ok_or_else(|| "That is not a page address.".to_string())?;
-    if let Some(exported) = exported_page(gxserver_state_dir, &id) {
-        return Ok(exported);
+    if linked.is_none() {
+        if let Some(exported) = exported_page(gxserver_state_dir, &id) {
+            return Ok(exported);
+        }
     }
     // Only a page on this machine's loopback: this computer's gxserver or a tunnel to another's.
     let loopback = matches!(parsed.scheme(), "http" | "https")
@@ -242,19 +253,20 @@ fn export_url(gxserver_state_dir: &Path, url: &str) -> Result<ExportedPage, Stri
     if !loopback {
         return Err("Only a Live page's own address can be exported.".to_string());
     }
-    let page_url = format!(
-        "{}://{}{}{id}",
-        parsed.scheme(),
-        parsed.host_str().unwrap_or("127.0.0.1"),
-        parsed
-            .port()
-            .map(|port| format!(":{port}"))
-            .unwrap_or_default()
-            + VISUAL_PAGE_ROUTE_PREFIX
-    );
+    let page_url = match linked {
+        Some((sid, _)) => format!(
+            "http://127.0.0.1:{local_port}{}{sid}{VISUAL_PAGE_ROUTE_PREFIX}{id}",
+            super::computer::PREFIX
+        ),
+        None => format!(
+            "{}{VISUAL_PAGE_ROUTE_PREFIX}{id}",
+            parsed.origin().ascii_serialization()
+        ),
+    };
     let mut response = crate::http_agent::answering_agent()
         .get(&page_url)
         .config()
+        .max_redirects(0)
         .timeout_global(Some(std::time::Duration::from_secs(30)))
         .http_status_as_error(false)
         .build()

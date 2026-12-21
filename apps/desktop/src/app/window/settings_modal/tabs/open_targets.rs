@@ -23,7 +23,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 use serde_json::{Map, Value, json};
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 const MODULE: &str = super::super::catalog::module::OPEN_TARGETS;
 const ICON_FOLDER_OPEN: &str = "modals/settings/folder-open.svg";

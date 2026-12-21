@@ -225,7 +225,7 @@ fn exec_icon() -> AnyElement {
                 .left(px(4.0))
                 .top(px(3.0))
                 .font_family("Menlo")
-                .text_size(px(9.0))
+                .text_size(px(11.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(0x3ae35a))
                 .child("exec"),

@@ -444,7 +444,7 @@ fn tasks(state: &ChatState) -> Option<Value> {
     }))
 }
 
-fn connectors(data: &Value) -> Option<Value> {
+fn connectors(data: &Value, reloading: bool) -> Option<Value> {
     let connectors = data.get("connectors")?;
     let mut groups = Vec::new();
     if let Some(workspace) = connectors
@@ -508,6 +508,11 @@ fn connectors(data: &Value) -> Option<Value> {
     Some(json!({
         "groups": groups,
         "manage": open_action("connectors", Value::Null),
+        // Restarts the agent on its own conversation once it is idle, so it loads its connectors
+        // again (server/src/connectors/reload/). Busy while the ask is out.
+        "reload": { "type": "sessionDetailsReloadConnectors" },
+        "reloadLabel": "Reload connectors",
+        "reloading": reloading,
     }))
 }
 
@@ -678,9 +683,7 @@ fn related(state: &ChatState, data: Option<&Value>) -> Option<Value> {
             rows.extend(items);
         }
     };
-    let row = |title: String, detail: String, action: Value| {
-        json!({ "text": title, "link": true, "detail": detail, "tooltip": "Open", "action": action })
-    };
+    let row = |title: String, detail: String, action: Value| json!({ "text": title, "link": true, "detail": detail, "tooltip": "Open", "action": action });
     let side_chat_of = state
         .session
         .side_chat_of
@@ -821,7 +824,9 @@ fn changes(data: &Value) -> Option<Value> {
         (additions + deletions > 0)
             .then(|| json!({"label": "Commit", "action": open_action("commit", Value::Null)}))
     } else {
-        Some(json!({"label": terms.create_short_label, "action": open_action("createPullRequest", Value::Null)}))
+        Some(
+            json!({"label": terms.create_short_label, "action": open_action("createPullRequest", Value::Null)}),
+        )
     };
     // CDXC:SessionDetails 2026-11-22 DECISION:
     // User (merge page, Q4438): the branch moves from Environment into the Changes card, where it
@@ -1320,7 +1325,12 @@ pub fn document(state: &ChatState, context: &ChatContext, meter: Option<&Value>)
     if let Some(body) = tasks(state) {
         sections.push(section("tasks", "Tasks", collapsed, body));
     }
-    if let Some(body) = data.and_then(connectors) {
+    let reloading = state
+        .extras
+        .session_details
+        .reload_connectors_request
+        .is_some();
+    if let Some(body) = data.and_then(|data| connectors(data, reloading)) {
         sections.push(section("connectors", "Connectors", collapsed, body));
     } else if sketch("connectors") {
         sections.push(loading_section("connectors", "Connectors", collapsed, 5));

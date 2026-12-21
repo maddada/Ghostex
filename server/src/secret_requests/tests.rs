@@ -10,6 +10,7 @@ fn request(session: &str) -> String {
     store::create(NewSecretRequest {
         project_id: "Ptest".to_string(),
         session_id: session.to_string(),
+        forwarded_to: None,
         label: "Example API token".to_string(),
         reason: "The example CLI needs it to deploy.".to_string(),
         placeholder: Some("Paste the token".to_string()),
@@ -170,6 +171,7 @@ fn a_session_cannot_pile_up_cards() {
         store::create(NewSecretRequest {
             project_id: "Ptest".to_string(),
             session_id: "pile".to_string(),
+            forwarded_to: None,
             label: "One more".to_string(),
             reason: "Too many".to_string(),
             placeholder: None,
@@ -198,4 +200,42 @@ fn old_files_are_swept_and_others_left_alone() {
     assert_eq!(store::sweep_expired_files(dir), 1);
     assert!(!old.exists());
     assert!(unrelated.exists());
+}
+
+#[test]
+fn attachment_only_writes_the_marker_inside_one_private_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let marker = format!("ghp_{}{}", "Invented707", "Marker123456789");
+    let file = store::attach(&paths, &marker, SecretKeep::Week).unwrap();
+    let dir = store::files_dir(&paths);
+    assert_eq!(file.parent(), Some(dir.as_path()));
+    assert_eq!(std::fs::read(&file).unwrap(), marker.as_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    fn scan(dir: &std::path::Path, file: &std::path::Path, marker: &[u8]) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                scan(&path, file, marker);
+            } else if path != file {
+                assert!(!std::fs::read(path)
+                    .unwrap()
+                    .windows(marker.len())
+                    .any(|w| w == marker));
+            }
+        }
+    }
+    scan(temp.path(), &file, marker.as_bytes());
+    assert!(store::attach(&paths, " ", SecretKeep::Always).is_err());
+    assert!(store::attach(
+        &paths,
+        &"a".repeat(store::MAX_SECRET_BYTES + 1),
+        SecretKeep::Always
+    )
+    .is_err());
 }

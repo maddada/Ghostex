@@ -62,8 +62,14 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
             if !answers.is_empty() {
                 params.insert("answers".into(), json!(answers));
             }
+            // `--answer-detail "<label>=<text>"`, repeated: a short description per answer, shown
+            // behind an "i" on its button (gxserver checks the labels).
+            let details = repeated(rest, "answer-detail");
+            if !details.is_empty() {
+                params.insert("answerDetails".into(), json!(details));
+            }
         }
-        "status" | "suggest" => {
+        "status" | "answer" | "suggest" => {
             let title = parsed
                 .rest
                 .first()
@@ -75,8 +81,13 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
             if subcommand == "suggest" {
                 params.insert("kind".into(), json!("suggestion"));
             }
-            if let Some(detail) = flag(&parsed, "detail") {
-                params.insert("detail".into(), json!(detail));
+            for key in ["detail", "details", "link", "availability"] {
+                if let Some(value) = flag(&parsed, key) {
+                    params.insert(key.into(), json!(value));
+                }
+            }
+            if matches!(subcommand, "status" | "answer") && parsed.flags.truthy("checkpoint") {
+                params.insert("checkpoint".into(), json!(true));
             }
         }
         "list" => {
@@ -99,11 +110,23 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
             )))
         }
     }
+    // A picture named by its path is one the user can't see (coordinators/ask_guard.rs).
+    let picture_warning = matches!(subcommand, "add" | "status" | "answer" | "suggest")
+        .then(|| {
+            ["title", "detail", "details"]
+                .iter()
+                .filter_map(|key| params.get(*key).and_then(Value::as_str))
+                .find_map(crate::coordinators::image_path_warning)
+        })
+        .flatten();
     let answer = call_gxserver_rpc(
         crate::session_needs_you::SESSION_NEEDS_YOU_ENDPOINT,
         &Value::Object(params),
         &parsed.flags,
     )?;
+    if let Some(warning) = picture_warning {
+        eprintln!("Warning: {warning}");
+    }
     if parsed.flags.truthy("json") {
         print_json(&answer);
         return Ok(());
@@ -133,13 +156,28 @@ fn print_answer(subcommand: &str, answer: &Value) {
             text("tag"),
             text("tag"),
         ),
-        "status" | "suggest" if answer["coordinator"] == true => println!(
-            "{} added under Statuses in your coordinator's Inbox (\"{}\"). Silent; the user marks it Seen.",
+        "suggest" if answer["coordinator"] == true => println!(
+            "{} added under Statuses in your coordinator's Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches your coordinator as a message.",
             text("id"),
             text("title"),
         ),
-        "status" | "suggest" => println!(
-            "{} added under Statuses in the Inbox (\"{}\"). Silent; the user marks it Seen.",
+        "suggest" => println!(
+            "{} added under Statuses in the Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
+            text("id"),
+            text("title"),
+        ),
+        "status" | "answer" if answer["heldMidstep"] == true => println!(
+            "Updated In progress silently (\"{}\"): held out of Inbox > Finished while {}. Pass --checkpoint only if the user explicitly asked for a mid-task check-in.",
+            text("title"),
+            text("reason"),
+        ),
+        "status" | "answer" if answer["coordinator"] == true => println!(
+            "{} added under Finished in your coordinator's Inbox (\"{}\"). Silent; the user marks it Seen.",
+            text("id"),
+            text("title"),
+        ),
+        "status" | "answer" => println!(
+            "{} added under Finished in the Inbox (\"{}\"). Silent; the user marks it Seen.",
             text("id"),
             text("title"),
         ),

@@ -137,7 +137,9 @@ pub(crate) fn chief_header_row(
         .pl(px((5.0 + GUTTER) * scale))
         .pr(px(6.0 * scale))
         .gap(px(10.0 * scale))
-        .rounded(px(5.0 * scale))
+        .rounded(px(
+            crate::app::window::native_modal_kit::UI_RADIUS_SMALL * scale
+        ))
         .cursor_default()
         .hover(|row| row.bg(colors.hover))
         .when(focused, |row| {
@@ -180,7 +182,7 @@ pub(crate) const MAIN_HUB_TOOLTIP_WIDTH: f32 = 264.0;
 pub(crate) fn main_hub_tooltip_lines() -> [&'static str; 2] {
     [
         "The agent that sees and steers every Ghostex agent on this computer, and talks to Ghostex AI on your other computers. Each computer has its own row.",
-        "GBots live here too; Autopilot has its own button on the rail. Chats, terminals and coordinators started without a project are under No project.",
+        "GBots and Autopilot have their own buttons on the rail. Chats, terminals and coordinators started without a project are under No project.",
     ]
 }
 
@@ -204,7 +206,7 @@ pub(crate) fn main_hub_tooltip_content(scale: f32, foreground: Hsla, secondary: 
                     .rounded(px(3.0 * scale))
                     .border_1()
                     .border_color(secondary.opacity(0.45))
-                    .text_size(px(10.0 * scale))
+                    .text_size(px(11.0 * scale))
                     .line_height(px(14.0 * scale))
                     .child(key),
             )
@@ -238,7 +240,7 @@ pub(crate) fn main_hub_tooltip_content(scale: f32, foreground: Hsla, secondary: 
             h_flex()
                 .pt(px(3.0 * scale))
                 .gap(px(10.0 * scale))
-                .text_size(px(10.5 * scale))
+                .text_size(px(11.0 * scale))
                 .text_color(secondary)
                 .child(hint("Click", "fold"))
                 .child(hint("Right-click", "Ghostex AI settings")),
@@ -266,7 +268,9 @@ pub(crate) fn chief_other_row(
         .pl(px(8.0 * scale))
         .pr(px(6.0 * scale))
         .gap(px(8.0 * scale))
-        .rounded(px(5.0 * scale))
+        .rounded(px(
+            crate::app::window::native_modal_kit::UI_RADIUS_SMALL * scale
+        ))
         .cursor_default()
         .hover(|row| row.bg(colors.hover))
         .when(focused, |row| {

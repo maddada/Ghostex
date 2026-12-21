@@ -50,7 +50,7 @@ fn room_flag(room: &Value, agent_id: &str) -> Option<String> {
 }
 
 /// The pick for `start-thread`: `None` when the coordinator named the agent itself without
-/// `--work`, or when this computer's gxserver is too old to keep the shared setup.
+/// `--work`, or when no shared pick is configured.
 pub(super) fn resolve(
     parsed: &ParsedArgs,
     view: &Value,
@@ -64,9 +64,7 @@ pub(super) fn resolve(
         None => "focused".to_string(),
     };
     let (key, words) = kind(&work)?;
-    let Ok(settings) = setup::read_settings(flags) else {
-        return Ok(None);
-    };
+    let settings = setup::read_settings(flags)?;
     let setup = &settings["setup"];
     let pick = &setup["work"][key];
     let mut agent = agents::text(pick, "agent").to_string();
@@ -125,38 +123,4 @@ pub(super) fn resolve(
         effort,
         note,
     }))
-}
-
-/// Refuses a computer the user turned off for threads in Settings > Coordinators (`computer`:
-/// the `--computer` name, or `None` for this computer).
-pub(super) fn check_computer(computer: Option<&str>, flags: &Flags) -> CliResult<()> {
-    let Ok(settings) = setup::read_settings(flags) else {
-        return Ok(());
-    };
-    let rows = settings["computers"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let row = rows.iter().find(|row| match computer {
-        Some(name) => agents::text(row, "name").eq_ignore_ascii_case(name),
-        None => row["local"] == true,
-    });
-    if row.is_some_and(|row| row["allowed"] == false) {
-        let allowed: Vec<String> = rows
-            .iter()
-            .filter(|row| row["allowed"] == true)
-            .map(|row| agents::text(row, "name").to_string())
-            .collect();
-        return Err(CliError::Other(format!(
-            "The user turned {} off for threads in Settings > Coordinators. Start it on {} (--computer <name>), or ask the user.",
-            row.map(|row| agents::text(row, "name").to_string())
-                .unwrap_or_default(),
-            if allowed.is_empty() {
-                "another computer".to_string()
-            } else {
-                allowed.join(" or ")
-            }
-        )));
-    }
-    Ok(())
 }

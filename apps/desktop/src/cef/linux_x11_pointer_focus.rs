@@ -19,6 +19,8 @@ enum PointerMessage {
         child: X11Window,
         time: u32,
     },
+    /// A wheel or touchpad scroll in the page (buttons 4 to 7, real or emulated).
+    Scroll { owner: X11Window },
     LostScroll {
         owner: X11Window,
         x: f64,
@@ -77,14 +79,15 @@ pub(super) fn install(cx: &gpui::App) {
                                 false,
                                 &set_valuators(&event.valuator_mask),
                             );
-                        }
-                        if event.detail != 1 {
+                            PointerMessage::Scroll { owner }
+                        } else if event.detail != 1 {
                             continue;
-                        }
-                        PointerMessage::Press {
-                            owner,
-                            child: event.event,
-                            time: event.time,
+                        } else {
+                            PointerMessage::Press {
+                                owner,
+                                child: event.event,
+                                time: event.time,
+                            }
                         }
                     }
                     x11rb::protocol::Event::XinputMotion(event) => {
@@ -159,6 +162,7 @@ pub(super) fn install(cx: &gpui::App) {
                     PointerMessage::Press { owner, child, time } => {
                         receive_press(&app, owner, child, time)
                     }
+                    PointerMessage::Scroll { owner } => receive_scroll(&app, owner),
                     PointerMessage::LostScroll {
                         owner,
                         x,
@@ -194,6 +198,20 @@ fn receive_press(app: &gpui::AsyncApp, owner: X11Window, child: X11Window, time:
     // X rejects an event older than a newer chrome focus request.
     if native_view_owns_first_responder(native_view) {
         super::super::shell::receive_native_pointer_focus(native_view);
+    }
+}
+
+/// CDXC:ContextMenus 2026-12-15 WHY:
+/// A menu over a page closes when the page scrolls under it, as a native menu does; GPUI never sees a scroll in a page. It closes only the popups drawn in the page's own window (`note_page_focus`), like the page taking focus on Windows: a scroll is not a press, so it gives the page no focus and counts as no click for other windows' click-away rules.
+fn receive_scroll(app: &gpui::AsyncApp, owner: X11Window) {
+    if super::super::shell::cef_native_view_is_hidden(owner as usize as *mut c_void) {
+        return;
+    }
+    let Some(host) = embed_host_for_cef_window(owner) else {
+        return;
+    };
+    if let Some(window) = gpui_window_of_embed_host(host) {
+        app.update(|cx| crate::app::window::popup_dismissal::note_page_focus(window, cx));
     }
 }
 

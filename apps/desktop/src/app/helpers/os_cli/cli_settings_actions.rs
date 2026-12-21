@@ -62,6 +62,18 @@ impl GpuiGhostexCliSettingsAction {
         }
     }
 
+    /// The Settings command that runs this step again, for a failure's Retry: every install and
+    /// update sends its own button's command; uninstalls offer no Retry.
+    pub(crate) fn retry_command(self) -> Option<&'static str> {
+        match self {
+            Self::FinishTrycuaUninstall { .. }
+            | Self::FinishSpaceoUninstall { .. }
+            | Self::UninstallBundledAgentSkill(_)
+            | Self::UninstallBundledAgentSkills => None,
+            _ => Some(self.action_id()),
+        }
+    }
+
     pub(crate) fn success_toast_title(self) -> &'static str {
         match self {
             Self::InstallGhostexCli => "Ghostex CLI linked",
@@ -81,9 +93,9 @@ impl GpuiGhostexCliSettingsAction {
             Self::InstallCuaDriverSkill => "Cua Driver skill installed",
             Self::FinishDesktopControlSetup {
                 was_update: true, ..
-            } => "Fast Computer & Browser Use updated",
+            } => "Fast Computer Use updated",
             Self::FinishDesktopControlSetup { .. } => "Desktop Control installed",
-            Self::FinishTrycuaUninstall { .. } => "Fast Computer & Browser Use uninstalled",
+            Self::FinishTrycuaUninstall { .. } => "Fast Computer Use uninstalled",
             Self::FinishSpaceoSetup {
                 was_update: true, ..
             } => "SpaceO updated",
@@ -113,9 +125,9 @@ impl GpuiGhostexCliSettingsAction {
             Self::InstallCuaDriverSkill => "Cua Driver skill install failed",
             Self::FinishDesktopControlSetup {
                 was_update: true, ..
-            } => "Fast Computer & Browser Use update failed",
-            Self::FinishDesktopControlSetup { .. } => "Desktop Control setup incomplete",
-            Self::FinishTrycuaUninstall { .. } => "Fast Computer & Browser Use uninstall failed",
+            } => "Fast Computer Use update failed",
+            Self::FinishDesktopControlSetup { .. } => "Computer Use install failed",
+            Self::FinishTrycuaUninstall { .. } => "Fast Computer Use uninstall failed",
             Self::FinishSpaceoSetup {
                 was_update: true, ..
             } => "SpaceO update failed",
@@ -134,6 +146,10 @@ pub(crate) struct GpuiGhostexCliActionResult {
     pub(crate) message: String,
     pub(crate) toast_level: &'static str,
     pub(crate) toast_title: &'static str,
+    /// A failure's raw output, behind Copy details.
+    pub(crate) details: Option<String>,
+    /// The Settings command a failure's Retry sends again (`None` on success and for uninstalls).
+    pub(crate) retry: Option<&'static str>,
 }
 
 impl GpuiGhostexCliActionResult {
@@ -144,16 +160,24 @@ impl GpuiGhostexCliActionResult {
             message,
             toast_level: "success",
             toast_title: action.success_toast_title(),
+            details: None,
+            retry: None,
         }
     }
 
-    pub(crate) fn failure(action: GpuiGhostexCliSettingsAction, message: String) -> Self {
+    pub(crate) fn failure(
+        action: GpuiGhostexCliSettingsAction,
+        failure: impl Into<GpuiSetupFailure>,
+    ) -> Self {
+        let failure = failure.into();
         Self {
             action_id: action.action_id(),
             available: false,
-            message,
+            message: failure.reason,
             toast_level: "warning",
             toast_title: action.failure_toast_title(),
+            details: failure.details,
+            retry: action.retry_command(),
         }
     }
 }
@@ -209,9 +233,9 @@ pub(crate) fn gpui_run_ghostex_cli_settings_action(
             GpuiGhostexCliActionResult::success(
                 action,
                 if cfg!(target_os = "macos") {
-                    "Fast Computer & Browser Use was removed. Its Accessibility and Screen Recording permissions were kept for a later reinstall."
+                    "Fast Computer Use was removed. Its Accessibility and Screen Recording permissions were kept for a later reinstall."
                 } else {
-                    "Fast Computer & Browser Use was removed. You can reinstall it from Settings."
+                    "Fast Computer Use was removed. You can reinstall it from Settings."
                 }
                 .to_string(),
             )
@@ -219,7 +243,7 @@ pub(crate) fn gpui_run_ghostex_cli_settings_action(
         GpuiGhostexCliSettingsAction::FinishTrycuaUninstall { succeeded: false } => {
             GpuiGhostexCliActionResult::failure(
                 action,
-                "The Fast Computer & Browser Use uninstaller did not finish successfully. Settings shows its last output; plugin status was refreshed."
+                "The Fast Computer Use uninstaller did not finish successfully. Settings shows its last output; plugin status was refreshed."
                     .to_string(),
             )
         }
@@ -268,11 +292,11 @@ pub(crate) fn gpui_run_ghostex_cli_settings_action(
     }
 }
 
-pub(crate) const GPUI_CUA_DRIVER_INSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer & Browser Use installer is running in the background. Settings shows its progress.";
-pub(crate) const GPUI_CUA_DRIVER_REINSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer & Browser Use installer is reinstalling the latest release in the background. Settings shows its progress.";
-pub(crate) const GPUI_CUA_DRIVER_UNINSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer & Browser Use uninstaller is running in the background. Settings shows its progress.";
+pub(crate) const GPUI_CUA_DRIVER_INSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer Use installer is running in the background. Settings shows its progress.";
+pub(crate) const GPUI_CUA_DRIVER_REINSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer Use installer is reinstalling the latest release in the background. Settings shows its progress.";
+pub(crate) const GPUI_CUA_DRIVER_UNINSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer Use uninstaller is running in the background. Settings shows its progress.";
 #[cfg(target_os = "macos")]
-pub(crate) const GPUI_CUA_DRIVER_UPDATE_RUNNING_MESSAGE: &str = "Fast Computer & Browser Use is checking for and applying the latest official update in the background. Settings shows its progress.";
+pub(crate) const GPUI_CUA_DRIVER_UPDATE_RUNNING_MESSAGE: &str = "Fast Computer Use is checking for and applying the latest official update in the background. Settings shows its progress.";
 
 /*
 CDXC:Extensions 2026-08-09:
@@ -290,9 +314,11 @@ pub(crate) const GPUI_TRYCUA_INSTALL_COMMAND: &str = "irm https://cua.ai/driver/
 /// What the macOS and Linux job runs: the official command above, or the same installer from GitHub when `cua.ai` does not answer.
 ///
 /// CDXC:ManagedTools 2026-11-07 FIX: Gregg Housh (Discord, 2026-11-06): "On multiple networks and with multiple DNS providers i've found cua.ai wont resolve to an IP ... the normal install command just fails"; the user: "Will switch it to make node first". Node cannot be the first step: Cua publishes `@trycua/cua-driver` on npm only as a Node SDK (no `cua-driver` command, no CuaDriver.app, no `bin` in any version). `cua.ai` serves only the two installer scripts (the driver downloads from github.com/trycua/cua releases), so on a failed `cua.ai` fetch the job runs `_install-rust.sh` (plus its optional `_install-common.sh`) straight from raw.githubusercontent.com, side by side in a temporary folder.
+/// CDXC:ManagedTools 2026-12-08 DECISION: the user picked "install with --no-connect, plus wording" (Q845). Cua's installer otherwise runs `cua-driver connect`, which adds Cua Driver as an MCP server to Claude Code, Codex and Cursor; every new agent chat then starts CuaDriver.app, which opens its own "Set up Cua Driver" window while Accessibility or Screen Recording is off, so a new user saw it pop up out of nowhere. `CUA_DRIVER_NO_CONNECT=1` (the installer's `--no-connect`, read by install.sh and `_install-rust.sh` alike) skips that; agents use the cua-driver skill Ghostex installs after the job.
 /// SEE-ALSO: server/src/managed_tools/desktop_control.rs (`TRYCUA_INSTALL_JOB` and `TRYCUA_UNINSTALL`, the same scripts; change both together). Windows does the same with `install.ps1` (CDXC:ManagedTools 2026-11-07 FIX, the user: "add the same GitHub fallback for Windows install.ps1 (and its uninstall), so Gregg's networks work on every OS"): `install.ps1` loads `_install-common.psm1` from cua.ai, so the fallback downloads both from raw.githubusercontent.com into a temp folder and runs the script from there, where it finds the module beside it; `uninstall.ps1` is standalone, so only its source changes.
 #[cfg(not(target_os = "windows"))]
 pub(crate) const GPUI_TRYCUA_INSTALL_JOB_COMMAND: &str = r#"{
+export CUA_DRIVER_NO_CONNECT=1
 if cua_installer="$(curl -fsSL --connect-timeout 10 https://cua.ai/driver/install.sh)"; then
   /bin/bash -c "$cua_installer"
 else
@@ -344,7 +370,7 @@ pub(crate) fn gpui_cua_driver_command_action() -> GpuiInstallJobAction {
             script: gpui_cua_driver_update_script(&executable),
             operation: "update",
             running_message: GPUI_CUA_DRIVER_UPDATE_RUNNING_MESSAGE,
-            toast_title: "Updating Fast Computer & Browser Use",
+            toast_title: "Updating Fast Computer Use",
         };
     }
 
@@ -357,7 +383,7 @@ pub(crate) fn gpui_cua_driver_reinstall_command_action() -> GpuiInstallJobAction
     GpuiInstallJobAction {
         operation: "reinstall",
         running_message: GPUI_CUA_DRIVER_REINSTALL_RUNNING_MESSAGE,
-        toast_title: "Reinstalling Fast Computer & Browser Use",
+        toast_title: "Reinstalling Fast Computer Use",
         ..gpui_cua_driver_installer_command_action()
     }
 }
@@ -367,7 +393,7 @@ pub(crate) fn gpui_cua_driver_uninstall_command_action() -> GpuiInstallJobAction
         script: GPUI_TRYCUA_UNINSTALL_COMMAND.to_string(),
         operation: "uninstall",
         running_message: GPUI_CUA_DRIVER_UNINSTALL_RUNNING_MESSAGE,
-        toast_title: "Uninstalling Fast Computer & Browser Use",
+        toast_title: "Uninstalling Fast Computer Use",
     }
 }
 
@@ -406,7 +432,7 @@ fn gpui_cua_driver_installer_command_action() -> GpuiInstallJobAction {
         script,
         operation: "install",
         running_message: GPUI_CUA_DRIVER_INSTALL_RUNNING_MESSAGE,
-        toast_title: "Installing Fast Computer & Browser Use",
+        toast_title: "Installing Fast Computer Use",
     }
 }
 

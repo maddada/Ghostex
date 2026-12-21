@@ -33,7 +33,7 @@ pub(crate) fn claude_web_view() -> GpuiCustomView {
 /// What the Grok page opens on when its start page setting is empty or not a web address.
 pub(crate) const GROK_WEB_FALLBACK_URL: &str = "https://grok.com/";
 
-/// The Grok start page (`grokWebStartPage`, Settings > Files & Links > Browser): any http or https
+/// The Grok start page (`grokWebStartPage`, Settings > Grok Bot Embed): any http or https
 /// address, else grok.com.
 ///
 /// CDXC:Extensions 2026-11-09 DECISION:
@@ -62,5 +62,45 @@ pub(crate) fn grok_web_view() -> GpuiCustomView {
         enabled: settings.grok_web_enabled(),
         url: start,
         definition: json!({"id": GROK_WEB_VIEW_ID, "name": "Grok Bot", "availability": "all"}),
+    }
+}
+
+/// Codex Web's shared browser profile, used while no Codex account is saved (each saved account
+/// has its own, claude_web/codex.rs). Never a Codex CLI login or the workspace's browsing data.
+pub(crate) const CODEX_WEB_PROFILE: &str = "workspace-codex-web";
+
+/// Where the Codex Web page opens, and where Sign out of ChatGPT sends it back to.
+pub(crate) const CODEX_WEB_URL: &str = "https://chatgpt.com/codex/";
+
+/// The Codex web workspace is the same built-in view in every project.
+pub(crate) fn codex_web_view() -> GpuiCustomView {
+    let place = super::place::WebPlace::Codex;
+    GpuiCustomView {
+        id: place.view_id(),
+        title: place.title().into(),
+        enabled: place.enabled(),
+        url: CODEX_WEB_URL.into(),
+        definition: json!({"id": CODEX_WEB_VIEW_ID, "name": place.title(), "availability": "all"}),
+    }
+}
+
+/// Hermes Web's browser profile: its sign-in to the local gateway, never the workspace's browsing
+/// data. Hermes picks its own profiles inside the page.
+pub(crate) const HERMES_WEB_PROFILE: &str = "workspace-hermes-web";
+
+/// Where the Hermes Web page opens: the Hermes gateway's default local address. The saved view
+/// holds only this, never a sign-in link (claude_web/hermes.rs).
+pub(crate) const HERMES_WEB_URL: &str = "http://127.0.0.1:9120/";
+
+/// The Hermes web workspace is the same built-in view in every project (CDXC:Extensions
+/// 2026-12-13 in packages/settings-catalog/src/data/official_extensions.rs).
+pub(crate) fn hermes_web_view() -> GpuiCustomView {
+    let place = super::place::WebPlace::Hermes;
+    GpuiCustomView {
+        id: place.view_id(),
+        title: place.title().into(),
+        enabled: place.enabled(),
+        url: HERMES_WEB_URL.into(),
+        definition: json!({"id": HERMES_WEB_VIEW_ID, "name": place.title(), "availability": "all"}),
     }
 }

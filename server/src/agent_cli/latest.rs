@@ -9,8 +9,8 @@ use std::{
 const FOUND_TTL: Duration = Duration::from_secs(60 * 60);
 const MISSING_TTL: Duration = Duration::from_secs(5 * 60);
 
-static CACHE: LazyLock<Mutex<HashMap<String, (Instant, Option<String>)>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+type ReleaseCache = HashMap<(String, Option<String>), (Instant, Option<String>)>;
+static CACHE: LazyLock<Mutex<ReleaseCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// CDXC:AgentProviders 2026-09-28 WHY:
 /// "Update available" compares the installed version with the vendor's own release channel (`latestVersion` in the catalog), because npm lags behind the native installers that Ghostex now installs by default. Agents without a channel fall back to their npm package; agents with neither (Cursor's dated builds) never claim an update. Answers are cached for an hour so opening Settings does not hit every vendor.
@@ -27,7 +27,7 @@ static CACHE: LazyLock<Mutex<HashMap<String, (Instant, Option<String>)>>> =
 /// computer, asked again 5 minutes after a failed read, and took any `version` field. When it
 /// runs is unchanged: when Settings or Updates asks (Updates on the schedule the user sets there).
 /// No account or credential goes with the request.
-pub(crate) async fn latest(definition: &'static Definition) -> Option<String> {
+pub(super) async fn latest(definition: &'static Definition) -> Option<String> {
     let (url, field) = match (&definition.latest_version, &definition.npm_package) {
         (Some(source), _) => (source.url.clone(), source.json_field.clone()),
         (None, Some(package)) => (
@@ -36,11 +36,44 @@ pub(crate) async fn latest(definition: &'static Definition) -> Option<String> {
         ),
         (None, None) => return None,
     };
+    latest_from(url, field).await
+}
+
+/// CDXC:AgentProviders 2026-12-10 WHY:
+/// Grok's unified installer ships agent-host on a separate feed from standalone Grok Build.
+/// Comparing a stock install to that feed advertised a major upgrade its updater could not install.
+/// Plain `grok update` follows the installed channel on both builds.
+pub(super) async fn grok_latest(
+    definition: &'static Definition,
+    installed: &str,
+    method: Option<&str>,
+) -> Option<String> {
+    if matches!(method, Some("npm" | "bun" | "pnpm")) {
+        let package = definition.npm_package.as_ref()?;
+        return latest_from(
+            format!("https://registry.npmjs.org/{package}/latest"),
+            Some("version".to_string()),
+        )
+        .await;
+    }
+    if installed.contains("[alpha]") {
+        latest_from("https://x.ai/cli/alpha".to_string(), None).await
+    } else if installed.contains("[stable]")
+        || (!installed.contains("[unified]") && version_in(installed)?.starts_with("1."))
+    {
+        latest_from("https://x.ai/cli/stable".to_string(), None).await
+    } else {
+        latest(definition).await
+    }
+}
+
+async fn latest_from(url: String, field: Option<String>) -> Option<String> {
     let agy = match url.contains(AGY_TARGET) {
         true => Some(AgyTarget::here()?),
         false => None,
     };
-    if let Some((at, value)) = CACHE.lock().ok()?.get(&definition.agent_id).cloned() {
+    let key = (url.clone(), field.clone());
+    if let Some((at, value)) = CACHE.lock().ok()?.get(&key).cloned() {
         let ttl = if value.is_some() || agy.is_some() {
             FOUND_TTL
         } else {
@@ -58,7 +91,7 @@ pub(crate) async fn latest(definition: &'static Definition) -> Option<String> {
     let record = agy.map(|_| agy_record_path());
     if let Some(value) = record.as_deref().and_then(recent_agy_read) {
         if let Ok(mut cache) = CACHE.lock() {
-            cache.insert(definition.agent_id.clone(), (Instant::now(), value.clone()));
+            cache.insert(key, (Instant::now(), value.clone()));
         }
         return value;
     }
@@ -76,7 +109,7 @@ pub(crate) async fn latest(definition: &'static Definition) -> Option<String> {
         save_agy_read(record, value.as_deref());
     }
     if let Ok(mut cache) = CACHE.lock() {
-        cache.insert(definition.agent_id.clone(), (Instant::now(), value.clone()));
+        cache.insert(key, (Instant::now(), value.clone()));
     }
     value
 }
@@ -122,9 +155,12 @@ fn save_agy_read(path: &std::path::Path, version: Option<&str>) {
 }
 
 /// The version npm's `latest` tag names for `package`, from a blocking context, cached like
-/// [`latest`] (keyed by package, so it never shares an agent's entry).
+/// [`latest`].
 pub(crate) fn npm_latest_blocking(package: &str) -> Option<String> {
-    let key = format!("npm:{package}");
+    let key = (
+        format!("https://registry.npmjs.org/{package}/latest"),
+        Some("version".to_string()),
+    );
     if let Some((at, value)) = CACHE.lock().ok()?.get(&key).cloned() {
         let ttl = if value.is_some() {
             FOUND_TTL
@@ -135,10 +171,7 @@ pub(crate) fn npm_latest_blocking(package: &str) -> Option<String> {
             return value;
         }
     }
-    let value = fetch(
-        &format!("https://registry.npmjs.org/{package}/latest"),
-        Some("version"),
-    );
+    let value = fetch(&key.0, key.1.as_deref());
     if let Ok(mut cache) = CACHE.lock() {
         cache.insert(key, (Instant::now(), value.clone()));
     }

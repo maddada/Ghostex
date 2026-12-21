@@ -148,6 +148,21 @@ pub(crate) const SPACE_EDITOR_ICONS: [SpaceEditorIcon; 59] = [
     icon!("world", "Browser", "world"),
 ];
 
+/// The Space editor's own first icon choice, past the end of `SPACE_EDITOR_ICONS` (which links and
+/// browser profiles share): no icon, the tile filled with the Space's colour
+/// (`ghostex_gx_protocol::SPACE_COLOR_TILE_ICON`, CDXC:Spaces 2026-12-09 DECISION there).
+const COLOR_TILE_INDEX: usize = SPACE_EDITOR_ICONS.len();
+const COLOR_TILE: SpaceEditorIcon = SpaceEditorIcon {
+    id: ghostex_gx_protocol::SPACE_COLOR_TILE_ICON,
+    label: "Color only",
+    asset: "modals/space-editor/color-tile.svg",
+};
+
+/// The Space editor's icon at `index`: one of `SPACE_EDITOR_ICONS`, or `COLOR_TILE` past them.
+fn space_editor_icon(index: usize) -> &'static SpaceEditorIcon {
+    SPACE_EDITOR_ICONS.get(index).unwrap_or(&COLOR_TILE)
+}
+
 /// `SIDEBAR_SPACE_COLORS` with `getSidebarSpaceColorLabel` from packages/core-ui/space-colors.ts (deleted 2026-10-01).
 pub(crate) const SPACE_EDITOR_COLORS: [(&str, &str); 12] = [
     (SPACE_GRAY_LIGHT_THEME, "Gray"),
@@ -368,7 +383,7 @@ impl GpuiSpaceEditorModalWindow {
         }
         let command = SpaceEditorModalCommand::Submit {
             name,
-            icon: SPACE_EDITOR_ICONS[self.icon].id.to_string(),
+            icon: space_editor_icon(self.icon).id.to_string(),
             color: self.color.clone(),
             logo: self.logo.clone(),
         };
@@ -400,17 +415,16 @@ impl GpuiSpaceEditorModalWindow {
         self.picker_search.read(cx).value().to_string()
     }
 
-    /// The visible rows in cmdk order: every icon while the query is empty,
-    /// otherwise the icons the scorer matches, best score first (stable).
+    /// The visible rows in cmdk order: Color only, then every icon while the query is empty,
+    /// otherwise the rows the scorer matches, best score first (stable).
     fn picker_results(&self, cx: &App) -> Vec<usize> {
         let query = self.picker_query(cx);
+        let rows = std::iter::once(COLOR_TILE_INDEX).chain(0..SPACE_EDITOR_ICONS.len());
         if query.is_empty() {
-            return (0..SPACE_EDITOR_ICONS.len()).collect();
+            return rows.collect();
         }
-        let mut scored: Vec<(usize, f64)> = SPACE_EDITOR_ICONS
-            .iter()
-            .enumerate()
-            .map(|(index, icon)| (index, command_score(icon.label, &query)))
+        let mut scored: Vec<(usize, f64)> = rows
+            .map(|index| (index, command_score(space_editor_icon(index).label, &query)))
             .filter(|(_, score)| *score > 0.0)
             .collect();
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -555,13 +569,19 @@ impl GpuiSpaceEditorModalWindow {
     }
 
     fn render_glyph(&self, icon: usize, color: Rgba) -> AnyElement {
+        // Color only shows the colour it fills the tile with.
+        let color = if icon == COLOR_TILE_INDEX {
+            parse_hex_color(space_display_color(&self.color, self.palette.light)).unwrap_or(color)
+        } else {
+            color
+        };
         div()
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
             .size(px(16.0))
-            .child(modal_icon(SPACE_EDITOR_ICONS[icon].asset, 16.0, color))
+            .child(modal_icon(space_editor_icon(icon).asset, 16.0, color))
             .into_any_element()
     }
 
@@ -605,7 +625,7 @@ impl GpuiSpaceEditorModalWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(SPACE_EDITOR_ICONS[self.icon].label),
+                            .child(space_editor_icon(self.icon).label),
                     ),
             )
             .child(
@@ -809,7 +829,7 @@ impl GpuiSpaceEditorModalWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(SPACE_EDITOR_ICONS[icon].label),
+                            .child(space_editor_icon(icon).label),
                     )
                     .when(checked, |this| {
                         this.child(div().ml_auto().flex_shrink_0().child(modal_icon(
@@ -1146,6 +1166,9 @@ impl Render for GpuiSpaceEditorModalWindow {
 
 /// `resolveSpaceEditorIcon`: an unknown or missing icon id falls back to the default Space icon.
 fn resolve_icon_index(icon: Option<&str>) -> usize {
+    if icon == Some(COLOR_TILE.id) {
+        return COLOR_TILE_INDEX;
+    }
     icon.and_then(|icon| SPACE_EDITOR_ICONS.iter().position(|entry| entry.id == icon))
         .or_else(|| {
             SPACE_EDITOR_ICONS

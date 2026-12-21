@@ -99,6 +99,66 @@ pub(crate) fn cloud_box_request_target(
     })
 }
 
+/// Whether `path` is a Ghostex Live page route (`/visual/<32 hex>` or one of its sub-routes such
+/// as `/export` or `/link`), matching the desktop's `helpers/remote/machine_urls.rs`.
+fn is_visual_page_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/visual/") else {
+        return false;
+    };
+    let Some(id) = rest.get(..32) else {
+        return false;
+    };
+    let ends = rest[32..].is_empty() || rest[32..].starts_with('/');
+    ends && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Resolves a Live page or gxserver loopback address for `machine_id` onto that machine's
+/// connected gxserver endpoint (the browser build's half of the desktop's
+/// `resolve_machine_visual_page_url`, shared by Catch up, page cards, Inbox rows, Pop out and
+/// Export). Never falls back to this computer's 127.0.0.1 for a disconnected remote machine.
+pub(crate) fn resolve_remote_visual_page_url(
+    machine_id: &str,
+    url: &str,
+) -> Result<String, String> {
+    let trimmed = url.trim();
+    if machine_id.is_empty() || machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID {
+        return Ok(trimmed.to_string());
+    }
+    let Ok(mut parsed) = gpui::http_client::Url::parse(trimmed) else {
+        return Ok(trimmed.to_string());
+    };
+    let host = parsed
+        .host_str()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    let gxserver_host = host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified());
+    if parsed.scheme() != "http" || !gxserver_host {
+        return Ok(trimmed.to_string());
+    }
+    let gxserver_route =
+        parsed.port_or_known_default() == Some(58_744) || is_visual_page_path(parsed.path());
+    if !gxserver_route {
+        return Ok(trimmed.to_string());
+    }
+    let Some(endpoint) = cloud_box_endpoint(machine_id) else {
+        return Err("Connect the remote computer to open it.".to_string());
+    };
+    let Ok(base) = gpui::http_client::Url::parse(&endpoint.base_url) else {
+        return Err("Connect the remote computer to open it.".to_string());
+    };
+    if let Some(base_host) = base.host_str() {
+        let _ = parsed.set_scheme(base.scheme());
+        let _ = parsed.set_host(Some(base_host));
+        let _ = parsed.set_port(base.port());
+    }
+    Ok(parsed.to_string())
+}
+
 /// The desktop's `cloud_box_send_target`: a send to a paused or stopped box resumes it and waits
 /// for this page to connect; any other call to a box that is not connected is refused, never sent
 /// to this computer's gxserver.

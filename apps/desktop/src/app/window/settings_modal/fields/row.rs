@@ -12,7 +12,7 @@ use gpui::{
     ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Window, div, px,
 };
-use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement, Tooltip};
+use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::{h_flex, v_flex};
 use std::rc::Rc;
 use std::time::Duration;
@@ -64,6 +64,19 @@ pub(crate) struct RowSpec {
     /// The modified asterisk sits right after the label instead of hanging in the gutter to its
     /// left, where an icon tile would crowd it (the Theme page's rows and their sub-rows).
     pub(crate) marker_after_label: bool,
+    /// A short muted line under the label about the setting's state on this computer: a switched-off
+    /// Quick tasks model (CDXC:SessionTitles 2026-12-08 in tabs/agents/config.rs), what Use
+    /// VS Code settings linked (CDXC:CodeEditor 2026-12-08 in tabs/general/chat_tools.rs). Unlike
+    /// `subtitle`, it shows on the row, not in the tooltip.
+    pub(crate) hint: Option<SharedString>,
+    /// A problem with the setting on this computer: a yellow info circle just left of the control,
+    /// with this text behind it (Use VS Code settings when VS Code isn't found, CDXC:CodeEditor
+    /// 2026-12-08 in tabs/general/chat_tools.rs). Show each thing once: a row with an issue doesn't
+    /// repeat it as its `hint`.
+    pub(crate) issue: Option<SharedString>,
+    /// A click on the issue's yellow i: reopens the warning card it was dismissed from
+    /// (fields/row_card.rs).
+    pub(crate) issue_press: Option<BoundPress>,
 }
 
 impl RowSpec {
@@ -84,6 +97,28 @@ impl RowSpec {
         self
     }
 
+    pub(crate) fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    pub(crate) fn issue(mut self, issue: impl Into<SharedString>) -> Self {
+        self.issue = Some(issue.into());
+        self
+    }
+
+    /// The yellow i of a warning card that was dismissed into it: `issue` behind it, and a click
+    /// that brings the card back (fields/row_card.rs `RowCardSlot`).
+    pub(crate) fn issue_opens(mut self, issue: impl Into<SharedString>, press: BoundPress) -> Self {
+        self.issue = Some(issue.into());
+        self.issue_press = Some(press);
+        self
+    }
+
+    /// The `↳` label of a row that shows only while the row it sits under is on or set that way.
+    ///
+    /// CDXC:Settings 2026-12-10 DECISION:
+    /// User (Q1147, the cascade-arrows page): "make the slider which cascades based on the one above it show an arrow like we do for other places we have cascading settings", then picked groups A to E: the Sidebar page's Project and Unified rows, Chat box matches transcript width and Ignored ports, Terminal width and WSL distribution, Transparency's rows and the per-area zooms, and the Accounts, Voice Agent and Dictation follow-on rows. A row whose parent sits on another page or is a page-wide switch keeps no arrow, and a row drawn in the Power User Flags fold away from its parent drops it. The Chat Status Line text size has none (Q1148), and Open files show as lost a stray one (Q1149).
     pub(crate) fn dependent(mut self) -> Self {
         self.dependent = true;
         self
@@ -184,7 +219,7 @@ fn settings_tooltip_bubble(
     window: &mut Window,
     cx: &mut gpui::App,
 ) -> gpui::AnyView {
-    Tooltip::new(text)
+    crate::app::screenshot_mode::tooltip(text)
         .when_some(max_width, |this, width| this.max_w(px(width)))
         .when(center, |this| this.text_center())
         .when_some(placement, |this, (placement, offset)| match placement {
@@ -232,7 +267,11 @@ pub(crate) fn wrapped_tooltip_text(
 }
 
 /// A Settings tooltip placed like its React `TooltipContent` (`side`, `sideOffset`), after the
-/// provider's 300ms delay.
+/// provider's 300ms delay. `stays_on_press` for a trigger whose press does nothing (an info icon).
+///
+/// CDXC:Tooltips 2026-12-12 DECISION:
+/// User, of the Coordinator line's (i) in the chat box: "make clicking on this do nothing (right now it hides the tooltip if it's shown). do this for all similar tooltips please. I dont want clicking on them to hide the tooltip". Every info icon whose press does nothing keeps its tooltip open when clicked: GPUI tooltips take `.tooltip_stays_on_press()` (zed fork, gpui div.rs) and managed ones `managed_tooltip_staying_on_press` (gpui-component fork, tooltip.rs). Triggers whose press does something (open, expand, reset) still hide their tooltip on press.
+/// SEE-ALSO: `rg tooltip_stays_on_press` / `rg managed_tooltip_staying_on_press` in apps/desktop/src lists every such icon.
 fn placed_tooltip(
     element: Stateful<Div>,
     text: SharedString,
@@ -240,8 +279,9 @@ fn placed_tooltip(
     offset: f32,
     max_width: Option<f32>,
     center: bool,
+    stays_on_press: bool,
 ) -> Stateful<Div> {
-    element.managed_discrete_tooltip_with_placement(placement, TOOLTIP_DELAY, move |window, cx| {
+    let build = move |window: &mut Window, cx: &mut gpui::App| {
         settings_tooltip_bubble(
             text.clone(),
             Some((placement, offset)),
@@ -250,7 +290,12 @@ fn placed_tooltip(
             window,
             cx,
         )
-    })
+    };
+    if stays_on_press {
+        element.managed_tooltip_staying_on_press(placement, Some(TOOLTIP_DELAY), None, build)
+    } else {
+        element.managed_discrete_tooltip_with_placement(placement, TOOLTIP_DELAY, build)
+    }
 }
 
 /// `ModifiedSettingResetButton`: a 14px asterisk hung 3px left of the label.
@@ -285,6 +330,7 @@ fn modified_reset_button(
         6.0,
         None,
         true,
+        false,
     );
     if after_label {
         return div()
@@ -334,6 +380,7 @@ fn label_action_button(
         8.0,
         Some(350.0),
         false,
+        true,
     )
     .into_any_element()
 }
@@ -358,6 +405,22 @@ pub(crate) fn description_info_button(
 
 /// CDXC:Settings 2026-09-09 DECISION:
 /// User: rows show no subtitle text. The description (and any subtitle) lives only in the tooltip behind the hover-revealed info icon next to the label.
+/// The small outlined label beside a title ("Beta", "Not recommended"): a Settings row's badge,
+/// also drawn beside a page's title and its search result.
+pub(crate) fn title_badge(badge: impl Into<SharedString>, p: &SettingsPalette) -> Div {
+    div()
+        .flex_shrink_0()
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(hsla(p.hairline))
+        .text_size(px(11.0))
+        .line_height(px(14.0))
+        .text_color(hsla(p.muted))
+        .child(tr_text(badge.into()))
+}
+
 /// `SettingRow`: the label line on the left (asterisk, `↳` prefix, label, badge and info icon) and the control on the right, or under the label for a wide row.
 ///
 /// CDXC:Release 2026-10-22 WHY: the body lives in the non-generic `setting_row_bound`; generic over the page it was copied into the release binary once per page and id type (14 copies, about 0.15 MB).
@@ -374,7 +437,7 @@ pub(crate) fn setting_row<V: SettingsPage>(
         .map(|on_reset| bind_press_rc(cx, on_reset));
     let control = control.into();
     let id = id.into();
-    let from_primary = super::primary_line::primary_line(&id, cx);
+    let from_primary = super::primary_line::followed_marker(&id, cx);
     setting_row_bound(
         p,
         id,
@@ -386,6 +449,16 @@ pub(crate) fn setting_row<V: SettingsPage>(
     )
 }
 
+/// For a private editor with no global setting, reset action or command binding.
+pub(crate) fn editor_row(
+    p: &SettingsPalette,
+    id: impl Into<SharedString>,
+    spec: RowSpec,
+    control: AnyElement,
+) -> AnyElement {
+    setting_row_bound(p, id.into(), spec, None, control, None, None)
+}
+
 fn setting_row_bound(
     p: &SettingsPalette,
     id: SharedString,
@@ -393,8 +466,17 @@ fn setting_row_bound(
     on_reset: Option<BoundPress>,
     control: AnyElement,
     toggle: Option<super::super::super::native_modal_kit::RowToggle>,
-    from_primary: Option<SharedString>,
+    from_primary: Option<super::primary_line::FollowedMarker>,
 ) -> AnyElement {
+    // Read-only while the main computer is offline: the control is dimmed and the row no longer
+    // toggles (fields/primary_line.rs; the store refuses the change too).
+    let read_only = from_primary.as_ref().is_some_and(|marker| marker.offline);
+    let toggle = toggle.filter(|_| !read_only);
+    let control = if read_only {
+        div().opacity(0.4).child(control).into_any_element()
+    } else {
+        control
+    };
     let group: SharedString = format!("settings-row-{id}").into();
     let tooltip = spec.tooltip_text();
     let label = if spec.dependent {
@@ -439,19 +521,7 @@ fn setting_row_bound(
         );
     }
     if let Some(badge) = spec.badge.clone() {
-        label_line = label_line.child(
-            div()
-                .flex_shrink_0()
-                .px(px(6.0))
-                .py(px(2.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .text_size(px(11.0))
-                .line_height(px(14.0))
-                .text_color(hsla(p.muted))
-                .child(tr_text(badge)),
-        );
+        label_line = label_line.child(title_badge(badge, p));
     }
     if spec.experimental {
         label_line = label_line.child(
@@ -469,11 +539,12 @@ fn setting_row_bound(
                         14.0,
                         p.muted,
                     )),
-                tr_text("Experimental Feature"),
+                tr_text("Beta feature"),
                 ManagedTooltipPlacement::Below,
                 6.0,
                 None,
                 false,
+                true,
             )
             .into_any_element(),
         );
@@ -488,42 +559,50 @@ fn setting_row_bound(
             tooltip,
         ));
     }
-    // CDXC:SettingsSync 2026-12-05 DECISION: User (Q487, the picked mockup): a setting that follows the primary computer shows "From <primary>" with a computer icon under its label on the other computers. The one line a row shows besides its label, an exception to the 2026-09-09 rule of no subtitle text that the user approved with that mockup.
-    let from_primary = from_primary.map(|from| {
-        h_flex()
-            .items_center()
-            .gap(px(5.0))
-            .min_w_0()
-            // Under a `↳` label the line starts where the label's words do.
-            .when(spec.dependent, |line| {
-                line.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(14.0))
-                        .text_color(gpui::transparent_black())
-                        .child("    \u{21b3}"),
-                )
-            })
-            .child(settings_icon(
-                "modals/settings/device-desktop.svg",
-                13.0,
-                p.muted,
-            ))
-            .child(
+    // CDXC:SettingsSync 2026-12-19 DECISION: User (Live page Q1977, Q1978, "please let's not show the same text 10 times"): a setting that follows the main computer shows a small computer icon beside its label, with "From <main>" in its tooltip, and the page says it once in a banner above (fields/primary_line.rs `followed_banner`). Supersedes the 2026-12-05 decision (Q487) that put a "From <primary>" line under every such row.
+    if let Some(marker) = from_primary {
+        label_line = label_line.child(
+            placed_tooltip(
                 div()
-                    .min_w_0()
-                    .text_size(px(12.0))
-                    .line_height(px(16.0))
-                    .text_color(hsla(p.muted))
-                    .child(from),
+                    .id(ElementId::Name(format!("{id}-from-main").into()))
+                    .flex_shrink_0()
+                    .ml(px(2.0))
+                    .size(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(settings_icon(
+                        "modals/settings/device-desktop.svg",
+                        13.0,
+                        p.muted,
+                    )),
+                tr_text(marker.tooltip),
+                ManagedTooltipPlacement::Below,
+                6.0,
+                None,
+                false,
+                true,
             )
+            .into_any_element(),
+        );
+    }
+    // CDXC:Settings 2026-12-08 DECISION: the user picked mockups that show a hint on the row itself
+    // (a switched-off title agent; what Use VS Code settings linked), a second exception to the
+    // 2026-09-09 rule of no subtitle text.
+    let hint = spec.hint.clone().map(|hint| {
+        div()
+            .min_w_0()
+            .text_size(px(12.0))
+            .line_height(px(16.0))
+            .text_color(hsla(p.muted))
+            .child(SharedString::from(ghostex_i18n::tr(&hint).to_string()))
     });
     let text = v_flex()
         .flex_1()
         .min_w_0()
         .gap(px(4.0))
         .child(label_line)
-        .children(from_primary);
+        .children(hint);
     let text = match spec.icon {
         Some(icon) => h_flex()
             .flex_1()
@@ -540,6 +619,12 @@ fn setting_row_bound(
     } else {
         0.0
     };
+    let issue = spec
+        .issue
+        .clone()
+        .map(|issue| row_issue_icon(p, &id, issue, spec.issue_press.clone()));
+    let wash = switch_row_wash(p.foreground);
+    let toggles = toggle.is_some();
     let row = div()
         .id(ElementId::Name(format!("{id}-row").into()))
         .group(group)
@@ -551,8 +636,11 @@ fn setting_row_bound(
         // CDXC:SwitchRows 2026-11-06: a row whose control is a switch toggles from a click anywhere
         // on it (see `SwitchControl`).
         .when_some(toggle, |row, press| {
-            row.switch_row_press(switch_row_wash(p.foreground), false, press)
-        });
+            row.switch_row_press(wash, false, press)
+        })
+        // CDXC:DesignSystem 2026-12-08: rows with a dropdown, a text field or chips show the same
+        // hover wash as switch rows (the UI scale's one hover), so every row lights up alike.
+        .when(!toggles, |row| row.hover(move |this| this.bg(hsla(wash))));
     if spec.wide {
         row.flex_col()
             .items_stretch()
@@ -580,10 +668,53 @@ fn setting_row_bound(
                     .flex()
                     .items_center()
                     .justify_end()
+                    .gap(px(8.0))
+                    .children(issue)
                     .child(control),
             )
             .into_any_element()
     }
+}
+
+/// The yellow i a row shows for a problem with its setting, just left of its control: the issue
+/// in its tooltip, and with `press`, a click that reopens the warning card it was dismissed from.
+/// A click never reaches the row (a switch row doesn't flip).
+///
+/// CDXC:Settings 2026-12-08 DECISION: User: "please show a yellow i circle icon next to the toggle
+/// on the left when there's an issue". Always shown (not only on hover), in Settings' warning
+/// yellow; hovering it shows the issue, and a click on it never flips the switch.
+pub(crate) fn row_issue_icon(
+    p: &SettingsPalette,
+    id: &str,
+    issue: SharedString,
+    press: Option<BoundPress>,
+) -> AnyElement {
+    let inert = press.is_none();
+    let icon = div()
+        .id(ElementId::Name(format!("{id}-issue").into()))
+        .flex_shrink_0()
+        .size(px(18.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when_some(press, |icon, press| {
+            icon.cursor_pointer()
+                .on_click(move |_, window, cx| press(window, cx))
+        })
+        .child(settings_icon(
+            icon::INFO_CIRCLE,
+            15.0,
+            p.agent_flag_warning_yellow(),
+        ));
+    click_shield(placed_tooltip(
+        icon,
+        SharedString::from(ghostex_i18n::tr(&issue).to_string()),
+        ManagedTooltipPlacement::Left,
+        8.0,
+        Some(350.0),
+        false,
+        inert,
+    ))
 }
 
 /// The icon tile in front of a row's label: 34px, a 9px radius, a hairline and a faint wash.
@@ -694,7 +825,9 @@ pub(crate) fn settings_section_heading(
                             .line_height(px(20.8))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(title),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                title.to_string(),
+                            )),
                     )
                 })
                 .children(description.map(|description| {
@@ -871,7 +1004,9 @@ pub(crate) fn static_note(
         return div()
             .text_size(px(14.0))
             .text_color(hsla(p.muted))
-            .child(tr_text(value))
+            .child(crate::app::screenshot_mode::masked_string(
+                tr_text(value).to_string(),
+            ))
             .into_any_element();
     }
     // A boxed note on the page (an error, a service it can't reach) is a one-row card: the
@@ -886,7 +1021,9 @@ pub(crate) fn static_note(
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .text_color(hsla(p.muted))
-        .child(tr_text(value))
+        .child(crate::app::screenshot_mode::masked_string(
+            tr_text(value).to_string(),
+        ))
         .into_any_element()
 }
 

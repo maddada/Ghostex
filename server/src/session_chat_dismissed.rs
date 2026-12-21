@@ -25,6 +25,9 @@ use std::sync::Mutex;
 /// The dismissals not yet told, by session, in gxserver's `metadata`: a JSON list of names
 /// ("\"Release plan\" (Q12 to Q14)", "W7 Q12 \"Which branch?\"").
 const UNTOLD_KEY: &str = "sessionChatDismissedUntold";
+/// The mark on a name the agent must hear is open again (gx-chat-core
+/// `session::appended_notes::REOPENED_PREFIX`, which words the note).
+const REOPENED_PREFIX: &str = "open again: ";
 /// The most kept for one session; the oldest go first.
 const UNTOLD_LIMIT: usize = 50;
 /// A name's longest form, in characters.
@@ -80,6 +83,13 @@ pub(crate) fn record(db: &rusqlite::Connection, project_id: &str, session_id: &s
     }
     let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut names = read(db, project_id, session_id);
+    // Dismissed again before the agent heard it was open again: it still knows it as dismissed.
+    let reopened = format!("{REOPENED_PREFIX}{name}");
+    if names.contains(&reopened) {
+        names.retain(|kept| kept != &reopened);
+        write(db, project_id, session_id, &names);
+        return;
+    }
     if names.contains(&name) {
         return;
     }
@@ -109,5 +119,37 @@ pub(crate) fn forget(
     let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut names = read(db, project_id, session_id);
     names.retain(|name| !told.contains(name));
+    write(db, project_id, session_id, &names);
+}
+
+/// CDXC:Coordinators 2026-12-09 DECISION: User (Q1034 "Make Dismiss undoable"): Mark as unread on
+/// a dismissed ask in Recent brings it back and tells the agent it is open again. A dismissal the
+/// agent was not told of yet is simply forgotten; one it was told of is kept, marked, for the next
+/// note ("Open again, ..."). Blocking.
+pub(crate) fn reopen(db: &rusqlite::Connection, project_id: &str, session_id: &str, name: &str) {
+    let name: String = name
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(NAME_LIMIT)
+        .collect();
+    if name.is_empty() {
+        return;
+    }
+    let _lock = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut names = read(db, project_id, session_id);
+    if names.contains(&name) {
+        names.retain(|kept| kept != &name);
+    } else {
+        let reopened = format!("{REOPENED_PREFIX}{name}");
+        if names.contains(&reopened) {
+            return;
+        }
+        names.push(reopened);
+        if names.len() > UNTOLD_LIMIT {
+            names.drain(..names.len() - UNTOLD_LIMIT);
+        }
+    }
     write(db, project_id, session_id, &names);
 }
