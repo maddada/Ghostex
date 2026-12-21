@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+## 14.0.0 - 2026-12-21
+
+**Ghostex 14.0.0 is out.** Connect two computers through a backup link, queue follow-ups while an agent works and jump between items in Catch up.
+
+### 🖥️ Connected computers
+
+- **Let two computers connect directly.** On your main computer, open Settings > Devices > Overview, select the two computers and choose Allow both ways. If they can’t reach each other directly, they can use an encrypted connection through the main computer. Agent access starts off on both.
+- **Check the link in Devices.** See which route the pair is using and which computer needs attention. If a computer is offline when you remove a pair, Ghostex retries the removal when it reconnects.
+- **Phone pairing points you to a computer that can approve the request.** If the approval card doesn’t appear on Linux the first time, Ghostex tries again.
+
+### 💬 Chat and Inbox
+
+- **Queue follow-ups by default while an agent works.** In Advanced experience, turn on Queue while working under Settings > Chat > Power User Flags, or Settings > Advanced > Chat on your phone. Send becomes a clock. Right-click it or hold it on your phone to choose Send now.
+- **Answer a thread’s question in the coordinator’s Inbox.** The coordinator sees it straight away. If the thread is still waiting a minute later, you’ll find the question and its choices under Pings.
+- **Catch up starts with Pings, then moves to Finished.** On a wide screen, click any item in the list beside the card to jump to it. Expand Done to revisit items you’ve handled.
+- **See how long ago work finished** beside each title in Finished. On the phone, long Inbox titles leave room for the time and count.
+- **Open custom ACP agents in Chat.** When two models share a name, their descriptions help you tell them apart.
+- **Move an Any ACP draft to another project with its model and effort.** If the move fails, your draft stays in the original project.
+- **Send a review from an extension panel.** If you allow Send to a coordinator on click, choose Send review to send the exact text shown to the project’s coordinator. Your draft stays untouched.
+- **Grok keeps what you’ve typed in the terminal** when a report arrives before you’ve sent your message.
+
+### 📱 On the phone
+
+- **Scroll slowly through a chat on Android** without opening the message menu. Hold still on a word to select it.
+- **Edit image pills in a multiline draft on Android** without the chat box losing lines or crashing.
+
+### 🛠️ Everyday fixes
+
+- **Pasting with Cmd+V in the Code view’s terminal on macOS** no longer inserts the text twice.
+- **Shared agent settings save faster** and keep your changes when you pin a project at the same time.
+- **Find updates under the download icon in the top bar.** A dot marks a Ghostex update. The number beside it counts agent and tool updates.
+- **Click a rail or sidebar menu button again** to close its menu.
+- **Close an empty popped-out side panel** with the × in its title bar.
+- **Adding Antigravity on Ubuntu waits for the keyring** before telling you that you’re signed out.
+- **A long stream of notifications can no longer keep the Rovo Dev hook waiting indefinitely**, thanks to @sraizada42.
+
 ## 13.10.1 - 2026-12-21
 
 **Ghostex 13.10.1 is out.** Open Live pages from linked computers, manage skills in one library and search the guide offline.
