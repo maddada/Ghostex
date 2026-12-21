@@ -29,74 +29,6 @@ impl GhostexGpuiApp {
         sidebar
     }
 
-    fn link_access_note(
-        &self,
-        id: &str,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> Option<AnyElement> {
-        #[cfg(ghostex_web)]
-        {
-            let _ = (id, appearance, cx);
-            None
-        }
-        #[cfg(not(ghostex_web))]
-        {
-            let focused = self
-                .agents_workspace
-                .active_session_in_pane(self.agents_workspace.focused_pane)
-                .and_then(|session| self.agents_chat_remote_key_for_session(session));
-            let (id, name, allowed) = self
-                .linked_computers()
-                .find(|(machine, _, _)| *machine == id)
-                .or_else(|| {
-                    let active = focused.as_ref()?;
-                    self.linked_computers()
-                        .find(|(machine, _, _)| *machine == active.remote_machine_id)
-                })?;
-            let text = if !allowed {
-                "Agent access is off for this link."
-            } else if !self
-                .remote_machine_connect_states
-                .get(id)
-                .is_some_and(|s| s == "connected")
-            {
-                "Computer offline. Ghostex will retry."
-            } else {
-                "Terminal, files and screen need a full connection."
-            };
-            let scale = appearance.scale;
-            let element = div()
-                .id("computer-link-access")
-                .role(gpui::Role::Button)
-                .px(px(12. * scale))
-                .py(px(6. * scale))
-                .text_size(px(12. * scale))
-                .text_color(appearance.muted)
-                .cursor_pointer()
-                .child(format!("{name} · {text}"))
-                .child(
-                    div()
-                        .text_color(appearance.foreground)
-                        .child("Connect computer…"),
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    cx.stop_propagation();
-                    app.connect_for_full_access(cx);
-                }));
-            Some(
-                self.sidebar_focus_stop(
-                    element,
-                    "computer-link-access",
-                    super::focus_order::SidebarStopPlace::Fixed,
-                    appearance,
-                    cx,
-                )
-                .into_any_element(),
-            )
-        }
-    }
-
     pub(crate) fn render_native_sidebar(
         &mut self,
         window: &mut gpui::Window,
@@ -364,22 +296,10 @@ impl GhostexGpuiApp {
             .font_family(crate::ui_fonts::UI_FONT)
             .font_weight(FontWeight::LIGHT)
             .child(self.render_native_sidebar_navigation(&appearance, cx))
-            .child(
-                v_flex()
-                    .flex_none()
-                    .w_full()
-                    .child(match unified_header {
-                        Some(header) => header,
-                        None => {
-                            self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx)
-                        }
-                    })
-                    .children(self.link_access_note(
-                        &snapshot.selected_machine_id,
-                        &appearance,
-                        cx,
-                    )),
-            )
+            .child(v_flex().flex_none().w_full().child(match unified_header {
+                Some(header) => header,
+                None => self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx),
+            }))
             /*
             The list and its bottom fade ramp are one child on purpose: the
             `on_children_prepainted` above measures the sidebar from its fourth

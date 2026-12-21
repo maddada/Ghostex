@@ -36,6 +36,7 @@ pub(crate) fn target(id: &str) -> Option<GpuiRemoteGxserverRequestTarget> {
 pub(super) struct Link {
     pub name: String,
     pub allowed: bool,
+    platform: Option<&'static str>,
     registered: bool,
     revision: Option<i64>,
     last_snapshot: Option<std::time::Instant>,
@@ -64,6 +65,12 @@ fn links(answer: &Value, saved: &Value) -> BTreeMap<String, Link> {
                         .take(80)
                         .collect(),
                     allowed: v["agentAccess"] == true && v["waitingForApproval"].is_null(),
+                    platform: match v["platform"].as_str() {
+                        Some("macos") => Some("macos"),
+                        Some("linux") => Some("linux"),
+                        Some("windows") => Some("windows"),
+                        _ => None,
+                    },
                     registered: true,
                     revision: None,
                     last_snapshot: None,
@@ -166,6 +173,14 @@ impl GhostexGpuiApp {
             .map(|(id, row)| (id.as_str(), row.name.as_str(), row.allowed))
     }
 
+    pub(crate) fn linked_computer_systems(&self) -> impl Iterator<Item = (String, &'static str)> {
+        self.gx_store
+            .remote
+            .links
+            .iter()
+            .filter_map(|(id, link)| link.platform.map(|platform| (id.clone(), platform)))
+    }
+
     pub(super) fn watch_links(&self, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -197,6 +212,7 @@ impl GhostexGpuiApp {
         let previous = std::mem::take(&mut self.gx_store.remote.links);
         for (id, old) in &previous {
             if let Some(row) = next.get_mut(id) {
+                row.platform = row.platform.or(old.platform);
                 if old.allowed && row.allowed {
                     row.revision = old.revision;
                     row.last_snapshot = old.last_snapshot;
@@ -318,6 +334,7 @@ impl GhostexGpuiApp {
             row.revision = Some(snapshot.revision);
             events.push(Event::SnapshotRead {
                 machine: machine.clone(),
+                server_id: server(id).unwrap_or_default().to_owned(),
                 snapshot: Box::new(snapshot),
             });
         }

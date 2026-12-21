@@ -65,13 +65,25 @@ pub struct WherePillState {
 /// A coordinator before Start also gets the agent list a draft gets (`availableAgents`, so it
 /// switches agent in place: CDXC:Drafts 2026-11-21 in server/src/agents/no_conversation.rs), but it
 /// has no worktree tray to say where it runs, so it keeps its pill.
-fn applies(state: &ChatState) -> bool {
+fn started(state: &ChatState) -> bool {
     state.core.controller_started
         && (state.session.available_agents.is_none()
             || crate::extras::coordinator_threads::is_coordinator(
                 state.session.coordinator_threads.as_deref(),
             ))
-        && !state.extras.where_pill.unsupported
+}
+
+fn linked_computer(state: &ChatState) -> Option<&crate::session::computer::SessionComputer> {
+    state
+        .session
+        .computer
+        .computer
+        .as_ref()
+        .filter(|pc| pc.session_only)
+}
+
+fn applies(state: &ChatState) -> bool {
+    started(state) && linked_computer(state).is_none() && !state.extras.where_pill.unsupported
 }
 
 fn read(state: &mut ChatState, request_id: u64) -> Effect {
@@ -321,13 +333,37 @@ fn machine(state: &ChatState, data: &Value) -> Value {
 /// The `wherePill` value, or `null` while there is none (a draft, no answer yet, an older
 /// gxserver).
 pub fn document(state: &ChatState) -> Value {
-    if !applies(state) {
+    // CDXC:RemoteMachines 2026-12-21 DECISION: Linked chats keep the computer and screen
+    // controls. The relay doesn't grant readSessionWhere, so use the session list and leave
+    // unknown Git details out rather than claiming that the folder isn't a repository.
+    if !started(state) {
         return Value::Null;
     }
-    let Some(data) = state.extras.where_pill.data.as_ref() else {
-        return Value::Null;
+    let linked = linked_computer(state);
+    let (data, project) = if let Some(computer) = linked {
+        let project = computer.server_id.as_ref().and_then(|server| {
+            let key = format!(
+                "{server}:{}:{}",
+                state.identity.project_id, state.identity.session_id
+            );
+            state
+                .transcript_view
+                .session_directory
+                .iter()
+                .find(|entry| entry.global_ref == key)
+                .map(|entry| entry.project_name.as_str())
+                .filter(|name| !name.is_empty())
+        });
+        (&Value::Null, project.unwrap_or(&computer.name).to_owned())
+    } else {
+        let Some(data) = state.extras.where_pill.data.as_ref() else {
+            return Value::Null;
+        };
+        (
+            data,
+            text(data, "/project").unwrap_or_else(|| "This project".to_string()),
+        )
     };
-    let project = text(data, "/project").unwrap_or_else(|| "This project".to_string());
     let machine = machine(state, data);
     let machine_name = machine["name"].as_str().unwrap_or_default().to_string();
     let git = data.get("git").filter(|git| git.is_object());
@@ -442,7 +478,7 @@ pub fn document(state: &ChatState) -> Value {
                 }
             }
         }
-        None if main_hub => {}
+        None if main_hub || linked.is_some() => {}
         None => rows.push(no_copy(row(
             "branch",
             "git-branch",

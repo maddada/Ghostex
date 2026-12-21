@@ -537,8 +537,6 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if crate::app::gx_store::linked::server(machine_id).is_some() {
             return vec![
-                json!({"label":"Terminal, files and screen need a full connection.","disabled":true}),
-                json!({"label":"Connect computer…","icon":"device-desktop","command":{"type":"connectForScreen"}}),
                 json!({"label":"Manage Devices","icon":"settings","command":{"type":"machineAction","action":"configure","machineId":machine_id}}),
             ];
         }

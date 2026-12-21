@@ -147,6 +147,8 @@ pub enum Event {
     /// The result of an HTTP `readPresentationSnapshot`.
     SnapshotRead {
         machine: MachineId,
+        /// A computer link knows the server from its registration, without a stream handshake.
+        server_id: String,
         snapshot: Box<PresentationSnapshot>,
     },
     /// The result of an HTTP `listProjects`: the full domain project rows.
@@ -452,11 +454,18 @@ impl Core {
             Event::Frame { machine, frame } => {
                 self.handle_frame(&machine, *frame, now_ms, &mut output)
             }
-            Event::SnapshotRead { machine, snapshot } => {
+            Event::SnapshotRead {
+                machine,
+                server_id,
+                snapshot,
+            } => {
                 report_skipped_rows(&machine, &snapshot, &mut output);
-                output.changes =
-                    self.presentation
-                        .apply_snapshot(&machine, "", *snapshot, SnapshotOrigin::Read);
+                output.changes = self.presentation.apply_snapshot(
+                    &machine,
+                    &server_id,
+                    *snapshot,
+                    SnapshotOrigin::Read,
+                );
             }
             Event::DomainProjectsRead { machine, projects } => {
                 output.changes = self.presentation.set_domain_projects(&machine, projects);
