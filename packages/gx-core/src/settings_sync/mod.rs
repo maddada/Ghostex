@@ -37,8 +37,9 @@ pub use settings_keys::{
     setting_sync_key, APPEARANCE_LEFT_OUT, SIDEBAR_ORGANIZATION_KEYS,
 };
 pub use spaces::{
-    apply_spaces_entries, derive_spaces_edits, describe_spaces_key, group_deleted_edit,
-    merge_spaces_by_name, spaces_named_apart, LocalSpaces, SpacesApplied,
+    apply_spaces_entries, checkouts_kept_out, derive_spaces_edits, describe_spaces_key,
+    entry_taking_out, group_deleted_edit, merge_spaces_by_name, places_kept_over_null,
+    spaces_named_apart, LocalSpaces, SpacesApplied,
 };
 pub use spaces_repair::{repair_folded_spaces, spaces_moves, SpacesMove};
 
