@@ -1,6 +1,7 @@
 // Owns the WebSocket, decodes H.264 with WebCodecs and paints straight onto an
 // OffscreenCanvas the moment each frame is decoded (no rAF queueing), or hands the
 // frames to the page when it presents them through <video>.
+import { Direct } from './direct';
 import { Bin, cmd, parseVideoHeader, VIDEO_HEADER_BYTES } from './protocol';
 import type {
 	AudioMode,
@@ -48,6 +49,23 @@ const frames = new Map<number, PendingFrame>();
 /** Frame ids awaiting presentation, oldest first. */
 const order: number[] = [];
 let kfRequested = 0;
+/** Ghostex: how long each frame waited for lost packets, for its ack. */
+const heldBy = new Map<number, number>();
+const direct = new Direct({
+	deliver: (message, held) => {
+		if (held > 0) {
+			const { frame } = parseVideoHeader(message);
+			heldBy.set(frame, Math.max(held, heldBy.get(frame) ?? 0));
+		}
+		onVideo(message);
+	},
+	reply: (d) => post({ t: 'directSend', d }),
+	started: () => resetDecoder(),
+	lost: () => {
+		resetDecoder();
+		requestKeyframe();
+	},
+});
 const st = {
 	frames: 0,
 	bytes: 0,
@@ -92,6 +110,7 @@ function connect() {
 	});
 	sock.addEventListener('close', () => {
 		post({ t: 'status', s: 'closed' });
+		direct.use(null);
 		resetDecoder();
 		setTimeout(connect, 1000);
 	});
@@ -100,7 +119,8 @@ function connect() {
 		const b = new Uint8Array(e.data);
 		switch (b[0]) {
 			case Bin.Video:
-				onVideo(b);
+				// Still on its way when the picture moved to the direct route.
+				if (!direct.on) onVideo(b);
 				break;
 			case Bin.Audio:
 				onAudio(b);
@@ -135,6 +155,11 @@ function onText(s: string) {
 		} catch {}
 		return;
 	}
+	if (m.t === 'direct') {
+		direct.use(m.on ? m.n : null);
+		if (!m.on) resetDecoder();
+		return;
+	}
 	if (m.t === 'hello' && canvas) {
 		if (canvas.width !== m.w || canvas.height !== m.h) {
 			canvas.width = m.w;
@@ -157,6 +182,7 @@ function resetDecoder() {
 	stripes.length = 0;
 	for (const f of frames.values()) for (const g of f.got) g.frame.close();
 	frames.clear();
+	heldBy.clear();
 	order.length = 0;
 }
 
@@ -164,7 +190,8 @@ function requestKeyframe() {
 	const now = performance.now();
 	if (now - kfRequested > 500) {
 		kfRequested = now;
-		send(cmd.keyframe);
+		if (direct.on) post({ t: 'directSend', d: cmd.keyframe });
+		else send(cmd.keyframe);
 	}
 }
 
@@ -247,7 +274,11 @@ function flush() {
 					g.frame.close();
 				}
 		}
-		send(cmd.ack(id));
+		// On the direct route the ack goes back over it too: the WebSocket would hold it up behind
+		// a lost packet, and the server would take that for a full connection.
+		if (direct.on) direct.ack(cmd.ack(id, heldBy.get(id)));
+		else send(cmd.ack(id));
+		heldBy.delete(id);
 		st.frames++;
 		st.decodeMs += performance.now() - f.t0;
 	}
@@ -379,6 +410,7 @@ setInterval(() => {
 		stripes: layout.length,
 		dropped: st.dropped,
 		queue: order.length,
+		direct: direct.on,
 	};
 	post(stats);
 	st.frames = 0;
@@ -403,6 +435,9 @@ self.addEventListener('message', (e: MessageEvent<ToWorker>) => {
 			break;
 		case 'sendBin':
 			if (ws && ws.readyState === WebSocket.OPEN) ws.send(m.d);
+			break;
+		case 'directPacket':
+			direct.packet(m.d);
 			break;
 		case 'video':
 			if (wantVideo !== m.on) {

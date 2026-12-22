@@ -11,6 +11,7 @@ mod audio_out;
 mod convert;
 #[cfg(target_os = "linux")]
 mod corners;
+mod direct;
 mod encoder;
 mod files;
 mod help;
@@ -443,6 +444,19 @@ async fn serve(a: HashMap<String, String>) {
         mic,
         resize: enable_resize && !read_only,
         read_only,
+        // --direct: a WebRTC route for the picture to viewers at least --direct-min-rtt ms away;
+        // --direct-stun names the servers both sides ask for their outside address.
+        direct: truthy(a.get("direct"), false).then(|| {
+            std::sync::Arc::new(direct::Config {
+                stun: a
+                    .get("direct-stun")
+                    .map(|s| s.split(',').filter(|s| !s.is_empty()).map(str::to_owned))
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                min_rtt_ms: range_max(a.get("direct-min-rtt"), 15.0) as u32,
+            })
+        }),
         // GET /screenshot, /record; --max-record-seconds caps a recording's length.
         recorder: record::Recorder::new(
             hub.clone(),

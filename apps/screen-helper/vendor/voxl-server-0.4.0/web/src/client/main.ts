@@ -7,6 +7,7 @@ import { el } from './app';
 import { createAudio } from './audio';
 import { createClipboard } from './clipboard';
 import { createCursor } from './cursor';
+import { createDirect } from './direct';
 import { createFiles } from './files';
 import { createHost } from './host';
 import { setupKeyboard } from './keyboard';
@@ -18,13 +19,13 @@ import { createVideo } from './video';
 import { createZoom } from './zoom';
 
 /**
- * Commands a read-only viewer sends: acks, video and audio on/off, keyframe requests
- * and ping replies. Anything else would act on the desktop (input, clipboard,
+ * Commands a read-only viewer sends: acks, video and audio on/off, keyframe requests,
+ * ping replies and what opens the direct route. Anything else would act on the desktop (input, clipboard,
  * microphone, resizing). The server accepts only these from read-only viewers too
  * (READ_ONLY_COMMANDS in server.rs), so a page that ignores the hello flag cannot
  * drive the desktop either; this keeps it from sending what would be dropped.
  */
-const READ_ONLY_COMMANDS = new Set(['a', 'v', 'au', 'kf', 'po']);
+const READ_ONLY_COMMANDS = new Set(['a', 'v', 'au', 'kf', 'po', 'do', 'dc', 'dx']);
 
 function blocksInput(app: App, command: string): boolean {
 	return (
@@ -110,6 +111,7 @@ function main() {
 	const mic = createMic(app);
 	const resize = createResize(app);
 	const host = createHost(app, audio, zoom, video.layout);
+	const direct = createDirect(app);
 
 	const offscreen = canvas.transferControlToOffscreen();
 	post(
@@ -161,6 +163,7 @@ function main() {
 				break;
 			case 'status':
 				if (m.s === 'closed') {
+					direct.close();
 					app.desk.w = 0;
 					mic.stop();
 					host.closed();
@@ -168,6 +171,15 @@ function main() {
 					statusEl.textContent = 'Reconnecting…';
 				}
 				if (m.s === 'open') updateVisibility(true);
+				break;
+			case 'directAsk':
+				direct.ask(m.stun);
+				break;
+			case 'directAnswer':
+				direct.answer(m.sdp);
+				break;
+			case 'directSend':
+				direct.send(m.d);
 				break;
 			case 'cursor':
 				cursor.set(m.buf);

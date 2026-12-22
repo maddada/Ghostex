@@ -13,6 +13,10 @@ pub enum Out {
     /// Sound, sent with `Client::send_audio`.
     Audio(Bytes),
     Text(String),
+    /// The `hello`, after which the picture starts over.
+    Hello(String),
+    /// Ghostex: the picture moves to the direct route, or back (`direct`).
+    Direct(Option<crate::direct::Handle>),
 }
 
 pub struct Inflight {
@@ -38,6 +42,11 @@ pub struct Client {
     /// Has received a keyframe since (re)starting video.
     pub started: AtomicBool,
     pub delay: Mutex<DelayEst>,
+    /// Ghostex: this viewer's direct route.
+    pub direct: Mutex<crate::direct::State>,
+    pub direct_on: AtomicBool,
+    /// Packets lost on it lately, in 1000.
+    pub loss_permille: AtomicU32,
 }
 
 /// Send->ack delay tracking: `base` is the (slowly expiring) minimum, the excess over
@@ -69,7 +78,9 @@ impl Client {
         self.send(Out::Audio(frame));
     }
 
-    pub fn on_ack(&self, id: u32) {
+    /// `held_ms`: how long the frame waited for lost packets, which says nothing about how full
+    /// the connection is.
+    pub fn on_ack(&self, id: u32, held_ms: u32) {
         let mut q = self.inflight.lock();
         let mut acked = 0;
         let mut sample = None;
@@ -77,7 +88,8 @@ impl Client {
             if wrapping_le(f.id, id) {
                 acked += f.bytes;
                 if f.id == id {
-                    sample = Some(f.sent.elapsed().as_secs_f64() * 1000.0);
+                    let ms = f.sent.elapsed().as_secs_f64() * 1000.0;
+                    sample = Some((ms - held_ms as f64).max(0.0));
                 }
                 q.pop_front();
             } else {
@@ -106,6 +118,30 @@ impl Client {
             };
             d.bytes = 0;
             d.window_start = Instant::now();
+        }
+    }
+
+    /// The picture takes another way from here on: forget how full the last one was.
+    pub fn new_path(&self) {
+        *self.delay.lock() = DelayEst {
+            base_ms: f64::MAX,
+            base_at: Instant::now(),
+            queue_ms: 0.0,
+        };
+        self.loss_permille.store(0, Ordering::Relaxed);
+    }
+
+    /// Smallest round trip (ms), with the time one more takes on the direct route, where a lost
+    /// packet is sent again.
+    pub fn round_trip(&self) -> f64 {
+        let rtt = match self.min_rtt_ms.load(Ordering::Relaxed) {
+            0 => 40,
+            r => r,
+        } as f64;
+        if self.direct_on.load(Ordering::Relaxed) {
+            rtt * 2.0 + 20.0
+        } else {
+            rtt
         }
     }
 
@@ -271,6 +307,8 @@ pub struct Hub {
     pub stripes: Mutex<Vec<(u32, u32)>>,
     /// Adaptive bitrate cap applied by the encoder (kbit/s).
     pub target_kbps: AtomicU32,
+    /// Ghostex: a viewer's picture changed ways (`direct`): the bitrate starts over.
+    pub new_path: AtomicBool,
     /// Last cursor message, replayed to new clients.
     pub cursor: Mutex<Option<Bytes>>,
     /// Wakes the capture thread (acks, joins, keyframe requests).
@@ -302,6 +340,7 @@ impl Hub {
             width: AtomicU32::new(0),
             height: AtomicU32::new(0),
             target_kbps: AtomicU32::new(0),
+            new_path: AtomicBool::new(false),
             stripes: Mutex::new(Vec::new()),
             cursor: Mutex::new(None),
             waker: Wake::new().expect("wake"),
@@ -344,6 +383,9 @@ impl Hub {
                 base_at: Instant::now(),
                 queue_ms: 0.0,
             }),
+            direct: Mutex::default(),
+            direct_on: AtomicBool::new(false),
+            loss_permille: AtomicU32::new(0),
         });
         self.clients.lock().push(c.clone());
         c
@@ -367,7 +409,7 @@ impl Hub {
     /// its message, so a hello never brings back an older answer about sound.
     pub fn send_hello(&self, c: &Client) {
         let _clients = self.clients.lock();
-        c.send(Out::Text(self.hello()));
+        c.send(Out::Hello(self.hello()));
     }
 
     /// The `hello` message: current geometry plus the server's settings.
@@ -392,7 +434,7 @@ impl Hub {
             c.inflight.lock().clear();
             c.started.store(false, Ordering::Relaxed);
             c.needs_keyframe.store(true, Ordering::Relaxed);
-            c.send(Out::Text(hello.clone()));
+            c.send(Out::Hello(hello.clone()));
         }
     }
 
