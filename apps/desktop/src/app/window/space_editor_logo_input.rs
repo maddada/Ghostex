@@ -85,12 +85,17 @@ impl GpuiSpaceEditorModalWindow {
             return false;
         }
         let read = crate::app::helpers::gpui_read_clipboard(cx, "spaceLogoPaste");
-        cx.spawn(async move |this, cx| {
-            if let Some(clipboard) = read.await {
-                let _ = this.update(cx, |this, cx| this.paste_logo(&clipboard, cx));
-            }
-        })
-        .detach();
+        self.logo_load = Some(cx.spawn(async move |this, cx| {
+            let clipboard = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.logo_load = None;
+                if let Some(clipboard) = clipboard {
+                    this.paste_logo(&clipboard, cx);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
         true
     }
 
@@ -104,7 +109,7 @@ impl GpuiSpaceEditorModalWindow {
     }
 
     /// Checks and shrinks the picture off the UI thread. A newer picture, Remove logo or another
-    /// choice in the dropdown drops one still loading.
+    /// choice in the dropdown drops one still loading, and Save waits for it.
     fn load_logo(
         &mut self,
         load: impl FnOnce() -> Result<String, &'static str> + Send + 'static,
@@ -114,6 +119,7 @@ impl GpuiSpaceEditorModalWindow {
         self.logo_load = Some(cx.spawn(async move |this, cx| {
             let logo = logo.await;
             let _ = this.update(cx, |this, cx| {
+                this.logo_load = None;
                 match logo {
                     Ok(logo) => {
                         this.logo_error = None;
@@ -124,6 +130,7 @@ impl GpuiSpaceEditorModalWindow {
                 cx.notify();
             });
         }));
+        cx.notify();
     }
 
     /// The line under the logo buttons. The web build's GPUI platform delivers no file drops, so a

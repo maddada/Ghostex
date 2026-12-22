@@ -276,7 +276,8 @@ pub(crate) struct GpuiSpaceEditorModalWindow {
     logo_image: Option<Arc<gpui::Image>>,
     /// Why the last picture could not become a logo.
     logo_error: Option<&'static str>,
-    /// The picture being checked and shrunk; dropping it cancels that.
+    /// The picture being read, checked and shrunk; dropping it cancels that. Saving waits for it, or
+    /// the Space would keep its old logo.
     logo_load: Option<gpui::Task<()>>,
     picker_open: bool,
     picker_search: gpui::Entity<InputState>,
@@ -391,7 +392,7 @@ impl GpuiSpaceEditorModalWindow {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.trimmed_name(cx);
-        if name.is_empty() {
+        if name.is_empty() || self.logo_load.is_some() {
             return;
         }
         let icon = self
@@ -1247,7 +1248,7 @@ impl GpuiSpaceEditorModalWindow {
             },
             None,
             ModalButtonTone::Neutral,
-            self.trimmed_name(cx).is_empty(),
+            self.trimmed_name(cx).is_empty() || self.logo_load.is_some(),
             |this, window, cx| this.submit(window, cx),
             cx,
         ));
