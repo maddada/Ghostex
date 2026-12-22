@@ -36,8 +36,8 @@ pub(crate) enum SystemOutcome {
 }
 
 /// The Agents page's method for `plan`: Update for a request that may open the prompt here
-/// (`present_for_request`), else why not and Run in terminal (older phones and other computers
-/// read this as it is).
+/// (`present_for_request`), else why not and what asks for the password: the popup
+/// (password_prompt.rs), or Run in terminal on an older phone or desktop, which read this as it is.
 pub(super) fn method(plan: &Plan, agent_id: &str) -> Method {
     let id = plan.manager.id();
     let mut method = Method::new(
@@ -50,7 +50,7 @@ pub(super) fn method(plan: &Plan, agent_id: &str) -> Method {
         method.unavailable_reason = Some(refusal.clone());
     } else if plan.candidate.is_some() {
         method.unavailable_reason = Some(format!(
-            "Needs the password on {}: Run in terminal opens a terminal there that asks for it.",
+            "Needs the password on {}, asked for before it updates.",
             crate::connected_computers::this_computer_name()
         ));
         method.run_in_terminal = Some(format!(

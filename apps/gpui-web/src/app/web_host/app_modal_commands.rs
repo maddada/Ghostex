@@ -163,6 +163,22 @@ impl GhostexGpuiApp {
             "toggleCloseAfterDone" => {
                 self.handle_gpui_toggle_close_after_done_command(&command, cx)
             }
+            // Run in terminal beside a command Settings shows, and an agent update that asks for the
+            // password in a popup, which leaves Settings as it is (the desktop's settings_tools.rs).
+            "openShownCommandTerminal" => {
+                if let Some(command_id) = text("commandId") {
+                    if !command_id.starts_with("agentSystemUpdate:") {
+                        self.remove_settings_window(cx);
+                    }
+                    let args = command.get("args").filter(|args| args.is_object()).cloned();
+                    self.gx_store_open_shown_command_terminal(
+                        text("machineId"),
+                        command_id,
+                        args,
+                        cx,
+                    );
+                }
+            }
             // Transcript sizes are an optional column; the page leaves them out.
             "requestSessionTranscriptSizes" => {}
             _ => self.dispatch_gpui_workspace_action_toast(

@@ -13,7 +13,7 @@ use super::super::super::fields::{
     tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
-use super::super::super::store::store_machine_gxserver_rpc;
+use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
 use super::AgentsTab;
 use super::icons;
 use super::logos::muted_fill;
@@ -359,6 +359,8 @@ pub(super) struct CliModel {
     list_seq: u64,
     jobs: HashMap<(CliSlot, String), CliJob>,
     seq: u64,
+    /// The password popup was opened from this page, so its rows are read again when it closes.
+    asked_for_password: bool,
 }
 
 impl CliModel {
@@ -550,6 +552,17 @@ impl AgentsTab {
                 self.on_cli_installed(&installed_agent, cx);
             }
             self.cli_changed(cx);
+        }
+    }
+
+    /// The window is in front again: after the password popup, the open rows show what it did.
+    pub(super) fn cli_read_after_password(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.cli.asked_for_password) {
+            return;
+        }
+        let open: Vec<_> = self.cli.jobs.keys().cloned().collect();
+        for (slot, agent_id) in open {
+            self.cli_read(slot, &agent_id, cx);
         }
     }
 
@@ -1250,13 +1263,21 @@ impl AgentsTab {
             } else {
                 "Install"
             };
+            // An update that needs the password asks for it in a popup
+            // (app/agent_update_password_modal_lifecycle.rs), so the same Update button starts it.
+            let password_update = method
+                .as_ref()
+                .and_then(|method| method.run_in_terminal.clone())
+                .filter(|id| id.starts_with("agentSystemUpdate:"));
             let start_disabled = running
                 || loading
                 || !connected
                 || method.is_none()
-                || method.as_ref().is_some_and(|method| {
-                    method.unavailable_reason.is_some() || method.command.trim().is_empty()
-                });
+                || (password_update.is_none()
+                    && method.as_ref().is_some_and(|method| {
+                        method.unavailable_reason.is_some() || method.command.trim().is_empty()
+                    }));
+            let asks_for_password = password_update.is_some();
             let start_agent = agent_id.to_string();
             let start_method = method.as_ref().map(|method| method.id.clone());
             let start_title = method.as_ref().map(CliMethod::tooltip);
@@ -1305,7 +1326,15 @@ impl AgentsTab {
                                         .jobs
                                         .get(&(CliSlot::Panel, start_agent.clone()))
                                         .is_some_and(CliJob::running);
-                                    if let Some(method_id) = start_method.clone()
+                                    if let Some(command_id) = &password_update {
+                                        page.cli.asked_for_password = true;
+                                        let message = json!({
+                                            "type": "openShownCommandTerminal",
+                                            "commandId": command_id,
+                                            "machineId": page.shown_machine,
+                                        });
+                                        post_store_message(&page.store, message, cx);
+                                    } else if let Some(method_id) = start_method.clone()
                                         && !running
                                     {
                                         page.cli_start(
@@ -1342,7 +1371,11 @@ impl AgentsTab {
                     body = body.child(small(reason.clone(), muted));
                     // The reason names a command to type (`bun upgrade`): a Main Hub terminal on
                     // the machine the page shows, with it typed in.
-                    if let Some(command_id) = method.run_in_terminal.clone().filter(|_| connected) {
+                    if let Some(command_id) = method
+                        .run_in_terminal
+                        .clone()
+                        .filter(|_| connected && !asks_for_password)
+                    {
                         body = body.child(h_flex().child(run_in_terminal_button(
                             p,
                             SharedString::from(format!("agent-cli-run-in-terminal-{agent_id}")),

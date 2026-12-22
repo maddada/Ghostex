@@ -11752,18 +11752,19 @@ to change first; otherwise the card says to run a full system update (for
 example `sudo pacman -Syu`) in a terminal. The prompt opens only for a click in
 the Ghostex app on that computer while someone is at it (unlocked). Everywhere
 else (the phone, another computer's Ghostex, Ghostex in a browser, a computer
-you only reach over SSH) these rows show a lock, and Update opens a terminal on
-the agent's computer with the update already running, where sudo asks for the
-password; you type it there, never into Ghostex. The terminal is called "Update
-Codex (password needed)" (with the agent's name), and a notice says which
-computer's password to type, that nothing shows while you type it, and has Go to
-terminal. Update all opens one terminal
-per computer for all of its password updates (the button says how many). On
-success the rows update and the terminal closes after 3 seconds; on failure it
-stays open with the reason, and Enter tries again. Closing it early puts the
-rows back to Update. The same runs from a terminal: `ghostex agent-cli update
-claude`, or `ghostex shown-command open agentSystemUpdate:claude,codex`. These
-agents have no Update automatically.
+you only reach over SSH) these rows show a lock, and Update opens a small popup,
+"Password needed to update Claude", with one password field. Type the password
+of the computer the agent is on. It goes straight to sudo there for this one
+update: Ghostex doesn't save it, log it or show it in a chat or terminal, and
+sudo doesn't remember it. The popup then shows the progress and the result, with
+Show details for the package manager's output; after a wrong password you can try
+again. Closing it while it updates doesn't stop the update, and a notice says when it
+ends. Update all asks once per computer for all of its password updates.
+**Skip the password next time** in the popup says how to stop needing it. A
+computer with an older Ghostex, or whose sudo takes a password only in a
+terminal, opens a terminal that asks for it instead. The same runs from a
+terminal: `ghostex agent-cli update claude`, or `ghostex shown-command open
+agentSystemUpdate:claude,codex`. These agents have no Update automatically.
 
 To stop needing the password, press **Switch, no more passwords** on the
 agent's card in Settings > Updates or Settings > Agents. After you confirm,

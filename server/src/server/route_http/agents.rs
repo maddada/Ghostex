@@ -121,7 +121,7 @@ pub(super) async fn route_agents_http(
             }
         }
         "/api/agentCliMaintenance" => {
-            agent_cli_http::handle(&state, endpoint.path, request_id, &body_json).await
+            agent_cli_http::handle(&state, endpoint.path, request_id, body_json).await
         }
         "/api/managedTools" => {
             managed_tools_http::handle(&state, endpoint.path, request_id, &body_json).await

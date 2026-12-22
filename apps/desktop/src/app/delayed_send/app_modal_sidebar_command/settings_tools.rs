@@ -208,7 +208,10 @@ impl GhostexGpuiApp {
                         .and_then(serde_json::Value::as_str)
                         .map(str::to_string);
                     let args = command.get("args").filter(|args| args.is_object()).cloned();
-                    self.close_native_app_modal_from_bridge(cx);
+                    // An update that asks for the password in a popup leaves Settings as it is.
+                    if !command_id.starts_with("agentSystemUpdate:") {
+                        self.close_native_app_modal_from_bridge(cx);
+                    }
                     self.gx_store_open_shown_command_terminal(
                         machine_id,
                         command_id.to_string(),
