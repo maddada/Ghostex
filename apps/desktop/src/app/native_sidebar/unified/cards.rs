@@ -210,6 +210,16 @@ pub(super) fn repo_tile(
     }
 }
 
+/// [`repo_tile`] beside the project's name: none at all while the open Space shows its first
+/// project's icon. A slim shelf row has no name, so it keeps its tile.
+pub(super) fn named_repo_tile(
+    card: &UnifiedCard,
+    appearance: &SidebarAppearance,
+    hud: &Value,
+) -> Option<AnyElement> {
+    (!card.hide_project_icon).then(|| repo_tile(card, appearance, show_project_icons(hud), false))
+}
+
 /// Whether a card drags onto the Agents panes, as a Project sidebar row does: a session on this
 /// computer or on a connected one (CDXC:RemoteMachines 2026-11-09 in native_sidebar/sessions.rs),
 /// never a browser tab.
@@ -615,7 +625,7 @@ impl GhostexGpuiApp {
                         .h(px(CARD_PROJECT_LINE * scale))
                         .gap(px(6.0 * scale))
                         .when(!card.in_group, |line| {
-                            line.child(repo_tile(card, appearance, show_project_icons(hud), false))
+                            line.children(named_repo_tile(card, appearance, hud))
                         })
                         // CDXC:Sidebar 2026-10-30 DECISION:
                         // User: "make the pin icon not look like this, it should be the other pin icon we're using in the app already". A pinned card shows the filled pin the sidebar's Links list and account usage button use for something pinned (`pin-filled.svg`), at their 13px, not the `pin.svg` outline the user turned down before.
