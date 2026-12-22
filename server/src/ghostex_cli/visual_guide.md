@@ -466,7 +466,8 @@ a status card, or you are a coordinator, send it with
 Statuses like a to-do (its row, and its card with the details when opened)
 with a Seen button, and never pings. The detail is Markdown (text, bullets,
 links, ``` blocks), up to 4000 characters, no pictures. Otherwise answer in the
-chat, however long; a Live page is for a reader who asked for one.
+chat, however long; a Live page is for a reader who asked for one, or for a
+coordinator's long report, mockup, pictures or question.
 
 ### Writing the HTML yourself
 

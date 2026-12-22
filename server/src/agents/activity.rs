@@ -851,7 +851,7 @@ fn coordinator_session_start_context_for_key(
     let legacy_coordinator =
         coordinator && !crate::coordinators::coordinator_role_is_skill(session);
     let workspace_instructions = load_workspace_instructions(&paths);
-    let note_role = if thread {
+    let note_role = if thread && !coordinator {
         super::NoteRole::Thread
     } else {
         super::NoteRole::of_launch(coordinator)
