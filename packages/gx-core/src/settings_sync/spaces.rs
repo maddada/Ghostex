@@ -1037,7 +1037,7 @@ mod tests {
         );
 
         entries.extend([entry(&key, json!("firstProject:color"))]);
-        let applied = apply_spaces_entries(&entries, local(&before)).spaces;
+        let applied = apply_spaces_entries(&entries, local(&before), &BTreeSet::new()).spaces;
         assert_eq!(
             applied["spaces"]["work"]["iconSource"],
             json!("firstProject:color")
@@ -1050,7 +1050,7 @@ mod tests {
         let edits = derive_spaces_edits(local(&back), Some(local(&applied)), &entries);
         assert_eq!(edits, vec![(key.clone(), Some(json!("")))]);
         entries.extend([entry(&key, json!(""))]);
-        let applied = apply_spaces_entries(&entries, local(&chosen)).spaces;
+        let applied = apply_spaces_entries(&entries, local(&chosen), &BTreeSet::new()).spaces;
         assert_eq!(applied["spaces"]["work"]["iconSource"], Value::Null);
     }
 }
