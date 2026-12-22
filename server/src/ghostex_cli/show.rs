@@ -665,9 +665,18 @@ fn remote_page(flags: &Flags, computer: &str, file: &str) -> CliResult<ShowPage>
         .and_then(Value::as_str)
         .filter(|html| !html.trim().is_empty())
         .ok_or_else(|| CliError::Other(format!("{computer} sent no page for {file}.")))?;
+    let (html, missing) = crate::visual_pages::carry_videos(html.to_string(), |params| {
+        request_gxserver_rpc(
+            &target,
+            crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT,
+            &params,
+            flags,
+        )
+        .ok()
+    });
     Ok(ShowPage {
         path,
-        html: html.to_string(),
+        html,
         title: answer
             .get("title")
             .and_then(Value::as_str)
@@ -692,7 +701,10 @@ fn remote_page(flags: &Flags, computer: &str, file: &str) -> CliResult<ShowPage>
                     .collect()
             })
             .unwrap_or_default(),
-        videos: Vec::new(),
+        videos: missing
+            .into_iter()
+            .map(|line| format!("Video: {line}"))
+            .collect(),
     })
 }
 

@@ -75,9 +75,26 @@
       current = 0,
       rect = '',
       pulse = 0;
+    // Every copy of the recording this viewer can try, best first. A phone starts with H.264, which
+    // it decodes in hardware; VP9 at 1440p60 is software on many phones.
+    const phone = host() === 3 || /Android|iPhone|iPad/.test(navigator.userAgent);
+    const copies = [];
+    const add = (address) => address && !copies.includes(address) && copies.push(address);
+    const noAvc = !video.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"');
+    if (noAvc) add(video.dataset.gxWebm);
+    else if (phone) add(video.dataset.gxH264);
+    if (video.getAttribute('src')) add(src);
+    else
+      for (const source of video.querySelectorAll('source[src]'))
+        if (!source.type || video.canPlayType(source.type)) add(source.getAttribute('src'));
+    add(video.dataset.gxWebm);
+    add(video.dataset.gxH264);
+    add(src);
+    let copy = 0;
     const isLocal = url && url.origin === new URL(location.href).origin;
     function send(action, extra) {
       const data = { type: 'liveVideo', path: location.pathname, id, action, url: url?.href, ...extra };
+      if (host() === 3 && copies.length) data.url = absolute(copies[0])?.href;
       if (desktop()) window.__gxVideoSend(JSON.stringify(data));
       else if (!shared() && host() === 3) window.__gxPhoneVideo(data);
     }
@@ -123,7 +140,13 @@
           button('Retry' + (current ? ' at ' + duration(current).slice(3) : ''), start, '', 'start'),
           button('More ways to watch', () => choices(true)),
         ]);
-      } else choices(false);
+      } else if (copy + 1 < copies.length) {
+        copy += 1;
+        start();
+      } else {
+        copy = 0;
+        choices(false);
+      }
     }
     function choices(fromMenu) {
       if (!url || shared() || !host()) {
@@ -146,6 +169,8 @@
       );
       show('options', fromMenu ? 'More ways to watch' : 'Can’t play here', [browser, player]);
       if (fromMenu) overlay.append(button('Back to video', ready, 'gx-v-back'));
+      // A link that was down when the video was asked for reads as a video that can't play.
+      else if (host() === 3) overlay.append(button('Try again', start, 'gx-v-back', 'start'));
     }
     function confirm(bytes) {
       if (state !== 'checking') return;
@@ -191,24 +216,24 @@
     function start() {
       if (native && native !== api) native.ready();
       show('playing');
-      const avc = !video.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"');
-      if (avc && video.dataset.gxWebm) {
-        video.src = video.dataset.gxWebm;
-      } else if (
+      if (
         host() === 2 &&
         !shared() &&
         url &&
-        avc &&
+        noAvc &&
+        !video.dataset.gxWebm &&
         (video.dataset.gxAvc || video.dataset.gxNative || /\.(mp4|mov|m4v)$/i.test(url.pathname))
       ) {
         return systemVideo();
       }
-      if (video.error) video.load();
+      if (video.getAttribute('src') !== copies[copy]) video.src = copies[copy];
+      else if (video.error) video.load();
       if (current) video.currentTime = current;
       const attempt = ++last;
       video.play().catch((e) => {
         if (state !== 'playing' || last !== attempt || e.name === 'AbortError') return;
-        mediaFailure();
+        if (e.name === 'NotAllowedError') ready();
+        else mediaFailure();
       });
     }
     const api = {
@@ -233,10 +258,12 @@
     video.addEventListener('loadedmetadata', () => {
       if (video.videoWidth && video.videoHeight) frame.style.aspectRatio = video.videoWidth + '/' + video.videoHeight;
     });
-    const failed = () =>
+    const failed = () => {
+      const attempt = last;
       setTimeout(() => {
-        if (native !== api && (video.error || video.networkState === 3)) mediaFailure();
+        if (attempt === last && native !== api && (video.error || video.networkState === 3)) mediaFailure();
       }, 50);
+    };
     video.addEventListener('error', failed, true);
     video.addEventListener('play', () => {
       if (!video.paused) show('playing');
