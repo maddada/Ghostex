@@ -80,8 +80,9 @@ the paint-over settles it:
   `src/video.rs`), the next frame waits for 1/N of a second, and such a frame may use the bits of the
   frames it stands for (its VBV cap times `fps / N`). Typing and small changes still go out at once.
 - `--roomy-motion-framerate=N` (default: the same as `--motion-framerate`) is the limit while the
-  connection has room to spare: the bitrate target has climbed past 10 Mbit/s and nothing was
-  congested for two seconds (`RateCtl::roomy` in `src/video.rs`).
+  connection has room to spare: the bitrate target has climbed past 10 Mbit/s, or 60 frames of the
+  size the last big ones had fit under it, and nothing was congested for two seconds
+  (`RateCtl::roomy` in `src/video.rs`).
 - `--preset=screen` in `src/x264_shim.c`: `ultrafast` plus CABAC, one subpixel step, small intra
   blocks and the 8x8 transform. Close to `superfast` on scrolled text in about half the time.
 - `--encoder-threads` defaults to at most eight threads instead of four.

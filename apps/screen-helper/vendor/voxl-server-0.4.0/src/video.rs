@@ -48,6 +48,8 @@ struct Job {
     /// How many frame intervals this frame stands for: a big-motion frame held back to the motion
     /// frame rate gets the bits of the frames it replaces.
     span: u32,
+    /// Big areas moved.
+    big: bool,
     idx: usize,
     force_idr: bool,
     paintover: bool,
@@ -375,14 +377,20 @@ impl RateCtl {
         }
     }
 
-    /// Ghostex: whether the connection has shown it carries enough for 60 moving frames a second
-    /// to look as good as 30. Measured on fast scrolled 4K text with the `screen` preset: 60
-    /// frames match what `superfast` gave at 30 from a target of about 8 Mbit/s and beat it
-    /// above. A session starts at `START_KBPS`, so it has to climb once first, and any
-    /// congestion ends it for two seconds.
-    fn roomy(&mut self) -> bool {
+    /// Ghostex: whether the connection carries enough for 60 moving frames a second to look as
+    /// good as 30. Either the target says so: measured on fast scrolled 4K text with the `screen`
+    /// preset, 60 frames match what `superfast` gave at 30 from about 8 Mbit/s and beat it above.
+    /// Or the picture is easy: frames of the size the last big ones had (`frame_bits`) fit under
+    /// the target 60 times a second. The target climbs only while the content presses against it,
+    /// so an easy page would otherwise stay at 30 on the fastest connection. Any congestion ends
+    /// it for two seconds.
+    fn roomy(&mut self, frame_bits: u64) -> bool {
         let enough = if self.roomy { START_KBPS } else { ROOMY_KBPS };
-        self.roomy = self.target >= enough && self.last_dec.elapsed() >= Duration::from_secs(2);
+        // Frames get smaller at 60 a second, as less moves between them, so this does not flip
+        // back and forth.
+        let easy = frame_bits as f64 * 60.0 / 1000.0 <= self.target;
+        self.roomy =
+            (easy || self.target >= enough) && self.last_dec.elapsed() >= Duration::from_secs(2);
         self.roomy
     }
 
@@ -697,7 +705,7 @@ fn capture_loop(
         // Ghostex: while big areas keep changing, fewer frames with more bits each: text stays
         // readable as it scrolls, where 60 starved frames a second turned it into blocks.
         // With room to spare those bits are there anyway, so the higher limit applies.
-        let motion_fps = if rc.roomy() {
+        let motion_fps = if rc.roomy(hub.stats.big_frame_bits.load(Ordering::Relaxed)) {
             ROOMY_MOTION_FPS.load(Ordering::Relaxed)
         } else {
             MOTION_FPS.load(Ordering::Relaxed)
@@ -880,6 +888,7 @@ fn capture_loop(
             .send(Job {
                 buf,
                 span,
+                big: last_big,
                 idx,
                 force_idr: want_key,
                 paintover,
@@ -1381,6 +1390,11 @@ fn encode_loop(
         hub.stats.encode_us.fetch_add(enc_us, Ordering::Relaxed);
         hub.stats.encoded.fetch_add(1, Ordering::Relaxed);
         hub.stats.bytes.fetch_add(total as u64, Ordering::Relaxed);
+        if job.big && !all_key {
+            let before = hub.stats.big_frame_bits.load(Ordering::Relaxed);
+            let bits = (before + total as u64 * 8) / 2;
+            hub.stats.big_frame_bits.store(bits, Ordering::Relaxed);
+        }
         if all_key {
             hub.stats.keyframes.fetch_add(1, Ordering::Relaxed);
         }
