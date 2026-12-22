@@ -190,7 +190,12 @@ pub(crate) struct PendingCrash {
 /// call it off the main thread.
 pub(crate) fn collect_pending() -> Option<PendingCrash> {
     pick_up_native_crashes();
-    let pending = record::pending();
+    let now = record::now_ms();
+    let mut pending = record::pending();
+    // Also covers a crash saved by an earlier open and never answered.
+    pending.retain(|(_, record)| {
+        record.kind != CrashKind::Native || !native::too_old_to_offer(record.at_ms, now)
+    });
     let (_, newest) = pending.first()?.clone();
     let fingerprint = newest.fingerprint();
     if record::sent_issue(&fingerprint).is_some() {
@@ -234,6 +239,9 @@ fn pick_up_native_crashes() {
         let Some(crash) = native::read_crash_file(&path, written) else {
             continue;
         };
+        if native::too_old_to_offer(crash.at_ms, now) {
+            continue;
+        }
         // The abort after a recorded panic or exception is that same crash.
         let follows_recorded = known.iter().any(|recorded| {
             crash.at_ms >= *recorded && crash.at_ms - recorded <= native::SAME_CRASH_WINDOW_MS
