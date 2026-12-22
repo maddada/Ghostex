@@ -36,6 +36,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const CARD_WIDTH: f32 = 304.0;
+/// Numbers each Fetch latest models read (`OpenPicker::refreshing`).
+static NEXT_REFRESH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 const FLYOUT_WIDTH: f32 = 232.0;
 const FLYOUT_GAP: f32 = 4.0;
 const WINDOW_MARGIN: f32 = 8.0;
@@ -94,8 +96,9 @@ struct OpenPicker {
     scroll: ScrollHandle,
     /// Where the side list was last drawn, outside the card's own bounds.
     flyout_frame: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The agent whose list Fetch latest models is reading again.
-    refreshing: Option<String>,
+    /// The Fetch latest models read in flight, by its number ([`NEXT_REFRESH`]), so a read started
+    /// on an earlier card that answers late leaves this card's spinner alone.
+    refreshing: Option<u64>,
     _search_subscription: Subscription,
 }
 
@@ -367,7 +370,8 @@ impl ModelPickerField {
         if picker.refreshing.is_some() {
             return;
         }
-        picker.refreshing = Some(agent.clone());
+        let request = NEXT_REFRESH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        picker.refreshing = Some(request);
         cx.notify();
         let this = cx.weak_entity();
         store_machine_gxserver_rpc(
@@ -381,6 +385,9 @@ impl ModelPickerField {
                     let Some(picker) = page.open.as_mut() else {
                         return;
                     };
+                    if picker.refreshing != Some(request) {
+                        return;
+                    }
                     picker.refreshing = None;
                     page.refresh(cx);
                     cx.notify();
