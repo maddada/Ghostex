@@ -578,9 +578,6 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
     if let Some(wait) = result.answers_wait_for_idle {
         state.core.answers_wait_for_idle = wait;
     }
-    if let Some(all_efforts) = result.all_orchestrator_efforts {
-        state.core.all_orchestrator_efforts_enabled = all_efforts;
-    }
     if let Some(varied) = result.varied_working_words {
         state.core.varied_working_words = varied;
     }

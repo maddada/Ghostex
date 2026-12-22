@@ -17,7 +17,8 @@ use super::icon;
 use super::row::{CONTROL_HEIGHT, settings_icon};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::window::native_modal_kit::{
-    MODAL_RADIUS_CONTROL, SideListPlace, capture_child_bounds, hsla, side_list_place,
+    MODAL_RADIUS_CONTROL, SideListPlace, capture_child_bounds, hsla, side_list_choice_spoken,
+    side_list_choice_words, side_list_divider, side_list_intro, side_list_place,
 };
 use ghostex_gx_chat_core::menus::picker::model_menu::MODEL_MENU_FAVORITES_TAB;
 use gpui::prelude::FluentBuilder as _;
@@ -1485,7 +1486,8 @@ impl ModelPickerField {
             .bg(tones.surface)
             .shadow_lg()
             .text_size(px(12.5))
-            .text_color(tones.text);
+            .text_color(tones.text)
+            .children(side_list_intro(setting, tones.muted, 1.0).map(|intro| intro.pt(px(6.0))));
         for (index, choice) in setting["choices"]
             .as_array()
             .into_iter()
@@ -1494,36 +1496,45 @@ impl ModelPickerField {
         {
             let selected = choice["selected"] == true;
             let value = choice["value"].as_str().unwrap_or_default().to_owned();
-            let label = choice["label"].as_str().unwrap_or_default().to_owned();
             let hover = tones.ink(0.05);
             let id = id.clone();
-            list = list.child(
-                div()
-                    .id(("model-picker-choice", index))
-                    .role(gpui::Role::MenuItemRadio)
-                    .aria_label(label.clone())
-                    .h(px(28.0))
-                    .px(px(8.0))
-                    .rounded(px(ITEM_RADIUS))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .cursor_pointer()
-                    .when(selected, |row| row.bg(tones.ink(0.11)))
-                    .when(!selected, |row| row.hover(move |style| style.bg(hover)))
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        page.pick(json!({ "trait": { "id": id, "value": value } }), false, cx)
-                    }))
-                    .child(div().flex_1().min_w_0().truncate().child(label))
-                    .when(selected, |row| {
-                        row.child(
-                            svg()
-                                .path("titlebar/check.svg")
-                                .size(px(13.0))
-                                .text_color(tones.muted),
-                        )
-                    }),
-            );
+            list = list
+                .children(side_list_divider(choice, tones.ink(0.1), 1.0))
+                .child(
+                    div()
+                        .id(("model-picker-choice", index))
+                        .role(gpui::Role::MenuItemRadio)
+                        .aria_label(side_list_choice_spoken(choice))
+                        .min_h(px(28.0))
+                        .when(choice["description"].is_string(), |row| row.py(px(5.0)))
+                        .px(px(8.0))
+                        .rounded(px(ITEM_RADIUS))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .cursor_pointer()
+                        .when(selected, |row| row.bg(tones.ink(0.11)))
+                        .when(!selected, |row| row.hover(move |style| style.bg(hover)))
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            page.pick(json!({ "trait": { "id": id, "value": value } }), false, cx)
+                        }))
+                        .child(side_list_choice_words(
+                            index,
+                            choice,
+                            tones.muted,
+                            tones.ink(0.08),
+                            1.0,
+                        ))
+                        .when(selected, |row| {
+                            row.child(
+                                svg()
+                                    .path("titlebar/check.svg")
+                                    .flex_shrink_0()
+                                    .size(px(13.0))
+                                    .text_color(tones.muted),
+                            )
+                        }),
+                );
         }
         list.into_any_element()
     }
