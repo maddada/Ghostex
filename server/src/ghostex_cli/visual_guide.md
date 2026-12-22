@@ -773,6 +773,8 @@ works.
    Prefer WebM (VP9 and Opus) for older viewers. Keep the original file beside
    the HTML or use a direct HTTPS media URL. Ghostex stores local recordings
    separately and can make a WebM alternative for MP4 clips up to two minutes.
+   A video may offer several `<source>` files: the player uses one the reader's
+   device can play (H.264 first on phones) and tries the others if it fails.
    Web videos load from their host on Play. Avoid private URLs and filenames
    in labels. Share the Live page link so recipients can stream its recordings.
 2. The page runs in a sandbox with no origin of its own: `localStorage`,

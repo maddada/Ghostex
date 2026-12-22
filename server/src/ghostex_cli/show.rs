@@ -543,10 +543,10 @@ fn repairs_note(repairs: &[String]) -> String {
     note
 }
 
-/// What the publishing agent is told when a video or audio on its page is a format Ghostex's page
-/// viewer can't play (visual_page_media.rs). A warning: the page is published.
+/// What the publishing agent is told when a video or audio on its page is a format some page
+/// viewers can't play (visual_page_media.rs). A warning: the page is published.
 fn media_note(findings: &[String]) -> String {
-    let mut note = "Video and audio: the page is published, but the reader sees a blank video where it has one of these. Put WebM (VP9 or AV1, Opus sound) in its place, then run ghostex show again and reply with the new block.".to_string();
+    let mut note = "Video and audio: the page is published, but some viewers can’t play one of these. To reach them too, add a WebM (VP9 or AV1, Opus sound) `<source>` beside it, then run ghostex show again and reply with the new block.".to_string();
     for finding in findings {
         note.push_str("\n- ");
         note.push_str(finding);
