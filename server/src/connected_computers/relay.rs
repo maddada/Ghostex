@@ -308,7 +308,11 @@ pub(crate) async fn relay(
         return call.refuse(
             StatusCode::FORBIDDEN,
             "agentAccessOff",
-            "Agent access is off for that computer in Settings › Devices.".into(),
+            if super::mesh::checking(server_id) && !super::mesh::off(server_id) {
+                super::mesh::CHECKING.into()
+            } else {
+                "Agent access is off for that computer in Settings › Devices.".into()
+            },
         );
     }
     if pair.is_some() && direct.is_none() && !super::pairs::allowed(forwarded) {

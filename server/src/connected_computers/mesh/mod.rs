@@ -17,7 +17,8 @@ mod sync;
 mod tests;
 
 pub(super) use links::{
-    accepts_source, authorizes, is_mesh_link, list, lookup, off, send, usable_link,
+    accepts_source, authorizes, checking, is_mesh_link, list, lookup, off, send, shut_out,
+    usable_link, CHECKING,
 };
 pub(crate) use manage::manage;
 pub(super) use sync::answer;
@@ -391,7 +392,10 @@ impl State {
     /// Whether `server_id` was let in when this computer last looked, and may have been removed
     /// since: until that is checked, its older links stay shut as well.
     fn waits_for_check(&self, server_id: &str) -> bool {
-        !self.checked_lately() && self.called(server_id).any(|m| self.allowed(m).is_ok())
+        let me = self.saved.joined.as_ref().and_then(Joined::listed);
+        me.is_some_and(|me| me.access == Access::On)
+            && !self.checked_lately()
+            && self.called(server_id).any(|m| m.access == Access::On)
     }
 
     fn all_off(&self) -> BTreeSet<String> {
@@ -552,5 +556,6 @@ pub(super) fn block_here(server_id: &str) {
 #[cfg(test)]
 pub(crate) fn reset_for_tests() {
     *mesh() = None;
+    sync::no_beat_for_tests();
     BROKEN.store(false, Ordering::SeqCst);
 }

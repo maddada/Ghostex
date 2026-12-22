@@ -39,11 +39,24 @@ pub(in crate::connected_computers) fn list() -> Vec<ConnectedComputer> {
 /// Whether the mesh forbids agents between here and `server_id` on every link, older ones too.
 /// Takes the mesh's lock, so ask before taking the pairs' or the registry's.
 pub(in crate::connected_computers) fn off(server_id: &str) -> bool {
-    BROKEN.load(Ordering::SeqCst)
-        || mesh()
-            .as_ref()
-            .is_some_and(|state| state.is_off(server_id) || state.waits_for_check(server_id))
+    BROKEN.load(Ordering::SeqCst) || mesh().as_ref().is_some_and(|state| state.is_off(server_id))
 }
+
+/// Whether agents on `server_id` are refused here on every link: when it is [`off`], and until this
+/// computer has checked, after a start or sleep, that it is still in. The check says nothing about
+/// a switch, so what waits to go out (held messages) keeps waiting and isn't given back.
+pub(in crate::connected_computers) fn shut_out(server_id: &str) -> bool {
+    off(server_id) || checking(server_id)
+}
+
+pub(in crate::connected_computers) fn checking(server_id: &str) -> bool {
+    mesh()
+        .as_ref()
+        .is_some_and(|state| state.waits_for_check(server_id))
+}
+
+pub(in crate::connected_computers) const CHECKING: &str =
+    "This computer just started or woke up and is checking the mesh. Try again in a few seconds.";
 
 pub(in crate::connected_computers) fn usable_link(server_id: &str) -> bool {
     mesh()
@@ -93,9 +106,7 @@ fn refusal(closed: Closed) -> &'static str {
         Closed::Unsure => {
             "Some computers in your mesh don't look right. Open Settings › Devices and remove the ones you don't know."
         }
-        Closed::Checking => {
-            "This computer just started or woke up and is checking the mesh. Try again in a few seconds."
-        }
+        Closed::Checking => CHECKING,
     }
 }
 

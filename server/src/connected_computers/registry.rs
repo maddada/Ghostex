@@ -676,7 +676,7 @@ pub(crate) fn authorize_peer_token(provided: &str) -> Option<PeerAuthorization> 
     })?;
     drop(registry);
     Some(
-        if enabled && !super::pairs::off(&server_id) && !super::mesh::off(&server_id) {
+        if enabled && !super::pairs::off(&server_id) && !super::mesh::shut_out(&server_id) {
             PeerAuthorization::Allowed { server_id, name }
         } else {
             PeerAuthorization::AccessOff { name }

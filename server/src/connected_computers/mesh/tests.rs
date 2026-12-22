@@ -204,18 +204,18 @@ fn a_short_sleep_counts_too() {
     // Shut before the beat notices, and until a new round has ended.
     sync::beat_after_sleep_for_tests(30);
     assert_eq!(usable(), Some(Closed::Checking));
-    assert!(off("S2"), "older links wait for the check too");
+    assert!(shut_out("S2"), "older links wait for the check too");
+    assert!(!off("S2"), "and nothing says its switch is off");
     sync::beat_for_tests();
     assert_eq!(usable(), Some(Closed::Checking));
     mesh().as_mut().unwrap().checked_ms = Some(now_ms());
     assert_eq!(usable(), None);
-    assert!(!off("S2"));
-    sync::no_beat_for_tests();
+    assert!(!shut_out("S2"));
     // A switch nobody touched says nothing about older links.
     let mut f = fixture([ON, NEVER, ON]);
     f.state.checked_ms = None;
     *mesh() = Some(f.state);
-    assert!(!off("S2") && off("S3"));
+    assert!(!shut_out("S2") && shut_out("S3"));
 }
 
 #[test]

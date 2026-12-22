@@ -205,6 +205,10 @@ pub(super) fn round() -> bool {
             state.save();
         }
     }
+    if !all_asked {
+        // Nothing counts until threads can be started again. Don't keep trying without a pause.
+        std::thread::sleep(Duration::from_secs(5));
+    }
     answered
 }
 

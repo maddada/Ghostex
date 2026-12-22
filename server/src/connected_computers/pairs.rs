@@ -1591,7 +1591,7 @@ pub(super) fn authorize(token: &str) -> Option<registry::PeerAuthorization> {
             name,
         });
     }
-    if super::mesh::off(&ticket.server) {
+    if super::mesh::shut_out(&ticket.server) {
         return None;
     }
     let guard = node();
@@ -1675,7 +1675,7 @@ impl Handler for Incoming {
         // The mesh's no covers older links as well. Asked without the pairs' lock.
         if let Permit::Endpoint { me, enabled, .. } = &mut permit {
             let peer = pair.ends.iter().find(|e| *e != &me.public)?;
-            *enabled = *enabled && !super::mesh::off(&peer.server_id);
+            *enabled = *enabled && !super::mesh::shut_out(&peer.server_id);
         }
         Some((pair, permit))
     }
@@ -1725,7 +1725,7 @@ impl Handler for Incoming {
         let call: Call = serde_json::from_slice(&request)?;
         let permitted = if super::mesh::is_mesh_link(id) {
             super::mesh::authorizes(id, sender).is_some()
-        } else if super::mesh::off(sender) {
+        } else if super::mesh::shut_out(sender) {
             false
         } else {
             let guard = node();
