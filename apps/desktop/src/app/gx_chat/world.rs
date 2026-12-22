@@ -772,8 +772,9 @@ fn settings_moved(
             .offer_compact_before_sending
             .is_some_and(|offer| Some(offer) != state.core.offer_compact_before_sending)
         || settings
-            .compact_chats_above
-            .is_some_and(|above| Some(above) != state.core.compact_chats_above)
+            .compact_before_sending_above
+            .as_ref()
+            .is_some_and(|above| state.core.compact_before_sending_above.as_ref() != Some(above))
         || settings
             .compact_before_sending_choice
             .as_ref()

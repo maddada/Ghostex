@@ -58,6 +58,11 @@ const FOLLOW_NEW_MODEL_VERSIONS: &str = "agentModelsFollowNewest";
 /// The size at and above which a chat counts as long, for every agent
 /// (server/src/agents/idle_compaction.rs).
 const COMPACT_CHATS_ABOVE: &str = super::idle_compaction::SHARED_COMPACT_ABOVE;
+/// When the card before sending asks (CDXC:SessionChat 2026-12-22 DECISION in
+/// packages/settings-catalog/src/pages/agents.rs), and the switch behind its Never.
+const COMPACT_BEFORE_SENDING_ABOVE: &str = "compactBeforeSendingAbove";
+const OFFER_COMPACT_BEFORE_SENDING: &str = "offerCompactBeforeSending";
+const NEVER: &str = "never";
 /// A shadcn `Select` with this many items becomes the searchable dropdown.
 const SEARCHABLE_SELECT_ITEMS: usize = 8;
 
@@ -307,7 +312,7 @@ impl AgentsTab {
                 COMPACT_CHATS_ABOVE,
                 RowSpec::new("Compact chats above")
                     .description(
-                        "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex offers to compact before sending or compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
+                        "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
                     )
                     .keyed(&values, COMPACT_CHATS_ABOVE),
                 Some(reset_key::<Self>(COMPACT_CHATS_ABOVE)),
@@ -321,10 +326,56 @@ impl AgentsTab {
                 cx,
             ));
         }
+        if should_show_setting(&section, COMPACT_BEFORE_SENDING_ABOVE, self.row_tier) {
+            let mut options = settings_catalog()
+                .options(module::SETTINGS, "COMPACT_BEFORE_SENDING_ABOVE_OPTIONS");
+            options.push(SettingOption {
+                label: "Never".to_string(),
+                value: NEVER.to_string(),
+            });
+            let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+            let current = if values.bool(OFFER_COMPACT_BEFORE_SENDING) {
+                values.choice(COMPACT_BEFORE_SENDING_ABOVE, &allowed)
+            } else {
+                NEVER.to_string()
+            };
+            rows.push(select_field(
+                self,
+                p,
+                COMPACT_BEFORE_SENDING_ABOVE,
+                RowSpec::new("Offer to compact before sending")
+                    .description(
+                        "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic asks at 80% of the size each agent compacts at by itself: about 294K tokens for Claude with a 1M window, 196K for Codex with 272K. Or pick a size, or Never.",
+                    )
+                    .modified(current != default_text(COMPACT_BEFORE_SENDING_ABOVE)),
+                Some(Rc::new(|page: &mut Self, _window, cx| {
+                    let default = default_text(COMPACT_BEFORE_SENDING_ABOVE);
+                    page.save_compact_before_sending(&default, cx)
+                })),
+                &options,
+                &current,
+                None,
+                |page: &mut Self, value, _window, cx| page.save_compact_before_sending(&value, cx),
+                window,
+                cx,
+            ));
+        }
         if rows.is_empty() {
             return None;
         }
         settings_section(p, "Defaults", None, None, rows)
+    }
+
+    /// Saves the row's pick: Never turns the offer off and keeps the size; the rest turn it on.
+    fn save_compact_before_sending(&self, pick: &str, cx: &mut Context<Self>) {
+        let mut patch = serde_json::Map::new();
+        patch.insert(OFFER_COMPACT_BEFORE_SENDING.into(), json!(pick != NEVER));
+        if pick != NEVER {
+            patch.insert(COMPACT_BEFORE_SENDING_ABOVE.into(), json!(pick));
+        }
+        self.store.update(cx, |store, cx| {
+            store.apply_patch(patch, "settings:control", cx)
+        });
     }
 
     /// The Home folder card: where Main Hub's home shows, whether New Chat asks, and the

@@ -338,6 +338,14 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             crate::composer::compact_prompt::hold(state);
             Vec::new()
         }
+        ActionKind::CompactPromptHover => {
+            crate::composer::compact_prompt::hover(
+                state,
+                context,
+                action.param("over").and_then(Value::as_bool) == Some(true),
+            );
+            Vec::new()
+        }
         ActionKind::ClearKeep => crate::composer::clear_arm::keep(state),
         ActionKind::Send | ActionKind::Queue | ActionKind::Compact => {
             // A Send or Compact while the card is open is the user's pick, kept app-wide for the

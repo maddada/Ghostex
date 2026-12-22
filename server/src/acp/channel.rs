@@ -307,7 +307,7 @@ pub(crate) async fn send(
         "images": validated_images,
         "interrupt": interrupt,
     });
-    // Background compaction may first move the chat onto its summary, which restarts the agent as
+    // Quick Compact may first move the chat onto its summary, which restarts the agent as
     // an interrupt can.
     let timeout = if interrupt || super::driver_claude::background_compaction_enabled() {
         Duration::from_secs(45)

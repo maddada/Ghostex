@@ -262,7 +262,7 @@ fn run_installed_codex(args: &[&str]) -> Option<String> {
 }
 
 /// The flags that turn on Codex's own background compaction (`async_compaction`) for a Native
-/// Codex chat while Background compaction is on, or none when the installed Codex lacks it.
+/// Codex chat where the user turned Quick Compact on, or none when the installed Codex lacks it.
 ///
 /// CDXC:AgentProviders 2026-12-17 WHY: Codex writes its summary beside the turn by itself once a
 /// thread passes `model_async_compact_threshold_percent` of its compaction point (65 by default)

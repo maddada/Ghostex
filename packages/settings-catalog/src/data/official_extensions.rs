@@ -604,16 +604,16 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Floating Capture")),
         ("settingKeys", J::Arr(&[J::Str("ghostexCapture"), J::Str("ghostexCaptureSwitchToSession")])),
     ]),
-    // CDXC:AgentProviders 2026-12-17 DECISION: User (Q1826, "Faster compactions: options"): T3 Code's background compaction comes to Ghostex behind an Experimental switch, off for one update, then on for everyone. Native Claude and Codex chats prepare their summary beside the chat and switch to it when they would compact, so the wait mostly disappears (server/src/acp/driver_claude_background_compaction.rs, where the full decision is). A key that enables (`backgroundCompactionEnabled`, default false), so a settings file from before it reads off.
+    // CDXC:AgentProviders 2026-12-22 DECISION: User: "we need to please test background compaction and make sure it's good for claude then we use that. Let's call it Quick Compact pls". Tested on real Claude Code 2.1.354: the next message starts in about 3 seconds instead of 14, with the same facts kept, and the summary reads the chat from the prompt cache. So it is named Quick Compact and on by default, which is what Q1826 of 2026-12-17 planned after one update ("off for one update, then on for everyone"). Claude only: Codex keeps its own version off itself ("under development"), and the user asked to do what Codex does, so a Codex chat takes it only where the user saved this switch on (server/src/acp/driver_codex.rs). The key keeps its old name, `backgroundCompactionEnabled`; a saved off stays off.
     J::Obj(&[
-        ("description", J::Str("Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed.")),
+        ("description", J::Str("Claude chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("backgroundCompaction")),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("backgroundCompactionEnabled")),
         ("settingsKeyEnables", J::Bool(true)),
         ("appWide", J::Bool(true)),
-        ("title", J::Str("Background compaction")),
+        ("title", J::Str("Quick Compact")),
     ]),
     J::Obj(&[
         ("description", J::Str("Automations that belong to no project, in Automate's All Automations board. While this is off the board shows that it is coming soon.")),

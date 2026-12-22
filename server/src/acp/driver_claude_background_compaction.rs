@@ -1,5 +1,6 @@
-//! Background compaction for a Native Claude chat: the summary is written on a copy of the chat
-//! while the chat goes on, and the chat moves onto the copy at the moment it would compact.
+//! Quick Compact (background compaction in the code) for a Native Claude chat: the summary is
+//! written on a copy of the chat while the chat goes on, and the chat moves onto the copy at the
+//! moment it would compact.
 //!
 //! CDXC:AgentProviders 2026-12-17 DECISION:
 //! User, from the "Faster compactions: options" page (Q1826 "Port it, Experimental switch first",
@@ -15,13 +16,13 @@
 //! size now), or at once for a bare /compact: it stops Claude, adds the rows written since the cut
 //! to the copy word for word, and resumes the copy. Anything unexpected (a rewind, another model,
 //! a compaction since, a copy that would not fit, a row it does not understand) drops the copy
-//! and the chat compacts the normal way. Off unless Background compaction is on in Settings >
-//! Extensions > Experimental (`backgroundCompactionEnabled`), and never when the account's own
-//! Claude settings say `precomputeCompactionEnabled: false`. Each summary counts toward usage,
-//! even one that is never used.
+//! and the chat compacts the normal way. Never when the account's own Claude settings say
+//! `precomputeCompactionEnabled: false`. Each summary counts toward usage, even one that is never
+//! used. Named Quick Compact and on by default since 2026-12-22 (Settings > Extensions > Beta,
+//! `backgroundCompactionEnabled`; the user's words are in official_extensions.rs below).
 //! SEE-ALSO: server/src/acp/claude_prepared_compaction.rs (the transcript rules, ported from T3
-//! Code, MIT), server/src/acp/driver_codex.rs (Codex's own background compaction under the same
-//! switch), packages/settings-catalog/src/data/official_extensions.rs (the switch).
+//! Code, MIT), server/src/acp/driver_codex.rs (Codex's own background compaction, only where the
+//! user saved the switch on), packages/settings-catalog/src/data/official_extensions.rs (the switch).
 
 use std::fs;
 
@@ -65,11 +66,24 @@ pub(super) struct PreparedCopy {
     tokens_at_cut: u64,
 }
 
-/// Whether Background compaction is on in Settings > Extensions > Experimental.
+fn read_settings() -> Option<Value> {
+    crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None))
+}
+
+/// Whether Quick Compact is on (Settings > Extensions > Beta), as it is by default.
 pub(crate) fn enabled() -> bool {
-    let settings =
-        crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None));
-    ghostex_settings_catalog::built_in_extensions::enabled_in_value(settings.as_ref(), FEATURE)
+    ghostex_settings_catalog::built_in_extensions::enabled_in_value(
+        read_settings().as_ref(),
+        FEATURE,
+    )
+}
+
+/// Whether the settings file itself says on, rather than the default.
+pub(crate) fn saved_on() -> bool {
+    enabled()
+        && read_settings().is_some_and(|settings| {
+            settings.get("backgroundCompactionEnabled") == Some(&Value::Bool(true))
+        })
 }
 
 /// Whether the account's own Claude settings turn background summaries off
@@ -248,7 +262,7 @@ pub(super) fn start_watcher(watcher: Watcher) {
                 }
                 Ok(None) => {}
                 Err(err) => {
-                    println!("\r\n[Claude Native] Background compaction skipped: {err}");
+                    println!("\r\n[Claude Native] Quick Compact skipped: {err}");
                 }
             }
             s.background.preparing = false;

@@ -3678,7 +3678,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             }
         }
     }
-    if super::driver_claude::background_compaction_enabled() {
+    if super::driver_claude::background_compaction_saved_on() {
         let codex_home = acp_envs
             .iter()
             .find(|(k, _)| k == "CODEX_HOME")

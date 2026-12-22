@@ -54,7 +54,13 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         }],
         ActionKind::OpenAgentSettings => vec![Effect::HostAction {
             action: "openSettingsPage".to_string(),
-            params: Box::new(serde_json::json!({ "page": "agents" })),
+            // `search` names one row to open the page on (the compact card's Settings).
+            params: Box::new(
+                match action.param("search").and_then(serde_json::Value::as_str) {
+                    Some(search) => serde_json::json!({ "page": "agents", "search": search }),
+                    None => serde_json::json!({ "page": "agents" }),
+                },
+            ),
         }],
         ActionKind::SwitchToTerminal => vec![Effect::HostAction {
             action: "switchToTerminal".to_string(),
