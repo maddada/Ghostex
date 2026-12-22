@@ -360,9 +360,6 @@ pub struct ChatSettings {
     /// Global Send preference, independent of form answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_while_working: Option<bool>,
-    /// The Show all effort levels setting (`orchestratorAllEfforts`), the same way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub all_orchestrator_efforts: Option<bool>,
     /// The Varied thinking words setting (`chatVariedWorkingWords`), the same way: off, the
     /// working strip says Thinking.
     #[serde(default, skip_serializing_if = "Option::is_none")]

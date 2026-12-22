@@ -4351,7 +4351,10 @@ and a row of controls along the bottom. Use the brain to choose reasoning,
 the bolt to switch Fast mode and the map to switch Codex Plan mode. The chart
 bars appear only when you can switch context windows. When space is tight,
 the buttons keep their icons and drop the values. Hover to read a value.
-Unavailable reasoning and Fast controls stay dimmed. Grok Build's fast model (Grok 4.7
+Unavailable reasoning and Fast controls stay dimmed. For Claude models the
+reasoning list marks High as Recommended, explains Max behind an info icon, and
+sets Ultracode apart at the bottom: Claude plans and runs the workflow, for big
+coding tasks. Opus 4.6, Sonnet 4.6 and older have no Ultracode. Grok Build's fast model (Grok 4.7
 Fast) is not its own row: pick Grok 4.7 and switch Fast mode on or off. Auto, where an agent offers it,
 sits at the top of that agent's list, below any starred models. A tab with more
 than six models (OpenCode and Pi, for example) has a search field above
@@ -5850,10 +5853,8 @@ version of the Projects features in Cursor and Claude Code.
   what you want, and it starts a thread that runs that skill. `/compact`,
   `/clear` and the agent's other own commands work in its chat as usual.
   A project can have several coordinators, one per stream of work. In a
-  coordinator's chat the effort picker offers the same Low, Medium, High and XHigh only.
-  To pick from every level the agent has (Max, Ultra and the like), turn on
-  **Every effort level in coordinator pickers** (Settings > Coordinators > Playbook);
-  a coordinator works best on High or XHigh. From a terminal: `ghostex coordinator
+  coordinator's chat the effort picker offers Low to XHigh and starts on High. Max, Ultra and
+  Ultracode are dimmed there: a coordinator can't use them (its threads can). From a terminal: `ghostex coordinator
   create [--agent <id>] [--goal <text>] [--task <first request>]
   [--model <model>] [--effort <effort>]` (without `--model` or `--effort` it
   starts on the remembered model and effort).
@@ -6594,7 +6595,7 @@ version of the Projects features in Cursor and Claude Code.
   threads after Ghostex closes** (off by default: without it, the coordinator asks
   you first), **Customize coordinator**, **How coordinators
   work** (a short page about working with a coordinator, opened in your
-  browser), every effort level in pickers, how the board opens and Quiet View
+  browser), how the board opens and Quiet View
   for coordinators. Run `ghostex coordinator setup show` to see the defaults.
 - Find **Control panel** beside **Boost** in a coordinator chat or after turning
   on **Coordinator** before the first message. In a narrow chat, look for the
