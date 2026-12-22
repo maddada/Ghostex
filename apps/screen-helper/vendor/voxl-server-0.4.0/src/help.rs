@@ -42,6 +42,7 @@ Video:
                                 time on scrolled text
   --encoder                     auto (default): the graphics card where it can
                                 (Linux with an NVIDIA card), else x264;
+                                hardware: the same, on Windows too;
                                 software: always x264
   --encoder-threads             x264 sliced threads (default min(8, cores/4))
   --adaptive-threads            encode on one thread, fanning out only under

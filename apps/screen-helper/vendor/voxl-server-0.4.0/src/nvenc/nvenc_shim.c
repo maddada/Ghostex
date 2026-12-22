@@ -6,7 +6,18 @@
  * nvEncodeAPI.h is NVIDIA's MIT-licensed header (FFmpeg/nv-codec-headers n11.1.5.3, driver 470 or
  * newer).
  */
+#ifdef _WIN32
+#include <windows.h>
+#define dlopen(name, how) ((void *)LoadLibraryA(name))
+#define dlsym(library, name) ((void *)GetProcAddress((HMODULE)(library), name))
+#define dlclose(library) FreeLibrary((HMODULE)(library))
+#define CUDA_LIBRARY "nvcuda.dll"
+#define NVENC_LIBRARY "nvEncodeAPI64.dll"
+#else
 #include <dlfcn.h>
+#define CUDA_LIBRARY "libcuda.so.1"
+#define NVENC_LIBRARY "libnvidia-encode.so.1"
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,8 +97,8 @@ void voxl_nvenc_close(voxl_nvenc_t *e) {
 
 static int start(voxl_nvenc_t *e, uint32_t fps, float crf, uint32_t max_kbps, uint32_t buf_kbit,
                  char *why, int len) {
-    e->cuda = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
-    e->nvenc = dlopen("libnvidia-encode.so.1", RTLD_NOW | RTLD_LOCAL);
+    e->cuda = dlopen(CUDA_LIBRARY, RTLD_NOW | RTLD_LOCAL);
+    e->nvenc = dlopen(NVENC_LIBRARY, RTLD_NOW | RTLD_LOCAL);
     if (!e->cuda || !e->nvenc) return say(why, len, "no NVIDIA encoder on this computer", 0), -1;
     cu_init_t cu_init = (cu_init_t)dlsym(e->cuda, "cuInit");
     cu_device_get_t cu_device_get = (cu_device_get_t)dlsym(e->cuda, "cuDeviceGet");

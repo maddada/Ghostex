@@ -205,7 +205,12 @@ async fn serve(a: HashMap<String, String>) {
             .get("preset")
             .cloned()
             .unwrap_or_else(|| "ultrafast".into()),
-        hardware: a.get("encoder").map(|s| s.as_str()) != Some("software"),
+        // Ghostex: on Windows only when asked, until someone has tried it there.
+        hardware: match a.get("encoder").map(|s| s.as_str()) {
+            Some("software") => false,
+            Some("hardware") => true,
+            _ => cfg!(target_os = "linux"),
+        },
         // Sliced threads: lower latency than one, and x264's slicing overhead grows with thread
         // count, so more than four only add CPU at 2560x1600. Ghostex: at 4K eight take about 14 ms
         // a frame where four take 18 with the `screen` preset, and 60 frames leave 16.7.

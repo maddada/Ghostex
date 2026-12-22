@@ -54,7 +54,7 @@ extern "C" {
 /// programs (agents' browsers, a game) can fill its memory, and then NVENC refuses to open or stops
 /// in the middle of a share. Compressing a 4K frame takes it 10 ms at any load, x264 15 to 35 ms and
 /// more when a build has the processor busy.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod nvenc {
     use super::*;
 
@@ -122,13 +122,13 @@ mod nvenc {
 #[derive(Clone, Copy)]
 enum Backend {
     X264(*mut VoxlX264),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Nvenc(*mut nvenc::VoxlNvenc),
 }
 
 #[derive(Clone)]
 pub struct EncoderConfig {
-    /// Ghostex: use the graphics card when it can (Linux with an NVIDIA card), else x264.
+    /// Ghostex: use the graphics card when it can (an NVIDIA one on Linux or Windows), else x264.
     pub hardware: bool,
     pub width: u32,
     pub height: u32,
@@ -161,7 +161,7 @@ pub struct Planes<'a> {
 
 impl Encoder {
     pub fn new(cfg: &EncoderConfig) -> Result<Self, String> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if cfg.hardware {
             match nvenc::open(cfg) {
                 Ok(h) => {
@@ -226,7 +226,7 @@ impl Encoder {
             Backend::X264(h) => unsafe {
                 voxl_x264_set_rate_buf(h, crf, max_kbps, buf_kbit.max(1))
             },
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             Backend::Nvenc(h) => {
                 let r =
                     unsafe { nvenc::voxl_nvenc_set_rate(h, crf, max_kbps.max(1), buf_kbit.max(1)) };
@@ -254,7 +254,7 @@ impl Encoder {
         mb_info: Option<&mut [u8]>,
         out: &mut Vec<u8>,
     ) -> Result<Encoded, String> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if let Backend::Nvenc(h) = self.h {
             let mut payload: *const u8 = ptr::null();
             let mut keyframe: c_int = 0;
@@ -356,7 +356,7 @@ impl Drop for Encoder {
     fn drop(&mut self) {
         match self.h {
             Backend::X264(h) => unsafe { voxl_x264_close(h) },
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             Backend::Nvenc(h) => unsafe { nvenc::voxl_nvenc_close(h) },
         }
     }
