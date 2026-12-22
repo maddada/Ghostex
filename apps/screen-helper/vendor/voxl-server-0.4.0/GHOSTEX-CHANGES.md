@@ -21,6 +21,14 @@ stream (level 5.2), which many phones decode slowly or refuse. The same option n
 
 - `build.rs`: clears `OPUS_NO_PKG_CONFIG` before probing Opus. The Ghostex repository's `.cargo/config.toml` sets it for another crate (audiopus_sys), and cargo passes it to this build script too, where it made the pkg-config lookup of Opus abort.
 
+- `src/linux/portal.rs`, `src/linux/pipewire_ffi.rs`, `src/linux/mod.rs`, `src/lib.rs`: the GNOME and KDE portal path never got to a picture (Ghostex #2068). What was wrong and is fixed:
+  - zbus's blocking calls run a Tokio runtime of their own and panicked inside `serve`. `linux::connect()` now opens the session on a plain thread, which `serve` awaits before capture and input start.
+  - The D-Bus connection that opened the session was dropped, which closes the session; it is kept, and input goes through it (the portal refuses any other).
+  - `SelectSources` no longer gets `persist_mode` and `restore_token` (refused for a remote desktop session; `SelectDevices` takes them), and `ConnectToEIS` is not called (the portal refuses `Notify*` after it).
+  - The negotiated video format keeps its values inside a Choice, which the parser now reads.
+  - Another display or a new size opens a PipeWire connection of its own, and the old capture ends without waiting for a frame.
+  - The session's `Closed` signal (the desktop's Stop sharing) ends the program, and an answer that shares no monitor is not remembered.
+
 `.cargo-ok` was removed (a registry marker); nothing else differs from the crate.
 
 ## Sound a viewer asks for, and a sound button in the page

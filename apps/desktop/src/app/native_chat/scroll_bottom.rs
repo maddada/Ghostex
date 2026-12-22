@@ -298,7 +298,6 @@ impl NativeChatView {
         self.release_answer_hold();
         self.clear_message_hover();
         self.list.set_follow_mode(gpui::FollowMode::Tail);
-        self.expand_composer(false, cx);
         cx.notify();
     }
 

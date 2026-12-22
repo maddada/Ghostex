@@ -286,6 +286,11 @@ async fn serve(a: HashMap<String, String>) {
     #[cfg(windows)]
     let default_scale = win::dpi_scale();
     let resize_scale = range_max(a.get("resize-scale"), default_scale);
+    #[cfg(target_os = "linux")]
+    if let Err(e) = linux::connect().await {
+        log::error!("video init failed: {e}");
+        std::process::exit(1);
+    }
     if let Err(e) = video::spawn(vcfg, hub.clone(), screen) {
         log::error!("video init failed: {e}");
         std::process::exit(1);
