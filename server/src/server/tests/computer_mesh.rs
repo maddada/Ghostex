@@ -4,6 +4,7 @@ use super::connected_computers_routes::{post, post_with_owner_header, register, 
 use crate::connected_computers::{find, mesh, pairs, tests};
 use axum::http::StatusCode;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use ghostex_pair_route::mesh::{Access, Bundle, Member, Mesh, Record, Signed};
 use ring::{
     rand::SystemRandom,
     signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
@@ -25,6 +26,62 @@ fn app_key(state: &crate::server::AppState, device: &str) -> EcdsaKeyPair {
     let kept = state.security.owner_keys.insert(approver).unwrap();
     state.security.note_app_owner_key(&kept.key_id);
     key
+}
+
+/// What the app does for one click: read the mesh, write the records for the click, sign them.
+fn sign_click(key: &EcdsaKeyPair, status: &Value, click: &Value) -> Result<Value, String> {
+    let on = click["on"] == true;
+    let member = |ready: &Value| Member {
+        end: serde_json::from_value(ready["end"].clone()).unwrap(),
+        owner_key: ready["ownerKey"].as_str().map(str::to_owned),
+    };
+    let sign = |record: &Record| {
+        let body = record.body().unwrap();
+        let payload = Record::signing_payload(&body);
+        Signed {
+            signature: STANDARD.encode(key.sign(&SystemRandom::new(), &payload).unwrap()),
+            body,
+        }
+    };
+    let op = click["op"].as_str().unwrap();
+    let mut full = None;
+    let records = if op == "start" {
+        let access = if on { Access::On } else { Access::Unset };
+        vec![Mesh::start(member(&click["ready"]), access)]
+    } else {
+        let bundle = serde_json::from_value(status["mesh"]["records"].clone()).unwrap();
+        let mesh = Mesh::open(&bundle).unwrap();
+        let me = status["mesh"]["me"].as_str().unwrap();
+        let now = crate::security::now_ms();
+        let server = click["server"].as_str().unwrap_or_default();
+        let who = mesh
+            .members()
+            .iter()
+            .find(|m| m.member.end.server_id == server)
+            .map_or("", |m| &m.id);
+        let records = match op {
+            "add" => mesh.add(me, member(&click["ready"]), on, now),
+            "remove" => mesh.remove(me, server, now),
+            "access" => mesh.switch(me, who, on, now).map(|r| vec![r]),
+            "hub" => mesh.use_hub(me, who, now).map(|r| vec![r]),
+            _ => panic!("unknown click {op}"),
+        }
+        .map_err(|e| e.to_string())?;
+        full = Some(mesh);
+        records
+    };
+    let signed = Bundle {
+        records: records.iter().map(sign).collect(),
+    };
+    // What a joining computer gets: everything, with the new records in it.
+    let full = match full {
+        Some(mut mesh) => {
+            mesh.merge(&signed);
+            mesh.bundle()
+        }
+        None => signed.clone(),
+    };
+    Ok(json!({"bundle":signed,"full":full}))
 }
 
 #[tokio::test]
@@ -49,7 +106,7 @@ async fn only_the_owner_session_with_the_computers_token_reaches_the_mesh() {
         (session.as_str(), None),
         (session.as_str(), Some(door.as_str())),
     ] {
-        for action in ["status", "prepare", "draft", "apply", "join", "forget"] {
+        for action in ["status", "prepare", "apply", "join", "forget"] {
             let (status, body) = post_with_owner_header(
                 &state,
                 mesh::ENDPOINT,
@@ -141,13 +198,19 @@ async fn private_mesh_participant() {
                 .await;
                 json!({"status":status.as_u16(),"result":body["result"],"message":body["message"]})
             }
-            "sign" => json!({
-                "signer": STANDARD.encode(key.public_key().as_ref()),
-                "signature": STANDARD.encode(
-                    key.sign(&SystemRandom::new(), ask["payload"].as_str().unwrap().as_bytes())
-                        .unwrap()
-                ),
-            }),
+            "sign" => match sign_click(&key, &ask["status"], &ask["click"]) {
+                Ok(signed) => signed,
+                Err(refused) => json!({"refused":refused}),
+            },
+            "read" => {
+                let mesh = Mesh::open(&serde_json::from_value(ask["records"].clone()).unwrap());
+                let mesh = mesh.unwrap();
+                let read = |m: &ghostex_pair_route::mesh::Listed| {
+                    json!({"id":m.id,"serverId":m.member.end.server_id,"access":m.access,
+                        "hub":m.id == mesh.hub()})
+                };
+                json!({"members":mesh.members().iter().map(read).collect::<Vec<_>>()})
+            }
             // An older link of the desktop app: does it still let agents through?
             "olderLink" => {
                 let id = ask["target"].as_str().unwrap();

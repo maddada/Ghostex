@@ -2,7 +2,7 @@
 
 Build the lib test with `cargo test --lib --no-run` in server/ and pass the executable it prints.
 Each participant is its own process with a temporary profile and its own app key; this script plays
-the app: it asks for a draft, has the participant's key sign it and applies it. A participant that
+the app: it reads the mesh, has the participant's key sign the records for a click and applies them. A participant that
 is asleep is a stopped process. Nothing touches the real gxserver.
 """
 import argparse
@@ -12,10 +12,6 @@ import os
 import signal
 import subprocess
 import time
-
-LIST = "ghostex-mesh-list-v1\n"
-REMOVAL = "ghostex-mesh-removal-v1\n"
-
 
 class Participant:
     def __init__(self, server, executable):
@@ -68,36 +64,35 @@ class Participant:
         return self.mesh("status")
 
     def members(self):
+        """What the app would show: the records say who is in, gxserver adds how each is doing."""
         mesh = self.status()["mesh"]
-        return {m["serverId"]: m for m in mesh["members"]} if mesh else {}
+        if not mesh:
+            return {}
+        listed = self.ask("read", records=mesh["records"])["members"]
+        return {m["serverId"]: dict(m, me=m["id"] == mesh["me"],
+                                    **mesh["members"].get(m["id"], dict(upToDate=True)))
+                for m in listed}
 
-    def signed(self, domain, body):
-        reply = self.ask("sign", payload=domain + body)
-        return dict(body=body, signer=reply["signer"], signature=reply["signature"])
+    def click(self, op, **params):
+        signed = self.ask("sign", status=self.status(), click=dict(params, op=op))
+        if "refused" in signed:
+            raise Refused(signed["refused"])
+        return signed
 
-    def sign_draft(self, **params):
-        signer = self.ask("sign", payload="")["signer"]
-        draft = self.mesh("draft", signer=signer, **params)
-        bundle = dict(log=[], removals=[])
-        if draft.get("list"):
-            bundle["log"].append(self.signed(LIST, draft["list"]))
-        if draft.get("removal"):
-            bundle["removals"].append(self.signed(REMOVAL, draft["removal"]))
-        return bundle
-
-    def change(self, **params):
-        self.mesh("apply", bundle=self.sign_draft(**params))
+    def change(self, op, **params):
+        self.mesh("apply", bundle=self.click(op, **params)["bundle"])
 
     def start(self, on):
-        nonce = self.mesh("prepare")["nonce"]
-        self.mesh("join", bundle=self.sign_draft(op="start", on=on), nonce=nonce)
+        ready = self.mesh("prepare")
+        signed = self.click("start", ready=ready, on=on)
+        self.mesh("join", bundle=signed["full"], nonce=ready["nonce"])
 
     def add(self, new, on):
         """One approval: the app here also holds the owner session of the new computer."""
         ready = new.mesh("prepare")
-        bundle = self.sign_draft(op="add", end=ready["end"], ownerKey=ready["ownerKey"], on=on)
-        self.mesh("apply", bundle=bundle)
-        new.mesh("join", bundle=bundle, nonce=ready["nonce"])
+        signed = self.click("add", ready=ready, on=on)
+        self.mesh("apply", bundle=signed["bundle"])
+        new.mesh("join", bundle=signed["full"], nonce=ready["nonce"])
 
     def call(self, target):
         return self.ask("call", target=target.server)
@@ -147,7 +142,7 @@ def exercise(a, b, c, d):
     a.add(c, on=False)
     until("B heard of C, though nobody approved anything on B",
           lambda: set(b.members()) == {"SMa", "SMb", "SMc"})
-    until("All three hold the same list",
+    until("All three agree on who is in",
           lambda: all(m["upToDate"] for p in (a, b, c) for m in p.members().values()))
     assert all(refused(x, y) for x, y in [(a, b), (b, c), (c, a)])
     passed("Agent access starts off everywhere")
@@ -155,7 +150,7 @@ def exercise(a, b, c, d):
     passed("A switch nobody touched leaves an older link alone")
 
     for who in ("SMa", "SMb", "SMc"):
-        a.change(op="access", server=who, on=True)
+        a.change("access", server=who, on=True)
     until("Switched on from A, B reaches C directly", lambda: reaches(b, c, "Direct"))
     until("and C reaches B", lambda: reaches(c, b, "Direct"))
     b.ask("blockDirect", on=True)
@@ -163,7 +158,7 @@ def exercise(a, b, c, d):
     passed("With the direct way blocked, the hub passes it on")
     b.ask("blockDirect", on=False)
 
-    c.change(op="access", server="SMc", on=False)
+    c.change("access", server="SMc", on=False)
     until("C turned its own access off: B and A are refused",
           lambda: refused(b, c) and refused(a, c) and refused(c, a))
     # C refuses at its own door at once; B's own copy hears a moment later.
@@ -171,41 +166,51 @@ def exercise(a, b, c, d):
           lambda: not b.ask("olderLink", target="SMc")["open"])
     assert reaches(a, b)
     passed("A and B carry on")
-    c.change(op="access", server="SMc", on=True)
+    expect_refused("Nobody else can turn that on again",
+                   lambda: a.change("access", server="SMc", on=True))
+    c.change("access", server="SMc", on=True)
     until("On again", lambda: reaches(b, c) and reaches(c, a))
 
     a.sleep()
     assert reaches(b, c, "Direct") and reaches(c, b, "Direct")
     passed("Hub asleep: B and C carry on directly")
-    b.change(op="hub", server="SMb")
+    b.change("hub", server="SMb")
     until("B made itself the hub, and C heard while A slept",
           lambda: c.members()["SMb"]["hub"])
     a.wake()
     until("A heard when it woke", lambda: a.members()["SMb"]["hub"], 75)
 
-    def drafted():
+    def signed():
         ready = d.mesh("prepare")
-        return ready, c.sign_draft(op="add", end=ready["end"], ownerKey=ready["ownerKey"], on=True)
+        return ready["nonce"], c.click("add", ready=ready, on=True)
 
-    ready, genuine = drafted()
+    nonce, genuine = signed()
     expect_refused("Joining with another approval's nonce is refused",
-                   lambda: d.mesh("join", bundle=genuine, nonce=[0] * 32))
+                   lambda: d.mesh("join", bundle=genuine["full"], nonce=[0] * 32))
     expect_refused("and that used the approval up: the right one is late",
-                   lambda: d.mesh("join", bundle=genuine, nonce=ready["nonce"]))
-    ready, genuine = drafted()
-    forged = json.loads(json.dumps(genuine))
-    forged["log"][0]["signature"] = d.signed(LIST, forged["log"][0]["body"])["signature"]
-    expect_refused("A list with a bad signature is refused", lambda: a.mesh("apply", bundle=forged))
-    forged["log"][0] = d.signed(LIST, forged["log"][0]["body"])
-    expect_refused("A stranger's list is refused", lambda: a.mesh("apply", bundle=forged))
-    # The refusals above are worth something only if the very same list, really signed, gets in.
-    c.mesh("apply", bundle=genuine)
-    d.mesh("join", bundle=genuine, nonce=ready["nonce"])
-    until("The same list with C's own signature and nonce: D reaches A and B",
+                   lambda: d.mesh("join", bundle=genuine["full"], nonce=nonce))
+    nonce, genuine = signed()
+    forged = json.loads(json.dumps(genuine["bundle"]))
+    record = forged["records"][0]
+    record["signature"] = d.ask("sign", status=c.status(), click=dict(
+        op="access", server="SMa", on=True))["bundle"]["records"][0]["signature"]
+    expect_refused("A record with a stranger's signature is refused",
+                   lambda: a.mesh("apply", bundle=forged))
+    record["signature"] = genuine["bundle"]["records"][0]["signature"]
+    record["body"] = record["body"].replace('"on"', '"off"')
+    expect_refused("A record changed after it was signed is refused",
+                   lambda: a.mesh("apply", bundle=forged))
+    expect_refused("Joining without having been added is refused",
+                   lambda: d.mesh("join", bundle=c.status()["mesh"]["records"], nonce=nonce))
+    # The refusals above are worth something only if the very same record, untouched, gets in.
+    nonce, genuine = signed()
+    c.mesh("apply", bundle=genuine["bundle"])
+    d.mesh("join", bundle=genuine["full"], nonce=nonce)
+    until("The same record with C's own signature and nonce: D reaches A and B",
           lambda: reaches(d, a) and reaches(d, b) and reaches(a, d))
 
     c.sleep()
-    a.change(op="remove", server="SMd")
+    a.change("remove", server="SMd")
     until("A removed D while C slept: A and B refuse it",
           lambda: refused(d, a, (403, 404, 502)) and refused(d, b, (403, 404, 502)))
     until("D was told and dropped its membership", lambda: d.status()["mesh"] is None)
@@ -229,12 +234,17 @@ def exercise(a, b, c, d):
     assert reaches(b, a) and reaches(b, c)
     passed("The others carry on")
 
-    b.change(op="remove", server="SMa")
+    b.change("access", server="SMd", on=False)
+    until("D is off in the mesh", lambda: a.members()["SMd"]["access"] == "off")
+    b.change("remove", server="SMa")
     until("The computer that started the mesh can be removed",
           lambda: a.status()["mesh"] is None and "SMa" not in c.members())
-    assert reaches(b, c) and reaches(c, d)
+    assert reaches(b, c)
     passed("The rest still reach each other")
-    c.change(op="remove", server="SMc")
+    assert not a.ask("olderLink", target="SMd")["open"]
+    assert a.ask("olderLink", target="SMb")["open"]
+    passed("Out of the mesh, A still keeps D off on older links")
+    c.change("remove", server="SMc")
     until("A computer can leave by itself",
           lambda: c.status()["mesh"] is None and set(b.members()) == {"SMb", "SMd"})
     print("ALL PASSED")

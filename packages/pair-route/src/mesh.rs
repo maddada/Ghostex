@@ -1,5 +1,5 @@
-//! The mesh: one signed list of the user's computers. Every two computers on it get a link of
-//! their own over the pair transport, so a new computer is approved once instead of pair by pair.
+//! The mesh: the user's computers, each let in by one signed record. Every two of them get a link
+//! of their own over the pair transport, so a new computer is approved once, not pair by pair.
 //!
 //! CDXC:RemotePairing 2026-12-22 DECISION:
 //! User (W720 "like a mesh where pcs get added to this mesh"; Q2198 to Q2200): one approval puts a
@@ -7,13 +7,20 @@
 //! Ghostex only offers to move it; removing a computer ends its access on every computer.
 //!
 //! CDXC:RemotePairing 2026-12-22 WHY:
-//! A list is only accepted when the owner key of a computer already on it signed it. gxserver holds
-//! no such key (the desktop app keeps it in the OS key store), so a program that takes over one
-//! gxserver can't add a computer. Every copy works out who is in by replaying the signed lists it
-//! holds in one fixed order. Removals sit beside the lists, are never forgotten and always win, so
-//! two changes made while computers were apart can lose an addition, never a removal or an off
-//! switch. A removal names the lists of the removed computer its signer had seen; anything else
-//! that computer signed, and whatever was built on it, stops counting.
+//! Each click is one record that says only that click: add this computer, remove that one, switch
+//! this one, use that hub. The first draft signed a whole new list per click, and its review
+//! showed that one signature then vouched for things nobody clicked, and that one bad computer
+//! could fill or skip the shared history so it could not be removed. Records have no order: every
+//! copy holds a set and works out the same answer from it.
+//! - A record counts when the owner key of a computer in the mesh signed it. gxserver holds no
+//!   such key, so a program that takes over one gxserver can't add a computer.
+//! - A removal is never forgotten and always counts, from anyone who was ever let in. What the
+//!   removed computer signed stops counting, except the additions the removal names.
+//! - An off switch counts until an on that names it, so an on signed without knowing about it
+//!   can't undo it. One a computer set for itself can only be undone there.
+//! - Room for a removal can't be used up: there is some for every computer that was let in.
+//! - An addition that stopped counting is dropped, and with it everything about that computer, so
+//!   what a removed computer filled up is free again. Its key and certificate are then unknown.
 use crate::{End, Pair};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -22,57 +29,57 @@ use ring::{
     signature::{UnparsedPublicKey, ECDSA_P256_SHA256_ASN1},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, net::SocketAddr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+};
 
-/// How many computers one mesh holds. Every two of them check in with each other.
+/// How many computers the app lets a mesh grow to. Every two of them check in with each other.
 pub const MAX_MEMBERS: usize = 16;
-/// Signed lists kept so a computer that was away can follow the changes it missed. Above this,
-/// lists the others don't need are dropped.
-const KEEP_LOG: usize = 64;
-const MAX_LOG: usize = 256;
-/// A mesh with this many removals opens nothing: it can't be trusted to hold the next one.
-const MAX_REMOVALS: usize = 512;
-const MAX_BODY: usize = 64 * 1024;
-const ROSTER_DOMAIN: &str = "ghostex-mesh-list-v1\n";
-const REMOVAL_DOMAIN: &str = "ghostex-mesh-removal-v1\n";
+/// Above this no agent passes, so a computer that adds many others gains nothing by it.
+const MAX_OPEN: usize = 2 * MAX_MEMBERS;
+const MAX_ADDS: usize = 128;
+const MAX_ADDS_PER_SIGNER: usize = 32;
+/// Removals of one computer that are read. With more, none of its additions count.
+const MAX_REMOVALS_READ: usize = 4;
+/// Computers whose off (or on) for one switch are read. With more offs, the switch is off.
+const MAX_SWITCHERS: usize = 32;
+const MAX_SWITCH_RECORDS: usize = 1024;
+/// Records looked at in one message. A full mesh fits.
+const MAX_OFFERED: usize = 4096;
+/// An addition carries a certificate; everything else is ids. These sizes and the counts above
+/// keep a full mesh well under the transport's 16 MiB message.
+const MAX_ADD_BODY: usize = 8 * 1024;
+const MAX_BODY: usize = 4 * 1024;
+const DOMAIN: &str = "ghostex-mesh-record-v1\n";
 const LINK_DOMAIN: &[u8] = b"GXMESH1-LINK\0";
+const MEMBER_DOMAIN: &[u8] = b"GXMESH1-MEMBER\0";
+const RECORD_DOMAIN: &[u8] = b"GXMESH1-RECORD\0";
 
-pub type Id = [u8; 32];
+/// A computer's place in the mesh, new each time it is let in: a hash of everything in its
+/// [`Member`], so no record can change its key, certificate or address.
+pub type MemberId = String;
 
-/// A computer's Agent access switch in one list. The highest `turn` in the replayed lists counts,
-/// and off wins a tie, so a list signed without knowing about an off switch can't undo it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Switch {
-    pub turn: u64,
-    pub on: bool,
-}
-
-impl Switch {
-    fn rank(self) -> (u64, bool) {
-        (self.turn, !self.on)
-    }
-}
-
-impl From<Switch> for Access {
-    fn from(switch: Switch) -> Self {
-        match switch {
-            Switch { turn: 0, .. } => Self::Unset,
-            Switch { on: true, .. } => Self::On,
-            Switch { on: false, .. } => Self::Off,
-        }
-    }
-}
-
-/// What a computer's [`Switch`] means.
+/// A computer's Agent access switch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Access {
+    On,
     /// Never turned on: the mesh opens nothing, and links approved before it keep working.
     #[default]
     Unset,
-    On,
     /// Turned off: no agent goes to or from this computer, on any link.
     Off,
+}
+
+impl Access {
+    fn stricter(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Off, _) | (_, Self::Off) => Self::Off,
+            (Self::Unset, _) | (_, Self::Unset) => Self::Unset,
+            _ => Self::On,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,66 +87,894 @@ pub enum Access {
 pub struct Member {
     pub end: End,
     /// The key that computer's own Ghostex app signs changes with. A computer without the app
-    /// has none and can't change the list.
+    /// has none and can't change the mesh.
     #[serde(default)]
     pub owner_key: Option<String>,
-    #[serde(default)]
-    pub access: Switch,
 }
 
 impl Member {
-    pub fn fingerprint(&self) -> Id {
-        fingerprint(&self.end)
+    pub fn id(&self) -> MemberId {
+        hex(&hash(&[
+            MEMBER_DOMAIN,
+            self.end.server_id.as_bytes(),
+            self.end.name.as_bytes(),
+            self.end.address.to_string().as_bytes(),
+            &self.end.certificate,
+            self.owner_key.as_deref().unwrap_or_default().as_bytes(),
+        ]))
+    }
+
+    fn check(&self) -> Result<()> {
+        let end = &self.end;
+        ensure!(
+            !end.server_id.is_empty()
+                && end.server_id.len() <= 64
+                && end
+                    .server_id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                && !end.name.trim().is_empty()
+                && end.name.len() <= 256
+                && !end.name.chars().any(char::is_control)
+                && end.certificate.len() < 2048
+                && self.owner_key.as_deref().is_none_or(can_sign),
+            "Invalid computer details."
+        );
+        ensure!(
+            tailnet(end.address.ip()) && end.address.port() > 1024,
+            "A computer has to be on Tailscale to be in the mesh."
+        );
+        crate::roots(end).context("Invalid computer details.")?;
+        Ok(())
     }
 }
 
-/// A computer's identity in the mesh: a new certificate each time it is let in.
-pub fn fingerprint(end: &End) -> Id {
-    hash(&[&end.certificate])
+/// Tailscale's own address ranges.
+fn tailnet(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]),
+        IpAddr::V6(ip) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    }
 }
 
+/// One thing the user clicked. `by` is the computer whose app signs it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Roster {
-    pub mesh: Id,
-    pub epoch: u64,
-    /// The server id of the computer that passes encrypted traffic on when two can't connect.
-    pub hub: String,
-    pub members: Vec<Member>,
+#[serde(tag = "do", rename_all = "camelCase")]
+pub enum Record {
+    /// The first computer. The mesh's id is this record's hash.
+    Start { member: Member, access: Access },
+    Add {
+        mesh: String,
+        by: MemberId,
+        member: Member,
+        access: Access,
+    },
+    Remove {
+        mesh: String,
+        by: MemberId,
+        gone: MemberId,
+        /// The computers `gone` added that stay.
+        keep: Vec<MemberId>,
+    },
+    Switch {
+        mesh: String,
+        by: MemberId,
+        who: MemberId,
+        n: u64,
+        on: bool,
+        /// For an on: the offs it undoes, as the newest one of each computer that turned it off.
+        #[serde(default)]
+        after: BTreeMap<MemberId, u64>,
+    },
+    Hub {
+        mesh: String,
+        by: MemberId,
+        who: MemberId,
+        n: u64,
+    },
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Removal {
-    pub mesh: Id,
-    pub end: End,
-    /// The lists of the removed computer that keep counting (see the module comment).
-    #[serde(default)]
-    pub seen: Vec<Id>,
+impl Record {
+    /// The exact text to sign ([`Record::signing_payload`]) and send.
+    pub fn body(&self) -> Result<String> {
+        Ok(serde_json::to_string(self)?)
+    }
+
+    pub fn signing_payload(body: &str) -> Vec<u8> {
+        [DOMAIN.as_bytes(), body.as_bytes()].concat()
+    }
+
+    fn mesh(&self) -> Option<&str> {
+        match self {
+            Self::Start { .. } => None,
+            Self::Add { mesh, .. }
+            | Self::Remove { mesh, .. }
+            | Self::Switch { mesh, .. }
+            | Self::Hub { mesh, .. } => Some(mesh),
+        }
+    }
 }
 
 /// What an owner key signed, byte for byte, so nothing is re-encoded before it is checked.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signed {
     pub body: String,
-    pub signer: String,
     pub signature: String,
 }
 
-/// What computers of one mesh send each other: signed lists, oldest first, and signed removals.
+impl Signed {
+    /// The same record signed twice is one record.
+    fn id(&self) -> String {
+        hex(&hash(&[RECORD_DOMAIN, self.body.as_bytes()]))
+    }
+
+    fn check(&self, key: Option<&str>) -> Result<()> {
+        let point = STANDARD
+            .decode(key.context("That computer can't change the mesh.")?)
+            .context("Invalid signer.")?;
+        let signature = STANDARD
+            .decode(&self.signature)
+            .context("Invalid signature.")?;
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
+            .verify(&Record::signing_payload(&self.body), &signature)
+            .map_err(|_| anyhow::anyhow!("The mesh record isn't signed by its owner."))
+    }
+}
+
+/// Whether `key` is the kind of owner key that signs records (an uncompressed P-256 point).
+pub fn can_sign(key: &str) -> bool {
+    STANDARD
+        .decode(key)
+        .is_ok_and(|point| point.len() == 65 && point[0] == 4)
+}
+
+/// What computers of one mesh send each other, and what is saved: the first record, then the rest.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bundle {
-    pub log: Vec<Signed>,
-    pub removals: Vec<Signed>,
+    pub records: Vec<Signed>,
 }
 
-/// One computer's checked copy.
+#[derive(Clone, PartialEq, Eq)]
+struct Held {
+    id: String,
+    signed: Signed,
+    record: Record,
+}
+
+impl Held {
+    fn parse(signed: &Signed) -> Option<Self> {
+        (signed.body.len() <= MAX_ADD_BODY && signed.signature.len() <= 128).then_some(())?;
+        let record = serde_json::from_str(&signed.body).ok()?;
+        let carries_member = matches!(record, Record::Start { .. } | Record::Add { .. });
+        (carries_member || signed.body.len() <= MAX_BODY).then_some(())?;
+        Some(Self {
+            id: signed.id(),
+            record,
+            signed: signed.clone(),
+        })
+    }
+}
+
+/// A computer that is in now.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub id: MemberId,
+    pub member: Member,
+    pub access: Access,
+    /// It turned its own access off, so only its own app can turn it on.
+    pub off_by_itself: bool,
+    /// Another computer in the mesh says it is the same one. Neither is let through.
+    pub doubled: bool,
+    /// Who let it in, as far as it still counts.
+    pub added_by: BTreeSet<MemberId>,
+}
+
+/// The records and what they add up to. Reading one from a file or a message checks it all again.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Bundle", into = "Bundle")]
 pub struct Mesh {
-    bundle: Bundle,
+    id: String,
+    start: Held,
+    held: BTreeMap<String, Held>,
+    everyone: BTreeMap<MemberId, Member>,
+    /// Let in by a computer whose word counted, removed since or not, and who let it in.
+    valid: BTreeMap<MemberId, BTreeSet<MemberId>>,
+    removed: BTreeSet<MemberId>,
+    members: Vec<Listed>,
+    hub: MemberId,
+    version: [u8; 32],
+    agreement: [u8; 32],
 }
 
-fn hash(parts: &[&[u8]]) -> Id {
+impl TryFrom<Bundle> for Mesh {
+    type Error = anyhow::Error;
+    /// A saved copy has to count in full: a damaged file may have lost a removal.
+    fn try_from(bundle: Bundle) -> Result<Self> {
+        let mesh = Self::open(&bundle)?;
+        ensure!(
+            mesh.held.len() + 1 == bundle.records.len(),
+            "The saved mesh is damaged."
+        );
+        Ok(mesh)
+    }
+}
+
+impl From<Mesh> for Bundle {
+    fn from(mesh: Mesh) -> Self {
+        mesh.bundle()
+    }
+}
+
+impl Mesh {
+    /// Checks every record. Which mesh this is, is for the caller to check ([`Mesh::id`]).
+    pub fn open(bundle: &Bundle) -> Result<Self> {
+        let first = bundle.records.first().context("The mesh is missing.")?;
+        let start = Held::parse(first).context("Unreadable mesh.")?;
+        let Record::Start { member, .. } = &start.record else {
+            anyhow::bail!("Unreadable mesh.");
+        };
+        member.check()?;
+        start.signed.check(member.owner_key.as_deref())?;
+        let mut mesh = Self {
+            id: start.id.clone(),
+            start,
+            held: BTreeMap::new(),
+            everyone: BTreeMap::new(),
+            valid: BTreeMap::new(),
+            removed: BTreeSet::new(),
+            members: vec![],
+            hub: String::new(),
+            version: [0; 32],
+            agreement: [0; 32],
+        };
+        mesh.work_out();
+        mesh.merge(&Bundle {
+            records: bundle.records[1..].to_vec(),
+        });
+        Ok(mesh)
+    }
+
+    pub fn bundle(&self) -> Bundle {
+        Bundle {
+            records: std::iter::once(&self.start)
+                .chain(self.held.values())
+                .map(|h| h.signed.clone())
+                .collect(),
+        }
+    }
+
+    /// The mesh's id: the hash of its first record, so nobody can make another mesh with it.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn members(&self) -> &[Listed] {
+        &self.members
+    }
+
+    pub fn member(&self, id: &str) -> Option<&Listed> {
+        self.members.iter().find(|m| m.id == id)
+    }
+
+    /// Too many computers to be the user's own: no agent passes until some are removed.
+    pub fn crowded(&self) -> bool {
+        self.members.len() > MAX_OPEN
+    }
+
+    pub fn hub(&self) -> &str {
+        &self.hub
+    }
+
+    /// Everyone who was removed.
+    pub fn removed(&self) -> impl Iterator<Item = (&str, &Member)> {
+        self.removed
+            .iter()
+            .filter_map(|id| Some((id.as_str(), self.everyone.get(id)?)))
+    }
+
+    /// Whether a computer called `server_id` was ever removed.
+    pub fn was_removed(&self, server_id: &str) -> bool {
+        self.removed().any(|(_, m)| m.end.server_id == server_id)
+    }
+
+    /// The signed removals of `gone`, the only thing a removed computer is still told.
+    pub fn removals_of(&self, gone: &str) -> Vec<Signed> {
+        self.removals(gone).map(|(h, _)| h.signed.clone()).collect()
+    }
+
+    /// Whether this copy holds `signed`, so it took effect.
+    pub fn holds(&self, signed: &Signed) -> bool {
+        self.held.contains_key(&signed.id())
+    }
+
+    /// Two copies with the same one hold the same records.
+    pub fn version(&self) -> [u8; 32] {
+        self.version
+    }
+
+    /// Two copies with the same one agree on who is in and who is out.
+    pub fn agreement(&self) -> [u8; 32] {
+        self.agreement
+    }
+
+    /// The computer `server_id` in this mesh, when `key` is its app's owner key.
+    pub fn signer(&self, server_id: &str, key: &str) -> Option<&str> {
+        self.members
+            .iter()
+            .find(|m| {
+                m.member.end.server_id == server_id && m.member.owner_key.as_deref() == Some(key)
+            })
+            .map(|m| m.id.as_str())
+    }
+
+    /// Takes in what another computer or the app sent. Records nobody in this mesh signed are
+    /// dropped. Returns whether anything changed.
+    pub fn merge(&mut self, offered: &Bundle) -> bool {
+        let mut fresh = BTreeMap::new();
+        for held in offered
+            .records
+            .iter()
+            .take(MAX_OFFERED)
+            .filter_map(Held::parse)
+        {
+            if held.record.mesh() == Some(&self.id) && !self.held.contains_key(&held.id) {
+                fresh.insert(held.id.clone(), held);
+            }
+        }
+        if fresh.is_empty() {
+            return false;
+        }
+        let before = self.version;
+        self.take(fresh.into_values().collect(), true);
+        self.version != before
+    }
+
+    /// Adds `fresh` records and keeps what counts. The kept ones were checked when they came in.
+    fn take(&mut self, fresh: Vec<Held>, check: bool) {
+        let mut adds: BTreeMap<&str, Vec<&Held>> = BTreeMap::new();
+        for held in &fresh {
+            if let Record::Add { by, .. } = &held.record {
+                adds.entry(by).or_default().push(held);
+            }
+        }
+        // Whose signature counts grows with each addition, so walk from those already known.
+        let mut total = 0;
+        let mut signed: BTreeMap<MemberId, usize> = BTreeMap::new();
+        let mut kept: BTreeMap<(MemberId, MemberId), String> = BTreeMap::new();
+        for held in self.held.values() {
+            if let Record::Add { by, member, .. } = &held.record {
+                total += 1;
+                *signed.entry(by.clone()).or_default() += 1;
+                kept.insert((by.clone(), member.id()), held.id.clone());
+            }
+        }
+        let mut walk: Vec<MemberId> = self.everyone.keys().cloned().collect();
+        while let Some(by) = walk.pop() {
+            let key = self.everyone[&by].owner_key.clone();
+            for held in adds.remove(by.as_str()).unwrap_or_default() {
+                let Record::Add { member, .. } = &held.record else {
+                    continue;
+                };
+                let place = (by.clone(), member.id());
+                let old = kept.get(&place).cloned();
+                let count = signed.entry(by.clone()).or_default();
+                let room = total < MAX_ADDS && *count < MAX_ADDS_PER_SIGNER;
+                // One addition per computer and signer: every copy keeps the same one.
+                if old.as_ref().map_or(!room, |old| old < &held.id)
+                    || member.check().is_err()
+                    || (check && held.signed.check(key.as_deref()).is_err())
+                {
+                    continue;
+                }
+                if let Some(old) = old {
+                    self.held.remove(&old);
+                } else {
+                    total += 1;
+                    *count += 1;
+                }
+                if self
+                    .everyone
+                    .insert(place.1.clone(), member.clone())
+                    .is_none()
+                {
+                    walk.push(place.1.clone());
+                }
+                kept.insert(place, held.id.clone());
+                self.held.insert(held.id.clone(), held.clone());
+            }
+        }
+        for held in fresh {
+            let (by, about) = match &held.record {
+                Record::Remove { by, gone, .. } => (by, gone),
+                Record::Switch { by, who, .. } | Record::Hub { by, who, .. } => (by, who),
+                _ => continue,
+            };
+            let Some(signer) = self.everyone.get(by) else {
+                continue;
+            };
+            if self.everyone.contains_key(about)
+                && (!check || held.signed.check(signer.owner_key.as_deref()).is_ok())
+            {
+                self.held.insert(held.id.clone(), held);
+            }
+        }
+        self.work_out();
+        self.tidy();
+        self.work_out();
+    }
+
+    fn removals<'a>(
+        &'a self,
+        gone: &'a str,
+    ) -> impl Iterator<Item = (&'a Held, &'a [MemberId])> + 'a {
+        self.held
+            .values()
+            .filter_map(move |held| match &held.record {
+                Record::Remove { gone: g, keep, .. } if g == gone => Some((held, keep.as_slice())),
+                _ => None,
+            })
+    }
+
+    /// Drops records that others replaced. Every copy drops the same ones.
+    fn tidy(&mut self) {
+        let mut everyone = BTreeSet::new();
+        if let Record::Start { member, .. } = &self.start.record {
+            everyone.insert(member.id());
+        }
+        self.held.retain(|_, held| match &held.record {
+            Record::Add { by, member, .. } => {
+                let id = member.id();
+                let counts = self.valid.get(&id).is_some_and(|who| who.contains(by));
+                if counts {
+                    everyone.insert(id);
+                }
+                counts
+            }
+            _ => true,
+        });
+        self.everyone.retain(|id, _| everyone.contains(id));
+        self.held.retain(|_, held| match &held.record {
+            Record::Remove {
+                by, gone: about, ..
+            }
+            | Record::Switch { by, who: about, .. }
+            | Record::Hub { by, who: about, .. } => {
+                everyone.contains(by) && everyone.contains(about)
+            }
+            _ => true,
+        });
+        let mut drop: BTreeSet<String> = BTreeSet::new();
+        let mut removals: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut switches: BTreeMap<(&str, &str, bool), (u64, &str)> = BTreeMap::new();
+        let mut hubs: BTreeMap<&str, (u64, &str)> = BTreeMap::new();
+        // In the order of their ids, so the same ones stay everywhere.
+        for (id, held) in &self.held {
+            match &held.record {
+                Record::Remove { gone, .. } => {
+                    let count = removals.entry(gone).or_default();
+                    *count += 1;
+                    // One more than is read, to remember that there were too many.
+                    if *count > MAX_REMOVALS_READ + 1 {
+                        drop.insert(id.clone());
+                    }
+                }
+                Record::Switch { who, .. } if self.removed.contains(who) => {
+                    drop.insert(id.clone());
+                }
+                Record::Switch { by, who, n, on, .. } => {
+                    newest(&mut switches, (who, by, *on), *n, id, &mut drop);
+                }
+                Record::Hub { by, n, .. } => newest(&mut hubs, by, *n, id, &mut drop),
+                _ => {}
+            }
+        }
+        let mut switchers: BTreeMap<(&str, bool), usize> = BTreeMap::new();
+        let mut left = vec![];
+        for ((who, _, on), (_, id)) in &switches {
+            let count = switchers.entry((who, *on)).or_default();
+            *count += 1;
+            if *count > MAX_SWITCHERS + 1 {
+                drop.insert((*id).to_owned());
+            } else {
+                left.push((self.member(who).is_none(), *id));
+            }
+        }
+        // Those for computers that are in come first, so added strangers can't push them out.
+        left.sort();
+        for (_, id) in left.iter().skip(MAX_SWITCH_RECORDS) {
+            drop.insert((*id).to_owned());
+        }
+        self.held.retain(|id, _| !drop.contains(id));
+    }
+
+    fn work_out(&mut self) {
+        let Record::Start { member, access } = &self.start.record else {
+            unreachable!("checked when it was opened");
+        };
+        let founder = member.id();
+        self.everyone.insert(founder.clone(), member.clone());
+        let mut keeps: BTreeMap<&str, Vec<&[MemberId]>> = BTreeMap::new();
+        let mut adds: BTreeMap<&str, Vec<(MemberId, Access)>> = BTreeMap::new();
+        for held in self.held.values() {
+            match &held.record {
+                Record::Remove { gone, keep, .. } => keeps.entry(gone).or_default().push(keep),
+                Record::Add {
+                    by, member, access, ..
+                } => adds.entry(by).or_default().push((member.id(), *access)),
+                _ => {}
+            }
+        }
+        let counts = |by: &str, added: &MemberId| {
+            keeps.get(by).is_none_or(|all| {
+                all.len() <= MAX_REMOVALS_READ && all.iter().all(|keep| keep.contains(added))
+            })
+        };
+        let mut first: BTreeMap<MemberId, (Access, BTreeSet<MemberId>)> =
+            BTreeMap::from([(founder.clone(), (*access, BTreeSet::new()))]);
+        let mut walk = vec![founder.clone()];
+        while let Some(by) = walk.pop() {
+            for (added, access) in adds.remove(by.as_str()).unwrap_or_default() {
+                if !counts(&by, &added) {
+                    continue;
+                }
+                first
+                    .entry(added.clone())
+                    .and_modify(|(a, who)| {
+                        *a = a.stricter(access);
+                        who.insert(by.clone());
+                    })
+                    .or_insert_with(|| {
+                        walk.push(added);
+                        (access, BTreeSet::from([by.clone()]))
+                    });
+            }
+        }
+        let removed: BTreeSet<MemberId> = keeps.keys().map(|id| (*id).to_owned()).collect();
+        let current: BTreeSet<&MemberId> =
+            first.keys().filter(|id| !removed.contains(*id)).collect();
+        let mut called: BTreeMap<&str, usize> = BTreeMap::new();
+        for id in &current {
+            *called.entry(&self.everyone[*id].end.server_id).or_default() += 1;
+        }
+        let members: Vec<Listed> = current
+            .iter()
+            .map(|id| {
+                let member = self.everyone[*id].clone();
+                let (start, added_by) = first[*id].clone();
+                let (access, off_by_itself) = self.switch_of(id, start, &current);
+                Listed {
+                    id: (*id).clone(),
+                    access,
+                    off_by_itself,
+                    doubled: called[member.end.server_id.as_str()] > 1,
+                    added_by,
+                    member,
+                }
+            })
+            .collect();
+        let hub = self
+            .held
+            .values()
+            .filter_map(|held| match &held.record {
+                Record::Hub { by, who, n, .. } if current.contains(by) && current.contains(who) => {
+                    Some((*n, &held.id, who))
+                }
+                _ => None,
+            })
+            .max()
+            .map(|(_, _, who)| who.clone())
+            .or_else(|| current.contains(&founder).then(|| founder.clone()))
+            .or_else(|| current.first().map(|id| (*id).clone()))
+            .unwrap_or_default();
+        let mut parts: Vec<&[u8]> = vec![self.id.as_bytes()];
+        parts.extend(self.held.keys().map(|id| id.as_bytes()));
+        let version = hash(&parts);
+        let mut parts: Vec<&[u8]> = vec![self.id.as_bytes()];
+        parts.extend(current.iter().map(|id| id.as_bytes()));
+        parts.push(b"out");
+        parts.extend(removed.iter().map(|id| id.as_bytes()));
+        let agreement = hash(&parts);
+        let valid = first.into_iter().map(|(id, (_, by))| (id, by)).collect();
+        self.version = version;
+        self.agreement = agreement;
+        self.members = members;
+        self.hub = hub;
+        self.removed = removed;
+        self.valid = valid;
+    }
+
+    /// `who`'s switch, and whether it turned itself off.
+    fn switch_of(&self, who: &str, start: Access, current: &BTreeSet<&MemberId>) -> (Access, bool) {
+        let (mut offs, mut ons) = (vec![], vec![]);
+        for held in self.held.values() {
+            if let Record::Switch {
+                by,
+                who: w,
+                n,
+                on,
+                after,
+                ..
+            } = &held.record
+            {
+                if w == who && !on {
+                    offs.push((by, *n));
+                } else if w == who && current.contains(by) {
+                    // An on from a computer that is out, or was never in, turns nothing on.
+                    ons.push((by, after));
+                }
+            }
+        }
+        let undone = |(by, n): &(&MemberId, u64)| {
+            ons.iter().any(|(on_by, after)| {
+                (by.as_str() != who || on_by.as_str() == who)
+                    && after.get(*by).is_some_and(|seen| seen >= n)
+            })
+        };
+        let left: Vec<_> = offs.iter().filter(|off| !undone(off)).collect();
+        if !left.is_empty() || offs.len() > MAX_SWITCHERS {
+            return (Access::Off, left.iter().any(|(by, _)| by.as_str() == who));
+        }
+        (if ons.is_empty() { start } else { Access::On }, false)
+    }
+
+    /// The first record of a new mesh.
+    pub fn start(member: Member, access: Access) -> Record {
+        Record::Start { member, access }
+    }
+
+    /// Lets `member` in. One that is in already, or was, gets a new place and loses the old one.
+    pub fn add(&self, by: &str, member: Member, on: bool, now_ms: u64) -> Result<Vec<Record>> {
+        member.check()?;
+        let server = member.end.server_id.clone();
+        ensure!(
+            self.member(by)
+                .is_some_and(|m| m.member.end.server_id != server),
+            "This computer is already in the mesh."
+        );
+        let now: Vec<_> = self
+            .members
+            .iter()
+            .filter(|m| m.member.end.server_id == server)
+            .collect();
+        let was_shut = if now.is_empty() {
+            self.was_removed(&server)
+        } else {
+            now.iter().any(|m| m.access == Access::Off)
+        };
+        let mut records = vec![];
+        if !now.is_empty() {
+            records = self.remove(by, &server, now_ms)?;
+        }
+        ensure!(
+            self.members.len() < MAX_MEMBERS || !records.is_empty(),
+            "A mesh holds up to {MAX_MEMBERS} computers."
+        );
+        let signed = |h: &&Held| matches!(&h.record, Record::Add { by: b, .. } if b == by);
+        ensure!(
+            self.held.values().filter(signed).count() < MAX_ADDS_PER_SIGNER,
+            "Computers were added too often from here. Add this one from another computer in the mesh."
+        );
+        records.push(Record::Add {
+            mesh: self.id.clone(),
+            by: by.to_owned(),
+            member,
+            access: match (on, was_shut) {
+                (true, _) => Access::On,
+                // Its older links were shut. Letting it back in with access off keeps them shut.
+                (false, true) => Access::Off,
+                (false, false) => Access::Unset,
+            },
+        });
+        Ok(records)
+    }
+
+    /// Takes `server_id` out. The computers it let in, and the switches it turned on, stay as
+    /// the user sees them now.
+    pub fn remove(&self, by: &str, server_id: &str, now_ms: u64) -> Result<Vec<Record>> {
+        ensure!(
+            self.member(by).is_some(),
+            "This computer isn't in the mesh."
+        );
+        let mut after = self.clone();
+        let mut records = vec![];
+        for gone in self
+            .members
+            .iter()
+            .filter(|m| m.member.end.server_id == server_id)
+        {
+            // With too many computers in, what this one added goes with it.
+            let keep = self
+                .valid
+                .iter()
+                .filter(|(id, by)| {
+                    by.contains(&gone.id) && !self.crowded() && self.still_matters(id)
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            records.push(Record::Remove {
+                mesh: self.id.clone(),
+                by: by.to_owned(),
+                gone: gone.id.clone(),
+                keep,
+            });
+        }
+        ensure!(!records.is_empty(), "That computer isn't in the mesh.");
+        after.preview(&records)?;
+        if after.member(by).is_some() {
+            for member in &after.members.clone() {
+                let was = self.member(&member.id).map(|m| m.access);
+                if was == Some(Access::On) && member.access != Access::On {
+                    records.push(after.switch(by, &member.id, true, now_ms)?);
+                }
+            }
+        }
+        Ok(records)
+    }
+
+    /// Whether `id` is in, let one in that is, or was removed by one that is.
+    fn still_matters(&self, id: &str) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut walk: Vec<&str> = self.members.iter().map(|m| m.id.as_str()).collect();
+        while let Some(next) = walk.pop() {
+            if seen.insert(next) {
+                walk.extend(
+                    self.valid
+                        .get(next)
+                        .into_iter()
+                        .flatten()
+                        .map(String::as_str),
+                );
+            }
+        }
+        seen.contains(id)
+            || self.removals(id).any(|(held, _)| {
+                matches!(&held.record, Record::Remove { by, .. } if self.member(by).is_some())
+            })
+    }
+
+    /// `now_ms` keeps a computer that lost its copy from repeating a number it used.
+    pub fn switch(&self, by: &str, who: &str, on: bool, now_ms: u64) -> Result<Record> {
+        ensure!(
+            self.member(by).is_some(),
+            "This computer isn't in the mesh."
+        );
+        let member = self
+            .member(who)
+            .context("That computer isn't in the mesh.")?;
+        ensure!(
+            !on || !member.off_by_itself || by == who,
+            "{} turned its own Agent access off. Turn it on there.",
+            member.member.end.name
+        );
+        let mut after = BTreeMap::new();
+        let mut last = 0;
+        for held in self.held.values() {
+            if let Record::Switch {
+                by: b,
+                who: w,
+                n,
+                on: was_on,
+                ..
+            } = &held.record
+            {
+                if w == who {
+                    if !was_on {
+                        after.insert(b.clone(), *n);
+                    }
+                    if b == by {
+                        last = last.max(*n);
+                    }
+                }
+            }
+        }
+        ensure!(
+            after.len() <= MAX_SWITCHERS,
+            "Remove this computer from the mesh and add it again to turn its access on."
+        );
+        Ok(Record::Switch {
+            mesh: self.id.clone(),
+            by: by.to_owned(),
+            who: who.to_owned(),
+            n: last.saturating_add(1).max(now_ms),
+            on,
+            after: if on { after } else { BTreeMap::new() },
+        })
+    }
+
+    pub fn use_hub(&self, by: &str, who: &str, now_ms: u64) -> Result<Record> {
+        ensure!(
+            self.member(by).is_some(),
+            "This computer isn't in the mesh."
+        );
+        ensure!(
+            self.member(who).is_some(),
+            "That computer isn't in the mesh."
+        );
+        let last = self
+            .held
+            .values()
+            .filter_map(|held| match &held.record {
+                Record::Hub { n, .. } => Some(*n),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        Ok(Record::Hub {
+            mesh: self.id.clone(),
+            by: by.to_owned(),
+            who: who.to_owned(),
+            n: last.saturating_add(1).max(now_ms),
+        })
+    }
+
+    /// What this copy looks like once `records` are signed.
+    pub fn preview(&mut self, records: &[Record]) -> Result<()> {
+        let fresh = records
+            .iter()
+            .map(|record| {
+                Held::parse(&Signed {
+                    body: record.body()?,
+                    signature: String::new(),
+                })
+                .context("The change is too large.")
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.take(fresh, false);
+        Ok(())
+    }
+
+    /// The link between two computers that were ever let in, and whether the hub can stand in
+    /// for it. Both sides work it out from the records, so nothing about it is sent or approved.
+    pub fn link(&self, a: &str, b: &str) -> Option<(Pair, bool)> {
+        let (first, second) = if a <= b { (a, b) } else { (b, a) };
+        let ends = [
+            self.everyone.get(first)?.end.clone(),
+            self.everyone.get(second)?.end.clone(),
+        ];
+        let hub = self
+            .member(&self.hub)
+            .filter(|h| h.id != a && h.id != b)
+            .map(|h| h.member.end.address);
+        let pair = Pair {
+            id: hash(&[
+                LINK_DOMAIN,
+                self.id.as_bytes(),
+                first.as_bytes(),
+                second.as_bytes(),
+            ]),
+            ends,
+            hub: hub.unwrap_or(NO_HUB),
+        };
+        Some((pair, hub.is_some()))
+    }
+}
+
+/// Keeps the newest record of `slot`; on a tie the one with the smaller id, which came first.
+fn newest<'a, K: Ord>(
+    slots: &mut BTreeMap<K, (u64, &'a str)>,
+    slot: K,
+    n: u64,
+    id: &'a str,
+    drop: &mut BTreeSet<String>,
+) {
+    match slots.get_mut(&slot) {
+        Some(best) if n > best.0 => {
+            drop.insert(best.1.to_owned());
+            *best = (n, id);
+        }
+        Some(_) => {
+            drop.insert(id.to_owned());
+        }
+        None => {
+            slots.insert(slot, (n, id));
+        }
+    }
+}
+
+/// No hub: the transport never treats this as an address it may hear from.
+const NO_HUB: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
+
+fn hash(parts: &[&[u8]]) -> [u8; 32] {
     let mut context = digest::Context::new(&digest::SHA256);
     for part in parts {
         context.update(&(part.len() as u64).to_be_bytes());
@@ -152,626 +987,8 @@ fn hash(parts: &[&[u8]]) -> Id {
         .expect("SHA-256 is 32 bytes")
 }
 
-/// Whether `key` is the kind of owner key that signs lists (an uncompressed P-256 point).
-pub fn can_sign(key: &str) -> bool {
-    STANDARD
-        .decode(key)
-        .is_ok_and(|point| point.len() == 65 && point[0] == 4)
-}
-
-impl Roster {
-    /// The first list of a new mesh. The computer that starts it is its hub.
-    pub fn start(mesh: Id, first: Member) -> Self {
-        Self {
-            mesh,
-            epoch: 1,
-            hub: first.end.server_id.clone(),
-            members: vec![first],
-        }
-    }
-
-    fn next(&self) -> Result<Self> {
-        let mut next = self.clone();
-        next.epoch = self
-            .epoch
-            .checked_add(1)
-            .context("This mesh can't change any more.")?;
-        Ok(next)
-    }
-
-    pub fn with_member(&self, member: Member) -> Result<Self> {
-        ensure!(
-            self.members.len() < MAX_MEMBERS,
-            "A mesh holds up to {MAX_MEMBERS} computers."
-        );
-        ensure!(
-            self.member(&member.end.server_id).is_none(),
-            "That computer is already in the mesh."
-        );
-        let mut next = self.next()?;
-        next.members.push(member);
-        next.validate()?;
-        Ok(next)
-    }
-
-    /// The list without `server_id`. When it was the hub, `new_hub` takes over.
-    pub fn without_member(&self, server_id: &str, new_hub: &str) -> Result<Self> {
-        ensure!(
-            self.member(server_id).is_some(),
-            "That computer isn't in the mesh."
-        );
-        let mut next = self.next()?;
-        next.members.retain(|m| m.end.server_id != server_id);
-        if next.hub == server_id {
-            next.hub = new_hub.to_owned();
-        }
-        next.validate()?;
-        Ok(next)
-    }
-
-    pub fn with_hub(&self, server_id: &str) -> Result<Self> {
-        let mut next = self.next()?;
-        next.hub = server_id.to_owned();
-        next.validate()?;
-        Ok(next)
-    }
-
-    pub fn with_access(&self, server_id: &str, on: bool) -> Result<Self> {
-        let mut next = self.next()?;
-        let access = &mut next
-            .members
-            .iter_mut()
-            .find(|m| m.end.server_id == server_id)
-            .context("That computer isn't in the mesh.")?
-            .access;
-        *access = Switch {
-            turn: access.turn.saturating_add(1),
-            on,
-        };
-        Ok(next)
-    }
-
-    pub fn member(&self, server_id: &str) -> Option<&Member> {
-        self.members.iter().find(|m| m.end.server_id == server_id)
-    }
-
-    pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.epoch > 0 && !self.members.is_empty() && self.members.len() <= MAX_MEMBERS,
-            "Invalid mesh list."
-        );
-        ensure!(
-            self.member(&self.hub).is_some(),
-            "The hub has to be a computer in the mesh."
-        );
-        let mut ids = BTreeSet::new();
-        let mut addresses = BTreeSet::new();
-        let mut certificates = BTreeSet::new();
-        let mut keys = BTreeSet::new();
-        for member in &self.members {
-            check_end(&member.end)?;
-            ensure!(
-                ids.insert(&member.end.server_id)
-                    && addresses.insert(member.end.address)
-                    && certificates.insert(&member.end.certificate),
-                "A computer is on the list twice."
-            );
-            if let Some(key) = &member.owner_key {
-                ensure!(can_sign(key) && keys.insert(key), "Invalid mesh owner key.");
-            }
-        }
-        Ok(())
-    }
-
-    pub fn signing_payload(body: &str) -> Vec<u8> {
-        [ROSTER_DOMAIN.as_bytes(), body.as_bytes()].concat()
-    }
-
-    /// The exact text to sign and send.
-    pub fn body(&self) -> Result<String> {
-        Ok(serde_json::to_string(self)?)
-    }
-}
-
-impl Removal {
-    pub fn signing_payload(body: &str) -> Vec<u8> {
-        [REMOVAL_DOMAIN.as_bytes(), body.as_bytes()].concat()
-    }
-
-    pub fn body(&self) -> Result<String> {
-        Ok(serde_json::to_string(self)?)
-    }
-}
-
-fn check_end(end: &End) -> Result<()> {
-    ensure!(
-        !end.server_id.is_empty()
-            && end.server_id.len() <= 64
-            && !end.name.trim().is_empty()
-            && end.name.len() <= 256
-            && !end.name.chars().any(char::is_control)
-            && end.certificate.len() < 2048,
-        "Invalid computer details."
-    );
-    crate::roots(end).context("Invalid computer details.")?;
-    Ok(())
-}
-
-/// Which list this is: what it says and who signed it.
-pub fn list_id(body: &str, signer: &str) -> Id {
-    hash(&[body.as_bytes(), signer.as_bytes()])
-}
-
-impl Signed {
-    fn id(&self) -> Id {
-        list_id(&self.body, &self.signer)
-    }
-
-    fn check(&self, payload: &[u8]) -> Result<()> {
-        ensure!(self.body.len() <= MAX_BODY, "Mesh list too large.");
-        let point = STANDARD.decode(&self.signer).context("Invalid signer.")?;
-        let signature = STANDARD
-            .decode(&self.signature)
-            .context("Invalid signature.")?;
-        UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
-            .verify(payload, &signature)
-            .map_err(|_| anyhow::anyhow!("The mesh list isn't signed by its owner."))
-    }
-
-    fn roster(&self) -> Result<Roster> {
-        self.check(&Roster::signing_payload(&self.body))?;
-        let roster: Roster = serde_json::from_str(&self.body).context("Invalid mesh list.")?;
-        roster.validate()?;
-        Ok(roster)
-    }
-
-    /// The removal this carries, once its signature checks out (who signed is the caller's check).
-    fn removal(&self) -> Result<Removal> {
-        self.check(&Removal::signing_payload(&self.body))?;
-        let removal: Removal = serde_json::from_str(&self.body).context("Invalid mesh removal.")?;
-        check_end(&removal.end)?;
-        Ok(removal)
-    }
-}
-
-fn removed_can_grow(kept: &[Step], waiting: &[(&Signed, Removal)]) -> bool {
-    waiting.iter().any(|(signed, _)| {
-        kept.iter()
-            .flat_map(|s| &s.roster.members)
-            .any(|m| m.owner_key.as_ref() == Some(&signed.signer))
-    })
-}
-
-/// How an exchange changed this computer's copy.
-#[derive(Default)]
-pub struct Changes {
-    pub changed: bool,
-    pub removed: Vec<End>,
-}
-
-/// A list whose signature was checked.
-#[derive(Clone)]
-struct Step {
-    signed: Signed,
-    id: Id,
-    roster: Roster,
-}
-
-impl Step {
-    fn check(signed: &Signed) -> Result<Self> {
-        Ok(Self {
-            roster: signed.roster()?,
-            ..Self::parse(signed)
-        })
-    }
-
-    /// Reads a list from this computer's own checked copy.
-    fn parse(signed: &Signed) -> Self {
-        Self {
-            signed: signed.clone(),
-            id: signed.id(),
-            roster: serde_json::from_str(&signed.body).unwrap_or(Roster {
-                mesh: Id::default(),
-                epoch: 0,
-                hub: String::new(),
-                members: vec![],
-            }),
-        }
-    }
-
-    fn order(&self) -> (u64, Id) {
-        (self.roster.epoch, self.id)
-    }
-}
-
-/// Every removal, as fingerprint and the lists of that computer that still count.
-struct Removed(Vec<(Id, BTreeSet<Id>)>);
-
-impl Removed {
-    fn read(removals: &[Signed]) -> Self {
-        Self(
-            removals
-                .iter()
-                .filter_map(|s| serde_json::from_str::<Removal>(&s.body).ok())
-                .map(|r| (fingerprint(&r.end), r.seen.into_iter().collect()))
-                .collect(),
-        )
-    }
-
-    fn contains(&self, member: &Member) -> bool {
-        let wanted = member.fingerprint();
-        self.0.iter().any(|(gone, _)| gone == &wanted)
-    }
-
-    /// Whether `step` may follow `previous`: signed by a computer on that list that is still in,
-    /// or by one that was removed later by someone who had already seen this list.
-    fn allows(&self, previous: &Roster, step: &Step) -> bool {
-        previous
-            .members
-            .iter()
-            .filter(|m| m.owner_key.as_ref() == Some(&step.signed.signer))
-            .any(|m| {
-                let wanted = m.fingerprint();
-                self.0
-                    .iter()
-                    .filter(|(gone, _)| gone == &wanted)
-                    .all(|(_, seen)| seen.contains(&step.id))
-            })
-    }
-}
-
-/// Walks the lists in their fixed order from `anchor`, the one this computer's owner accepted,
-/// and keeps those a computer on the list before them could sign.
-fn replay(anchor: &Step, steps: &[Step], removed: &Removed) -> Vec<Step> {
-    let mut kept = vec![anchor.clone()];
-    for step in steps {
-        let last = kept.last().expect("starts with the anchor");
-        if step.order() > last.order() && removed.allows(&last.roster, step) {
-            kept.push(step.clone());
-        }
-    }
-    let mut i = 1;
-    while kept.len() > KEEP_LOG && i + 1 < kept.len() {
-        let needed = !removed.allows(&kept[i - 1].roster, &kept[i + 1])
-            || kept[i].roster.members.iter().any(|m| {
-                !kept[i + 1..].iter().any(|later| {
-                    later
-                        .roster
-                        .members
-                        .iter()
-                        .any(|l| l.end == m.end && l.access.rank() >= m.access.rank())
-                })
-            });
-        if needed {
-            i += 1;
-        } else {
-            kept.remove(i);
-        }
-    }
-    kept
-}
-
-impl Mesh {
-    /// Joins on this computer's owner's word: `bundle`'s newest list and its removals are trusted
-    /// as they are, and the owner keys on that list are the only ones that can change it from now
-    /// on. Only the owner's approval on this computer may call this.
-    pub fn join(bundle: &Bundle, me: &End) -> Result<Self> {
-        let newest = bundle.log.last().context("The mesh list is missing.")?;
-        let roster = newest.roster()?;
-        ensure!(
-            roster
-                .members
-                .iter()
-                .any(|m| m.owner_key.as_ref() == Some(&newest.signer)),
-            "The mesh list isn't signed by its owner."
-        );
-        let mesh = Self {
-            bundle: Bundle {
-                log: vec![newest.clone()],
-                removals: bundle.removals.clone(),
-            },
-        };
-        mesh.verify()?;
-        ensure!(
-            mesh.members().iter().any(|m| &m.end == me),
-            "This approval is for a different computer."
-        );
-        Ok(mesh)
-    }
-
-    /// Checks a saved copy again, so a damaged or edited file opens nothing.
-    pub fn verify(&self) -> Result<()> {
-        ensure!(
-            !self.bundle.log.is_empty()
-                && self.bundle.log.len() <= MAX_LOG
-                && self.bundle.removals.len() <= MAX_REMOVALS,
-            "The mesh list is missing or too long."
-        );
-        let mut steps = vec![];
-        for signed in &self.bundle.log {
-            steps.push(Step::check(signed)?);
-        }
-        let mesh = steps[0].roster.mesh;
-        ensure!(
-            steps.iter().all(|s| s.roster.mesh == mesh),
-            "Mixed mesh lists."
-        );
-        for signed in &self.bundle.removals {
-            ensure!(signed.removal()?.mesh == mesh, "Mixed mesh lists.");
-        }
-        let removed = Removed::read(&self.bundle.removals);
-        ensure!(
-            replay(&steps[0], &steps[1..], &removed).len() == steps.len(),
-            "The mesh list doesn't add up."
-        );
-        Ok(())
-    }
-
-    pub fn bundle(&self) -> &Bundle {
-        &self.bundle
-    }
-
-    /// The newest list as it was signed, with every Agent access switch as it stands now.
-    /// [`Mesh::members`] is who is in. Build the next change on this.
-    pub fn roster(&self) -> Roster {
-        let steps: Vec<_> = self.bundle.log.iter().map(Step::parse).collect();
-        let mut head = steps
-            .last()
-            .expect("a mesh always has a list")
-            .roster
-            .clone();
-        for member in &mut head.members {
-            for earlier in steps.iter().flat_map(|s| &s.roster.members) {
-                if earlier.end == member.end && earlier.access.rank() > member.access.rank() {
-                    member.access = earlier.access;
-                }
-            }
-        }
-        head
-    }
-
-    fn removed(&self) -> Removed {
-        Removed::read(&self.bundle.removals)
-    }
-
-    /// Nobody belongs when the only list left was signed by a computer removed since, or when
-    /// there is no room for another removal.
-    fn unusable(&self) -> bool {
-        let log = &self.bundle.log;
-        self.bundle.removals.len() >= MAX_REMOVALS
-            || (log.len() == 1 && {
-                let only = Step::parse(&log[0]);
-                !self.removed().allows(&only.roster, &only)
-            })
-    }
-
-    /// Who is in the mesh now: the newest list without anyone removed.
-    pub fn members(&self) -> Vec<Member> {
-        if self.unusable() {
-            return vec![];
-        }
-        let removed = self.removed();
-        let mut members = self.roster().members;
-        members.retain(|m| !removed.contains(m));
-        members
-    }
-
-    /// The list to build the next change on: [`Mesh::roster`] without anyone removed.
-    pub fn current(&self) -> Result<Roster> {
-        let mut roster = self.roster();
-        roster.members = self.members();
-        ensure!(
-            !roster.members.is_empty(),
-            "This mesh has no computers left."
-        );
-        Ok(roster)
-    }
-
-    pub fn member(&self, server_id: &str) -> Option<Member> {
-        self.members()
-            .into_iter()
-            .find(|m| m.end.server_id == server_id)
-    }
-
-    pub fn may_sign(&self, key: &str) -> bool {
-        self.members()
-            .iter()
-            .any(|m| m.owner_key.as_deref() == Some(key))
-    }
-
-    /// Which list two computers have to share to agree on who is in.
-    pub fn agreement(&self) -> Id {
-        let mut removed: Vec<_> = self.removed().0.into_iter().map(|(id, _)| id).collect();
-        removed.sort();
-        let head = self.bundle.log.last().expect("a mesh always has a list");
-        let mut parts = vec![head.id()];
-        parts.extend(removed);
-        hash(&parts.iter().map(|p| p.as_slice()).collect::<Vec<_>>())
-    }
-
-    /// [`Mesh::agreement`] and the Agent access switches: when two copies differ here, they have
-    /// something to tell each other.
-    pub fn version(&self) -> Id {
-        let switches = self
-            .roster()
-            .members
-            .iter()
-            .map(|m| format!("{}:{}:{}", m.end.server_id, m.access.turn, m.access.on))
-            .collect::<Vec<_>>()
-            .join("\n");
-        hash(&[&self.agreement(), switches.as_bytes()])
-    }
-
-    pub fn removed_ends(&self) -> Vec<End> {
-        self.bundle
-            .removals
-            .iter()
-            .filter_map(|s| serde_json::from_str::<Removal>(&s.body).ok())
-            .map(|r| r.end)
-            .collect()
-    }
-
-    pub fn is_removed(&self, end: &End) -> bool {
-        let wanted = fingerprint(end);
-        self.removed_ends()
-            .iter()
-            .any(|gone| fingerprint(gone) == wanted)
-    }
-
-    /// The signed removal of `end`, the only thing a removed computer is still told.
-    pub fn removal_of(&self, end: &End) -> Option<&Signed> {
-        self.bundle
-            .removals
-            .iter()
-            .find(|s| serde_json::from_str::<Removal>(&s.body).is_ok_and(|r| &r.end == end))
-    }
-
-    /// What to sign to remove `server_id`, together with the list that leaves it out.
-    /// `next` is that list as `signer` will sign it.
-    pub fn removal(&self, server_id: &str, next: &str, signer: &str) -> Result<Removal> {
-        let member = self
-            .member(server_id)
-            .context("That computer isn't in the mesh.")?;
-        let mut seen: Vec<Id> = self
-            .bundle
-            .log
-            .iter()
-            .filter(|s| Some(&s.signer) == member.owner_key.as_ref())
-            .map(Signed::id)
-            .collect();
-        // A computer that leaves signs its own way out.
-        if member.owner_key.as_deref() == Some(signer) {
-            seen.push(list_id(next, signer));
-        }
-        Ok(Removal {
-            mesh: self.roster().mesh,
-            end: member.end,
-            seen,
-        })
-    }
-
-    /// Takes in another computer's copy. Anything not signed by an owner of this mesh is ignored.
-    pub fn merge(&mut self, offered: &Bundle) -> Changes {
-        let before = self.version();
-        let own: Vec<_> = self.bundle.log.iter().map(Step::parse).collect();
-        let anchor = own[0].clone();
-        let mut known: BTreeSet<Id> = own.iter().map(|s| s.id).collect();
-        let mut steps = own;
-        for signed in offered.log.iter().rev().take(MAX_LOG) {
-            if known.contains(&signed.id()) {
-                continue;
-            }
-            if let Ok(step) = Step::check(signed) {
-                if step.roster.mesh == anchor.roster.mesh {
-                    known.insert(step.id);
-                    steps.push(step);
-                }
-            }
-        }
-        steps.sort_by_key(Step::order);
-        let mut waiting: Vec<_> = offered
-            .removals
-            .iter()
-            .take(MAX_REMOVALS)
-            .filter(|s| !self.bundle.removals.contains(s))
-            .filter_map(|s| Some((s, s.removal().ok()?)))
-            .filter(|(_, r)| r.mesh == anchor.roster.mesh && !self.is_removed(&r.end))
-            .collect();
-        let mut removed = vec![];
-        // A removal can be signed by a computer only a later list adds, and can change which
-        // lists count, so go again until nothing more is accepted.
-        loop {
-            let kept = replay(&anchor, &steps, &self.removed());
-            // Anyone who was ever on the list may remove, even once removed: when two computers
-            // remove each other while apart, both are out everywhere, whoever is heard first.
-            let signers: BTreeSet<_> = kept
-                .iter()
-                .flat_map(|s| &s.roster.members)
-                .filter_map(|m| m.owner_key.clone())
-                .collect();
-            let (accepted, rest): (Vec<_>, Vec<_>) = waiting
-                .into_iter()
-                .partition(|(s, _)| signers.contains(&s.signer));
-            waiting = rest;
-            for (signed, removal) in accepted {
-                if self.bundle.removals.len() < MAX_REMOVALS && !self.is_removed(&removal.end) {
-                    self.bundle.removals.push(signed.clone());
-                    removed.push(removal.end);
-                }
-            }
-            let settled = replay(&anchor, &steps, &self.removed());
-            let same = settled.iter().map(|s| s.id).eq(kept.iter().map(|s| s.id));
-            if same && (waiting.is_empty() || !removed_can_grow(&settled, &waiting)) {
-                if settled.len() <= MAX_LOG {
-                    self.bundle.log = settled.into_iter().map(|s| s.signed).collect();
-                }
-                break;
-            }
-        }
-        Changes {
-            changed: self.version() != before,
-            removed,
-        }
-    }
-
-    /// The link between two computers of this mesh, and whether the hub can stand in for it.
-    /// Both sides work it out from the list, so nothing about it is sent or approved again.
-    pub fn link(&self, a: &End, b: &End) -> Pair {
-        let hub = self.member(&self.roster().hub).map(|m| m.end);
-        link(self.roster().mesh, a, b, hub.as_ref())
-    }
-
-    pub fn has_backup(&self, a: &End, b: &End) -> bool {
-        let hub = self.roster().hub;
-        self.member(&hub).is_some() && hub != a.server_id && hub != b.server_id
-    }
-
-    /// The two computers link `id` joins, when both are in the mesh now.
-    pub fn link_ends(&self, id: &Id) -> Option<(End, End)> {
-        let mesh = self.roster().mesh;
-        let members = self.members();
-        for (i, a) in members.iter().enumerate() {
-            for b in &members[i + 1..] {
-                if &link(mesh, &a.end, &b.end, None).id == id {
-                    return Some((a.end.clone(), b.end.clone()));
-                }
-            }
-        }
-        None
-    }
-
-    /// The removed computer that link `id` with `me` belonged to, to tell it that it is out.
-    pub fn farewell(&self, id: &Id, me: &End) -> Option<End> {
-        let mesh = self.roster().mesh;
-        self.removed_ends()
-            .into_iter()
-            .find(|gone| &link(mesh, me, gone, None).id == id)
-    }
-}
-
-/// No hub: the transport never treats this as an address it may hear from.
-const NO_HUB: SocketAddr =
-    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 0);
-
-fn link(mesh: Id, a: &End, b: &End, hub: Option<&End>) -> Pair {
-    let (first, second) = if fingerprint(a) <= fingerprint(b) {
-        (a, b)
-    } else {
-        (b, a)
-    };
-    let hub = hub
-        .filter(|h| h.server_id != a.server_id && h.server_id != b.server_id)
-        .map_or(NO_HUB, |h| h.address);
-    Pair {
-        id: hash(&[
-            LINK_DOMAIN,
-            &mesh,
-            &fingerprint(first),
-            &fingerprint(second),
-        ]),
-        ends: [first.clone(), second.clone()],
-        hub,
-    }
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]

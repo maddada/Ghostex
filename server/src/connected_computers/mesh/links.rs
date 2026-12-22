@@ -2,58 +2,44 @@
 use super::{mesh, Closed, State, BROKEN};
 use crate::connected_computers::{pairs, registry::ConnectedComputer};
 use anyhow::{Context, Result};
-use ghostex_pair_route::{mesh::Access, Pair, Permit};
-use std::{net::IpAddr, sync::atomic::Ordering};
+use ghostex_pair_route::{Pair, Permit};
+use std::{collections::BTreeMap, net::IpAddr, sync::atomic::Ordering};
 
 use super::Id;
 
 /// The computers the mesh lets agents here reach or names a reason for not doing so. One whose
-/// switch was never turned on is left out, so an older link to it keeps working.
+/// switch was never turned on, or whose saved connection was removed here, is left out, so an
+/// older link to it keeps working.
 pub(in crate::connected_computers) fn list() -> Vec<ConnectedComputer> {
     let guard = mesh();
     let Some(state) = guard.as_ref() else {
         return vec![];
     };
-    let Some(view) = &state.view else {
+    let Some(me) = &state.view else {
         return vec![];
     };
-    view.members
-        .iter()
-        .filter(|m| m.end.server_id != state.server_id)
-        .filter_map(|m| {
-            let usable = state.usable(&m.end.server_id);
-            (usable.as_ref().err() != Some(&Closed::Unset))
-                .then(|| ConnectedComputer::pair(&m.end.server_id, &m.end.name, usable.is_ok()))
+    // One row per computer, also while two say they are the same one.
+    let others: BTreeMap<_, _> = state
+        .mesh()
+        .into_iter()
+        .flat_map(|mesh| mesh.members())
+        .filter(|m| m.id != me.me && m.member.end.server_id != state.server_id)
+        .map(|m| (&m.member.end.server_id, &m.member.end.name))
+        .collect();
+    others
+        .into_iter()
+        .filter_map(|(id, name)| {
+            let usable = state.usable(id);
+            (!matches!(usable, Err(Closed::Unset | Closed::Here)))
+                .then(|| ConnectedComputer::pair(id, name, usable.is_ok()))
         })
         .collect()
 }
 
 /// Whether the mesh forbids agents between here and `server_id` on every link, older ones too.
+/// Takes the mesh's lock, so ask before taking the pairs' or the registry's.
 pub(in crate::connected_computers) fn off(server_id: &str) -> bool {
-    if BROKEN.load(Ordering::SeqCst) {
-        return true;
-    }
-    let guard = mesh();
-    let Some(state) = guard.as_ref() else {
-        return false;
-    };
-    if state
-        .saved
-        .blocked
-        .get(server_id)
-        .is_some_and(|b| b.why == super::Block::Removed)
-    {
-        return true;
-    }
-    let Some(view) = &state.view else {
-        return false;
-    };
-    let is_off = |id: &str| {
-        view.member(id)
-            .is_some_and(|m| Access::from(m.access) == Access::Off)
-    };
-    // This computer's own switch covers everything its agents reach through a mesh computer.
-    view.member(server_id).is_some() && (is_off(server_id) || is_off(&state.server_id))
+    BROKEN.load(Ordering::SeqCst) || mesh().as_ref().is_some_and(|state| state.is_off(server_id))
 }
 
 pub(in crate::connected_computers) fn usable_link(server_id: &str) -> bool {
@@ -76,7 +62,7 @@ pub(in crate::connected_computers) fn send(
             Err(closed) => return pairs::access_off_reply(refusal(closed)),
         };
         let (pair, backup) = state
-            .pair_with(&member.end)
+            .pair_with(&member.id)
             .context("This computer isn't in a mesh.")?;
         let me = state.saved.joined.as_ref().map(|j| j.me.clone());
         (pair, me.context("This computer isn't in a mesh.")?, backup)
@@ -98,8 +84,11 @@ fn refusal(closed: Closed) -> &'static str {
         Closed::Unset => "Agent access isn't turned on for both computers in Settings › Devices.",
         Closed::OffHere => "Agent access is off for this computer in Settings › Devices.",
         Closed::OffThere => "Agent access is off for that computer in Settings › Devices.",
-        Closed::Vetoed => {
+        Closed::Here | Closed::Vetoed => {
             "Agent access is off for that computer on this one. Check Settings › Devices."
+        }
+        Closed::Unsure => {
+            "Some computers in your mesh don't look right. Open Settings › Devices and remove the ones you don't know."
         }
         Closed::Checking => {
             "This computer just started or woke up and is checking the mesh. Try again in a few seconds."
@@ -109,17 +98,20 @@ fn refusal(closed: Closed) -> &'static str {
 
 pub(in crate::connected_computers) fn accepts_source(source: IpAddr) -> bool {
     let guard = mesh();
-    let Some(state) = guard.as_ref() else {
+    let Some(mesh) = guard
+        .as_ref()
+        .filter(|state| state.view.is_some())
+        .and_then(State::mesh)
+    else {
         return false;
     };
     // A removed computer is still told that it is out.
-    state.view.as_ref().is_some_and(|view| {
-        view.members
-            .iter()
-            .map(|m| &m.end)
-            .chain(view.farewells.values())
-            .any(|end| end.address.ip() == source)
-    })
+    let mut known = mesh
+        .members()
+        .iter()
+        .map(|m| &m.member)
+        .chain(mesh.removed().map(|(_, gone)| gone));
+    known.any(|m| m.end.address.ip() == source)
 }
 
 pub(in crate::connected_computers) fn is_mesh_link(id: &Id) -> bool {
@@ -134,42 +126,36 @@ pub(in crate::connected_computers) fn lookup(id: &Id) -> Option<(Pair, Permit)> 
     let state = guard.as_ref()?;
     let view = state.view.as_ref()?;
     let joined = state.saved.joined.as_ref()?;
+    let endpoint = |enabled, backup| Permit::Endpoint {
+        me: joined.me.clone(),
+        enabled,
+        backup,
+    };
     if let Some((a, b)) = view.links.get(id) {
-        let pair = joined.mesh.link(a, b);
-        let permit = match state.other_end(a, b) {
-            Some(other) => Permit::Endpoint {
-                me: joined.me.clone(),
-                enabled: state.usable(&other.server_id).is_ok(),
-                backup: joined.mesh.has_backup(a, b),
-            },
-            None if hub_may_carry(state, &a.server_id, &b.server_id) => Permit::Hub,
-            None => return None,
+        let (pair, backup) = joined.mesh.link(a, b)?;
+        return match state.other_end(a, b) {
+            Some(other) => Some((pair, endpoint(may_call(state, other), backup))),
+            // The hub passes on encrypted traffic between two computers of the mesh whatever their
+            // Agent access is, since removals and off switches travel that way too. The two ends
+            // enforce access.
+            None => state.is_hub().then_some((pair, Permit::Hub)),
         };
-        return Some((pair, permit));
     }
     // Only to say goodbye: no calls, no hub.
-    let gone = view.farewells.get(id)?;
-    Some((
-        joined.mesh.link(&joined.me.public, gone),
-        Permit::Endpoint {
-            me: joined.me.clone(),
-            enabled: false,
-            backup: false,
-        },
-    ))
+    let (pair, _) = joined.mesh.link(&view.me, view.farewells.get(id)?)?;
+    Some((pair, endpoint(false, false)))
 }
 
-/// The hub passes on encrypted traffic between two computers of the mesh whatever their Agent
-/// access is, since removals and off switches travel that way too. The two ends enforce access.
-fn hub_may_carry(state: &State, a: &str, b: &str) -> bool {
-    let removed = |id: &str| {
-        state
-            .saved
-            .blocked
-            .get(id)
-            .is_some_and(|block| block.why == super::Block::Removed)
-    };
-    state.is_hub() && !removed(a) && !removed(b)
+/// Whether the computer in place `other` may call agents here now.
+fn may_call(state: &State, other: &str) -> bool {
+    state
+        .mesh()
+        .and_then(|mesh| mesh.member(other))
+        .is_some_and(|m| {
+            state
+                .usable(&m.member.end.server_id)
+                .is_ok_and(|usable| usable.id == other)
+        })
 }
 
 /// The name of `server_id` while a call that came over mesh link `id` may still run.
@@ -177,6 +163,6 @@ pub(in crate::connected_computers) fn authorizes(id: &Id, server_id: &str) -> Op
     let guard = mesh();
     let state = guard.as_ref()?;
     let member = state.usable(server_id).ok()?;
-    let (pair, _) = state.pair_with(&member.end)?;
-    (&pair.id == id).then(|| member.end.name.clone())
+    let (pair, _) = state.pair_with(&member.id)?;
+    (&pair.id == id).then(|| member.member.end.name.clone())
 }

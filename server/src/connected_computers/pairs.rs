@@ -337,6 +337,22 @@ pub(super) fn close_link(id: &Id) {
     }
 }
 
+/// Ends the calls under way over approved pairs with `server`; the pairs themselves stay.
+pub(super) fn close_links_to(server: &str) {
+    let ids: Vec<Id> = node().as_ref().map_or_else(Vec::new, |state| {
+        let mut entries = state.data.entries.iter();
+        let me = &state.data.me;
+        entries
+            .by_ref()
+            .filter(|e| e.other(me).is_some_and(|p| p.server_id == server))
+            .map(|e| e.pair.id)
+            .collect()
+    });
+    for id in &ids {
+        close_link(id);
+    }
+}
+
 pub(crate) fn machine_exists_in_settings(paths: &GxserverPaths, machine_id: &str) -> bool {
     crate::shared_settings_file::read_shared_settings_checked(paths)
         .ok()
@@ -1121,7 +1137,7 @@ pub(crate) fn summary() -> Vec<Value> {
     };
     prune_removed_hub_entries(state);
     let me = &state.data.me;
-    state
+    let mut rows: Vec<_> = state
         .data
         .entries
         .iter()
@@ -1148,7 +1164,14 @@ pub(crate) fn summary() -> Vec<Value> {
                 "other":e.other(me).map(|o|&o.server_id)
             })
         })
-        .collect()
+        .collect();
+    drop(guard);
+    for row in &mut rows {
+        if row["other"].as_str().is_some_and(super::mesh::off) {
+            row["enabled"] = json!(false);
+        }
+    }
+    rows
 }
 
 pub(super) fn off(server: &str) -> bool {
@@ -1242,17 +1265,18 @@ pub(crate) fn forget_computer(paths: &GxserverPaths, server: &str) {
     forget_pairs(paths, server);
 }
 
-/// [`forget_computer`] for the approved pairs alone.
+/// [`forget_computer`] for the approved pairs alone. This computer lets go first; the others may
+/// be away, and telling them takes a while.
 pub(super) fn forget_pairs(paths: &GxserverPaths, server: &str) {
     if server.is_empty() {
         return;
     }
+    let mut guard = node();
+    let Some(state) = guard.as_mut() else { return };
+    if state.path != file(paths) {
+        return;
+    }
     let to_notify: Vec<(Pair, Identity, RevokeKind, bool)> = {
-        let guard = node();
-        let Some(state) = guard.as_ref() else { return };
-        if state.path != file(paths) {
-            return;
-        }
         let me = &state.data.me;
         state
             .data
@@ -1280,14 +1304,6 @@ pub(super) fn forget_pairs(paths: &GxserverPaths, server: &str) {
             })
             .collect()
     };
-    for (pair, local, kind, backup) in to_notify {
-        let _ = notify_remote_revocation(&pair, &local, kind, backup);
-    }
-    let mut guard = node();
-    let Some(state) = guard.as_mut() else { return };
-    if state.path != file(paths) {
-        return;
-    }
     let me = state.data.me.clone();
     let mut changed = false;
     let mut close_ids = Vec::new();
@@ -1312,6 +1328,9 @@ pub(super) fn forget_pairs(paths: &GxserverPaths, server: &str) {
     drop(guard);
     for id in close_ids {
         connections.close_pair(&id);
+    }
+    for (pair, local, kind, backup) in to_notify {
+        let _ = notify_remote_revocation(&pair, &local, kind, backup);
     }
 }
 
@@ -1445,6 +1464,8 @@ pub(super) fn send(server: &str, path: &str, body: &[u8]) -> Result<Reply> {
         allowed(path),
         "This action isn't available over a computer pair."
     );
+    // The mesh may have closed since the caller looked, and its no covers this link too.
+    let meshed_off = super::mesh::off(server);
     let (row, me, backup, permitted) = {
         let guard = node();
         let state = guard.as_ref().context("Pair state unavailable.")?;
@@ -1469,7 +1490,7 @@ pub(super) fn send(server: &str, path: &str, body: &[u8]) -> Result<Reply> {
         );
         (row.clone(), local, backup, permitted)
     };
-    if !row.enabled || !permitted {
+    if !row.enabled || !permitted || meshed_off {
         return access_off_reply("Agent access is off for this computer in Devices.");
     }
     exchange_call(
@@ -1562,6 +1583,9 @@ pub(super) fn authorize(token: &str) -> Option<registry::PeerAuthorization> {
             name,
         });
     }
+    if super::mesh::off(&ticket.server) {
+        return None;
+    }
     let guard = node();
     let state = guard.as_ref()?;
     let row = state.data.entries.iter().find(|e| {
@@ -1588,6 +1612,36 @@ pub(super) fn authorize(token: &str) -> Option<registry::PeerAuthorization> {
     })
 }
 
+fn lookup_pair(id: &Id) -> Option<(Pair, Permit)> {
+    let mut guard = node();
+    let state = guard.as_mut()?;
+    prune_removed_hub_entries(state);
+    let row = state.data.entries.iter().find(|e| &e.pair.id == id)?;
+    let permit = if let Some(other) = row.other(&state.data.me) {
+        let permitted = access_permitted(
+            &state.paths,
+            &other.server_id,
+            row.saved_other.as_deref(),
+            row.settings_recovery.as_deref(),
+            &state.data.known_machines,
+        );
+        Permit::Endpoint {
+            me: row.local.clone()?,
+            enabled: row.enabled && permitted,
+            backup: row.backup_allowed(&state.paths),
+        }
+    } else if row.hub_id == state.data.me.server_id
+        && row.pair.hub == state.data.me.address
+        && row.local.is_none()
+        && row.hub_ends_state(&state.paths) == HubEndsState::Active
+    {
+        Permit::Hub
+    } else {
+        return None;
+    };
+    Some((row.pair.clone(), permit))
+}
+
 struct Incoming;
 impl Handler for Incoming {
     fn accepts_source(&self, source: IpAddr) -> bool {
@@ -1602,40 +1656,20 @@ impl Handler for Incoming {
             row.pair.hub.ip() == source || row.pair.ends.iter().any(|e| e.address.ip() == source)
         })
     }
-    fn mesh(&self, id: &Id, sender: &str, message: Vec<u8>) -> Result<Vec<u8>> {
-        super::mesh::answer(id, sender, &message)
+    fn mesh(&self, id: &Id, _sender: &str, message: Vec<u8>) -> Result<Vec<u8>> {
+        super::mesh::answer(id, &message)
     }
     fn lookup(&self, id: &Id) -> Option<(Pair, Permit)> {
         if super::mesh::is_mesh_link(id) {
             return super::mesh::lookup(id);
         }
-        let mut guard = node();
-        let state = guard.as_mut()?;
-        prune_removed_hub_entries(state);
-        let row = state.data.entries.iter().find(|e| &e.pair.id == id)?;
-        let permit = if let Some(other) = row.other(&state.data.me) {
-            let permitted = access_permitted(
-                &state.paths,
-                &other.server_id,
-                row.saved_other.as_deref(),
-                row.settings_recovery.as_deref(),
-                &state.data.known_machines,
-            );
-            Permit::Endpoint {
-                me: row.local.clone()?,
-                enabled: row.enabled && permitted,
-                backup: row.backup_allowed(&state.paths),
-            }
-        } else if row.hub_id == state.data.me.server_id
-            && row.pair.hub == state.data.me.address
-            && row.local.is_none()
-            && row.hub_ends_state(&state.paths) == HubEndsState::Active
-        {
-            Permit::Hub
-        } else {
-            return None;
-        };
-        Some((row.pair.clone(), permit))
+        let (pair, mut permit) = lookup_pair(id)?;
+        // The mesh's no covers older links as well. Asked without the pairs' lock.
+        if let Permit::Endpoint { me, enabled, .. } = &mut permit {
+            let peer = pair.ends.iter().find(|e| *e != &me.public)?;
+            *enabled = *enabled && !super::mesh::off(&peer.server_id);
+        }
+        Some((pair, permit))
     }
     fn revoke(&self, id: &Id, sender: &str, kind: RevokeKind) -> Result<()> {
         // Only a signed removal ends a mesh link.
@@ -1683,6 +1717,8 @@ impl Handler for Incoming {
         let call: Call = serde_json::from_slice(&request)?;
         let permitted = if super::mesh::is_mesh_link(id) {
             super::mesh::authorizes(id, sender).is_some()
+        } else if super::mesh::off(sender) {
+            false
         } else {
             let guard = node();
             let state = guard.as_ref().context("Pair state unavailable.")?;

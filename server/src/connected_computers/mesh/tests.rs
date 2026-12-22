@@ -1,7 +1,7 @@
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ghostex_pair_route::{
-    mesh::{Bundle, Removal, Roster, Signed, Switch},
+    mesh::{Bundle, Member, Record, Signed},
     Permit,
 };
 use ring::{
@@ -22,12 +22,18 @@ impl Owner {
     fn public(&self) -> String {
         STANDARD.encode(self.0.public_key().as_ref())
     }
-    fn sign(&self, payload: Vec<u8>, body: String) -> Signed {
-        let signature = self.0.sign(&SystemRandom::new(), &payload).unwrap();
-        Signed {
-            body,
-            signer: self.public(),
-            signature: STANDARD.encode(signature),
+    fn sign(&self, records: Vec<Record>) -> Bundle {
+        let sign = |record: Record| {
+            let body = record.body().unwrap();
+            let payload = Record::signing_payload(&body);
+            let signature = self.0.sign(&SystemRandom::new(), &payload).unwrap();
+            Signed {
+                body,
+                signature: STANDARD.encode(signature),
+            }
+        };
+        Bundle {
+            records: records.into_iter().map(sign).collect(),
         }
     }
 }
@@ -36,57 +42,48 @@ impl Owner {
 struct Fixture {
     _dir: tempfile::TempDir,
     owner: Owner,
-    ids: Vec<Identity>,
+    /// The places of S1, S2 and S3.
+    ids: Vec<MemberId>,
     state: State,
 }
 
-fn fixture(switches: [Switch; 3]) -> Fixture {
+fn fixture(switches: [Access; 3]) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let paths = crate::paths::get_gxserver_paths(Some(dir.path().to_owned()));
     std::fs::create_dir_all(&paths.app_state_dir).unwrap();
-    let ids: Vec<_> = (1..=3)
-        .map(|n| {
-            Identity::new(
-                format!("S{n}"),
-                format!("Computer {n}"),
-                format!("100.70.0.{n}:55001").parse().unwrap(),
-            )
-            .unwrap()
+    let identities: Vec<_> = (1..=3).map(identity).collect();
+    let owner = Owner::new();
+    let members: Vec<_> = identities
+        .iter()
+        .map(|i| Member {
+            end: i.public.clone(),
+            owner_key: Some(owner.public()),
         })
         .collect();
-    let owner = Owner::new();
-    let roster = Roster {
-        mesh: [5; 32],
-        epoch: 4,
-        hub: "S3".into(),
-        members: ids
-            .iter()
-            .zip(switches)
-            .enumerate()
-            .map(|(i, (id, access))| Member {
-                end: id.public.clone(),
-                owner_key: (i == 0).then(|| owner.public()),
-                access,
-            })
-            .collect(),
-    };
-    let body = roster.body().unwrap();
-    let bundle = Bundle {
-        log: vec![owner.sign(Roster::signing_payload(&body), body)],
-        removals: vec![],
-    };
+    let mut mesh = Mesh::open(&owner.sign(vec![Mesh::start(members[0].clone(), switches[0])]));
+    let mesh = mesh.as_mut().unwrap();
+    let ids: Vec<_> = members.iter().map(Member::id).collect();
+    for (member, access) in members.into_iter().zip(switches).skip(1) {
+        let add = Record::Add {
+            mesh: mesh.id().to_owned(),
+            by: ids[0].clone(),
+            member,
+            access,
+        };
+        mesh.merge(&owner.sign(vec![add]));
+    }
+    let hub = mesh.use_hub(&ids[0], &ids[2], 0).unwrap();
+    mesh.merge(&owner.sign(vec![hub]));
     let mut state = State::load(&paths, "S1").unwrap();
     let joined = Joined {
-        mesh: Mesh::join(&bundle, &ids[0].public).unwrap(),
-        me: ids[0].clone(),
+        mesh: mesh.clone(),
+        me: identities[0].clone(),
         settings_recovery: None,
     };
-    let _ = state
-        .commit(Saved {
-            joined: Some(joined),
-            ..Saved::default()
-        })
-        .unwrap();
+    let _ = state.commit(Saved {
+        joined: Some(joined),
+        ..Saved::default()
+    });
     state.checked_ms = Some(now_ms());
     Fixture {
         _dir: dir,
@@ -96,34 +93,35 @@ fn fixture(switches: [Switch; 3]) -> Fixture {
     }
 }
 
-const ON: Switch = Switch { turn: 1, on: true };
-const OFF: Switch = Switch { turn: 2, on: false };
-const NEVER: Switch = Switch { turn: 0, on: false };
+fn identity(n: u8) -> Identity {
+    Identity::new(
+        format!("S{n}"),
+        format!("Computer {n}"),
+        format!("100.70.0.{n}:55001").parse().unwrap(),
+    )
+    .unwrap()
+}
+
+const ON: Access = Access::On;
+const OFF: Access = Access::Off;
+const NEVER: Access = Access::Unset;
 
 impl Fixture {
-    fn remove(&mut self, server_id: &str) -> After {
-        let joined = self.state.saved.joined.as_ref().unwrap();
-        let next = joined
-            .mesh
-            .current()
-            .unwrap()
-            .without_member(server_id, "S1")
-            .unwrap()
-            .body()
-            .unwrap();
-        let removal = joined
-            .mesh
-            .removal(server_id, &next, &self.owner.public())
-            .unwrap()
-            .body()
-            .unwrap();
-        let bundle = Bundle {
-            log: vec![self.owner.sign(Roster::signing_payload(&next), next)],
-            removals: vec![self.owner.sign(Removal::signing_payload(&removal), removal)],
-        };
+    fn mesh(&self) -> &Mesh {
+        self.state.mesh().unwrap()
+    }
+    fn change(&mut self, records: Vec<Record>) -> After {
         let mut saved = self.state.saved.clone();
-        saved.joined.as_mut().unwrap().mesh.merge(&bundle);
-        sync::follow(&mut self.state, saved).unwrap().0
+        let mesh = &mut saved.joined.as_mut().unwrap().mesh;
+        assert!(mesh.merge(&self.owner.sign(records)));
+        sync::follow(&mut self.state, saved).0
+    }
+    fn remove(&mut self, server_id: &str) -> After {
+        let records = self.mesh().remove(&self.ids[0], server_id, 0).unwrap();
+        self.change(records)
+    }
+    fn link(&self, a: usize, b: usize) -> Id {
+        self.mesh().link(&self.ids[a], &self.ids[b]).unwrap().0.id
     }
 }
 
@@ -194,74 +192,163 @@ fn a_removed_computer_is_cut_off_and_only_told_goodbye() {
     let _serial = crate::connected_computers::tests::serial();
     crate::connected_computers::tests::reset();
     let mut f = fixture([ON, ON, ON]);
-    let (link, _) = f.state.pair_with(&f.ids[1].public).unwrap();
+    let link = f.link(0, 1);
     let after = f.remove("S2");
-    assert!(after.close.contains(&link.id));
-    assert_eq!(after.cut_off, ["S2"]);
+    assert!(after.close.contains(&link));
+    assert_eq!(
+        (after.cut_off, after.shut),
+        (vec!["S2".into()], vec!["S2".into()])
+    );
     let paths = f.state.paths.clone();
-    // It survives a restart.
+    // It survives a restart, which also finishes taking its older links away.
     *mesh() = Some(State::load(&paths, "S1").unwrap());
+    assert!(mesh().as_ref().unwrap().saved.blocked["S2"].cutting);
     assert!(off("S2"));
     let Some((
         pair,
         Permit::Endpoint {
             enabled, backup, ..
         },
-    )) = lookup(&link.id)
+    )) = lookup(&link)
     else {
         panic!("a removed computer is still told that it is out");
     };
     assert!(!enabled && !backup);
-    assert!(pair.ends.contains(&f.ids[1].public));
-    assert!(authorizes(&link.id, "S2").is_none());
-    let ask = serde_json::json!({"version":vec![0u8;32],"agreement":vec![0u8;32],
-        "bundle":{"log":[],"removals":[]}});
+    assert!(pair.ends.iter().any(|end| end.server_id == "S2"));
+    assert!(authorizes(&link, "S2").is_none());
+    // Whatever it sends, it gets the removal and nothing else.
     let told: serde_json::Value =
-        serde_json::from_slice(&answer(&link.id, "S2", ask.to_string().as_bytes()).unwrap())
-            .unwrap();
-    assert!(told["removed"]["body"].as_str().unwrap().contains("S2"));
-    assert!(told.get("bundle").is_none());
+        serde_json::from_slice(&answer(&link, b"not even a message").unwrap()).unwrap();
+    let records = told["bundle"]["records"].as_array().unwrap();
+    assert_eq!(records.len(), 1);
+    assert!(records[0]["body"]
+        .as_str()
+        .unwrap()
+        .contains("\"do\":\"remove\""));
 }
 
 #[test]
-fn being_removed_drops_the_membership_and_its_key() {
+fn being_removed_drops_the_membership_and_its_key_but_not_an_off_switch() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    for (switches, still_off) in [
+        ([ON, ON, ON], vec![]),
+        ([ON, OFF, ON], vec!["S2"]),
+        ([OFF, ON, ON], vec!["S2", "S3"]),
+    ] {
+        let mut f = fixture(switches);
+        let _ = f.remove("S1");
+        assert!(f.state.saved.joined.is_none() && f.state.saved.was_removed);
+        let file = std::fs::read_to_string(&f.state.path).unwrap();
+        assert!(!file.contains("\"key\""), "the identity's key is gone");
+        assert_eq!(f.state.usable("S2").err(), Some(Closed::NotInMesh));
+        *mesh() = Some(State::load(&f.state.paths, "S1").unwrap());
+        for server in ["S2", "S3"] {
+            assert_eq!(
+                off(server),
+                still_off.contains(&server),
+                "{switches:?} {server}"
+            );
+        }
+        reset_for_tests();
+    }
+}
+
+#[test]
+fn an_older_link_answers_to_the_mesh_as_well() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    // Turning a computer off ends calls under way over older links too.
+    let mut f = fixture([ON, ON, ON]);
+    let turned_off = f.mesh().switch(&f.ids[0], &f.ids[1], false, 0).unwrap();
+    let after = f.change(vec![turned_off]);
+    assert_eq!(after.shut, ["S2"]);
+    assert!(after.cut_off.is_empty(), "the older link itself stays");
+    let paths = f.state.paths.clone();
+    *mesh() = Some(f.state);
+    let refused = pairs::send("S2", "/api/listSessions", b"{}");
+    assert!(refused.map_or(true, |(status, ..)| status == 403));
+    let _ = paths;
+}
+
+#[test]
+fn a_computer_that_claims_to_be_another_gets_nothing() {
     let _serial = crate::connected_computers::tests::serial();
     crate::connected_computers::tests::reset();
     let mut f = fixture([ON, ON, ON]);
-    let _ = f.remove("S1");
-    assert!(f.state.saved.joined.is_none() && f.state.saved.was_removed);
-    let file = std::fs::read_to_string(&f.state.path).unwrap();
-    assert!(!file.contains("\"key\""), "the identity's key is gone");
-    assert_eq!(f.state.usable("S2").err(), Some(Closed::NotInMesh));
+    // S3's app lets in a second "S2" and a second "S1", with keys of its own.
+    let mut fakes = vec![];
+    for n in [1, 2] {
+        let member = Member {
+            end: identity(n).public,
+            owner_key: None,
+        };
+        fakes.push(member.id());
+        let add = Record::Add {
+            mesh: f.mesh().id().to_owned(),
+            by: f.ids[2].clone(),
+            member,
+            access: ON,
+        };
+        let _ = f.change(vec![add]);
+    }
+    assert_eq!(f.state.usable("S2").err(), Some(Closed::Unsure));
+    let to_fake = f.mesh().link(&f.ids[0], &fakes[1]).unwrap().0.id;
+    let real = f.link(0, 1);
+    *mesh() = Some(f.state);
+    for link in [to_fake, real] {
+        assert!(authorizes(&link, "S2").is_none());
+        assert!(matches!(
+            lookup(&link),
+            Some((_, Permit::Endpoint { enabled: false, .. }))
+        ));
+    }
+}
+
+#[test]
+fn a_change_that_cannot_be_saved_shuts_everything_until_it_can() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let mut f = fixture([ON, ON, ON]);
+    let good = f.state.path.clone();
+    f.state.path = f.state.paths.root_dir.join("missing\0name");
+    let _ = f.remove("S2");
+    assert!(f.state.mesh().unwrap().was_removed("S2"));
+    assert_eq!(f.state.usable("S3").err(), Some(Closed::Vetoed));
+    *mesh() = Some(f.state);
+    assert!(off("S3") && off("S9"));
+    let mut guard = mesh();
+    let state = guard.as_mut().unwrap();
+    state.path = good;
+    state.save();
+    assert!(state.usable("S3").is_ok());
 }
 
 #[test]
 fn only_the_hub_carries_traffic_for_two_others() {
     let _serial = crate::connected_computers::tests::serial();
     crate::connected_computers::tests::reset();
-    let f = fixture([ON, ON, ON]);
-    let joined = f.state.saved.joined.clone().unwrap();
-    let others = joined.mesh.link(&f.ids[1].public, &f.ids[2].public);
-    let next = joined.mesh.current().unwrap().with_hub("S1").unwrap();
-    *mesh() = Some(f.state);
-    assert!(lookup(&others.id).is_none());
-    // S1 is made the hub: it may carry S2 and S3's traffic, and has no backup of its own.
-    let body = next.body().unwrap();
-    let bundle = Bundle {
-        log: vec![f.owner.sign(Roster::signing_payload(&body), body)],
-        removals: vec![],
+    let mut f = fixture([ON, ON, ON]);
+    let (others, mine) = (f.link(1, 2), f.link(0, 1));
+    let with_hub = |state: State| {
+        *mesh() = Some(state);
+        let found = (lookup(&others), lookup(&mine));
+        (found, mesh().take().unwrap())
     };
-    {
-        let mut guard = mesh();
-        let state = guard.as_mut().unwrap();
-        let mut saved = state.saved.clone();
-        saved.joined.as_mut().unwrap().mesh.merge(&bundle);
-        let _ = sync::follow(state, saved).unwrap();
-    }
-    assert!(matches!(lookup(&others.id), Some((_, Permit::Hub))));
-    let mine = joined.mesh.link(&f.ids[0].public, &f.ids[1].public).id;
+    let ((other, own), state) = with_hub(f.state);
+    assert!(other.is_none());
     assert!(matches!(
-        lookup(&mine),
+        own,
+        Some((_, Permit::Endpoint { backup: true, .. }))
+    ));
+    // S1 is made the hub: it may carry S2 and S3's traffic, and has no backup of its own.
+    f.state = state;
+    let hub = f.mesh().use_hub(&f.ids[0], &f.ids[0], 0).unwrap();
+    let _ = f.change(vec![hub]);
+    let ((other, own), _) = with_hub(f.state);
+    assert!(matches!(other, Some((_, Permit::Hub))));
+    assert!(matches!(
+        own,
         Some((_, Permit::Endpoint { backup: false, .. }))
     ));
 }

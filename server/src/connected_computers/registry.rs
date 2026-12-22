@@ -583,6 +583,11 @@ pub(super) fn approved_links() -> Vec<ConnectedComputer> {
             None => links.push(meshed),
         }
     }
+    for link in &mut links {
+        if link.agent_access && super::mesh::off(&link.server_id) {
+            *link = ConnectedComputer::pair(&link.server_id, &link.name, false);
+        }
+    }
     links
 }
 

@@ -3,32 +3,34 @@
 use super::{mesh, now_ms, After, Block, Blocked, Closed, Heard, Id, Joined, Saved, State};
 use anyhow::{Context, Result};
 use ghostex_pair_route::{
-    mesh::{Bundle, Signed},
-    End, Identity, Pair, Route,
+    mesh::{Access, Bundle, Listed, MemberId},
+    Identity, Pair, Route,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Condvar, Mutex,
+        mpsc, Condvar, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const EVERY: Duration = Duration::from_secs(60);
 /// A round older than this means the computer slept, or its clock moved.
 pub(super) const STALE_MS: i64 = 4 * 60 * 1000;
+/// How many computers are asked at once, and how long a round waits for the slow ones.
+const AT_ONCE: usize = 16;
+const ROUND: Duration = Duration::from_secs(45);
 
+/// Both copies' marks, and the records when they differ. A removed computer gets only the records
+/// that say so.
 #[derive(Serialize, Deserialize)]
 struct Message {
     version: Id,
     agreement: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bundle: Option<Bundle>,
-    /// Sent to a computer that is out, instead of the list: the signed removal, nothing else.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    removed: Option<Signed>,
 }
 
 static DUE: Mutex<bool> = Mutex::new(false);
@@ -75,86 +77,121 @@ fn overslept() -> bool {
         .is_some_and(|s| s.saved.joined.is_some() && !s.checked_lately())
 }
 
-/// Asks every other computer once, all at the same time.
+/// Asks every other computer once. The ones heard from last come first, so strangers that never
+/// answer don't hold the others up.
 pub(super) fn round() {
-    let servers: Vec<String> = {
+    let mut due: Vec<_> = {
         let guard = mesh();
         let Some(state) = guard.as_ref() else { return };
-        let Some(view) = &state.view else { return };
-        view.members
+        let Some((view, mesh)) = state.view.as_ref().zip(state.mesh()) else {
+            return;
+        };
+        mesh.members()
             .iter()
-            .map(|m| m.end.server_id.clone())
-            .filter(|id| id != &state.server_id)
+            .filter(|m| m.id != view.me)
+            .map(|m| (state.heard.get(&m.id).map(|h| h.at_ms), m.id.clone()))
             .collect()
     };
-    std::thread::scope(|scope| {
-        for server in &servers {
-            let _ = std::thread::Builder::new()
-                .name("gx-mesh-sync".into())
-                .spawn_scoped(scope, move || {
-                    let _ = sync_with(server);
-                });
+    due.sort();
+    let until = Instant::now() + ROUND;
+    let (done, ended) = mpsc::channel();
+    let mut asking = 0;
+    loop {
+        while asking < AT_ONCE {
+            let Some((_, member)) = due.pop() else { break };
+            let done = done.clone();
+            let ask = move || {
+                if let Some(_asking) = Asking::new(&member) {
+                    let _ = sync_with(&member);
+                }
+                let _ = done.send(());
+            };
+            asking += usize::from(
+                std::thread::Builder::new()
+                    .name("gx-mesh-sync".into())
+                    .spawn(ask)
+                    .is_ok(),
+            );
         }
-    });
+        let left = until.saturating_duration_since(Instant::now());
+        if asking == 0 || ended.recv_timeout(left).is_err() {
+            break;
+        }
+        asking -= 1;
+    }
     if let Some(state) = mesh().as_mut() {
         state.checked_ms = Some(now_ms());
+        if super::BROKEN.load(Ordering::SeqCst) {
+            state.save();
+        }
+    }
+}
+
+/// One conversation per computer, also when a slow one outlasts its round.
+struct Asking(MemberId);
+static ASKING: Mutex<BTreeSet<MemberId>> = Mutex::new(BTreeSet::new());
+impl Asking {
+    fn new(member: &str) -> Option<Self> {
+        ASKING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(member.to_owned())
+            .then(|| Self(member.to_owned()))
+    }
+}
+impl Drop for Asking {
+    fn drop(&mut self) {
+        ASKING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
     }
 }
 
 fn message(state: &State, with_bundle: bool) -> Option<Message> {
-    let view = state.view.as_ref()?;
+    let mesh = state.mesh()?;
     Some(Message {
-        version: view.version,
-        agreement: view.agreement,
-        bundle: with_bundle
-            .then(|| state.saved.joined.as_ref().map(|j| j.mesh.bundle().clone()))
-            .flatten(),
-        removed: None,
+        version: mesh.version(),
+        agreement: mesh.agreement(),
+        bundle: with_bundle.then(|| mesh.bundle()),
     })
 }
 
-fn sync_with(server_id: &str) -> Result<()> {
+fn sync_with(member: &str) -> Result<()> {
     let mut with_bundle = false;
     for _ in 0..3 {
         let (pair, backup, me, ask) = {
             let guard = mesh();
             let state = guard.as_ref().context("No mesh.")?;
-            let member = state
-                .view
-                .as_ref()
-                .and_then(|v| v.member(server_id))
-                .context("Not in the mesh.")?;
-            let (pair, backup) = state.pair_with(&member.end).context("No mesh.")?;
-            let me = state.saved.joined.as_ref().map(|j| j.me.clone());
-            (
-                pair,
-                backup,
-                me.context("No mesh.")?,
-                message(state, with_bundle).context("No mesh.")?,
-            )
+            let joined = state.saved.joined.as_ref().context("No mesh.")?;
+            joined.mesh.member(member).context("Not in the mesh.")?;
+            let (pair, backup) = state.pair_with(member).context("No mesh.")?;
+            let ask = message(state, with_bundle).context("No mesh.")?;
+            (pair, backup, joined.me.clone(), ask)
         };
         let pair = super::pairs::for_tests_block_direct(pair, &me)?;
         let (route, reply) =
             ghostex_pair_route::exchange_mesh(&pair, &me, &serde_json::to_vec(&ask)?, backup)?;
         let reply: Message = serde_json::from_slice(&reply).context("Unreadable mesh reply.")?;
-        if let Some(removal) = reply.removed {
-            return take_in(
-                server_id,
-                &Bundle {
-                    log: vec![],
-                    removals: vec![removal],
-                },
-            );
-        }
         if let Some(bundle) = &reply.bundle {
-            take_in(server_id, bundle)?;
+            take_in(member, bundle)?;
         }
-        if hear(
-            server_id,
-            reply.agreement,
-            reply.version,
-            route == Route::Direct,
-        ) {
+        let mut guard = mesh();
+        let Some(state) = guard.as_mut() else {
+            return Ok(());
+        };
+        let Some(version) = state.mesh().map(|mesh| mesh.version()) else {
+            return Ok(());
+        };
+        state.heard.insert(
+            member.to_owned(),
+            Heard {
+                at_ms: now_ms(),
+                agreement: reply.agreement,
+                direct: route == Route::Direct,
+            },
+        );
+        if version == reply.version {
             return Ok(());
         }
         with_bundle = true;
@@ -162,79 +199,45 @@ fn sync_with(server_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Notes what `server_id` last said. Returns whether the two copies are alike.
-fn hear(server_id: &str, agreement: Id, version: Id, direct: bool) -> bool {
-    let mut guard = mesh();
-    let Some(state) = guard.as_mut() else {
-        return true;
-    };
-    state.heard.insert(
-        server_id.to_owned(),
-        Heard {
-            at_ms: now_ms(),
-            agreement,
-            direct,
-        },
-    );
-    state.view.as_ref().is_none_or(|v| v.version == version)
-}
-
-/// Answers another computer's round. `sender` holds the link's certificate, in or removed.
-pub(in crate::connected_computers) fn answer(
-    id: &Id,
-    sender: &str,
-    request: &[u8],
-) -> Result<Vec<u8>> {
-    let mut request: Message =
-        serde_json::from_slice(request).context("Unreadable mesh message.")?;
-    {
+/// Answers another computer's round. The link's certificate says who asks, in or removed.
+pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<Vec<u8>> {
+    let sender = {
         let guard = mesh();
         let state = guard.as_ref().context("No mesh.")?;
-        let view = state.view.as_ref().context("No mesh.")?;
+        let (view, mesh) = state.view.as_ref().zip(state.mesh()).context("No mesh.")?;
         // Nothing a removed computer sends is read.
-        if let Some(gone) = view
-            .farewells
-            .get(id)
-            .filter(|_| !view.links.contains_key(id))
-        {
-            let joined = state.saved.joined.as_ref().context("No mesh.")?;
-            let reply = Message {
+        if let Some(gone) = view.farewells.get(id) {
+            let records = mesh.removals_of(gone);
+            return Ok(serde_json::to_vec(&Message {
                 version: Id::default(),
                 agreement: Id::default(),
-                bundle: None,
-                removed: joined.mesh.removal_of(gone).cloned(),
-            };
-            return Ok(serde_json::to_vec(&reply)?);
+                bundle: Some(Bundle { records }),
+            })?);
         }
-        view.links.get(id).context("Not in the mesh.")?;
-    }
-    if let Some(removal) = request.removed.take() {
-        request
-            .bundle
-            .get_or_insert_default()
-            .removals
-            .push(removal);
-    }
+        let (a, b) = view.links.get(id).context("Not in the mesh.")?;
+        state
+            .other_end(a, b)
+            .context("Not in the mesh.")?
+            .to_owned()
+    };
+    let request: Message = serde_json::from_slice(request).context("Unreadable mesh message.")?;
     if let Some(bundle) = &request.bundle {
-        take_in(sender, bundle)?;
+        take_in(&sender, bundle)?;
     }
     let mut guard = mesh();
     let state = guard.as_mut().context("No mesh.")?;
-    let alike = state
-        .view
-        .as_ref()
-        .is_some_and(|v| v.version == request.version);
+    let version = state.mesh().context("No mesh.")?.version();
     // Which way it came isn't known here, so keep what this computer's own round found.
-    let direct = state.heard.get(sender).is_none_or(|h| h.direct);
+    let direct = state.heard.get(&sender).is_none_or(|h| h.direct);
     state.heard.insert(
-        sender.to_owned(),
+        sender,
         Heard {
             at_ms: now_ms(),
             agreement: request.agreement,
             direct,
         },
     );
-    let reply = message(state, !alike).context("No mesh.")?;
+    let reply = message(state, version != request.version).context("No mesh.")?;
     Ok(serde_json::to_vec(&reply)?)
 }
 
@@ -256,133 +259,189 @@ impl LastWords {
         }
     }
 
-    /// `joined`'s signed removal of `gone`, for `gone` itself.
-    fn removal(joined: &Joined, gone: &End) -> Option<Self> {
+    /// From `me`, in `joined`, to `other`. One that is out hears only of removals.
+    fn new(joined: &Joined, me: &str, other: &str) -> Option<Self> {
+        let mesh = &joined.mesh;
+        let (pair, backup) = mesh.link(me, other)?;
+        let is_in = mesh.member(other).is_some();
+        let bundle = if is_in {
+            mesh.bundle()
+        } else {
+            Bundle {
+                records: mesh.removals_of(other),
+            }
+        };
         Some(Self {
             me: joined.me.clone(),
-            pair: joined.mesh.link(&joined.me.public, gone),
-            backup: false,
+            pair,
+            backup: backup && is_in,
             message: Message {
-                version: joined.mesh.version(),
-                agreement: joined.mesh.agreement(),
-                bundle: None,
-                removed: Some(joined.mesh.removal_of(gone)?.clone()),
+                version: mesh.version(),
+                agreement: mesh.agreement(),
+                bundle: Some(bundle),
             },
         })
     }
-
-    /// The list without this computer, for `other`.
-    fn leaving(joined: &Joined, other: &End) -> Self {
-        Self {
-            me: joined.me.clone(),
-            pair: joined.mesh.link(&joined.me.public, other),
-            backup: joined.mesh.has_backup(&joined.me.public, other),
-            message: Message {
-                version: joined.mesh.version(),
-                agreement: joined.mesh.agreement(),
-                bundle: Some(joined.mesh.bundle().clone()),
-                removed: None,
-            },
-        }
-    }
 }
 
-/// Merges what another computer sent and follows the change.
+/// Merges what another computer sent and follows the change. Checking signatures takes a while,
+/// so it happens on a copy, outside the lock that every agent call asks.
 fn take_in(from: &str, bundle: &Bundle) -> Result<()> {
-    let mut guard = mesh();
-    let state = guard.as_mut().context("No mesh.")?;
-    let mut next = state.saved.clone();
-    let joined = next.joined.as_mut().context("No mesh.")?;
-    let changes = joined.mesh.merge(bundle);
-    if !changes.changed {
+    for _ in 0..5 {
+        let mut merged = {
+            let guard = mesh();
+            let mesh = guard.as_ref().and_then(State::mesh).context("No mesh.")?;
+            mesh.clone()
+        };
+        let before = merged.version();
+        if !merged.merge(bundle) {
+            return Ok(());
+        }
+        let mut guard = mesh();
+        let state = guard.as_mut().context("No mesh.")?;
+        let mut next = state.saved.clone();
+        let joined = next.joined.as_mut().context("No mesh.")?;
+        if joined.mesh.id() != merged.id() || joined.mesh.version() != before {
+            continue;
+        }
+        let sender = joined.mesh.member(from).map_or_else(
+            || "another computer".to_owned(),
+            |m| m.member.end.name.clone(),
+        );
+        joined.mesh = merged;
+        let (after, notes) = follow(state, next);
+        let paths = state.paths.clone();
+        drop(guard);
+        for note in notes {
+            crate::audit::record(
+                crate::audit::Action::new(
+                    "computers.mesh",
+                    format!("{note} (heard from {sender})"),
+                ),
+                crate::audit::Actor::Ghostex,
+                crate::audit::Outcome::Done,
+                None,
+            );
+        }
+        after.run(&paths);
         return Ok(());
     }
-    let sender = state
-        .view
-        .as_ref()
-        .and_then(|v| v.member(from))
-        .map_or_else(|| from.to_owned(), |m| m.end.name.clone());
-    let (after, notes) = follow(state, next)?;
-    let paths = state.paths.clone();
-    drop(guard);
-    for note in notes {
-        crate::audit::record(
-            crate::audit::Action::new("computers.mesh", format!("{note} (heard from {sender})")),
-            crate::audit::Actor::Ghostex,
-            crate::audit::Outcome::Done,
-            None,
-        );
-    }
-    after.run(&paths);
-    Ok(())
+    anyhow::bail!("The mesh is changing too fast.")
 }
 
-/// Settles what a new list means here: who is cut off, who is let back, and whether this computer
+/// Settles what new records mean here: who is cut off, who is let back, and whether this computer
 /// is still in. Returns what to do next and lines for the security log.
-pub(super) fn follow(state: &mut State, mut next: Saved) -> Result<(After, Vec<String>)> {
-    let mut notes = vec![];
-    let mut cut_off = vec![];
-    let mut last_words = vec![];
+pub(super) fn follow(state: &mut State, mut next: Saved) -> (After, Vec<String>) {
+    let (mut notes, mut cut_off, mut last_words) = (vec![], vec![], vec![]);
+    let before = state.saved.joined.as_ref();
+    let was_in: BTreeMap<&str, &Listed> = before
+        .into_iter()
+        .flat_map(|joined| joined.mesh.members())
+        .map(|m| (m.member.end.server_id.as_str(), m))
+        .collect();
+    let (mut out, mut off) = (false, vec![]);
     if let Some(joined) = &next.joined {
-        let members = joined.mesh.members();
-        let current: BTreeSet<_> = members.iter().map(|m| m.end.server_id.clone()).collect();
-        let known: BTreeSet<_> = state
-            .view
+        let mesh = &joined.mesh;
+        let is_in: BTreeMap<&str, &Listed> = mesh
+            .members()
             .iter()
-            .flat_map(|v| &v.members)
-            .map(|m| m.end.server_id.clone())
+            .map(|m| (m.member.end.server_id.as_str(), m))
             .collect();
-        if !members.iter().any(|m| m.end == joined.me.public) {
-            last_words.extend(
-                members
-                    .iter()
-                    .map(|other| LastWords::leaving(joined, &other.end)),
+        for (gone, member) in mesh.removed() {
+            let (id, name) = (&member.end.server_id, &member.end.name);
+            if is_in.contains_key(id.as_str()) || id == &state.server_id {
+                continue;
+            }
+            // One the owner allowed again after an earlier removal stays allowed.
+            let news = was_in.contains_key(id.as_str())
+                || before.is_none_or(|b| !b.mesh.removed().any(|(old, _)| old == gone));
+            if !news
+                || next
+                    .blocked
+                    .get(id)
+                    .is_some_and(|b| b.why == Block::Removed)
+            {
+                continue;
+            }
+            notes.push(format!("{name} was removed from the mesh"));
+            cut_off.push(id.clone());
+            if let Some(me) = joined.listed() {
+                last_words.extend(LastWords::new(joined, &me.id, gone));
+            }
+            next.blocked.insert(
+                id.clone(),
+                Blocked {
+                    name: name.clone(),
+                    why: Block::Removed,
+                    cutting: true,
+                },
             );
-            // Dropping the key is what makes this final: nobody can use this membership again.
-            next.joined = None;
-            next.wanted.clear();
-            next.was_removed = true;
-            notes.push("This computer was removed from the mesh".to_owned());
-        } else {
-            for end in joined.mesh.removed_ends() {
-                if current.contains(&end.server_id) || end.server_id == state.server_id {
-                    continue;
-                }
-                let blocked = next.blocked.get(&end.server_id).map(|b| b.why);
-                // One the owner allowed again after an earlier removal stays allowed.
-                let news = state
-                    .saved
-                    .joined
-                    .as_ref()
-                    .is_none_or(|before| !before.mesh.is_removed(&end));
-                if news && blocked != Some(Block::Removed) {
-                    notes.push(format!("{} was removed from the mesh", end.name));
-                    cut_off.push(end.server_id.clone());
-                    last_words.extend(LastWords::removal(joined, &end));
-                    next.blocked.insert(
-                        end.server_id.clone(),
-                        Blocked {
-                            name: end.name.clone(),
-                            why: Block::Removed,
-                        },
-                    );
+        }
+        let mine = joined.listed();
+        out = mine.is_none();
+        for id in was_in.keys() {
+            let turned_off = is_in.get(id).is_some_and(|m| m.access == Access::Off);
+            if (out || !is_in.contains_key(id)) && (state.is_off(id) || turned_off) {
+                off.push((*id).to_owned());
+            }
+        }
+        if let Some(mine) = mine {
+            // The switches speak for a computer that is in, once somebody has set them.
+            next.blocked.retain(|id, block| {
+                block.why == Block::Here
+                    || mine.access == Access::Unset
+                    || is_in
+                        .get(id.as_str())
+                        .is_none_or(|m| m.access == Access::Unset)
+            });
+            for (id, member) in &is_in {
+                if *id != state.server_id && !was_in.contains_key(id) {
+                    notes.push(format!("{} joined the mesh", member.member.end.name));
                 }
             }
-            next.blocked
-                .retain(|id, b| b.why != Block::Removed || !current.contains(id));
-            for member in &members {
-                next.wanted.remove(&member.end.server_id);
-                if !known.contains(&member.end.server_id) && member.end.server_id != state.server_id
-                {
-                    notes.push(format!("{} joined the mesh", member.end.name));
-                }
+        } else if let Some(me) = before.and_then(Joined::listed) {
+            for other in mesh.members() {
+                last_words.extend(LastWords::new(joined, &me.id, &other.id));
             }
         }
     }
-    let mut after = state.commit(next)?;
+    keep_off(state, &mut next, off);
+    if out {
+        // Dropping the key is what makes this final: nobody can use this membership again.
+        next.joined = None;
+        next.was_removed = true;
+        notes.push("This computer was removed from the mesh".to_owned());
+    }
+    let mut after = state.commit(next);
     after.cut_off = cut_off;
     after.last_words = last_words;
-    Ok((after, notes))
+    (after, notes)
+}
+
+/// An off switch outlives the mesh: once one of the two is out, no switch says so any more.
+fn keep_off(state: &State, next: &mut Saved, servers: Vec<String>) {
+    for id in servers {
+        let name = state.called(&id).next().map(|m| &m.member.end.name);
+        let Some(name) = name.filter(|_| id != state.server_id).cloned() else {
+            continue;
+        };
+        let block = next.blocked.entry(id).or_insert(Blocked {
+            name,
+            why: Block::Off,
+            cutting: false,
+        });
+        if block.why == Block::Here {
+            block.why = Block::Off;
+        }
+    }
+}
+
+/// Drops this computer's own copy, whatever the others think.
+pub(super) fn leave(state: &mut State) -> After {
+    let mut next = state.saved.clone();
+    keep_off(state, &mut next, state.all_off().into_iter().collect());
+    next.joined = None;
+    state.commit(next)
 }
 
 impl Closed {
@@ -393,7 +452,9 @@ impl Closed {
             Self::Unset => "unset",
             Self::OffHere => "offHere",
             Self::OffThere => "offThere",
+            Self::Here => "here",
             Self::Vetoed => "vetoed",
+            Self::Unsure => "unsure",
             Self::Checking => "checking",
         }
     }
