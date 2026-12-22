@@ -92,7 +92,7 @@ pub(super) async fn start_peer_listener(state: Arc<AppState>) {
         handle_peer_http_request(state.clone(), request)
     }));
     tokio::spawn(async move {
-        let _ = axum::serve(listener, app)
+        let _ = axum::serve(super::foreground::send_at_once(listener), app)
             .with_graceful_shutdown(async move {
                 let _ = shutdown.recv().await;
             })
