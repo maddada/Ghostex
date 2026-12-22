@@ -358,7 +358,7 @@ impl GhostexGpuiApp {
                 }
                 (rail_item_face(item.key), state.showing, state.dot)
             };
-            let place = RailPlace::of(in_view, showing && !self.sidebar_rail.fold.open);
+            let place = RailPlace::of(in_view, showing && !draw_tucked);
             entries.push(RailEntry {
                 button: if place != RailPlace::Tucked || draw_tucked {
                     self.render_sidebar_rail_button(
@@ -420,7 +420,7 @@ impl GhostexGpuiApp {
                 }
                 state.showing
             };
-            let place = RailPlace::of(kept.contains(key), showing && !self.sidebar_rail.fold.open);
+            let place = RailPlace::of(kept.contains(key), showing && !draw_tucked);
             let button = if place == RailPlace::Tucked && !draw_tucked {
                 gpui::Empty.into_any_element()
             } else if account_usage {
@@ -625,7 +625,8 @@ impl GhostexGpuiApp {
             .iter()
             .any(|group| !group.tucked.is_empty() || !group.showing.is_empty());
         // Tucked away icons whose page is on screen, and the temporary one, under the dashed line.
-        // While the fold is open they keep their own place in it, so a pick moves nothing.
+        // Until the fold has slid shut they keep their own place in it: a pick that moved the
+        // others would put one of them, and its tooltip, under the pointer.
         let showing: Vec<AnyElement> = [&mut top, &mut bottom, &mut foot]
             .into_iter()
             .flat_map(|group| std::mem::take(&mut group.showing))
