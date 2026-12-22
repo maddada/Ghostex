@@ -743,7 +743,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("grokIdleCompactAbove", J::Str("inherit")),
     // CDXC:SessionChat 2026-11-22 DECISION: User (Q4396, ask on enter): when pressing Enter on a long chat whose prompt cache has expired, offer to compact first to save usage, with Don't ask again for This chat or Always (which turns this off). On by default.
     ("offerCompactBeforeSending", J::Bool(true)),
-    // CDXC:SessionChat 2026-12-22 SEE-ALSO: the size at which that offer starts: "auto" (80% of the way to the size each agent compacts at by itself) or tokens (packages/gx-chat-core/src/composer/compact_prompt.rs, where the user's decision is).
+    // CDXC:SessionChat 2026-12-22 SEE-ALSO: the size at which that offer starts: "auto" (the size Claude compacts at by itself, 80% of it for the other agents) or tokens (packages/gx-chat-core/src/composer/compact_prompt.rs, where the user's decision is).
     ("compactBeforeSendingAbove", J::Str("auto")),
     // CDXC:SessionChat 2026-12-22 SEE-ALSO: the compact card's last pick ("compact-picked" or "send"), which its 5-second countdown runs; "send" before any (packages/gx-chat-core/src/composer/compact_prompt.rs, where the user's decision is).
     ("compactBeforeSendingChoice", J::Str("send")),

@@ -3840,24 +3840,28 @@ minutes for the others) the agent reads the whole chat again. Pick Compact, then
 now; without a pick it runs your last one after 5 seconds, and sends without compacting if you
 never picked. Moving the pointer over the card pauses the countdown, and typing or pressing the
 card stops it. Settings > Agents > Defaults > Offer to compact before sending sets when it asks.
-Automatic, the default, asks at 80% of the size the agent compacts at by itself: about 294K
-tokens for Claude with a 1M window and 134K with 200K, 196K for Codex with 272K, 174K for Grok
-Build with 256K, never under 100K or over 500K. Or pick 200K to 500K, or Never. On the card,
+Automatic, the default, goes by the size the agent compacts at by itself. For Claude it is that
+size: 367K tokens with a 1M window and 167K with 200K, so the card seldom shows there. For the
+others it is 80% of it: 196K for Codex with 272K, 174K for Grok Build with 256K, never under
+100K or over 500K. Or pick 200K to 500K, or Never. On the card,
 Don't ask again: This chat stops it in that chat for good, and Always sets Never. Your last pick is
 kept for every project and chat on that computer (`compactBeforeSendingChoice`). On the phone
 the row is under Settings > Chat > Every agent. Settings: `compactBeforeSendingAbove`,
 `offerCompactBeforeSending`.
 Quick Compact (Settings > Extensions, on Staff picks and the Beta tab, on by default) makes
-compacting take seconds in Native Claude chats. Once a reply ends with the chat about two thirds
+compacting take seconds in Native Claude and Codex chats. For Claude, once a reply ends with the chat about two thirds
 of the way to the point where Claude compacts by itself, Ghostex has Claude write the summary on
 a copy of the chat while you keep working; when your next message would fill the chat (or you
 send `/compact`), the chat moves onto that summary in a few seconds, with everything since the
 copy kept word for word. If anything changed in between (another model, a rewind, a compaction
 already done, the session slept) the chat compacts the usual way. Each background summary counts
 toward your plan's usage, even one that is never needed; setting
-`"precomputeCompactionEnabled": false` in your own Claude settings turns it off. Codex has its
-own version, which Codex still marks as in development, so Codex chats use it only if you turn
-the Quick Compact switch on yourself (off and on again). Terminal-based Claude chats already get
+`"precomputeCompactionEnabled": false` in your own Claude settings turns it off. Codex chats use
+Codex's own version, which Codex still marks as in development: Codex writes the summary once the
+chat fills 85% of its window and moves onto it at its next step, also in the middle of a job. A
+Codex older than 0.163, or one where you set your own compaction size
+(`model_auto_compact_token_limit`), keeps compacting the usual way unless you turn the Quick
+Compact switch off and on again yourself. Terminal-based Claude chats already get
 Claude Code's own background summary. Setting: `backgroundCompactionEnabled`.
 Approval and dialog cards (Claude Code, Codex and the other agents) list the
 agent's choices as numbered rows: press a row's number or click it. Cmd+Enter

@@ -345,7 +345,7 @@ impl AgentsTab {
                 COMPACT_BEFORE_SENDING_ABOVE,
                 RowSpec::new("Offer to compact before sending")
                     .description(
-                        "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic asks at 80% of the size each agent compacts at by itself: about 294K tokens for Claude with a 1M window, 196K for Codex with 272K. Or pick a size, or Never.",
+                        "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic uses the size each agent compacts at by itself: all of it for Claude (367K tokens with a 1M window), 80% of it for the others (196K for Codex with 272K). Or pick a size, or Never.",
                     )
                     .modified(current != default_text(COMPACT_BEFORE_SENDING_ABOVE)),
                 Some(Rc::new(|page: &mut Self, _window, cx| {

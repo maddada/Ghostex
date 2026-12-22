@@ -21,8 +21,7 @@
 //! used. Named Quick Compact and on by default since 2026-12-22 (Settings > Extensions > Beta,
 //! `backgroundCompactionEnabled`; the user's words are in official_extensions.rs below).
 //! SEE-ALSO: server/src/acp/claude_prepared_compaction.rs (the transcript rules, ported from T3
-//! Code, MIT), server/src/acp/driver_codex.rs (Codex's own background compaction, only where the
-//! user saved the switch on), packages/settings-catalog/src/data/official_extensions.rs (the switch).
+//! Code, MIT), server/src/acp/driver_codex.rs (Codex's own background compaction), packages/settings-catalog/src/data/official_extensions.rs (the switch).
 
 use std::fs;
 
@@ -78,7 +77,8 @@ pub(crate) fn enabled() -> bool {
     )
 }
 
-/// Whether the settings file itself says on, rather than the default.
+/// Whether the settings file itself says on, rather than the default: what a Codex chat needs where
+/// Codex's own version would compact it earlier than usual (agents/codex_lean.rs).
 pub(crate) fn saved_on() -> bool {
     enabled()
         && read_settings().is_some_and(|settings| {

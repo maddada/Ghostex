@@ -13,10 +13,11 @@
 //! User (Q2246 to Q2249, the "Compact card" page, after a tester got the card at 20% of a 1M chat):
 //! "Automatic but changes per agent lets see what's best for each", "Automatic should be default
 //! for everyone. Let's please figure out best values for each context window", "for claude and
-//! Codex let's use what they do internally themselves". So what counts as long is
-//! [`automatic_above`]: 80% of the way to the size the agent compacts at by itself in that window
-//! ([`agent_compacts_at`]), never under 100K, where compacting costs more than it saves, nor over
-//! 500K. The setting `compactBeforeSendingAbove` can name a size instead. The card says how full
+//! Codex let's use what they do internally themselves", then on the sizes built from that (Q2258,
+//! 80% for every agent) "I like B but please make claude compact at the actual number they do not
+//! 294k". So what counts as long is [`automatic_above`]: the size the agent compacts at by itself
+//! in that window ([`agent_compacts_at`]), all of it for Claude and 80% of it for the others,
+//! never under 100K, where compacting costs more than it saves, nor over 500K. The setting `compactBeforeSendingAbove` can name a size instead. The card says how full
 //! the chat is and why it asks. Supersedes Compact chats above (200K for every agent) deciding
 //! this card; that size still decides idle chats and workers.
 //!
@@ -57,8 +58,14 @@ const MAX_AUTOMATIC_ABOVE: u64 = 500_000;
 /// Automatic's size in a chat whose agent never reported its window.
 const UNKNOWN_WINDOW_ABOVE: u64 = 200_000;
 
-/// How far along the way to the agent's own compaction Automatic asks, in percent.
-const AUTOMATIC_PERCENT: u64 = 80;
+/// How far along the way to the agent's own compaction Automatic asks, in percent. Claude's is its
+/// own size (the user's decision above).
+fn automatic_percent(agent: &str) -> u64 {
+    match agent {
+        "claude" | "openclaude" => 100,
+        _ => 80,
+    }
+}
 
 /// The largest window Claude Code fills before it compacts, whatever the model's window is.
 const CLAUDE_AUTO_WINDOW: u64 = 400_000;
@@ -227,15 +234,15 @@ pub fn agent_compacts_at(agent: &str, window: u64) -> u64 {
 /// Automatic: the size at which the card starts asking for `agent` in a window of `window` tokens.
 ///
 /// CDXC:SessionChat 2026-12-22 WHY:
-/// At the agent's own size the card would almost never show, since the agent has compacted by
-/// then. Measured on a month of real chats: of those that got 80% of the way, 93% of Codex's and
-/// 73% of Claude's were compacted later anyway, so asking there after a break costs little; at 65%
-/// it was 88% and 64%.
+/// At the agent's own size the card seldom shows, since the agent has mostly compacted by then,
+/// which is what the user wants for Claude. For the others 80% was measured on a month of real
+/// chats: 93% of the Codex chats that got that far were compacted later anyway, so asking there
+/// after a break costs little; at 65% it was 88%.
 pub fn automatic_above(agent: &str, window: Option<u64>) -> u64 {
     let Some(window) = window.filter(|window| *window > 0) else {
         return UNKNOWN_WINDOW_ABOVE;
     };
-    (agent_compacts_at(agent, window) * AUTOMATIC_PERCENT / 100)
+    (agent_compacts_at(agent, window) * automatic_percent(agent) / 100)
         .clamp(MIN_ABOVE, MAX_AUTOMATIC_ABOVE)
 }
 

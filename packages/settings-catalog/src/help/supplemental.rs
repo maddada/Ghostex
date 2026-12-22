@@ -697,7 +697,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "official",
         section_title: "Beta",
         title: "Quick Compact",
-        subtitle: "Turn Quick Compact on or off: Claude chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. On by default for Claude; Codex chats use Codex's own version, still in development, only where you turned this on yourself.",
+        subtitle: "Turn Quick Compact on or off: Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. On by default.",
         options: &[],
         user_only: false,
     },

@@ -63,8 +63,7 @@ pub(super) fn background_compaction_enabled() -> bool {
     background::enabled()
 }
 
-/// Whether the user turned Quick Compact on themselves, which is what gives a Native Codex chat
-/// Codex's own background compaction.
+/// Whether the user turned Quick Compact on themselves, rather than having it by default.
 pub(super) fn background_compaction_saved_on() -> bool {
     background::saved_on()
 }

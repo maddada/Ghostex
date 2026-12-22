@@ -262,17 +262,20 @@ fn run_installed_codex(args: &[&str]) -> Option<String> {
 }
 
 /// The flags that turn on Codex's own background compaction (`async_compaction`) for a Native
-/// Codex chat where the user turned Quick Compact on, or none when the installed Codex lacks it.
+/// Codex chat while Quick Compact is on, or none when the installed Codex lacks it.
 ///
-/// CDXC:AgentProviders 2026-12-17 WHY: Codex writes its summary beside the turn by itself once a
-/// thread passes `model_async_compact_threshold_percent` of its compaction point (65 by default)
+/// CDXC:AgentProviders 2026-12-22 WHY: Codex writes its summary beside the turn by itself once a
+/// thread passes `model_async_compact_threshold_percent` of the model's window (65 by default)
 /// and applies it as soon as it is ready, so starting it at 65% would compact chats earlier and
 /// more often than with the switch off. As T3 Code found, 85% compacts about as rarely as Codex's
 /// own 90% stop and still finishes beside the turn. Codex before 0.163.0 takes only a boolean,
-/// and a compact limit the user set (`model_auto_compact_token_limit`) can sit below 85%, so both
-/// keep the plain switch. The feature is still marked under development, hence the warning off.
+/// and a compact limit the user set (`model_auto_compact_token_limit`) can sit below 85%, so there
+/// the plain switch would start at 65%: those chats get it only where the user turned Quick Compact
+/// on themselves (`saved_on`), never by default. The feature is still marked under development,
+/// hence the warning off.
 pub(crate) fn codex_background_compaction_flags(
     codex_home: Option<&std::path::Path>,
+    saved_on: bool,
 ) -> Vec<String> {
     let (version, known) = installed_codex_features();
     if !known.iter().any(|name| name == "async_compaction") {
@@ -286,6 +289,8 @@ pub(crate) fn codex_background_compaction_flags(
         .is_some_and(|config| config.contains_key("model_auto_compact_token_limit"));
     let feature = if !own_limit && codex_takes_compaction_threshold(&version) {
         "features.async_compaction={enabled=true,model_async_compact_threshold_percent=85}"
+    } else if !saved_on {
+        return Vec::new();
     } else {
         "features.async_compaction=true"
     };
