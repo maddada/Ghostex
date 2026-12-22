@@ -95,11 +95,12 @@ pub fn repair_folded_spaces(
     })
 }
 
-/// One project a rewrite of the Spaces documents moved: where it is now, by name (a Space's name
-/// or a group's title), or `None` when it is in no Space any more.
+/// One project a rewrite of the Spaces documents moved: where it was and where it is now, by name
+/// (a Space's name or a group's title), or `None` for in no Space.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpacesMove {
     pub project: String,
+    pub from: Option<String>,
     pub to: Option<String>,
 }
 
@@ -143,17 +144,17 @@ pub fn spaces_moves(
         .into_iter()
         .filter_map(|project| {
             let after = place_of(after_spaces, after_collections, &project);
-            if after == place_of(before_spaces, before_collections, &project) {
-                return None;
-            }
-            let to = match after {
-                Place::Group(group) => {
-                    Some(name(after_collections, "collections", &group, "title"))
-                }
-                Place::Space(space) => Some(name(after_spaces, "spaces", &space, "name")),
+            let before = place_of(before_spaces, before_collections, &project);
+            let named = |place: &Place, spaces: &Value, collections: &Value| match place {
+                Place::Group(group) => Some(name(collections, "collections", group, "title")),
+                Place::Space(space) => Some(name(spaces, "spaces", space, "name")),
                 Place::Nowhere => None,
             };
-            Some(SpacesMove { project, to })
+            (after != before).then(|| SpacesMove {
+                from: named(&before, before_spaces, before_collections),
+                to: named(&after, after_spaces, after_collections),
+                project,
+            })
         })
         .collect()
 }

@@ -1184,15 +1184,16 @@ first time, Spaces with the same name on two computers become one and a message
 says so, so name a Space the same on each computer to keep them together.
 A computer that joins later takes the Spaces the others already share: its own
 arrangement only fills in projects no other computer has filed. Taking a project
-out of every Space applies on that computer only; the others keep it where they
-have it.
+out of every Space takes it out on the others too. Another checkout of a
+repository added to a computer joins the Space the repository is in.
 Ghostex saves a copy of every computer's Spaces and groups first, in the
 `backups` folder of its state folder. If Ghostex 11.0.0's sync moved every
 folder of one repository into a single Space, the update puts them back once,
 from that copy, unless you have rearranged them since. When one sync moves
-three or more projects between Spaces at once (or puts them back like this),
-Settings > Sync lists it under Projects moved by sync, saying which projects
-went where and when. Set Computers to A tab each for a tab per
+three or more projects between Spaces at once (or puts them back like this), or
+takes even one project out of its Space or group, Settings > Sync lists it under
+Projects moved by sync, saying which projects went where, when, and for a
+project taken out which computer did it. Set Computers to A tab each for a tab per
 computer, each with its own list; the Spaces stay shared, each tab showing its
 computer's projects of them.
 Cards show the project's own icon when it has one, and right-clicking

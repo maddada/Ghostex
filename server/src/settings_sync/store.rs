@@ -31,6 +31,9 @@ pub(crate) struct SyncStore {
     /// Spaces sync keys projects by repository and folder here, and the Spaces an older sync
     /// folded together were put back from the backup (#488, `repair_folded_spaces`).
     pub(crate) spaces_keyed_by_folder: bool,
+    /// The places this computer kept while versions before 13.9.0 ignored a null were written back
+    /// (gx-core `places_kept_over_null`).
+    pub(crate) ignored_places_settled: bool,
     /// A coordinator playbook edited for one project syncs under `coordinator/playbook/folder/`,
     /// keyed by repository and folder, instead of the repository-only `…/project/` keys (#488).
     pub(crate) playbooks_keyed_by_folder: bool,
@@ -38,7 +41,8 @@ pub(crate) struct SyncStore {
     /// the category is off, so turning it on seeds again).
     pub(crate) value_baselines: BTreeMap<String, BTreeMap<String, Value>>,
     pub(crate) peers: BTreeMap<String, PeerRecord>,
-    /// The times one sync step moved several projects between Spaces here, newest last.
+    /// The times one sync step moved several projects between Spaces here, or took one out,
+    /// newest last.
     pub(crate) moves: Vec<MoveNote>,
     /// The stamp of the primary pick this computer last took over for as the primary
     /// (primary.rs `take_over_when_picked`).

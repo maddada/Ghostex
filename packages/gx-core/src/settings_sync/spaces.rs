@@ -4,7 +4,8 @@
 //! - `space/exists|name|icon|color|pos/<spaceId>`
 //! - `group/exists|title|color|space|pos/<groupId>` (`space` is the Space the group is in, or null)
 //! - `repo/place|pos/<repository key>`: where a repository is filed, `{"space": id}`,
-//!   `{"group": id}` or null, and its order there.
+//!   `{"group": id}`, `{"space": null}` once it was taken out of every Space, or null (a first
+//!   sync's "never filed", and a removal as versions up to 14.0.0 wrote it), and its order there.
 //!
 //! A repository is the same one on every computer (`unified_sidebar::repo`), so each computer files
 //! its own copy of it where the shared entry says. Spaces and groups keep one id everywhere.
@@ -20,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Map, Value};
 
 use super::entries::{SyncConflict, SyncEntry};
+use super::hlc::is_seed_hlc;
 
 /// This computer's two documents (normalized, as gxserver stores them) and its shareable projects.
 #[derive(Clone, Copy, Debug)]
@@ -57,20 +59,19 @@ pub fn derive_spaces_edits(
     baseline: Option<LocalSpaces<'_>>,
     entries: &BTreeMap<String, SyncEntry>,
 ) -> Vec<(String, Option<Value>)> {
-    let now = values(current);
+    let mut now = values(current);
+    if let Some(baseline) = baseline {
+        now.extend(places_moved_here(current, baseline));
+    }
     let before = baseline.map(values).unwrap_or_default();
-    // CDXC:SettingsSync 2026-11-12 WHY:
-    // A project added here that is in no Space yet says nothing: it takes the place the other computers gave it, now or once they sync (the user: "a project that exists on one device but not another keeps its place and appears when it is added there"). Its "nowhere" used to go out as a new edit, newer than the other computers' arrangement, and took it out of its Space on every computer, even when it was added while this computer was apart from them.
-    let newly_added_nowhere = |key: &str, value: &Value| {
-        baseline.is_some()
-            && value.is_null()
-            && !before.contains_key(key)
-            && parse_key(key).is_some_and(|(kind, field, _)| kind == "repo" && field == "place")
-    };
+    // CDXC:SettingsSync 2026-12-22 WHY:
+    // Only a project that was filed here and that the user took out says "nowhere" (`places_moved_here`). A project added here that is in no Space yet says nothing: it takes the place the other computers gave it, now or once they sync (the user: "a project that exists on one device but not another keeps its place and appears when it is added there"). Its "nowhere" used to go out as an edit newer than the other computers' arrangement and took it out of its Space on every computer; the 2026-11-12 fix covered only a repository new to this computer, so a second checkout of a filed one, or one removed and added back between two rounds, still did.
+    let says_nothing =
+        |key: &str, value: &Value| baseline.is_some() && value.is_null() && is_place_key(key);
     let mut edits: Vec<(String, Option<Value>)> = now
         .iter()
         .filter(|(key, value)| before.get(*key) != Some(*value))
-        .filter(|(key, value)| !newly_added_nowhere(key, value))
+        .filter(|(key, value)| !says_nothing(key, value))
         .map(|(key, value)| (key.clone(), Some(value.clone())))
         .collect();
     for key in before.keys() {
@@ -99,6 +100,79 @@ pub fn derive_spaces_edits(
         }
     }
     edits
+}
+
+fn is_place_key(key: &str) -> bool {
+    parse_key(key).is_some_and(|(kind, field, _)| kind == "repo" && field == "place")
+}
+
+/// The place of every repository with a project the user moved here since `baseline`, so one of
+/// several checkouts moved speaks for the repository. One taken out of every Space is
+/// `{"space": null}`.
+///
+/// CDXC:SettingsSync 2026-12-22 WHY:
+/// A removal is written as an object, not as JSON null: every version since 11.0.0 reads an object without a Space or group as "nowhere", while versions before 13.9.0 ignore a null. As a null, a removal never reached such a computer, which on its update would then find the null it had ignored and put the project back everywhere (`places_kept_over_null`).
+fn places_moved_here(
+    current: LocalSpaces<'_>,
+    baseline: LocalSpaces<'_>,
+) -> BTreeMap<String, Value> {
+    let (now, before) = (project_places(current), project_places(baseline));
+    let mut moved = BTreeMap::new();
+    for (project, repo) in current.repos {
+        let known = baseline.repos.iter().any(|(id, _)| id == project);
+        if known && now.get(project) != before.get(project) {
+            let place = now.get(project).cloned();
+            moved
+                .entry(key("repo", "place", repo))
+                .or_insert_with(|| place.unwrap_or_else(|| json!({ "space": null })));
+        }
+    }
+    moved
+}
+
+/// The places this computer kept although the shared entry is null, as edits that write them back
+/// for every computer: the ones `baseline` (what the last sync left here) files in a Space or
+/// group that still exists. Once `settled`, only a null no one meant as a removal counts: a seed's.
+///
+/// CDXC:SettingsSync 2026-12-22 WHY:
+/// Until #1917 (13.9.0) a null place was ignored and the guide said that taking a project out of every Space applies on that computer only, so nulls months old sat in the entries while computers kept their Spaces. #1917 made null a removal, and the next exchange that brought anything at all (a setting a new version writes) took those projects out of their Spaces. So once per computer, before it merges anything, what it kept is written as an ordinary edit: the entry then says it, every computer files the project the same way, and no later start writes it again. A null that arrives after that is a removal (#1912).
+/// A seed's null is never one: it says that a computer had the project in no Space when it first synced, and with an older start it beat the place a computer joining later had for it.
+pub fn places_kept_over_null(
+    baseline: LocalSpaces<'_>,
+    entries: &BTreeMap<String, SyncEntry>,
+    settled: bool,
+) -> Vec<(String, Option<Value>)> {
+    let live = |kind: &str, id: Option<&Value>| {
+        id.and_then(Value::as_str)
+            .and_then(|id| entries.get(&key(kind, "exists", id)))
+            .is_some_and(|entry| entry.value == Some(Value::Bool(true)))
+    };
+    values(baseline)
+        .into_iter()
+        .filter(|(key, place)| {
+            is_place_key(key)
+                && (live("space", place.get("space")) || live("group", place.get("group")))
+                && entries.get(key).is_some_and(|entry| {
+                    entry.value.as_ref().is_none_or(Value::is_null)
+                        && (!settled || is_seed_hlc(&entry.hlc))
+                })
+        })
+        .map(|(key, place)| (key, Some(place)))
+        .collect()
+}
+
+/// The entry that takes a repository's projects out of the Space or group they were in: its place,
+/// or the deletion of the Space or group that place names.
+pub fn entry_taking_out<'a>(
+    entries: &'a BTreeMap<String, SyncEntry>,
+    repo: &str,
+) -> Option<&'a SyncEntry> {
+    let place = entries.get(&key("repo", "place", repo))?;
+    let named = |kind: &str| {
+        let id = place.value.as_ref()?.get(kind)?.as_str()?;
+        entries.get(&key(kind, "exists", id))
+    };
+    Some(named("group").or_else(|| named("space")).unwrap_or(place))
 }
 
 /// The ordered lists of a computer's documents, by kind and container: the Spaces, the groups,
@@ -136,7 +210,6 @@ fn order_lists(local: LocalSpaces<'_>) -> BTreeMap<(&'static str, String), Vec<S
 fn values(local: LocalSpaces<'_>) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
     let mut group_space: BTreeMap<String, String> = BTreeMap::new();
-    let mut project_space: BTreeMap<String, String> = BTreeMap::new();
     for (space_id, space) in ordered(local.spaces, "spaces") {
         out.insert(key("space", "exists", &space_id), json!(true));
         for field in ["name", "icon", "color"] {
@@ -162,13 +235,7 @@ fn values(local: LocalSpaces<'_>) -> BTreeMap<String, Value> {
         for group in strings(space.get("memberCollectionIds")) {
             group_space.entry(group).or_insert_with(|| space_id.clone());
         }
-        for project in strings(space.get("memberProjectIds")) {
-            project_space
-                .entry(project)
-                .or_insert_with(|| space_id.clone());
-        }
     }
-    let mut project_group: BTreeMap<String, String> = BTreeMap::new();
     for (group_id, group) in ordered(local.collections, "collections") {
         out.insert(key("group", "exists", &group_id), json!(true));
         for field in ["title", "color"] {
@@ -182,25 +249,36 @@ fn values(local: LocalSpaces<'_>) -> BTreeMap<String, Value> {
                 .get(&group_id)
                 .map_or(Value::Null, |space| json!(space)),
         );
-        for project in strings(group.get("projectIds")) {
-            project_group
-                .entry(project)
-                .or_insert_with(|| group_id.clone());
-        }
     }
+    // Of several checkouts of a repository, the first one that is filed says where it is.
+    let places = project_places(local);
     for (project, repo) in local.repos {
-        let place_key = key("repo", "place", repo);
-        if out.contains_key(&place_key) {
-            continue;
+        let place = out.entry(key("repo", "place", repo)).or_insert(Value::Null);
+        if place.is_null() {
+            *place = places.get(project).cloned().unwrap_or(Value::Null);
         }
-        let place = match (project_group.get(project), project_space.get(project)) {
-            (Some(group), _) => json!({ "group": group }),
-            (None, Some(space)) => json!({ "space": space }),
-            (None, None) => Value::Null,
-        };
-        out.insert(place_key, place);
     }
     out
+}
+
+/// Each filed project's place, `{"group": id}` or `{"space": id}`.
+fn project_places(local: LocalSpaces<'_>) -> BTreeMap<String, Value> {
+    let mut places = BTreeMap::new();
+    for (group_id, group) in ordered(local.collections, "collections") {
+        for project in strings(group.get("projectIds")) {
+            places
+                .entry(project)
+                .or_insert_with(|| json!({ "group": group_id }));
+        }
+    }
+    for (space_id, space) in ordered(local.spaces, "spaces") {
+        for project in strings(space.get("memberProjectIds")) {
+            places
+                .entry(project)
+                .or_insert_with(|| json!({ "space": space_id }));
+        }
+    }
+    places
 }
 
 /// New positions for the ids of a list whose stored positions don't follow its order (or that
@@ -303,8 +381,8 @@ pub fn apply_spaces_entries(
         .collect();
     let place_of_repo = |repo: &str| -> Option<Placement> {
         // CDXC:SettingsSync 2026-12-20 WHY:
-        // #1912: a removal travels as JSON null, decoded as SyncEntry.value = None.
-        // Only a missing key should keep the local placement on reconnect.
+        // #1912: a removal from a version up to 14.0.0 travels as JSON null, decoded as SyncEntry.value = None.
+        // Only a missing key should keep the local placement on reconnect; a null this computer had been ignoring is settled before it gets here (`places_kept_over_null`).
         let entry = entries.get(&key("repo", "place", repo))?;
         Some(match entry.value.as_ref() {
             Some(Value::Object(place)) => match (
@@ -538,6 +616,8 @@ pub fn spaces_named_apart(here: &BTreeMap<String, SyncEntry>, incoming: &[SyncEn
     !mine.is_empty() && !theirs.is_empty() && mine != theirs
 }
 
+const NOT_IN_A_SPACE: &str = "not in a Space";
+
 /// One plain sentence about a conflict on a Spaces key for the "changed on X · Undo" note, or
 /// `None` for one not worth a note (an order change).
 pub fn describe_spaces_key(
@@ -561,21 +641,21 @@ pub fn describe_spaces_key(
         match value {
             // A place of "nowhere" is JSON null, which arrives as no value: the project (or a
             // group's Space) was taken out of its Space, nothing was deleted (#488 follow-up).
-            None if kind == "repo" || field == "space" => "not in a Space".to_string(),
+            None if kind == "repo" || field == "space" => NOT_IN_A_SPACE.to_string(),
             None => "deleted".to_string(),
             Some(Value::Bool(true)) => "kept".to_string(),
             Some(Value::String(text)) if field == "space" => {
                 format!("in Space “{}”", name_of("space", text))
             }
             Some(Value::String(text)) => format!("“{text}”"),
-            Some(Value::Null) => "not in a Space".to_string(),
+            Some(Value::Null) => NOT_IN_A_SPACE.to_string(),
             Some(Value::Object(place)) => match (
                 place.get("group").and_then(Value::as_str),
                 place.get("space").and_then(Value::as_str),
             ) {
                 (Some(group), _) => format!("in group “{}”", name_of("group", group)),
                 (None, Some(space)) => format!("in Space “{}”", name_of("space", space)),
-                _ => "not in a Space".to_string(),
+                _ => NOT_IN_A_SPACE.to_string(),
             },
             Some(other) => other.to_string(),
         }
@@ -621,11 +701,9 @@ pub fn describe_spaces_key(
         ("repo", _) => repo_label(id),
         _ => return None,
     };
-    // A project taken out of every Space on one computer stays where it is on the others (its
-    // place travels as JSON null, which arrives as no value), so the note says just that.
-    if kind == "repo" && field == "place" && conflict.kept.value.is_none() {
+    if (kind, field) == ("repo", "place") && show(&conflict.kept.value) == NOT_IN_A_SPACE {
         return Some(format!(
-            "{subject} was taken out of its Space on {}; the other computers keep it where they have it (it was {} from {}).",
+            "{subject} was taken out of its Space on {} (it was {} from {}).",
             conflict.kept.origin_name,
             show(&conflict.lost.value),
             conflict.lost.origin_name,
@@ -787,5 +865,47 @@ mod tests {
         assert!(studio.is_empty(), "{studio:?}");
         let applied = apply_spaces_entries(&entries, local(&synced));
         assert_eq!(applied.spaces["order"], json!(["play", "work"]));
+    }
+
+    #[test]
+    fn a_kept_place_is_written_back_only_over_a_null_no_one_meant_and_into_a_live_space() {
+        let place = "spaces/repo/place/github.com/acme/films";
+        let mut documents = spaces(&["work"]);
+        documents["spaces"]["work"]["memberProjectIds"] = json!(["P1"]);
+        let collections = json!({ "collections": {}, "order": [] });
+        let repos = [("P1".to_string(), "github.com/acme/films".to_string())];
+        let baseline = LocalSpaces {
+            spaces: &documents,
+            collections: &collections,
+            repos: &repos,
+        };
+        let holding = |space: Value, value: Option<Value>, hlc: &str| {
+            let mut entries: BTreeMap<String, SyncEntry> = [
+                entry("spaces/space/exists/work", space),
+                entry(place, json!(0)),
+            ]
+            .into_iter()
+            .collect();
+            let held = entries.get_mut(place).expect("place");
+            held.value = value;
+            held.hlc = hlc.to_string();
+            entries
+        };
+        let edit = "1795903745398-000000-S1a";
+        let seed = "0998205834506-000000-S1a";
+        let written = vec![(place.to_string(), Some(json!({ "space": "work" })))];
+        let kept = |entries: &BTreeMap<String, SyncEntry>, settled| {
+            places_kept_over_null(baseline, entries, settled)
+        };
+
+        let ignored = holding(json!(true), None, edit);
+        assert_eq!(kept(&ignored, false), written);
+        assert!(kept(&ignored, true).is_empty());
+        assert_eq!(kept(&holding(json!(true), None, seed), true), written);
+        // A removal written by this version, a deleted Space and a missing key all stand.
+        let removal = holding(json!(true), Some(json!({ "space": null })), edit);
+        assert!(kept(&removal, false).is_empty());
+        assert!(kept(&holding(json!(false), None, edit), false).is_empty());
+        assert!(kept(&BTreeMap::new(), false).is_empty());
     }
 }

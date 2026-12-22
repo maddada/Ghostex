@@ -1,0 +1,386 @@
+//! Where settings sync files a project when another computer says it is in no Space: an old `null`
+//! this computer had been ignoring, a removal made now, a place nobody synced, and copies of one
+//! repository. Everything goes through the real routes (`settingsSyncExchange`, the Spaces and
+//! project ones), and an update is played by putting the stored row back as an older version left it.
+
+use super::*;
+use crate::project_git_remote::{
+    forget_cached_project_git_remote_for_test, set_cached_project_git_remote_for_test,
+    ProjectGitRemote,
+};
+
+const SPACE: &str = "space-2-films";
+const PLACE: &str = "spaces/repo/place/github.com/acme/films";
+/// 2026-11-28, before any computer took a `null` place as a removal.
+const OLD_NULL_HLC: &str = "1795903745398-000000-S8b";
+
+struct Computer {
+    state: Arc<AppState>,
+    folder: tempfile::TempDir,
+}
+
+impl Computer {
+    fn new(server_id: &str) -> Self {
+        let folder = tempfile::tempdir().expect("tempdir");
+        let state = test_app_state_for(
+            get_gxserver_paths(Some(folder.path().join("home"))),
+            server_id,
+        );
+        Self { state, folder }
+    }
+
+    fn id(&self) -> &str {
+        &self.state.metadata.server_id
+    }
+
+    async fn call(&self, route: &str, params: Value) -> Value {
+        let routed = route_http(
+            self.state.clone(),
+            rpc_request(route, &self.state.auth_token, json!({ "params": params })),
+            "space-places".to_string(),
+        )
+        .await;
+        assert_eq!(routed.response.status(), StatusCode::OK, "{route}");
+        response_json(routed.response).await["result"].clone()
+    }
+
+    /// Adds a checkout of `github.com/acme/films` in `name`, its origin already probed.
+    async fn add_checkout(&self, name: &str) -> String {
+        let folder = self.folder.path().join(name);
+        std::fs::create_dir_all(&folder).expect("checkout");
+        let project = add_project_path_for_server_test(
+            self.state.clone(),
+            &self.state.auth_token,
+            &folder,
+            None,
+        )
+        .await;
+        probed(project["path"].as_str().expect("path"));
+        project["projectId"].as_str().expect("id").to_string()
+    }
+
+    /// Saves the one Space with these projects, as the sidebar does.
+    async fn file(&self, projects: &[&str]) {
+        self.call(
+            "/api/updateSidebarSpaces",
+            json!({ "state": {
+                "order": [SPACE],
+                "spaces": { SPACE: {
+                    "spaceId": SPACE, "name": "Films", "icon": "stack", "color": "#3aa675",
+                    "memberCollectionIds": [], "memberProjectIds": projects,
+                } },
+            } }),
+        )
+        .await;
+    }
+
+    async fn members(&self) -> Value {
+        let read = self.call("/api/readSidebarSpaces", json!({})).await;
+        let spaces = read.get("sidebarSpaces").unwrap_or(&read);
+        spaces["spaces"][SPACE]["memberProjectIds"].clone()
+    }
+
+    /// `caller` sends `entries`; the answer holds everything this computer has.
+    async fn exchange(&self, caller: &str, entries: Value) -> Value {
+        let name = crate::connected_computers::this_computer_name();
+        self.exchange_with(json!({ "serverId": caller, "name": name, "entries": entries }))
+            .await
+    }
+
+    async fn exchange_with(&self, params: Value) -> Value {
+        let routed = route_http(
+            self.state.clone(),
+            rpc_request(
+                crate::settings_sync::EXCHANGE_ENDPOINT,
+                &self.state.auth_token,
+                params,
+            ),
+            "exchange".to_string(),
+        )
+        .await;
+        assert_eq!(routed.response.status(), StatusCode::OK);
+        response_json(routed.response).await["result"].clone()
+    }
+
+    fn db(&self) -> crate::storage::GxserverDatabase {
+        crate::storage::open_gxserver_database(&self.state.paths).expect("db")
+    }
+
+    fn stored(&self) -> Value {
+        let text: String = self
+            .db()
+            .query_row(
+                "SELECT value FROM metadata WHERE key = 'settingsSync'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("settings sync row");
+        serde_json::from_str(&text).expect("json")
+    }
+
+    fn place(&self) -> Value {
+        self.stored()["entries"][PLACE].clone()
+    }
+
+    fn moves(&self) -> Vec<String> {
+        self.stored()["moves"]
+            .as_array()
+            .expect("moves")
+            .iter()
+            .map(|moved| moved["text"].as_str().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    /// Leaves the stored row as a version that ignored a `null` place did: the shared entry says
+    /// null while this computer's Spaces and its baseline still have the project in its Space.
+    fn holds_an_ignored_null(&self) {
+        let mut stored = self.stored();
+        let parent = stored["entries"][PLACE]["hlc"].clone();
+        stored["entries"][PLACE] = json!({
+            "key": PLACE, "value": null, "hlc": OLD_NULL_HLC, "parent": parent,
+            "origin": "S8b", "originName": "Laptop",
+        });
+        stored
+            .as_object_mut()
+            .expect("row")
+            .remove("ignoredPlacesSettled");
+        self.save(&stored);
+    }
+
+    fn save(&self, stored: &Value) {
+        self.db()
+            .execute(
+                "UPDATE metadata SET value = ?1 WHERE key = 'settingsSync'",
+                [stored.to_string()],
+            )
+            .expect("save");
+    }
+}
+
+fn probed(path: &str) {
+    set_cached_project_git_remote_for_test(
+        path,
+        Some(ProjectGitRemote {
+            origin_url: Some("https://github.com/acme/films.git".to_string()),
+            repository_root_path: Some(path.to_string()),
+        }),
+    );
+}
+
+fn entries(answer: &Value) -> Value {
+    answer["entries"].clone()
+}
+
+/// A stamp `ahead_ms` from now, written by `server_id`.
+fn stamp(ahead_ms: i64, server_id: &str) -> String {
+    let now = chrono::Utc::now().timestamp_millis();
+    format!("{:013}-{:06}-{server_id}", now + ahead_ms, 0)
+}
+
+/// The computer with its films project in the Films Space, synced once.
+async fn studio() -> (Computer, String) {
+    let studio = Computer::new("S7a");
+    let project = studio.add_checkout("films").await;
+    studio.file(&[&project]).await;
+    studio.exchange("S8b", json!([])).await;
+    assert_eq!(studio.place()["value"], json!({ "space": SPACE }));
+    (studio, project)
+}
+
+/// Something else that changed on another computer, which is all it takes for the next round to be
+/// a full one. (Not a settings-file value: those go to the app through a queue the whole test
+/// process shares.)
+fn an_unrelated_change() -> Value {
+    json!([{
+        "key": "spaces/repo/pos/github.com/acme/shorts", "value": 1.0,
+        "hlc": stamp(0, "S8b"), "origin": "S8b", "originName": "Laptop",
+    }])
+}
+
+#[tokio::test]
+async fn an_old_null_this_computer_ignored_does_not_empty_its_space_after_an_update() {
+    let (studio, project) = studio().await;
+    studio.holds_an_ignored_null();
+
+    // Rounds that find both computers alike apply nothing, however long the server runs.
+    let probe = |digest: Value| {
+        json!({ "serverId": "S8b", "name": "Laptop", "probe": true,
+                "categories": ["spaces", "group", "always", "primary", "boosts"], "digest": digest })
+    };
+    studio.exchange_with(probe(json!("other"))).await;
+    assert_eq!(studio.members().await, json!([project]));
+
+    // The first full one, for a change that has nothing to do with this project.
+    studio.exchange("S8b", an_unrelated_change()).await;
+    assert_eq!(studio.members().await, json!([project]));
+    assert_eq!(studio.place()["value"], json!({ "space": SPACE }));
+}
+
+/// Another computer's own write of the project's place, newer than anything here.
+fn place_edit(value: Value) -> Value {
+    json!([{
+        "key": PLACE, "value": value, "hlc": stamp(1_000, "S8b"),
+        "origin": "S8b", "originName": "Laptop",
+    }])
+}
+
+#[tokio::test]
+async fn a_removal_made_on_another_computer_now_still_arrives_and_leaves_a_line() {
+    // `null` is what the versions before this one write, the object what this one does.
+    for removal in [json!(null), json!({ "space": null })] {
+        let (studio, _) = studio().await;
+        studio.exchange("S8b", place_edit(removal.clone())).await;
+        assert_eq!(studio.members().await, json!([]), "{removal}");
+        assert_eq!(
+            studio.moves(),
+            vec!["Sync moved 1 project: films out of Films (from Laptop)"],
+            "{removal}"
+        );
+        let log = std::fs::read_to_string(&studio.state.paths.log_file).expect("log");
+        assert!(log.contains("settingsSyncProjectLeftSpace"), "{log}");
+
+        // Nothing more happens in the next round.
+        let settled = studio.stored()["entries"].clone();
+        studio.exchange("S8b", json!([])).await;
+        assert_eq!(studio.members().await, json!([]), "{removal}");
+        assert_eq!(studio.stored()["entries"], settled, "{removal}");
+        assert_eq!(studio.moves().len(), 1, "{removal}");
+    }
+}
+
+#[tokio::test]
+async fn a_removal_arrives_after_the_old_null_was_settled_too() {
+    let (studio, _) = studio().await;
+    studio.holds_an_ignored_null();
+    studio.exchange("S8b", an_unrelated_change()).await;
+    studio.exchange("S8b", place_edit(json!(null))).await;
+    assert_eq!(studio.members().await, json!([]));
+}
+
+#[tokio::test]
+async fn a_removal_made_here_is_written_so_that_older_versions_take_it() {
+    let (studio, _) = studio().await;
+    studio.file(&[]).await;
+    studio.exchange("S8b", json!([])).await;
+    // Versions before 13.9.0 ignore a null but read an object without a Space as "nowhere".
+    assert_eq!(studio.place()["value"], json!({ "space": null }));
+    assert_eq!(studio.members().await, json!([]));
+    assert_eq!(studio.moves(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_place_no_computer_synced_keeps_the_local_one() {
+    let (studio, project) = studio().await;
+    let mut stored = studio.stored();
+    stored["entries"]
+        .as_object_mut()
+        .expect("entries")
+        .remove(PLACE);
+    studio.save(&stored);
+    studio.exchange("S8b", an_unrelated_change()).await;
+    assert_eq!(studio.members().await, json!([project]));
+}
+
+#[tokio::test]
+async fn both_computers_settle_on_the_same_place_and_a_second_round_changes_nothing() {
+    let (studio, films) = studio().await;
+    // The laptop took the project out while on an old version: nowhere there, ignored here.
+    let laptop = Computer::new("S8b");
+    laptop.add_checkout("films").await;
+    laptop.file(&[]).await;
+    studio.holds_an_ignored_null();
+
+    let mut sent = laptop.exchange("S7a", json!([])).await;
+    for _ in 0..2 {
+        let answer = studio.exchange("S8b", entries(&sent)).await;
+        sent = laptop.exchange("S7a", entries(&answer)).await;
+    }
+    assert_eq!(studio.members().await, json!([films]));
+    assert_eq!(laptop.members().await.as_array().expect("list").len(), 1);
+
+    let held = |computer: &Computer| computer.stored()["entries"].clone();
+    let (here, there) = (held(&studio), held(&laptop));
+    assert_eq!(here[PLACE], there[PLACE]);
+    let answer = studio.exchange("S8b", entries(&sent)).await;
+    laptop.exchange("S7a", entries(&answer)).await;
+    assert_eq!(held(&studio), here);
+    assert_eq!(held(&laptop), there);
+}
+
+#[tokio::test]
+async fn a_restart_changes_nothing_before_the_origins_are_probed() {
+    let (studio, project) = studio().await;
+    let path = path_to_string(&studio.folder.path().join("films"));
+    studio.holds_an_ignored_null();
+    forget_cached_project_git_remote_for_test(&path);
+    studio.exchange("S8b", an_unrelated_change()).await;
+    assert_eq!(studio.members().await, json!([project]));
+    probed(&path);
+    studio.exchange("S8b", json!([])).await;
+    assert_eq!(studio.members().await, json!([project]));
+
+    // The restarts after that one write no place again.
+    let settled = studio.place();
+    forget_cached_project_git_remote_for_test(&path);
+    studio.exchange("S8b", json!([])).await;
+    assert_eq!(studio.place(), settled);
+    probed(&path);
+    studio.exchange("S8b", json!([])).await;
+    assert_eq!(studio.place(), settled);
+    assert_eq!(studio.members().await, json!([project]));
+}
+
+#[tokio::test]
+async fn a_second_checkout_of_a_filed_repository_joins_its_space() {
+    let (studio, first) = studio().await;
+    let synced = studio.place();
+    let second = studio.add_checkout("films-review").await;
+    studio.exchange("S8b", json!([])).await;
+    assert_eq!(studio.place(), synced);
+    let members = studio.members().await;
+    let members = members.as_array().expect("list");
+    assert!(members.contains(&json!(first)) && members.contains(&json!(second)));
+
+    // Taking one copy out is still the user's edit for the repository.
+    studio.file(&[&first]).await;
+    studio.exchange("S8b", json!([])).await;
+    assert_eq!(studio.place()["value"], json!({ "space": null }));
+    assert_eq!(studio.members().await, json!([]));
+}
+
+#[tokio::test]
+async fn a_project_removed_and_added_back_between_two_rounds_keeps_its_space() {
+    let (studio, project) = studio().await;
+    let synced = studio.place();
+    studio
+        .call("/api/removeProject", json!({ "projectId": project }))
+        .await;
+    let again = studio.add_checkout("films").await;
+    assert_ne!(again, project);
+    studio.exchange("S8b", json!([])).await;
+    assert_eq!(studio.place(), synced);
+    assert!(studio
+        .members()
+        .await
+        .as_array()
+        .expect("list")
+        .contains(&json!(again)));
+}
+
+#[tokio::test]
+async fn a_computer_joining_sync_keeps_a_project_the_others_never_filed() {
+    // The laptop has synced for a while and never filed the repository: its place is a seed.
+    let laptop = Computer::new("S8b");
+    laptop.add_checkout("films").await;
+    let theirs = laptop.exchange("S9c", json!([])).await;
+    assert_eq!(laptop.place()["value"], json!(null));
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+
+    let studio = Computer::new("S7a");
+    let project = studio.add_checkout("films").await;
+    studio.file(&[&project]).await;
+    let answer = studio.exchange("S8b", entries(&theirs)).await;
+    assert_eq!(studio.members().await, json!([project]));
+    laptop.exchange("S7a", entries(&answer)).await;
+    assert_eq!(laptop.members().await.as_array().expect("list").len(), 1);
+}
