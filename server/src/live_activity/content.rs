@@ -13,15 +13,16 @@
 //!
 //! Beside the three-valued `state` and the `counts` an older phone decodes, each row carries its board status
 //! (`status`, as the phone's `boardStatusOf` derives it) and the content the number of agents per board status
-//! (`statusCounts`, finished ones apart from waiting ones); an older phone ignores both. `approval`, `page`,
-//! `staleComputers` and `lastKnown` stay the phone's own: an approval's request and command text come only from the
-//! app's own approval data, the page from its pager, and the stale footer from the computers the phone itself reads.
+//! (`statusCounts`, finished ones apart from waiting ones) and further rows (`moreAgents`); an older phone ignores all
+//! three. `approval`, `page`, `staleComputers` and `lastKnown` stay the phone's own: an approval's request and command
+//! text come only from the app's own approval data, the page from its pager, and the stale footer from the computers
+//! the phone itself reads.
 
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 
-/// Four rows plus "+N more".
+/// Four rows plus "+N more"; the rows after them go in `moreAgents`.
 pub(crate) const MAX_ROWS: usize = 4;
 /// A finished agent stays a row this long after it finished.
 pub(crate) const FINISHED_ROW_MS: i64 = 120_000;
@@ -697,7 +698,6 @@ pub(crate) fn render(
     let several = candidates.shown_computers.len() > 1;
     let rows: Vec<Value> = shown
         .iter()
-        .take(MAX_ROWS)
         .map(|shown| {
             let leading = if show_session_names && !shown.session_name.is_empty() {
                 &shown.session_name
@@ -738,13 +738,15 @@ pub(crate) fn render(
             Value::Object(row)
         })
         .collect();
+    let agents = &rows[..rows.len().min(MAX_ROWS)];
     let content = fit(json!({
         "updatedAt": iso(data_time(candidates, now)),
         "counts": { "working": candidates.working, "waiting": candidates.waiting },
-        "moreCount": candidates.list.len() - rows.len(),
-        "agents": rows,
+        "moreCount": candidates.list.len() - agents.len(),
+        "agents": agents,
     }));
-    with_board_statuses(content, &shown, candidates)
+    let content = with_board_statuses(content, &shown, candidates);
+    with_more_rows(content, &shown, rows)
 }
 
 /// Drops rows from the end into "+N more" until the content fits (the app does the same for its own).
@@ -785,6 +787,43 @@ fn with_board_statuses(content: Value, shown: &[&Shown], candidates: &Candidates
     full
 }
 
+/// The `content` with the sessions that are not in `agents` in `moreAgents`, as many as the budget holds, each with its
+/// `status`. `rows` are the rows of all `shown`. `moreCount` counts these sessions too: a phone that reads `moreAgents`
+/// takes them off. A content without its statuses gets none, so that a phone's header and rows agree.
+///
+/// CDXC:Notifications 2026-12-22 WHY: They have a field of their own because an older phone draws every row in `agents`
+/// and has room for four. The most urgent come first: in the order of `agents` a new approval stands behind every older
+/// wait and would be the first one left out.
+fn with_more_rows(mut content: Value, shown: &[&Shown], rows: Vec<Value>) -> Value {
+    if content.get("statusCounts").is_none() {
+        return content;
+    }
+    let in_agents = content["agents"].as_array().map_or(0, Vec::len);
+    let mut rest: Vec<(BoardStatus, Value)> = shown
+        .iter()
+        .map(|shown| shown.status)
+        .zip(rows)
+        .skip(in_agents)
+        .collect();
+    rest.sort_by_key(|(status, _)| *status as usize);
+    let used = content.to_string().len() + r#","moreAgents":[]"#.len();
+    let mut room = CONTENT_BYTES_MAX.saturating_sub(used);
+    let mut more = Vec::new();
+    for (status, mut row) in rest {
+        row["status"] = json!(status.wire());
+        let bytes = row.to_string().len() + usize::from(!more.is_empty());
+        if bytes > room {
+            continue;
+        }
+        room -= bytes;
+        more.push(row);
+    }
+    if !more.is_empty() {
+        content["moreAgents"] = more.into();
+    }
+    content
+}
+
 /// The content without its data time, to tell a change from a newer read of the same content.
 ///
 /// CDXC:Notifications 2026-12-22 WHY: The fields an older phone does not read are left out too. Counted as a change,
@@ -795,6 +834,7 @@ pub(crate) fn shape_of(content: &Value) -> String {
     if let Some(map) = shape.as_object_mut() {
         map.remove("updatedAt");
         map.remove("statusCounts");
+        map.remove("moreAgents");
     }
     let rows = shape.get_mut("agents").and_then(Value::as_array_mut);
     for row in rows.into_iter().flatten() {
