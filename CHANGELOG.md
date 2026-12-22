@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Waiting for you on every phone:** approvals, questions and short replies of waiting sessions now sit above the Sessions list on every iPhone and Android phone and on the iPhone Duo laid flat open or half folded, not only on its outer display. The cards stand in one row, as many side by side as fit: two on the open Duo (half folded as a book, one on each side of the fold) and on most phones turned sideways, one with the edge of the next on phones held upright; swipe sideways for more. When nothing waits, "Nothing is waiting for you" stays on top. On the phone.
+- **Waiting for you on every phone:** approvals, questions and short replies of waiting sessions now sit above the Sessions list on every iPhone and Android phone and on the iPhone Duo laid flat open or half folded, not only on its outer display. The cards stand in one row, as many side by side as fit: two on the open Duo (half folded as a book, one on each side of the fold) and on most phones turned sideways, one with the edge of the next on phones held upright; swipe sideways for more. When nothing waits, "Nothing is waiting for you" stays on top.
 
 ## 14.0.0 - 2026-12-22
 

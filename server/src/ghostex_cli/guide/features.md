@@ -8896,12 +8896,12 @@ agents, a connection from either side is enough.
   uses its own saved position in the upper half, reaching below the fold only
   when the upper half cannot fit the open pad. In a chat the transcript and the
   chat box end above the fold as well, the chat box lifting above it while the
-  keyboard is up and the lower half staying empty while it is down. The
-  Sessions list, Files, the Link to pickers, and in Settings the Licences and
-  terminal palette lists run on below the fold: a row that scrolls out of the
-  upper half at the fold appears at once below it, and no row sits on the fold.
-  The other Settings pages, the Unified list, Notifications and Usage end above
-  the fold and leave the lower half empty, as every list does while the
+  keyboard is up and the lower half staying empty while it is down. Files, the
+  Link to pickers, and in Settings the Licences and terminal palette lists run
+  on below the fold: a row that scrolls out of the upper half at the fold
+  appears at once below it, and no row sits on the fold. The other Settings
+  pages, the Sessions list with the Unified list, Notifications and Usage end
+  above the fold and leave the lower half empty, as every list does while the
   keyboard is up or its rows fit above the fold; sheets and dialogs keep their
   controls clear of it.
 
