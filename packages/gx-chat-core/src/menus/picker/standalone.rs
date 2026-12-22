@@ -10,6 +10,7 @@
 use serde_json::{json, Value};
 
 use crate::menus::catalog::AgentModelCatalog;
+use crate::menus::effort_guide::{effort_guide, effort_intro, EffortGuide};
 use crate::menus::option_catalog::session_option_catalog;
 use crate::menus::picker::model_menu::{
     model_menu_pick_value, ModelChoice, ModelMenuCatalog, ModelMenuCatalogs, ModelMenuTabId,
@@ -152,6 +153,7 @@ fn text(value: &Value) -> String {
 fn traits(row: Option<&Value>, pick: Option<&StandalonePick>) -> Vec<Value> {
     let effort = pick.map(|pick| pick.effort.as_str()).unwrap_or_default();
     let model = pick.map(|pick| pick.model.as_str()).unwrap_or_default();
+    let agent = pick.map(|pick| pick.agent.as_str()).unwrap_or_default();
     let efforts: Vec<&Value> = row
         .and_then(|row| row["efforts"].as_array())
         .map(|levels| levels.iter().collect())
@@ -176,11 +178,13 @@ fn traits(row: Option<&Value>, pick: Option<&StandalonePick>) -> Vec<Value> {
                 selected: level["value"] == effort,
                 is_default: level["value"] == row_effort.as_str(),
                 exit_plan: None,
+                guide: effort_guide(agent, level["value"].as_str().unwrap_or_default()),
             })
             .collect(),
         icon: Some("reasoning"),
         toggle: None,
         hint: None,
+        intro: effort_intro(agent),
     };
     let mut traits = vec![reasoning.to_json()];
     let variants: Vec<&Value> = row
@@ -207,11 +211,13 @@ fn traits(row: Option<&Value>, pick: Option<&StandalonePick>) -> Vec<Value> {
                             variant["value"].as_str().unwrap_or_default(),
                         ),
                         exit_plan: None,
+                        guide: EffortGuide::default(),
                     })
                     .collect(),
                 icon: Some("context"),
                 toggle: None,
                 hint: None,
+                intro: None,
             }
             .to_json(),
         );

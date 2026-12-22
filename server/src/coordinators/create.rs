@@ -259,7 +259,7 @@ pub fn coordinator_create_params(launch: CoordinatorLaunch<'_>) -> Value {
         "runtimeSettings": { "titleSource": title_source },
         "coordinator": { "goal": launch.goal, "firstRequest": launch.task },
     });
-    // CDXC:Coordinators 2026-10-17 SEE-ALSO: packages/gx-chat-core/src/menus/orchestrator_effort.rs (the user's Low/Medium/High/XHigh decision, 2026-10-31); without an effort an orchestrator starts on High where its launch takes an effort. ZCode takes no effort choice; its model rides agentModel and gxserver queues it as a `/model` line ahead of the first message.
+    // CDXC:Coordinators 2026-10-17 SEE-ALSO: packages/gx-chat-core/src/menus/orchestrator_effort.rs (every level is offered, starting on High); without an effort an orchestrator starts on High where its launch takes an effort. ZCode takes no effort choice; its model rides agentModel and gxserver queues it as a `/model` line ahead of the first message.
     // Neither given: the defaults below, which gxserver swaps for the model and effort the user
     // last switched a coordinator of this agent to (`apply_coordinator_choice` in
     // agent_model_pins.rs). The phone's New Coordinator and the voice agent come this way too.

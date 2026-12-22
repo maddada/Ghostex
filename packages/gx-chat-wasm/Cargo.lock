@@ -186,6 +186,7 @@ name = "ghostex-gx-core"
 version = "0.1.0"
 dependencies = [
  "ghostex-gx-protocol",
+ "ghostex-i18n",
  "ghostex-settings-catalog",
  "serde",
  "serde_json",
@@ -204,6 +205,13 @@ name = "ghostex-gx-visual"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ghostex-i18n"
+version = "0.1.0"
+dependencies = [
  "serde_json",
 ]
 

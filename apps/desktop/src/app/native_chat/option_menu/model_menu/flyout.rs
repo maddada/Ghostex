@@ -2,7 +2,10 @@ use super::super::window::ChatOptionMenuPanel;
 use super::style::{
     BAR_HEIGHT, ERROR_HEIGHT, FLYOUT_WIDTH, ITEM_RADIUS, Palette, ROW_GAP, TRAIT_ROW_HEIGHT,
 };
-use crate::app::window::native_modal_kit::SideListPlace;
+use crate::app::window::native_modal_kit::{
+    SideListPlace, side_list_choice_height, side_list_choice_spoken, side_list_choice_words,
+    side_list_divider, side_list_divider_height, side_list_intro, side_list_intro_height,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -15,17 +18,28 @@ const HEADING_HEIGHT: f32 = 26.0;
 const SIDE_LIST_FLYOUT: usize = 10_000;
 /// A model row's height in the list (its text, 4px above and below and the selected ring).
 const MODEL_ROW_HEIGHT: f32 = 30.0;
-const CHOICES_MAX_HEIGHT: f32 = 240.0;
+const CHOICES_MAX_HEIGHT: f32 = 264.0;
 
-fn choices_height(choices: usize) -> f32 {
-    let choices = choices as f32;
-    (choices * TRAIT_ROW_HEIGHT + (choices - 1.0).max(0.0) * ROW_GAP).min(CHOICES_MAX_HEIGHT)
-}
-
-/// The side list's height without the 14px `open_panel_at` adds for a row menu.
-pub(in crate::app::native_chat::option_menu) fn flyout_height(setting: &Value) -> f32 {
-    let choices = setting["choices"].as_array().map_or(0, Vec::len);
-    10.0 + HEADING_HEIGHT + ROW_GAP + choices_height(choices) - 14.0
+/// The side list's height without the 14px `open_panel_at` adds for a row menu. `lines` counts the
+/// lines a note wraps to at a width.
+pub(in crate::app::native_chat::option_menu) fn flyout_height(
+    setting: &Value,
+    lines: &dyn Fn(&str, f32) -> usize,
+) -> f32 {
+    let choices = setting["choices"].as_array().map_or(&[][..], Vec::as_slice);
+    let rows: f32 = choices
+        .iter()
+        .map(|choice| {
+            side_list_divider_height(choice)
+                + side_list_choice_height(choice, TRAIT_ROW_HEIGHT, lines)
+        })
+        .sum();
+    let gaps = choices.len().saturating_sub(1) as f32 * ROW_GAP;
+    let intro = match side_list_intro_height(setting, lines) {
+        0.0 => 0.0,
+        intro => intro + ROW_GAP,
+    };
+    10.0 + HEADING_HEIGHT + ROW_GAP + intro + (rows + gaps).min(CHOICES_MAX_HEIGHT) - 14.0
 }
 
 impl ChatOptionMenuPanel {
@@ -301,60 +315,74 @@ impl ChatOptionMenuPanel {
             .flex()
             .flex_col()
             .gap(px(ROW_GAP * scale))
-            .h(px(choices_height(choices.len()) * scale))
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
         for (index, choice) in choices.iter().enumerate() {
-            let label = choice["label"].as_str().unwrap_or_default().to_owned();
+            let row = div()
+                .id(("model-menu-flyout-choice", index))
+                .role(gpui::Role::MenuItemRadio)
+                .aria_label(side_list_choice_spoken(choice))
+                .flex_shrink_0()
+                .min_h(px(TRAIT_ROW_HEIGHT * scale))
+                .when(choice["description"].is_string(), |row| {
+                    row.py(px(5.0 * scale))
+                })
+                .px(px(8.0 * scale))
+                .flex()
+                .items_center()
+                .gap(px(10.0 * scale))
+                .rounded(px(ITEM_RADIUS * scale))
+                .when(index == cursor, |row| row.bg(palette.ink(0.11)))
+                .on_mouse_move(cx.listener(move |panel, _, _, cx| {
+                    if panel.selected != Some(index) {
+                        panel.selected = Some(index);
+                        cx.notify();
+                    }
+                }))
+                .on_click(
+                    cx.listener(move |panel, _, _, cx| panel.choose_model_flyout(index, false, cx)),
+                )
+                // Right-click takes the other scope from a click's, where the agent can.
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |panel, _, _, cx| panel.choose_model_flyout(index, true, cx)),
+                )
+                .child(side_list_choice_words(
+                    index,
+                    choice,
+                    palette.muted,
+                    palette.ink(0.08),
+                    scale,
+                ))
+                .when(choice["isDefault"] == true, |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.0 * scale))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(palette.muted)
+                            .child("Default"),
+                    )
+                })
+                .when(choice["selected"] == true, |row| {
+                    row.child(
+                        svg()
+                            .path("titlebar/check.svg")
+                            .flex_shrink_0()
+                            .size(px(14.0 * scale))
+                            .text_color(palette.text),
+                    )
+                });
+            // One child per choice, its hairline inside, so the scroll handle's items stay the choices.
             list = list.child(
                 div()
-                    .id(("model-menu-flyout-choice", index))
-                    .role(gpui::Role::MenuItemRadio)
-                    .aria_label(label.clone())
                     .flex_shrink_0()
-                    .h(px(TRAIT_ROW_HEIGHT * scale))
-                    .px(px(8.0 * scale))
                     .flex()
-                    .items_center()
-                    .gap(px(10.0 * scale))
-                    .rounded(px(ITEM_RADIUS * scale))
-                    .when(index == cursor, |row| row.bg(palette.ink(0.11)))
-                    .on_mouse_move(cx.listener(move |panel, _, _, cx| {
-                        if panel.selected != Some(index) {
-                            panel.selected = Some(index);
-                            cx.notify();
-                        }
-                    }))
-                    .on_click(cx.listener(move |panel, _, _, cx| {
-                        panel.choose_model_flyout(index, false, cx)
-                    }))
-                    // Right-click takes the other scope from a click's, where the agent can.
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |panel, _, _, cx| {
-                            panel.choose_model_flyout(index, true, cx)
-                        }),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().child(label))
-                    .when(choice["isDefault"] == true, |row| {
-                        row.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(11.0 * scale))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(palette.muted)
-                                .child("Default"),
-                        )
-                    })
-                    .when(choice["selected"] == true, |row| {
-                        row.child(
-                            svg()
-                                .path("titlebar/check.svg")
-                                .flex_shrink_0()
-                                .size(px(14.0 * scale))
-                                .text_color(palette.text),
-                        )
-                    }),
+                    .flex_col()
+                    .children(side_list_divider(choice, palette.ink(0.1), scale))
+                    .child(row),
             );
         }
         div()
@@ -392,6 +420,7 @@ impl ChatOptionMenuPanel {
                     .text_color(palette.muted)
                     .child(heading),
             )
+            .children(side_list_intro(setting, palette.muted, scale))
             .child(list)
             .into_any_element()
     }

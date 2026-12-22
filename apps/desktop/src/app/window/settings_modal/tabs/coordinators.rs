@@ -648,18 +648,6 @@ impl CoordinatorsTab {
                 cx,
             ));
         }
-        if visible("orchestratorAllEfforts") {
-            rows.push(toggle_field(
-                self,
-                p,
-                "orchestratorAllEfforts",
-                RowSpec::new("Every effort level in coordinator pickers")
-                    .description("Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.")
-                    .keyed(&values, "orchestratorAllEfforts"),
-                values.bool("orchestratorAllEfforts"),
-                cx,
-            ));
-        }
         if visible("coordinatorBoardView") {
             let options = catalog.options(module::SETTINGS, "COORDINATOR_BOARD_VIEW_OPTIONS");
             let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();

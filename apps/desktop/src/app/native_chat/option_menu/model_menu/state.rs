@@ -326,16 +326,19 @@ fn reasoning_for(setting: &Value, row: Option<&Value>, effort: Option<&str>) -> 
     setting["choices"] = efforts
         .iter()
         .map(|entry| {
-            json!({
-                "value": entry["value"],
-                "label": entry["label"],
-                "selected": entry["value"] == effort,
-                "isDefault": false,
-            })
+            // The level's own words (badge, info, description, setApart) come along.
+            let mut choice = entry.clone();
+            choice["selected"] = (entry["value"] == effort).into();
+            choice["isDefault"] = false.into();
+            choice
         })
         .collect();
     if let Some(object) = setting.as_object_mut() {
         object.remove("toggle");
+        object.remove("intro");
+    }
+    if row["effortIntro"].is_string() {
+        setting["intro"] = row["effortIntro"].clone();
     }
     setting["browse"] = row["key"].clone();
     setting["browseCurrent"] = selected.into();
