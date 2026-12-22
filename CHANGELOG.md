@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Close a project from your phone.** Hold it, choose Close Project and tap again to confirm. Its sessions keep running, and Recent Projects brings it back.
+
 ## 14.0.0 - 2026-12-22
 
 **Ghostex 14.0.0 is out.** Connect two computers with an encrypted backup route, queue follow-ups while an agent works and ask for changes to a Live page.
