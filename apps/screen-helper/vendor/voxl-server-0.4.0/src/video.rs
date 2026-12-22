@@ -18,6 +18,8 @@ pub struct VideoConfig {
     pub enable_resize: bool,
     pub fps: u32,
     pub preset: String,
+    /// Ghostex: encode on the graphics card when it can (`--encoder`).
+    pub hardware: bool,
     pub threads: u32,
     pub convert_threads: usize,
     pub crf: f32,
@@ -234,6 +236,7 @@ fn build(cfg: &VideoConfig, hub: &Arc<Hub>) -> Result<Pipeline, String> {
             (cfg.threads / layout.len() as u32).max(1)
         };
         let ecfg = EncoderConfig {
+            hardware: cfg.hardware && layout.len() == 1,
             width: w,
             height: sh,
             fps: cfg.fps,
@@ -1249,6 +1252,19 @@ fn stripe_worker(
             }
             Err(e) => {
                 log::error!("{e}");
+                if s.enc.on_card() {
+                    s.cfg.hardware = false;
+                    match Encoder::new(&s.cfg) {
+                        // Opens with an IDR on the next frame, like the reopen above.
+                        Ok(e) => {
+                            log::info!("encoding on the processor from here on");
+                            s.enc = e;
+                            motion = MotionQuality::default();
+                            s.applied_kbps = 0;
+                        }
+                        Err(e) => log::error!("encoder reopen failed: {e}"),
+                    }
+                }
                 None
             }
         };
@@ -1567,6 +1583,7 @@ mod tests {
         fn new(correct: bool, crf: f32, max_kbps: u32) -> Run {
             Run {
                 enc: Encoder::new(&EncoderConfig {
+                    hardware: false,
                     width: W as u32,
                     height: H as u32,
                     fps: 60,

@@ -97,6 +97,17 @@ the paint-over settles it:
 - `src/convert.rs` `scale_bgrx_rows`: sums rows, then columns, on four threads; the same pixels in
   about a fifth of the time.
 
+## Linux: encoding on an NVIDIA card
+
+- `src/nvenc/nvenc_shim.c`: H.264 through NVENC, with the calls `src/encoder.rs` makes to x264. The
+  driver's `libcuda.so.1` and `libnvidia-encode.so.1` are opened at run time, so the helper needs
+  neither to build nor to start. `nvEncodeAPI.h` is NVIDIA's MIT-licensed header from
+  FFmpeg/nv-codec-headers n11.1.5.3 (driver 470 or newer).
+- `--encoder=auto` (the default) uses the card and falls back to x264 when it can't open (no NVIDIA
+  card, its memory is full, a picture wider than 4096) or stops in the middle of a stream.
+  `--encoder=software` always uses x264, and so does a picture split into stripes.
+- The card has no CRF, so `--crf` and the paint-over CRF are the lowest QP it may use.
+
 ## Mac permission guide
 
 When gxserver sets `GHOSTEX_SCREEN_GUIDED`, the Mac backend leaves the Accessibility prompt to Ghostex's floating guide. It still checks access and reports when control is unavailable.

@@ -40,6 +40,9 @@ Video:
   --preset                      x264 preset (default ultrafast), or screen:
                                 close to superfast's picture in about half the
                                 time on scrolled text
+  --encoder                     auto (default): the graphics card where it can
+                                (Linux with an NVIDIA card), else x264;
+                                software: always x264
   --encoder-threads             x264 sliced threads (default min(8, cores/4))
   --adaptive-threads            encode on one thread, fanning out only under
                                 sustained heavy motion (default false)

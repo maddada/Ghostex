@@ -48,8 +48,88 @@ extern "C" {
     fn voxl_x264_close(enc: *mut VoxlX264);
 }
 
+/// Ghostex: the NVIDIA encoder (nvenc/nvenc_shim.c), with x264's place in [`Encoder`].
+///
+/// CDXC:RemoteScreen 2026-12-22 WHY: x264 stays behind it for every way the card can say no: other
+/// programs (agents' browsers, a game) can fill its memory, and then NVENC refuses to open or stops
+/// in the middle of a share. Compressing a 4K frame takes it 10 ms at any load, x264 15 to 35 ms and
+/// more when a build has the processor busy.
+#[cfg(target_os = "linux")]
+mod nvenc {
+    use super::*;
+
+    #[repr(C)]
+    pub struct VoxlNvenc {
+        _private: [u8; 0],
+    }
+
+    extern "C" {
+        pub fn voxl_nvenc_open(
+            width: c_int,
+            height: c_int,
+            fps: u32,
+            crf: f32,
+            max_kbps: u32,
+            buf_kbit: u32,
+            why: *mut c_char,
+            why_len: c_int,
+        ) -> *mut VoxlNvenc;
+        pub fn voxl_nvenc_set_rate(
+            enc: *mut VoxlNvenc,
+            crf: f32,
+            max_kbps: u32,
+            buf_kbit: u32,
+        ) -> c_int;
+        pub fn voxl_nvenc_encode(
+            enc: *mut VoxlNvenc,
+            y: *const u8,
+            u: *const u8,
+            v: *const u8,
+            stride_y: c_int,
+            stride_uv: c_int,
+            ts_ms: i64,
+            force_idr: c_int,
+            payload: *mut *const u8,
+            keyframe: *mut c_int,
+        ) -> c_int;
+        pub fn voxl_nvenc_close(enc: *mut VoxlNvenc);
+    }
+
+    /// The card's encoder, or why it can't be used.
+    pub fn open(cfg: &EncoderConfig) -> Result<*mut VoxlNvenc, String> {
+        let mut why = [0 as c_char; 160];
+        let h = unsafe {
+            voxl_nvenc_open(
+                cfg.width as c_int,
+                cfg.height as c_int,
+                cfg.fps,
+                cfg.crf,
+                cfg.max_kbps.max(1),
+                vbv_buffer_kbit(cfg.max_kbps, cfg.fps).max(1),
+                why.as_mut_ptr(),
+                why.len() as c_int,
+            )
+        };
+        if !h.is_null() {
+            return Ok(h);
+        }
+        let why = unsafe { std::ffi::CStr::from_ptr(why.as_ptr()) };
+        Err(why.to_string_lossy().into_owned())
+    }
+}
+
+/// Ghostex: what does the encoding.
+#[derive(Clone, Copy)]
+enum Backend {
+    X264(*mut VoxlX264),
+    #[cfg(target_os = "linux")]
+    Nvenc(*mut nvenc::VoxlNvenc),
+}
+
 #[derive(Clone)]
 pub struct EncoderConfig {
+    /// Ghostex: use the graphics card when it can (Linux with an NVIDIA card), else x264.
+    pub hardware: bool,
     pub width: u32,
     pub height: u32,
     pub fps: u32,
@@ -61,7 +141,7 @@ pub struct EncoderConfig {
 }
 
 pub struct Encoder {
-    h: *mut VoxlX264,
+    h: Backend,
     fps: u32,
     #[allow(dead_code)]
     pub width: u32,
@@ -81,6 +161,21 @@ pub struct Planes<'a> {
 
 impl Encoder {
     pub fn new(cfg: &EncoderConfig) -> Result<Self, String> {
+        #[cfg(target_os = "linux")]
+        if cfg.hardware {
+            match nvenc::open(cfg) {
+                Ok(h) => {
+                    log::info!("encoding on the NVIDIA card");
+                    return Ok(Encoder {
+                        h: Backend::Nvenc(h),
+                        fps: cfg.fps,
+                        width: cfg.width,
+                        height: cfg.height,
+                    });
+                }
+                Err(why) => log::info!("encoding on the processor: {why}"),
+            }
+        }
         let preset = CString::new(cfg.preset.as_str()).map_err(|_| "bad x264 preset")?;
         let log_level = if std::env::var("VOXL_X264_INFO").as_deref() == Ok("debug") {
             X264_LOG_DEBUG
@@ -113,7 +208,7 @@ impl Encoder {
             return Err(format!("x264_encoder_open failed (preset {})", cfg.preset));
         }
         Ok(Encoder {
-            h,
+            h: Backend::X264(h),
             fps: cfg.fps,
             width: cfg.width,
             height: cfg.height,
@@ -127,7 +222,25 @@ impl Encoder {
 
     /// Reconfigure rate control with an explicit VBV buffer (kbit).
     pub fn set_rate_buf(&mut self, crf: f32, max_kbps: u32, buf_kbit: u32) {
-        unsafe { voxl_x264_set_rate_buf(self.h, crf, max_kbps, buf_kbit.max(1)) };
+        match self.h {
+            Backend::X264(h) => unsafe {
+                voxl_x264_set_rate_buf(h, crf, max_kbps, buf_kbit.max(1))
+            },
+            #[cfg(target_os = "linux")]
+            Backend::Nvenc(h) => {
+                let r =
+                    unsafe { nvenc::voxl_nvenc_set_rate(h, crf, max_kbps.max(1), buf_kbit.max(1)) };
+                if r != 0 {
+                    log::warn!("the NVIDIA card refused a new bitrate ({r})");
+                }
+            }
+        }
+    }
+
+    /// Ghostex: whether the graphics card encodes. Then `encode` can fail for good (the card's
+    /// memory ran out, the driver restarted) and the caller goes on with x264.
+    pub fn on_card(&self) -> bool {
+        !matches!(self.h, Backend::X264(_))
     }
 
     /// Encode one picture. `force_idr` requests a keyframe, `qp` (if set) forces the frame QP.
@@ -141,6 +254,44 @@ impl Encoder {
         mb_info: Option<&mut [u8]>,
         out: &mut Vec<u8>,
     ) -> Result<Encoded, String> {
+        #[cfg(target_os = "linux")]
+        if let Backend::Nvenc(h) = self.h {
+            let mut payload: *const u8 = ptr::null();
+            let mut keyframe: c_int = 0;
+            let size = unsafe {
+                nvenc::voxl_nvenc_encode(
+                    h,
+                    p.y.as_ptr(),
+                    p.u.as_ptr(),
+                    p.v.as_ptr(),
+                    p.stride_y as c_int,
+                    p.stride_uv as c_int,
+                    ts_ms,
+                    c_int::from(force_idr),
+                    &mut payload,
+                    &mut keyframe,
+                )
+            };
+            if size < 0 {
+                return Err(format!("the NVIDIA card stopped encoding ({})", -size));
+            }
+            if size > 0 && !payload.is_null() {
+                out.extend_from_slice(unsafe {
+                    std::slice::from_raw_parts(payload, size as usize)
+                });
+            }
+            // No QP: MotionQuality corrects x264's own rate control only.
+            return Ok(Encoded {
+                keyframe: keyframe != 0,
+                qp: None,
+                crf_avg: 0.0,
+            });
+        }
+        #[allow(irrefutable_let_patterns)]
+        let Backend::X264(h) = self.h
+        else {
+            return Err("no encoder".into());
+        };
         unsafe {
             let mut payload: *const u8 = ptr::null();
             let mut keyframe: c_int = 0;
@@ -149,7 +300,7 @@ impl Encoder {
             let mut delayed: c_int = 0;
             let mut pts_out: i64 = 0;
             let size = voxl_x264_encode(
-                self.h,
+                h,
                 p.y.as_ptr(),
                 p.u.as_ptr(),
                 p.v.as_ptr(),
@@ -203,7 +354,11 @@ pub struct Encoded {
 
 impl Drop for Encoder {
     fn drop(&mut self) {
-        unsafe { voxl_x264_close(self.h) }
+        match self.h {
+            Backend::X264(h) => unsafe { voxl_x264_close(h) },
+            #[cfg(target_os = "linux")]
+            Backend::Nvenc(h) => unsafe { nvenc::voxl_nvenc_close(h) },
+        }
     }
 }
 
@@ -233,6 +388,7 @@ mod bench {
         let cpu = || 0.0;
         for (label, hint) in [("no hints", false), ("hints", true)] {
             let mut enc = Encoder::new(&EncoderConfig {
+                hardware: false,
                 width: w as u32,
                 height: h as u32,
                 fps: 60,
