@@ -269,8 +269,7 @@ pub(crate) fn gpui_spawn_remote_gxserver_tunnel(
     if let Some(environment) = gpui_remote_ssh_askpass_environment(askpass.as_ref()) {
         command.envs(environment);
     }
-    let mut child = command
-        .spawn()
+    let mut child = gpui_spawn_remote_process(&mut command)
         .map_err(|_| "Could not start the SSH tunnel.".to_string())?;
     gpui_record_remote_tunnel(child.id(), forward.as_str());
     // Do not sleep 350 ms unconditionally here: `gpui_wait_for_remote_authenticated_health`

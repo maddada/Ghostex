@@ -199,8 +199,7 @@ pub(crate) fn start_remote_browser_tunnel(
     if let Some(environment) = gpui_remote_ssh_askpass_environment(askpass.as_ref()) {
         command.envs(environment);
     }
-    let mut child = command
-        .spawn()
+    let mut child = gpui_spawn_remote_process(&mut command)
         .map_err(|_| "Could not start the browser SSH tunnel.")?;
     gpui_record_remote_tunnel(child.id(), dynamic_forward.as_str());
     let listening = Arc::new(AtomicBool::new(false));

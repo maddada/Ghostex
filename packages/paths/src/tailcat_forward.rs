@@ -715,7 +715,7 @@ exit "$status""#;
 /// CDXC:RemotePairing 2026-11-10 WHY:
 /// The coordinator's brief for dependable device connections: "a Windows helper ends with its owner". Until now only macOS and Linux tied the helper to its owner (the lifeline above), so on Windows a Ghostex that crashed or was ended from Task Manager, or a `ghostex` command killed by a timeout, left its tailcat client running with its key, and the next client with that key was starved by it. The helper joins a job with kill-on-close whose only handle this process holds and never closes: when this process ends in any way, Windows closes the handle and ends the job's members. gxserver has ended its other helpers this way since 2026-10-24 (`end_with_server` in server/src/platform/process.rs, GitHub #289). The handle is not inheritable, so the helper itself cannot keep the job alive. A helper that could not join (the job could not be made) runs as before.
 #[cfg(windows)]
-fn end_with_this_process(child: &Child) {
+pub fn end_with_this_process(child: &Child) {
     use std::os::windows::io::AsRawHandle;
     use std::sync::OnceLock;
     use windows_sys::Win32::{
