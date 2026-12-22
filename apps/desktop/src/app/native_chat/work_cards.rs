@@ -739,8 +739,6 @@ const DOCK_RECENT_ROWS: &str = "dock-rows:recent";
 /// Legacy keys from before Done and Handled merged into Recent; migrated on read and toggle.
 const DOCK_LEGACY_DONE_ROWS: &str = "dock-rows:done";
 const DOCK_LEGACY_ANSWERED_ROWS: &str = "dock-rows:answered";
-/// The dock's cards fold by themselves while the draft is longer than this.
-const DOCK_FOLDS_PAST_CHARS: usize = 280;
 
 /// The opened Moving list draws as a table once the transcript is at least this wide (unscaled):
 /// its Item, Who and Age columns plus a "Where it stands" column of at least 260 px, so neither
@@ -948,10 +946,6 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.board.dock_top.set(None);
-        if !error_shown {
-            self.board.dock_peek_over_error = false;
-        }
-        self.board.dock_error_active = error_shown;
         let dock = &self.snapshot["workDock"];
         let board = &self.snapshot["coordinatorBoard"];
         let rows: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
@@ -962,6 +956,13 @@ impl NativeChatView {
         // An approval the agent waits on (or one just answered) keeps the whole dock up: it is
         // drawn nowhere else (gx-chat-core extras/dock_approvals.rs).
         let stays = rows.iter().any(|row| row["stays"] == true);
+        // CDXC:Coordinators 2026-12-22 DECISION:
+        // User: "i don't like inbox disappearing when i write a lot of text in the chat box we need to fix this", then on the options page the Inbox "folds to its bar past three lines", its bar and count staying, and opens again when the message is sent. Replaces hiding the whole dock past 280 characters. SEE-ALSO: `INBOX_FOLDS_PAST_LINES` in gx-chat-core composer/layout.rs; the phone's PillsStrip.tsx.
+        let folded_for_room = error_shown || (!stays && self.composer_wants_inbox_room());
+        if !folded_for_room {
+            self.board.dock_peeked = false;
+        }
+        self.board.dock_folded_for_room = folded_for_room;
         let beside_panel = self.inbox_beside_work_panel();
         // Beside the docked Work panel the work items' asks and blocked rows are its Needs you and
         // Blocked groups, so only what the Work panel never lists is drawn here (`beside_panel`).
@@ -1033,22 +1034,14 @@ impl NativeChatView {
             self.board.inbox_hold = None;
             return None;
         }
-        let long_draft = self
-            .input
-            .as_ref()
-            .is_some_and(|input| input.read(cx).value().len() > DOCK_FOLDS_PAST_CHARS);
-        if !stays && long_draft {
-            self.board.inbox_hold = None;
-            return None;
-        }
         let s = p.scale;
         // The core's `hidden` (hideWorkDock) is the collapsed bar here; it opens by itself when a
         // row that was not there when it collapsed arrives. While an error banner sits above the
-        // dock, fold to the header row until the error clears or the user expands it manually.
+        // dock or a long text sits under it, fold to the header row until that is over or the user
+        // expands it manually.
         let collapsible = has_dock_content;
         let hidden_in_core = self.effective_dock_hidden();
-        let open =
-            collapsible && !hidden_in_core && (!error_shown || self.board.dock_peek_over_error);
+        let open = collapsible && !hidden_in_core && (!folded_for_room || self.board.dock_peeked);
         // Collapsing or opening, the rows ease their height and fade as the chat's other folds do
         // (disclosure_motion.rs, its timing and the reduced motion setting), the chevron turning
         // with them; the bar and the chat box under the dock follow its height.
@@ -1063,7 +1056,7 @@ impl NativeChatView {
             collapsible,
             open,
             hidden_in_core,
-            error_shown,
+            folded_for_room,
             turned,
             beside_panel,
             p,
@@ -1703,7 +1696,7 @@ impl NativeChatView {
         collapsible: bool,
         open: bool,
         hidden_in_core: bool,
-        error_shown: bool,
+        folded_for_room: bool,
         turned: f32,
         beside_panel: bool,
         p: &ChatAppearance,
@@ -2090,13 +2083,18 @@ impl NativeChatView {
                         ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if open && folded_for_room {
+                        // Back to the fold it was opened out of; it opens again by itself.
+                        this.board.dock_peeked = false;
+                        this.notify_composer(cx);
+                        return;
+                    }
                     if open {
-                        this.board.dock_peek_over_error = false;
                         this.set_optimistic_dock_hidden(true, cx);
                         return;
                     }
-                    if error_shown {
-                        this.board.dock_peek_over_error = true;
+                    if folded_for_room {
+                        this.board.dock_peeked = true;
                     }
                     if hidden_in_core {
                         this.set_optimistic_dock_hidden(false, cx);
