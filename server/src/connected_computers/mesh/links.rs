@@ -46,7 +46,11 @@ pub(in crate::connected_computers) fn off(server_id: &str) -> bool {
 /// computer has checked, after a start or sleep, that it is still in. The check says nothing about
 /// a switch, so what waits to go out (held messages) keeps waiting and isn't given back.
 pub(in crate::connected_computers) fn shut_out(server_id: &str) -> bool {
-    off(server_id) || checking(server_id)
+    // Asked under one lock, or a check that ends in between could let a removed one through.
+    BROKEN.load(Ordering::SeqCst)
+        || mesh()
+            .as_ref()
+            .is_some_and(|state| state.is_off(server_id) || state.waits_for_check(server_id))
 }
 
 pub(in crate::connected_computers) fn checking(server_id: &str) -> bool {

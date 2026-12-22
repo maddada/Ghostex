@@ -41,7 +41,7 @@ Each computer asks every other one each minute, and at once after a change (`mes
 ## Offline
 
 - Computers that connect directly carry on while the hub, or any other computer, is off.
-- After a start, after more than 15 seconds of sleep and after joining, a computer asks the others for the newest records before it lets agents through (`State::checked_lately`; a missed beat in `mesh/sync.rs` is how it notices sleep). Older links to computers whose Agent access is on wait for that too. One that reaches nobody goes by its own copy once it has asked.
+- After a start, after more than 15 seconds of sleep and after joining, a computer asks the others for the newest records before it lets agents through (`State::checked_lately`; a missed beat in `mesh/sync.rs` is how it notices sleep). Agents coming in over older links from computers whose Agent access is on wait for that too. Held messages and coordinator calls going out over a saved connection don't. One that reaches nobody goes by its own copy once it has asked.
 - A computer that is away when another is removed cuts it off when it next hears from any computer that knows. Until then it still trusts the removed one. The card names the computers that haven't heard.
 - When the hub is off, Ghostex offers "Make this computer the hub". It never moves by itself.
 
