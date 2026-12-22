@@ -185,7 +185,7 @@ pub(super) fn join(params: &Value) -> Result<Changed> {
         settings_recovery = before.settings_recovery.clone();
     }
     if let Some(before) = next.left.remove(joining.id()) {
-        joining.merge(&before);
+        joining.merge(&before.bundle());
     }
     let joined = Joined {
         me: pending.me,

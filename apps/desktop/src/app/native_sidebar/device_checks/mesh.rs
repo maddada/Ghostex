@@ -493,10 +493,10 @@ impl Change {
                 let gone = server.clone();
                 self.note(move |note| note.wanted.retain(|w| w.server != gone))
                     .await?;
-                // It is off the list either way. When this can't be read, the page says so itself.
-                let now = look(&self.executor, self.background).await.ok();
-                let mesh = now.and_then(|now| now.mesh);
-                let mut members = mesh.iter().flat_map(|mesh| mesh.members());
+                let now = look(&self.executor, self.background).await.map_err(
+                    |_| "Couldn’t check whether it was already added. Look for it in the list.",
+                )?;
+                let mut members = now.mesh.iter().flat_map(|mesh| mesh.members());
                 if let Some(m) = members.find(|m| m.member.end.server_id == *server) {
                     return Ok(format!(
                         "{} was already added. To take it out, choose Remove from mesh… in its ⋯ menu.",

@@ -348,6 +348,12 @@ fn a_computer_let_in_again_by_one_that_is_behind_still_knows_who_is_out() {
         assert!(f.state.saved.joined.is_none());
         let paths = f.state.paths.clone();
         f.state = State::load(&paths, "S1").unwrap();
+        // A copy that lost a removal isn't taken for a whole one.
+        let good = std::fs::read_to_string(&f.state.path).unwrap();
+        assert!(good.contains("\"remove\\\""), "{good}");
+        std::fs::write(&f.state.path, good.replace("\"remove\\\"", "\"remove_\\\"")).unwrap();
+        assert!(State::load(&paths, "S1").is_err());
+        std::fs::write(&f.state.path, good).unwrap();
         // S3 heard of neither, and lets S1 in again.
         let me = identity(1);
         let member = Member {
