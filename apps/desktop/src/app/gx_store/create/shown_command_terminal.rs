@@ -23,6 +23,30 @@ impl GhostexGpuiApp {
         args: Option<Value>,
         cx: &mut gpui::Context<Self>,
     ) {
+        // An agent update that needs the password asks for it in a popup first
+        // (agent_update_password_modal_lifecycle.rs).
+        if let Some(list) = command_id.strip_prefix("agentSystemUpdate:") {
+            let agent_ids: Vec<String> = list
+                .split(',')
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .collect();
+            self.open_agent_update_password_popups(vec![(machine_id, agent_ids)], cx);
+            return;
+        }
+        self.gx_store_open_shown_command_terminal_now(machine_id, command_id, args, cx);
+    }
+
+    /// [`gx_store_open_shown_command_terminal`](Self::gx_store_open_shown_command_terminal) without
+    /// the password popup: the terminal itself.
+    pub(crate) fn gx_store_open_shown_command_terminal_now(
+        &mut self,
+        machine_id: Option<String>,
+        command_id: String,
+        args: Option<Value>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let remote = match machine_id.as_deref() {
             Some(machine_id) => match self.gpui_remote_gxserver_request_target(machine_id) {
                 Some(target) => Some(target),

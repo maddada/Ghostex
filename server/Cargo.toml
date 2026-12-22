@@ -97,6 +97,8 @@ unicode-normalization = "0.1"
 url = "2"
 vt100 = "0.18"
 uuid = { version = "1", features = ["v4"] }
+# The update password popup holds the typed password only in memory it wipes (agent_cli/password_prompt.rs).
+zeroize = "1"
 zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
 jsonc-parser = { version = "0.34", features = ["cst", "serde"] }
 # CDXC:Automations 2026-11-08 WHY:

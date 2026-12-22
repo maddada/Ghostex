@@ -260,8 +260,8 @@ struct LinuxUpdate {
     /// The saved remote machine's id for another computer's card.
     machine_id: Option<String>,
     computer: String,
-    /// Update opens a terminal on its computer with the update running, where the password is
-    /// typed into sudo (`passwordUpdate`, server/src/agent_cli/password_runs.rs).
+    /// Update asks for that computer's sudo password in a popup (`passwordUpdate`,
+    /// server/src/agent_cli/password_prompt.rs).
     password: bool,
     failed: bool,
 }
@@ -308,10 +308,10 @@ impl LinuxUpdate {
     fn line(&self) -> String {
         if self.password {
             return if self.here {
-                "It needs your password. Update opens a terminal with the update running, where you type it.".to_string()
+                "It needs your password. Update asks for it first.".to_string()
             } else {
                 format!(
-                    "It needs the password on {}. Update opens a terminal there, already asking for it.",
+                    "It needs the password on {}. Update asks for it first.",
                     self.computer
                 )
             };
@@ -773,7 +773,7 @@ impl UpdatesTab {
             ));
         }
         if linux.password {
-            // Update itself opens the terminal, so Run in terminal would be the same button twice.
+            // Update itself asks for the password, so Run in terminal would be the same action twice.
             let install = id.to_string();
             buttons.push(settings_button_sized(
                 p,

@@ -42,6 +42,7 @@ pub(crate) mod add_project_modal_lifecycle;
 pub(crate) mod add_session_link_modal_lifecycle;
 pub(crate) mod agent_hooks_required_modal_lifecycle;
 pub(crate) mod agent_install_notice;
+pub(crate) mod agent_update_password_modal_lifecycle;
 pub(crate) mod agents_hub_modal_lifecycle;
 pub(crate) mod app_modal_hydrate;
 pub(crate) mod app_new;
