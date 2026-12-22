@@ -291,6 +291,8 @@ impl GhostexGpuiApp {
             )
             .await
             .map_err(|error| error.message)?;
+            let open_in_chat =
+                open_in_chat || ghostex_gx_core::created_session_is_native_chat(&created);
             let role_error = created
                 .get("coordinatorRoleError")
                 .and_then(Value::as_str)
@@ -389,7 +391,7 @@ impl GhostexGpuiApp {
             ),
             Some(_) => {
                 // The same open a remote row's click performs, through the same entry point.
-                let payload = ghostex_gx_core::open_remote_session_terminal(
+                let payload = ghostex_gx_core::open_created_remote_session_terminal(
                     &session.to_sidebar_session_id(),
                     false,
                     open_in_chat.then_some("chat"),
