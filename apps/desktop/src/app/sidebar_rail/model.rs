@@ -216,7 +216,8 @@ pub(super) enum RailPlace {
     Kept,
     /// Behind the arrow.
     Tucked,
-    /// Tucked away, but its page is on screen: under the dashed line until that closes.
+    /// Tucked away and the fold is closed, but its page is on screen: under the dashed line until
+    /// that closes.
     Showing,
 }
 
