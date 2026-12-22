@@ -2156,7 +2156,8 @@ names it and says to change its background model in Settings on that computer
   (Native chats manage themselves, see below). Auto Sleep runs
   on the computer that hosts the sessions, so it keeps working while the app
   window is closed, and it never sleeps a session a Ghostex window or the phone
-  app is showing, or one with an unanswered question card, form or page.
+  app is showing, or one waiting for your approval or for your answer to a question
+  card, form or page.
   Web pages sleep the same way: a browser tab in
   any project, or a Files, website or extension view, that has been off screen
   for its Browser sleeps after or Project sleeps after time closes to free its memory and
