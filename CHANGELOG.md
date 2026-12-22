@@ -26,7 +26,7 @@
 - **Answer a thread’s question in the coordinator’s Inbox.** The coordinator sees it straight away. If the thread is still waiting a minute later, you’ll find the question and its choices under Pings.
 - **Catch up starts with Pings, then moves to Finished.** On a wide screen, click any item in the list beside the card to jump to it. Expand Done to revisit items you’ve handled.
 - **See how long ago work finished** beside each title in Finished. On the phone, long Inbox titles leave room for the time and count.
-- **Ask for changes to a Live page** and send a note with the choices you’ve made so far. If you withdraw a page, you have 10 seconds to undo it.
+- **Ask for changes to a Live page** and send a note with the choices you’ve made so far. Chat shows your note and a link to the page. If you withdraw a page, you have 10 seconds to undo it.
 - **See your Live page answers as a checklist in Chat.** It starts collapsed. Expand it to see the original questions and the answers you chose or typed. In Quiet View, use the arrow to reopen the page.
 - **Coordinator chats hide Links by default** on the computer and phone, including linked work in sidebar rows and menus. To bring them back, choose Advanced in Settings > Experience and turn on Show links on coordinator sessions under Sidebar > Power User Flags.
 - **Send a review from an extension panel.** If you allow Send to a coordinator on click, choose Send review to send the exact text shown to the project’s coordinator. Your draft stays untouched.
@@ -35,7 +35,7 @@
 
 - **New chats follow the latest stable version of your saved model by default.** If your agent offers Opus 5.6 and you saved Opus 5.5, your next chat starts on 5.6. Resumed chats keep their model. To opt out, turn off Follow new model versions under Settings > Agents > Defaults.
 - **Claude in Chrome is on by default** in supported local Claude Code chats. The browser tools work when Chrome is running with the extension. To turn them off on this computer, choose Advanced in Settings > Experience and open Settings > Agents > Claude Code.
-- **Choose Claude Opus 5.6 or Sonnet 5.6.** After you type `/model`, the chat box shows the model you switched to. In Settings, use Fetch latest models to refresh the list.
+- **Choose Claude Opus 5.6 or Sonnet 5.6.** When Claude confirms a `/model` switch, the chat box shows the new model right away. In Settings, use Fetch latest models to refresh the list.
 - **See which version of Opus or Sonnet a hub uses.** The model list and the chat box show the version when Claude Code supplies it.
 - **Open custom ACP agents in Chat.** When two models share a name, their descriptions help you tell them apart.
 - **Move an Any ACP draft to another project with its model and effort.** If the move fails, your draft stays in the original project.
