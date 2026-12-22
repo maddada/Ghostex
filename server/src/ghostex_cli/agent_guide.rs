@@ -10,6 +10,8 @@ use crate::ghostex_cli::rpc::{CliError, CliResult};
 /// User picked "Live page" (Q4207, Q4208) for what the decision above named Ghostex page / gx page, superseding that part; the guide names Live pages and lists the old words beside them.
 /// CDXC:AgentSkills 2026-11-20 DECISION:
 /// User (Q4262 "B"): Ghostex's own skills are retired for CLI help, superseding the "installing Ghostex skills for the user" part of Q1065 above: the guide's Guides section names the `ghostex … guide` to read for each job instead, and the one remaining skill, `ghostex`, only sends an agent here.
+/// CDXC:AgentGuide 2026-12-22 DECISION:
+/// User (Q2283, GitHub #2080): "Chat for everyone unless they ask for a page"; whoever says "live page" still gets one "for that request", and short status cards come "Only when asked" (Q2301). Same rule as `CHAT_REPORTS_NOTE` in agents/ghostex_note.rs; coordinators and threads keep theirs.
 /// CDXC:Connectors 2026-12-11 DECISION:
 /// User: "add a guide about these features so any agent the user uses can help him connect stuff correctly or tell him to go to settings to connect slack/google etc and what's best way for each one based on different criteria". Every agent reads this guide, so it names `ghostex connectors guide` (guide/connectors.md) and the two verbs that act on it.
 /// SEE-ALSO: server/src/agents/ghostex_note.rs (the note and the browser setting), skills/ghostex/SKILL.md.
@@ -21,7 +23,8 @@ Show things in the chat (use these names with the user; older words mean the sam
 - Ghostex visuals (gx visuals; \"inline graphs\"): charts, stat tiles, tables, in a ```visual block.
 - A Ghostex form (gx form; \"inline questions\"): questions with choices, a ```questions block; link what each is about (full-URL Markdown or file path link).
 - A Live page (\"gx page\", \"inline HTML\"): mockups, small tools, picture questions; publish a self-contained HTML file with `ghostex show page.html`, paste the block it prints.
-- A report over a few lines (results, findings, tests) goes in a Live page, not chat: long messages go unread. One that asks nothing is a status (waits under Statuses in their Inbox until read): `ghostex visual build` from a status spec (`--example status`): outcome title, one-line summary, chips, two to four short bullets with PRs as links, what's left if any, no Details (full report only when asked); product words, no hashes, paths or ids. Something to decide: end with a question (often \"What next?\" with choices). A short status without pictures needs no page: `ghostex needs-you status \"<outcome>\" --detail \"<markdown>\"` (never pings). Your reply just says it's there. A coordinator's thread doesn't publish: its final report gives the page file's path.
+- Answer in the chat, reports and findings included, however long: outcome first, easy to scan. Make a Live page only when the user, their instructions or a Boost asks; a request that says Live page, gx page or inline HTML always gets one, that once. Same for a short status card (`ghostex needs-you status --help`): only when asked. A coordinator follows its guide, a thread its brief.
+- A report or findings asked for on a page go there in full (`ghostex visual build --example`). A status page only says how work ended: `ghostex visual build` from a status spec (`--example status`): outcome title, one-line summary, chips, two to four short bullets with PRs as links, what's left if any, no Details; product words, no hashes, paths or ids. It waits under Statuses in their Inbox until read. Something to decide: end with a question.
 - Check first with `ghostex visual check <file>`.
 - Read `ghostex visual guide visuals|forms|pages` before your first. A Boost note: do what it asks.
 

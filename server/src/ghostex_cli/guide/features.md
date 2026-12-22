@@ -3467,8 +3467,10 @@ on web open in the browser. Every page is fitted to a phone's width: side-by-sid
 columns stack, small pills stay on one line, and a mockup wider than the screen
 scrolls sideways inside its own box instead of shrinking the whole page.
 Agents do this when you ask for a Live page, a Ghostex form or Ghostex visuals
-in your prompt (or a Boost asks for one); they never use it on their own, and
-there is nothing to install. Pages open in a sandbox and can't reach your
+in your prompt or your instructions (or a Boost asks for one), and there is
+nothing to install. Otherwise they answer in the chat, long reports and findings
+included. Coordinators are the exception: they put reports in your Inbox or on
+a Live page without being asked. Pages open in a sandbox and can't reach your
 computer's files or Ghostex.
 When the agent needs your decisions, it asks them in a Ghostex form on desktop,
 web, and mobile. In the chat a waiting form is one line (its title, how many
@@ -4097,8 +4099,11 @@ session Ghostex starts a short note that it runs in Ghostex: Ghostex can show
 Live pages, Ghostex forms and Ghostex visuals in the chat, open pages the agent
 builds in its own browser, run other agents and coordinators, and explain or
 change its own settings. The agent uses it only when you ask for one of those
-things, and then reads the details from `ghostex agent-guide`. The note also
-asks every agent to link the files, PRs and issues it mentions so you can
+things, and then reads the details from `ghostex agent-guide`. Reports and
+findings come in the chat, however long, unless you ask for a Live page (say
+"live page" in your message, or put it in your own instructions to get one every
+time); a coordinator still uses your Inbox and Live pages for its reports. The
+note also asks every agent to link the files, PRs and issues it mentions so you can
 click them, and to keep the images it shows you in Ghostex's image folder, so
 they still open after a restart. It reaches
 Claude Code, Codex, ZCode, Antigravity, Grok Build, Copilot, Kiro,
