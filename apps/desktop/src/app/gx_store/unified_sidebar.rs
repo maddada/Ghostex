@@ -764,6 +764,9 @@ impl UnifiedSidebarHost {
                 status: row.status,
                 branch_line,
                 in_group: grouped && row.shelf != UnifiedShelf::Drafts,
+                hide_project_icon: scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.hides_project_icons_of(&row.lane)),
                 crew: row.crew.clone(),
                 lines: Vec::new(),
                 statuses_below: Vec::new(),

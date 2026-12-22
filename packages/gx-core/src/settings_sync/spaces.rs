@@ -1,7 +1,7 @@
 //! Spaces and project groups as synced keys, and back.
 //!
 //! Keys are `spaces/<kind>/<field>/<id>`:
-//! - `space/exists|name|icon|color|pos/<spaceId>`
+//! - `space/exists|name|icon|color|hidden|logo|iconSource|pos/<spaceId>`
 //! - `group/exists|title|color|space|pos/<groupId>` (`space` is the Space the group is in, or null)
 //! - `repo/place|pos/<repository key>`: where a repository is filed, `{"space": id}`,
 //!   `{"group": id}` or null, and its order there.
@@ -158,6 +158,16 @@ fn values(local: LocalSpaces<'_>) -> BTreeMap<String, Value> {
         out.insert(
             key("space", "logo", &space_id),
             json!(space.get("logo").and_then(Value::as_str).unwrap_or("")),
+        );
+        // The icon choice (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs), `""` for none so
+        // switching back reaches the other computers. An older computer carries the key on
+        // without reading it.
+        out.insert(
+            key("space", "iconSource", &space_id),
+            json!(space
+                .get("iconSource")
+                .and_then(Value::as_str)
+                .unwrap_or("")),
         );
         for group in strings(space.get("memberCollectionIds")) {
             group_space.entry(group).or_insert_with(|| space_id.clone());
@@ -430,6 +440,12 @@ pub fn apply_spaces_entries(
             .or_else(|| local_text(local.spaces, "spaces", space, "logo"))
             .filter(|logo| ghostex_gx_protocol::is_space_logo(logo));
         entry["logo"] = json!(logo);
+        let icon_source = value_of("space", "iconSource", space)
+            .and_then(|value| value.as_str().map(str::to_string))
+            .or_else(|| local_text(local.spaces, "spaces", space, "iconSource"));
+        entry["iconSource"] = json!(icon_source
+            .as_deref()
+            .and_then(ghostex_gx_protocol::space_icon_source));
         space_map.insert(space.clone(), entry);
         space_order.push(json!(space));
     }
@@ -604,6 +620,24 @@ pub fn describe_spaces_key(
         };
         return Some(format!(
             "Space “{}” has {}, as on {}; {} had {}.",
+            name_of("space", id),
+            state(&conflict.kept.value),
+            conflict.kept.origin_name,
+            conflict.lost.origin_name,
+            state(&conflict.lost.value),
+        ));
+    }
+    // The icon choice, in the Space editor's words.
+    if (kind, field) == ("space", "iconSource") {
+        let state = |value: &Option<Value>| {
+            let source = value.as_ref().and_then(Value::as_str);
+            match ghostex_gx_protocol::SpaceIconChoice::read(source, "", None).first_project {
+                true => "its first project's icon",
+                false => "its own icon",
+            }
+        };
+        return Some(format!(
+            "Space “{}” shows {}, as on {}; {} had {}.",
             name_of("space", id),
             state(&conflict.kept.value),
             conflict.kept.origin_name,
@@ -787,5 +821,44 @@ mod tests {
         assert!(studio.is_empty(), "{studio:?}");
         let applied = apply_spaces_entries(&entries, local(&synced));
         assert_eq!(applied.spaces["order"], json!(["play", "work"]));
+    }
+
+    /// First project's icon chosen on one computer reaches another, and so does switching back.
+    #[test]
+    fn the_icon_choice_syncs_both_ways() {
+        let collections = json!({ "collections": {}, "order": [] });
+        let local = |document| LocalSpaces {
+            spaces: document,
+            collections: &collections,
+            repos: &[],
+        };
+        let before = spaces(&["work"]);
+        let mut chosen = before.clone();
+        chosen["spaces"]["work"]["iconSource"] = json!("firstProject:color");
+        let key = "spaces/space/iconSource/work".to_string();
+        let exists = entry("spaces/space/exists/work", json!(true));
+        let mut entries: BTreeMap<String, SyncEntry> = [exists].into_iter().collect();
+        let edits = derive_spaces_edits(local(&chosen), Some(local(&before)), &entries);
+        assert_eq!(
+            edits,
+            vec![(key.clone(), Some(json!("firstProject:color")))]
+        );
+
+        entries.extend([entry(&key, json!("firstProject:color"))]);
+        let applied = apply_spaces_entries(&entries, local(&before)).spaces;
+        assert_eq!(
+            applied["spaces"]["work"]["iconSource"],
+            json!("firstProject:color")
+        );
+        // A computer whose copy lacks the choice (it just updated) writes nothing over it.
+        assert!(derive_spaces_edits(local(&before), Some(local(&before)), &entries).is_empty());
+
+        let mut back = applied.clone();
+        back["spaces"]["work"]["iconSource"] = Value::Null;
+        let edits = derive_spaces_edits(local(&back), Some(local(&applied)), &entries);
+        assert_eq!(edits, vec![(key.clone(), Some(json!("")))]);
+        entries.extend([entry(&key, json!(""))]);
+        let applied = apply_spaces_entries(&entries, local(&chosen)).spaces;
+        assert_eq!(applied["spaces"]["work"]["iconSource"], Value::Null);
     }
 }

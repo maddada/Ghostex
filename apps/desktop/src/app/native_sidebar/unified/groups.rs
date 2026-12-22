@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use ghostex_gx_core::unified_sidebar::UnifiedStatus;
 
-use super::cards::{repo_tile, show_project_icons, status_look};
+use super::cards::{named_repo_tile, status_look};
 use super::model::{UnifiedCard, UnifiedGroupView};
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
@@ -124,7 +124,7 @@ impl GhostexGpuiApp {
                     .iter()
                     .chain(group.shelves.iter().flat_map(|shelf| shelf.cards.iter()))
                     .next()
-                    .map(|card| repo_tile(card, appearance, show_project_icons(hud), false)),
+                    .and_then(|card| named_repo_tile(card, appearance, hud)),
             )
             /*
             CDXC:RemoteMachines 2026-11-06 DECISION:

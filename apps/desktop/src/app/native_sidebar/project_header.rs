@@ -65,6 +65,14 @@ impl GhostexGpuiApp {
             .as_ref()
             .map(|_| super::chief_row_view::HOME_LABEL.to_string());
         let hovered = self.native_sidebar.hovered_group.as_ref() == Some(&id);
+        // None at all in a Space whose tile shows its first project's icon, so the names line up
+        // at the left, as with Project icons off (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
+        let show_icon = hud["settings"]["showProjectIcons"].as_bool() != Some(false)
+            && !self
+                .native_sidebar
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.hide_project_icons);
         let tooltip_span = self
             .native_sidebar
             .group_bounds
@@ -115,7 +123,7 @@ impl GhostexGpuiApp {
             preview: super::drag::SidebarDragPreview::Row(super::row_drag::RowDragPreview {
                 identity: super::row_drag::RowDragIdentity::Project {
                     image: icon_image.clone(),
-                    show_icon: hud["settings"]["showProjectIcons"].as_bool() != Some(false),
+                    show_icon,
                 },
                 appearance: appearance.clone(),
                 width: px(0.0),
@@ -331,55 +339,52 @@ impl GhostexGpuiApp {
                         ))),
                 ),
             )
-            .when(
-                hud["settings"]["showProjectIcons"].as_bool() != Some(false),
-                |row| {
-                    row.child(match icon_image {
-                        _ if home.is_some() => gpui::svg()
-                            .path(super::chief_row_view::FLOWER_ICON)
-                            .size(px(16.0 * scale))
-                            .flex_shrink_0()
-                            .text_color(appearance.muted)
-                            .into_any_element(),
-                        // CDXC:Projects 2026-11-27 DECISION: User approved the option C mockup: No project's header draws the outlined chat bubble (message.svg), not a letter tile.
-                        _ if group.is_no_project => gpui::svg()
-                            .path("titlebar/message.svg")
-                            .size(px(16.0 * scale))
-                            .flex_shrink_0()
-                            .text_color(appearance.muted)
-                            .into_any_element(),
-                        _ if folder_icon => gpui::svg()
-                            .path("titlebar/folder.svg")
-                            .size(px(16.0 * scale))
-                            .flex_shrink_0()
-                            .text_color(appearance.muted)
-                            .into_any_element(),
-                        None if repo_count > 0 => gpui::svg()
-                            .path("titlebar/folders.svg")
-                            .size(px(16.0 * scale))
-                            .flex_shrink_0()
-                            .text_color(appearance.muted)
-                            .into_any_element(),
-                        _ if bot_status.is_some() => letter_tile(
-                            &group.title,
-                            super::bots::hermes_color(),
-                            rgb(0x111111).into(),
-                            scale,
-                        ),
-                        Some(image) => img(image)
-                            .size(px(16.0 * scale))
-                            .flex_shrink_0()
-                            .into_any_element(),
-                        // CDXC:Icons 2026-09-24 DECISION: User: when a project has no favicon, show a square with the first letter of its name instead of the folder icon. Projects only: since 2026-10-24 a session group's header keeps the folder (CDXC:Icons 2026-10-24 above).
-                        None => letter_tile(
-                            &group.title,
-                            appearance.muted.opacity(0.12),
-                            appearance.muted,
-                            scale,
-                        ),
-                    })
-                },
-            )
+            .when(show_icon, |row| {
+                row.child(match icon_image {
+                    _ if home.is_some() => gpui::svg()
+                        .path(super::chief_row_view::FLOWER_ICON)
+                        .size(px(16.0 * scale))
+                        .flex_shrink_0()
+                        .text_color(appearance.muted)
+                        .into_any_element(),
+                    // CDXC:Projects 2026-11-27 DECISION: User approved the option C mockup: No project's header draws the outlined chat bubble (message.svg), not a letter tile.
+                    _ if group.is_no_project => gpui::svg()
+                        .path("titlebar/message.svg")
+                        .size(px(16.0 * scale))
+                        .flex_shrink_0()
+                        .text_color(appearance.muted)
+                        .into_any_element(),
+                    _ if folder_icon => gpui::svg()
+                        .path("titlebar/folder.svg")
+                        .size(px(16.0 * scale))
+                        .flex_shrink_0()
+                        .text_color(appearance.muted)
+                        .into_any_element(),
+                    None if repo_count > 0 => gpui::svg()
+                        .path("titlebar/folders.svg")
+                        .size(px(16.0 * scale))
+                        .flex_shrink_0()
+                        .text_color(appearance.muted)
+                        .into_any_element(),
+                    _ if bot_status.is_some() => letter_tile(
+                        &group.title,
+                        super::bots::hermes_color(),
+                        rgb(0x111111).into(),
+                        scale,
+                    ),
+                    Some(image) => img(image)
+                        .size(px(16.0 * scale))
+                        .flex_shrink_0()
+                        .into_any_element(),
+                    // CDXC:Icons 2026-09-24 DECISION: User: when a project has no favicon, show a square with the first letter of its name instead of the folder icon. Projects only: since 2026-10-24 a session group's header keeps the folder (CDXC:Icons 2026-10-24 above).
+                    None => letter_tile(
+                        &group.title,
+                        appearance.muted.opacity(0.12),
+                        appearance.muted,
+                        scale,
+                    ),
+                })
+            })
             .when(dim_inactive, |row| row.opacity(0.5))
             .when(collapsed_active, |row| {
                 row.bg(appearance.selected)
