@@ -138,10 +138,15 @@ impl NativeChatView {
 
     /// The draft as the field draws it: a reference takes its pill's width, not its link's.
     fn composer_text_as_drawn(&self, draft: &str) -> String {
-        let mut end = draft.len().min(MEASURED_BYTES);
-        while !draft.is_char_boundary(end) {
-            end -= 1;
-        }
+        // The limit counts what is drawn: a long quote's reference is one short pill, and the lines typed after it still count.
+        let push = |text: &mut String, part: &str| {
+            let mut end = part.len().min(MEASURED_BYTES.saturating_sub(text.len()));
+            while !part.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.push_str(&part[..end]);
+            end == part.len()
+        };
         let mut pills: Vec<_> = self
             .composer_references
             .iter()
@@ -149,22 +154,21 @@ impl NativeChatView {
             .map(|reference| (reference.range.clone(), reference.pill.as_str()))
             .collect();
         pills.sort_by_key(|(range, _)| range.start);
-        let mut text = String::with_capacity(end);
+        let mut text = String::new();
         let mut from = 0;
         for (range, pill) in pills {
-            if range.start < from || range.start >= end {
+            if range.start < from {
                 continue;
             }
             let Some(before) = draft.get(from..range.start) else {
                 continue;
             };
-            text.push_str(before);
-            text.push_str(pill);
+            if !push(&mut text, before) || !push(&mut text, pill) {
+                return text;
+            }
             from = range.end;
         }
-        if from < end {
-            text.push_str(draft.get(from..end).unwrap_or_default());
-        }
+        push(&mut text, draft.get(from..).unwrap_or_default());
         text
     }
 }

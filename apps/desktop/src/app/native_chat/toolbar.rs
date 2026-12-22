@@ -316,8 +316,11 @@ impl NativeChatView {
             .map(|(id, ..)| *id)
             .filter(|id| self.composer_control_available(id) && !self.composer_control_folded(id))
             .collect();
-        // More actions and Send, each drawn control and Dictate, with the gaps between them.
-        let buttons = 2 + controls.len() + usize::from(self.composer_control_available("dictate"));
+        // More actions and Send, Minimize while maximized, each drawn control and Dictate, with the gaps between them.
+        let buttons = 2
+            + usize::from(self.maximized_window.is_some())
+            + controls.len()
+            + usize::from(self.composer_control_available("dictate"));
         let report_pill = if self.copy_report_pill_shown() && controls.contains(&"terminal") {
             COPY_REPORT_PILL_WIDTH + BUTTON_GAP
         } else {

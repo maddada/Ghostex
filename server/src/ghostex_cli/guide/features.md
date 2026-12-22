@@ -3280,12 +3280,13 @@ while the panel is open, with Close panel and Terminal View; a message sent from
 the chat closes the panel first. The Ghostex phone app opens Empryo sessions in
 chat too, with the same cards, and offers Fork and Make Coordinator on them.
 The chat box is one row while your message fits on a line: the model, your
-text, the round ••• (More actions) and microphone buttons, and Send. A
-Terminal-based chat has its Terminal View button between ••• and the microphone. A longer message moves the
+text, the round ••• (More actions) and microphone buttons, and Send. In a
+Terminal-based chat the Terminal View button sits between ••• and the
+microphone, unless your settings keep it in •••. A longer message moves the
 buttons to a row of their own under the text, and the box grows with it up to
 about a third of the chat, then scrolls. Scrolling the chat never changes the
 box's size. From four lines a Maximize button shows at the text's top right
-corner. While the message is longer than three lines, the Inbox above the box
+corner, unless your settings keep it in •••. While the message is longer than three lines, the Inbox above the box
 folds to its bar, which keeps its count, and opens again when you send.
 Right-to-left languages (Arabic, Hebrew, Persian and the like) work in the chat
 box and the transcript: a line that starts in one of them is right-aligned and
@@ -4311,8 +4312,8 @@ with their number sits in the pill strip along the chat box's top edge, after
 Resources, Workers and the other pills (before the Links pill); click or tap it
 to open the stashed prompts (Saved Prompts on the computer, Saved prompts on the
 phone). Alt+S (Option+S on macOS) is the Stash Prompt shortcut in a chat too.
-The Maximize chat box button (beside a message of four lines or more; otherwise it
-is in the ••• menu) shows the Maximize Chat Box shortcut in its tooltip (Option+Ctrl+M
+The Maximize chat box button (beside a message of four lines or more, unless your
+settings keep it in •••; otherwise it is in the ••• menu) shows the Maximize Chat Box shortcut in its tooltip (Option+Ctrl+M
 on macOS, Ctrl+Alt+Shift+M on Windows and Linux), which maximizes the chat box of
 the chat you are in, or restores it. The Prompt Editor shortcut (Ctrl+G on macOS,
 Ctrl+Shift+G on Windows and Linux) does the same while you are in a chat: it
@@ -6169,10 +6170,11 @@ version of the Projects features in Cursor and Claude Code.
   pointer is over the open Inbox's list (a finger on it on the phone), its pings
   and statuses keep their places so a click never lands on the wrong one; ones
   that arrive meanwhile wait behind an **N new** pill over the list's top, and a
-  click on it (or moving the pointer away) shows them. The Inbox folds
-  when you fold it, and to its bar while a message longer than three lines is in
-  the chat box (it opens again when you send): something new opens a folded Inbox, and it then stays open
-  after you handle it. Once nothing is left to answer or read, the open Inbox
+  click on it (or moving the pointer away) shows them. When you fold
+  the Inbox, something new opens it again, and it then stays open after you
+  handle it. It also folds to its bar while a message longer than three lines is
+  in the chat box; something new then waits in the bar's count, and once you
+  send, the Inbox goes back to how it was. Once nothing is left to answer or read, the open Inbox
   says **All caught up** above Recent. **Catch up**,
   the **▶** button with a count in the Inbox bar (there whether the Inbox is
   open or folded), goes through everything one at a time in one card of a
