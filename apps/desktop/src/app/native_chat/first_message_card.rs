@@ -239,7 +239,7 @@ impl NativeChatView {
 
     /// None for ordinary chats, otherwise whether to edit the unsent draft.
     pub(super) fn control_panel_target(&self) -> Option<bool> {
-        if self.collab_guest() || self.composer_animation.shown_collapsed() {
+        if self.collab_guest() {
             return None;
         }
         if self.snapshot["firstMessageCard"].is_object() {

@@ -43,7 +43,6 @@ const FAILED_COLOR: u32 = 0xef4444;
 const STAR_COLOR: u32 = 0xf5b301;
 const MENU_WIDTH: f32 = 280.0;
 /// The message box's corner radius (`composer.rs`), which the tray is inset by.
-const COMPOSER_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_CHAT;
 /// The gap the composer's footer leaves between the tray and the box (`composer.rs`).
 const FOOTER_GAP: f32 = 8.0;
 /// The tray's own padding at its sides.
@@ -621,7 +620,7 @@ impl NativeChatView {
         // The room inside the tray: the box's width less the tray's inset, padding and border.
         let composer = self.composer_bounds.get().size.width.as_f32();
         let available = if composer > 0.0 {
-            composer - (COMPOSER_RADIUS + TRAY_PADDING) * 2.0 * s - 2.0
+            composer - (super::composer_rows::COMPOSER_RADIUS + TRAY_PADDING) * 2.0 * s - 2.0
         } else {
             0.0
         };
@@ -862,7 +861,7 @@ impl NativeChatView {
             div()
                 .w_full()
                 .relative()
-                .px(px(COMPOSER_RADIUS * s))
+                .px(px(super::composer_rows::COMPOSER_RADIUS * s))
                 .mb(px(-FOOTER_GAP * s))
                 .child(
                     div()
