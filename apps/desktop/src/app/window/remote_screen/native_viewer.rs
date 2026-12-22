@@ -1,31 +1,31 @@
 //! Native GPUI remote screen viewer for Linux (Wayland and X11):
 //! connects directly to gxserver's proxied voxl WebSocket (`/api/remoteScreen/<ticket>/ws`),
-//! decodes H.264 video stripes with OpenH264 (BSD-2-Clause, compiled from source, zero external
-//! runtime libs), composites into a GPUI `RenderImage`, and forwards pointer, wheel, keyboard,
+//! unpacks H.264 video stripes (decoder.rs), draws them on the graphics card (picture.rs), and forwards pointer, wheel, keyboard,
 //! and clipboard events back using voxl's wire protocol. Its sound is native_sound.rs; the
 //! window's top bar (top_bar.rs) controls it through `run` and hears from it in [`ViewerEvent`].
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::net::TcpStream;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use futures::{FutureExt as _, StreamExt as _, channel::mpsc as wake};
 use gpui::{
     Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollDelta,
-    ScrollWheelEvent, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window,
-    canvas, div, img, px, rgb,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px, rgb,
 };
-use image::RgbaImage;
-use openh264::decoder::Decoder;
-use openh264::formats::YUVSource as _;
 use serde_json::Value;
 use tungstenite::Message;
 
+use super::decoder::{Decoder, Unpacked};
 use super::native_sound::{SoundPlayer, SoundSwitch};
+use super::picture::{Decoded, Picture};
 use super::top_bar::{ScreenCommand, ScreenInfo};
 
 /// How near the window's edge the mouse moves a screen shown at its actual size, and the most it
@@ -39,9 +39,10 @@ pub(super) enum ViewerEvent {
     SoundFailed,
 }
 
-/// Latest decoded frame and connection status shared between the WebSocket/decoder thread and GPUI.
+/// The connection's status and what arrived, shared between the WebSocket/decoder thread and GPUI.
 struct ViewerShared {
-    latest_frame: Option<(u32, u32, Arc<RenderImage>)>,
+    /// The size of a picture that arrived since the window last looked.
+    new_picture: Option<(u32, u32)>,
     remote_size: (u32, u32),
     /// The last hello, without its sound.
     info: ScreenInfo,
@@ -61,7 +62,8 @@ pub(crate) struct NativeRemoteScreenViewer {
     shared: Arc<Mutex<ViewerShared>>,
     cmd_tx: mpsc::Sender<String>,
     stop: Arc<AtomicBool>,
-    current_image: Option<Arc<RenderImage>>,
+    decoded: Arc<Decoded>,
+    picture: Rc<RefCell<Picture>>,
     remote_size: (u32, u32),
     last_viewport: Bounds<Pixels>,
     sound: Arc<SoundSwitch>,
@@ -96,7 +98,7 @@ impl NativeRemoteScreenViewer {
         window.focus(&focus_handle, cx);
 
         let shared = Arc::new(Mutex::new(ViewerShared {
-            latest_frame: None,
+            new_picture: None,
             remote_size: (0, 0),
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
@@ -110,17 +112,42 @@ impl NativeRemoteScreenViewer {
         let ws_url = viewer_http_to_ws_url(&url);
         let shared_bg = shared.clone();
         let stop_bg = stop.clone();
-        std::thread::Builder::new()
+        let decoded = Arc::new(Decoded::default());
+        let decoded_bg = decoded.clone();
+        // Rung for each new picture; one ring waiting is enough.
+        let (ring, mut rung) = wake::channel::<()>(0);
+        let mut thread = std::thread::Builder::new()
             .name("remote-screen-viewer".into())
-            .spawn(move || run_viewer_loop(ws_url, shared_bg, cmd_rx, stop_bg, sound_bg))
+            .spawn(move || {
+                run_viewer_loop(
+                    ws_url, shared_bg, decoded_bg, ring, cmd_rx, stop_bg, sound_bg,
+                )
+            })
             .ok();
+        // The driver is taken down as the app ends, and crashes if the thread is still using it.
+        cx.on_app_quit(move |viewer, cx| {
+            viewer.stop.store(true, Ordering::Relaxed);
+            let thread = thread.take();
+            cx.background_executor().spawn(async move {
+                if let Some(thread) = thread {
+                    let _ = thread.join();
+                }
+            })
+        })
+        .detach();
 
-        // Poll at ~60 Hz while the window is open to adopt newly decoded frames and clipboard text.
+        // Adopts a new picture as soon as it is ready, and at ~60 Hz everything else (clipboard text,
+        // the status, a screen sliding under the mouse).
         let poller = cx.spawn_in(window, async move |this, cx| {
             loop {
-                cx.background_executor()
+                let mut tick = cx
+                    .background_executor()
                     .timer(Duration::from_millis(16))
-                    .await;
+                    .fuse();
+                futures::select_biased! {
+                    _ = rung.select_next_some() => {}
+                    _ = tick => {}
+                }
                 let keep_going = this
                     .update_in(cx, |view, window, cx| {
                         let mut sh = view.shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -128,11 +155,8 @@ impl NativeRemoteScreenViewer {
                         while let Some(text) = sh.incoming_clipboard.pop_front() {
                             cx.write_to_clipboard(ClipboardItem::new_string(text));
                         }
-                        if let Some((w, h, next_img)) = sh.latest_frame.take() {
-                            view.remote_size = (w, h);
-                            if let Some(old) = view.current_image.replace(next_img) {
-                                cx.drop_image(old, None);
-                            }
+                        if let Some(size) = sh.new_picture.take() {
+                            view.remote_size = size;
                             changed = true;
                         }
                         if sh.status != view.status {
@@ -171,7 +195,8 @@ impl NativeRemoteScreenViewer {
             shared,
             cmd_tx,
             stop,
-            current_image: None,
+            decoded,
+            picture: Rc::default(),
             remote_size: (0, 0),
             last_viewport: Bounds::default(),
             sound,
@@ -238,7 +263,7 @@ impl NativeRemoteScreenViewer {
     }
 
     /// Where the screen is drawn in the window, and how large one of its pixels is there.
-    fn picture(&self) -> Option<(Bounds<f32>, f32)> {
+    fn placed(&self) -> Option<(Bounds<f32>, f32)> {
         let (rw, rh) = self.remote_size;
         if rw == 0 || rh == 0 {
             return None;
@@ -266,11 +291,11 @@ impl NativeRemoteScreenViewer {
 
     /// Moves a screen larger than the window, and says whether it went anywhere.
     fn pan_by(&mut self, dx: f32, dy: f32) -> bool {
-        let Some((before, _)) = self.picture() else {
+        let Some((before, _)) = self.placed() else {
             return false;
         };
         self.pan = gpui::point(before.origin.x + dx, before.origin.y + dy);
-        self.picture()
+        self.placed()
             .is_some_and(|(after, _)| after.origin != before.origin)
     }
 
@@ -310,7 +335,7 @@ impl NativeRemoteScreenViewer {
 
     /// Maps window coordinates onto the remote desktop's pixels.
     fn map_point(&self, pos: Point<Pixels>) -> Option<(i32, i32)> {
-        let (picture, scale) = self.picture()?;
+        let (picture, scale) = self.placed()?;
         let (rw, rh) = self.remote_size;
         let pos = pos - self.last_viewport.origin;
         let rx = ((pos.x.as_f32() - picture.origin.x) / scale).round() as i32;
@@ -447,22 +472,28 @@ impl Render for NativeRemoteScreenViewer {
                         let viewer = cx.entity();
                         move |bounds, window, cx| {
                             let scale_factor = window.scale_factor();
-                            let moved = viewer.update(cx, |viewer, _| {
-                                let moved = viewer.last_viewport != bounds
-                                    || viewer.scale_factor != scale_factor;
+                            viewer.update(cx, |viewer, _| {
                                 viewer.last_viewport = bounds;
                                 viewer.scale_factor = scale_factor;
-                                moved && viewer.actual_size
                             });
-                            if moved {
-                                let viewer = viewer.clone();
-                                window.on_next_frame(move |_, cx| {
-                                    viewer.update(cx, |_, cx| cx.notify())
-                                });
+                        }
+                    },
+                    {
+                        let viewer = cx.entity();
+                        move |bounds, _, window, cx| {
+                            let viewer = viewer.read(cx);
+                            let Some((placed, _)) = viewer.placed() else {
+                                return;
+                            };
+                            let placed = placed.map(px) + bounds.origin;
+                            let picture = viewer.picture.clone();
+                            let painted =
+                                picture.borrow_mut().paint(&viewer.decoded, window, placed);
+                            if let Err(error) = painted {
+                                log::warn!("remote screen: picture not drawn: {error:#}");
                             }
                         }
                     },
-                    |_, _, _, _| {},
                 )
                 .absolute()
                 .size_full(),
@@ -484,18 +515,8 @@ impl Render for NativeRemoteScreenViewer {
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_key_up(cx.listener(Self::handle_key_up));
 
-        if let Some(frame) = self.current_image.clone() {
-            let actual = self.picture().filter(|_| self.actual_size);
-            base.child(match actual {
-                Some((picture, _)) => img(frame)
-                    .absolute()
-                    .left(px(picture.origin.x))
-                    .top(px(picture.origin.y))
-                    .w(px(picture.size.width))
-                    .h(px(picture.size.height))
-                    .object_fit(ObjectFit::Fill),
-                None => img(frame).size_full().object_fit(ObjectFit::Contain),
-            })
+        if self.remote_size != (0, 0) {
+            base
         } else {
             let label = match status {
                 ViewerStatus::Connecting => "Connecting to remote screen…".to_string(),
@@ -623,6 +644,8 @@ fn char_to_keysym(ch: char) -> Option<u32> {
 fn run_viewer_loop(
     ws_url: String,
     shared: Arc<Mutex<ViewerShared>>,
+    decoded: Arc<Decoded>,
+    mut ring: wake::Sender<()>,
     cmd_rx: mpsc::Receiver<String>,
     stop: Arc<AtomicBool>,
     sound: Option<Arc<SoundSwitch>>,
@@ -644,7 +667,8 @@ fn run_viewer_loop(
         }
     };
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(20)));
+    // Also the longest a click or key waits before it is sent.
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(4)));
     let (mut socket, _resp) = match tungstenite::client(ws_url.as_str(), stream) {
         Ok(v) => v,
         Err(e) => {
@@ -665,9 +689,6 @@ fn run_viewer_loop(
     let mut remote_h: u32 = 0;
     let mut stripes: Vec<(u32, u32)> = Vec::new();
     let mut decoders: Vec<Decoder> = Vec::new();
-    let mut canvas_bgra: Vec<u8> = Vec::new();
-    let mut last_present = Instant::now() - Duration::from_secs(1);
-    let mut dirty_canvas = false;
     let mut player: Option<SoundPlayer> = None;
     let offer_sound = |offered: bool| {
         if let Some(sound) = &sound {
@@ -731,12 +752,8 @@ fn run_viewer_loop(
                                     parsed_stripes
                                 };
                                 decoders.clear();
-                                for _ in 0..stripes.len() {
-                                    if let Ok(d) = Decoder::new() {
-                                        decoders.push(d);
-                                    }
-                                }
-                                canvas_bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+                                let alone = stripes.len() == 1;
+                                decoders.extend(stripes.iter().map_while(|_| Decoder::new(alone)));
                                 let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
                                 sh.remote_size = (w, h);
                                 sh.info = ScreenInfo {
@@ -782,30 +799,29 @@ fn run_viewer_loop(
                 // 0x01: H.264 stripe packet (16-byte header + Annex-B payload)
                 if data.len() > 16 && data[0] == 0x01 {
                     let frame_id = u32::from_be_bytes([data[2], data[3], data[4], data[5]]);
+                    // Before unpacking it, which takes 16 ms at 4K and would look like a slow
+                    // connection. Falling behind still shows: the next one is answered late.
+                    let _ = socket.send(Message::Text(format!("a,{frame_id}").into()));
                     let stripe_idx = data[10] as usize;
                     let nalu = &data[16..];
                     if let (Some(dec), Some(&(sy, sh))) =
                         (decoders.get_mut(stripe_idx), stripes.get(stripe_idx))
                     {
-                        if let Ok(Some(yuv)) = dec.decode(nalu) {
-                            let (dw, dh) = yuv.dimensions();
-                            if dw == remote_w as usize && dh > 0 && !canvas_bgra.is_empty() {
-                                let copy_h = dh.min(sh as usize).min((remote_h - sy) as usize);
-                                write_yuv420_to_bgra(
-                                    yuv.y(),
-                                    yuv.u(),
-                                    yuv.v(),
-                                    yuv.strides(),
-                                    dw,
-                                    copy_h,
-                                    &mut canvas_bgra[(sy as usize) * dw * 4..],
-                                );
-                                dirty_canvas = true;
+                        let mut pixels = decoded.spare();
+                        match dec.unpack(nalu, &mut pixels) {
+                            Unpacked::Picture => {
+                                decoded.leave(pixels, (remote_w, remote_h), sy, sh);
+                                let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
+                                sh.new_picture = Some((remote_w, remote_h));
+                                drop(sh);
+                                let _ = ring.try_send(());
+                            }
+                            Unpacked::Nothing => {}
+                            Unpacked::Restart => {
+                                let _ = socket.send(Message::Text("kf".into()));
                             }
                         }
                     }
-                    // Acknowledge immediately so voxl's congestion controller stays at 60 fps.
-                    let _ = socket.send(Message::Text(format!("a,{frame_id}").into()));
                 }
             }
             Ok(Message::Close(_)) => {
@@ -820,20 +836,6 @@ fn run_viewer_loop(
                 return;
             }
         }
-
-        if dirty_canvas
-            && remote_w > 0
-            && remote_h > 0
-            && last_present.elapsed() >= Duration::from_millis(12)
-        {
-            if let Some(rgba_img) = RgbaImage::from_raw(remote_w, remote_h, canvas_bgra.clone()) {
-                let render_img = Arc::new(RenderImage::new(vec![image::Frame::new(rgba_img)]));
-                let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
-                sh.latest_frame = Some((remote_w, remote_h, render_img));
-            }
-            dirty_canvas = false;
-            last_present = Instant::now();
-        }
     }
 }
 
@@ -841,36 +843,4 @@ fn set_closed(shared: &Arc<Mutex<ViewerShared>>, reason: String) {
     let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
     sh.status = ViewerStatus::Closed(reason);
     sh.info.connected = false;
-}
-
-/// Converts OpenH264 BT.601 YUV420 planes directly into GPUI's BGRA layout (`[B, G, R, 255]`).
-fn write_yuv420_to_bgra(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
-    strides: (usize, usize, usize),
-    w: usize,
-    h: usize,
-    dst: &mut [u8],
-) {
-    let (sy, su, sv) = strides;
-    for row in 0..h {
-        let y_row = &y_plane[row * sy..];
-        let u_row = &u_plane[(row / 2) * su..];
-        let v_row = &v_plane[(row / 2) * sv..];
-        let out_row = &mut dst[row * w * 4..(row + 1) * w * 4];
-        for x in 0..w {
-            let c = 298 * (y_row[x] as i32 - 16);
-            let d = u_row[x / 2] as i32 - 128;
-            let e = v_row[x / 2] as i32 - 128;
-            let b = ((c + 516 * d + 128) >> 8).clamp(0, 255) as u8;
-            let g = ((c - 100 * d - 208 * e + 128) >> 8).clamp(0, 255) as u8;
-            let r = ((c + 409 * e + 128) >> 8).clamp(0, 255) as u8;
-            let o = x * 4;
-            out_row[o] = b;
-            out_row[o + 1] = g;
-            out_row[o + 2] = r;
-            out_row[o + 3] = 255;
-        }
-    }
 }
