@@ -276,6 +276,12 @@ impl CoreState {
         let mut awaited = false;
         for effect in effects {
             let await_on = match effect {
+                // Only a hint to read the list again: nothing waits for its answer, and a computer
+                // on 14.0.0 or older refuses it (`menus/picker/refresh.rs` `opened`).
+                Effect::SendRpc {
+                    method: crate::wire::ChatRpcMethod::AgentModelPickerOpened,
+                    ..
+                } => continue,
                 Effect::SendRpc { request_id, .. } => PublishAwait::Rpc(*request_id),
                 Effect::ReadStorage { key } | Effect::WriteStorage { key, .. } => {
                     PublishAwait::Storage(key.clone())
