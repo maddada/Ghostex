@@ -5,9 +5,10 @@
 //! A client records to a file of its own first and uploads it here in pieces once the reader
 //! stops (`/api/saveDictationRecording`); only then is it transcribed (`transcribe.rs`). The
 //! client keeps its copy until this store answers that the whole file arrived. Each recording is
-//! `<id>.json` beside its audio (`<id>.m4a`, AAC at 32 kbit/s, about 240 KB a minute, where
-//! macOS's `afconvert` or `ffmpeg` can make it; otherwise the uploaded `<id>.wav`, about 2.9 MB a
-//! minute), in `<gxserver state>/voice-agent/dictations/`. Recordings are kept for 60 days by
+//! `<id>.json` beside its audio, in `<gxserver state>/voice-agent/dictations/`: the uploaded
+//! `<id>.wav` (about 2.9 MB a minute) while it is being transcribed, then `<id>.m4a` (AAC at
+//! 32 kbit/s, about 240 KB a minute) where macOS's `afconvert` or `ffmpeg` can make it
+//! ([`compress_kept`]). Recordings are kept for 60 days by
 //! default (or until the user deletes them earlier).
 //!
 //! CDXC:VoiceMode 2026-10-20 DECISION:
@@ -316,9 +317,8 @@ pub(super) fn save_piece(paths: &GxserverPaths, piece: Piece<'_>) -> Result<Save
     repair_wav_header(&part).map_err(failed)?;
     let wav = folder(paths).join(format!("{}.wav", piece.id));
     fs::rename(&part, &wav).map_err(failed)?;
-    let audio = compress(&wav);
     // No file means nothing was kept: the client hears so and keeps its own copy.
-    let audio_bytes = fs::metadata(&audio).map_err(failed)?.len();
+    let audio_bytes = fs::metadata(&wav).map_err(failed)?.len();
     let now = now_ms();
     let recording = Recording {
         id: piece.id.to_string(),
@@ -329,10 +329,7 @@ pub(super) fn save_piece(paths: &GxserverPaths, piece: Piece<'_>) -> Result<Save
         },
         duration_ms: finished.duration_ms.max(wav_duration_ms(end)),
         client: finished.client,
-        audio_file: audio
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+        audio_file: format!("{}.wav", piece.id),
         audio_bytes,
         status: if finished.dismissed {
             Status::Dismissed
@@ -434,16 +431,91 @@ fn run_with_timeout(mut cmd: Command, limit: Duration) -> bool {
     }
 }
 
-/// The WAV as AAC in an `.m4a` (about a twelfth of the size) where macOS's `afconvert` or
-/// `ffmpeg` exists; the WAV itself when neither is installed or conversion fails.
-fn compress(wav: &Path) -> PathBuf {
-    let m4a = wav.with_extension("m4a");
-    let afconvert = Path::new("/usr/bin/afconvert");
-    let converted = if afconvert.is_file() {
+/// Replaces recording `id`'s WAV by an AAC `.m4a` (about a twelfth of the size) where macOS's
+/// `afconvert` or `ffmpeg` exists; the WAV stays when neither does, when converting fails, and
+/// while the recording is being transcribed (unless `by_its_transcription`, which reads the file
+/// only afterwards). Answers the recording as it now is. Blocking.
+///
+/// CDXC:Dictate 2026-12-22 WHY: This ran while the last piece was saved, so every dictation waited for it and then again for turning the AAC back into a WAV for Hex or Superwhisper: 0.3 s for 5 s of speech, 1 s for a minute, on the user's Linux PC. The engines get the WAV as it was recorded, and the file shrinks after its text is back.
+pub(super) fn compress_kept(
+    paths: &GxserverPaths,
+    id: &str,
+    by_its_transcription: bool,
+) -> Option<Recording> {
+    let recording = read(paths, id)?;
+    let may_shrink = |recording: &Recording| {
+        recording.audio_file.ends_with(".wav")
+            && (by_its_transcription || recording.status != Status::Transcribing)
+    };
+    if !may_shrink(&recording) {
+        return Some(recording);
+    }
+    let wav = folder(paths).join(&recording.audio_file);
+    // A name of its own: the same recording may be converted twice at once.
+    let made = folder(paths).join(format!(
+        "{id}.{}.new.m4a",
+        &uuid::Uuid::new_v4().simple().to_string()[..8]
+    ));
+    let converted = encode_m4a(&wav, &made);
+    let _guard = lock();
+    let current = read(paths, id);
+    let bytes = fs::metadata(&made).map_or(0, |meta| meta.len());
+    match current {
+        Some(mut current)
+            if converted
+                && bytes > 0
+                && current.audio_file == recording.audio_file
+                && may_shrink(&current) =>
+        {
+            let kept = format!("{id}.m4a");
+            if fs::rename(&made, folder(paths).join(&kept)).is_err() {
+                let _ = fs::remove_file(&made);
+                return Some(current);
+            }
+            current.audio_file = kept;
+            current.audio_bytes = bytes;
+            if write(paths, &current).is_ok() {
+                let _ = fs::remove_file(&wav);
+            }
+            read(paths, id)
+        }
+        current => {
+            let _ = fs::remove_file(&made);
+            current
+        }
+    }
+}
+
+/// Recordings of the last days still kept as WAV (nobody asked for their text, or gxserver stopped
+/// before it shrank them).
+fn compress_leftovers(paths: &GxserverPaths) {
+    if !Path::new(AFCONVERT).is_file() && find_ffmpeg().is_none() {
+        return;
+    }
+    let now = now_ms();
+    let settled = LEFTOVER_MIN_AGE.as_millis() as i64;
+    let recent = LEFTOVER_MAX_AGE.as_millis() as i64;
+    for recording in list(paths) {
+        let age = now - recording.created_at;
+        if recording.audio_file.ends_with(".wav") && age > settled && age < recent {
+            compress_kept(paths, &recording.id, false);
+        }
+    }
+}
+
+const AFCONVERT: &str = "/usr/bin/afconvert";
+/// A younger one may still be asked for its text.
+const LEFTOVER_MIN_AGE: Duration = Duration::from_secs(60 * 60);
+/// The cleanup runs daily; older WAVs are from before recordings were compressed on this computer.
+const LEFTOVER_MAX_AGE: Duration = Duration::from_secs(3 * crate::storage_cleanup::DAY.as_secs());
+
+fn encode_m4a(wav: &Path, m4a: &Path) -> bool {
+    let afconvert = Path::new(AFCONVERT);
+    if afconvert.is_file() {
         let mut cmd = Command::new(afconvert);
         cmd.args(["-f", "m4af", "-d", "aac", "-b", "32000"])
             .arg(wav)
-            .arg(&m4a);
+            .arg(m4a);
         run_with_timeout(cmd, AUDIO_CONVERT_TIMEOUT)
     } else if let Some(ffmpeg) = find_ffmpeg() {
         let mut cmd = crate::platform::process::background_command(ffmpeg);
@@ -458,17 +530,10 @@ fn compress(wav: &Path) -> PathBuf {
                 "-movflags",
                 "+faststart",
             ])
-            .arg(&m4a);
+            .arg(m4a);
         run_with_timeout(cmd, AUDIO_CONVERT_TIMEOUT)
     } else {
-        return wav.to_path_buf();
-    };
-    if converted && fs::metadata(&m4a).is_ok_and(|meta| meta.len() > 0) {
-        let _ = fs::remove_file(wav);
-        m4a
-    } else {
-        let _ = fs::remove_file(&m4a);
-        wav.to_path_buf()
+        false
     }
 }
 
@@ -476,7 +541,7 @@ fn compress(wav: &Path) -> PathBuf {
 /// `afconvert` when present and `ffmpeg` otherwise (used by Hex and Superwhisper).
 pub(super) fn decode_m4a_to_wav(path: &Path) -> Result<PathBuf, String> {
     let wav = path.with_extension(format!("{}.16k.wav", uuid::Uuid::new_v4().simple()));
-    let afconvert = Path::new("/usr/bin/afconvert");
+    let afconvert = Path::new(AFCONVERT);
     let ok = if afconvert.is_file() {
         let mut cmd = Command::new(afconvert);
         cmd.args(["-f", "WAVE", "-d", "LEI16@16000", "-c", "1"])
@@ -505,11 +570,18 @@ pub(super) fn decode_m4a_to_wav(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// Prunes dictation recordings older than [`RECORDING_MAX_AGE`] (60 days), plus stale `.wav.part`
-/// uploads and orphaned audio files older than 7 days.
+/// uploads and orphaned audio files older than 7 days, and shrinks recent recordings still kept as
+/// WAV.
 pub(crate) fn prune_old_recordings(
     paths: &GxserverPaths,
     now: SystemTime,
 ) -> crate::storage_cleanup::Tally {
+    let tally = prune(paths, now);
+    compress_leftovers(paths);
+    tally
+}
+
+fn prune(paths: &GxserverPaths, now: SystemTime) -> crate::storage_cleanup::Tally {
     use crate::storage_cleanup::{is_older, remove_file, Since, Tally};
     let _guard = lock();
     let dir = folder(paths);

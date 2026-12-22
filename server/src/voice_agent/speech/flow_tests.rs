@@ -132,3 +132,43 @@ fn the_tooltip_names_the_engine_and_model_and_what_is_missing() {
         "OpenAI gpt-4o-transcribe"
     );
 }
+
+#[tokio::test]
+async fn asking_for_a_text_that_is_on_its_way_answers_that_transcription() {
+    let temp = tempfile::tempdir().expect("temp");
+    let state = test_state(&temp);
+    choose(&state.paths, "openai");
+    record(&state.paths, "twice-1");
+    let (first, second) = tokio::join!(
+        transcribe::transcribe(&state, "twice-1"),
+        transcribe::transcribe(&state, "twice-1")
+    );
+    let (first, second) = (first.expect("answered"), second.expect("answered"));
+    assert_eq!(first.status, Status::Failed);
+    assert_eq!(first.updated_at, second.updated_at, "one transcription");
+}
+
+#[tokio::test]
+async fn a_recording_stays_a_wav_until_its_transcription_ended() {
+    let temp = tempfile::tempdir().expect("temp");
+    let state = test_state(&temp);
+    choose(&state.paths, "hex");
+    record(&state.paths, "keep-1");
+    let saved = recordings::read(&state.paths, "keep-1").expect("kept");
+    assert_eq!(saved.audio_file, "keep-1.wav");
+    let folder = recordings::folder(&state.paths);
+    transcribe::transcribe(&state, "keep-1")
+        .await
+        .expect("answered");
+    let small = recordings::compress_kept(&state.paths, "keep-1", false);
+    let kept = small
+        .or_else(|| recordings::read(&state.paths, "keep-1"))
+        .expect("kept");
+    assert!(folder.join(&kept.audio_file).exists());
+    assert_eq!(
+        kept.audio_bytes,
+        std::fs::metadata(folder.join(&kept.audio_file))
+            .expect("audio")
+            .len()
+    );
+}

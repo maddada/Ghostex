@@ -227,6 +227,8 @@ pub(crate) struct Dictate {
     elapsed: Duration,
     /// The microphone's level at each tick of this recording, oldest first ([`WAVEFORM_BARS`]).
     levels: VecDeque<f32>,
+    /// The words heard so far while it records, when the engine gives them (Hex).
+    heard: String,
     /// When this recording last heard more than near-silence (`cant_hear`).
     loud_at: std::time::Instant,
     /// A hotkey hold ended, or the Stop button was pressed, while the microphone was still
@@ -271,6 +273,7 @@ impl Dictate {
             ticker: None,
             elapsed: Duration::ZERO,
             levels: resting_levels(),
+            heard: String::new(),
             loud_at: std::time::Instant::now(),
             stop_when_started: false,
             cancelled_shown: None,
@@ -311,6 +314,15 @@ impl Dictate {
         &self.levels
     }
 
+    /// The words heard so far, shown over the pill until the finished text replaces them. Empty with
+    /// an engine that transcribes only finished recordings.
+    pub(crate) fn heard(&self) -> &str {
+        match self.phase {
+            DictatePhase::Recording | DictatePhase::Transcribing => &self.heard,
+            _ => "",
+        }
+    }
+
     /// The recording has heard only near-silence for [`QUIET_FOR`]: the pill says "Can't hear
     /// you" until sound comes back.
     ///
@@ -343,6 +355,7 @@ impl Dictate {
         self.cancelled_shown = None;
         self.elapsed = Duration::ZERO;
         self.levels = resting_levels();
+        self.heard.clear();
         self.stop_when_started = false;
         self.reset_run();
         let cancelled = self.cancelled.clone();
@@ -426,6 +439,7 @@ impl Dictate {
                     let level = active.level();
                     this.levels.pop_front();
                     this.levels.push_back(level);
+                    this.heard = active.heard();
                     if level >= QUIET_LEVEL {
                         this.loud_at = std::time::Instant::now();
                     }
@@ -635,6 +649,7 @@ impl Dictate {
     }
 
     fn transcribe_kept(&mut self, kept: Option<Kept>, cx: &mut Context<Self>) {
+        self.heard.clear();
         self.phase = DictatePhase::Transcribing;
         self.cancelled_shown = None;
         self.reset_run();

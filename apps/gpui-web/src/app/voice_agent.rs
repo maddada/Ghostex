@@ -89,7 +89,7 @@ fn preview_phase() -> Option<DictatePhase> {
     let value = preview_value()?;
     let value = value.as_str();
     match value {
-        "recording" | "quiet" => Some(DictatePhase::Recording),
+        "recording" | "quiet" | "words" => Some(DictatePhase::Recording),
         "transcribing" => Some(DictatePhase::Transcribing),
         "cancelled" => Some(DictatePhase::Cancelled { restore: () }),
         "failed" => preview_failure("paymentRequired"),
@@ -263,6 +263,18 @@ impl Dictate {
             return std::iter::repeat_n(0.01, WAVEFORM_BARS).collect();
         }
         preview_levels()
+    }
+
+    /// `?dictatePreview=words` records with an engine that hears while the reader speaks.
+    pub(crate) fn heard(&self) -> &str {
+        if self.recording() && preview_value().as_deref() == Some("words") {
+            "Can you look at why the dictation takes so long from my phone, and show me the words \
+             while I am still talking? I would like the newest ones to always be in view, even \
+             when I go on for a while and the text gets longer than the box has room for, so that I \
+             can see it heard me right"
+        } else {
+            ""
+        }
     }
 
     /// `?dictatePreview=quiet` records in a silent room: the pill says "Can't hear you".
