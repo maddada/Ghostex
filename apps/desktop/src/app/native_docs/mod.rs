@@ -16,6 +16,8 @@ pub(crate) mod data_views;
 pub(crate) mod disk_sync;
 pub(crate) mod document_view;
 pub(crate) mod documents;
+pub(crate) mod download;
+pub(crate) mod download_transfer;
 pub(crate) mod drawer;
 pub(crate) mod edit_tracking;
 pub(crate) mod editor_style;
