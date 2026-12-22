@@ -53,6 +53,8 @@ const CLAUDE_INIT_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[path = "driver_claude_background_compaction.rs"]
 mod background;
+#[path = "driver_claude_model_switch.rs"]
+mod model_switch;
 #[path = "driver_claude_rewind.rs"]
 mod rewind;
 
@@ -1971,6 +1973,18 @@ fn spawn_and_init_claude(
                                         s.usage_window_size,
                                     );
                                 s.current_model = Some(preserved);
+                            }
+                            // A typed `/model` is confirmed only by this synthetic reply; the
+                            // turn's `init` named the model from before it (model_switch.rs).
+                            if let Some(switch) = model_switch::switched(
+                                s.current_model.as_deref(),
+                                s.usage_window_size,
+                                &msg,
+                            ) {
+                                s.current_model = Some(switch.model);
+                                if let Some(effort) = switch.effort {
+                                    s.current_effort = Some(effort);
+                                }
                             }
                             if let Some(usage) = msg.pointer("/message/usage") {
                                 let used = usage
