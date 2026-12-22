@@ -1299,10 +1299,11 @@ pub(crate) fn is_first_prompt_claim_generic_title(
 }
 
 pub(crate) fn normalize_first_prompt_title_claim_prompt(prompt: Option<&str>) -> Option<String> {
-    let normalized = crate::coordinators::strip_agent_message_header(prompt?)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let stripped_header = crate::coordinators::strip_agent_message_header(prompt?);
+    let unwrapped = ghostex_gx_chat_core::transcript::page_change::plain_text(
+        &ghostex_gx_chat_core::session::appended_notes::without_notes(&stripped_header),
+    );
+    let normalized = unwrapped.split_whitespace().collect::<Vec<_>>().join(" ");
     let normalized = normalized.trim();
     if normalized.is_empty() {
         return None;
@@ -1373,6 +1374,8 @@ pub(crate) fn is_first_prompt_claim_meta_prompt(prompt: &str) -> bool {
         || [
             "<command",
             "<environment_context",
+            "<ghostex-page-withdrawn",
+            "<ghostex-system>",
             "<permissions instructions>",
             "<user_instructions>",
             "<INSTRUCTIONS>",

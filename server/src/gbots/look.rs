@@ -233,8 +233,12 @@ fn transcript_stamp(session: &Value) -> Option<SystemTime> {
 }
 
 /// Markdown read as one plain line: marks dropped, whitespace folded, cut at `max` characters.
+/// Unwraps `<ghostex-page-change>` and strips `<ghostex-system>`/`<ghostex-page-withdrawn>`.
 fn one_line(text: &str, max: usize) -> String {
-    let plain: String = text
+    let cleaned = ghostex_gx_chat_core::transcript::page_change::preview_line(
+        &ghostex_gx_chat_core::session::appended_notes::without_notes(text),
+    );
+    let plain: String = cleaned
         .lines()
         .map(|line| {
             line.trim()
@@ -460,4 +464,20 @@ pub(super) fn run(
         );
     }
     Ok(answer)
+}
+
+#[cfg(test)]
+mod page_change_tests {
+    use super::one_line;
+
+    #[test]
+    fn last_message_one_line_unwraps_page_change_without_raw_tag() {
+        let raw = "<ghostex-page-change page=\"0123456789abcdef0123456789abcdef\" title=\"Pricing options\">\n{\n  \"change\": \"Make option B clearer\"\n}\nPublish the new version with: ghostex show <file.html> --replaces 0123456789abcdef0123456789abcdef\n</ghostex-page-change>";
+        let line = one_line(raw, 160);
+        assert!(!line.contains("<ghostex-page-change"));
+        assert_eq!(
+            line,
+            "Make option B clearer \u{b7} Changes to \u{201c}Pricing options\u{201d}"
+        );
+    }
 }

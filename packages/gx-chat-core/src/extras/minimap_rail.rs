@@ -80,6 +80,7 @@ pub fn minimap_preview_text(message: Option<&Value>) -> String {
                 .join("\n\n")
         })
         .unwrap_or_default();
+    let joined = crate::transcript::page_change::preview_line(&joined);
     crate::extras::agent_tasks::js_trim(&joined).to_string()
 }
 
@@ -103,6 +104,7 @@ pub fn message_preview_text(message: Option<&ghostex_gx_protocol::chat::ChatMess
     // (`extras::minimap::is_own_prompt`), not the answers envelopes.
     let (envelopes, rest) = crate::transcript::page_answers::split_all_page_answers(&joined);
     let joined = if envelopes.is_empty() { joined } else { rest };
+    let joined = crate::transcript::page_change::preview_line(&joined);
     crate::extras::agent_tasks::js_trim(&joined).to_string()
 }
 

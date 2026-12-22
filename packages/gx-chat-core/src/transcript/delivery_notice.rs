@@ -87,7 +87,9 @@ fn unescape_attr(value: &str) -> String {
 
 /// Extracts a short single-line preview (at most `max_chars` characters) from a message body.
 pub fn short_first_line(body: &str, max_chars: usize) -> String {
-    let stripped = crate::session::appended_notes::without_notes(body);
+    let stripped = crate::transcript::page_change::preview_line(
+        &crate::session::appended_notes::without_notes(body),
+    );
     let first = stripped
         .lines()
         .map(str::trim)
