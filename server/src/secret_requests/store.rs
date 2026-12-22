@@ -15,9 +15,11 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use ghostex_gx_protocol::{SecretLine, SecretLineOutcome};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
+use super::lines::ChatSecretLine;
 use crate::paths::GxserverPaths;
 
 /// How long a request waits for the user unless the agent asks for another limit.
@@ -263,6 +265,9 @@ struct RecentSave {
     file: PathBuf,
     kept: KeepRecord,
     saved_at_ms: i64,
+    /// The chats that already have a "used again" line for this answer: one each, however often
+    /// the agent asks.
+    reuse_lines: Vec<String>,
 }
 
 /// Labels match whatever their case and spacing.
@@ -285,6 +290,70 @@ pub(crate) enum SecretAnswer {
 struct Registry {
     requests: HashMap<String, SecretRequest>,
     recent_saves: Vec<RecentSave>,
+    /// The transcript lines of requests that ended, until `lines::record_finished` stores them.
+    lines: Vec<ChatSecretLine>,
+}
+
+/// Queues the transcript line of a request that ended: in the chat that asked and, when its card
+/// was forwarded, in its coordinator's chat too.
+///
+/// CDXC:Secrets 2026-12-22 WHY:
+/// The line goes where the card was. The user mostly answers a worker's card in the coordinator's chat, so without a line there it would just vanish from under their hands; the asking chat keeps the line because that is whose agent got the answer.
+fn queue_lines(lines: &mut Vec<ChatSecretLine>, request: &SecretRequest, at_ms: i64) {
+    let outcome = match request.status {
+        SecretRequestStatus::Pending => return,
+        SecretRequestStatus::Saved => SecretLineOutcome::Saved,
+        SecretRequestStatus::Declined => SecretLineOutcome::Declined,
+        SecretRequestStatus::TimedOut => SecretLineOutcome::Expired,
+        SecretRequestStatus::Cancelled => SecretLineOutcome::Withdrawn,
+    };
+    let asking = (request.project_id.as_str(), request.session_id.as_str());
+    let coordinator = request.forwarded_to.as_ref().map(|target| {
+        (
+            target.coordinator_project_id.as_str(),
+            target.coordinator_session_id.as_str(),
+        )
+    });
+    for (project_id, session_id) in std::iter::once(asking).chain(coordinator) {
+        lines.push(chat_line(
+            project_id,
+            session_id,
+            &request.label,
+            outcome,
+            at_ms,
+        ));
+    }
+}
+
+fn chat_line(
+    project_id: &str,
+    session_id: &str,
+    label: &str,
+    outcome: SecretLineOutcome,
+    at_ms: i64,
+) -> ChatSecretLine {
+    ChatSecretLine {
+        project_id: project_id.to_string(),
+        session_id: session_id.to_string(),
+        line: SecretLine {
+            id: random_id(),
+            label: label.split_whitespace().collect::<Vec<_>>().join(" "),
+            outcome,
+            at_ms,
+        },
+    }
+}
+
+/// Takes the lines waiting to be stored.
+pub(crate) fn take_lines() -> Vec<ChatSecretLine> {
+    std::mem::take(&mut registry().lines)
+}
+
+/// Queues lines that could not be stored again, ahead of any newer ones.
+pub(crate) fn put_lines_back(mut lines: Vec<ChatSecretLine>) {
+    let mut registry = registry();
+    lines.append(&mut registry.lines);
+    registry.lines = lines;
 }
 
 static REGISTRY: LazyLock<(Mutex<Registry>, Condvar)> =
@@ -327,15 +396,20 @@ fn clean_text(value: &str, max_chars: usize) -> String {
 /// Ends requests nobody waits for any more; returns whether anything changed.
 fn settle(registry: &mut Registry, now: i64) -> bool {
     let mut changed = false;
-    registry.requests.retain(|_, request| {
+    let Registry {
+        requests, lines, ..
+    } = registry;
+    requests.retain(|_, request| {
         if request.status == SecretRequestStatus::Pending {
             if now >= request.expires_at_ms {
                 request.status = SecretRequestStatus::TimedOut;
                 request.answered_at_ms = Some(now);
+                queue_lines(lines, request, now);
                 changed = true;
             } else if now - request.last_heard_ms > HEARTBEAT_GRACE.as_millis() as i64 {
                 request.status = SecretRequestStatus::Cancelled;
                 request.answered_at_ms = Some(now);
+                queue_lines(lines, request, now);
                 changed = true;
             }
         }
@@ -431,6 +505,25 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<CreatedSecretRequest, Se
         .map(|save| (save.file.clone(), save.kept, save.saved_at_ms));
     if let Some((file, kept, saved_at_ms)) = reuse {
         let id = random_id();
+        let chat = format!("{}/{}", input.project_id, input.session_id);
+        let Registry {
+            recent_saves,
+            lines,
+            ..
+        } = &mut *registry;
+        if let Some(save) = recent_saves
+            .iter_mut()
+            .find(|save| save.file == file && !save.reuse_lines.contains(&chat))
+        {
+            save.reuse_lines.push(chat);
+            lines.push(chat_line(
+                &input.project_id,
+                &input.session_id,
+                &label,
+                SecretLineOutcome::Reused,
+                now,
+            ));
+        }
         registry.requests.insert(
             id.clone(),
             SecretRequest {
@@ -691,6 +784,7 @@ pub(crate) fn answer(
                 file: file.clone(),
                 kept,
                 saved_at_ms: now,
+                reuse_lines: Vec::new(),
             });
             request.file = Some(file);
             request.kept = Some(kept);
@@ -699,7 +793,15 @@ pub(crate) fn answer(
         SecretAnswer::Dismiss => {}
     }
     request.answered_at_ms = Some(now);
-    registry.recent_saves.extend(remembered);
+    let Registry {
+        requests,
+        recent_saves,
+        lines,
+    } = &mut *registry;
+    if let Some(request) = requests.get(id) {
+        queue_lines(lines, request, now);
+    }
+    recent_saves.extend(remembered);
     drop(registry);
     REGISTRY.1.notify_all();
     Ok(())
@@ -770,14 +872,19 @@ pub(crate) fn wake_waiters() {
 /// The CLI gave up (Ctrl+C); the card closes.
 pub(crate) fn cancel(id: &str) -> bool {
     let mut registry = registry();
-    let Some(request) = registry.requests.get_mut(id) else {
+    let Registry {
+        requests, lines, ..
+    } = &mut *registry;
+    let Some(request) = requests.get_mut(id) else {
         return false;
     };
     if request.status != SecretRequestStatus::Pending {
         return false;
     }
     request.status = SecretRequestStatus::Cancelled;
-    request.answered_at_ms = Some(now_ms());
+    let now = now_ms();
+    request.answered_at_ms = Some(now);
+    queue_lines(lines, request, now);
     drop(registry);
     REGISTRY.1.notify_all();
     true
@@ -951,11 +1058,29 @@ pub(crate) fn sweep_expired_files(dir: &Path) -> usize {
     removed
 }
 
+/// The lines waiting for one session, left where they are: tests share this registry.
+#[cfg(test)]
+pub(crate) fn waiting_lines_for_tests(project_id: &str, session_id: &str) -> Vec<SecretLine> {
+    registry()
+        .lines
+        .iter()
+        .filter(|line| line.project_id == project_id && line.session_id == session_id)
+        .map(|line| line.line.clone())
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) fn backdate_for_tests(id: &str, by: Duration) {
     if let Some(request) = registry().requests.get_mut(id) {
         let by = by.as_millis() as i64;
         request.last_heard_ms -= by;
         request.created_at_ms -= by;
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn expire_for_tests(id: &str) {
+    if let Some(request) = registry().requests.get_mut(id) {
+        request.expires_at_ms = now_ms() - 1;
     }
 }
