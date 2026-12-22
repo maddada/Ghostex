@@ -25,10 +25,22 @@ fn measure_pill_text(text: String, scale: f32, fits: Rc<Cell<bool>>) -> impl Int
     .inset(px(0.0))
 }
 
+/// How much of the model's name the one-row chat box draws, so its text keeps its room
+/// (composer_rows.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PillFit {
+    Full,
+    /// Without the muted effort after the name.
+    Name,
+    /// The agent's logo alone.
+    Icon,
+}
+
 fn pill(
     kind: &'static str,
     label: &str,
     values: &Value,
+    fit: PillFit,
     open: bool,
     appearance: &ChatAppearance,
     cx: &mut Context<NativeChatView>,
@@ -96,8 +108,10 @@ fn pill(
     // row half empty.
     let suffix = values["modelMenu"]["pill"]["suffix"]
         .as_str()
-        .filter(|_| merged && !loading)
+        .filter(|_| merged && !loading && fit == PillFit::Full)
         .map(str::to_owned);
+    // With no logo to stand for it, the name stays.
+    let logo_only = fit == PillFit::Icon && !loading && values["agentIcon"].is_string();
     let sign_in_note = values["accountSignInNote"]
         .as_str()
         .filter(|_| kind == "model" && !loading)
@@ -272,7 +286,7 @@ fn pill(
             );
     } else {
         item = item
-            .when(!loading, |item| {
+            .when(!loading && !(logo_only && kind == "model"), |item| {
                 item.child(
                     div()
                         .relative()
@@ -357,8 +371,11 @@ impl NativeChatView {
         values
     }
 
+    /// The pills' width at `fit`; `drawn` leaves out the options pill while More actions has it.
     pub(super) fn option_pills_width(
         &self,
+        fit: PillFit,
+        drawn: bool,
         appearance: &ChatAppearance,
         window: &gpui::Window,
     ) -> f32 {
@@ -391,9 +408,13 @@ impl NativeChatView {
             // The merged pill's muted suffix, with the 4px gap that sets it off from the name.
             let suffix = pill["suffix"]
                 .as_str()
-                .filter(|_| kind == "model" && !label.is_empty())
+                .filter(|_| kind == "model" && !label.is_empty() && fit == PillFit::Full)
                 .map_or(0.0, |suffix| text_width(suffix) + 4.0 * scale);
-            let text_width = if label.is_empty() {
+            let logo_only =
+                kind == "model" && fit == PillFit::Icon && values["agentIcon"].is_string();
+            let text_width = if logo_only && !label.is_empty() {
+                0.0
+            } else if label.is_empty() {
                 (if kind == "model" { 52.0 } else { 36.0 }) * scale
             } else {
                 text_width(label) + suffix
@@ -429,7 +450,8 @@ impl NativeChatView {
             width += text_width(name)
                 + (AGENT_CHIP_PADDING * 2.0 + AGENT_TILE + AGENT_CHIP_GAP + 2.0) * scale;
         }
-        if values["showOptions"] == true && !merged {
+        let options_away = drawn && self.snapshot["composerOverflow"]["optionsOverflowed"] == true;
+        if values["showOptions"] == true && !merged && !options_away {
             width += measure("options") + 2.0 * scale;
         }
         if self.snapshot["optionMenus"]["mode"]
@@ -444,12 +466,12 @@ impl NativeChatView {
         width - self.option_pills_lead_in(values) * scale
     }
 
-    /// CDXC:SessionChat 2026-11-14 DECISION: User: the first pill's icon sits as far from the box's
-    /// left border as the send/stop button sits from its right one. The row starts at the box's
-    /// 16px inset like the toolbar, but the first pill carries its own inner padding (its hover
-    /// background) before the icon, so the row is pulled left by that padding. The hover
-    /// background then reaches out to 6px from the border, inside the 22px rounded corner.
+    /// CDXC:SessionChat 2026-12-22 WHY: The first pill's icon sits where the text starts when the text has the box's width (`PAD` + `TEXT_INSET`, 14px from the border), so nothing on the left moves sideways as the box goes from one row to two. The pill carries its own padding (its hover background) before the icon, so the row is pulled left by what that padding has over `TEXT_INSET`. Replaces the 2026-11-14 rule, which lined the icon up with a square Send button the box no longer has.
     fn option_pills_lead_in(&self, values: &Value) -> f32 {
+        (self.first_pill_padding(values) - super::composer_rows::TEXT_INSET).max(0.0)
+    }
+
+    fn first_pill_padding(&self, values: &Value) -> f32 {
         if values["agentChip"]["name"].as_str().is_some() {
             AGENT_CHIP_PADDING
         } else if values["showModel"] == true {
@@ -477,6 +499,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let values = &self.option_pill_values();
+        let fit = self.composer_rows.pills;
         let merged = values["modelMenu"].is_object();
         let open =
             |kind: &str| self.chat_menu_is_open(super::menu_toggle::option_pill_trigger_id(kind));
@@ -501,6 +524,7 @@ impl NativeChatView {
                     "model",
                     model,
                     values,
+                    fit,
                     open("model"),
                     appearance,
                     cx,
@@ -516,6 +540,7 @@ impl NativeChatView {
                         "options",
                         options,
                         values,
+                        fit,
                         open("options"),
                         appearance,
                         cx,
@@ -532,6 +557,7 @@ impl NativeChatView {
                         "mode",
                         values["mode"].as_str().unwrap_or_default(),
                         values,
+                        fit,
                         open("mode"),
                         appearance,
                         cx,

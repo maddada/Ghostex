@@ -53,6 +53,7 @@ mod composer_drop;
 mod composer_host;
 mod composer_not_ready;
 mod composer_references;
+mod composer_rows;
 mod composer_scroll;
 mod coordinator_board;
 mod coordinator_threads;

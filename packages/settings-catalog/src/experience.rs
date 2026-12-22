@@ -130,13 +130,13 @@ impl Area {
 }
 
 /// CDXC:Experience 2026-11-15 DECISION:
-/// Q3281 A, Chill's chat box keeps the model name and the paperclip; and "we have to keep effort shown please always, and when mode is hidden in chill just always keep it on auto or bypass permissions based on the setting on that machine basically", so no preset hides the effort. With the mode picker off a new chat follows the computer's permission level (CDXC:Permissions 2026-12-06 in server/src/agents/permission_level.rs, which replaced the Auto-or-Bypass part of this rule). Q3282 A, off Advanced the terminal button leaves the row for a Terminal View row in •••. From the page's table: Regular also drops the context ring, and Chill drops the mode and the computer's Maximize.
+/// Q3281 A, Chill's chat box keeps the model name (and kept the paperclip, until 2026-12-22 moved attaching into ••• everywhere: CDXC:SessionChat in apps/desktop/src/app/native_chat/toolbar.rs); and "we have to keep effort shown please always, and when mode is hidden in chill just always keep it on auto or bypass permissions based on the setting on that machine basically", so no preset hides the effort. With the mode picker off a new chat follows the computer's permission level (CDXC:Permissions 2026-12-06 in server/src/agents/permission_level.rs, which replaced the Auto-or-Bypass part of this rule). Q3282 A, off Advanced the terminal button leaves the row for a Terminal View row in •••. From the page's table: Regular also drops the context ring, and Chill drops the mode and the computer's Maximize.
 const CHAT_BOX: Area = Area {
     id: "chatBox",
     label: "Chat box",
-    description: "Chill: the field, the model, the effort, •••, attach, the mic and Send. Regular adds the mode and Maximize chat box. Advanced adds the terminal button and the context ring (on the phone).",
+    description: "Chill: the field, the model, the effort, •••, the mic and Send. Regular adds the mode and Maximize chat box. Advanced adds the terminal button and the context ring (on the phone).",
     words: [
-        "Just the field, the model, the effort, •••, attach, the mic and Send. Sessions run in Auto.",
+        "Just the field, the model, the effort, •••, the mic and Send. Sessions run in Auto.",
         "Adds the mode picker and Maximize chat box. The terminal stays in •••.",
         "Adds the terminal button and the context ring (on the phone).",
     ],

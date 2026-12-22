@@ -680,12 +680,12 @@ pub(crate) struct CoordinatorBoardView {
     /// Which Inbox header count chip the pointer is currently over, so hovering a chip never lights
     /// up the collapse bar behind it (Q4680).
     pub(super) dock_count_hovered: Option<&'static str>,
-    /// Whether an error banner is currently shown above the Inbox dock (collapses the dock to its
-    /// header until the error clears or the user expands it).
-    pub(super) dock_error_active: bool,
-    /// The user explicitly expanded the Inbox dock while an error banner is shown above it; resets
-    /// when the error goes away so the dock restores its pre-error state.
-    pub(super) dock_peek_over_error: bool,
+    /// Whether the Inbox dock is folded to its header for now: an error banner stands above it, or
+    /// the chat box holds a long message (`composer_wants_inbox_room`).
+    pub(super) dock_folded_for_room: bool,
+    /// The user opened the Inbox dock while it was folded for room; resets when the room is back,
+    /// so the dock returns to the state it had before.
+    pub(super) dock_peeked: bool,
     /// Optimistic Inbox header collapse/expand override (`hideWorkDock` / `showWorkDock`), so
     /// clicking the Inbox header responds on the next frame instead of waiting behind the chat
     /// host thread's queue.
