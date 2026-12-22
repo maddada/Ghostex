@@ -5,7 +5,9 @@
 //! User (Q2299, after asking where Claude's 367K comes from and keeping it): "please write this in
 //! the text next to the setting", and "i want a button like i next to this setting dropdown when
 //! clicked opens a modal inside the settings explainning the different optinos and how auto works
-//! for claude/codex etc other agents". The i always shows, unlike the row's own hover i.
+//! for claude/codex etc other agents". The i always shows, unlike the row's own hover i. Of a table
+//! of each agent's own size beside the size Automatic asks at: "i think this table is sort of
+//! useless?" (Q2302), so Automatic is a line per agent.
 //! SEE-ALSO: the phone's sheet with the same words,
 //! apps/mobile/app/src/screens/settings/CompactSizesSheet.tsx.
 use super::super::super::super::native_modal_kit::*;
@@ -17,20 +19,15 @@ use ghostex_gx_chat_core::composer::compact_prompt::{
 };
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, px, relative,
+    Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 
 const WIDTH: f32 = 520.0;
 
-/// The agents whose size is worth a row: name, id, the size of chat its owner knows, and the window
-/// it reports for it (Codex keeps 5% of its 272K for itself).
-const EXAMPLES: [(&str, &str, &str, u64); 4] = [
-    ("Claude", "claude", "1M", 1_000_000),
-    ("Claude", "claude", "200K", 200_000),
-    ("Codex", "codex", "272K", 258_400),
-    ("Grok Build", "grok", "256K", 256_000),
-];
+/// Claude's window and the one Codex reports for its 272K (it keeps 5% for itself).
+const CLAUDE_WINDOW: u64 = 1_000_000;
+const CODEX_WINDOW: u64 = 258_400;
 
 impl AgentsTab {
     pub(super) fn open_compact_sizes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -76,12 +73,31 @@ impl AgentsTab {
                 .gap(px(10.0))
                 .child(text(
                     p,
-                    "Every agent compacts a chat by itself when it gets too full. Automatic asks at that size for Claude, and at 80% of it for the others.",
+                    "Every agent compacts a chat by itself when it gets too full. Automatic asks close to that size.",
                 ))
-                .child(sizes_table(p))
-                .child(text(
+                .child(option(
                     p,
-                    "Hermes, Pi, Oh My Pi, Cursor and Copilot also use 80%. Automatic never asks under 100K or over 500K.",
+                    "Claude",
+                    ghostex_i18n::tr_args(
+                        "Asks at {size} in a 1M chat, the same size Claude compacts at by itself.",
+                        &[("size", &asks("claude", CLAUDE_WINDOW))],
+                    ),
+                ))
+                .child(option(
+                    p,
+                    "Codex",
+                    ghostex_i18n::tr_args(
+                        "Asks at {size} in a 272K chat, before Codex compacts by itself at {own}.",
+                        &[
+                            ("size", &asks("codex", CODEX_WINDOW)),
+                            ("own", &format_tokens(agent_compacts_at("codex", CODEX_WINDOW))),
+                        ],
+                    ),
+                ))
+                .child(option(
+                    p,
+                    "Other agents",
+                    "Asks at 80% of the size each one compacts at by itself, never under 100K or over 500K.",
                 )),
         );
         let claude = part(
@@ -156,8 +172,17 @@ fn text(p: &SettingsPalette, words: &'static str) -> impl IntoElement {
         .child(tr_text(words))
 }
 
-/// A choice and what it does.
-fn option(p: &SettingsPalette, name: &'static str, words: &'static str) -> impl IntoElement {
+/// The size Automatic asks at, from the rule the chat itself follows.
+fn asks(agent: &str, window: u64) -> String {
+    format_tokens(automatic_above(agent, Some(window)))
+}
+
+/// A choice or an agent, and what it does.
+fn option(
+    p: &SettingsPalette,
+    name: &'static str,
+    words: impl Into<SharedString>,
+) -> impl IntoElement {
     h_flex()
         .w_full()
         .items_start()
@@ -178,74 +203,4 @@ fn option(p: &SettingsPalette, name: &'static str, words: &'static str) -> impl 
                 .text_color(hsla(p.muted))
                 .child(tr_text(words)),
         )
-}
-
-/// Each example agent: the size it compacts at by itself and the size Automatic asks at, from the
-/// rule the chat itself follows.
-fn sizes_table(p: &SettingsPalette) -> impl IntoElement {
-    let cell = |words: SharedString, color: gpui::Rgba| {
-        div()
-            .w(relative(0.3))
-            .flex_shrink_0()
-            .text_color(hsla(color))
-            .child(words)
-    };
-    let line = || {
-        h_flex()
-            .w_full()
-            .items_center()
-            .px(px(12.0))
-            .py(px(7.0))
-            .text_size(px(UI_TEXT_BODY))
-            .line_height(px(20.0))
-    };
-    let header = line()
-        .text_size(px(12.0))
-        .line_height(px(16.0))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_color(hsla(p.muted))
-                .child(tr_text("Agent")),
-        )
-        .child(cell(tr_text("Compacts by itself"), p.muted))
-        .child(cell(tr_text("Automatic asks"), p.muted));
-    let rows = EXAMPLES.iter().map(|(name, agent, size, window)| {
-        line()
-            .border_t_1()
-            .border_color(hsla(p.hairline))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap_x(px(8.0))
-                    .child(
-                        div()
-                            .text_color(hsla(p.foreground))
-                            .child(SharedString::from(*name)),
-                    )
-                    .child(
-                        div()
-                            .text_color(hsla(p.muted))
-                            .child(ghostex_i18n::tr_args("{size} chat", &[("size", size)])),
-                    ),
-            )
-            .child(cell(
-                format_tokens(agent_compacts_at(agent, *window)).into(),
-                p.muted,
-            ))
-            .child(cell(
-                format_tokens(automatic_above(agent, Some(*window))).into(),
-                p.foreground,
-            ))
-    });
-    v_flex()
-        .w_full()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(hsla(p.hairline))
-        .child(header)
-        .children(rows)
 }
