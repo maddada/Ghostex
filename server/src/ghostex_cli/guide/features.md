@@ -8959,11 +8959,12 @@ agents, a connection from either side is enough.
 
   **Waiting for you** above the Sessions list on the phone brings waiting
   sessions to the top, longest wait first, within the list's filter and search,
-  on every phone and in every pose of the iPhone Duo. Its cards stand in one
-  row, as many side by side as fit: two on the open Duo, laid flat or half
-  folded (as a book, one on each side of the fold), and on most phones turned
-  sideways, one with the edge of the next on the folded Duo and other phones
-  held upright; swipe sideways for more. Tap a card's heading to open its
+  on every phone and in every pose of the iPhone Duo. In the Project sidebar it
+  covers the selected computer, in the Unified sidebar every computer. Its cards
+  stand in one row, as many side by side as fit: two on the open Duo, laid flat
+  or half folded (as a book, one on each side of the fold), and on most phones
+  turned sideways, one with the edge of the next on the folded Duo and other
+  phones held upright; swipe sideways for more. Tap a card's heading to open its
   session, or answer an approval or a single-choice question on the card. **Open
   Question** takes questions needing several choices, several answers or written
   text into the session; an approval without an answer card says to answer in
