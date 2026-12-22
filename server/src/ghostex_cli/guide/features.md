@@ -1545,7 +1545,8 @@ empty part of the list (below the last project or between projects).
 Each Space has a name, an icon and a colour; change them with Edit Space in the
 Space's right-click menu. The Icon dropdown there picks what its tile shows: Icon
 (one from the list), Color only (the tile filled with its colour), Uploaded logo
-(a picture, such as a company logo) or First project's icon. First project's icon
+(a picture, such as a company logo: press Upload logo, paste a picture or screenshot,
+or drop an image file on the dialog) or First project's icon. First project's icon
 follows whichever project is first in that Space (hidden projects don't count)
 and hides project icons in that Space's list, so the same icon isn't shown twice;
 when the first project has no icon, the Space shows its own icon, colour or logo. Switching back brings back your icon or

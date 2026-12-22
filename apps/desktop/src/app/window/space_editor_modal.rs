@@ -9,10 +9,10 @@ use super::native_modal_kit::*;
 use ghostex_gx_protocol::{SPACE_COLOR_TILE_ICON, SpaceIconChoice, SpaceOwnIcon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, BoxShadow, ClickEvent, Context, FocusHandle,
-    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent,
-    ParentElement as _, Render, Rgba, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    Window, anchored, deferred, div, point, px, rgb,
+    Anchor, AnyElement, App, AppContext as _, BoxShadow, ClickEvent, Context, ExternalPaths,
+    FocusHandle, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseDownEvent, ParentElement as _, Render, Rgba, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point, px, rgb,
 };
 use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
@@ -25,6 +25,8 @@ use std::sync::Arc;
 #[path = "space_editor_logo.rs"]
 mod space_editor_logo;
 use space_editor_logo::*;
+#[path = "space_editor_logo_input.rs"]
+mod space_editor_logo_input;
 
 /// `APP_MODAL_HOST_SIDEBAR_SPACE_EDITOR_WINDOW_WIDTH`.
 pub(crate) const SPACE_EDITOR_MODAL_WIDTH: f32 = 480.0;
@@ -42,11 +44,12 @@ const DESCRIPTION: &str = "A Space is a saved sidebar filter. Add groups and ung
 const NAME_LABEL: &str = "Name";
 const ICON_LABEL: &str = "Icon";
 const COLOR_LABEL: &str = "Color";
-const LOGO_HINT: &str = "Until you pick a picture, the Space keeps its icon.";
 const FIRST_PROJECT_HINT: &str = "Uses the icon of the first project in this Space and hides project icons in its list. If that project has no icon, the Space keeps the one it had.";
 const UPLOAD_LOGO: &str = "Upload logo";
 const REPLACE_LOGO: &str = "Replace logo";
 const REMOVE_LOGO: &str = "Remove logo";
+/// The dialog's drag group: a file held anywhere over it lights up the logo area.
+const DROP_GROUP: &str = "space-editor-logo-drop";
 const SEARCH_ICONS: &str = "Search icons";
 const NO_MATCHING_ICONS: &str = "No matching icons";
 const CANCEL: &str = "Cancel";
@@ -271,8 +274,11 @@ pub(crate) struct GpuiSpaceEditorModalWindow {
     /// and its decoded preview.
     logo: Option<String>,
     logo_image: Option<Arc<gpui::Image>>,
-    /// Why the last picked file could not become a logo.
+    /// Why the last picture could not become a logo.
     logo_error: Option<&'static str>,
+    /// The picture being read, checked and shrunk; dropping it cancels that. Saving waits for it, or
+    /// the Space would keep its old logo.
+    logo_load: Option<gpui::Task<()>>,
     picker_open: bool,
     picker_search: gpui::Entity<InputState>,
     /// cmdk's `data-selected` row, as an index into the filtered results.
@@ -347,6 +353,7 @@ impl GpuiSpaceEditorModalWindow {
             logo: None,
             logo_image: None,
             logo_error: None,
+            logo_load: None,
             picker_open: false,
             picker_search,
             picker_highlight: None,
@@ -372,40 +379,9 @@ impl GpuiSpaceEditorModalWindow {
         self.logo = logo;
     }
 
-    /// Upload logo: a file panel, then the picture shrunk off the UI thread.
-    fn pick_logo(&mut self, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(UPLOAD_LOGO.into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = receiver.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let logo = cx
-                .background_spawn(async move { space_logo_from_path(&path) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                match logo {
-                    Ok(logo) => {
-                        this.logo_error = None;
-                        this.set_logo(Some(logo));
-                    }
-                    Err(message) => this.logo_error = Some(message),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn remove_logo(&mut self, cx: &mut Context<Self>) {
         self.logo_error = None;
+        self.logo_load = None;
         self.set_logo(None);
         cx.notify();
     }
@@ -416,7 +392,7 @@ impl GpuiSpaceEditorModalWindow {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.trimmed_name(cx);
-        if name.is_empty() {
+        if name.is_empty() || self.logo_load.is_some() {
             return;
         }
         let icon = self
@@ -491,6 +467,7 @@ impl GpuiSpaceEditorModalWindow {
             first_project: IconSourceRow::ALL[index] == IconSourceRow::FirstProject,
         };
         self.logo_error = None;
+        self.logo_load = None;
         self.close_source_menu(cx);
     }
 
@@ -656,6 +633,7 @@ impl GpuiSpaceEditorModalWindow {
                 }
                 self.submit(window, cx);
             }
+            _ if self.paste_logo_key(event, window, cx) => {}
             _ => return,
         }
         cx.stop_propagation();
@@ -1093,7 +1071,13 @@ impl GpuiSpaceEditorModalWindow {
                     .w_full()
                     .gap(px(12.0))
                     .child(self.render_field_label(NAME_LABEL, 16.5))
-                    .child(modal_text_input(&p, &self.name, false, window, cx))
+                    .child(modal_text_input_with_paste(
+                        &p,
+                        &self.name,
+                        Self::logo_paste_handler(cx),
+                        window,
+                        cx,
+                    ))
                     .into_any_element(),
                 self.render_icon_field(cx),
                 v_flex()
@@ -1151,18 +1135,18 @@ impl GpuiSpaceEditorModalWindow {
             .into_any_element()
     }
 
-    fn render_hint(&self, text: &'static str, error: bool) -> AnyElement {
+    fn render_hint(&self, text: impl Into<gpui::SharedString>, error: bool) -> AnyElement {
         let p = self.palette;
         div()
             .text_size(px(12.0))
             .line_height(px(16.0))
             .text_color(hsla(if error { p.destructive } else { p.muted }))
-            .child(text)
+            .child(text.into())
             .into_any_element()
     }
 
     /// Uploaded logo: the picture in a tile like the sidebar's, Upload (or Replace) and Remove, and
-    /// a line while there is no picture yet or the last file was refused.
+    /// a line that says a picture can be pasted or dropped, or why the last one was refused.
     fn render_logo_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let preview = self.logo_image.clone().map(|image| {
@@ -1204,9 +1188,17 @@ impl GpuiSpaceEditorModalWindow {
                 cx,
             ));
         }
+        // The wash of a held file reaches 8px past the controls without moving them. GPUI draws the
+        // group's style only on an element with a hitbox, which the empty `drag_over` gives it.
         v_flex()
-            .w_full()
+            .m(px(-8.0))
+            .p(px(8.0))
             .gap(px(8.0))
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .drag_over::<ExternalPaths>(|style, _, _, _| style)
+            .group_drag_over::<ExternalPaths>(DROP_GROUP, move |style| {
+                style.bg(hsla(p.raised_hover))
+            })
             .child(
                 h_flex()
                     .w_full()
@@ -1215,12 +1207,9 @@ impl GpuiSpaceEditorModalWindow {
                     .children(preview)
                     .children(buttons),
             )
-            .children(match self.logo_error {
-                Some(error) => Some(self.render_hint(error, true)),
-                None => self
-                    .logo
-                    .is_none()
-                    .then(|| self.render_hint(LOGO_HINT, false)),
+            .child(match self.logo_error {
+                Some(error) => self.render_hint(error, true),
+                None => self.render_hint(self.logo_hint(), false),
             })
             .into_any_element()
     }
@@ -1259,7 +1248,7 @@ impl GpuiSpaceEditorModalWindow {
             },
             None,
             ModalButtonTone::Neutral,
-            self.trimmed_name(cx).is_empty(),
+            self.trimmed_name(cx).is_empty() || self.logo_load.is_some(),
             |this, window, cx| this.submit(window, cx),
             cx,
         ));
@@ -1309,6 +1298,14 @@ impl Render for GpuiSpaceEditorModalWindow {
         .capture_action(cx.listener(Self::on_input_enter))
         .capture_action(cx.listener(Self::on_input_move_up))
         .capture_action(cx.listener(Self::on_input_move_down))
+        .when(self.logo_chosen(), |shell| {
+            shell.group(DROP_GROUP).on_drop(cx.listener(
+                |this, paths: &ExternalPaths, _window, cx| {
+                    this.drop_logo(paths, cx);
+                    cx.stop_propagation();
+                },
+            ))
+        })
     }
 }
 

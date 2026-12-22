@@ -1,4 +1,4 @@
-//! A Space's uploaded logo: the picture the user picks in the Space editor, shrunk to a small
+//! A Space's uploaded logo: the picture the user picks, pastes or drops in the Space editor, shrunk to a small
 //! square PNG data URL, the one shape gxserver stores and every client draws (gx-protocol
 //! `is_space_logo`, CDXC:Spaces 2026-12-07 DECISION there).
 //!
@@ -22,17 +22,35 @@ const MAX_DECODE_ALLOC: u64 = 256 * 1024 * 1024;
 
 /// What the editor tells the user when a file cannot become a logo.
 pub(crate) const LOGO_UNREADABLE: &str =
-    "That file is not a picture Ghostex can use. Pick a PNG, JPEG, WebP, GIF or SVG file.";
-pub(crate) const LOGO_TOO_LARGE: &str = "That file is too large. Pick a picture under 8 MB.";
+    "That is not a picture Ghostex can use. Use a PNG, JPEG, WebP, GIF or SVG file.";
+pub(crate) const LOGO_TOO_LARGE: &str = "That picture is too large. Use one under 8 MB.";
 
 /// The logo for the picture at `path`, as a PNG data URL, or the sentence to show the user.
 pub(crate) fn space_logo_from_path(path: &Path) -> Result<String, &'static str> {
-    let size = std::fs::metadata(path).map_err(|_| LOGO_UNREADABLE)?.len();
-    if size > MAX_FILE_BYTES {
+    let file = std::fs::metadata(path).map_err(|_| LOGO_UNREADABLE)?;
+    // A folder or a pipe can be dropped too, and reading a pipe would never end.
+    if !file.is_file() {
+        return Err(LOGO_UNREADABLE);
+    }
+    if file.len() > MAX_FILE_BYTES {
         return Err(LOGO_TOO_LARGE);
     }
     let bytes = std::fs::read(path).map_err(|_| LOGO_UNREADABLE)?;
     space_logo_from_bytes(&bytes)
+}
+
+/// The logo for a picture on the clipboard, held to the same size as a file. A bitmap or TIFF there
+/// is the clipboard's own uncompressed copy (every Windows screenshot), so its byte count says
+/// nothing about the picture; the decode limits below still hold.
+pub(crate) fn space_logo_from_clipboard(image: &gpui::Image) -> Result<String, &'static str> {
+    let uncompressed = matches!(
+        image.format(),
+        gpui::ImageFormat::Bmp | gpui::ImageFormat::Tiff
+    );
+    if !uncompressed && image.bytes().len() as u64 > MAX_FILE_BYTES {
+        return Err(LOGO_TOO_LARGE);
+    }
+    space_logo_from_bytes(image.bytes())
 }
 
 /// The logo for a picture's bytes (PNG, JPEG, WebP, GIF, BMP, TIFF or SVG).
@@ -129,4 +147,58 @@ fn square_png(picture: &image::RgbaImage, side: u32) -> Option<Vec<u8>> {
         .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
         .ok()?;
     Some(png)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Image, ImageFormat};
+
+    fn picture(format: image::ImageFormat, width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            width,
+            height,
+            image::Rgb([200, 40, 40]),
+        ))
+        .write_to(&mut bytes, format)
+        .expect("encoded");
+        bytes.into_inner()
+    }
+
+    fn pasted(format: ImageFormat, bytes: Vec<u8>) -> Result<String, &'static str> {
+        space_logo_from_clipboard(&Image::from_bytes(format, bytes))
+    }
+
+    #[test]
+    fn a_pasted_picture_becomes_the_same_logo_as_an_uploaded_one() {
+        let png = picture(image::ImageFormat::Png, 640, 360);
+        let folder = std::env::temp_dir().join(format!("space-logo-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let file = folder.join("logo.png");
+        std::fs::write(&file, &png).expect("file");
+        let uploaded = space_logo_from_path(&file);
+        let dropped_folder = space_logo_from_path(&folder);
+        std::fs::remove_dir_all(&folder).expect("removed");
+        assert!(ghostex_gx_protocol::is_space_logo(
+            uploaded.as_ref().expect("logo")
+        ));
+        assert_eq!(pasted(ImageFormat::Png, png), uploaded);
+        assert_eq!(dropped_folder, Err(LOGO_UNREADABLE));
+    }
+
+    #[test]
+    fn a_pasted_picture_is_checked_like_a_file() {
+        assert_eq!(
+            pasted(ImageFormat::Png, b"not a picture".to_vec()),
+            Err(LOGO_UNREADABLE)
+        );
+        let too_large = vec![0; MAX_FILE_BYTES as usize + 1];
+        assert_eq!(pasted(ImageFormat::Png, too_large), Err(LOGO_TOO_LARGE));
+        // A 1440p screenshot as Windows puts it on the clipboard: over the limit only because it
+        // is not compressed.
+        let screenshot = picture(image::ImageFormat::Bmp, 2560, 1440);
+        assert!(screenshot.len() as u64 > MAX_FILE_BYTES);
+        assert!(pasted(ImageFormat::Bmp, screenshot).is_ok());
+    }
 }
