@@ -31,7 +31,8 @@ use std::{
 type Target = Option<GpuiRemoteGxserverRequestTarget>;
 
 /// Held from the last look at whether a computer is still wanted until it is in, and while one is
-/// taken off that list: "Don’t add" either comes first, or says that it came too late.
+/// taken off that list or out of the mesh: "Don’t add" and a removal either come first, or say
+/// that they came too late.
 static ADDING: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
 
 #[derive(Default)]
@@ -515,6 +516,12 @@ impl Change {
                 .await?;
             }
             Operation::Remove(who) => {
+                let _adding = ADDING.lock().await;
+                // Let in anew meanwhile, it has another place, and this would take out the old one.
+                let now = look(&self.executor, self.background).await?;
+                if now.mesh.is_none_or(|mesh| mesh.member(who).is_none()) {
+                    return Err(CHANGED.into());
+                }
                 let (mesh, me) = self.mine().await?;
                 let server = mesh
                     .member(who)

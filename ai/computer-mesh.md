@@ -69,4 +69,6 @@ When it had many made-up computers turn a real one off, those offs stay after it
 - "Start again" on a damaged mesh file, or deleting the file, also forgets the blocks it held.
 - Going back to a Ghostex without the mesh drops its vetoes on older links.
 - A computer that was removed keeps the names and Tailscale addresses it knew (`Saved::left`), with no key that opens anything.
+- A late addition from a computer that was behind puts a removed computer back in the list, switched off, and it is a member again: whoever holds its app can sign changes from it, also an on for itself. That takes a real add of it on the computer that was behind. Removing it again ends it. Records have no order, so the copies can't tell its place from a wanted one without shutting out computers it rightly added.
+- A computer whose switch nobody touched turns off when it is added again after somebody else removed an earlier place of it, or when another entry of it is removed. Its older links then stay shut until it is turned on.
 - A changed Tailscale address needs the computer to be added again.

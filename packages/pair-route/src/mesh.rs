@@ -749,14 +749,6 @@ impl Mesh {
         current: &BTreeSet<&MemberId>,
         added_by: &BTreeSet<MemberId>,
     ) -> (Access, bool) {
-        let unknown = self
-            .removals_before(who, added_by)
-            .and_then(|(id, knew)| (!knew).then_some(id));
-        let start = if unknown.is_some() {
-            Access::Off
-        } else {
-            start
-        };
         let (mut offs, mut ons) = (vec![], vec![]);
         for held in self.held.values() {
             if let Record::Switch {
@@ -769,12 +761,8 @@ impl Mesh {
             {
                 if w == who && !on {
                     offs.push((by, &held.id));
-                } else if w == who
-                    && current.contains(by)
-                    && unknown.as_ref().is_none_or(|id| after.contains(id))
-                {
-                    // An on from a computer that is out, or was never in, turns nothing on. Nor
-                    // does one signed without knowing of a removal.
+                } else if w == who && current.contains(by) {
+                    // An on from a computer that is out, or was never in, turns nothing on.
                     ons.push((by, after));
                 }
             }
@@ -787,6 +775,12 @@ impl Mesh {
         let left: Vec<_> = offs.iter().filter(|off| !undone(off)).collect();
         if !left.is_empty() || offs.len() > MAX_SWITCHERS {
             return (Access::Off, left.iter().any(|(by, _)| by.as_str() == who));
+        }
+        // Off until somebody says that they know it was removed. That is no off of its own.
+        if let Some((removals, false)) = self.removals_before(who, added_by) {
+            if !ons.iter().any(|(_, after)| after.contains(&removals)) {
+                return (Access::Off, false);
+            }
         }
         (if ons.is_empty() { start } else { Access::On }, false)
     }

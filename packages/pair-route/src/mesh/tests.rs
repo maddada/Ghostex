@@ -717,6 +717,29 @@ fn a_removed_computer_comes_back_only_with_a_new_place_and_stays_shut_until_turn
     assert_eq!(access(&meshes[0], &all[1]), Access::On);
 }
 
+/// Somebody claims to be S2, which once turned itself off and on again. Taking the claim out works
+/// from any computer, and S2 stays on.
+#[test]
+fn taking_out_a_computer_that_claims_to_be_another_leaves_the_real_one_on() {
+    let (all, mut meshes) = group(4);
+    all[1].switch(&mut meshes[1], &all[1], false);
+    all[1].switch(&mut meshes[1], &all[1], true);
+    let fake = Computer::new(2);
+    let claim = Record::Add {
+        mesh: meshes[2].id().into(),
+        by: all[2].id(),
+        member: fake.member.clone(),
+        access: Access::On,
+    };
+    all[2].tell(&mut meshes[2], &[claim]);
+    settle(&mut meshes);
+    assert!(meshes[3].member(&fake.id()).unwrap().doubled);
+    all[3].remove(&mut meshes[3], &fake);
+    settle(&mut meshes);
+    let real = meshes[0].member(&all[1].id()).unwrap();
+    assert!(!real.doubled && real.access == Access::On);
+}
+
 /// An addition from a copy that hadn't heard of the removal, whether it was made before or after
 /// it, turns nothing on. One made knowing of it does.
 #[test]
