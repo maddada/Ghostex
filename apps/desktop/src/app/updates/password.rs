@@ -1,10 +1,12 @@
 //! Updates that need the password on their computer (an agent CLI the Linux package manager
-//! installed, which gxserver marks `passwordUpdate`): Update opens a terminal on that computer with
-//! the update already running, so sudo waits for the password there; Update all opens one such
-//! terminal per computer for all of its rows, and a notice says when they finished.
+//! installed, which gxserver marks `passwordUpdate`): Update asks for the password in a popup
+//! (agent_update_password_modal_lifecycle.rs) and the rows follow the update; Update all asks once
+//! per computer for all of its rows. A popup closed while its update runs leaves the end to a
+//! notice. A computer that can't take the popup's password opens a terminal there instead, with the
+//! update already running and a notice of its own.
 //!
-//! SEE-ALSO: server/src/agent_cli/password_runs.rs (CDXC:Updates 2026-12-12, the user's decision),
-//! server/src/shown_commands/terminal.rs (the terminal), app/gx_store/create/shown_command_terminal.rs.
+//! SEE-ALSO: server/src/agent_cli/password_prompt.rs (CDXC:Updates 2026-12-22, the user's decision),
+//! server/src/agent_cli/password_runs.rs and server/src/shown_commands/terminal.rs (the terminal).
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -16,7 +18,8 @@ use crate::app::window::{
     GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
 };
 
-/// The rows whose terminal this app opened and that haven't ended yet: their end gets a notice.
+/// The rows whose end gets a notice: updates in a terminal this app opened, and those whose popup
+/// was closed while they ran.
 static WATCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The terminal each watched row's update runs in (`machine_id`, `project_id`, `session_id`), for
@@ -56,7 +59,7 @@ fn notice_id(machine_id: Option<&str>) -> String {
     )
 }
 
-/// Whether `item` updates in a terminal where the password is typed.
+/// Whether `item` needs the password of its computer to update.
 pub(crate) fn is_password_update(item: &Value) -> bool {
     item["passwordUpdate"] == true
         && matches!(
@@ -65,9 +68,76 @@ pub(crate) fn is_password_update(item: &Value) -> bool {
         )
 }
 
+/// The list's id of `agent_id` on `machine_id` (`None` for this computer).
+fn item_id(machine_id: Option<&str>, agent_id: &str) -> String {
+    let inner = format!("agent:{agent_id}");
+    match machine_id {
+        Some(machine_id) => remote::remote_item_id(machine_id, &inner),
+        None => inner,
+    }
+}
+
 impl GhostexGpuiApp {
-    /// Opens the terminals of the password updates among `ids` (one per computer) and returns the
-    /// other ids, which update as before.
+    /// The popup's password was accepted: the agents' rows say they update now, not when the
+    /// computer's list arrives, and the watch reads that list until they end.
+    pub(crate) fn password_popup_updating(
+        &mut self,
+        machine_id: Option<&str>,
+        agent_ids: &[String],
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let ids: Vec<String> = agent_ids.iter().map(|id| item_id(machine_id, id)).collect();
+        match machine_id {
+            Some(machine_id) => remote::mark_updating(machine_id, &ids),
+            None => super::with_snapshot(|snapshot| {
+                for item in &mut snapshot.items {
+                    if item["id"]
+                        .as_str()
+                        .is_some_and(|id| ids.iter().any(|wanted| wanted == id))
+                    {
+                        item["state"] = json!("updating");
+                        item["progress"] = json!("Updating…");
+                        item["error"] = Value::Null;
+                    }
+                }
+                snapshot.running = true;
+            }),
+        }
+        self.publish_updates(cx);
+    }
+
+    /// The update ended while its popup shows how: only the rows are read again.
+    pub(crate) fn password_popup_ended(
+        &mut self,
+        machine_id: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match machine_id {
+            Some(machine_id) => {
+                self.post_remote_updates(machine_id, json!({ "action": "list" }), cx)
+            }
+            None => self.refresh_updates(false, cx),
+        }
+    }
+
+    /// The popup was closed while these agents update: their end gets a notice instead.
+    pub(crate) fn password_popup_left_running(
+        &mut self,
+        machine_id: Option<&str>,
+        agent_ids: &[String],
+    ) {
+        let mut watched = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+        for agent_id in agent_ids {
+            let id = item_id(machine_id, agent_id);
+            if !watched.contains(&id) {
+                watched.push(id);
+            }
+        }
+    }
+
+    /// Opens the password popup for the password updates among `ids` (one computer after the other)
+    /// and returns the other ids, which update as before. Nothing runs, and no row changes, until
+    /// the password was accepted.
     pub(super) fn take_password_updates(
         &mut self,
         ids: Vec<String>,
@@ -96,35 +166,7 @@ impl GhostexGpuiApp {
         if by_computer.is_empty() {
             return rest;
         }
-        // The rows say so now, not when the computer's answer arrives.
-        super::with_snapshot(|snapshot| {
-            for item in &mut snapshot.items {
-                if item["id"]
-                    .as_str()
-                    .is_some_and(|id| password.iter().any(|wanted| wanted == id))
-                {
-                    item["state"] = json!("updating");
-                    item["progress"] = json!("Waiting for password");
-                    item["error"] = Value::Null;
-                }
-            }
-            snapshot.running = true;
-        });
-        for machine_id in by_computer.keys().flatten() {
-            remote::mark_waiting_for_password(machine_id, &password);
-        }
-        {
-            let mut watched = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
-            for id in &password {
-                if !watched.contains(id) {
-                    watched.push(id.clone());
-                }
-            }
-        }
-        for (machine_id, agent_ids) in by_computer {
-            let command_id = format!("agentSystemUpdate:{}", agent_ids.join(","));
-            self.gx_store_open_shown_command_terminal(machine_id, command_id, None, cx);
-        }
+        self.open_agent_update_password_popups(by_computer.into_iter().collect(), cx);
         rest
     }
 
@@ -152,11 +194,7 @@ impl GhostexGpuiApp {
             opened: std::time::Instant::now(),
         };
         for agent_id in list.split(',').map(str::trim).filter(|id| !id.is_empty()) {
-            let inner = format!("agent:{agent_id}");
-            let id = match machine_id.as_deref() {
-                Some(machine_id) => remote::remote_item_id(machine_id, &inner),
-                None => inner,
-            };
+            let id = item_id(machine_id.as_deref(), agent_id);
             let item = items.iter().find(|item| item["id"] == id.as_str());
             names.push(
                 item.and_then(|item| item["name"].as_str())
@@ -333,10 +371,13 @@ impl GhostexGpuiApp {
                     id: notice_id(machine_id.as_deref()),
                     level: GpuiAppToastLevel::Error,
                     title: format!("Couldn't update {}", joined(&names)),
-                    description: Some(format!(
-                        "{} Press Enter in its terminal to try again.",
-                        errors.join(" ")
-                    )),
+                    description: Some(match &terminal {
+                        Some(_) => format!(
+                            "{} Press Enter in its terminal to try again.",
+                            errors.join(" ")
+                        ),
+                        None => errors.join(" "),
+                    }),
                     copy_text: None,
                     action: terminal.map(|terminal| terminal.action()),
                     loading: false,

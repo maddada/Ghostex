@@ -4,17 +4,23 @@ pub(crate) async fn handle(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
-    body: &Value,
+    mut body: Value,
 ) -> RoutedResponse {
-    let params = match read_domain_rpc_params(body) {
+    use crate::agent_cli::password_prompt;
+    // A typed password leaves the request before anything else reads it.
+    let password = password_prompt::take_password(&mut body);
+    let params = match read_domain_rpc_params(&body) {
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
     use crate::agent_cli::{endpoint, system_jobs, system_package};
-    let terminal_run = match password_run(state, &params).await {
-        Some(result) => Some(result),
-        None => switch_run(state, &params).await,
-    };
+    let mut terminal_run = password_prompt::dispatch(&state.paths, &params, password).await;
+    if terminal_run.is_none() {
+        terminal_run = password_run(state, &params).await;
+    }
+    if terminal_run.is_none() {
+        terminal_run = switch_run(state, &params).await;
+    }
     if let Some(result) = terminal_run {
         return match result {
             Ok(answer) => routed_json(

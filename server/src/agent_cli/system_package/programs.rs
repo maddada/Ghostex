@@ -16,7 +16,7 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Program {
     Pkexec,
-    /// The terminal update (agent_cli/password_runs.rs): the user types the password into it.
+    /// The password popup (sudo.rs) and the terminal update (agent_cli/password_runs.rs).
     Sudo,
     Pacman,
     PacmanConf,

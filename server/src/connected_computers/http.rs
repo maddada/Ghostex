@@ -14,6 +14,7 @@ use super::registry::{self, Registration};
 
 pub(crate) const CONNECTED_COMPUTER_ENDPOINTS: &[&str] = &[
     super::pairs::ENDPOINT,
+    super::mesh::ENDPOINT,
     "/api/registerConnectedComputer",
     "/api/unregisterConnectedComputer",
     "/api/listConnectedComputers",
@@ -96,6 +97,24 @@ pub(crate) fn handle_connected_computers_http(
                         Some(endpoint_path),
                         StatusCode::FORBIDDEN,
                         rpc_error("pairRefused", error.to_string(), Some(request_id)),
+                    )
+                }
+            }
+        }
+        super::mesh::ENDPOINT => {
+            match super::mesh::manage(
+                &state.paths,
+                &state.security,
+                &state.metadata.server_id,
+                caller,
+                &params,
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    return routed_json(
+                        Some(endpoint_path),
+                        StatusCode::FORBIDDEN,
+                        rpc_error("meshRefused", error.to_string(), Some(request_id)),
                     )
                 }
             }

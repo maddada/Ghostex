@@ -7,6 +7,7 @@ use super::*;
 pub(crate) fn reset() {
     registry::reset_for_tests();
     pairs::reset_for_tests();
+    mesh::reset_for_tests();
 }
 
 pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {

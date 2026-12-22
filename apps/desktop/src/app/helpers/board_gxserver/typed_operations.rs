@@ -271,7 +271,7 @@ fn gxserver_post_typed_operation_on_connection(
     // A pairing code or an Approve goes with the app's owner session (CDXC:Security 2026-11-16
     // in app/owner_security/mod.rs); `/api/approvedComputerPair` requires full owner sign-in
     // (both the full server auth token and an active owner session header); every other call as before.
-    let is_pair_endpoint = path == "/api/approvedComputerPair";
+    let is_pair_endpoint = crate::app::owner_security::is_computer_link_path(path);
     let (token, pair_owner_header) = if is_pair_endpoint {
         let owner = match crate::app::owner_security::door_token(path, params) {
             Some(token) => Some(token?),

@@ -4,6 +4,7 @@ mod account_login_thread;
 mod attention_stint;
 mod built_in_switch_routes;
 mod chat_linked_files;
+mod computer_mesh;
 mod connected_computers_routes;
 mod draft_worktree_routes;
 mod easy_connect_addresses_routes;

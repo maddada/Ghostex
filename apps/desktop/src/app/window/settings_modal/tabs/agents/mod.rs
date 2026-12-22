@@ -222,6 +222,7 @@ impl AgentsTab {
         cx.observe_window_activation(window, |page: &mut Self, window, cx| {
             if window.is_window_active() {
                 page.recheck_skill_agents();
+                page.cli_read_after_password(cx);
                 cx.notify();
             }
         })

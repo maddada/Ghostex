@@ -1469,6 +1469,7 @@ name = "ghostex-pair-route"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "rcgen",
  "ring",
  "rustls",
@@ -1614,6 +1615,7 @@ dependencies = [
  "uuid",
  "vt100",
  "windows-sys 0.61.2",
+ "zeroize",
  "zip",
 ]
 

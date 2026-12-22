@@ -31,7 +31,7 @@ fn local_rpc(path: &str, params: Value, timeout: Duration) -> Result<Value, Stri
 }
 
 /// The saved computer's name, for the window's words.
-fn saved_machine_name(remote_machine_id: &str) -> String {
+pub(crate) fn saved_machine_name(remote_machine_id: &str) -> String {
     shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("remoteMachines")
@@ -185,6 +185,9 @@ impl GhostexGpuiApp {
             }
             ConnectDeviceCommand::Reconnect { remote_machine_id } => {
                 self.reconnect_saved_machine(&remote_machine_id, cx);
+            }
+            ConnectDeviceCommand::AddToMesh { remote_machine_id } => {
+                self.join_mesh_after_pairing(&remote_machine_id, cx);
             }
             ConnectDeviceCommand::AskToManage {
                 remote_machine_id,

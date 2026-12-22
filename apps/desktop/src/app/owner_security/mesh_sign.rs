@@ -1,0 +1,101 @@
+//! Signing the mesh's records with this computer's owner key, and what this app remembers about
+//! the mesh.
+//!
+//! CDXC:RemotePairing 2026-12-22 WHY:
+//! gxserver keeps the mesh but may not decide it: a program that took it over could show the app
+//! anything. So the app checks every record itself, signs only records it wrote for a click
+//! (native_sidebar/device_checks/mesh.rs) under the mesh's own signing words, and keeps which
+//! mesh is the user's, and which computers they asked for while those were away, with its keys
+//! instead of asking gxserver.
+//! SEE-ALSO: `Record::signing_payload` in packages/pair-route/src/mesh.rs.
+use super::{Transport, owner_key_for};
+use ghostex_owner_keys::{DeviceKey, read_note, write_note};
+use ghostex_pair_route::mesh::{Bundle, Record, Signed};
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+
+/// A computer the user added while it was away. The app finishes that when it connects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Wanted {
+    pub(crate) server: String,
+    pub(crate) name: String,
+    pub(crate) on: bool,
+    /// How often it had been removed at the click. A later removal wins over an old wish.
+    #[serde(default)]
+    pub(crate) removed: usize,
+    /// The mesh on the screen at the click, if there was one.
+    #[serde(default)]
+    pub(crate) mesh: Option<String>,
+}
+
+impl Wanted {
+    /// Whether it was a click for the mesh shown now. One without a mesh was for the first one.
+    pub(crate) fn is_for(&self, mesh: Option<&str>) -> bool {
+        self.mesh.is_none() || self.mesh.as_deref() == mesh
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct MeshNote {
+    /// The mesh this app started, or the one the user said is theirs.
+    #[serde(default)]
+    pub(crate) mesh: Option<String>,
+    #[serde(default)]
+    pub(crate) wanted: Vec<Wanted>,
+}
+
+const NOTE: &str = "mesh";
+static NOTE_WRITES: Mutex<()> = Mutex::new(());
+
+/// Reads the OS key store, like everything here: never on the main thread.
+pub(crate) fn mesh_note() -> Result<MeshNote, String> {
+    let text = read_note(NOTE).map_err(|error| error.to_string())?;
+    text.map_or_else(
+        || Ok(MeshNote::default()),
+        |text| serde_json::from_str(&text).map_err(|error| error.to_string()),
+    )
+}
+
+pub(crate) fn change_mesh_note(change: impl FnOnce(&mut MeshNote)) -> Result<MeshNote, String> {
+    let _one_at_a_time = NOTE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let before = mesh_note()?;
+    let mut note = before.clone();
+    change(&mut note);
+    if note != before {
+        let text = serde_json::to_string(&note).map_err(|error| error.to_string())?;
+        if text.len() > ghostex_owner_keys::MAX_NOTE {
+            return Err(
+                "Too many computers are waiting to join. Connect some of them first.".into(),
+            );
+        }
+        write_note(NOTE, &text).map_err(|error| error.to_string())?;
+    }
+    Ok(note)
+}
+
+/// This computer's owner key, for records about its own mesh.
+pub(crate) struct MeshSigner(DeviceKey);
+
+impl MeshSigner {
+    pub(crate) fn load() -> Result<Self, String> {
+        Ok(Self(owner_key_for(&Transport::Local)?))
+    }
+
+    /// The public half, as gxserver lists it.
+    pub(crate) fn public(&self) -> String {
+        self.0.public_key_b64()
+    }
+
+    pub(crate) fn sign(&self, records: &[Record]) -> Result<Bundle, String> {
+        let sign = |record: &Record| {
+            let body = record.body().map_err(|error| error.to_string())?;
+            let signature = self
+                .0
+                .sign_b64(&Record::signing_payload(&body))
+                .map_err(|error| error.to_string())?;
+            Ok(Signed { body, signature })
+        };
+        let records = records.iter().map(sign).collect::<Result<_, String>>()?;
+        Ok(Bundle { records })
+    }
+}

@@ -263,19 +263,7 @@ impl GhostexGpuiApp {
                     },
                 ))
             } else if let Some(other) = other_job {
-                Some((
-                    format!(
-                        "Still connecting {}. Wait until that finishes.",
-                        other.names
-                    ),
-                    None,
-                ))
-            } else if needs_check {
-                Some((
-                    "Run Check now to confirm both directions before adding a new link."
-                        .to_string(),
-                    None,
-                ))
+                Some((format!("Still connecting {}.", other.names), None))
             } else if !can_link && !both_connected && (add_ab || add_ba) {
                 let offline: Vec<&str> = [from, to]
                     .into_iter()
@@ -284,28 +272,11 @@ impl GhostexGpuiApp {
                     .collect();
                 let line = match offline.as_slice() {
                     [one] => {
-                        format!("Reconnect {one} first to link it with another computer from here.")
+                        format!("Reconnect {one} first.")
                     }
-                    _ => format!(
-                        "Reconnect {} and {} first to link them from here.",
-                        from.name, to.name
-                    ),
+                    _ => format!("Reconnect {} and {} first.", from.name, to.name),
                 };
                 Some((line, None))
-            } else if !both_connected && (add_ab || add_ba) {
-                Some((
-                    "Links both computers automatically with no approval popups when this computer manages both."
-                        .to_string(),
-                    None,
-                ))
-            } else if !both_connected
-                && (ab == DirectionState::Paused || ba == DirectionState::Paused)
-            {
-                Some((
-                    "One direction is paused. Turn it back on in that computer's card below."
-                        .to_string(),
-                    None,
-                ))
             } else {
                 None
             };
@@ -320,8 +291,7 @@ impl GhostexGpuiApp {
                 ink.opacity(0.65),
                 action_el,
                 Some((
-                    "A previously selected computer is no longer available. Choose a replacement above."
-                        .to_string(),
+                    "A computer you chose is gone. Choose another one.".to_string(),
                     None,
                 )),
             )
@@ -336,7 +306,8 @@ impl GhostexGpuiApp {
             .border_1()
             .border_color(border)
             .bg(card_fill())
-            .p(px(14.))
+            .px(px(20.))
+            .py(px(14.))
             .child(
                 h_flex()
                     .w_full()
@@ -344,7 +315,7 @@ impl GhostexGpuiApp {
                     .gap(px(8.))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Connect two computers"),
                     )
@@ -361,6 +332,8 @@ impl GhostexGpuiApp {
                     .child(
                         button("", 90, Look::Quiet, Some("titlebar/x.svg"))
                             .px(px(6.))
+                            // The drawn X ends on the card's edge.
+                            .mr(px(-7.))
                             .aria_label("Close connect computers")
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.native_sidebar.checks.picker_open = false;
