@@ -341,7 +341,15 @@ impl GhostexGpuiApp {
                         .map_err(|error| error.message)?;
                 }
             } else {
-                let started = start_and_send(remote, &session, None, &prompt).await;
+                // CDXC:Drafts 2026-12-22 WHY: GitHub #2073: a chat that opens with only a staged first message (Handoff / Export) is opened before its agent starts, as a local one is; the attach starts it. Started first, a Terminal-based agent had the message typed into the terminal behind the chat before the chat could ask for it, so the chat opened empty.
+                let attach_starts_it = open_in_chat
+                    && prompt.trim().is_empty()
+                    && !is_coordinator
+                    && !cfg!(ghostex_web);
+                let started = match attach_starts_it {
+                    true => Ok(()),
+                    false => start_and_send(remote, &session, None, &prompt).await,
+                };
                 let focused = session.clone();
                 let _ = this.update(cx, |this, cx| {
                     if let Some(message) = role_error.as_deref() {
