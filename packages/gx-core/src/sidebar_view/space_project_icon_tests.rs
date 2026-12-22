@@ -265,6 +265,10 @@ fn an_offline_computers_first_project_keeps_the_tile_while_its_projects_are_left
     list.settings.hide_disconnected_machines = true;
     list.projects.remove(0);
     assert_eq!(list.tile(), "R");
+    // Hidden while its computer is away: the next project counts.
+    list.ui.hidden_items.group_ids.push("project:r".to_string());
+    assert_eq!(list.tile(), "A");
+    list.ui.hidden_items.group_ids.clear();
     // Back online without that project: it was removed there.
     list.host.machines = vec![hp("connected")];
     assert_eq!(list.tile(), "A");

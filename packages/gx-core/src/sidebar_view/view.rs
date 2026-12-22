@@ -1307,6 +1307,8 @@ pub struct SpaceView {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpaceFirstProject {
     pub group_id: String,
+    /// The group of projects it is in, if any.
+    pub collection_id: Option<String>,
     pub machine_id: String,
     /// `None` for a project without an icon: the tile draws the Space's own look.
     pub icon_data_url: Option<String>,

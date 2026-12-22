@@ -163,7 +163,8 @@ impl GhostexGpuiApp {
             .children(
                 project
                     .cards
-                    .first()
+                    .iter()
+                    .max_by_key(|card| card.hide_project_icon)
                     .and_then(|card| named_repo_tile(card, appearance, hud)),
             )
             .child(div().flex_1().min_w_0().truncate().child(

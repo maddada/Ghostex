@@ -1528,9 +1528,9 @@ Each Space has a name, an icon and a colour; change them with Edit Space in the
 Space's right-click menu. The Icon dropdown there picks what its tile shows: Icon
 (one from the list), Color only (the tile filled with its colour), Uploaded logo
 (a picture, such as a company logo) or First project's icon. First project's icon
-follows whichever project is first in that Space and hides project icons in that
-Space's list, so the same icon isn't shown twice; when the first project has no
-icon, the Space keeps the one it had. Switching back brings back your icon or
+follows whichever project is first in that Space (hidden projects don't count)
+and hides project icons in that Space's list, so the same icon isn't shown twice;
+when the first project has no icon, the Space shows its own icon, colour or logo. Switching back brings back your icon or
 logo. The phone follows the choice too. The selected Space's colour tints the sidebar, the top of the window and
 the selected rows (not for a grey Space); turn that off with Tint the app with
 the Space's colour in Settings > Sidebar (`sidebarSpaceTint`).

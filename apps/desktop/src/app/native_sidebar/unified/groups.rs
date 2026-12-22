@@ -123,7 +123,8 @@ impl GhostexGpuiApp {
                     .cards
                     .iter()
                     .chain(group.shelves.iter().flat_map(|shelf| shelf.cards.iter()))
-                    .next()
+                    // One card the Space scopes is enough: the header is in that Space's list.
+                    .max_by_key(|card| card.hide_project_icon)
                     .and_then(|card| named_repo_tile(card, appearance, hud)),
             )
             /*

@@ -783,9 +783,11 @@ pub fn describe_spaces_key(
     if (kind, field) == ("space", "iconSource") {
         let state = |value: &Option<Value>| {
             let source = value.as_ref().and_then(Value::as_str);
-            match ghostex_gx_protocol::SpaceIconChoice::read(source, "", None).first_project {
-                true => "its first project's icon",
-                false => "its own icon",
+            match source.unwrap_or_default() {
+                "color" => "its color only",
+                "logo" => "its uploaded logo",
+                source if source.starts_with("firstProject") => "its first project's icon",
+                _ => "its own icon",
             }
         };
         return Some(format!(

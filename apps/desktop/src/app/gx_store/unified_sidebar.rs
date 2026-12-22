@@ -5,7 +5,7 @@
 //! Nothing here runs while the Project sidebar is selected: the lanes are dropped and the renderer
 //! draws the classic list it always did. The web build compiles this file too.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use ghostex_gx_core::unified_sidebar::{
@@ -612,6 +612,17 @@ impl UnifiedSidebarHost {
         let settings = unified_list_settings(list_inputs);
         let has_projects = inputs.iter().any(|input| !input.view.groups.is_empty());
         let scope = unified_space_scope(store, list_inputs);
+        // A computer without Spaces is in every Space unscoped, so its cards keep their icons.
+        let lanes_without_icons: HashSet<MachineId> = inputs
+            .iter()
+            .filter(|input| input.spaces.is_some())
+            .filter(|input| {
+                scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.hides_project_icons_of(&input.machine))
+            })
+            .map(|input| input.machine.clone())
+            .collect();
         let folds = self.folds();
         let mut view = build_unified_sidebar_folded(
             &inputs,
@@ -764,9 +775,7 @@ impl UnifiedSidebarHost {
                 status: row.status,
                 branch_line,
                 in_group: grouped && row.shelf != UnifiedShelf::Drafts,
-                hide_project_icon: scope
-                    .as_ref()
-                    .is_some_and(|scope| scope.hides_project_icons_of(&row.lane)),
+                hide_project_icon: lanes_without_icons.contains(&row.lane),
                 crew: row.crew.clone(),
                 lines: Vec::new(),
                 statuses_below: Vec::new(),

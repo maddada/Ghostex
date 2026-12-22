@@ -62,7 +62,7 @@ pub(super) fn first_project(
     )
     .into_iter()
     .find_map(|item| match item {
-        CollectionItem::Project { group_id } => Some(group_id),
+        CollectionItem::Project { group_id } => Some((group_id, None)),
         CollectionItem::Collection {
             collection,
             group_ids,
@@ -71,18 +71,18 @@ pub(super) fn first_project(
             input.section_key, collection.collection_id
         )))
         .then(|| group_ids.into_iter().next())
-        .flatten(),
+        .flatten()
+        .map(|group_id| (group_id, Some(collection.collection_id.clone()))),
     });
     if let Some(kept) = left_out_while_offline(input, space_id) {
         return Some(kept);
     }
-    let plan = input
-        .plans
-        .iter()
-        .find(|plan| Some(&plan.group_id) == first.as_ref())?;
+    let (group_id, collection_id) = first?;
+    let plan = input.plans.iter().find(|plan| plan.group_id == group_id)?;
     let project = plan.project.as_ref()?;
     Some(SpaceFirstProject {
-        group_id: plan.group_id.clone(),
+        group_id,
+        collection_id,
         machine_id: plan
             .remote_machine
             .as_ref()
@@ -111,6 +111,17 @@ fn left_out_while_offline(
         .find(|space| space.id == space_id)?
         .first_project
         .as_ref()?;
+    // Hidden since: it no longer counts, whether its computer is there or not.
+    let hidden = &input.ui.hidden_items;
+    if hidden.group_ids.contains(&before.group_id)
+        || before.collection_id.as_ref().is_some_and(|id| {
+            hidden
+                .collection_keys
+                .contains(&format!("{}:{id}", input.section_key))
+        })
+    {
+        return None;
+    }
     let offline = before.machine_id != LOCAL_MACHINE_ID
         && input
             .host

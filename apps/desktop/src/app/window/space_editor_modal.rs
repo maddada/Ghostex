@@ -263,6 +263,8 @@ pub(crate) struct GpuiSpaceEditorModalWindow {
     /// The picked glyph; `None` for a Space saved as Color only that never had one.
     icon: Option<usize>,
     icon_choice: SpaceIconChoice,
+    /// A newer version's stored choice, saved back as it is until the dropdown is used.
+    newer_icon_source: Option<String>,
     source_select: ModalSelect,
     color: String,
     /// The uploaded logo (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs `is_space_logo`)
@@ -335,6 +337,9 @@ impl GpuiSpaceEditorModalWindow {
             icon: (config.initial_icon.as_deref() != Some(SPACE_COLOR_TILE_ICON))
                 .then(|| resolve_icon_index(config.initial_icon.as_deref())),
             icon_choice,
+            newer_icon_source: config
+                .initial_icon_source
+                .filter(|source| !source.is_empty() && !SpaceIconChoice::knows(source)),
             source_select: ModalSelect::new(),
             color: config
                 .initial_color
@@ -422,7 +427,10 @@ impl GpuiSpaceEditorModalWindow {
             icon: icon.to_string(),
             color: self.color.clone(),
             logo: self.logo.clone(),
-            icon_source: self.icon_choice.stored(icon, self.logo.as_deref()),
+            icon_source: self
+                .newer_icon_source
+                .clone()
+                .or_else(|| self.icon_choice.stored(icon, self.logo.as_deref())),
         };
         self.close_window_and_send(command, window, cx);
     }
@@ -477,6 +485,7 @@ impl GpuiSpaceEditorModalWindow {
             // Keeps the look picked before, which the Space falls back to.
             IconSourceRow::FirstProject => self.icon_choice.own,
         };
+        self.newer_icon_source = None;
         self.icon_choice = SpaceIconChoice {
             own,
             first_project: IconSourceRow::ALL[index] == IconSourceRow::FirstProject,

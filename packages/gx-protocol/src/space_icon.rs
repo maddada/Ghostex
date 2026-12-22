@@ -71,6 +71,18 @@ impl SpaceIconChoice {
         Self { own, first_project }
     }
 
+    /// Whether this version knows what a stored `iconSource` says. One it does not know is a newer
+    /// version's choice, which an edit that leaves the choice alone keeps as it is.
+    pub fn knows(source: &str) -> bool {
+        let own = source
+            .strip_prefix(FIRST_PROJECT)
+            .map_or(Some(source), |rest| match rest {
+                "" => None,
+                rest => Some(rest.strip_prefix(':').unwrap_or_default()),
+            });
+        own.is_none_or(|own| SpaceOwnIcon::from_name(own).is_some())
+    }
+
     /// The `iconSource` to store with this `icon` and `logo`; `None` when they already say it.
     pub fn stored(self, icon: &str, logo: Option<&str>) -> Option<String> {
         let own = Self::read(Some(self.own.name()), icon, logo).own;
@@ -120,6 +132,22 @@ mod tests {
     use super::*;
 
     const LOGO: Option<&str> = Some("data:image/png;base64,iVBORw0KGgo");
+
+    #[test]
+    fn a_newer_versions_choice_is_told_apart() {
+        for known in [
+            "icon",
+            "color",
+            "logo",
+            "firstProject",
+            "firstProject:color",
+        ] {
+            assert!(SpaceIconChoice::knows(known), "{known}");
+        }
+        for newer in ["emoji", "firstProject:emoji", "firstProjects"] {
+            assert!(!SpaceIconChoice::knows(newer), "{newer}");
+        }
+    }
 
     #[test]
     fn a_space_without_the_field_reads_as_it_always_drew() {
