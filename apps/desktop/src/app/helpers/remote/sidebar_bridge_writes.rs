@@ -73,9 +73,11 @@ pub(crate) fn gpui_remote_sidebar_spaces_params(
 
 /// The Spaces document, rebuilt field by field.
 ///
-/// A Space is an id, a name, an icon id, a colour, two membership lists, and an optional logo and
-/// icon choice, which go on as they came: `null` clears one, and one that is absent stays absent, so
-/// the daemon keeps what it has. Every `order` entry
+/// A Space is an id, a name, an icon id, a colour, two membership lists, and an optional logo, icon
+/// choice, hidden mark and workspace, which go on as they came: `null` clears a logo or icon choice,
+/// `false` shows a hidden Space again, and one that is absent stays absent, so the daemon keeps what
+/// it has. A new optional field of a Space must be added here too, or a change to it on a connected
+/// computer is lost. Every `order` entry
 /// must name a Space the document holds, once, so an order entry with no Space behind it is refused
 /// here rather than sent; the count is deliberately NOT required to match, which is the one place
 /// this differs from the collections document, because the page builds the map by walking the order
@@ -137,6 +139,14 @@ pub(crate) fn gpui_remote_sidebar_spaces_state(
                     space[field] = serde_json::json!(value);
                 }
             }
+        }
+        if let Some(hidden) = candidate.get("hidden") {
+            space["hidden"] = serde_json::json!(hidden.as_bool()?);
+        }
+        if let Some(workspace_id) = candidate.get("workspaceId") {
+            let workspace_id =
+                bounded_label(workspace_id.as_str()?, GPUI_REMOTE_SIDEBAR_MAX_ID_CHARS)?;
+            space["workspaceId"] = serde_json::json!(workspace_id);
         }
         spaces.insert(normalized_space_id.to_string(), space);
     }
@@ -417,5 +427,20 @@ mod space_icon_tests {
         let untouched = sent(json!({})).expect("sent");
         assert!(untouched.get("logo").is_none() && untouched.get("iconSource").is_none());
         assert!(sent(json!({ "logo": "https://example.invalid/a.png" })).is_none());
+    }
+
+    #[test]
+    fn a_connected_computers_space_can_be_hidden_shown_and_moved() {
+        let space = sent(json!({ "hidden": true, "workspaceId": "client-work" })).expect("sent");
+        assert_eq!(space["hidden"], json!(true));
+        assert_eq!(space["workspaceId"], json!("client-work"));
+        // Unhide says `false`: the daemon keeps a stored `true` when the field is left out.
+        assert_eq!(
+            sent(json!({ "hidden": false })).expect("sent")["hidden"],
+            json!(false)
+        );
+        let untouched = sent(json!({})).expect("sent");
+        assert!(untouched.get("hidden").is_none() && untouched.get("workspaceId").is_none());
+        assert!(sent(json!({ "hidden": "yes" })).is_none());
     }
 }
