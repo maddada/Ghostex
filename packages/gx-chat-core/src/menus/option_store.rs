@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 
 use crate::menus::option_catalog::SessionOptionCatalog;
 use crate::menus::option_values::{
-    apply_detected_options, reconcile_options_from_command, seed_option_state, DetectedOptions,
-    OptionSource, OptionState, OptionValue, SESSION_CHAT_DISPATCH_GRACE_MS,
+    apply_detected_options, reconcile_options_from_command, resolves_sent_value, seed_option_state,
+    DetectedOptions, OptionSource, OptionState, OptionValue, SESSION_CHAT_DISPATCH_GRACE_MS,
 };
 use crate::menus::time::{iso_from_millis, parse_iso_millis};
 
@@ -322,8 +322,23 @@ impl OptionStore {
                 .and_then(|entry| entry.detected_at.as_deref())
                 .and_then(parse_iso_millis)
                 .is_some_and(|at| at >= change.started_at);
+            // CDXC:AgentScreenDetection 2026-12-22 WHY:
+            // The agent's answer need not spell the value that was sent: a picked Claude alias row
+            // (`sonnet`) comes back as the version Claude Code chose (`claude-sonnet-5-5`), and an
+            // id can come back with or without `[1m]`. Waiting for the exact value kept the guess
+            // up for the whole grace window (14.0.0 smoke on winvm: about 6 s). Such an answer
+            // confirms at once, except the value from before the switch, which is what a read
+            // taken before Claude confirmed shows and would flash the old model.
+            let answers = |actual: &OptionValue| {
+                actual.value == wanted
+                    || (resolves_sent_value(&wanted, &actual.value)
+                        && change
+                            .previous
+                            .get(&id)
+                            .is_none_or(|before| before.value != actual.value))
+            };
             match actual {
-                Some(actual) if fresh && actual.value == wanted => {
+                Some(actual) if fresh && answers(actual) => {
                     next.insert(id.clone(), actual.clone());
                     self.release(&id, change_id);
                 }

@@ -1,0 +1,258 @@
+//! A typed or picked `/model` in a Claude chat: the model Claude confirms is the pill at once,
+//! whatever version an alias turned out to mean (14.0.0 smoke on winvm: `/model sonnet` read
+//! Sonnet 5.6 for about 6 s after Claude had confirmed Sonnet 5.5).
+
+use ghostex_gx_chat_core::menus::{
+    catalog::{parse_agent_model_catalog, AgentModelCatalog},
+    option_catalog::{session_option_catalog, SessionOptionCatalog},
+    option_store::OptionStore,
+    option_values::{DetectedOptions, OptionSource, OptionState},
+    time::iso_from_millis,
+};
+use serde_json::json;
+
+/// When the user sends the switch.
+const SENT: i64 = 1_797_900_000_000;
+/// When Claude confirmed it on winvm.
+const CONFIRMED: i64 = SENT + 4_530;
+
+/// Claude Code's lineup as gxserver publishes it: `current` is Claude Code 2.1.354 and later,
+/// whose aliases run 5.6; otherwise an older one, whose aliases run 5.5 and 5.6 is typed by id.
+fn catalog(current: bool) -> SessionOptionCatalog {
+    let levels = ["low", "medium", "high", "max"];
+    let model =
+        |value: &str, label: &str| json!({"value": value, "label": label, "efforts": levels});
+    let models = if current {
+        vec![
+            model("opus[1m]", "Opus 5.6"),
+            model("sonnet", "Sonnet 5.6"),
+            model("haiku", "Haiku 5.5"),
+            model("claude-opus-5-5", "Opus 5.5"),
+            model("claude-sonnet-5-5", "Sonnet 5.5"),
+        ]
+    } else {
+        vec![
+            model("opus[1m]", "Opus 5.5"),
+            model("sonnet", "Sonnet 5.5"),
+            model("haiku", "Haiku 5.5"),
+            model("claude-opus-5-6", "Opus 5.6"),
+            model("claude-sonnet-5-6", "Sonnet 5.6"),
+        ]
+    };
+    let catalog: AgentModelCatalog = parse_agent_model_catalog(&json!({
+        "schemaVersion": 1, "updatedAt": "2026-12-22", "effortLabels": {},
+        "agents": {"claude": {"name": "Claude Code", "efforts": levels, "models": models}}
+    }))
+    .unwrap();
+    session_option_catalog(&catalog, Some("claude")).unwrap()
+}
+
+/// What gxserver reads from a Native Claude host at `at`: the driver's model, as the terminal
+/// evidence a Native chat publishes.
+fn detected(model: &str, label: &str, at: i64) -> DetectedOptions {
+    DetectedOptions::from_value(&json!({
+        "model": {"value": model, "label": label, "source": "terminal"},
+        "detectedAt": iso_from_millis(at),
+    }))
+    .unwrap()
+}
+
+/// A chat that Claude reports running `model` since before the switch.
+fn chat_on(catalog: &SessionOptionCatalog, model: &str, label: &str) -> OptionStore {
+    let mut store = OptionStore::seeded(Some(catalog), None, &OptionState::new(), SENT - 60_000);
+    store.apply_detected(Some(catalog), Some(&detected(model, label, SENT - 30_000)));
+    assert_eq!(pill(&store, catalog), model);
+    store
+}
+
+fn pill(store: &OptionStore, catalog: &SessionOptionCatalog) -> String {
+    store.state()[&catalog.model.id].value.clone()
+}
+
+fn pill_label(store: &OptionStore, catalog: &SessionOptionCatalog) -> Option<String> {
+    store.state()[&catalog.model.id].label.clone()
+}
+
+/// Types `/model <alias>`, lets gxserver read the old model first, then Claude's confirmation.
+fn type_alias_then_confirm(
+    catalog: &SessionOptionCatalog,
+    from: (&str, &str),
+    alias: &str,
+    confirmed: (&str, &str, &str),
+) {
+    let mut store = chat_on(catalog, from.0, from.1);
+    store.reconcile_typed_command(Some(catalog), &format!("/model {alias}"), SENT);
+    assert_eq!(
+        pill_label(&store, catalog).as_deref(),
+        Some(from.1),
+        "`/model {alias}` shows no guessed version before Claude answers"
+    );
+    store.apply_detected(Some(catalog), Some(&detected(from.0, from.1, SENT + 150)));
+    assert_eq!(pill_label(&store, catalog).as_deref(), Some(from.1));
+    store.apply_detected(
+        Some(catalog),
+        Some(&detected(confirmed.0, confirmed.1, CONFIRMED)),
+    );
+    assert_eq!(
+        pill_label(&store, catalog).as_deref(),
+        Some(confirmed.2),
+        "`/model {alias}`: Claude's answer is the pill at once"
+    );
+    assert_eq!(
+        store.state()[&catalog.model.id].source,
+        OptionSource::Detected
+    );
+    assert_eq!(
+        store.next_wake_ms(),
+        None,
+        "nothing left waiting on the grace window"
+    );
+}
+
+#[test]
+fn a_typed_alias_takes_the_version_an_older_claude_code_confirms() {
+    let older = catalog(false);
+    let current = catalog(true);
+    // winvm: the catalog called `sonnet` Sonnet 5.6, its Claude Code ran Sonnet 5.5.
+    type_alias_then_confirm(
+        &current,
+        ("claude-opus-5-5", "Opus 5.5"),
+        "sonnet",
+        ("claude-sonnet-5-5", "Sonnet 5.5", "Sonnet 5.5"),
+    );
+    type_alias_then_confirm(
+        &older,
+        ("claude-sonnet-5-6", "Sonnet 5.6"),
+        "opus",
+        ("claude-opus-5-5", "Opus 5.5", "Opus 5.5"),
+    );
+    type_alias_then_confirm(
+        &older,
+        ("claude-opus-5-6", "Opus 5.6"),
+        "haiku",
+        ("claude-haiku-5-5", "Haiku 5.5", "Haiku 5.5"),
+    );
+}
+
+#[test]
+fn a_typed_alias_takes_the_version_a_current_claude_code_confirms() {
+    let current = catalog(true);
+    type_alias_then_confirm(
+        &current,
+        ("claude-opus-5-5", "Opus 5.5"),
+        "sonnet",
+        ("claude-sonnet-5-6", "Sonnet 5.6", "Sonnet 5.6"),
+    );
+    type_alias_then_confirm(
+        &current,
+        ("claude-sonnet-5-5", "Sonnet 5.5"),
+        "opus",
+        ("claude-opus-5-6[1m]", "Opus 5.6 (1M context)", "Opus 5.6"),
+    );
+    type_alias_then_confirm(
+        &current,
+        ("claude-opus-5-5", "Opus 5.5"),
+        "haiku",
+        ("claude-haiku-5-5", "Haiku 5.5", "Haiku 5.5"),
+    );
+}
+
+#[test]
+fn a_typed_full_id_shows_at_once_and_its_confirmation_settles_it() {
+    for (current, id, label) in [
+        (true, "claude-sonnet-5-5", "Sonnet 5.5"),
+        (true, "claude-opus-5-5", "Opus 5.5"),
+        (false, "claude-sonnet-5-6", "Sonnet 5.6"),
+        (false, "claude-opus-5-6", "Opus 5.6"),
+    ] {
+        let catalog = catalog(current);
+        let mut store = chat_on(&catalog, "haiku", "Haiku 5.5");
+        store.reconcile_typed_command(Some(&catalog), &format!("/model {id}"), SENT);
+        assert_eq!(pill(&store, &catalog), id, "a full id names its version");
+        assert_eq!(
+            store.state()[&catalog.model.id].source,
+            OptionSource::Dispatched
+        );
+        store.apply_detected(
+            Some(&catalog),
+            Some(&detected("haiku", "Haiku 5.5", SENT + 150)),
+        );
+        assert_eq!(
+            pill(&store, &catalog),
+            id,
+            "a read from before Claude answered does not flip it back"
+        );
+        // Claude keeps the 1M context the chat had: the answer carries `[1m]`.
+        let answered = format!("{id}[1m]");
+        store.apply_detected(
+            Some(&catalog),
+            Some(&detected(
+                &answered,
+                &format!("{label} (1M context)"),
+                CONFIRMED,
+            )),
+        );
+        assert_eq!(store.next_wake_ms(), None, "{id}: confirmed at once");
+        assert_eq!(
+            store.state()[&catalog.model.id].source,
+            OptionSource::Detected
+        );
+    }
+}
+
+#[test]
+fn a_picked_alias_row_takes_the_confirmed_version_without_flashing_the_old_one() {
+    // The picker's Sonnet row (`sonnet`, labelled Sonnet 5.6) on a chat already on Sonnet 5.5.
+    let current = catalog(true);
+    let mut store = chat_on(&current, "claude-sonnet-5-5", "Sonnet 5.5");
+    store.record_dispatched(&current.model.id, "sonnet", SENT);
+    assert_eq!(pill(&store, &current), "sonnet");
+    store.apply_detected(
+        Some(&current),
+        Some(&detected("claude-sonnet-5-5", "Sonnet 5.5", SENT + 150)),
+    );
+    assert_eq!(
+        pill(&store, &current),
+        "sonnet",
+        "the model from before the switch is not Claude's answer"
+    );
+    store.apply_detected(
+        Some(&current),
+        Some(&detected("claude-sonnet-5-6", "Sonnet 5.6", CONFIRMED)),
+    );
+    assert_eq!(pill_label(&store, &current).as_deref(), Some("Sonnet 5.6"));
+    assert_eq!(
+        store.state()[&current.model.id].source,
+        OptionSource::Detected
+    );
+    assert_eq!(store.next_wake_ms(), None);
+
+    // The same row when the chat's Claude Code is older than the catalog: it answers Sonnet 5.5.
+    let mut store = chat_on(&current, "claude-opus-5-5", "Opus 5.5");
+    store.record_dispatched(&current.model.id, "sonnet", SENT);
+    store.apply_detected(
+        Some(&current),
+        Some(&detected("claude-opus-5-5", "Opus 5.5", SENT + 150)),
+    );
+    assert_eq!(pill(&store, &current), "sonnet");
+    store.apply_detected(
+        Some(&current),
+        Some(&detected("claude-sonnet-5-5", "Sonnet 5.5", CONFIRMED)),
+    );
+    assert_eq!(pill(&store, &current), "claude-sonnet-5-5");
+    assert_eq!(pill_label(&store, &current).as_deref(), Some("Sonnet 5.5"));
+    assert_eq!(store.next_wake_ms(), None);
+}
+
+#[test]
+fn another_family_from_before_the_switch_still_waits_out_the_grace_window() {
+    let current = catalog(true);
+    let mut store = chat_on(&current, "claude-opus-5-5", "Opus 5.5");
+    store.record_dispatched(&current.model.id, "sonnet", SENT);
+    store.apply_detected(
+        Some(&current),
+        Some(&detected("claude-opus-5-5", "Opus 5.5", SENT + 2_000)),
+    );
+    assert_eq!(pill(&store, &current), "sonnet");
+    assert!(store.next_wake_ms().is_some());
+}
