@@ -36,7 +36,7 @@ fn request(method: Method, path: &str, token: &str, body: Option<Value>) -> Requ
         .expect("request")
 }
 
-fn temp_state(server_id: &str) -> (tempfile::TempDir, Arc<AppState>) {
+pub(super) fn temp_state(server_id: &str) -> (tempfile::TempDir, Arc<AppState>) {
     let temp = tempfile::tempdir().expect("tempdir");
     let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
     std::fs::create_dir_all(paths.config_file.parent().expect("config directory"))
@@ -44,7 +44,7 @@ fn temp_state(server_id: &str) -> (tempfile::TempDir, Arc<AppState>) {
     (temp, test_app_state_for(paths, server_id))
 }
 
-async fn register(state: &Arc<AppState>, params: Value) -> Value {
+pub(super) async fn register(state: &Arc<AppState>, params: Value) -> Value {
     let routed = route_http(
         state.clone(),
         rpc_request(
@@ -59,7 +59,7 @@ async fn register(state: &Arc<AppState>, params: Value) -> Value {
     response_json(routed.response).await
 }
 
-async fn post(
+pub(super) async fn post(
     state: &Arc<AppState>,
     path: &str,
     token: &str,
@@ -1072,7 +1072,7 @@ fn rpc_request_with_owner_header(
         .expect("rpc request")
 }
 
-async fn post_with_owner_header(
+pub(super) async fn post_with_owner_header(
     state: &Arc<AppState>,
     path: &str,
     auth_token: &str,

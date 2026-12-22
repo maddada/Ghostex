@@ -8688,12 +8688,12 @@ agents, a connection from either side is enough.
   or on a phone.
   Devices brings connection checks and controls together. Overview shows the
   graph, and the tabs beside it (Pairing & access, Saved computers, This
-  computer, Tailscale, Remote screen, Advanced) hold the settings. Connect
-  devices and Add computer are at the top. Devices checks your computers
-  quietly each time it opens: while everything works it shows no checks at
-  all, and when a connection fails it names it under the title and shows Check
-  now (Check all for several) and a Connection details button. Choose a computer to open its screen, edit it or
-  remove it. Remove asks first.
+  computer, Tailscale, Remote screen, Advanced) hold the settings. Your
+  computers under the graph lists each computer with its status and its ⋯
+  menu. Add computer and a ⋯ menu are at the top. Devices checks your
+  computers quietly each time it opens and shows Check now at the top only
+  while a connection fails (otherwise it is in the ⋯ menu). Choose a computer
+  on the graph to open its screen, edit it or remove it. Remove asks first.
   It forgets the outgoing connection here, even if the computer is offline.
   It leaves the other direction, files and sessions alone. To revoke incoming
   access separately, use Pairing & access on the receiving computer.
@@ -8715,12 +8715,13 @@ agents, a connection from either side is enough.
   Recheck after pairing. An old or missing report cannot prove a missing
   direction. Reconnect or update Ghostex there and retry. A browser can
   show fewer reports than the desktop. Use the desktop or a paired phone.
-  To link two computers, drag one onto the other on the map, or click Connect
-  devices at the top and pick both. A computer's card lists its Connections
-  with other computers; its switch pauses a connection without removing it.
-  Remote screen and Agent access have separate permissions. The info
-  button explains the arrows. Connection details appears while a connection is
-  failing; Show the 4 checks lists what passed and what didn't. Copy check results leaves out names, addresses and keys.
+  To link two computers, drag one onto the other on the map, or choose Connect
+  two computers… in the ⋯ menu at the top and pick both. Click a computer on
+  the map, or choose Connections… in its ⋯ menu, for its connections under the
+  list; a switch there pauses a connection without removing it.
+  Remote screen and Agent access have separate permissions. What the arrows
+  mean and, while a connection is failing, Connection details are in the ⋯ menu
+  at the top; Show the 4 checks lists what passed and what didn't. Copy check results leaves out names, addresses and keys.
   Each computer checks its own services and eligible saved tunnels. A port
   listening locally does not prove a login. An approved backup tunnel can
   answer a Ghostex health request without verifying identity or agent access.
@@ -8729,18 +8730,41 @@ agents, a connection from either side is enough.
   access and a temporary diagnostic
   message and readback. The check never starts a model or sends chat messages.
   For a separate real test on a directly connected computer, choose Test
-  Codex… under Connection details (there while a connection fails) and confirm
+  Codex… under Connection details (in the ⋯ menu while a connection fails) and confirm
   Run once. This requests a fixed reply in a temporary
   read-only Codex session there. It may use account quota and leave logs.
   Older computers may need updating. While nothing fails, Devices checks
   again by itself every five minutes.
   From one computer use `ghostex computers check [--json]` for the checks
   without a model. A phone's last contact is historical evidence only.
+  **Your mesh** (Your computers in Settings > Devices) lets you add a computer
+  once so its agents and those on every other computer in it can work with each
+  other, with no approval for each pair. Click Add to mesh beside a computer there, or
+  leave Add it to your mesh on while you connect a new one. You approve it once, on the computer you add it from; one that is
+  off joins when it next connects. Every computer needs Tailscale and a
+  Ghostex with this feature. They connect directly when they can; when two
+  can't, the mesh hub passes their encrypted traffic on and can't read it.
+  Pick a computer that is usually on. When the hub is off, computers that
+  connect directly carry on, and Ghostex offers Use this one. Use as hub in a
+  computer's ⋯ menu picks the hub at any time.
+  Each computer has one Agent access switch there, on for a new one. To add
+  one with it off, leave Add it to your mesh off while you connect it, then
+  click Add to mesh in the list and turn the switch off there. Agents
+  work between two computers only while it is on for both, and they can read,
+  message and start chats, with no files, terminal or screen access. Remove
+  from mesh… (or Leave mesh…) in its ⋯ menu cuts a computer off from all the others, also on
+  older agent links; a computer that was off cuts it off when it wakes and
+  hears about it, and the removed computer's row names the ones that don't know yet. Its SSH and
+  saved connections stay until you remove them in Saved computers. A computer
+  whose access was turned off on itself can only be turned on there.
+  To change the mesh from a computer that was added to it, check the list there
+  once and click Yes, use this mesh. The ⓘ beside Agent access says what the
+  switch allows and what removing a computer does.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.
   To connect two computers to each other from a third one connected to both,
-  open Settings > Devices, click Connect devices and pick the two (or drag one
+  open Settings > Devices, choose Connect two computers… in the ⋯ menu and pick the two (or drag one
   onto the other on the map), then Connect both ways: each is added to the
   other's computers, the same as Connect to another computer on a phone. This
   computer approves each step for you and turns Easy Connect on there when it

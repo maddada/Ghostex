@@ -376,7 +376,7 @@ fn gpui_remote_gxserver_post_on_connection(
     // until then. A pairing code or an Approve goes with the owner session opened for them
     // (CDXC:Security 2026-11-16 at `owner_security::is_door_call`). `/api/approvedComputerPair`
     // requires both full server auth and the active owner session header.
-    let is_pair_endpoint = path == "/api/approvedComputerPair";
+    let is_pair_endpoint = crate::app::owner_security::is_computer_link_path(path);
     let owner_token = match crate::app::owner_security::remote_door_token(target, path, params) {
         Some(Ok(token)) => Some(token),
         Some(Err(refusal)) => return Err(RemotePostFailure::from(refusal).into()),

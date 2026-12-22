@@ -6,7 +6,7 @@ pub(super) fn network(
     checks: &Checks,
     app: &GhostexGpuiApp,
     cx: &mut Context<GhostexGpuiApp>,
-) -> (AnyElement, Option<String>) {
+) -> AnyElement {
     let ink = titlebar_active_text_color();
     let quiet = ink.opacity(0.72);
     let selected = checks.expanded.as_deref();
@@ -72,8 +72,7 @@ pub(super) fn network(
 
     let mut lines = Vec::new();
     let mut lanes = BTreeMap::<(usize, usize), usize>::new();
-    let mut caption = None;
-    for (i, source, r) in edges {
+    for (i, _, r) in edges {
         // Server-only channels and backup routes remain under Technical details.
         // Drawing them as return links would imply a saved machine.
         if !saved_machine(r) {
@@ -133,12 +132,6 @@ pub(super) fn network(
             });
         if strong {
             nodes[b].highlighted = true;
-            // The card below names the computer and its state from here.
-            caption = Some(if *i == 0 {
-                format!("From {source} · {}", text(r, "route"))
-            } else {
-                format!("From {source} · {} · {status}", text(r, "route"))
-            });
         }
         if a == b {
             continue;
@@ -158,7 +151,7 @@ pub(super) fn network(
     }
     let n = nodes.len();
     if n == 0 {
-        return (div().into_any_element(), None);
+        return div().into_any_element();
     }
     let available = computers(checks);
     let can_drag = available.len() > 1 && !checks.busy;
@@ -190,13 +183,7 @@ pub(super) fn network(
         let (left, top) = mesh_position(index, n);
         let active = node.highlighted
             || selected == Some(node.selection.as_str())
-            || (checks.pair.is_none()
-                && selected.is_none()
-                && node.machine.as_deref()
-                    == available
-                        .get(1)
-                        .or_else(|| available.first())
-                        .map(|pc| pc.id.as_str()));
+            || (index == 0 && checks.pair.is_none() && selected.is_none());
         let machine = node.machine;
         let key = node.selection;
         let label = if names[&node.name] > 1 {
@@ -329,14 +316,15 @@ pub(super) fn network(
                     })),
             );
     }
-    // Every computer's connections live inside the Selected Device Card below (W593, Q1833).
-    let element = v_flex()
+    v_flex()
         .w_full()
         .flex_none()
-        .gap(px(10.))
+        .gap(px(12.))
         .child(graph)
-        .into_any_element();
-    (element, caption.filter(|_| checks.pair.is_none()))
+        .when(can_drag, |map| {
+            map.child(muted("Drag one onto another to connect.").px(px(21.)))
+        })
+        .into_any_element()
 }
 
 fn select_mesh_result(
@@ -374,6 +362,7 @@ fn select_mesh_result(
         }
     }
     checks.screen_help = None;
+    scroll_down(&checks.scroll);
     cx.notify();
 }
 
