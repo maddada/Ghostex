@@ -54,3 +54,13 @@ fn a_typed_model_switch_moves_the_pill_both_ways() {
         ("claude-opus-5-7", "Opus 5.7")
     );
 }
+
+/// A bare alias (`opus`, as a hub's picker or a typed `/model opus` sets it) names the model of
+/// its row, never the family alone ("Opus" was what a hub chat's pill read).
+#[test]
+fn a_bare_alias_names_its_model() {
+    for (alias, label) in [("opus", "Opus 5.6"), ("sonnet", "Sonnet 5.6")] {
+        let (value, shown, _) = resolve_acp_model("claude", Some(alias), None, None).unwrap();
+        assert_eq!((value.as_str(), shown.as_str()), (alias, label), "{alias}");
+    }
+}

@@ -1054,14 +1054,18 @@
     {
       "key": "projectSessionOrder",
       "title": "Session order (Project sidebar)",
-      "subtitle": "Order the Project sidebar's Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu. Shown while the Project sidebar is selected.",
+      "subtitle": "Manual, the default, keeps the Project sidebar's Working and Sessions sections in the order you drag sessions into: a new session goes to the top when you send its first message, and after that only dragging moves it. Or order them by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Switching to Manual starts from the order the list shows at that moment. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu. Shown while the Project sidebar is selected.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
       "sectionTitle": "Sidebar look",
       "type": "enum",
-      "default": "recent",
+      "default": "manual",
       "options": [
+        {
+          "label": "Manual (drag to rearrange)",
+          "value": "manual"
+        },
         {
           "label": "Recent activity",
           "value": "recent"
@@ -1073,10 +1077,6 @@
         {
           "label": "Created (newest first)",
           "value": "created"
-        },
-        {
-          "label": "Manual (drag to rearrange)",
-          "value": "manual"
         }
       ],
       "agentWritable": true
@@ -12189,7 +12189,7 @@
     {
       "key": "autopilotSupervisorFallback",
       "title": "When it's at its limit",
-      "subtitle": "What the supervisor moves to when its pick is at its usage limit: any agent, model and effort, or Automatic (Opus 5.6 at medium, then GPT 6.1 Sol at high, whichever has room).",
+      "subtitle": "What the supervisor moves to when its pick is at its usage limit: any agent, model and effort, or Automatic (Opus 5.6 at medium, then GPT 6.2 Sol at high, whichever has room).",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "supervisor",
@@ -12598,6 +12598,19 @@
       "agentWritable": true
     },
     {
+      "key": "claudeInChrome",
+      "title": "Claude in Chrome",
+      "subtitle": "Claude Code chats this computer starts get the Chrome browser tools, Native and Terminal-based, on every account, whatever Claude Code's own setting says. They work while Chrome runs with the Claude in Chrome extension; without it, chats start and work as usual. Once turned off, only you can turn it back on, here in Settings. Applies to Claude sessions started or resumed after you change it.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": true,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "chatStatusLineCommandEnabled",
       "title": "Run a status line command",
       "subtitle": "Run a command of your own in Claude chats and show its first line as Status command, a detail you can pin to the Chat Status Line. Off by default. Only you can turn it on, here in Settings; it can be turned off from anywhere.",
@@ -12871,6 +12884,18 @@
       "type": "json",
       "default": {},
       "agentWritable": false
+    },
+    {
+      "key": "agentModelsFollowNewest",
+      "title": "Follow new model versions",
+      "subtitle": "Your Default model, the last model you picked in chat, and the models saved for coordinators, Autopilot, automations, GBots and titles start on the newest version of that model your agent offers, such as Opus 5.6 for Opus 5.5. 1M context and effort stay. Chats already running or resumed keep their model, and a model you type with /model or --model runs as typed.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "config",
+      "sectionTitle": "Defaults",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
     },
     {
       "key": "leanCodexWorkers",
@@ -19096,7 +19121,7 @@
     },
     {
       "id": "copyFocusedSessionLink",
-      "title": "Session: Copy Link",
+      "title": "Session: Copy Session Link",
       "description": "Copy the link to the focused session.",
       "defaultKey": "",
       "terminalDefaultKey": ""

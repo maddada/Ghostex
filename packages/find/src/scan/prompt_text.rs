@@ -26,6 +26,8 @@ const INJECTED_PROVIDER_TAG_NAMES: &[&str] = &[
     "cross-session-message",
     "environment_context",
     "fork-boilerplate",
+    "ghostex-page-withdrawn",
+    "ghostex-system",
     "ide_opened_file",
     "local-command-caveat",
     "local-command-stderr",
@@ -95,6 +97,9 @@ pub(super) fn visible_user_prompt(text: &str) -> Option<String> {
     {
         return None;
     }
+    if let Some(clean) = unwrap_page_change_prompt(trimmed) {
+        return (!clean.is_empty()).then_some(clean);
+    }
     if let Some(first_token) = trimmed.split_whitespace().next() {
         let is_slash_command = first_token.starts_with('/')
             && first_token
@@ -107,4 +112,77 @@ pub(super) fn visible_user_prompt(text: &str) -> Option<String> {
         }
     }
     Some(trimmed.to_string())
+}
+
+fn unwrap_page_change_prompt(text: &str) -> Option<String> {
+    const OPEN: &str = "<ghostex-page-change";
+    const CLOSE: &str = "</ghostex-page-change>";
+    let rest = text.strip_prefix(OPEN)?;
+    let head_end = rest.find('>')?;
+    let head = &rest[..head_end];
+    let body = rest[head_end + 1..].strip_suffix(CLOSE)?.trim();
+    let title = head
+        .find("title=\"")
+        .and_then(|start| {
+            let after = &head[start + 7..];
+            let end = after.find('"')?;
+            Some(
+                after[..end]
+                    .replace("&quot;", "\"")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&amp;", "&"),
+            )
+        })
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let note = if body.starts_with('{') {
+        let mut stream = serde_json::Deserializer::from_str(body).into_iter::<serde_json::Value>();
+        stream
+            .next()
+            .and_then(Result::ok)
+            .and_then(|v| {
+                v.get("change")
+                    .or_else(|| v.get("note"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(|s| s.trim().to_string())
+            })
+            .unwrap_or_default()
+    } else {
+        body.lines()
+            .filter(|line| {
+                let l = line.trim();
+                !l.starts_with("Publish the new version with:")
+                    && !l.starts_with("Keep the picks above where the new page asks")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_string()
+    };
+    let label = match title.as_deref() {
+        Some(t) if t != "Live page" => format!("Changes to \u{201c}{t}\u{201d}"),
+        _ => "Changes to a Live page".to_string(),
+    };
+    Some(if note.is_empty() {
+        label
+    } else {
+        format!("{note} \u{b7} {label}")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_user_prompt;
+
+    #[test]
+    fn visible_user_prompt_unwraps_page_change_and_drops_withdrawn() {
+        let change = "<ghostex-page-change page=\"0123456789abcdef0123456789abcdef\" title=\"Pricing &amp; Plans\">\n{\n  \"change\": \"Add annual tier\"\n}\nPublish the new version with: ghostex show <file.html> --replaces 0123456789abcdef0123456789abcdef\n</ghostex-page-change>";
+        assert_eq!(
+            visible_user_prompt(change).as_deref(),
+            Some("Add annual tier \u{b7} Changes to \u{201c}Pricing & Plans\u{201d}")
+        );
+        let withdrawn = "<ghostex-page-withdrawn page=\"0123456789abcdef0123456789abcdef\" title=\"Old\">\nThe user withdrew this page.\n</ghostex-page-withdrawn>";
+        assert_eq!(visible_user_prompt(withdrawn), None);
+    }
 }

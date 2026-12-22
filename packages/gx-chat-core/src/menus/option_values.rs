@@ -366,9 +366,17 @@ pub fn set_option_value(
 
 /// `reconcileSessionChatOptionsFromCommand`.
 ///
-/// A command the USER typed reconciles the pills: `/model opus` makes the model pill read Opus
+/// A command the USER typed reconciles the pills: `/effort high` makes the effort pill read High
 /// without a second dispatch. Exact match against the catalog's own builders, so an unrelated
-/// `/model` argument is ignored.
+/// argument is ignored.
+///
+/// CDXC:AgentScreenDetection 2026-12-22 WHY:
+/// A typed Claude `/model` moves nothing; the pill changes when Claude's confirmation is read,
+/// which gxserver pushes at once. An alias's version is Claude Code's choice (winvm's 14.0.0 smoke
+/// read Sonnet 5.6 while Claude confirmed Sonnet 5.5), and a full id showed before Claude had
+/// answered: on Mac16 (W816) `/model claude-fable-5-2` read Fable 5.2 at once, fell back to Haiku
+/// when a slow confirmation outlasted the grace window and came back later, and stayed up for the
+/// whole window after Claude refused the model.
 pub fn reconcile_options_from_command(
     catalog: &SessionOptionCatalog,
     state: &OptionState,
@@ -388,6 +396,9 @@ pub fn reconcile_options_from_command(
             continue;
         };
         for choice in descriptor.choice_list() {
+            if descriptor.id == catalog.model.id && catalog.is_claude() {
+                continue;
+            }
             if build.build(&choice.value) == normalized {
                 if let Some(updated) = set_option_value(
                     &next,
@@ -558,6 +569,70 @@ fn apply_detected_choice(
         },
     );
     Some(next)
+}
+
+/// Whether `detected` is a model the agent may have answered the sent `sent` with, other than the
+/// exact value: the same id with or without a bracket variant (`claude-opus-5-6` and
+/// `claude-opus-5-6[1m]`), or any model of a sent Claude alias's family (`sonnet` and
+/// `claude-sonnet-5-5`). The caller rules out the value from before the switch.
+pub(crate) fn resolves_sent_value(sent: &str, detected: &str) -> bool {
+    if same_model(sent, detected) {
+        return true;
+    }
+    is_claude_alias(sent)
+        && claude_model_family(detected).as_deref()
+            == Some(without_variant(sent).to_ascii_lowercase().as_str())
+}
+
+/// The same model, with or without a bracket variant (`claude-opus-5-5[1m]`, `claude-opus-5-5`).
+pub(crate) fn same_model(left: &str, right: &str) -> bool {
+    without_variant(left) == without_variant(right)
+}
+
+/// Whether `text` is the `/model` command of one of a Claude catalog's rows, with or without the
+/// row's bracket variant (`/model opus` for an `opus[1m]` row).
+pub(crate) fn typed_claude_model(catalog: &SessionOptionCatalog, text: &str) -> bool {
+    let OptionDispatch::Command(build) = &catalog.model.dispatch else {
+        return false;
+    };
+    if !catalog.is_claude() {
+        return false;
+    }
+    let normalized = collapse_whitespace(text.trim());
+    catalog.model.choice_list().iter().any(|choice| {
+        build.build(&choice.value) == normalized
+            || build.build(without_variant(&choice.value)) == normalized
+    })
+}
+
+/// A Claude model alias (`sonnet`, `opus[1m]`): Claude Code picks its version, so its catalog
+/// label is a guess.
+pub(crate) fn is_claude_alias(value: &str) -> bool {
+    crate::menus::catalog::CLAUDE_FAMILY_ORDER
+        .contains(&without_variant(value).to_ascii_lowercase().as_str())
+}
+
+/// `value` without a trailing bracket variant (`opus[1m]` is `opus`).
+fn without_variant(value: &str) -> &str {
+    let trimmed = value.trim();
+    match trimmed.split_once('[') {
+        Some((head, tail)) if tail.ends_with(']') => head,
+        _ => trimmed,
+    }
+}
+
+/// The Claude family (`opus`, `sonnet`, ...) an alias or API id names: `sonnet`, `opus[1m]`,
+/// `claude-sonnet-5-5`, `claude-opus-5-6[1m]`. `None` for any other value.
+fn claude_model_family(value: &str) -> Option<String> {
+    let base = without_variant(value).to_ascii_lowercase();
+    if crate::menus::catalog::CLAUDE_FAMILY_ORDER.contains(&base.as_str()) {
+        return Some(base);
+    }
+    let (label, _) = crate::menus::catalog::parse_claude_api_slug(value)?;
+    let family = label.split(' ').next()?.to_ascii_lowercase();
+    crate::menus::catalog::CLAUDE_FAMILY_ORDER
+        .contains(&family.as_str())
+        .then_some(family)
 }
 
 /// `left < right` with JavaScript's `NaN` comparison: an unparsable stamp never compares less.

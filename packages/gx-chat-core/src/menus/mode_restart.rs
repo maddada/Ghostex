@@ -245,7 +245,7 @@ pub fn restart_now(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
 
 /// gxserver answered the switch's move: the row takes the restart as gxserver now holds it
 /// (`restart`), and a refusal puts it back as it was, saying why (CDXC:SessionChat 2026-12-11 in
-/// server/src/session_chat_chrome_switch.rs `answer`). An older gxserver answers only `pending`.
+/// server/src/session_chat_mode_restart.rs `answer`). An older gxserver answers only `pending`.
 pub fn settled(state: &mut ChatState, request_id: u64, outcome: &crate::wire::RpcOutcome) {
     let Some((asked, mode, before)) = state.menus.mode_restart_request.take() else {
         return;

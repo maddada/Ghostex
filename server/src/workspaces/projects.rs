@@ -108,6 +108,26 @@ pub(crate) fn place_project_in_workspace(
     if launch_settings == before {
         return Ok(None);
     }
+    // Bulk moves hold the writer reservation, so the launch settings read
+    // above remain current. Avoid decoding and rewriting session history.
+    let db = repository.connection();
+    if !db.is_autocommit() {
+        let settings = crate::domain::stringify_domain_json_field(
+            "launchSettings",
+            &Value::Object(launch_settings),
+        )?;
+        db.prepare_cached(
+            "UPDATE projects SET launchSettingsJson=?1, updatedAt=?2 WHERE projectId=?3",
+        )
+        .map_err(crate::domain::sql_error)?
+        .execute(rusqlite::params![
+            settings,
+            crate::domain::now_iso(),
+            project_id
+        ])
+        .map_err(crate::domain::sql_error)?;
+        return repository.get_project_without_session_history(project_id);
+    }
     let mut update = Map::new();
     update.insert("projectId".into(), json!(project_id));
     update.insert("launchSettings".into(), Value::Object(launch_settings));
@@ -125,7 +145,7 @@ pub(crate) fn move_project_to_workspace(
     if !workspace_exists(workspaces, workspace_id) {
         return Err(DomainStateError::bad_request("No such workspace."));
     }
-    let projects = repository.list_projects()?;
+    let projects = repository.list_projects_without_session_history()?;
     let project = projects
         .iter()
         .find(|project| project.get("projectId").and_then(Value::as_str) == Some(project_id))
@@ -220,7 +240,7 @@ pub(crate) fn reapply_workspace_defaults(
     workspaces: &Value,
     workspace_id: &str,
 ) -> Result<Vec<String>, DomainStateError> {
-    let projects = repository.list_projects()?;
+    let projects = repository.list_projects_without_session_history()?;
     let mut changed = Vec::new();
     for project in &projects {
         // A project whose stored workspace was deleted resolves to the default workspace here,
@@ -362,7 +382,7 @@ pub(crate) fn resolve_project_reference(
     if reference.is_empty() {
         return Err(DomainStateError::bad_request("Pass the project."));
     }
-    let projects = repository.list_projects()?;
+    let projects = repository.list_projects_without_session_history()?;
     let id_of = |project: &Value| {
         project
             .get("projectId")

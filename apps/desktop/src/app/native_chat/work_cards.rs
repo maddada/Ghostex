@@ -205,19 +205,31 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
             "command": row["dismiss"],
         }));
     }
-    let snooze: Vec<Value> = row["snooze"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|choice| json!({ "label": text(choice, "label"), "command": choice["command"] }))
-        .collect();
+    let snooze = super::option_menu::snooze_rows(&row["snooze"], None);
     if !snooze.is_empty() {
         rows.push(json!({
             "label": "Snooze",
             "iconPath": "modals/settings/moon.svg",
-            "tooltip": "Hide this from the list and the counts until the time you pick, then it comes back by itself, even after a restart.",
+            "tooltip": "Hide this from the list and the counts until the time you pick, then it comes back by itself, even after a restart. Indefinite keeps it in Snoozed until you bring it back.",
             "hotkeyAction": "inboxSnooze",
             "children": snooze,
+        }));
+    }
+    if row["askForChanges"].is_object() {
+        rows.push(json!({
+            "label": "Ask for changes\u{2026}",
+            "iconPath": "titlebar/edit.svg",
+            "command": {
+                "type": "replyToSelection",
+                "question": row["askForChanges"],
+            },
+        }));
+    }
+    if row["withdraw"].is_object() {
+        rows.push(json!({
+            "label": "Withdraw page",
+            "iconPath": "titlebar/file-minus.svg",
+            "command": row["withdraw"],
         }));
     }
     rows
@@ -1519,6 +1531,10 @@ impl NativeChatView {
                 let title = text(row, "title");
                 let outcome = text(row, "outcome");
                 let age = text(row, "age");
+                let undo = row["undo"].clone();
+                let undo_label = Some(text(row, "undoLabel"))
+                    .filter(|label| !label.is_empty())
+                    .unwrap_or_else(|| "Undo".to_string());
                 let clicked = row.clone();
                 let clickable = row["showInChat"].is_object()
                     || row["open"].is_object()
@@ -1591,6 +1607,31 @@ impl NativeChatView {
                                     .text_size(px(PROSE_SIZE * 0.93 * s))
                                     .text_color(p.muted)
                                     .child(outcome),
+                            )
+                        })
+                        .when(undo.is_object(), |el| {
+                            el.child(
+                                div()
+                                    .id(gpui::SharedString::from(format!(
+                                        "dock-recent-undo:{key}:{idx}"
+                                    )))
+                                    .role(gpui::Role::Button)
+                                    .aria_label(undo_label.clone())
+                                    .flex_shrink_0()
+                                    .px(px(7.0 * s))
+                                    .py(px(1.5 * s))
+                                    .rounded(px(5.0 * s))
+                                    .bg(p.foreground.opacity(0.08))
+                                    .text_size(px(PROSE_SIZE * 0.88 * s))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.foreground)
+                                    .chat_cursor_pointer()
+                                    .hover(|style| style.bg(p.foreground.opacity(0.14)))
+                                    .child(undo_label)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.invoke(undo.clone(), cx);
+                                    })),
                             )
                         })
                         .map(|el| match age_slot {
@@ -2635,6 +2676,7 @@ impl NativeChatView {
         };
         // Wrapped, the answers and Open take the line under the title, after the mark's room.
         let mut under = None;
+        let mut trail_buttons = None;
         if wrap && !buttons.is_empty() {
             under = Some(
                 div()
@@ -2648,7 +2690,7 @@ impl NativeChatView {
                     .children(buttons),
             );
         } else if !buttons.is_empty() || count.is_some() {
-            head = head.child(
+            trail_buttons = Some(
                 div()
                     .flex_shrink_0()
                     .flex()
@@ -2676,7 +2718,16 @@ impl NativeChatView {
             None => self.row_age_menu(&key, &age, &hover, row, p, cx),
         };
         let right_row = row.clone();
-        let line = head.child(age_menu);
+        // CDXC:Snooze 2026-12-22 DECISION: User, of the Snoozed rows: "swap the placement of the
+        // "back in xyz" text on the right with the buttons so the buttons are most right on the
+        // item so they're always aligned with each other". A snoozed row (`unsnooze`) says when it
+        // is back left of its buttons; other rows keep their age at the end.
+        // SEE-ALSO: apps/mobile/app/src/chat/native/cards/WorkCards.tsx (the phone's rows).
+        let line = if row["unsnooze"].is_object() {
+            head.child(age_menu).children(trail_buttons)
+        } else {
+            head.children(trail_buttons).child(age_menu)
+        };
         // CDXC:Coordinators 2026-11-25 DECISION:
         // User, of Inbox rows above the composer drawing a second, dimmer preview line under the
         // title: "sir showing 2 lines here is NOT A THING. please only show the title line for all
@@ -4289,13 +4340,18 @@ impl NativeChatView {
     /// in (the chat's, or the floating Work card's).
     pub(super) fn show_dock_row_menu(
         &mut self,
-        rows: Vec<Value>,
+        mut rows: Vec<Value>,
         at: gpui::Point<gpui::Pixels>,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         if rows.is_empty() {
             return;
+        }
+        for row in &mut rows {
+            if row["command"]["type"] == "replyToSelection" && !row["command"]["at"].is_array() {
+                row["command"]["at"] = json!([f32::from(at.x), f32::from(at.y)]);
+            }
         }
         let in_main = self
             .open_main_window(cx)

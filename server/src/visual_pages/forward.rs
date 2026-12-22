@@ -469,7 +469,7 @@ pub(crate) fn forward_thread_pages(
 }
 
 /// Metadata key recording thread-published page IDs already forwarded to their coordinator (Q676).
-fn forwarded_thread_pages_key(thread_key: &str) -> String {
+pub(crate) fn forwarded_thread_pages_key(thread_key: &str) -> String {
     format!("threadForwardedPages:{thread_key}")
 }
 
@@ -543,7 +543,14 @@ pub(crate) fn note_forwarded_thread_pages(
         );
         // The coordinator's index leaves forwarded pages out (session_chat_resources.rs
         // `is_forwarded_unpasted`), so its composed copy is stale now.
-        crate::session_chat_resources::mark_changed();
+        if let Some((project_id, session_id)) = thread_key
+            .split_once(':')
+            .filter(|(_, id)| !id.contains(':'))
+        {
+            crate::session_chat_resources::invalidate_session(project_id, session_id);
+        } else {
+            crate::session_chat_resources::mark_changed();
+        }
     }
 }
 

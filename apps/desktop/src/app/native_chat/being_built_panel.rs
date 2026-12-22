@@ -142,7 +142,8 @@ impl NativeChatView {
         // own, gx-chat-core `pictures_on_their_own_lines`) draw in the picture strip.
         let mut look = p.clone();
         look.prose = p.strengthened(p.prose);
-        let body = self.rich_markdown_projected(
+        let page_change = self.page_change_chip(&format!("being-built:{id}"), message, p, cx);
+        let markdown = self.rich_markdown_projected(
             format!("being-built-message:{id}"),
             text(message, "text"),
             message["realText"].as_str(),
@@ -150,6 +151,17 @@ impl NativeChatView {
             &look,
             cx,
         );
+        let body: AnyElement = match page_change {
+            Some(chip) => div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0 * s))
+                .min_w_0()
+                .child(chip)
+                .child(markdown)
+                .into_any_element(),
+            None => markdown,
+        };
 
         // The foot, at the bottom right: Mention, Jump to message, ⋯.
         let mut buttons: Vec<AnyElement> = Vec::new();

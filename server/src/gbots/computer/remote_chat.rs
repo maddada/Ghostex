@@ -222,6 +222,8 @@ pub(crate) fn start_on_computer(
     });
     if let Some(model) = &bot.model {
         create["agentModel"] = json!(model);
+        // That computer moves it to the newest version of its family it lists.
+        create[crate::agent_model_follow::SAVED_PICK_PARAM] = json!(true);
     }
     if let Some(effort) = &bot.effort {
         create["agentEffort"] = json!(effort);

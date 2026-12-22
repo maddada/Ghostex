@@ -625,6 +625,14 @@ impl NativeChatView {
                             p,
                         )
                         .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                            // On a Native chat `terminalView` is the chat's own Switch to
+                            // Terminal-based, which stays in the chat; this button asks for the
+                            // terminal itself (CDXC:SessionChat 2026-11-25 in
+                            // session_chat/drafts_and_attachments.rs).
+                            if this.snapshot["nonCliMode"] == true {
+                                this.invoke(json!({"type": "switchToTerminal"}), cx);
+                                return;
+                            }
                             this.perform_composer_action(
                                 "terminalView",
                                 event.position(),

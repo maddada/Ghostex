@@ -37,6 +37,12 @@ pub enum ChatRpcMethod {
     ImportVisualPageAnswers,
     /// A page as its exported file, for the phone's Export (`questions/page_export.rs`).
     ExportVisualPage,
+    /// User-initiated "Withdraw page" (instant local hide, 10s Undo, then passive notify).
+    WithdrawVisualPage,
+    /// Reverses a user-initiated "Withdraw page" within its 10s Undo window.
+    UndoWithdrawVisualPage,
+    /// User-initiated "Ask for changes…" (`<ghostex-page-change>`).
+    RequestVisualPageChanges,
     SendSessionChatMessage,
     InterruptSessionChat,
     AnswerSessionChatPrompt,
@@ -126,7 +132,8 @@ pub enum ChatRpcMethod {
     ReloadSessionConnectors,
     /// The Mode menu's "Restart in Bypass when idle" switch (server/src/session_chat_mode_restart.rs).
     RestartSessionInMode,
-    /// The Mode menu's "Claude in Chrome" switch (server/src/session_chat_chrome_switch.rs).
+    /// The Mode menu's retired "Claude in Chrome" switch, answered only by a gxserver older than
+    /// the Claude in Chrome setting (menus/chrome_switch.rs).
     SetSessionClaudeChrome,
     /// Hold a message on THIS computer's gxserver for a session whose computer is offline
     /// (`session/computer.rs`). The host sends these three to its own gxserver, never the
@@ -159,6 +166,9 @@ impl ChatRpcMethod {
             Self::ReadVisualPageSource => "readVisualPageSource",
             Self::ImportVisualPageAnswers => "importVisualPageAnswers",
             Self::ExportVisualPage => "exportVisualPage",
+            Self::WithdrawVisualPage => "withdrawVisualPage",
+            Self::UndoWithdrawVisualPage => "undoWithdrawVisualPage",
+            Self::RequestVisualPageChanges => "requestVisualPageChanges",
             Self::SendSessionChatMessage => "sendSessionChatMessage",
             Self::InterruptSessionChat => "interruptSessionChat",
             Self::AnswerSessionChatPrompt => "answerSessionChatPrompt",
@@ -235,6 +245,9 @@ impl ChatRpcMethod {
             "readVisualPageSource" => Self::ReadVisualPageSource,
             "importVisualPageAnswers" => Self::ImportVisualPageAnswers,
             "exportVisualPage" => Self::ExportVisualPage,
+            "withdrawVisualPage" => Self::WithdrawVisualPage,
+            "undoWithdrawVisualPage" => Self::UndoWithdrawVisualPage,
+            "requestVisualPageChanges" => Self::RequestVisualPageChanges,
             "sendSessionChatMessage" => Self::SendSessionChatMessage,
             "interruptSessionChat" => Self::InterruptSessionChat,
             "answerSessionChatPrompt" => Self::AnswerSessionChatPrompt,

@@ -138,6 +138,7 @@ pub(super) struct Indexer {
     transcripts: HashMap<i64, CachedTranscript>,
     /// Last `state.db` session list stamp and rows, avoiding full `sessions` scans while unchanged.
     rows_stamp: Option<SessionRowsStamp>,
+    rows_checked_at: Option<Instant>,
     cached_rows: Vec<SessionRow>,
     /// Indices into `cached_rows` whose `live` flag is true (running or sleeping/Native chats).
     live_indices: Vec<usize>,
@@ -204,6 +205,7 @@ impl Indexer {
             sessions,
             transcripts,
             rows_stamp: None,
+            rows_checked_at: None,
             cached_rows: Vec::new(),
             live_indices: Vec::new(),
             rows_dirty_for_full: true,
@@ -336,7 +338,20 @@ impl Indexer {
     fn sweep(&mut self, full: bool) -> SweepOutcome {
         let stamp = self.current_rows_stamp();
         let mut outcome = SweepOutcome::default();
-        let changed_indices: Vec<usize> = if self.rows_stamp.as_ref() == Some(&stamp) {
+        // Frequent dirty hints follow transcript appends. A WAL write to unrelated
+        // tables must not force a registry scan on each one. Still recheck outside
+        // writers during periodic sweeps, including the cold fallback.
+        let unchanged = self.rows_stamp.as_ref().is_some_and(|old| {
+            old == &stamp
+                || (!full
+                    && old.db_path == stamp.db_path
+                    && old.outside_chats == stamp.outside_chats
+                    && old.sessions_write_gen == stamp.sessions_write_gen
+                    && self
+                        .rows_checked_at
+                        .is_some_and(|at| at.elapsed() < COLD_FALLBACK))
+        });
+        let changed_indices: Vec<usize> = if unchanged {
             if full && self.rows_dirty_for_full && self.forget_deleted_from_cached() {
                 self.rows_dirty_for_full = false;
             }
@@ -370,6 +385,7 @@ impl Indexer {
                 outcome.rows_changed = true;
             }
             self.rows_stamp = Some(stamp);
+            self.rows_checked_at = Some(Instant::now());
             changed
         };
 

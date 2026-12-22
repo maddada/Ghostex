@@ -582,6 +582,7 @@ async fn start_supervisor_for(
     });
     if let Some(model) = pick.model() {
         params["agentModel"] = json!(model);
+        params[crate::agent_model_follow::SAVED_PICK_PARAM] = json!(true);
     }
     if let Some(effort) = pick.effort() {
         params["agentEffort"] = json!(effort);

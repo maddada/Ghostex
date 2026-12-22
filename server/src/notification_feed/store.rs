@@ -79,8 +79,13 @@ pub(crate) struct NewNotificationFeedRow {
 }
 
 /// Collapse whitespace and cap the body at the shared character limit with a trailing ellipsis.
+/// Any `<ghostex-page-change>` envelope is unwrapped to the user's words plus page name, and
+/// hidden Ghostex notes (`<ghostex-system>`, `<ghostex-page-withdrawn>`) are stripped.
 pub(crate) fn bounded_notification_body(text: &str) -> String {
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned = ghostex_gx_chat_core::transcript::page_change::preview_line(
+        &ghostex_gx_chat_core::session::appended_notes::without_notes(text),
+    );
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.chars().count() <= NOTIFICATION_FEED_BODY_MAX_CHARS {
         return collapsed;
     }
@@ -243,15 +248,27 @@ fn prune_notification_feed(db: &Connection) -> DomainResult<()> {
 
 /// Rows whose session was deleted have nothing to open; drop them before listing.
 fn drop_orphaned_notification_feed_rows(db: &Connection) -> DomainResult<()> {
-    db.execute(
-        "DELETE FROM notification_feed WHERE sessionId NOT IN (SELECT sessionId FROM sessions) AND substr(sessionId, 1, length(?1)) <> ?1 AND substr(sessionId, 1, length(?2)) <> ?2 AND substr(sessionId, 1, length(?3)) <> ?3 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%'",
-        params![
-            ACCOUNT_NOTIFICATION_SESSION_PREFIX,
-            SECURITY_NOTIFICATION_SESSION_PREFIX,
-            COMPUTER_NOTIFICATION_SESSION_PREFIX
-        ],
-    )
-    .map_err(sql_error)?;
+    const FILTER: &str = "WHERE sessionId NOT IN (SELECT sessionId FROM sessions)
+        AND substr(sessionId, 1, length(?1)) <> ?1
+        AND substr(sessionId, 1, length(?2)) <> ?2
+        AND substr(sessionId, 1, length(?3)) <> ?3
+        AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%'";
+    let prefixes = [
+        ACCOUNT_NOTIFICATION_SESSION_PREFIX,
+        SECURITY_NOTIFICATION_SESSION_PREFIX,
+        COMPUTER_NOTIFICATION_SESSION_PREFIX,
+    ];
+    let orphan: bool = db
+        .query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM notification_feed {FILTER})"),
+            prefixes,
+            |r| r.get(0),
+        )
+        .map_err(sql_error)?;
+    if orphan {
+        db.execute(&format!("DELETE FROM notification_feed {FILTER}"), prefixes)
+            .map_err(sql_error)?;
+    }
     Ok(())
 }
 

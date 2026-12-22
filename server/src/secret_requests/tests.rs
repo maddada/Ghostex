@@ -1,23 +1,57 @@
 use std::{sync::atomic::AtomicBool, time::Duration};
 
 use super::store::{
-    self, NewSecretRequest, SecretAnswer, SecretKeep, SecretRequestError, SecretRequestStatus,
+    self, CreatedSecretRequest, ForwardedSecretTarget, NewSecretRequest, SecretAnswer, SecretKeep,
+    SecretRequestError, SecretRequestStatus, SecretReuse,
 };
 use crate::paths::get_gxserver_paths;
 
 /// The registry is process-wide and tests run in parallel, so each test uses its own session.
 fn request(session: &str) -> String {
+    ask("Ptest", session, "Example API token", None, false).id
+}
+
+/// Asks as session `project`/`session` for `label`; `coordinator` is the coordinator chat a
+/// thread's card is forwarded to.
+fn ask(
+    project: &str,
+    session: &str,
+    label: &str,
+    coordinator: Option<(&str, &str)>,
+    ask_again: bool,
+) -> CreatedSecretRequest {
     store::create(NewSecretRequest {
-        project_id: "Ptest".to_string(),
+        project_id: project.to_string(),
         session_id: session.to_string(),
-        forwarded_to: None,
-        label: "Example API token".to_string(),
+        forwarded_to: coordinator.map(|(project, session)| ForwardedSecretTarget {
+            coordinator_project_id: project.to_string(),
+            coordinator_session_id: session.to_string(),
+            thread_title: "Thread".to_string(),
+            global_ref: String::new(),
+        }),
+        label: label.to_string(),
         reason: "The example CLI needs it to deploy.".to_string(),
         placeholder: Some("Paste the token".to_string()),
         accepts_reference: false,
         timeout: Duration::from_secs(60),
+        ask_again,
     })
     .unwrap()
+}
+
+fn save(paths: &crate::paths::GxserverPaths, project: &str, session: &str, id: &str) {
+    store::answer(
+        paths,
+        project,
+        session,
+        id,
+        SecretAnswer::Save("not-a-real-token-dedupe".to_string(), SecretKeep::Always),
+    )
+    .unwrap();
+}
+
+fn collect(id: &str) -> store::WaitOutcome {
+    store::wait(id, Duration::from_millis(50), &AtomicBool::new(true)).unwrap()
 }
 
 #[test]
@@ -164,8 +198,8 @@ fn cancelling_closes_the_card() {
 
 #[test]
 fn a_session_cannot_pile_up_cards() {
-    for _ in 0..4 {
-        request("pile");
+    for label in ["One", "Two", "Three", "Four"] {
+        ask("Ptest", "pile", label, None, false);
     }
     assert!(matches!(
         store::create(NewSecretRequest {
@@ -177,6 +211,7 @@ fn a_session_cannot_pile_up_cards() {
             placeholder: None,
             accepts_reference: false,
             timeout: Duration::from_secs(60),
+            ask_again: false,
         }),
         Err(SecretRequestError::TooMany)
     ));
@@ -238,4 +273,138 @@ fn attachment_only_writes_the_marker_inside_one_private_file() {
         SecretKeep::Always
     )
     .is_err());
+}
+
+#[test]
+fn asking_again_while_a_card_is_open_reuses_that_card() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let first = ask("Ptest", "dupe", "Demo Platform Admin login", None, false);
+    assert_eq!(first.reused, None);
+    // The thread stopped its waiting CLI and ran it again, nearly long enough for the card to
+    // close as abandoned: the second ask keeps the same card alive.
+    store::backdate_for_tests(&first.id, store::HEARTBEAT_GRACE - Duration::from_secs(5));
+    let second = ask(
+        "Ptest",
+        "dupe",
+        "  demo platform ADMIN   login ",
+        None,
+        false,
+    );
+    assert_eq!(second.id, first.id);
+    assert_eq!(second.reused, Some(SecretReuse::Pending));
+    store::backdate_for_tests(&first.id, Duration::from_secs(10));
+    let views = store::list_for_session("Ptest", "dupe");
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].status, SecretRequestStatus::Pending);
+    // Even --ask-again does not open a second card next to an open one.
+    assert_eq!(
+        ask("Ptest", "dupe", "Demo Platform Admin login", None, true).id,
+        first.id
+    );
+    // A different secret gets its own card.
+    let other = ask("Ptest", "dupe", "Demo student login", None, false);
+    assert_ne!(other.id, first.id);
+    assert_eq!(store::list_for_session("Ptest", "dupe").len(), 2);
+    // One answer reaches every caller waiting on it.
+    let waiting_id = first.id.clone();
+    let waiter = std::thread::spawn(move || {
+        store::wait(&waiting_id, Duration::from_secs(10), &AtomicBool::new(true))
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    save(&paths, "Ptest", "dupe", &first.id);
+    let woken = waiter.join().unwrap().unwrap();
+    let again = collect(&second.id);
+    assert_eq!(woken.status, SecretRequestStatus::Saved);
+    assert!(woken.file.is_some());
+    assert_eq!(again.file, woken.file);
+}
+
+#[test]
+fn a_recent_answer_is_handed_back_without_a_card() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let first = ask("Ptest", "recent", "Staging DB password", None, false);
+    save(&paths, "Ptest", "recent", &first.id);
+    let file = collect(&first.id).file.unwrap();
+
+    let again = ask("Ptest", "recent", "staging db password", None, false);
+    assert_ne!(again.id, first.id);
+    assert!(matches!(again.reused, Some(SecretReuse::Saved { .. })));
+    // No card: the user sees nothing new; only the waiting CLI collects the file.
+    assert!(store::list_for_session("Ptest", "recent")
+        .iter()
+        .all(|view| view.id != again.id));
+    let outcome = collect(&again.id);
+    assert_eq!(outcome.status, SecretRequestStatus::Saved);
+    assert_eq!(outcome.file.as_ref(), Some(&file));
+
+    // The saved one was wrong: --ask-again shows a new card.
+    let fresh = ask("Ptest", "recent", "Staging DB password", None, true);
+    assert_eq!(fresh.reused, None);
+    assert_eq!(
+        store::list_for_session("Ptest", "recent")
+            .iter()
+            .find(|view| view.id == fresh.id)
+            .map(|view| view.status),
+        Some(SecretRequestStatus::Pending)
+    );
+    store::cancel(&fresh.id);
+
+    // Once the file is gone there is nothing to hand back.
+    std::fs::remove_file(&file).unwrap();
+    let after_delete = ask("Ptest", "recent", "Staging DB password", None, false);
+    assert_eq!(after_delete.reused, None);
+    store::cancel(&after_delete.id);
+}
+
+#[test]
+fn a_declined_ask_is_not_handed_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let first = ask("Ptest", "declined", "Deploy key", None, false);
+    store::answer(
+        &paths,
+        "Ptest",
+        "declined",
+        &first.id,
+        SecretAnswer::Decline,
+    )
+    .unwrap();
+    let again = ask("Ptest", "declined", "Deploy key", None, false);
+    assert_eq!(again.reused, None);
+    store::cancel(&again.id);
+}
+
+#[test]
+fn a_thread_gets_its_coordinators_recent_answer_in_the_same_project_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let coordinator = ask("Pcoord", "coord", "Shared admin login", None, false);
+    save(&paths, "Pcoord", "coord", &coordinator.id);
+    let file = collect(&coordinator.id).file.unwrap();
+
+    let thread = ask(
+        "Pcoord",
+        "thread",
+        "Shared admin login",
+        Some(("Pcoord", "coord")),
+        false,
+    );
+    assert!(matches!(thread.reused, Some(SecretReuse::Saved { .. })));
+    assert_eq!(collect(&thread.id).file.as_ref(), Some(&file));
+
+    // A thread in another project, or a session that is not the coordinator's thread, asks the user.
+    let elsewhere = ask(
+        "Pother",
+        "thread",
+        "Shared admin login",
+        Some(("Pcoord", "coord")),
+        false,
+    );
+    assert_eq!(elsewhere.reused, None);
+    store::cancel(&elsewhere.id);
+    let unrelated = ask("Pcoord", "unrelated", "Shared admin login", None, false);
+    assert_eq!(unrelated.reused, None);
+    store::cancel(&unrelated.id);
 }

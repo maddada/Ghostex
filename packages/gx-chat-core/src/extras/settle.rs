@@ -446,6 +446,74 @@ fn reconcile_inbox_optimistic(state: &mut ChatState) {
             state.extras.panels.work_snoozed.remove(&key);
         }
     }
+
+    // 4. Reconcile optimistic page withdrawals and update requests once server resource_index
+    // reflects them (and no RPC for that page is still in flight).
+    let index_view = state.session.resource_index.view();
+    let confirmed_withdrawals: Vec<String> = state
+        .extras
+        .panels
+        .pending_page_withdrawals
+        .keys()
+        .filter(|lower| {
+            !state
+                .extras
+                .panels
+                .board_change_requests
+                .values()
+                .any(|req| {
+                    matches!(
+                        req,
+                        crate::state::PendingBoardChange::WithdrawPage { id_lower, .. }
+                        | crate::state::PendingBoardChange::UndoWithdrawPage { id_lower, .. }
+                            if id_lower == *lower
+                    )
+                })
+        })
+        .filter(|lower| {
+            index_view.is_withdrawn_by_user(lower)
+                || state
+                    .session
+                    .retired_page_ids
+                    .iter()
+                    .any(|id| id.eq_ignore_ascii_case(lower))
+        })
+        .cloned()
+        .collect();
+    for lower in confirmed_withdrawals {
+        state.extras.panels.pending_page_withdrawals.remove(&lower);
+    }
+
+    let confirmed_updates: Vec<String> = state
+        .extras
+        .panels
+        .pending_page_updates
+        .keys()
+        .filter(|lower| {
+            !state
+                .extras
+                .panels
+                .board_change_requests
+                .values()
+                .any(|req| {
+                    matches!(
+                        req,
+                        crate::state::PendingBoardChange::RequestPageChanges { id_lower, .. }
+                            if id_lower == *lower
+                    )
+                })
+        })
+        .filter(|lower| {
+            index_view.updating_page(lower).is_some()
+                || index_view
+                    .page_by_id_ignore_ascii_case(lower)
+                    .is_some_and(|e| e.status != "waiting")
+        })
+        .cloned()
+        .collect();
+    for lower in confirmed_updates {
+        state.extras.panels.pending_page_updates.remove(&lower);
+    }
 }
 
 fn is_board_answer_confirmed_by_server(state: &ChatState, key: &str) -> bool {

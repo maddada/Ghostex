@@ -22,7 +22,7 @@ use serde_json::{json, Map, Value};
 
 use crate::agents::read_agent_settings;
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
-use crate::project_git_state::{exit_code, git, list_projects, run_project_operation, stdout};
+use crate::project_git_state::{exit_code, git, operation_projects, run_project_operation, stdout};
 use crate::protocol::rpc_success;
 use crate::server::{
     build_commit_message_generation_shell_command, checkout_project_new_branch_for_commit,
@@ -140,7 +140,10 @@ pub(crate) async fn run_git_ship_workflow(
         .ok_or_else(|| failure("projectId is required."))?;
     let flag = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
     let commit = read_commit_request(params.get("commit"))?;
-    let projects = list_projects(state)?;
+    let projects = crate::server::blocking_section(|| {
+        operation_projects(state, params, "/api/runGitShipWorkflow")
+    })
+    .await?;
     // CDXC:MultiRepo 2026-11-27: a project with several repos commits, pushes and opens a pull
     // request in each repo on its own (Q5269, Q5276).
     if let Some((project, set)) = multi_repo_project(&projects, &project_id).await {

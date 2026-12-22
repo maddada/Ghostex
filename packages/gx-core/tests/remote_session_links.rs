@@ -249,7 +249,7 @@ fn remote_coordinator_drops_link_and_work_details_on_a_settings_only_update() {
             }
             .unwrap();
             let menu = ghostex_gx_core::menu_to_json(&items).to_string();
-            for label in ["Copy PR Link", "Copy Issue Link", "Clean Up Worktree"] {
+            for label in ["PR Link", "Issue Link", "Clean Up Worktree"] {
                 assert_eq!(menu.contains(label), enabled, "{label} (unified={unified})");
             }
             assert_eq!(row.menu_facts.branch.as_deref(), Some("release"));

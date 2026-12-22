@@ -4,9 +4,9 @@
 
 - **Waiting for you on every phone:** approvals, questions and short replies of waiting sessions now sit above the Sessions list on every iPhone and Android phone and on the iPhone Duo laid flat open or half folded, not only on its outer display. The cards stand in one row, as many side by side as fit: two on the open Duo (half folded as a book, one on each side of the fold) and on most phones turned sideways, one with the edge of the next on phones held upright; swipe sideways for more. When nothing waits, "Nothing is waiting for you" stays on top. On the phone.
 
-## 14.0.0 - 2026-12-21
+## 14.0.0 - 2026-12-22
 
-**Ghostex 14.0.0 is out.** Connect two computers through a backup link, queue follow-ups while an agent works and jump between items in Catch up.
+**Ghostex 14.0.0 is out.** Connect two computers with an encrypted backup route, queue follow-ups while an agent works and ask for changes to a Live page.
 
 ### 🖥️ Connected computers
 
@@ -14,31 +14,57 @@
 - **Check the link in Devices.** See which route the pair is using and which computer needs attention. If a computer is offline when you remove a pair, Ghostex retries the removal when it reconnects.
 - **Phone pairing points you to a computer that can approve the request.** If the approval card doesn’t appear on Linux the first time, Ghostex tries again.
 
-### 💬 Chat and Inbox
+### 💬 Chat and sessions
 
-- **Queue follow-ups by default while an agent works.** In Advanced experience, turn on Queue while working under Settings > Chat > Power User Flags, or Settings > Advanced > Chat on your phone. Send becomes a clock. Right-click it or hold it on your phone to choose Send now.
+- **Queue follow-ups automatically while an agent works.** In Advanced experience, turn on Queue while working under Settings > Chat > Power User Flags, or Settings > Advanced > Chat on your phone. Send becomes a clock. Right-click it or hold it on your phone to choose Send now.
+- **Project sessions now use Manual order by default.** Your first message moves a new session to the top of its project. It stays where you drag it after that. If you already picked a sort order, Ghostex keeps it.
+- **Snooze for an hour, a day or indefinitely.** Choose Custom to set a duration or pick the date and time you want the item back. Snoozed Inbox rows show when they’ll return or say “Indefinitely” beside the buttons.
+- **Copy the agent’s own session ID** from the chat or sidebar Copy menu. The menu now names each item, so you can tell the Ghostex session ID from the agent’s ID and the link to the chat.
+- **Switch to Terminal-based works before the first message** in a Claude chat and when the agent failed to start. Open Terminal View to see the agent’s terminal.
+- **Grok keeps what you’ve typed in the terminal** when a report arrives before you’ve sent your message.
+
+### 🧭 Coordinators and Inbox
+
 - **Answer a thread’s question in the coordinator’s Inbox.** The coordinator sees it straight away. If the thread is still waiting a minute later, you’ll find the question and its choices under Pings.
 - **Catch up starts with Pings, then moves to Finished.** On a wide screen, click any item in the list beside the card to jump to it. Expand Done to revisit items you’ve handled.
 - **See how long ago work finished** beside each title in Finished. On the phone, long Inbox titles leave room for the time and count.
+- **Ask for changes to a Live page** and send a note with the choices you’ve made so far. Chat shows your note and a link to the page. If you withdraw a page, you have 10 seconds to undo it.
+- **See your Live page answers as a checklist in Chat.** It starts collapsed. Expand it to see the original questions and the answers you chose or typed. In Quiet View, use the arrow to reopen the page.
+- **Coordinator chats hide Links by default** on the computer and phone, including linked work in sidebar rows and menus. To bring them back, choose Advanced in Settings > Experience and turn on Show links on coordinator sessions under Sidebar > Power User Flags.
+- **Answer a repeated request for a secret once.** If the same thread asks again, Ghostex reuses the open card or a valid answer saved within the last hour.
+- **Send a review from an extension panel.** If you allow Send to a coordinator on click, choose Send review to send the exact text shown to the project’s coordinator. Your draft stays untouched.
+
+### ⚙️ Models and agents
+
+- **New chats follow the latest stable version of your saved model by default.** If your agent offers Opus 5.6 and you saved Opus 5.5, your next chat starts on 5.6. Resumed chats keep their model. To opt out, turn off Follow new model versions under Settings > Agents > Defaults.
+- **Claude in Chrome is on by default** in supported local Claude Code chats. The browser tools work when Chrome is running with the extension. To turn them off on this computer, choose Advanced in Settings > Experience and open Settings > Agents > Claude Code.
+- **Choose Claude Opus 5.6 or Sonnet 5.6.** When you type `/model sonnet` or another shortcut, the chat box shows the version Claude confirms. You can use Fetch latest models even on short lists, including chats that run through a hub.
+- **See which version of Opus or Sonnet a hub uses.** The model list and the chat box show the version when Claude Code supplies it.
 - **Open custom ACP agents in Chat.** When two models share a name, their descriptions help you tell them apart.
 - **Move an Any ACP draft to another project with its model and effort.** If the move fails, your draft stays in the original project.
-- **Send a review from an extension panel.** If you allow Send to a coordinator on click, choose Send review to send the exact text shown to the project’s coordinator. Your draft stays untouched.
-- **Grok keeps what you’ve typed in the terminal** when a report arrives before you’ve sent your message.
+- **Shared agent settings save faster** and keep your changes when you pin a project at the same time.
+- **Adding Antigravity on Ubuntu waits for the keyring** before telling you that you’re signed out.
+- **A long stream of notifications can no longer keep the Rovo Dev hook waiting indefinitely**, thanks to @sraizada42.
 
 ### 📱 On the phone
 
 - **Scroll slowly through a chat on Android** without opening the message menu. Hold still on a word to select it.
 - **Edit image pills in a multiline draft on Android** without the chat box losing lines or crashing.
 
-### 🛠️ Everyday fixes
+### 🪟 Desktop controls and Docs
 
-- **Pasting with Cmd+V in the Code view’s terminal on macOS** no longer inserts the text twice.
-- **Shared agent settings save faster** and keep your changes when you pin a project at the same time.
-- **Find updates under the download icon in the top bar.** A dot marks a Ghostex update. The number beside it counts agent and tool updates.
+- **Read Docs with the same summaries, numbered steps, tips and warnings as on ghostex.dev.** The “On this page” list follows you as you scroll. Bold text displays correctly on Linux.
+- **Find Undo beside the action you took.** Short notices now appear near the chat or sidebar item they refer to, with a coloured dot and a text button for Undo.
+- **Find updates under the down arrow in the top bar.** A dot marks a Ghostex update. The number beside it counts agent and tool updates.
 - **Click a rail or sidebar menu button again** to close its menu.
 - **Close an empty popped-out side panel** with the × in its title bar.
-- **Adding Antigravity on Ubuntu waits for the keyring** before telling you that you’re signed out.
-- **A long stream of notifications can no longer keep the Rovo Dev hook waiting indefinitely**, thanks to @sraizada42.
+- **The built-in browser now uses Chromium 158.0.8127.108.**
+
+### 🖱️ Linux and macOS
+
+- **On Linux, the pointer changes size with the display scale** while Ghostex runs on X11 or XWayland.
+- **Find Close buttons in Settings search on macOS** at every Experience level. Choose Left or Right to move the window controls.
+- **Pasting with Cmd+V in the Code view’s terminal on macOS** no longer inserts the text twice.
 
 ## 13.10.1 - 2026-12-21
 

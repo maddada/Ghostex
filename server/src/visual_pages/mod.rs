@@ -42,6 +42,7 @@ mod store;
 mod theme;
 mod thread_answers;
 mod thumbnail;
+mod user_actions;
 mod version;
 mod videos;
 
@@ -65,7 +66,7 @@ pub(crate) use exported::{
 pub(crate) use file_page::{linked_page_summary, page_for_file};
 pub(crate) use forward::{
     forward_thread_pages, forward_unpasted_thread_pages, forwarded_note,
-    handle_read_http as handle_read_visual_page_http, has_page_blocks,
+    forwarded_thread_pages_key, handle_read_http as handle_read_visual_page_http, has_page_blocks,
     is_full_path_on_some_computer, note_forwarded_thread_pages, page_blocks, page_question_tags,
     read_forwarded_thread_pages, stored_page, with_forward_slashes_if_windows_path, ForwardPage,
     READ_VISUAL_PAGE_ENDPOINT,
@@ -121,6 +122,13 @@ pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,
     handle_store_http as handle_store_visual_page_thumbnail_http,
     READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT, STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT,
+};
+pub(crate) use user_actions::{
+    clear_stale_change_requests_for_session, handle_request_changes_http,
+    handle_undo_withdraw_http, handle_withdraw_http, hydrate_page_resource_entry,
+    is_request_changes_route, resume_pending_withdrawals, strip_page_action_envelopes,
+    submit_request_changes_http, REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT,
+    UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT, WITHDRAW_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};
 pub(crate) use videos::{is_video_route, serve_video as serve_page_video, MediaReport};

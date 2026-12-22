@@ -143,10 +143,132 @@ pub fn document_with(
             answers_below,
         )
     };
-    // A page its agent retired (`ghostex page retire`, server/src/visual_pages/retire.rs) reads
-    // Replaced, as one a newer `ghostex show` of the same file replaced does.
+    // Separate Replaced (with its newer version link), Withdrawn (user or agent retired without a
+    // replacement), and Updating (active "Ask for changes…") on chat page cards.
+    let index_view = state.session.resource_index.view();
+    let records = index_view.records();
+    let retired_set: std::collections::HashSet<String> = state
+        .session
+        .retired_page_ids
+        .iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
+    let find_replacement_ref = |page_id: &str| -> Option<Value> {
+        if let Some(rep) = index_view.replaced_by_page(page_id) {
+            let url = rep
+                .url
+                .clone()
+                .or_else(|| crate::questions::open_questions::page_url(state, &rep.id))
+                .or_else(|| {
+                    index_view
+                        .page_by_id_ignore_ascii_case(&rep.id)
+                        .and_then(|e| e.url.clone())
+                });
+            let mut out = serde_json::json!({ "id": rep.id, "title": rep.title });
+            if let Some(url) = url {
+                out["url"] = serde_json::json!(url);
+            }
+            return Some(out);
+        }
+        // Fallback: same-source newer unretired page in resource_index.
+        let source = index_view
+            .page_by_id_ignore_ascii_case(page_id)
+            .and_then(|e| e.source.as_deref())
+            .filter(|s| !s.trim().is_empty())?;
+        let newest = records
+            .iter()
+            .filter(|e| {
+                e.kind == "page"
+                    && !e.id.eq_ignore_ascii_case(page_id)
+                    && e.source.as_deref() == Some(source)
+                    && !retired_set.contains(&e.id.to_ascii_lowercase())
+            })
+            .max_by_key(|e| e.at_ms.unwrap_or(0))?;
+        let url = crate::questions::open_questions::page_url(state, &newest.id)
+            .or_else(|| newest.url.clone());
+        let mut out = serde_json::json!({ "id": newest.id, "title": newest.title });
+        if let Some(url) = url {
+            out["url"] = serde_json::json!(url);
+        }
+        Some(out)
+    };
+    // Attach `replacedBy` onto any same-file replaced entry already derived from askers.
+    let existing_replaced_ids: Vec<String> = into
+        .withdrawn_pages
+        .iter()
+        .filter(|(_, entry)| entry.replaced && entry.replaced_by.is_none())
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in existing_replaced_ids {
+        if let Some(rep) = find_replacement_ref(&id) {
+            if let Some(entry) = into.withdrawn_pages.get_mut(&id) {
+                entry.replaced_by = Some(rep);
+            }
+        }
+    }
     for id in &state.session.retired_page_ids {
-        into.withdrawn_pages.entry(id.clone()).or_default().replaced = true;
+        let entry = into.withdrawn_pages.entry(id.clone()).or_default();
+        if index_view.is_withdrawn_by_user(id) {
+            entry.withdrawn_by_user = true;
+            entry.replaced = false;
+        } else if let Some(rep) = find_replacement_ref(id) {
+            entry.replaced = true;
+            entry.replaced_by = Some(rep);
+        } else if !entry.replaced {
+            entry.retired = true;
+        }
+    }
+    for (lower, pending) in &state.extras.panels.pending_page_withdrawals {
+        let key = into
+            .withdrawn_pages
+            .keys()
+            .find(|k| k.eq_ignore_ascii_case(lower))
+            .cloned()
+            .unwrap_or_else(|| pending.id.clone());
+        let entry = into.withdrawn_pages.entry(key).or_default();
+        entry.withdrawn_by_user = true;
+        entry.replaced = false;
+        entry.updating = false;
+    }
+    for &idx in index_view.updating_page_indices() {
+        let rec = &records[idx];
+        if state
+            .extras
+            .panels
+            .pending_page_withdrawals
+            .contains_key(&rec.id.to_ascii_lowercase())
+        {
+            continue;
+        }
+        if let Some(upd) = &rec.updating {
+            let entry = into.withdrawn_pages.entry(rec.id.clone()).or_default();
+            if !entry.replaced && !entry.withdrawn_by_user && !entry.retired {
+                entry.updating = true;
+                entry.updating_target = if upd.target_state == "waiting_computer" {
+                    upd.computer_name.clone().or_else(|| {
+                        (!upd.target_title.is_empty()).then(|| upd.target_title.clone())
+                    })
+                } else {
+                    (!upd.target_title.is_empty()).then(|| upd.target_title.clone())
+                };
+            }
+        }
+    }
+    for (lower, pending) in &state.extras.panels.pending_page_updates {
+        if state
+            .extras
+            .panels
+            .pending_page_withdrawals
+            .contains_key(lower)
+        {
+            continue;
+        }
+        let entry = into.withdrawn_pages.entry(pending.id.clone()).or_default();
+        if !entry.replaced && !entry.withdrawn_by_user && !entry.retired {
+            entry.updating = true;
+            entry.updating_target =
+                (!pending.target_title.is_empty()).then(|| pending.target_title.clone());
+        }
     }
     into.deferred_work = crate::document::Shared(std::sync::Arc::clone(&view.deferred_work));
     into.workflow_cards = crate::transcript::workflow_card::workflow_cards(state, context).0;

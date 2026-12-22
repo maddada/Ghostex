@@ -394,7 +394,7 @@ function Invoke-Login {
     Test-Totp
     Import-DesktopAutomation
 
-    # The ARM64 runner image (windows-11-vs2026-arm) starts with Windows'
+    # The ARM64 runner image (windows-11-arm) starts with Windows'
     # first-run "Choose privacy settings for your device" screen covering the
     # desktop and holding the focus (process WWAHost): in test run 42722612240
     # the login was typed into it, and Tab x7 + Enter (certum-cloud-code-sign's

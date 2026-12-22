@@ -411,3 +411,27 @@ fn global_command_save_needs_no_project() {
     assert!(mutation.updates.is_empty());
     assert!(mutation.global_command_update.is_some());
 }
+
+#[test]
+fn shared_permission_retry_keeps_other_changes_but_rejects_a_new_mode_for_the_same_agent() {
+    let original = [json!({
+        "projectId": "P1abc",
+        "customAgents": [
+            {"agentId": "codex", "command": "codex", "name": "Codex", "icon": "codex"},
+            {"agentId": "antigravity", "command": "agy", "name": "Antigravity", "icon": "antigravity-cli"}
+        ]
+    })];
+    let request = json!({
+        "target": "agent", "operation": "save", "agentId": "codex", "name": "Codex",
+        "command": "codex", "icon": "codex", "acceptAllMode": "disabled"
+    });
+    let params = request.as_object().unwrap();
+    let mut current = original.clone();
+    current[0]["isPinned"] = json!(true);
+    current[0]["customAgents"][1]["acceptAllMode"] = json!("enabled");
+    assert!(super::can_retry_agent_mutation(&original, &current, params));
+    current[0]["customAgents"][0]["acceptAllMode"] = json!("enabled");
+    assert!(!super::can_retry_agent_mutation(
+        &original, &current, params
+    ));
+}

@@ -95,6 +95,18 @@ pub(crate) fn search_previous_sessions_with_chat_matches(
     chat_matches: &[Value],
     hidden: &dyn Fn(&Value) -> bool,
 ) -> Result<Value, DomainStateError> {
+    let families = SessionForkFamilies::build(&sessions);
+    search_previous_with_families(projects, sessions, params, chat_matches, hidden, &families)
+}
+
+pub(crate) fn search_previous_with_families(
+    projects: &[Value],
+    sessions: Vec<Value>,
+    params: &Map<String, Value>,
+    chat_matches: &[Value],
+    hidden: &dyn Fn(&Value) -> bool,
+    families: &SessionForkFamilies,
+) -> Result<Value, DomainStateError> {
     let chat_match_of = |session: &Value| -> Option<&Value> {
         let project_id = session.get("projectId").and_then(Value::as_str)?;
         let session_id = session.get("sessionId").and_then(Value::as_str)?;
@@ -121,7 +133,6 @@ pub(crate) fn search_previous_sessions_with_chat_matches(
     surface would otherwise never look at, and the ancestor would stay listed
     beside its own continuation forever.
     */
-    let families = SessionForkFamilies::build(&sessions);
     let projects_by_id = search_projects_by_id(projects);
     let mut candidates = sessions
         .into_iter()

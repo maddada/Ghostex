@@ -134,6 +134,7 @@ impl ChatStreams {
                     followers: Followers::new(),
                     catalog_revision: None,
                     socket: None,
+                    handlers: None,
                     open: false,
                     retry: None,
                     attempts: 0,
@@ -152,6 +153,8 @@ impl Drop for ChatStreams {
     }
 }
 
+type Handler = Closure<dyn FnMut()>;
+type SocketHandlers = (Handler, Closure<dyn FnMut(MessageEvent)>, Handler, Handler);
 struct Machine {
     machine_id: String,
     sink: InboundSink,
@@ -159,6 +162,7 @@ struct Machine {
     followers: Followers,
     catalog_revision: Option<String>,
     socket: Option<WebSocket>,
+    handlers: Option<SocketHandlers>,
     open: bool,
     /// The pending reconnect's `setTimeout` handle.
     retry: Option<i32>,
@@ -191,6 +195,7 @@ impl Machine {
             socket.set_onerror(None);
             let _ = socket.close();
         }
+        self.handlers = None;
     }
 }
 
@@ -221,9 +226,8 @@ fn connect(machine: &Rc<RefCell<Machine>>) {
         return;
     };
     let weak = Rc::downgrade(machine);
-    // The handlers are leaked on purpose: a socket's handler may be running when the machine
-    // replaces the socket, and dropping a closure while it runs is an error in wasm-bindgen. A
-    // replaced socket's handlers are detached in `disconnect` and ignore a stale generation.
+    // Retain the callbacks for the socket lifetime. The old generation
+    // is detached before dropping its Rust callbacks.
     let on_open = Closure::<dyn FnMut()>::new({
         let weak = weak.clone();
         move || {
@@ -246,7 +250,6 @@ fn connect(machine: &Rc<RefCell<Machine>>) {
         }
     });
     socket.set_onopen(Some(on_open.as_ref().unchecked_ref()));
-    on_open.forget();
     let on_message = Closure::<dyn FnMut(MessageEvent)>::new({
         let weak = weak.clone();
         move |event: MessageEvent| {
@@ -278,7 +281,6 @@ fn connect(machine: &Rc<RefCell<Machine>>) {
         }
     });
     socket.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
-    on_message.forget();
     let on_close = Closure::<dyn FnMut()>::new({
         let weak = weak.clone();
         move || {
@@ -294,7 +296,6 @@ fn connect(machine: &Rc<RefCell<Machine>>) {
         }
     });
     socket.set_onclose(Some(on_close.as_ref().unchecked_ref()));
-    on_close.forget();
     let on_error = Closure::<dyn FnMut()>::new(move || {
         if let Some(machine) = current(&weak, generation) {
             if let Some(socket) = &machine.borrow().socket {
@@ -303,7 +304,7 @@ fn connect(machine: &Rc<RefCell<Machine>>) {
         }
     });
     socket.set_onerror(Some(on_error.as_ref().unchecked_ref()));
-    on_error.forget();
+    state.handlers = Some((on_open, on_message, on_close, on_error));
     state.socket = Some(socket);
 }
 

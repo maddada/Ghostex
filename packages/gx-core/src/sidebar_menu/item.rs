@@ -81,6 +81,9 @@ pub struct MenuItem {
     /// The row asks "Are you sure?" in its own place before it runs (crate::confirm_in_place).
     pub confirm: bool,
     pub separator: bool,
+    /// Snooze's Custom…: the renderer shows its picker in the panel and runs `command` with the end
+    /// picked there (gx-protocol `snooze::with_custom_end`).
+    pub custom: bool,
     /// `presentation: 'page'`: the submenu replaces the panel rather than opening beside it.
     pub page: bool,
     /// `presentation: 'beside'`: the submenu opens beside the menu, level with this row, where
@@ -240,6 +243,7 @@ impl MenuItem {
         flag("danger", self.danger);
         flag("confirm", self.confirm);
         flag("separator", self.separator);
+        flag("custom", self.custom);
         flag("primary", self.primary);
         flag("badge", self.badge);
         flag("startsSession", self.starts_session);

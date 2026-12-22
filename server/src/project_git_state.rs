@@ -90,10 +90,27 @@ fn requested_project(
     })?;
     Ok(
         DomainRepository::new(&db, state.metadata.server_id.as_str())
-            .get_project(&project_id)?
+            .get_project_without_session_history(&project_id)?
             .into_iter()
             .collect(),
     )
+}
+
+pub(crate) fn operation_projects(
+    state: &AppState,
+    params: &Map<String, Value>,
+    endpoint: &str,
+) -> Result<Vec<Value>, DomainStateError> {
+    // Setup may name a second project. Path-only callers still need the full scope check.
+    if endpoint != "/api/runProjectSetupCommand"
+        && params
+            .get("projectId")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.trim().is_empty())
+    {
+        return requested_project(state, params);
+    }
+    list_projects(state)
 }
 
 pub(crate) fn list_projects(state: &AppState) -> Result<Vec<Value>, DomainStateError> {
@@ -101,7 +118,8 @@ pub(crate) fn list_projects(state: &AppState) -> Result<Vec<Value>, DomainStateE
         code: "internalError",
         message: format!("SQLite gxserver state error: {error}"),
     })?;
-    DomainRepository::new(&db, state.metadata.server_id.as_str()).list_projects()
+    DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .list_projects_without_session_history()
 }
 
 /// One typed operation against `project_id`.

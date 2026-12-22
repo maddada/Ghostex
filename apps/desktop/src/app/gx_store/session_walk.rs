@@ -98,7 +98,7 @@ fn unified_rendered_rows<'a>(
         unified_shelf_open(saved, shelf, &unified_shelf_key(shelf, repo))
     };
     if shelf_open(UnifiedShelf::Drafts, None) {
-        for card in &unified.drafts {
+        for card in unified.drafts.iter() {
             push(card, &mut rows);
         }
     }
@@ -106,12 +106,12 @@ fn unified_rendered_rows<'a>(
         if saved.folded_groups.contains(&group.repo_key) {
             continue;
         }
-        for card in &group.cards {
+        for card in group.cards.iter() {
             push(card, &mut rows);
         }
         for shelf in &group.shelves {
             if shelf_open(shelf.shelf, Some(&group.repo_key)) {
-                for card in &shelf.cards {
+                for card in shelf.cards.iter() {
                     push(card, &mut rows);
                 }
             }
@@ -120,7 +120,7 @@ fn unified_rendered_rows<'a>(
     // Group sessions by tags: Pinned's shelf, the groups (whose headings never fold), the unheaded
     // cards.
     if shelf_open(UnifiedShelf::Pinned, None) {
-        for card in &unified.pinned {
+        for card in unified.pinned.iter() {
             push(card, &mut rows);
         }
     }
@@ -128,16 +128,16 @@ fn unified_rendered_rows<'a>(
         .status_groups
         .iter()
         .flat_map(|group| group.all_cards())
-        .chain(&unified.ungrouped)
+        .chain(unified.ungrouped.iter())
     {
         push(card, &mut rows);
     }
-    for card in &unified.list {
+    for card in unified.list.iter() {
         push(card, &mut rows);
     }
     for shelf in &unified.shelves {
         if shelf_open(shelf.shelf, None) {
-            for card in &shelf.cards {
+            for card in shelf.cards.iter() {
                 push(card, &mut rows);
             }
         }

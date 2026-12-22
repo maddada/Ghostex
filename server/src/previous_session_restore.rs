@@ -180,6 +180,7 @@ pub fn restore_previous_session_with_db(
         json!({
             "includeActive": false,
             "includePrevious": true,
+            "exactSession": true,
             "limit": 20,
             "projectId": project_id,
             "query": session_id,

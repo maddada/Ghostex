@@ -108,7 +108,14 @@ impl GhostexGpuiApp {
             hud: store
                 .runtime_facts
                 .hud()
-                .map(|hud| hud.as_ref().clone())
+                .map(|hud| {
+                    serde_json::json!({
+                        "settings":hud["settings"],
+                        "commands":hud["commands"],
+                        "activeProjectId":hud["activeProjectId"],
+                        "activeProjectSpaceRefs":hud["activeProjectSpaceRefs"],
+                    })
+                })
                 .unwrap_or(Value::Null),
             groups,
             command_run_states,

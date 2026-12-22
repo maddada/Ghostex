@@ -2322,3 +2322,21 @@ pub(crate) fn get_uuid_from_text(value: &str) -> Option<String> {
     }
     None
 }
+
+#[cfg(test)]
+mod model_follow_resume_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A resumed conversation keeps the model it ran, even when a newer version of its family is
+    /// listed (agent_model_follow.rs moves only new starts from a saved pick).
+    #[test]
+    fn a_resumed_chat_keeps_its_older_model() {
+        let session = json!({ "projectId": "P1", "sessionId": "S1", "runtimeSettings": {} });
+        let command = "claude --model claude-opus-5-5 --effort high".to_string();
+        assert_eq!(
+            with_resume_model_pin(Some("claude"), &json!({}), &session, command.clone(), false),
+            command
+        );
+    }
+}

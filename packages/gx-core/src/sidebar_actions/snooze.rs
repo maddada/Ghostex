@@ -1,18 +1,11 @@
 //! Snooze and unsnooze: the wake time, the call, and the sleep that follows an accepted snooze.
 //!
-//! CDXC:Sessions 2026-09-20 WHY:
-//! This is the only sidebar action whose answer depends on the CLOCK, and it depends on it twice:
-//! on the instant (`Date.now()`) and on the local calendar, because "Tomorrow" and "Next week"
-//! mean 09:00 local time on a later day and not a fixed offset. The crate reads neither, so the
-//! host hands both over as data in [`SnoozeClock`], including the local UTC offset that will be in
-//! force AT each candidate morning. That last part is what makes the port exact rather than nearly
-//! right: JavaScript's `setHours(9, 0, 0, 0)` converts the target local time with the offset of
-//! the TARGET day, so a snooze set the evening before a daylight-saving change and built with
-//! today's offset would wake an hour early or an hour late.
+//! The one sidebar action whose answer depends on the clock; the host hands the instant over
+//! (`now_ms`) because this crate reads none.
 //!
 //! Three separate payloads live here because they are one feature:
 //!
-//! - `sessionAction: snooze` is the MENU row. It calls nothing: it resolves the preset to an
+//! - `sessionAction: snooze` is the MENU row. It calls nothing: it resolves the length to an
 //!   absolute wake time and posts up to two ordinary commands, the tag first and the snooze
 //!   second, exactly as `runNativeSessionAction` does.
 //! - `snoozeSession` is the call, `/api/snoozeSession`, and an accepted one is followed by an
@@ -31,6 +24,7 @@
 //! `tooling/gx-core/sidebar-page-frozen/session-actions.ts`) and `snoozeSession` /
 //! `runSessionLifecycleCommand` in the deleted `gxserver-runtime/sessions-and-focus.ts`.
 
+use ghostex_gx_protocol::snooze::SnoozeFor;
 use serde_json::{json, Map, Value};
 
 use crate::keys::SessionKey;
@@ -42,87 +36,9 @@ use super::resolve::{drawn_row, text_field};
 
 const HOUR_MS: i64 = 60 * 60 * 1_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
-/// `MORNING_WAKE_HOUR`.
-const MORNING_WAKE_HOUR_MS: i64 = 9 * HOUR_MS;
-
-/// `SESSION_SNOOZE_PRESETS`, in the order the submenu offers them.
-pub const SESSION_SNOOZE_PRESETS: [&str; 4] = ["oneHour", "threeHours", "tomorrow", "nextWeek"];
-
 /// The description every lifecycle-command failure toast carries, on either machine.
 pub(super) const LIFECYCLE_FAILURE_DESCRIPTION: &str =
     "Ghostex couldn't change it. The agent may be busy or waiting for your answer; try again when it's idle.";
-
-/// The clock facts the wake-time rule needs, read by the host because this crate reads no clock
-/// and knows no time zone.
-///
-/// `morning_offset_ms[d]` is the local UTC offset in force at 09:00 local time `d` local days from
-/// today, which is the offset JavaScript's `setHours` would use for that target. Index 0 is today
-/// and is never read by the presets below; the two that need one read 1 (Tomorrow) through 7 (Next
-/// week when today is a Monday).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SnoozeClock {
-    /// `Date.now()`.
-    pub now_ms: i64,
-    /// `-new Date().getTimezoneOffset() * 60_000`: the local offset at `now_ms`, which is what
-    /// decides today's local date and today's local weekday.
-    pub offset_ms: i64,
-    pub morning_offset_ms: [i64; 8],
-}
-
-impl SnoozeClock {
-    /// A clock in a zone with one fixed offset, which is every zone without daylight saving.
-    pub fn fixed(now_ms: i64, offset_ms: i64) -> Self {
-        Self {
-            now_ms,
-            offset_ms,
-            morning_offset_ms: [offset_ms; 8],
-        }
-    }
-
-    /// Today's local date, as days since 1970-01-01. `new Date().getDate()` reads the same thing
-    /// through the offset in force now.
-    fn local_day(&self) -> i64 {
-        self.now_ms
-            .saturating_add(self.offset_ms)
-            .div_euclid(DAY_MS)
-    }
-
-    /// `new Date().getDay()`: 0 is Sunday. 1970-01-01 was a Thursday.
-    fn local_weekday(&self) -> i64 {
-        (self.local_day() + 4).rem_euclid(7)
-    }
-
-    /// `atMorning(date)` for a date `days` local days from today.
-    fn local_morning_ms(&self, days: i64) -> i64 {
-        let offset = self
-            .morning_offset_ms
-            .get(days.clamp(0, 7) as usize)
-            .copied()
-            .unwrap_or(self.offset_ms);
-        (self.local_day() + days) * DAY_MS + MORNING_WAKE_HOUR_MS - offset
-    }
-}
-
-/// `resolveSessionSnoozeWakeTime`, as an instant.
-///
-/// `None` is a preset this rule has no case for. JavaScript's `switch` has none either and returns
-/// `undefined`, on which `.toISOString()` throws, so the payload is refused rather than answered.
-pub fn snooze_wake_ms(preset: &str, clock: &SnoozeClock) -> Option<i64> {
-    match preset {
-        "oneHour" => Some(clock.now_ms.saturating_add(HOUR_MS)),
-        "threeHours" => Some(clock.now_ms.saturating_add(3 * HOUR_MS)),
-        "tomorrow" => Some(clock.local_morning_ms(1)),
-        // `(8 - day) % 7 || 7`: the next Monday, and a full week when today is one.
-        "nextWeek" => {
-            let days = match (8 - clock.local_weekday()) % 7 {
-                0 => 7,
-                days => days,
-            };
-            Some(clock.local_morning_ms(days))
-        }
-        _ => None,
-    }
-}
 
 /// `Date.prototype.toISOString`: `YYYY-MM-DDTHH:mm:ss.sssZ`, and the six-digit expanded year form
 /// for a year outside 0000..=9999, which is what the daemon is handed.
@@ -148,7 +64,7 @@ pub fn iso_string_from_ms(ms: i64) -> String {
 
 /// What a `sessionAction: snooze` posts, in order.
 ///
-/// An empty list is a real answer: the row is drawn, the command names neither a tag nor a preset,
+/// An empty list is a real answer: the row is drawn, the command names neither a tag nor a length,
 /// and doing nothing is what `runNativeSessionAction` does with it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SnoozeAction {
@@ -167,17 +83,12 @@ impl SnoozeAction {
 /// (`sidebarStore.getState().sessionsById`), and a row that is not there stops the whole action
 /// before the switch.
 ///
-/// Refused, with the reason at each refusal:
-///
-/// - a `sessionAction` that is not `snooze` belongs to `modals.rs` (rename, note) or to the old
-///   runtime (`firstMessage`, `delayedSend`), each already refused there with its own reason;
-/// - a preset this rule has no case for, because JavaScript throws a `TypeError` inside
-///   `.toISOString()` on it rather than posting anything, and no menu can build one: reproducing a
-///   throw is not a behaviour worth porting, so the payload stays the old runtime's.
+/// Refused: a `sessionAction` that is not `snooze` (`modals.rs`), and a length that has passed or
+/// is out of range (gx-protocol snooze.rs), which no menu can build.
 pub fn plan_snooze_action(
     view: &SidebarView,
     message: &Value,
-    clock: &SnoozeClock,
+    now_ms: i64,
 ) -> Option<SnoozeAction> {
     if text_field(message, "type")? != "sessionAction" || text_field(message, "action")? != "snooze"
     {
@@ -195,9 +106,8 @@ pub fn plan_snooze_action(
             "sessionTag": session_tag,
         }));
     }
-    // `if (command.preset)`: an empty string is falsy and posts nothing.
-    if let Some(preset) = text_field(message, "preset").filter(|preset| !preset.is_empty()) {
-        let wake_ms = snooze_wake_ms(preset, clock)?;
+    if let Some(length) = message.as_object().and_then(SnoozeFor::from_params) {
+        let wake_ms = length.ends_at(now_ms).ok()?;
         messages.push(json!({
             "type": "snoozeSession",
             "sessionId": sidebar_session_id,
@@ -382,3 +292,15 @@ pub fn owns_snooze_action(command: &Value) -> bool {
 
 /// Every message type the two calls answer, for a host that wants to count a decline by name.
 pub const SNOOZE_MESSAGE_TYPES: [&str; 2] = ["snoozeSession", "unsnoozeSession"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ghostex_gx_protocol::snooze::{INDEFINITE_ISO, INDEFINITE_MS};
+
+    /// The end a session snoozed with no end is sent and stored with, on every side.
+    #[test]
+    fn the_indefinite_end_is_written_the_same_everywhere() {
+        assert_eq!(iso_string_from_ms(INDEFINITE_MS), INDEFINITE_ISO);
+    }
+}

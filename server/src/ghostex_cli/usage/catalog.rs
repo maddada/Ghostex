@@ -69,7 +69,7 @@ Examples:
   ghostex read-session-chat <session> --grep \"rust only\" --role user --before 0 --after 1 --format text
 
 <session> is a title, session id, global ref (S…:P…:G…), zmx name, agent session id, or the
-Session ID or Routing ID from the sidebar's Copy Details. Sleeping sessions read without waking.
+Session ID or Routing ID from the sidebar's Copy > Ghostex Details. Sleeping sessions read without waking.
 
 Whole-thread reader (any of these flags switches to it):
   --all                 Walk the thread back to its first turn. Older turns come as prompt plus
@@ -323,7 +323,7 @@ pub fn usage() -> String {
             "Create a cached, readable token-budgeted copy of a local screenshot or image (plus OCR text, source guess, and token estimate) so a coordinator or agent can inspect and route without reading full-Retina pixels",
         ),
         format_help_command(
-            "secret request --label text --reason text [--placeholder text] [--timeout-minutes N]",
+            "secret request --label text --reason text [--placeholder text] [--timeout-minutes N] [--ask-again]",
             "Ask the user for a password, API key or token through a private card in this session's chat, and wait for the answer. The value never enters the chat or your context: when saved, the result names an owner-only file (kept as long as the user picked on the card: no expiry, 1 week or 1 month) to read inside the command that needs it. Use it instead of asking for a secret in chat, and for a sudo password",
         ),
         format_help_command(
@@ -607,7 +607,7 @@ pub fn usage() -> String {
         format_help_command("toggle-agent-prompt-favorite --key <key> [--favorite true|false] --json", "Star or unstar a prompt; shares gx f's favorites file"),
         format_help_command("resolve-agent-prompt-launch --key <key> [--action resume|fork] [--fork-agent id] --json", "Resolve whether opening a prompt focuses a live session or runs a command"),
         format_help_command("read-session-chat <selector> [--subagent name-or-id] [--limit n] [--before-offset n] [--history-mode turns|detail] [--preserve-newest] [--wait-ms n --fingerprint f] --json", "Read a session or subagent transcript; --wait-ms long-polls the main chat; without --before-offset, --history-mode turns starts at the newest turn"),
-        format_help_command("read-session-chat <selector> --all|--grep <text> [--role user,assistant] [--context n] [--before n] [--after n] [--since date] [--until date] [--last n] [--history-mode detail] [--format text|json]", "Read a whole thread in one call: --all walks it to the first turn, --grep searches it (a|b for either word), --context keeps rows around each match, --since/--until/--last trim it, --format text prints a readable conversation; read-session-chat --help has examples. <selector> can be a title, session id, global ref, zmx name, agent session id, or Copy Details' Session ID or Routing ID"),
+        format_help_command("read-session-chat <selector> --all|--grep <text> [--role user,assistant] [--context n] [--before n] [--after n] [--since date] [--until date] [--last n] [--history-mode detail] [--format text|json]", "Read a whole thread in one call: --all walks it to the first turn, --grep searches it (a|b for either word), --context keeps rows around each match, --since/--until/--last trim it, --format text prints a readable conversation; read-session-chat --help has examples. <selector> can be a title, session id, global ref, zmx name, agent session id, or Copy > Ghostex Details' Session ID or Routing ID"),
         format_help_command("move-session-to-project <selector> --to <project> --json", "Move a chat from No project into one of your projects (id, name or folder): Claude and Codex resume there with their history under a new ref, other agents start a new chat there that points at the old conversation"),
         format_help_command("bring-back-fork <selector> [--json]", "Send a forked session's new turns back into its parent conversation, waking a stopped parent first"),
         format_help_command("switch-draft-agent <selector> --agent-id <id> --json", "Switch an unprompted draft session to another project agent"),
@@ -854,7 +854,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "agents guide",
-            "How to work with other agents: habits, Copy Details, other computers, stuck sessions, reading a thread, renaming",
+            "How to work with other agents: habits, Copy > Ghostex Details, other computers, stuck sessions, reading a thread, renaming",
         ),
         format_help_command(
             "agents switch-account <session-ref> --account <number|email> [--force] [--json]",

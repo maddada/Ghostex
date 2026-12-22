@@ -30,6 +30,7 @@ pub(crate) mod open_timing;
 mod page;
 mod page_submit;
 mod question_steps;
+mod snooze_popover;
 mod source;
 
 pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT, warm_page_glass_picture};
@@ -185,6 +186,10 @@ pub(crate) struct GpuiVisualPageModalWindow {
     owner_chat: Option<PageOwnerChat>,
     /// gxserver says a question on the page has no answer yet (`source.rs`).
     questions_left: bool,
+    /// gxserver says the user can ask the agent for changes to this page (`source.rs`).
+    can_ask_for_changes: bool,
+    /// gxserver says the user can withdraw this page (`source.rs`).
+    can_withdraw: bool,
     /// Whether gxserver last said the page was answered (`answered`, from 2026-11-26 on), so a
     /// hidden page answered on another device closes (`source.rs` `note_answered`).
     page_answered: Option<bool>,
@@ -232,6 +237,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     refreshing: bool,
     /// The open ⋯ menu (`more_menu.rs`), and where its button was last drawn.
     more_menu: Option<more_menu::OpenMoreMenu>,
+    /// The Snooze lengths' Custom… picker (`snooze_popover.rs`).
+    snooze_popover: Option<gpui::AnyWindowHandle>,
     more_button: Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The project and session that published the page, as gxserver names them
     /// (`readVisualPageSource`, `source.rs`), for the menu's Snooze.
@@ -385,6 +392,8 @@ impl GpuiVisualPageModalWindow {
             key,
             owner_chat,
             questions_left: false,
+            can_ask_for_changes: false,
+            can_withdraw: false,
             page_answered: None,
             question_counts: None,
             hidden: false,
@@ -409,6 +418,7 @@ impl GpuiVisualPageModalWindow {
             remote,
             source_changed: false,
             more_menu: None,
+            snooze_popover: None,
             page_session: None,
             page_starred: None,
             page_created_ms: None,
@@ -899,7 +909,7 @@ impl GpuiVisualPageModalWindow {
     /// A click away hides the window (CDXC:SessionChat 2026-11-11 DECISION above), unless the Keep
     /// open pin is on (`keep_open`).
     fn click_away(&mut self, cx: &mut Context<Self>) {
-        if !self.hidden && !self.keep_open {
+        if !self.hidden && !self.keep_open && self.snooze_popover.is_none() {
             (self.host)(VisualPageModalCommand::Hide, cx);
         }
     }
@@ -1639,9 +1649,10 @@ impl ModalCornerClose for GpuiVisualPageModalWindow {
         false
     }
 
-    /// The Keep open pin leaves the window up on a click in Ghostex (`keep_open`).
+    /// The Keep open pin leaves the window up on a click in Ghostex (`keep_open`), and so does the
+    /// Custom… picker, a window of its own that takes the keyboard from this one.
     fn keeps_open_on_click_away(&self, _window: &Window, _cx: &App) -> bool {
-        self.keep_open
+        self.keep_open || self.snooze_popover.is_some()
     }
 }
 

@@ -228,16 +228,6 @@ pub(super) async fn route_chat_http(
             )
             .await
         }
-        "/api/setSessionClaudeChrome" => {
-            crate::session_chat_chrome_switch::handle_set_session_claude_chrome_http(
-                &state,
-                &caller,
-                endpoint.path,
-                request_id,
-                &body_json,
-            )
-            .await
-        }
         "/api/restartSessionInMode" => {
             crate::session_chat_mode_restart::handle_restart_session_in_mode_http(
                 &state,
@@ -1071,6 +1061,28 @@ pub(super) async fn route_chat_http(
             crate::visual_pages::handle_retire_visual_pages_http(
                 &state,
                 &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::visual_pages::WITHDRAW_VISUAL_PAGE_ENDPOINT => {
+            crate::visual_pages::handle_withdraw_http(&state, endpoint.path, request_id, &body_json)
+                .await
+        }
+        crate::visual_pages::UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT => {
+            crate::visual_pages::handle_undo_withdraw_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::visual_pages::REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT => {
+            crate::visual_pages::handle_request_changes_http(
+                &state,
                 endpoint.path,
                 request_id,
                 &body_json,

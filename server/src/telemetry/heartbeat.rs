@@ -200,7 +200,7 @@ pub struct DomainCounts {
 
 pub fn collect_domain_counts(repository: &DomainRepository<'_>) -> DomainCounts {
     let project_count = repository
-        .with_projects(|projects| {
+        .with_project_metadata(|projects| {
             projects
                 .iter()
                 .filter(|project| crate::presentation::should_include_presentation_project(project))

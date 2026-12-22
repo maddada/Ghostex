@@ -1145,9 +1145,9 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// "Snooze", beside Skip all while the form is open: the dock's lengths (1 hour, 6 hours, 24
-    /// hours, 1 week) in the chat's dropdown; picking one puts the form off For later until then, when
-    /// gxserver brings it back by itself (gx-chat-core questions/later.rs `snooze`). The agent is
+    /// "Snooze", beside Skip all while the form is open: the app's Snooze lengths
+    /// (gx-protocol snooze.rs) in the chat's dropdown; picking one puts the form off For later until then, when
+    /// gxserver brings it back by itself (gx-chat-core questions/later.rs `snooze_at`). The agent is
     /// told nothing.
     ///
     /// CDXC:SessionChat 2026-11-13 DECISION:
@@ -1162,12 +1162,10 @@ impl NativeChatView {
         if !enabled {
             return div().into_any_element();
         }
-        let rows = [(1, "1 hour"), (6, "6 hours"), (24, "24 hours"), (168, "1 week")]
-            .into_iter()
-            .map(|(hours, label)| {
-                json!({"label": label, "command": {"type": "snoozeQuestion", "id": id, "hours": hours}})
-            })
-            .collect();
+        let rows = super::option_menu::snooze_rows(
+            &ghostex_gx_protocol::snooze::menu_rows(&json!({"type": "snoozeQuestion", "id": id})),
+            None,
+        );
         self.ask_soft_menu_button(
             SharedString::from(format!("question-form-snooze:{id}")),
             "Snooze".to_string(),

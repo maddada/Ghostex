@@ -1201,6 +1201,10 @@ pub struct DelayedSendView {
 pub struct SessionTiming {
     pub created_at: Option<String>,
     pub created_ms: Option<i64>,
+    /// When gxserver lifted the row to the top of the Manual order on its first message
+    /// (`sidebarOrderAt`); the Manual order's tie-break among rows at the same `sidebarOrder`, with
+    /// `created_ms` standing in when absent.
+    pub sidebar_order_at_ms: Option<i64>,
     pub last_interaction_ms: Option<i64>,
     pub working_started_ms: Option<i64>,
     pub snoozed_until_ms: Option<i64>,

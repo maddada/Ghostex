@@ -86,14 +86,9 @@ impl NativeChatView {
                         "label": text(&snooze_all, "heading"),
                         "heading": true,
                     })];
-                    choices.extend(snooze_all["choices"].as_array().into_iter().flatten().map(
-                        |choice| {
-                            json!({
-                                "label": text(choice, "label"),
-                                "iconPath": "modals/settings/moon.svg",
-                                "command": choice["command"],
-                            })
-                        },
+                    choices.extend(super::option_menu::snooze_rows(
+                        &snooze_all["choices"],
+                        Some("modals/settings/moon.svg"),
                     ));
                     rows.push(json!({
                         "label": text(&snooze_all, "label"),

@@ -501,10 +501,16 @@ fn claude_rewind_prompt_text(message: &crate::session_chat::SessionChatMessage) 
 /// the tail page itself, because a page carries decoded messages without their
 /// parents, and the parent is precisely what a rewind is addressed by.
 fn read_claude_transcript_rows(path: &Path) -> std::io::Result<Vec<ClaudeTranscriptRow>> {
-    let contents = std::fs::read_to_string(path)?;
+    use std::io::BufRead;
+    let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
+    let mut line = String::new();
     let mut rows = Vec::new();
     let mut offset: u64 = 0;
-    for line in contents.split_inclusive('\n') {
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
         let line_offset = offset;
         offset += line.len() as u64;
         let trimmed = line.trim_end_matches(['\r', '\n']);
@@ -1372,12 +1378,15 @@ async fn rewind_session_chat(
         .and_then(Value::as_str)
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp_millis());
-    let rewind_target = resolve_rewind_target(
-        &transcript_path,
-        &message_id,
-        returned_row.as_deref(),
-        claude_started_ms,
-    )?;
+    let rewind_target = crate::server::blocking_section(|| {
+        resolve_rewind_target(
+            &transcript_path,
+            &message_id,
+            returned_row.as_deref(),
+            claude_started_ms,
+        )
+    })
+    .await?;
 
     let Some(_guard) = RewindInFlightGuard::claim(&target.project_id, &target.session_id) else {
         return Err(agent_busy(

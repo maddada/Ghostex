@@ -47,22 +47,6 @@ fn pages(state: &ChatState) -> Vec<&Value> {
         .collect()
 }
 
-fn count_words(pages: &[&Value]) -> String {
-    let count = pages.len();
-    let has_work = pages.iter().any(|p| text(p, "kind") == "work");
-    if has_work {
-        if count == 1 {
-            "1 item".to_string()
-        } else {
-            format!("{count} items")
-        }
-    } else if count == 1 {
-        "1 page".to_string()
-    } else {
-        format!("{count} pages")
-    }
-}
-
 fn command(op: &str, id: &str) -> Value {
     json!({ "type": "beingBuilt", "op": op, "id": id })
 }
@@ -210,22 +194,209 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
     })
 }
 
+/// Live pages currently in the "Updating" state after a user "Ask for changes…" request,
+/// shown under In progress on both coordinators and standalone chats (with Open still clickable).
+/// Returns `(entries, lowercased_raw_titles)` so `dock_value` can suppress duplicate coming-page
+/// rows for the same updating page.
+fn updating_page_entries(
+    state: &ChatState,
+    now_ms: i64,
+) -> (Vec<Value>, std::collections::HashSet<String>) {
+    let mut out = Vec::new();
+    let mut seen_lower = std::collections::BTreeSet::new();
+    let mut raw_titles = std::collections::HashSet::new();
+
+    let build_row = |id: &str,
+                     title: &str,
+                     note: &str,
+                     target_title: &str,
+                     target_state: &str,
+                     computer_name: Option<&str>,
+                     at_ms: i64,
+                     url: Option<String>|
+     -> Value {
+        let open_cmd = match url {
+            Some(url) => json!({
+                "type": "openResource",
+                "id": id,
+                "page": { "url": url, "title": title, "pageId": id },
+            }),
+            None => json!({ "type": "openResource", "id": id }),
+        };
+        let clean_note = crate::transcript::page_change::plain_text(note.trim());
+        let subtitle = if target_state == "waiting_computer" {
+            match computer_name {
+                Some(name) if !name.is_empty() => format!("Waiting for {name}"),
+                _ => "Waiting for computer to reconnect".to_string(),
+            }
+        } else if !clean_note.is_empty() {
+            clean_note
+        } else if !target_title.is_empty() {
+            target_title.to_string()
+        } else {
+            "Agent revising page".to_string()
+        };
+        let age = if at_ms > 0 {
+            short_age(now_ms, at_ms)
+        } else {
+            "now".to_string()
+        };
+        let asked = if at_ms > 0 {
+            age_words("requested", now_ms, at_ms)
+        } else {
+            String::new()
+        };
+        let age_tooltip = [target_title, asked.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" \u{b7} ");
+        json!({
+            "id": format!("updating-page:{id}"),
+            "kind": "page",
+            "pageId": id,
+            "itemRef": "",
+            "title": format!("Updating \u{b7} {title}"),
+            "tag": "Updating",
+            "ask": subtitle,
+            "state": "building",
+            "stateLabel": "Updating",
+            "stateIcon": "loader",
+            "stateShown": false,
+            "dot": "running",
+            "dotLabel": "Updating",
+            "open": open_cmd,
+            "thread": Value::Null,
+            "who": target_title,
+            "agent": Value::Null,
+            "byCoordinator": false,
+            "asked": asked,
+            "age": age,
+            "ageTooltip": age_tooltip,
+            "why": "",
+            "buttons": [],
+            "read": Value::Null,
+        })
+    };
+
+    // 1. Optimistic local pending updates first.
+    for (lower, pending) in &state.extras.panels.pending_page_updates {
+        if state
+            .extras
+            .panels
+            .pending_page_withdrawals
+            .contains_key(lower)
+        {
+            continue;
+        }
+        seen_lower.insert(lower.clone());
+        let trimmed = pending.title.trim().to_ascii_lowercase();
+        if !trimmed.is_empty() {
+            raw_titles.insert(trimmed);
+        }
+        let url = crate::questions::open_questions::page_url(state, &pending.id).or_else(|| {
+            state
+                .session
+                .resource_index
+                .view()
+                .page_by_id_ignore_ascii_case(&pending.id)
+                .and_then(|e| e.url.clone())
+        });
+        out.push(build_row(
+            &pending.id,
+            &pending.title,
+            &pending.note,
+            &pending.target_title,
+            &pending.target_state,
+            pending.computer_name.as_deref(),
+            pending.requested_at_ms,
+            url,
+        ));
+    }
+
+    // 2. Server-confirmed updating pages from resource_index.
+    let view = state.session.resource_index.view();
+    let records = view.records();
+    for &idx in view.updating_page_indices() {
+        let rec = &records[idx];
+        let lower = rec.id.to_ascii_lowercase();
+        if !seen_lower.insert(lower.clone())
+            || state
+                .extras
+                .panels
+                .pending_page_withdrawals
+                .contains_key(&lower)
+        {
+            continue;
+        }
+        let Some(upd) = &rec.updating else {
+            continue;
+        };
+        let trimmed = rec.title.trim().to_ascii_lowercase();
+        if !trimmed.is_empty() {
+            raw_titles.insert(trimmed);
+        }
+        let url =
+            crate::questions::open_questions::page_url(state, &rec.id).or_else(|| rec.url.clone());
+        out.push(build_row(
+            &rec.id,
+            &rec.title,
+            &upd.note,
+            &upd.target_title,
+            &upd.target_state,
+            upd.computer_name.as_deref(),
+            upd.requested_at_ms,
+            url,
+        ));
+    }
+    (out, raw_titles)
+}
+
 /// The dock's Being built row and the list it opens: `{label, count, countLabel, open, toggle,
 /// panel: {title, subtitle, close, entries}}`, `Null` when nothing is being built (or the server
 /// is older and sends no list).
 pub fn dock_value(state: &ChatState, context: &ChatContext) -> Value {
-    let pages = pages(state);
-    if pages.is_empty() {
+    let now_ms = context.now_millis();
+    let (updating_entries, updating_titles) = updating_page_entries(state, now_ms);
+    let pages: Vec<&Value> = pages(state)
+        .into_iter()
+        .filter(|p| {
+            if text(p, "kind") == "work" {
+                return true;
+            }
+            if text(p, "source") == "updating" && !updating_entries.is_empty() {
+                let norm = text(p, "title").trim().to_ascii_lowercase();
+                if updating_titles.contains(&norm) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+    if pages.is_empty() && updating_entries.is_empty() {
         return Value::Null;
     }
-    let now_ms = context.now_millis();
-    let count = pages.len();
-    let words = count_words(&pages);
+    let count = pages.len() + updating_entries.len();
+    let words = if pages.is_empty() {
+        if count == 1 {
+            "1 page".to_string()
+        } else {
+            format!("{count} pages")
+        }
+    } else if pages.iter().any(|p| text(p, "kind") == "work") {
+        if count == 1 {
+            "1 item".to_string()
+        } else {
+            format!("{count} items")
+        }
+    } else if count == 1 {
+        "1 page".to_string()
+    } else {
+        format!("{count} pages")
+    };
     let has_work = pages.iter().any(|p| text(p, "kind") == "work");
-    let entries: Vec<Value> = pages
-        .iter()
-        .map(|page| entry(state, page, now_ms))
-        .collect();
+    let mut entries: Vec<Value> = updating_entries;
+    entries.extend(pages.iter().map(|page| entry(state, page, now_ms)));
     let open = state.extras.panels.being_built.open;
     let reading = state
         .extras

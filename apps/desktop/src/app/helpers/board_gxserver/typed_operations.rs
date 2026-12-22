@@ -976,7 +976,7 @@ mod tests {
         ));
         assert!(gxserver_request_is_safe_to_repeat(
             "/api/listProjects",
-            &json!({})
+            &json!({"omitHistory":true})
         ));
         // The send ledger answers a repeated id from the first attempt.
         assert!(gxserver_request_is_safe_to_repeat(

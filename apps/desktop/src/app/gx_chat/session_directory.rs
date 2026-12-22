@@ -206,6 +206,7 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
             return;
         }
     }
+    drop(published);
     let built_from: Vec<(MachineId, i64, usize, String, bool, String)> = store
         .machines()
         .filter_map(|(machine, _)| {
@@ -285,6 +286,8 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
             });
         }
     }
+    let mut published = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+    let current = published.get_or_insert_with(Published::default);
     current.built_from = built_from;
     current.machines_by_server = machines_by_server;
     current.home_server = store

@@ -61,7 +61,8 @@ fn wal_path_for(database: &Path) -> std::path::PathBuf {
 /// [`VACUUM_MIN_FREE_PAGES`] and a quarter of the file, and checkpoints/truncates an oversized WAL.
 fn reclaim_free_pages_and_wal(connection: &Connection, database: &Path) -> bool {
     let should_vacuum = (|| -> rusqlite::Result<bool> {
-        let free_pages: i64 = connection.query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
+        let free_pages: i64 =
+            connection.query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
         let total_pages: i64 = connection.query_row("PRAGMA page_count", [], |row| row.get(0))?;
         Ok(free_pages >= VACUUM_MIN_FREE_PAGES && free_pages * 4 >= total_pages)
     })()
@@ -185,6 +186,10 @@ fn migrate_legacy_tables(connection: &mut Connection, now_ms: i64) -> Result<(us
     let mut migrated = 0;
     let mut unmigrated = 0;
     for legacy in LEGACY_TABLES {
+        let receipt = format!("{RECEIPT_PREFIX}database:{}", legacy.database);
+        if record_raw(connection, &receipt)?.is_some() {
+            continue;
+        }
         let values: Vec<Value> = {
             let mut query = connection
                 .prepare("SELECT value FROM legacy WHERE database_name=?1 AND store=?2")?;
@@ -490,4 +495,27 @@ fn js_stringify(value: &Value) -> String {
         ),
         other => other.to_string(),
     }
+}
+
+#[test]
+fn a_completed_import_never_decodes_the_legacy_table_again() {
+    let mut db = Storage::open(Path::new(":memory:")).unwrap().database;
+    db.execute(
+        "INSERT INTO legacy VALUES ('ghostex-draft-outbox','drafts',?1)",
+        [r#"{"id":"one","text":"saved"}"#],
+    )
+    .unwrap();
+    assert_eq!(migrate_legacy_tables(&mut db, 1).unwrap(), (1, 0));
+    db.execute("UPDATE legacy SET value='unreadable'", [])
+        .unwrap();
+    assert_eq!(migrate_legacy_tables(&mut db, 2).unwrap(), (0, 0));
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM records WHERE store='draftOutbox'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
 }

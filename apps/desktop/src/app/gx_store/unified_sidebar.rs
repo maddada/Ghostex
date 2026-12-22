@@ -829,7 +829,7 @@ impl UnifiedSidebarHost {
             .filter(|(_, rows)| !rows.is_empty())
             .map(|(shelf, rows)| UnifiedShelfView {
                 shelf,
-                cards: rows.iter().filter_map(card).collect(),
+                cards: Arc::new(rows.iter().filter_map(card).collect()),
             })
             .collect()
         };
@@ -875,7 +875,7 @@ impl UnifiedSidebarHost {
                     machines,
                     repo_key: group.repo_key,
                     label: group.label,
-                    cards,
+                    cards: Arc::new(cards),
                     shelves: shelves_of(group.working, group.snoozed, group.parked),
                     count,
                 }
@@ -906,19 +906,19 @@ impl UnifiedSidebarHost {
                         drawn.in_group = true;
                         match projects.last_mut() {
                             Some(project) if project.repo_key == row.repo.key => {
-                                project.cards.push(drawn);
+                                Arc::make_mut(&mut project.cards).push(drawn);
                             }
                             _ => projects.push(UnifiedStatusProjectView {
                                 repo_key: row.repo.key.clone(),
                                 label: row.repo.label.clone(),
-                                cards: vec![drawn],
+                                cards: Arc::new(vec![drawn]),
                             }),
                         }
                     }
                     UnifiedStatusGroupView {
                         head: group.head,
                         count,
-                        cards,
+                        cards: Arc::new(cards),
                         projects,
                     }
                 })
@@ -950,13 +950,13 @@ impl UnifiedSidebarHost {
             )
         };
         UnifiedSidebarSnapshot {
-            drafts,
-            list,
+            drafts: Arc::new(drafts),
+            list: Arc::new(list),
             shelves,
             groups,
-            pinned,
+            pinned: Arc::new(pinned),
             status_groups,
-            ungrouped,
+            ungrouped: Arc::new(ungrouped),
             options: view.options,
             filter,
             total: view.total,
@@ -1287,7 +1287,11 @@ impl GhostexGpuiApp {
             .duration_since(web_time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_millis() as i64)
             .unwrap_or_default();
-        let wait = std::time::Duration::from_millis(deadline.saturating_sub(now).max(250) as u64);
+        // Looked at again every day: a browser's timer fires at once past 24 days, and a Custom…
+        // snooze can end later than that.
+        let wait = std::time::Duration::from_millis(
+            deadline.saturating_sub(now).clamp(250, 24 * 60 * 60 * 1000) as u64,
+        );
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |this, cx| {

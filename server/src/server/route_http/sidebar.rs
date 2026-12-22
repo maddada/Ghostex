@@ -235,6 +235,11 @@ pub(super) async fn route_sidebar_http(
                             "type": "globalSidebarCommandsChanged",
                         }));
                     }
+                    if !global_command_order_requested
+                        && params.get("confirmationOnly").and_then(Value::as_bool) == Some(true)
+                    {
+                        return Ok(json!({"itemIds":item_ids.unwrap_or_default()}));
+                    }
                     let projects = repository.sidebar_projects()?;
                     let mut hud = read_sidebar_hud(&projects, hud_active_project_id.as_deref());
                     add_sidebar_hud_launch_defaults(&mut hud, &state.paths, db, &projects);

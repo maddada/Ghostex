@@ -85,7 +85,8 @@ pub enum SupervisorModel {
     /// Claude Code, Opus 5.6 (`opus[1m]`) at medium.
     #[default]
     OpusMedium,
-    /// Codex, GPT 6.1 Sol (`gpt-6.1-sol`) at high: the user's "sol 6.1 high".
+    /// Codex, GPT 6.1 Sol (`gpt-6.1-sol`) at high: the user's "sol 6.1 high". It starts on the newest
+    /// Sol Codex lists (agent_model_follow.rs), so the saved value stays.
     SolHigh,
     /// Any other agent, model or effort ([`AutopilotConfig::supervisor_pick`]).
     Custom,
@@ -265,8 +266,8 @@ pub struct AutopilotConfig {
     /// it: then `supervisor` names it.
     pub supervisor_pick: Option<SupervisorPick>,
     /// The user's "When it's at its limit" picks, tried in order when `supervisor_pick` has no room
-    /// (its agent's accounts or models are at their limits), before Opus 5.5 at medium and GPT 6.1
-    /// Sol at high. Empty is "Automatic": only those two.
+    /// (its agent's accounts or models are at their limits), before the newest Opus at medium and
+    /// the newest GPT Sol at high. Empty is "Automatic": only those two.
     pub supervisor_fallbacks: Vec<SupervisorPick>,
     pub sweep_seconds: u64,
     /// "Supervisor check-up": every this many minutes Ghostex looks for covered sessions that seem
@@ -387,7 +388,8 @@ impl AutopilotConfig {
     }
 
     /// Every pick the supervisor may start on, each once: the chosen one, then the user's "When
-    /// it's at its limit" pick, then Opus 5.5 at medium and GPT 6.1 Sol at high.
+    /// it's at its limit" pick, then Opus at medium and GPT Sol at high, each on the newest version
+    /// its agent lists when it starts (agent_model_follow.rs).
     ///
     /// CDXC:Autopilot 2026-11-26 DECISION:
     /// User (mockup Q5009, "fallback row"): Settings > Autopilot gets a "When it's at its limit" row with the same picker, "Automatic" by default. The two built-in choices still follow the user's fallback, so a supervisor whose pick and fallback are both at their limits keeps going on whichever of them has room.

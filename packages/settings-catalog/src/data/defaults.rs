@@ -32,6 +32,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Per-agent explicit default effort map (`{ "<family>": "<effort>" }`), used with that agent's
     // `agentDefaultModels` choice when the model has the level. Settings offers it for OpenCode.
     ("agentDefaultEfforts", J::Obj(&[])),
+    // CDXC:AgentProviders 2026-12-22 SEE-ALSO: saved model picks follow the newest version of
+    // their family, on by default (server/src/agent_model_follow.rs, where the user's decision is).
+    ("agentModelsFollowNewest", J::Bool(true)),
     // Per-agent dismissals of the chat strip's "Switch to Native" offer (Q4770), comma-separated
     // canonical families (e.g. `"claude,codex"`).
     ("nativeSwitchOfferDismissedAgents", J::Str("")),
@@ -625,7 +628,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("unifiedSessionOrder", J::Str("recent")),
     // CDXC:Sidebar 2026-12-10 DECISION in apps/desktop native_sidebar/unified/cards.rs (#1548): off by default.
     ("unifiedOneLineCards", J::Bool(false)),
-    ("projectSessionOrder", J::Str("recent")),
+    // CDXC:Sidebar 2026-12-22 DECISION in gx-core sidebar_view/inputs.rs (`ProjectSessionOrder`): Manual by default.
+    ("projectSessionOrder", J::Str("manual")),
     // Off by default, so people who use tags as they are see no change (gx-core unified_sidebar/status_groups.rs).
     ("groupSessionsByTags", J::Bool(false)),
     // CDXC:Sidebar 2026-10-31 SEE-ALSO: gx-core unified_sidebar/grouping.rs; repository keys in the order the user dragged the project groups into. No Settings row: the drag is how it is set.
@@ -726,6 +730,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("claudeOneHourPromptCache", J::Bool(false)),
     // CDXC:SessionChat 2026-12-03 SEE-ALSO: Claude Code's Suggested prompts in Native chats, forced on or off whatever the account's own setting says (server/src/agents/claude_prompt_suggestions.rs, where the user's decision is). On by default.
     ("claudePromptSuggestions", J::Bool(true)),
+    // CDXC:AgentProviders 2026-12-22 SEE-ALSO: Claude in Chrome for every Claude Code chat, on by default and turned off only here (server/src/acp/claude_chrome.rs, where the user's decision is).
+    ("claudeInChrome", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-30 SEE-ALSO: idle compaction for the agents that have a compact command but do not compact an idle chat themselves; Ghostex sends the command (server/src/agents/idle_compaction.rs, where the user's decision is). On by default, like Claude's.
     ("antigravityIdleCompaction", J::Bool(true)),
     ("opencodeIdleCompaction", J::Bool(true)),

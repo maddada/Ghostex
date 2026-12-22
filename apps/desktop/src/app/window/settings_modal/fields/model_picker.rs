@@ -36,6 +36,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const CARD_WIDTH: f32 = 304.0;
+/// Numbers each Fetch latest models read (`OpenPicker::refreshing`).
+static NEXT_REFRESH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 const FLYOUT_WIDTH: f32 = 232.0;
 const FLYOUT_GAP: f32 = 4.0;
 const WINDOW_MARGIN: f32 = 8.0;
@@ -94,8 +96,9 @@ struct OpenPicker {
     scroll: ScrollHandle,
     /// Where the side list was last drawn, outside the card's own bounds.
     flyout_frame: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The agent whose list Fetch latest models is reading again.
-    refreshing: Option<String>,
+    /// The Fetch latest models read in flight, by its number ([`NEXT_REFRESH`]), so a read started
+    /// on an earlier card that answers late leaves this card's spinner alone.
+    refreshing: Option<u64>,
     _search_subscription: Subscription,
 }
 
@@ -367,7 +370,8 @@ impl ModelPickerField {
         if picker.refreshing.is_some() {
             return;
         }
-        picker.refreshing = Some(agent.clone());
+        let request = NEXT_REFRESH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        picker.refreshing = Some(request);
         cx.notify();
         let this = cx.weak_entity();
         store_machine_gxserver_rpc(
@@ -381,6 +385,9 @@ impl ModelPickerField {
                     let Some(picker) = page.open.as_mut() else {
                         return;
                     };
+                    if picker.refreshing != Some(request) {
+                        return;
+                    }
                     picker.refreshing = None;
                     page.refresh(cx);
                     cx.notify();
@@ -511,6 +518,7 @@ impl ModelPickerField {
         &self,
         menu: &Value,
         tones: &Tones,
+        in_search_row: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let refresh = menu["refresh"].as_object()?;
@@ -557,9 +565,12 @@ impl ModelPickerField {
                 .role(gpui::Role::Button)
                 .aria_label(tooltip.clone())
                 .flex_shrink_0()
-                .h(px(SEARCH_HEIGHT - 8.0))
-                .w(px(SEARCH_HEIGHT - 8.0))
-                .mr(px(-4.0))
+                .size(px(if in_search_row {
+                    SEARCH_HEIGHT - 8.0
+                } else {
+                    32.0
+                }))
+                .when(in_search_row, |button| button.mr(px(-4.0)))
                 .rounded(px(ITEM_RADIUS))
                 .flex()
                 .items_center()
@@ -666,7 +677,7 @@ impl ModelPickerField {
                                         .text_color(tones.text),
                                 ),
                             )
-                            .children(self.render_refresh(&menu, &tones, cx)),
+                            .children(self.render_refresh(&menu, &tones, true, cx)),
                     )
                 })
                 .child(self.render_rows(&menu, &tones, light, cx))
@@ -864,9 +875,19 @@ impl ModelPickerField {
                     }),
             );
         }
+        // On a tab too short for the search row, Fetch latest models sits at the tab row's right
+        // end, before the "+" (CDXC:AgentProviders 2026-12-22 in native_chat's model_menu/render.rs
+        // `refresh_in_tab_row`).
+        let refresh = (menu["searchEnabled"] != true)
+            .then(|| self.render_refresh(menu, tones, false, cx))
+            .flatten();
+        if refresh.is_some() || menu["addAgent"] == true {
+            bar = bar.child(div().flex_1());
+        }
+        bar = bar.children(refresh);
         if menu["addAgent"] == true {
             let hover = tones.ink(0.06);
-            bar = bar.child(div().flex_1()).child(
+            bar = bar.child(
                 div()
                     .id("model-picker-add-agent")
                     .role(gpui::Role::Button)

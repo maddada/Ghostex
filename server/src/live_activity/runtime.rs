@@ -436,7 +436,7 @@ fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>), Stri
         .list_sessions_excluding_stopped(None)
         .map_err(|error| error.message)?;
     repository
-        .with_projects(|projects| rows_of(projects, &sessions, now))
+        .with_project_metadata(|projects| rows_of(projects, &sessions, now))
         .map_err(|error| error.message)
 }
 

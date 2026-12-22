@@ -428,7 +428,7 @@ pub(crate) fn repair_session_working_directory_title(
     let mut changed = false;
     if read_text_value(&session, "cwd").is_none() {
         let project_path = repository
-            .get_project(&lifecycle.project_id)?
+            .get_project_without_session_history(&lifecycle.project_id)?
             .as_ref()
             .and_then(|project| read_text_value(project, "path"));
         if let Some(project_path) = project_path {
@@ -457,7 +457,7 @@ pub(crate) fn repair_session_working_directory_title(
         || title_is_auto_shell_warning
     {
         let default_title = if session.get("kind").and_then(Value::as_str) == Some("agent") {
-            let project = repository.get_project(&lifecycle.project_id)?;
+            let project = repository.get_project_without_session_history(&lifecycle.project_id)?;
             project_agent_session_default_title(project.as_ref().unwrap_or(&Value::Null), &session)
         } else {
             DEFAULT_TERMINAL_SESSION_TITLE.to_string()

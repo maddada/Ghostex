@@ -39,6 +39,7 @@
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_catch_up.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxCatchUp.tsx (the phone).
 
+use ghostex_gx_protocol::snooze::SnoozeFor;
 use serde_json::{json, Value};
 
 use crate::effect::Effect;
@@ -319,6 +320,42 @@ fn now<'a>(
 /// says so itself, with its own Open newest, `visual_pages/theme.rs`).
 fn gone_notice(state: &ChatState, page_id: &str) -> Value {
     let view = state.session.resource_index.view();
+    if view.is_withdrawn_by_user(page_id)
+        || state
+            .extras
+            .panels
+            .pending_page_withdrawals
+            .contains_key(&page_id.to_ascii_lowercase())
+    {
+        return json!({
+            "label": "Withdrawn",
+            "line": "You withdrew this page. It stays here until you move on.",
+            "newest": Value::Null,
+        });
+    }
+    if let Some(rep) = view.replaced_by_page(page_id) {
+        let url = rep
+            .url
+            .clone()
+            .or_else(|| crate::questions::open_questions::page_url(state, &rep.id))
+            .or_else(|| {
+                view.page_by_id_ignore_ascii_case(&rep.id)
+                    .and_then(|e| e.url.clone())
+            });
+        let command = match url {
+            Some(url) => json!({
+                "type": "openResource",
+                "id": rep.id,
+                "page": { "url": url, "title": rep.title, "pageId": rep.id },
+            }),
+            None => json!({ "type": "openResource", "id": rep.id }),
+        };
+        return json!({
+            "label": "Replaced",
+            "line": "A newer version replaced this page. It stays here until you move on.",
+            "newest": { "label": "Open newest", "command": command },
+        });
+    }
     let records = view.records();
     let retired = retired_ids(state);
     let newest = records
@@ -506,10 +543,13 @@ pub fn value(
             "snooze": row["snooze"].as_array().filter(|_| !gone).map(|lengths| {
                 lengths
                     .iter()
-                    .map(|length| json!({
-                        "label": length["label"],
-                        "command": { "type": "inboxCatchUp", "op": "settle", "key": key, "how": "snoozed", "command": length["command"] },
-                    }))
+                    .map(|length| {
+                        let mut length = length.clone();
+                        if length["command"].is_object() {
+                            length["command"] = json!({ "type": "inboxCatchUp", "op": "settle", "key": key, "how": "snoozed", "command": length["command"] });
+                        }
+                        length
+                    })
                     .collect::<Vec<_>>()
             }),
             "dismiss": if row["dismiss"].is_object() && !gone {
@@ -927,6 +967,14 @@ pub fn handle(
             }) else {
                 return Vec::new();
             };
+            // A Custom… end that has passed snoozes nothing, so the run stays on this ask.
+            if let Some(Err(message)) = (how == "snoozed")
+                .then(|| SnoozeFor::from_params(&command.params))
+                .flatten()
+                .map(|length| length.ends_at(context.now_millis()))
+            {
+                return vec![super::actions::snooze_refused(message)];
+            }
             let run = &mut state.extras.panels.inbox_catch_up;
             if !key.is_empty() && !run.settled.iter().any(|(settled, _)| *settled == key) {
                 run.settled.push((key, how));

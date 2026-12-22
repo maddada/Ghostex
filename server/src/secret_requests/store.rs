@@ -42,6 +42,9 @@ const MAX_REASON_CHARS: usize = 1000;
 const MAX_PLACEHOLDER_CHARS: usize = 120;
 pub(crate) const MAX_SECRET_BYTES: usize = 64 * 1024;
 const MAX_PENDING_PER_SESSION: usize = 4;
+/// How long a saved answer is handed back, without a new card, to the same session (or to a thread
+/// of the coordinator that got it) asking again for the same label.
+pub(crate) const SAVED_REUSE_WINDOW: Duration = Duration::from_secs(60 * 60);
 const FILES_DIR: &str = "secret-requests";
 
 /// How long a saved secret's file is kept, picked on the card.
@@ -223,6 +226,52 @@ pub(crate) struct NewSecretRequest {
     pub(crate) placeholder: Option<String>,
     pub(crate) accepts_reference: bool,
     pub(crate) timeout: Duration,
+    /// `--ask-again`: the saved answer was wrong, so a recent one for this label is not reused.
+    pub(crate) ask_again: bool,
+}
+
+/// What [`create`] did: a new card, or an existing answer or card for the same ask.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CreatedSecretRequest {
+    pub(crate) id: String,
+    pub(crate) reused: Option<SecretReuse>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SecretReuse {
+    /// A card for this label was already open for this session; the call waits on that one.
+    Pending,
+    /// The user answered this label recently; the request is already saved with that file.
+    Saved { saved_at_ms: i64 },
+}
+
+impl SecretReuse {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Saved { .. } => "saved",
+        }
+    }
+}
+
+/// A saved answer, remembered in memory for [`SAVED_REUSE_WINDOW`] so the same ask gets it back.
+#[derive(Clone, Debug)]
+struct RecentSave {
+    project_id: String,
+    session_id: String,
+    label_key: String,
+    file: PathBuf,
+    kept: KeepRecord,
+    saved_at_ms: i64,
+}
+
+/// Labels match whatever their case and spacing.
+fn label_key(label: &str) -> String {
+    label
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 pub(crate) enum SecretAnswer {
@@ -235,6 +284,7 @@ pub(crate) enum SecretAnswer {
 #[derive(Default)]
 struct Registry {
     requests: HashMap<String, SecretRequest>,
+    recent_saves: Vec<RecentSave>,
 }
 
 static REGISTRY: LazyLock<(Mutex<Registry>, Condvar)> =
@@ -300,10 +350,44 @@ fn settle(registry: &mut Registry, now: i64) -> bool {
         }
         keep
     });
+    registry
+        .recent_saves
+        .retain(|save| now - save.saved_at_ms <= SAVED_REUSE_WINDOW.as_millis() as i64);
     changed
 }
 
-pub(crate) fn create(input: NewSecretRequest) -> Result<String, SecretRequestError> {
+/// The newest saved answer the asking session may have again: its own, or its coordinator's in
+/// the same project, for the same label, while the file is still there and not past its keep time.
+fn reusable_save<'a>(
+    registry: &'a Registry,
+    input: &NewSecretRequest,
+    label_key: &str,
+    now: i64,
+) -> Option<&'a RecentSave> {
+    let coordinator = input
+        .forwarded_to
+        .as_ref()
+        .filter(|target| target.coordinator_project_id == input.project_id)
+        .map(|target| target.coordinator_session_id.as_str());
+    registry
+        .recent_saves
+        .iter()
+        .filter(|save| save.label_key == label_key && save.project_id == input.project_id)
+        .filter(|save| {
+            save.session_id == input.session_id || Some(save.session_id.as_str()) == coordinator
+        })
+        .filter(|save| save.kept.expires_at_ms.is_none_or(|at| now < at))
+        .filter(|save| save.file.is_file())
+        .max_by_key(|save| save.saved_at_ms)
+}
+
+/// Opens a card, unless the same session already has one open for this label (it waits on that
+/// one) or the user answered this label for it, or for its coordinator, within
+/// [`SAVED_REUSE_WINDOW`] (the request is saved at once with that file, and no card shows).
+///
+/// CDXC:Secrets 2026-12-22 DECISION:
+/// User (W812), after answering two identical "Demo Platform Admin login" cards from one thread, which had stopped its own waiting `ghostex secret request` and run it again: "When the same session asks for a secret with the same label while an earlier one is still pending, reuse the pending card instead of making a new one. Whoever is waiting gets the same answer. If the same label was already answered recently by that session (or by its coordinator for the same project), return the saved file instead of asking again, when that's safe." `--ask-again` (`askAgain`) skips the saved answer when it was wrong.
+pub(crate) fn create(input: NewSecretRequest) -> Result<CreatedSecretRequest, SecretRequestError> {
     let label = clean_text(&input.label, MAX_LABEL_CHARS);
     if label.is_empty() {
         return Err(SecretRequestError::Invalid(
@@ -318,12 +402,62 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<String, SecretRequestErr
     }
     let placeholder = input
         .placeholder
-        .map(|value| clean_text(&value, MAX_PLACEHOLDER_CHARS))
+        .as_deref()
+        .map(|value| clean_text(value, MAX_PLACEHOLDER_CHARS))
         .filter(|value| !value.is_empty());
     let timeout = input.timeout.clamp(MIN_TIMEOUT, MAX_TIMEOUT);
     let now = now_ms();
     let mut registry = registry();
     settle(&mut registry, now);
+    let key = label_key(&label);
+    let deadline = now + timeout.as_millis() as i64;
+    if let Some(open) = registry.requests.values_mut().find(|request| {
+        request.status == SecretRequestStatus::Pending
+            && request.project_id == input.project_id
+            && request.session_id == input.session_id
+            && label_key(&request.label) == key
+    }) {
+        // The earlier caller may be gone (stopped or killed); this one keeps the card alive.
+        open.last_heard_ms = now;
+        open.expires_at_ms = open.expires_at_ms.max(deadline);
+        return Ok(CreatedSecretRequest {
+            id: open.id.clone(),
+            reused: Some(SecretReuse::Pending),
+        });
+    }
+    let reuse = (!input.ask_again)
+        .then(|| reusable_save(&registry, &input, &key, now))
+        .flatten()
+        .map(|save| (save.file.clone(), save.kept, save.saved_at_ms));
+    if let Some((file, kept, saved_at_ms)) = reuse {
+        let id = random_id();
+        registry.requests.insert(
+            id.clone(),
+            SecretRequest {
+                id: id.clone(),
+                project_id: input.project_id,
+                session_id: input.session_id,
+                forwarded_to: input.forwarded_to,
+                label,
+                reason,
+                placeholder,
+                accepts_reference: input.accepts_reference,
+                created_at_ms: now,
+                expires_at_ms: deadline,
+                last_heard_ms: now,
+                status: SecretRequestStatus::Saved,
+                answered_at_ms: Some(now),
+                file: Some(file),
+                kept: Some(kept),
+                // No card: only the waiting CLI collects it.
+                dismissed: true,
+            },
+        );
+        return Ok(CreatedSecretRequest {
+            id,
+            reused: Some(SecretReuse::Saved { saved_at_ms }),
+        });
+    }
     let waiting = registry
         .requests
         .values()
@@ -358,7 +492,7 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<String, SecretRequestErr
             dismissed: false,
         },
     );
-    Ok(id)
+    Ok(CreatedSecretRequest { id, reused: None })
 }
 
 /// The session `id` belongs to and, when forwarded from a worker thread, its coordinator chat.
@@ -543,12 +677,21 @@ pub(crate) fn answer(
             return Err(SecretRequestError::Ended)
         }
     }
+    let mut remembered = None;
     match answer {
         SecretAnswer::Decline => {
             request.status = SecretRequestStatus::Declined;
         }
         SecretAnswer::Save(value, keep) => {
             let (file, kept) = save_file(paths, &request.id, &value, keep)?;
+            remembered = Some(RecentSave {
+                project_id: request.project_id.clone(),
+                session_id: request.session_id.clone(),
+                label_key: label_key(&request.label),
+                file: file.clone(),
+                kept,
+                saved_at_ms: now,
+            });
             request.file = Some(file);
             request.kept = Some(kept);
             request.status = SecretRequestStatus::Saved;
@@ -556,6 +699,7 @@ pub(crate) fn answer(
         SecretAnswer::Dismiss => {}
     }
     request.answered_at_ms = Some(now);
+    registry.recent_saves.extend(remembered);
     drop(registry);
     REGISTRY.1.notify_all();
     Ok(())

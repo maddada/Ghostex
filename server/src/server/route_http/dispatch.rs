@@ -216,6 +216,10 @@ async fn route_http_unboxed(
         return crate::visual_pages::dismiss_page_notice(state.clone(), path, body).await;
     }
 
+    if method == Method::POST && crate::visual_pages::is_request_changes_route(&path) {
+        return crate::visual_pages::submit_request_changes_http(state.clone(), path, body).await;
+    }
+
     // Composio's sign-in comes back in the user's browser, which has no gxserver token; the
     // handler trusts only the OAuth `state` a workspace's own sign-in issued.
     if method == Method::GET

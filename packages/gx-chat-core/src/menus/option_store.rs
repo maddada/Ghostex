@@ -15,8 +15,9 @@ use std::collections::BTreeMap;
 
 use crate::menus::option_catalog::SessionOptionCatalog;
 use crate::menus::option_values::{
-    apply_detected_options, reconcile_options_from_command, seed_option_state, DetectedOptions,
-    OptionSource, OptionState, OptionValue, SESSION_CHAT_DISPATCH_GRACE_MS,
+    apply_detected_options, reconcile_options_from_command, resolves_sent_value, same_model,
+    seed_option_state, typed_claude_model, DetectedOptions, OptionSource, OptionState, OptionValue,
+    SESSION_CHAT_DISPATCH_GRACE_MS,
 };
 use crate::menus::time::{iso_from_millis, parse_iso_millis};
 
@@ -156,6 +157,26 @@ impl OptionStore {
             .map(|change| change.id)
     }
 
+    /// What a value goes back to when its change is released unconfirmed: what the agent last
+    /// reported, else what showed before the change.
+    ///
+    /// CDXC:AgentScreenDetection 2026-12-22 WHY:
+    /// Never an earlier change's own guess: once a newer change took the descriptor, nothing
+    /// waits on that guess any more, so restored it would never expire and, as a fresh dispatch,
+    /// held back the agent's answer for the grace window. [`OptionStore::begin_dispatch`] hands a
+    /// superseded change's "before" to its successor for this.
+    fn settled_value(&self, change: &PendingOptionChange, id: &str) -> Option<OptionValue> {
+        self.detected_state
+            .get(id)
+            .or_else(|| {
+                change
+                    .previous
+                    .get(id)
+                    .filter(|before| before.source != OptionSource::Dispatched)
+            })
+            .cloned()
+    }
+
     fn release(&mut self, descriptor_id: &str, change_id: u64) {
         if let Some(change) = self
             .pending
@@ -175,7 +196,7 @@ impl OptionStore {
     ) -> DispatchReceipt {
         let values: BTreeMap<String, String> = values.into_iter().collect();
         self.next_change_id += 1;
-        let change = PendingOptionChange {
+        let mut change = PendingOptionChange {
             id: self.next_change_id,
             values: values.clone(),
             previous: self.state.clone(),
@@ -196,9 +217,22 @@ impl OptionStore {
                 },
             );
         }
-        // A descriptor this change claims leaves whatever change held it before.
+        // A descriptor this change claims leaves whatever change held it before, and what showed
+        // before that change is what this one goes back to (see `settled_value`).
         for id in values.keys() {
             if let Some(previous) = self.owner_of(id) {
+                match self
+                    .change(previous)
+                    .and_then(|superseded| superseded.previous.get(id))
+                    .cloned()
+                {
+                    Some(before) => {
+                        change.previous.insert(id.clone(), before);
+                    }
+                    None => {
+                        change.previous.remove(id);
+                    }
+                }
                 self.release(id, previous);
             }
         }
@@ -249,13 +283,9 @@ impl OptionStore {
                 continue;
             }
             self.release(id, receipt.0);
-            match self
-                .detected_state
-                .get(id)
-                .or_else(|| change.previous.get(id))
-            {
+            match self.settled_value(&change, id) {
                 Some(previous) => {
-                    next.insert(id.clone(), previous.clone());
+                    next.insert(id.clone(), previous);
                 }
                 None => {
                     next.remove(id);
@@ -279,6 +309,27 @@ impl OptionStore {
         now_ms: i64,
     ) {
         let Some(catalog) = catalog else { return };
+        // A typed Claude `/model` shows no guess (`reconcile_options_from_command`), but it still
+        // supersedes a model request that is waiting for Claude: left pending, Claude's answer to
+        // the new command would not match it and the pill would hold the older request until its
+        // window ran out.
+        if typed_claude_model(catalog, text) {
+            let model_id = catalog.model.id.clone();
+            if let Some(change_id) = self.owner_of(&model_id) {
+                let change = self.change(change_id).cloned().unwrap_or_default();
+                self.release(&model_id, change_id);
+                let mut next = self.state.clone();
+                match self.settled_value(&change, &model_id) {
+                    Some(value) => {
+                        next.insert(model_id, value);
+                    }
+                    None => {
+                        next.remove(&model_id);
+                    }
+                }
+                self.publish(next);
+            }
+        }
         let next = reconcile_options_from_command(catalog, &self.state, text, now_ms);
         let changed: Vec<(String, String)> = next
             .iter()
@@ -322,8 +373,25 @@ impl OptionStore {
                 .and_then(|entry| entry.detected_at.as_deref())
                 .and_then(parse_iso_millis)
                 .is_some_and(|at| at >= change.started_at);
+            // CDXC:AgentScreenDetection 2026-12-22 WHY:
+            // The agent's answer need not spell the value that was sent: a picked Claude alias row
+            // (`sonnet`) comes back as the version Claude Code chose (`claude-sonnet-5-5`), and an
+            // id can come back with or without `[1m]`. Waiting for the exact value kept the guess
+            // up for the whole grace window (14.0.0 smoke on winvm: about 6 s). Such an answer
+            // confirms at once, except the value from before the switch, which is what a read
+            // taken before Claude confirmed shows and would flash the old model.
+            // Launch evidence is the command's own flags, never the agent's answer to a pick.
+            let answers = |actual: &OptionValue| {
+                actual.value == wanted
+                    || (actual.detected_source.as_deref() != Some("launch")
+                        && resolves_sent_value(&wanted, &actual.value)
+                        && change
+                            .previous
+                            .get(&id)
+                            .is_none_or(|before| !same_model(&before.value, &actual.value)))
+            };
             match actual {
-                Some(actual) if fresh && actual.value == wanted => {
+                Some(actual) if fresh && answers(actual) => {
                     next.insert(id.clone(), actual.clone());
                     self.release(&id, change_id);
                 }
@@ -371,13 +439,9 @@ impl OptionStore {
             };
             for id in change.values.keys() {
                 self.release(id, change_id);
-                match self
-                    .detected_state
-                    .get(id)
-                    .or_else(|| change.previous.get(id))
-                {
+                match self.settled_value(&change, id) {
                     Some(previous) => {
-                        next.insert(id.clone(), previous.clone());
+                        next.insert(id.clone(), previous);
                     }
                     None => {
                         next.remove(id);

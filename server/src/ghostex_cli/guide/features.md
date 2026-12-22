@@ -1398,19 +1398,22 @@ sessions keep their own sections (`groupWorkingSessions`).
 
 **Session order** in the Project sidebar (More menu > Sort & Filter, and
 Settings > Sidebar while the Project sidebar is selected, `projectSessionOrder`)
-sets how the Working and Sessions sections are sorted. Recent activity, the
-default, moves a session up when it needs you, starts working or you send it a
-message. For a list that stays put, pick Alphabetical (by title) or Created
-(newest first): a session then keeps its place when it works, finishes or you
-open it. Manual never moves a session on its own: drag a session (one on
-another computer too) to where you want it, and a new session appears at the
-top until you move it. With Group working sessions on, a session still moves
-between Working and Sessions when it starts or stops working; the order within
-each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions are not
-affected. The phone's project list follows the same order, and you can change
-it from the phone too (its Settings > Sessions, or Sort & Filter in
-its Ghostex menu), which changes it on your computers. A computer with an older
-Ghostex keeps recent activity, and the phone says to update it.
+sets how the Working and Sessions sections are sorted. Manual, the default,
+keeps the order you drag sessions into (one on another computer too): a new
+session goes to the top of its project when you send its first message, however
+it was made (the + button, a hotkey, an agent, the CLI or the phone), and after
+that only dragging moves it, not later messages, finishing or opening it.
+Switching to Manual starts from the order the list shows at that moment.
+Recent activity moves a session up when it needs you, starts working or you
+send it a message. Alphabetical (by title) and Created (newest first) keep a
+session in its place when it works, finishes or you open it. With Group working
+sessions on, a session still moves between Working and Sessions when it starts
+or stops working; the order within each section stays fixed. Pinned, Drafts,
+Parked and Snoozed sessions are not affected. The phone's project list follows
+the same order, and you can change it from the phone too (its Settings >
+Sessions, or Sort & Filter in its Ghostex menu), which changes it on your
+computers. A computer with an older Ghostex keeps recent activity, and the phone
+says to update it.
 
 **Hide projects without sessions** (same two places; Sort & Filter calls it Hide empty projects; off by default,
 `sidebarHideProjectsWithoutSessions`) leaves projects with no session in any state
@@ -1924,9 +1927,13 @@ where they are while you open, change and close views.
   pull request merges (`autoParkWhenPullRequestMerges`, on by default, under
   Power User Flags). Both are in Settings > Sessions. A parked session is never
   deleted: it waits under Parked.
-- Snooze puts a session away until a chosen time: right-click it and choose
-  Snooze (or use the Snooze hover button), then pick 1 hour, 3 hours,
-  Tomorrow (9:00), Next week (Monday 9:00) or Pick a time…. The session moves into a
+- Snooze puts a session away for a while: right-click it and choose
+  Snooze (or use the Snooze hover button), then pick 1 Hour, 1 Day, Indefinite
+  or Custom…. Every Snooze menu in Ghostex has these four. Indefinite keeps it
+  snoozed until you bring it back yourself. Custom… takes a number of minutes,
+  hours, days or weeks, or a date and time, and says when it comes back before
+  you confirm (Enter snoozes, Escape goes back; the phone shows its date and
+  time wheels, up to about half a year ahead). The session moves into a
   collapsible Snoozed section below Parked and is put to sleep. When the time
   passes it returns to its usual place, still asleep until you open it.
   Unsnooze brings it back early. Snooze needs no setting; it is always
@@ -3025,21 +3032,10 @@ from then on. While it waits, the Mode button says "Full permissions when idle";
 turn the switch off to cancel. Only that chat changes, and only you can turn it
 on (agents can't). From the CLI:
 `ghostex select-session-chat-model <session> --mode bypass|auto|manual|accept-edits|plan --defer`.
-At the bottom of a Claude Code chat's Mode menu, on the desktop, in the browser
-and on the phone, the Claude in Chrome switch ("Browser tools for this chat")
-connects or drops Claude in Chrome for that one chat. It starts on when the chat
-was created with `--chrome` or when its account's Claude Code has Claude in
-Chrome "Enabled by default". Claude Code only loads Chrome when it starts, so
-moving the switch restarts Claude on the same conversation: at once when it is
-idle, else once its reply ends (the menu line says "Waiting for Claude to be
-idle" and the Mode button "Chrome on when idle" or "Chrome off when idle"; move
-the switch back to cancel). The choice stays with that chat across reloads,
-forks and Native/Terminal switches (`--chrome` or `--no-chrome`). Only you can
-turn Chrome on; a chat in a box has no switch.
-Both switches also work on a coordinator: its threads run on their own, so it
+The switch also works on a coordinator: its threads run on their own, so it
 restarts between turns. When Claude is idle but its own background tasks
-(shells or monitors) hold the restart, the Mode button says how many ("Chrome on
-when idle · 2 background tasks running") and a Restart now row under the switch
+(shells or monitors) hold the restart, the Mode button says how many ("Full
+permissions when idle · 2 background tasks running") and a Restart now row under the switch
 restarts at once, ending those tasks. A restart that can't happen says why in the
 switch's line ("Didn't restart: …").
 Codex chats have a Mode button too, for what Codex is allowed to do: Ask for
@@ -3432,7 +3428,11 @@ in every chat that shows it, so it no longer keeps that chat's Needs you or
 holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar, which floats near the bottom (it
 reads "N suggested" until you change something, and turns green once you have
-answered every question). In the
+answered every question), along with **Ask for changes** beside Skip all and Submit.
+You can also pick **Ask for changes…** (to send a note with your picks so far so the
+agent publishes a replacement in its place) or **Withdraw page** (to take the page
+back immediately with a 10-second Undo before telling the agent) from the Inbox row's
+⋯ menu or the Live page's ⋯ menu. In the
 floating window, clicking outside it, its Hide button beside the close button,
 a link in it that opens in the app's browser, or opening another page puts the
 page aside instead of closing it. A hidden page keeps running: its pill in
@@ -4312,10 +4312,10 @@ Hover the model pill to see the configured Model & Effort Picker shortcut
 header to see how much of the context is used.
 
 The chat input row has one model pill. It shows the agent's logo, the model, and
-after it the reasoning level, for example "Opus 5.6 High". Claude's Opus 5.5
+after it the reasoning level, for example "Opus 5.6 High". Claude's Opus
 comes with a 1M or a 200K context window: picking it from another model always
 starts on 1M, and the pill only names the window when it is 200K
-("Opus 5.5 High · 200K"). A Claude or Codex chat in fast mode shows a bolt after
+("Opus 5.6 High · 200K"). A Claude or Codex chat in fast mode shows a bolt after
 the level, on the computer and the phone, and pointing at the pill says Fast
 mode on. Click it to open the model picker: a row of agent tabs
 with a starred Favorites tab first, in the order of Settings > Agents (only agents
@@ -4345,10 +4345,12 @@ new models show up without a Ghostex update. Ghostex reads them again every ten
 minutes, except Antigravity's: Ghostex asks `agy models` only once for each new
 Antigravity CLI version (and never on a timer, since each read asks Google on
 your account). To see a model the agent just added (after the agent updated itself,
-for example) right away, click the refresh button at the right end of the
-search field (Fetch latest models). The list updates in place and keeps your
-search text; on the tab of an agent whose list Ghostex keeps itself, the button
-is dimmed. The OpenCode tab is there in every
+for example) right away, click the refresh button (Fetch latest models): it
+sits at the right end of the search field, or, on a short list with no search
+field (Claude's, also through a CLIProxyAPI hub), at the right end of the row of
+agent tabs. Settings' model pickers have it in the same place. The list updates
+in place and keeps your search text; on the tab of an agent whose list Ghostex
+keeps itself, the button is dimmed. The OpenCode tab is there in every
 thread and lists the models of the providers you set up in OpenCode; an OpenCode
 thread lists the ones its own folder can use. Click a row's star to keep that
 model on the Favorites tab; hover the info icon that appears on a row to read
@@ -5297,6 +5299,15 @@ structured host inside `zmx` that is faster, more stable, and survives Ghostex r
 without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
 instant switching between Chat and Terminal; fully supported). Existing installs and
 Terminal-first new installs keep their existing mode (existing installs see the one-time Native mode prompt).
+A saved model follows new versions: when the agent on this computer offers a newer version of the
+same model (Opus 5.6 after Opus 5.5, GPT 6.2 Sol after GPT 6.1 Sol), the Default model, the last
+model picked in chat, and the models saved for coordinators, thread setups, Autopilot, automations,
+GBots and titles start on it, keeping 1M context and the effort (or the nearest level the new
+model has). It never switches to another model family or a preview, and on a CLIProxyAPI hub it
+waits until the hub lists the new model. Chats already running or resumed keep their model, a
+model typed with `/model` or `--model` runs as typed, and the saved choice itself is not
+rewritten. Turn it off with **Follow new model versions** under Defaults
+(`agentModelsFollowNewest`).
 An agent set to Native needs no session resume hook, so its row and expanded panel
 show nothing about hooks, starting it never asks for one, and `ghostex agent-hooks
 status` lists its hook as not needed; switching it back to Terminal-based brings them back.
@@ -5353,7 +5364,7 @@ read-only and a card says so; the Mode button changes it. The same happens when 
 permission profile of your own has a writable folder that Ghostex cannot keep in place
 (one named through a link, or not there yet), or when the chat's folder is reached
 through a link kept where that profile lets commands write.
-Native Claude Code sessions honor Claude Code's own "Enabled by default" Claude in Chrome setting (`claudeInChromeDefaultEnabled: true` in that account's `.claude.json`) by launching and resuming with `--chrome` when your installed `claude` CLI accepts it. The Mode menu's Claude in Chrome switch changes it for one chat.
+Claude in Chrome is on for every Claude Code chat: Native and Terminal-based, new, resumed and forked chats, coordinator threads, GBots and helpers, on every account, whatever that account's own Claude Code setting says. Ghostex starts Claude with `--chrome`, so Claude gets the Chrome browser tools while Chrome runs with the Claude in Chrome extension; without the extension, or with Chrome closed, chats start and work as usual. To turn it off for every chat, turn off Claude in Chrome in Settings > Agents > Claude Code (a Power User Flag; Experience > Advanced shows it); Claude then starts with `--no-chrome`. Only you can turn it back on, there. It applies to chats started or resumed after you change it. Chats in a box, a coordinator itself, and Claude CLIs too old to know `--chrome` start without it. Setting key `claudeInChrome`. `ghostex agents create --chrome` and `coordinator start-thread --chrome` are still accepted and change nothing.
 Muse Code (Meta's coding agent, the `muse` command) runs Native too: its chat shows replies,
 reasoning and tool calls as they arrive, its approvals and questions open as cards in the chat,
 and its model and reasoning effort are picked in the chat. Ask and Auto-edits let Muse Code ask
@@ -5364,7 +5375,9 @@ For a Native session, **Switch to Terminal-based** lives in the chat's
 More actions (`•••`) menu instead of the composer toolbar (not on Experience >
 Regular, which offers only Switch to Native); choosing it asks
 first and explains that switching is not instant and interrupts any active turn
-before reopening the conversation in Terminal-based mode. On a Terminal-based chat for those
+before reopening the conversation in Terminal-based mode. The chat stays on screen after the
+switch; the chat box's terminal button (or Terminal View in its `•••` menu) shows the agent's
+terminal. On a Terminal-based chat for those
 agents, chat-first users also see a dismissible **Switch to Native** chip in the
 chat pill strip (and a **Switch to Native** item in the chat box's `•••` menu);
 confirming optionally sets Native as the default for new chats with that agent,
@@ -5630,8 +5643,8 @@ Use `ghostex agents --help` to create, message, and close other agent sessions.
 `ghostex agents whoami --json` identifies the caller; `agents types` lists
 configured agent IDs; `agents create <agent-id> --task "<task>"` starts one in
 the caller's project (`--project-id` selects another; `--model` and `--effort`
-pick its model and effort as `create-agent` does; `--chrome` starts a Claude Code
-session with `--chrome` so its Claude in Chrome browser tools are connected; `--role "<line>"` registers a
+pick its model and effort as `create-agent` does; `--chrome` is accepted and
+changes nothing, since Claude in Chrome is on for every Claude chat unless turned off in Settings; `--role "<line>"` registers a
 short standing role line, up to 600 characters, handed back after `/clear` or
 compaction). `agents role set "<line>" [--session <ref>]`, `agents role show
 [--session <ref>]`, and `agents role clear [--session <ref>]` (also `--role` on
@@ -5683,7 +5696,7 @@ sent (thread reports included), Message to <session title> for one this
 session's agent sent with `agents send`, `agents create --task` or
 `coordinator start-thread`. Click the title to switch to that session; click the
 rest of the line to read the whole message. A mention of a session in a message
-(from Copy Reference or the `+` list) shows as the agent's logo and the session's
+(from Copy > Ghostex Session ID or the `+` list) shows as the agent's logo and the session's
 current title with a faint dotted underline, which grows stronger under the
 pointer, and a dot while the session is busy (amber while it works, red when it
 needs you; none when it is idle or asleep); a session on another computer also
@@ -5698,22 +5711,26 @@ each recipient when opened. A session Ghostex cannot find any more reads
 An agent can also read or search any other thread, including a sleeping one:
 `ghostex read-session-chat <session> --all --format text` prints the whole
 conversation, and `--grep "<words>" --context 1` finds where a topic came up.
-`<session>` can be any id from the sidebar's Copy Details (right-click a session,
-Copy > Copy Details; its Global Ref is the most precise), or the title. The
-session's Copy menu starts with Copy Reference (named Copy ID up to 12.1.1), which copies a mention of
+`<session>` can be any id from the sidebar's Ghostex Details (right-click a session,
+Copy > Ghostex Details; its Global Ref is the most precise), or the title. Each
+row of a session's Copy menu names what it copies. It starts with Ghostex Session ID
+(named Copy Reference up to 14.0, Copy ID up to 12.1.1), which copies a mention of
 the session, `[<session title>](<Global Ref>)`, to paste into another chat (it
 shows there as the session's underlined name); dragging the session's row from the sidebar
 onto a chat box types the same mention where the cursor is (one per session
-when several selected rows are dragged together). The Copy menu copies the
-session's branch, its Linear issue ID and link, and its pull request or GitHub
-issue link when it has them.
-A session's Copy menu also has Copy Link, which copies an https link to that
+when several selected rows are dragged together). Right under it, "<Agent>
+Session ID" (Claude Session ID, Codex Session ID, ...) copies the agent's own
+id for the conversation, the one `claude --resume <id>` or `codex resume <id>`
+takes; it shows once the agent has one. Branch Name, Linear ID, Linear Issue
+Link, PR Link and Issue Link copy the session's branch, Linear issue and pull
+request or GitHub issue when it has them.
+A session's Copy menu also has Session Link, which copies an https link to that
 session. Opening it from a browser, GitHub or a note brings Ghostex forward and
 focuses the session, on this computer or a connected machine. Ghostex asks
 first if that would start the session's agent, and offers to restore a closed
 session from Previous Sessions. On a computer that does not have the session,
 it says so and does nothing else.
-Copy Details lists the session's agent, title, Global Ref, agent session id,
+Ghostex Details lists the session's agent, title, Global Ref, agent session id,
 zmx name and project, and ends by telling the agent to run `ghostex agents`,
 which explains how to message other agents and check their status: paste it
 into another agent's chat and that agent can message or read that session. `ghostex sessions --json` prints the same short facts for
@@ -6065,8 +6082,8 @@ version of the Projects features in Cursor and Claude Code.
   coordinator has waited on for over 24 hours, or an older coordinator's open
   ask moved to its successor. The asks sit under a **Pings** header: click it
   (tap it on the phone) to fold them away. While they show, the header's **⋯**
-  has **Snooze all** and **Mark all as read**. Snooze all offers the same times as a single Snooze (1 hour, 6
-  hours, 24 hours, 1 week) and moves every ping that can be snoozed to Snoozed,
+  has **Snooze all** and **Mark all as read**. Snooze all offers the same times as a single Snooze (1 hour, 1
+  day, Indefinite, Custom…) and moves every ping that can be snoozed to Snoozed,
   each coming back with its own Unsnooze. **Mark all as read** dims
   every ping's title and clears the pink number and the sidebar's pink dot, as
   in email: nothing is answered or dismissed, the pings stay in the list, a
@@ -6155,7 +6172,7 @@ version of the Projects features in Cursor and Claude Code.
   inside the same card: a Live page to answer there, any other ask with its
   description and its answer buttons in the bar, then **Reply** (as the Inbox
   row's reply arrow, Reply in the chat included), plus **Later**, **Snooze** (1
-  hour to 1 week, or S) and **Not needed**; answering it moves on to the next. Escape,
+  hour, 1 day, Indefinite or Custom…, or S) and **Not needed**; answering it moves on to the next. Escape,
   the **×** or a click outside the card closes Catch up; it stays open while you
   are in another app, and with the **pin** (top right) on, a click outside the
   card leaves it open too. **All caught up** lists what
@@ -6191,8 +6208,9 @@ version of the Projects features in Cursor and Claude Code.
   your words" and settle the question), **Open** for a form or page, and a ⋯
   menu with **Show in chat** (scrolls to the reply of the turn that asked it),
   **Dismiss** (takes it away for good and tells the agent), **Snooze** (1 hour,
-  6 hours, 24 hours or 1 week: it leaves the list and the counts and comes back by
-  itself, also after a restart), **Copy as Markdown** and **Mention** (puts the
+  1 day or a Custom… time: it leaves the list and the counts and comes back by
+  itself, also after a restart; Indefinite keeps it under Snoozed until you
+  choose Unsnooze or it is settled), **Copy as Markdown** and **Mention** (puts the
   item in the chat box to talk about it). An answer, Open, a link or a ⋯ pick
   closes the panel, a Reply closes it once the reply is taken, and its X or
   Escape close it too (Enter picks nothing). When the ask is settled somewhere
@@ -6653,7 +6671,7 @@ file in place. From a terminal or another agent: `ghostex coordinator create --t
 promote <session> [--goal <text>] [--computer <name>]` (make an existing session a coordinator; in versions after 10.49.0 this works on a connected computer's session too, and so does the sidebar's More > Make Coordinator on its rows: that computer keeps the coordinator), `ghostex coordinator status`,
 `ghostex coordinator options` (the agents, models and efforts a coordinator can use),
 `ghostex coordinator start-thread --title <title> --task <brief> [--worktree]
-[--agent <id>] [--model <m>] [--effort <e>] [--account <number|email>] [--read-only] [--chrome]` (`--model` and `--effort` set the thread's model and effort for that session only; from 12.1.0 an OpenCode thread takes them too, `--model provider/model` and `--effort` one of that model's variants, without changing OpenCode's saved default; `--read-only`, from 11.6.0, starts a thread in its agent's read-only mode, with accept-all taken off its command: Codex in its read-only sandbox with approval on request, which refuses writes; Claude in Plan mode, which blocks its file edits but, as Claude Code designs Plan mode, can still run shell commands while it plans (ones Claude's auto-mode check or your own allow rules approve), so a command can still change files; it stays read-only whenever it is resumed, restarted, woken or started in a worktree, an agent without a read-only mode is refused before any session exists, and a thread on another computer whose Ghostex is too old to honour it is ended before its brief instead of running with full rights; `--chrome` starts a Claude Code thread with `--chrome` for Claude in Chrome browser tools; `--path <folder>`, here and on `coordinator create` and `ghostex agents create`, adds that folder as a project, creating it if needed, and starts there; `--account`, in versions after 10.45.0, starts a Claude or Codex thread on that saved account instead of the Account for new sessions rule; one that needs signing in is refused; without `--account`, in versions after 12.6.0, a Claude or Codex thread starts on that agent's account with the most room left (the fuller of its 5h and weekly windows decides) when your Account for new sessions is Auto, or on the account your Most used, Soonest reset or Same as last session rule picks, never one at or over the weekly cap you set with `ghostex coordinator setup weekly-cap <percent>` (or `--max-weekly <percent>` for one thread), and the start receipt names the account and why; a pinned Account for new sessions or a workspace's own Claude accounts still decide), `ghostex coordinator resolve
+[--agent <id>] [--model <m>] [--effort <e>] [--account <number|email>] [--read-only] [--chrome]` (`--model` and `--effort` set the thread's model and effort for that session only; from 12.1.0 an OpenCode thread takes them too, `--model provider/model` and `--effort` one of that model's variants, without changing OpenCode's saved default; `--read-only`, from 11.6.0, starts a thread in its agent's read-only mode, with accept-all taken off its command: Codex in its read-only sandbox with approval on request, which refuses writes; Claude in Plan mode, which blocks its file edits but, as Claude Code designs Plan mode, can still run shell commands while it plans (ones Claude's auto-mode check or your own allow rules approve), so a command can still change files; it stays read-only whenever it is resumed, restarted, woken or started in a worktree, an agent without a read-only mode is refused before any session exists, and a thread on another computer whose Ghostex is too old to honour it is ended before its brief instead of running with full rights; `--chrome` is accepted and changes nothing (Claude in Chrome is on for every Claude thread unless turned off in Settings > Agents > Claude Code); `--path <folder>`, here and on `coordinator create` and `ghostex agents create`, adds that folder as a project, creating it if needed, and starts there; `--account`, in versions after 10.45.0, starts a Claude or Codex thread on that saved account instead of the Account for new sessions rule; one that needs signing in is refused; without `--account`, in versions after 12.6.0, a Claude or Codex thread starts on that agent's account with the most room left (the fuller of its 5h and weekly windows decides) when your Account for new sessions is Auto, or on the account your Most used, Soonest reset or Same as last session rule picks, never one at or over the weekly cap you set with `ghostex coordinator setup weekly-cap <percent>` (or `--max-weekly <percent>` for one thread), and the start receipt names the account and why; a pinned Account for new sessions or a workspace's own Claude accounts still decide), `ghostex coordinator resolve
 <thread> [--keep-open] [--force]` (mark done and close its session; after 13.0.0, when the thread is itself a coordinator with threads still running, it refuses and names them, since closing a coordinator stops its threads, and `--force` closes it anyway and says which threads it stopped), `ghostex coordinator
 reopen <thread>` (resume a closed thread), `ghostex coordinator unlink <thread>` (take a
 thread out of the coordinator's tree: it stays running as an ordinary session of its
@@ -7126,7 +7144,7 @@ starts the first time it is needed, as **Autopilot supervisor** in an
 it, and you can unhide it like any project), on the **Supervisor model** you pick under **Advanced**: any agent, model and
 effort from the new session's model picker (Claude Opus 5.6 at medium by
 default). When its pick is at its usage limit it moves to the one you set in
-**When it's at its limit**, then to Opus 5.6 at medium or GPT 6.1 Sol at high,
+**When it's at its limit**, then to Opus 5.6 at medium or GPT 6.2 Sol at high,
 whichever has room. To read its chat and see why it did each thing, use **Open supervisor**
 in Settings > Autopilot or in the Autopilot pill's menu (both show once it has
 started). It keeps notes
@@ -9430,7 +9448,7 @@ project of the repository's main folder, even when started from a worktree.
 - **The row**: it starts with the orange cloud of the Claude (cloud) agent; hover
   its title for the account, branch and latest status. Clicking it opens the session, whose chat pane is its
   claude.ai page; the row's menu has **Open on claude.ai** (the page in Ghostex's
-  Browser) and **Copy > Copy claude.ai Link**. The row shows working (orange), needs you (blue) and Done
+  Browser) and **Copy > claude.ai Link**. The row shows working (orange), needs you (blue) and Done
   like any session, read from claude.ai every few seconds whether or not the page
   is open; when Claude needs you, its status and notification say what it asks
   for ("Needs you: paste the ticket's title and description"). What reaches
@@ -9666,7 +9684,11 @@ chat box looks like a key or password, Ghostex warns you inside the box and
 sends it only when you press Send again. Agents ask with
 `ghostex secret request`; the note every session gets at launch and `ghostex
 secret guide` teach them when and how, so tell an agent "ask me for the token
-privately" if it asks in the chat instead.
+privately" if it asks in the chat instead. You get one card per secret: an
+agent asking again for the same thing while its card is open waits on that
+card, and within an hour of your answer it gets the same file back without a
+new card (also a coordinator's threads, for what the coordinator was given).
+If what you typed was wrong, tell the agent to ask again with `--ask-again`.
 
 Settings > Secrets lists the 1Password accounts Ghostex reads from. With
 another computer connected, its "Editing settings for" picker shows that
@@ -9740,7 +9762,8 @@ A Ghostex form or page you want to answer another time can be put off
 with For later on its card: it stops counting as unanswered (no pink dot, no count
 on the chat's ? pill, no notification) but stays answerable, and Back to
 unanswered on the card undoes it. Answering it ends For later by itself. To put
-one off for a while instead, Snooze it for 1 hour, 6 hours, 24 hours or 1 week: a form
+one off for a while instead, Snooze it for 1 hour, 1 day, a Custom… time or Indefinite (until you bring it
+back): a form
 has Snooze beside Skip all (on its card and in its popup), and a page's floating
 window has Snooze in its ⋯ menu, which also closes the window. A snoozed form or
 page leaves the list of things that need you and the unanswered counts until its
@@ -12022,7 +12045,7 @@ Window transparency, Chat colours (with Chat theme) and Terminal colours (Termin
 the palettes, Terminal background and its colour, Terminal background opacity, and the
 background image); **Text & Fonts** (`--tab textFonts`): Fonts, Terminal text (the terminal's
 font weight, bold text, line height and letter spacing) and Text; **Size & Zoom** (`--tab
-sizeZoom`): Size (Scale and More size options); **Window & Layout** (`--tab windowLayout`, listed only with Experience on Advanced or one of its rows changed, since all its rows are Power User Flags): Window frame
+sizeZoom`): Size (Scale and More size options); **Window & Layout** (`--tab windowLayout`, listed only with Experience on Advanced or one of its rows changed, since all its rows are Power User Flags, or while a search finds Close buttons): Window frame
 (Close buttons, Scrollbars), Panes (the active pane
 outline) and Panels (Animations, Commands pane side). Each page keeps its rarely needed rows
 in Power User Flags at its bottom, shown on Experience > Advanced: Menu blur, Fine-tune colours and the
@@ -12089,7 +12112,7 @@ restores them (a theme does set them).
 The work area is always drawn as a card inside the window: a thin margin all around it and a
 hairline border, framed with the sidebar hidden and in full screen, with web pages in it following
 the card's rounded corners. There is no other layout to pick. The sidebar is at least 196pt wide.
-Close buttons: Left / Right (macOS, Left by default) says where the X that closes a dialog or a pop-up message sits. Left is the top left, where macOS puts a window's close button: the corner X of every dialog and of the dialogs inside Settings, the X in the header of the Markdown table, Mermaid diagram and page windows and of the picture viewer, and the X of the messages that pop up at the bottom of the window (`closeButtonsOnRight`). On Windows and Linux the X stays at the top right.
+Close buttons: Left / Right (macOS, Left by default) says where the X that closes a dialog or a pop-up message sits. Left is the top left, where macOS puts a window's close button: the corner X of every dialog and of the dialogs inside Settings, the X in the header of the Markdown table, Mermaid diagram and page windows and of the picture viewer, and the X of the messages that pop up at the bottom of the window (`closeButtonsOnRight`). It is a Power User Flag: search Settings for "close buttons" to find it at any Experience level, or pick Advanced in Settings > Experience to list its page, Window & Layout. On Windows and Linux the X stays at the top right.
 Scrollbars: System / Always / While scrolling (Window & Layout > Window frame, System by default) says when the scrollbars of the chat, Settings, the sidebar's session list, Quick Access, the Beads view and terminals show. System follows the computer: they stay on screen when Windows' "Always show scrollbars" is on, macOS's "Show scroll bars" is set to Always, or GNOME's overlay scrolling is off, and otherwise show only while you scroll or point at them. Always keeps them on screen everywhere; While scrolling shows them while a list moves or the pointer is on them. A change in the computer's setting applies without a restart. Each bar is a thin line that widens when the pointer comes near, so it is easy to grab (`scrollbars`). A terminal's own Scrollbar setting (Terminal > Behavior: System or Never) still hides its bar with Never; System follows this row (`terminalScrollbar`).
 The chosen theme colors the
 sidebar and window chrome, the sidebar's dropdown menus, and the chat view

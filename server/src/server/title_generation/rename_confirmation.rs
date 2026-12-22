@@ -15,11 +15,6 @@ pub(crate) fn schedule_session_rename_confirmation(
     session_id: String,
 ) {
     tokio::spawn(async move {
-        let Ok(db) =
-            open_gxserver_database_with_busy_timeout(&state.paths, Duration::from_secs(10))
-        else {
-            return;
-        };
         let lifecycle = crate::agents::LifecycleParams {
             project_id: project_id.clone(),
             session_id: session_id.clone(),
@@ -29,6 +24,12 @@ pub(crate) fn schedule_session_rename_confirmation(
         loop {
             tokio::time::sleep(Duration::from_millis(SESSION_RENAME_CONFIRM_POLL_MS)).await;
             tick += 1;
+            let Ok(db) =
+                open_gxserver_database_with_busy_timeout(&state.paths, Duration::from_secs(10))
+            else {
+                return;
+            };
+
             let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
             let Ok(Some(session)) = repository.get_session(&project_id, &session_id) else {
                 return;

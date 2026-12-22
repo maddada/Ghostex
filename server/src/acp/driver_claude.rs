@@ -53,6 +53,8 @@ const CLAUDE_INIT_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[path = "driver_claude_background_compaction.rs"]
 mod background;
+#[path = "driver_claude_model_switch.rs"]
+mod model_switch;
 #[path = "driver_claude_rewind.rs"]
 mod rewind;
 
@@ -1285,10 +1287,10 @@ fn claude_launch(
         argv.push(effort.to_string());
     }
     let v2_coordinator = crate::coordinators::launched_as_v2_coordinator();
-    if (!v2_coordinator || parsed.profile.claude_chrome)
-        && super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog)
+    if let Some(flag) =
+        super::claude_chrome::native_chrome_flag(&parsed.profile, &prog, v2_coordinator)
     {
-        argv.push("--chrome".to_string());
+        argv.push(flag.to_string());
     }
     let suggestions_on = crate::agents::claude_prompt_suggestions::enabled();
     let prompt_suggestions =
@@ -1760,6 +1762,9 @@ fn spawn_and_init_claude(
                                             model,
                                             s.usage_window_size,
                                         );
+                                    if s.current_model.as_deref() != Some(preserved.as_str()) {
+                                        super::options_changed::notify();
+                                    }
                                     s.current_model = Some(preserved);
                                 }
                                 if let Some(pm) = msg
@@ -1956,6 +1961,8 @@ fn spawn_and_init_claude(
                         }
                         "assistant" => {
                             let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                            let options_before =
+                                (s.current_model.clone(), s.current_effort.clone());
                             if let Some(model) = msg
                                 .pointer("/message/model")
                                 .and_then(Value::as_str)
@@ -1971,6 +1978,22 @@ fn spawn_and_init_claude(
                                         s.usage_window_size,
                                     );
                                 s.current_model = Some(preserved);
+                            }
+                            // A typed `/model` is confirmed only by this synthetic reply; the
+                            // turn's `init` named the model from before it (model_switch.rs).
+                            if let Some(switch) = model_switch::switched(
+                                s.current_model.as_deref(),
+                                s.usage_window_size,
+                                &msg,
+                            ) {
+                                s.current_model = Some(switch.model);
+                                if let Some(effort) = switch.effort {
+                                    s.current_effort = Some(effort);
+                                }
+                            }
+                            if (s.current_model.clone(), s.current_effort.clone()) != options_before
+                            {
+                                super::options_changed::notify();
                             }
                             if let Some(usage) = msg.pointer("/message/usage") {
                                 let used = usage
@@ -2718,6 +2741,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let endpoint = GxserverEndpoint::from_env_or_secret_file(parsed.channel_secret_file.as_deref());
     if let Some(ep) = endpoint.as_ref() {
         super::live_rate_limits::install(ep);
+        super::options_changed::install(ep, "claude");
     }
     let spool_session_id = endpoint
         .as_ref()
@@ -3311,17 +3335,21 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .unwrap_or_default()
                         .to_string();
                     if !model.is_empty() {
-                        if let Err(err) = proc.transport.control_request(
+                        let answer = match proc.transport.control_request(
                             json!({ "subtype": "set_model", "model": model }),
                             CLAUDE_CTRL_TIMEOUT,
                         ) {
-                            ep.ack(id, false, Value::Null, Some(&err));
-                            continue;
-                        }
+                            Ok(answer) => answer,
+                            Err(err) => {
+                                ep.ack(id, false, Value::Null, Some(&err));
+                                continue;
+                            }
+                        };
                         state
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
-                            .current_model = Some(model);
+                            .current_model = Some(model_switch::picked_model(&model, &answer));
+                        super::options_changed::notify();
                     }
                     if !effort.is_empty() {
                         // Claude Code 2.1.284+ keeps Ultracode as a switch beside the effort

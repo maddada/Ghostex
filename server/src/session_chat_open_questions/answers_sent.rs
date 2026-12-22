@@ -15,7 +15,7 @@ use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 
 /// Where the session keeps them (form or page ids, oldest first).
-const SENT_KEY: &str = "sessionChatAnswersSent";
+pub(crate) const SENT_KEY: &str = "sessionChatAnswersSent";
 /// How many a session keeps at most; the oldest are dropped first, by then long in the transcript.
 const SENT_LIMIT: usize = 200;
 /// Marks and take-backs of one session never drop each other's ids.
@@ -62,7 +62,7 @@ pub(crate) fn mark(
         if write_id_list(state, &db, project_id, session_id, SENT_KEY, &sent).is_err() {
             return Vec::new();
         }
-        crate::session_chat_resources::invalidate_cache();
+        crate::session_chat_resources::invalidate_session(project_id, session_id);
         crate::session_chat_queue::bump_inbox_version(project_id, session_id);
         marked
     };
@@ -92,7 +92,7 @@ pub(crate) fn take_back(state: &AppState, project_id: &str, session_id: &str, id
         {
             return;
         }
-        crate::session_chat_resources::invalidate_cache();
+        crate::session_chat_resources::invalidate_session(project_id, session_id);
         crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     }
     refresh_soon(state, project_id, session_id);

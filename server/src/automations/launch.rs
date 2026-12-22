@@ -391,6 +391,12 @@ pub(super) fn create_and_start_titled_agent_session(
             params.insert(key.to_string(), Value::String(value.clone()));
         }
     }
+    if automation.model.is_some() {
+        params.insert(
+            crate::agent_model_follow::SAVED_PICK_PARAM.to_string(),
+            Value::Bool(true),
+        );
+    }
     let project_value = repository
         .get_project(&project.project_id)?
         .ok_or_else(|| DomainStateError::not_found("Automation project not found."))?;

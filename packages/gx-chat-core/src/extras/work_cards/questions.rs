@@ -252,9 +252,7 @@ fn question_rows_of(
             let form = matches!(asker.kind, crate::transcript::open_questions::AskerKind::Form);
             let open = asker.waiting(None);
             let noun = if open == 1 { "question" } else { "questions" };
-            let snooze = snooze_choices(
-                |hours| json!({ "type": "snoozeQuestion", "id": asker.id, "hours": hours }),
-            );
+            let snooze = snooze_choices(json!({ "type": "snoozeQuestion", "id": asker.id }));
             let show_in_chat = if asker.message_id.is_empty() {
                 Value::Null
             } else {
@@ -435,6 +433,25 @@ fn question_rows_of(
                 // open tags (CDXC:Coordinators 2026-12-10 in `questions::answer_pills`).
                 if !form && !tags.is_empty() {
                     row["reply"]["page"] = json!(asker.id);
+                }
+                if !form {
+                    row["askForChanges"] = json!({
+                        "key": format!("page-changes:{}", asker.id),
+                        "tag": "",
+                        "pageId": asker.id,
+                        "name": reply_name(&title),
+                        "title": title,
+                        "send": {
+                            "type": "requestPageChanges",
+                            "id": asker.id,
+                            "title": title,
+                        },
+                    });
+                    row["withdraw"] = json!({
+                        "type": "withdrawPage",
+                        "id": asker.id,
+                        "title": title,
+                    });
                 }
                 // Reference in chat and Copy reference name the page itself, or a form's questions
                 // (`item_references.rs`); `mention` above stays the Reply box's name for it.

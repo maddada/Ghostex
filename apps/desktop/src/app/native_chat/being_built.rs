@@ -305,11 +305,16 @@ impl NativeChatView {
                 row.role(gpui::Role::Button)
                     .chat_cursor_pointer()
                     .hover(|style| style.bg(p.foreground.opacity(0.04)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         // The thread doing the work opens when there is one (core `thread`);
-                        // otherwise the message opens in the floating panel (being_built_panel.rs).
+                        // an Updating Live page opens the existing page directly; otherwise the
+                        // message opens in the floating panel (being_built_panel.rs).
                         if thread.is_object() {
                             this.invoke(thread.clone(), cx);
+                            return;
+                        }
+                        if open["type"] == "openResource" {
+                            this.open_work_target(open.clone(), window, cx);
                             return;
                         }
                         let id = text(&open, "id").to_string();

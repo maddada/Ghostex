@@ -165,7 +165,7 @@ impl RecordUsage {
             if usage.bound_broken(store, next_bytes).is_some()
                 || self.may_hold_expired(store, &usage, now_ms)
             {
-                match plan_eviction(connection, store, key, next_bytes, now_ms, &usage)? {
+                match plan_eviction(self, connection, store, key, next_bytes, now_ms, &usage)? {
                     Eviction::Refused(bound) => return Ok(RecordWrite::Refused(bound)),
                     Eviction::Admitted { removals, oldest } => {
                         eviction = removals;
@@ -202,6 +202,15 @@ impl RecordUsage {
             )
             .and_then(|mut statement| statement.execute(params![key, store.id, row.to_string()]))
             .map_err(|_| "write")?;
+        if let Some(prev) = previous_store.as_deref().filter(|prev| *prev != store.id) {
+            self.eviction_rows.remove(prev);
+        }
+        if let Some(rows) = self.eviction_rows.get_mut(store.id) {
+            let dropped: std::collections::HashSet<_> =
+                eviction.iter().map(|(k, _)| k.as_str()).collect();
+            rows.retain(|(k, _, _)| k != key && !dropped.contains(k.as_str()));
+            rows.push((key.to_owned(), next_bytes, now_ms));
+        }
         let known_oldest = self.oldest(store.id);
         let was_empty = usage.store_entries == 0;
         if let Some(previous_store) = previous_store.as_deref() {
@@ -247,6 +256,9 @@ impl RecordUsage {
             .prepare_cached("DELETE FROM records WHERE key=?1")
             .and_then(|mut statement| statement.execute([key]))
             .map_err(|_| "write")?;
+        if let Some(rows) = self.eviction_rows.get_mut(store.as_str()) {
+            rows.retain(|(k, _, _)| k != key);
+        }
         self.remove_row(&store, bytes);
         self.settle(connection, &[store.as_str()], None)?;
         Ok(true)
@@ -291,6 +303,7 @@ enum Eviction {
 /// could trace back to it, and a write whose own row would be the one to give way, which
 /// `admission` turns into a silent delete. Both are refused and named instead.
 fn plan_eviction(
+    tallies: &mut RecordUsage,
     connection: &Connection,
     store: RecordStore,
     key: &str,
@@ -298,21 +311,27 @@ fn plan_eviction(
     now_ms: i64,
     usage: &Usage,
 ) -> Result<Eviction, &'static str> {
-    let mut candidates: Vec<(String, i64, i64)> = connection
-        .prepare_cached(
-            "SELECT key,
+    let mut candidates = if let Some(rows) = tallies.eviction_rows.get(store.id) {
+        rows.clone()
+    } else {
+        let rows: Vec<(String, i64, i64)> = connection
+            .prepare_cached(
+                "SELECT key,
                     CAST(COALESCE(json_extract(value,'$.bytes'),0) AS INTEGER),
                     CAST(COALESCE(json_extract(value,'$.updatedAt'),0) AS INTEGER)
              FROM records WHERE store=?1",
-        )
-        .and_then(|mut statement| {
-            statement
-                .query_map([store.id], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|_| "usage")?;
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map([store.id], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|_| "usage")?;
+        tallies.eviction_rows.insert(store.id, rows.clone());
+        rows
+    };
     candidates.retain(|(held, _, _)| held != key);
     let mut bytes = candidates.iter().map(|(_, bytes, _)| bytes).sum::<i64>() + next_bytes;
     let mut count = candidates.len() as i64 + 1;
@@ -513,4 +532,52 @@ pub fn read_record(
         return Ok(RecordRead::Missing);
     };
     Ok(decode_record(&text, store, now_ms))
+}
+
+#[test]
+fn repeated_eviction_tracks_rewrites_deletions_and_external_changes() {
+    let db = crate::storage::Storage::open(std::path::Path::new(":memory:"))
+        .unwrap()
+        .database;
+    let store = RecordStore {
+        id: "sentHistory",
+        version: 1,
+        max_entry_bytes: 1000,
+        max_bytes: 5000,
+        max_entries: 2,
+        max_age_ms: None,
+    };
+    let mut usage = RecordUsage::new();
+    let write = |usage: &mut RecordUsage, key: &str, at: i64| {
+        let tx = db.unchecked_transaction().unwrap();
+        assert_eq!(
+            usage.write(&tx, store, key, &at.to_string(), at),
+            Ok(RecordWrite::Stored)
+        );
+        tx.commit().unwrap();
+    };
+    let keys = || {
+        db.query_row(
+            "SELECT group_concat(key,'') FROM (SELECT key FROM records ORDER BY key)",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    for (at, key) in ["a", "b", "c", "b", "d"].into_iter().enumerate() {
+        write(&mut usage, key, at as i64);
+    }
+    assert_eq!(keys(), "bd");
+    let tx = db.unchecked_transaction().unwrap();
+    assert!(usage.remove(&tx, "d").unwrap());
+    tx.commit().unwrap();
+    write(&mut usage, "e", 5);
+    assert_eq!(keys(), "be");
+    db.execute(
+        "UPDATE records SET value=json_set(value,'$.updatedAt',9) WHERE key='b'",
+        [],
+    )
+    .unwrap();
+    write(&mut usage, "f", 10);
+    assert_eq!(keys(), "bf");
 }

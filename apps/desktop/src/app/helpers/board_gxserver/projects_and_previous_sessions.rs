@@ -17,7 +17,11 @@ pub(crate) fn gpui_gxserver_domain_projects(timeout: Duration) -> Vec<serde_json
 pub(crate) fn gpui_gxserver_domain_projects_result(
     timeout: Duration,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let result = gpui_gxserver_rpc_result("/api/listProjects", &serde_json::json!({}), timeout)?;
+    let result = gpui_gxserver_rpc_result(
+        "/api/listProjects",
+        &serde_json::json!({"omitHistory":true}),
+        timeout,
+    )?;
     result
         .get("projects")
         .and_then(serde_json::Value::as_array)
@@ -109,7 +113,7 @@ pub(crate) fn gpui_find_gxserver_project_by_id(
 ) -> Result<serde_json::Map<String, serde_json::Value>, String> {
     let result = gpui_gxserver_rpc_result(
         "/api/listProjects",
-        &serde_json::json!({}),
+        &serde_json::json!({"omitHistory":true,"onlyProjectId":project_id}),
         Duration::from_secs(10),
     )?;
     let projects = result

@@ -101,6 +101,30 @@ fn parked_projects(recent_projects: &Value) -> BTreeMap<MachineId, BTreeSet<Stri
 
 /// The HUD document.
 pub fn compose_sidebar_hud(core: &Core, sources: &HudSources) -> Value {
+    compose_sidebar_hud_if_changed(core, sources, None, &mut HudCache::default())
+        .expect("initial HUD")
+}
+
+#[derive(Default)]
+pub struct HudCache {
+    local: Option<(String, BTreeMap<MachineId, BTreeSet<String>>)>,
+}
+
+impl HudCache {
+    /// Local rows come only from the recent-projects request. Remote rows
+    /// depend on live presentation data, so they never take the reuse path.
+    pub fn invalidate_recent_projects(&mut self) {
+        self.local = None;
+    }
+}
+
+/// Pass the last document from this cache and invalidate it on a new local list.
+pub fn compose_sidebar_hud_if_changed(
+    core: &Core,
+    sources: &HudSources,
+    previous: Option<&Value>,
+    cache: &mut HudCache,
+) -> Option<Value> {
     let store = core.presentation();
     let empty = Map::new();
     let raw_settings = sources.settings.as_object().unwrap_or(&empty);
@@ -109,14 +133,35 @@ pub fn compose_sidebar_hud(core: &Core, sources: &HudSources) -> Value {
     let theme = settings::resolved_dark_theme(theme_setting).to_string();
     let machines = remote_machines(&sources.settings);
     let machine_names: BTreeMap<String, String> = machines.iter().cloned().collect();
-    let recent_projects = recent::recent_projects(
-        store,
-        &sources.recent_projects,
-        &sources.remote_recent_projects,
-        &machine_names,
-        &theme,
-    );
-    let parked = parked_projects(&recent_projects);
+    let local_only = sources.remote_recent_projects.is_empty();
+    let reuse = local_only
+        && cache
+            .local
+            .as_ref()
+            .is_some_and(|(old_theme, _)| old_theme == &theme)
+        && previous.and_then(|hud| hud.get("recentProjects")).is_some();
+    let mut fresh_rows = None;
+    let remote_parked;
+    let parked = if reuse {
+        &cache.local.as_ref().unwrap().1
+    } else {
+        let rows = recent::recent_projects(
+            store,
+            &sources.recent_projects,
+            &sources.remote_recent_projects,
+            &machine_names,
+            &theme,
+        );
+        let parked = parked_projects(&rows);
+        fresh_rows = Some(rows);
+        if local_only {
+            &cache.local.insert((theme.clone(), parked)).1
+        } else {
+            cache.local = None;
+            remote_parked = parked;
+            &remote_parked
+        }
+    };
     // The Actions extension is off: the HUD carries no Actions, so the sidebar's pinned Actions,
     // a sidebar Action run and Quick Access find none. They stay saved in gxserver.
     let actions_on = ghostex_settings_catalog::built_in_extensions::enabled(
@@ -174,7 +219,7 @@ pub fn compose_sidebar_hud(core: &Core, sources: &HudSources) -> Value {
     );
     hud.insert(
         "projectViewProjects".into(),
-        scopes::project_view_projects(store, &machines, &parked),
+        scopes::project_view_projects(store, &machines, parked),
     );
     hud.insert(
         "projectViewSpaces".into(),
@@ -184,12 +229,53 @@ pub fn compose_sidebar_hud(core: &Core, sources: &HudSources) -> Value {
             Value::Array(Vec::new())
         },
     );
-    hud.insert("recentProjects".into(), recent_projects);
     hud.insert(
         "renameSessionOnDoubleClick".into(),
         settings["renameSessionOnDoubleClick"].clone(),
     );
     hud.insert("settings".into(), settings);
     hud.insert("theme".into(), Value::from(theme));
-    Value::Object(hud)
+    if let Some(rows) = fresh_rows {
+        hud.insert("recentProjects".into(), rows);
+        let document = Value::Object(hud);
+        return (previous != Some(&document)).then_some(document);
+    }
+
+    // On focus or status changes compare only the live fields. Materialize the
+    // unchanged recent list only when a new document actually has to be posted.
+    let old = previous?.as_object()?;
+    if old.len() == hud.len() + 1 && hud.iter().all(|(key, value)| old.get(key) == Some(value)) {
+        return None;
+    }
+    hud.insert("recentProjects".into(), old["recentProjects"].clone());
+    Some(Value::Object(hud))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_recents_survive_focus_changes_and_refresh_after_a_new_list() {
+        let core = Core::new();
+        let mut cache = HudCache::default();
+        let mut sources = HudSources::default();
+        sources.recent_projects.push(serde_json::json!({
+            "title":"Parked", "path":"/project", "projectId":"P1"
+        }));
+        let initial = compose_sidebar_hud_if_changed(&core, &sources, None, &mut cache).unwrap();
+        assert_eq!(initial["recentProjects"][0]["title"], "Parked");
+        assert!(
+            compose_sidebar_hud_if_changed(&core, &sources, Some(&initial), &mut cache).is_none()
+        );
+        sources.active_project_id = Some("P2".to_owned());
+        let changed =
+            compose_sidebar_hud_if_changed(&core, &sources, Some(&initial), &mut cache).unwrap();
+        assert_eq!(changed, compose_sidebar_hud(&core, &sources));
+        sources.recent_projects.clear();
+        cache.invalidate_recent_projects();
+        let refreshed =
+            compose_sidebar_hud_if_changed(&core, &sources, Some(&changed), &mut cache).unwrap();
+        assert_eq!(refreshed["recentProjects"], serde_json::json!([]));
+    }
 }

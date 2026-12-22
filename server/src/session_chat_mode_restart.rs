@@ -122,8 +122,14 @@ fn write_restart(
 }
 
 /// The answer to a move of the switch: `pending` (read by chat cores before 2026-12-11) and
-/// `restart`, the switch as gxserver now holds it, which a chat core adopts at once
-/// (CDXC:SessionChat 2026-12-11 in session_chat_chrome_switch.rs `answer`).
+/// `restart`, the switch as gxserver now holds it, which a chat core adopts at once.
+///
+/// CDXC:SessionChat 2026-12-11 WHY:
+/// User, of a Native chat whose Mode switch said "Waiting for Claude to be idle" while the chat was
+/// Idle: "no idea why this happens even full reload doesn't fix it". gxserver had saved the choice
+/// and dropped the wait the moment the chat went to sleep, but a sleeping chat has no follower, so
+/// no frame ever told the chat, and its saved copy kept the "pending" frame it got while the chat
+/// was awake. The answer carries the switch's real state, so a chat core never waits on a guess.
 fn answer(state: &AppState, project_id: &str, session_id: &str) -> Value {
     let restart = read_session(state, project_id, session_id)
         .map(|session| read_restart(&session))
@@ -232,7 +238,7 @@ pub(crate) async fn handle_restart_session_in_mode_http(
             ));
         }
         // A chat that isn't running (a sleeping Native chat) starts in Bypass when it wakes: the
-        // switch settles here, as the Chrome switch's does (session_chat_chrome_switch.rs `answer`).
+        // switch settles here (`answer`).
         if session["lifecycleState"].as_str() != Some("running") {
             write(
                 state,
@@ -323,9 +329,15 @@ fn spawn_restart(state: &AppState, project_id: &str, session_id: &str) {
 }
 
 /// Waits until the agent is idle and restarts it in Bypass. `Ok` also when the user turned the
-/// switch off meanwhile. `Err` says why it did not happen, in the user's words. A coordinator is
-/// not held for its threads, and background tasks show on the pill with Restart now beside them
-/// (CDXC:SessionChat 2026-12-07 in session_chat_chrome_switch.rs `restart_when_idle`).
+/// switch off meanwhile. `Err` says why it did not happen, in the user's words.
+///
+/// CDXC:SessionChat 2026-12-07 DECISION:
+/// User, of a coordinator whose pill waited on a restart for hours: "this never finished even tho
+/// im on a coordinator and it already went idle many times / pls fix". A coordinator is not held
+/// for coordinating threads: they run in their own sessions, so a restart between turns does not
+/// touch them (`background_work_a_restart_would_end`). Only background shells or monitors of
+/// Claude's own hold it, and then the pill says how many and the menu offers Restart now, which
+/// ends them; it never waits without saying why.
 async fn restart_when_idle(
     state: &AppState,
     project_id: &str,

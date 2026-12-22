@@ -181,7 +181,8 @@ pub struct SessionChatQueueSnapshot {
     pub later_question_until: Value,
     /// The modes this session's agent cannot use (session_chat_mode_availability.rs).
     pub unavailable_modes: Vec<ghostex_gx_protocol::UnavailableMode>,
-    /// The Mode menu's "Claude in Chrome" switch (session_chat_chrome_switch.rs).
+    /// The retired Mode menu "Claude in Chrome" switch, always "not offered" so a chat that saved
+    /// it shown hides it, and older phones never draw it (acp/claude_chrome.rs: Settings decides).
     pub claude_chrome: ghostex_gx_protocol::ClaudeChromeSwitch,
     /// A connectors reload waiting for the reply to end (connectors/reload/).
     pub connectors_reload: ghostex_gx_protocol::ConnectorsReload,
@@ -1522,6 +1523,7 @@ fn read_snapshot(
             .collect::<Result<Vec<_>, _>>()
             .map_err(sql_error)?;
         let draft = crate::session_chat_draft_versions::read(db, project_id, session_id)?;
+        let lists = crate::session_chat_open_questions::frame_lists(db, project_id, session_id);
         Ok(SessionChatQueueSnapshot {
             retired_async_question_ids:
                 crate::session_chat_async_questions::read_retired_question_ids(
@@ -1536,18 +1538,12 @@ fn read_snapshot(
             agent_restarted_at: crate::session_chat_agent_restarts::read_agent_restarted_at(
                 db, project_id, session_id,
             ),
-            later_question_ids: crate::session_chat_open_questions::read_later_ids(
-                db, project_id, session_id,
-            ),
-            later_question_until: crate::session_chat_open_questions::read_later_until(
-                db, project_id, session_id,
-            ),
+            later_question_ids: lists.later,
+            later_question_until: lists.until,
             unavailable_modes: crate::session_chat_mode_availability::read_unavailable_modes(
                 db, project_id, session_id,
             ),
-            claude_chrome: crate::session_chat_chrome_switch::read_switch(
-                db, project_id, session_id,
-            ),
+            claude_chrome: Default::default(),
             connectors_reload: crate::connectors::read_connectors_reload(
                 db, project_id, session_id,
             ),
@@ -1555,24 +1551,14 @@ fn read_snapshot(
             switch_to_native_queued: crate::acp::pending_switch::is_pending(project_id, session_id),
             switch_to_native_wait: crate::acp::pending_switch::wait(project_id, session_id)
                 .map(crate::acp::channel::SwitchWait::as_str),
-            removed_question_ids: crate::session_chat_open_questions::read_removed_ids(
-                db, project_id, session_id,
-            ),
+            removed_question_ids: lists.removed,
             retired_page_ids: crate::visual_pages::read_retired_page_ids(
                 db, project_id, session_id,
             ),
-            starred_page_ids: crate::session_chat_open_questions::read_starred_page_ids(
-                db, project_id, session_id,
-            ),
-            reminded_question_ids: crate::session_chat_open_questions::read_reminded_ids(
-                db, project_id, session_id,
-            ),
-            opened_page_ids: crate::session_chat_open_questions::read_opened_page_ids(
-                db, project_id, session_id,
-            ),
-            read_ping_keys: crate::session_chat_open_questions::read_read_ping_keys(
-                db, project_id, session_id,
-            ),
+            starred_page_ids: lists.starred,
+            reminded_question_ids: lists.reminded,
+            opened_page_ids: lists.opened,
+            read_ping_keys: lists.pings,
             resource_index: Default::default(),
             resource_digest: 0,
             account_switch: crate::accounts::switch_progress::read(db, project_id, session_id),

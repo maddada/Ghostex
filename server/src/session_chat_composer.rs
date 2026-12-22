@@ -943,6 +943,14 @@ pub fn detect_session_chat_composer_ready(
         };
     }
     if matches!(agent.as_str(), "claude" | "openclaude")
+        && crate::session_chat_claude_chrome_intro::chrome_intro_on_screen(screen_text)
+    {
+        return SessionChatComposerReadiness::not_ready_dismissible(
+            "Claude Code's Claude in Chrome intro is open instead of the input box.".to_string(),
+            screen_tail,
+        );
+    }
+    if matches!(agent.as_str(), "claude" | "openclaude")
         && crate::session_chat_claude_rating_survey::rating_survey_on_screen(screen_text)
     {
         return SessionChatComposerReadiness::not_ready_dismissible(

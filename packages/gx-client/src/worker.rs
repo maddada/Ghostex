@@ -64,6 +64,7 @@ pub(crate) struct Worker {
 /// State that outlives one socket.
 #[derive(Default)]
 struct Resubscribes {
+    projects_revision: Option<String>,
     /// The next subscribe must leave `lastRevision` out. Set by a host request or by a delta
     /// that failed to parse; cleared only when a full snapshot arrives, so a socket that drops
     /// in between cannot turn the request into a `presentationSnapshotCurrent` answer.
@@ -501,8 +502,21 @@ impl Worker {
             // the host in one burst, so the store's first loaded state already knows which
             // projects are chat projects.
             let compress = !matches!(self.config.machine, ghostex_gx_core::MachineId::Local);
-            match http::list_projects(agent, &self.endpoint, &self.config.auth_token, compress) {
-                Ok(projects) => {
+            let known = if matches!(frame, ServerEvent::PresentationSnapshotCurrent(_)) {
+                resubscribes.projects_revision.as_deref()
+            } else {
+                None
+            };
+            match http::list_projects(
+                agent,
+                &self.endpoint,
+                &self.config.auth_token,
+                compress,
+                known,
+            ) {
+                Ok(None) => {}
+                Ok(Some((projects, revision))) => {
+                    resubscribes.projects_revision = revision;
                     bump(&self.stats.domain_project_reads);
                     self.send(ClientOutput::Event(Event::DomainProjectsRead {
                         machine: self.config.machine.clone(),

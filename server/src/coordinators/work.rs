@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
+use ghostex_gx_protocol::snooze::{self, SnoozeFor};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -2197,7 +2198,10 @@ fn ask_value(ask: &WorkAsk) -> Value {
             .date_naive()
             .signed_duration_since(Local::now().date_naive())
             .num_days();
-        let label = if days_away == 0 {
+        let label = if snooze::is_indefinite(at.timestamp_millis()) {
+            // Only apps from before snoozes with no end show it, after "Snoozed until".
+            "you bring it back".to_string()
+        } else if days_away == 0 {
             at.format("%-I:%M %p").to_string()
         } else if days_away < 6 {
             at.format("%a %-I:%M %p").to_string()
@@ -3592,6 +3596,81 @@ pub fn attach_page_link_to_thread_item(
     }
     item.updated_at = now;
     write_work_item(db, coordinator, item).is_ok()
+}
+
+/// Moves any `waiting` work item linked to `/visual/<page_id>` back to `moving` (In progress)
+/// when the user asks for changes on that page.
+pub fn resume_item_for_page_update(db: &Connection, coordinator: &SessionKey, page_id: &str) {
+    let suffix = format!("/visual/{}", page_id.trim().to_ascii_lowercase());
+    let Ok(items) = list_work_items(db, coordinator) else {
+        return;
+    };
+    let now = now_iso();
+    for mut item in items {
+        if item.finished_at.is_some() || item.dropped_at.is_some() || item.status != "waiting" {
+            continue;
+        }
+        let linked = super::work_requests::normalized_links(&item)
+            .into_iter()
+            .any(|link| {
+                link.trim()
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
+                    .to_ascii_lowercase()
+                    .ends_with(&suffix)
+            });
+        if !linked {
+            continue;
+        }
+        item.status = "moving".to_string();
+        item.reason.clear();
+        item.waits.retain(|w| !w.every.is_empty());
+        item.record("update", "Updating Live page after user request", &now);
+        item.updated_at = now.clone();
+        let _ = write_work_item(db, coordinator, &item);
+    }
+}
+
+/// Clears question-tag waits on any work item linked to a withdrawn Live page.
+pub fn clear_wait_for_withdrawn_page(db: &Connection, coordinator: &SessionKey, page_id: &str) {
+    let suffix = format!("/visual/{}", page_id.trim().to_ascii_lowercase());
+    let Ok(items) = list_work_items(db, coordinator) else {
+        return;
+    };
+    let now = now_iso();
+    for mut item in items {
+        if item.finished_at.is_some() || item.dropped_at.is_some() || item.waits.is_empty() {
+            continue;
+        }
+        let linked = super::work_requests::normalized_links(&item)
+            .into_iter()
+            .any(|link| {
+                link.trim()
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
+                    .to_ascii_lowercase()
+                    .ends_with(&suffix)
+            });
+        if !linked {
+            continue;
+        }
+        let before = item.waits.len();
+        item.waits
+            .retain(|w| !w.every.is_empty() || question_tag(&w.on).is_none());
+        if item.waits.len() != before {
+            if item.status == "waiting" && item.waits.is_empty() {
+                item.status = "moving".to_string();
+                item.reason.clear();
+            }
+            item.record("withdrawn", "Live page withdrawn by user", &now);
+            item.updated_at = now.clone();
+            let _ = write_work_item(db, coordinator, &item);
+        }
+    }
 }
 
 /// Recent non-withdrawn Live pages owned by `key`, newest first, for v2 coordinator `status` and
@@ -5634,13 +5713,14 @@ pub fn handle_work_request(
             item.record("answer", format!("{tag}: {given}").trim_start_matches(": ").to_string(), &now);
             finish_if_only_asking(&mut item, &now);
         }
-        // The user snoozed an open ask for `hours` from its card (1, 6, 24 or 168), or cancelled it:
+        // The user snoozed an open ask from its card (`SnoozeFor`: hours, a picked end, or no end),
+        // or cancelled it:
         // cancelled, it is withdrawn for good and the client tells the coordinator so, as it sends
         // an answer (gx-chat-core `coordinator_board::answer`).
         //
         // CDXC:Coordinators 2026-11-10 DECISION:
         // User: "for any ask i should be able to click 'Snooze' and snooze it for 1h 6h 24h or
-        // cancel it". A snoozed ask leaves the dock and the Needs you count until its end and comes
+        // cancel it" (the lengths since 2026-12-22 are in gx-protocol snooze.rs). A snoozed ask leaves the dock and the Needs you count until its end and comes
         // back by itself (`snoozedUntil` is read against the clock); the Work panel keeps it under
         // a quiet "Snoozed until".
         // The user's own words for an open ask (the dock's Reply): recorded once as its answer,
@@ -5702,15 +5782,11 @@ pub fn handle_work_request(
                 // Unsnooze from the dock's Snoozed row: back under Needs you now.
                 ask.snoozed_until = None;
             } else {
-                let hours = params
-                    .get("hours")
-                    .and_then(Value::as_u64)
-                    .filter(|hours| (1..=24 * 14).contains(hours))
-                    .ok_or_else(|| bad("Say for how many hours (1 to 336)."))?;
-                ask.snoozed_until = Some(
-                    (Utc::now() + chrono::Duration::hours(hours as i64))
-                        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-                );
+                let until = SnoozeFor::from_params(params)
+                    .unwrap_or(SnoozeFor::Hours(0))
+                    .ends_at(Utc::now().timestamp_millis())
+                    .map_err(bad)?;
+                ask.snoozed_until = Some(crate::session_needs_you::snooze_end_iso(until));
             }
         }
         // An ask the user did (a task's Mark done, `item ask W7 --done Q12`) or the coordinator

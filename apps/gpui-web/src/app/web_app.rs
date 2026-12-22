@@ -64,6 +64,8 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) linked_session_opened: bool,
     /// The presentation each chat last published, handed back as `initialPresentation` when its view is made again.
     pub(crate) chat_presentations: HashMap<ghostex_gx_core::SessionKey, Value>,
+    pub(crate) next_chat_id: u64,
+    pub(crate) paused_chats: std::collections::HashSet<ghostex_gx_core::SessionKey>,
     pub(crate) native_chats: HashMap<
         ghostex_gx_core::SessionKey,
         (
@@ -163,6 +165,8 @@ impl GhostexGpuiApp {
             open_session: None,
             shown_sessions: Default::default(),
             chat_grid_claims: Default::default(),
+            next_chat_id: 0,
+            paused_chats: Default::default(),
             native_chats: HashMap::new(),
             native_changes: None,
             native_changes_preset: None,

@@ -402,8 +402,8 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 :where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)){max-width:calc(100% - 32px)}
 [data-question][data-choice].gx-picked:not(h1,h2,h3,h4,h5,h6){border-color:color-mix(in srgb,var(--gx-pick) 45%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gx-pick) 45%,transparent),var(--gx-glass-shadow)}
 /* The one bar: it floats near the bottom of the window while the page scrolls and rests at the page's end (CDXC:SessionChat 2026-12-16 DECISION in kit/setup.js). The seen footer is a `gx-questions` of its own, so it stays in place. */
-.gx-send{position:sticky;bottom:max(var(--gx-gutter,16px),env(safe-area-inset-bottom,0px));z-index:21;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:4px;padding:10px 14px;border:1px solid var(--gx-card-border);border-radius:16px;background:var(--gx-footer);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
-.gx-send-button{display:inline-flex;align-items:center;gap:6px;margin-left:auto;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;border:1px solid var(--gx-control);background:var(--gx-control);color:var(--gx-bg);cursor:pointer}
+.gx-send{position:sticky;bottom:max(var(--gx-gutter,16px),env(safe-area-inset-bottom,0px));z-index:21;display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;margin-top:4px;padding:10px 14px;border:1px solid var(--gx-card-border);border-radius:16px;background:var(--gx-footer);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
+.gx-send-button{display:inline-flex;align-items:center;gap:6px;margin-left:auto;max-width:100%;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;border:1px solid var(--gx-control);background:var(--gx-control);color:var(--gx-bg);cursor:pointer}
 .gx-send-button>svg{width:14px;height:14px;flex:none}
 .gx-send-button.gx-send-seen{display:inline-grid;place-items:center}
 .gx-send-button.gx-send-seen>.gx-btn-state{grid-area:1/1;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;max-width:100%}
@@ -412,11 +412,31 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-send-button.gx-send-seen[data-gx-mode=archive]>.gx-btn-send,.gx-send-button.gx-send-seen[data-gx-mode=send]>.gx-btn-archive{visibility:hidden;pointer-events:none}
 .gx-send-button:hover:not(:disabled){opacity:.9}
 .gx-send-button:disabled{opacity:.5;cursor:default}
-.gx-skip-all{display:inline-flex;align-items:center;gap:6px;margin-left:auto;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;border:1px solid transparent;background:color-mix(in srgb,var(--gx-fg) 9%,transparent);color:var(--gx-text);cursor:pointer}
+.gx-skip-all{display:inline-flex;align-items:center;gap:6px;margin-left:auto;max-width:100%;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;border:1px solid transparent;background:color-mix(in srgb,var(--gx-fg) 9%,transparent);color:var(--gx-text);cursor:pointer}
+.gx-ask-changes{display:inline-flex;align-items:center;gap:6px;margin-left:auto;max-width:100%;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;border:1px solid transparent;background:color-mix(in srgb,var(--gx-fg) 9%,transparent);color:var(--gx-text);cursor:pointer;white-space:nowrap;flex:none}
+.gx-ask-changes:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 14%,transparent)}
+.gx-ask-changes:disabled{opacity:.5;cursor:default}
+.gx-ask-changes+.gx-skip-all{margin-left:0}
 .gx-skip-all:disabled,.gx-box[aria-readonly=true].gx-empty{opacity:.5;cursor:default}
 .gx-skip-all:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 14%,transparent)}
-.gx-send-button,.gx-skip-all{position:relative}
+.gx-send-button,.gx-skip-all,.gx-ask-changes{position:relative}
 .gx-skip-all+.gx-send-button{margin-left:0}
+@media (max-width:560px){.gx-send>.gx-ask-changes,.gx-send>.gx-skip-all{margin-left:0}.gx-send>.gx-send-button{margin-left:auto}}
+.gx-change-drawer{display:flex;flex-direction:column;gap:8px;margin-top:4px;padding:12px 14px;border:1px solid var(--gx-card-border);border-radius:14px;background:var(--gx-footer);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);font-size:13px;color:var(--gx-fg)}
+.gx-change-drawer[hidden]{display:none}
+.gx-change-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;color:var(--gx-muted)}
+.gx-change-head b{color:var(--gx-fg);font-weight:600}
+.gx-change-input{width:100%;min-height:68px;box-sizing:border-box;resize:vertical;padding:9px 11px;border-radius:10px;border:1px solid var(--gx-line-strong);background:var(--gx-option);color:var(--gx-fg);font:13.5px/1.45 var(--font-sans);outline:none}
+.gx-change-input:focus{border-color:var(--gx-pick)}
+.gx-change-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--gx-muted)}
+.gx-change-hint{flex:1;min-width:140px}
+.gx-change-hint.gx-error{color:var(--destructive)}
+.gx-change-cancel,.gx-change-send{display:inline-flex;align-items:center;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;cursor:pointer;white-space:nowrap;flex:none}
+.gx-change-cancel{border:1px solid var(--gx-line-strong);background:var(--gx-option);color:var(--gx-fg)}
+.gx-change-cancel:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 10%,var(--gx-option))}
+.gx-change-send{border:1px solid var(--gx-control);background:var(--gx-control);color:var(--gx-bg)}
+.gx-change-send:hover:not(:disabled){opacity:.9}
+.gx-change-send:disabled,.gx-change-cancel:disabled{opacity:.5;cursor:default}
 .gx-skip-confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;padding:10px 14px;border:1px solid color-mix(in srgb,var(--gx-warn) 52%,transparent);border-radius:14px;background:color-mix(in srgb,var(--gx-warn) 14%,var(--gx-footer));box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);font-size:13px;color:var(--gx-fg)}
 .gx-skip-confirm[hidden]{display:none}
 .gx-skip-confirm-msg{flex:1;min-width:180px;font-weight:500}
@@ -427,7 +447,7 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-skip-go{border:1px solid color-mix(in srgb,var(--destructive) 42%,transparent);background:color-mix(in srgb,var(--destructive) 14%,transparent);color:var(--destructive)}
 .gx-skip-go:hover{background:color-mix(in srgb,var(--destructive) 22%,transparent)}
 /* A flex row, so the (i) icon sits on the count's centre line instead of on the text baseline. */
-.gx-send-status{display:flex;align-items:center;flex:1;min-width:0;font-size:12.5px;color:var(--gx-muted)}
+.gx-send-status{display:flex;align-items:center;flex:1 1 auto;min-width:0;font-size:12.5px;color:var(--gx-muted)}
 .gx-send-status.gx-error{color:var(--destructive)}
 button.gx-review-info{position:absolute;top:max(6px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));z-index:10;width:36px;height:36px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:transparent;color:var(--gx-muted);cursor:help}
 button.gx-review-info:hover,button.gx-review-info:focus-visible{background:var(--gx-option);color:var(--gx-fg)}

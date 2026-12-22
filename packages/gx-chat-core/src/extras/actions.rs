@@ -5,7 +5,8 @@
 //! state: none of them clears a send error, which is why nothing here touches
 //! [`crate::CoreState`].
 
-use serde_json::{json, Value};
+use ghostex_gx_protocol::snooze::SnoozeFor;
+use serde_json::{json, Map, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::effect::Effect;
@@ -220,13 +221,159 @@ pub fn handle_with_ids(
                 }]
             }
         }
+        ActionKind::WithdrawPage => {
+            let id = text(action, "id")
+                .trim()
+                .chars()
+                .take(64)
+                .collect::<String>();
+            if id.is_empty() {
+                return Vec::new();
+            }
+            let lower = id.to_ascii_lowercase();
+            let title = {
+                let raw = text(action, "title").trim();
+                if !raw.is_empty() {
+                    raw.to_string()
+                } else {
+                    state
+                        .session
+                        .resource_index
+                        .view()
+                        .page_by_id_ignore_ascii_case(&id)
+                        .map(|e| e.title.clone())
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| "Live page".to_string())
+                }
+            };
+            let now = context.now_millis();
+            let request_id = next_request_id();
+            let toast_id = next_request_id();
+            let previous = state.extras.panels.pending_page_withdrawals.insert(
+                lower.clone(),
+                crate::state::PendingPageWithdrawal {
+                    id: id.clone(),
+                    title,
+                    at_ms: now,
+                    undo_until_ms: now + WITHDRAW_UNDO_TOAST_MS,
+                    undo_token: None,
+                    toast_id,
+                },
+            );
+            state.extras.panels.pending_page_updates.remove(&lower);
+            state.extras.panels.board_change_requests.insert(
+                request_id,
+                crate::state::PendingBoardChange::WithdrawPage {
+                    id_lower: lower,
+                    previous,
+                },
+            );
+            state.core.request_publish();
+            state.core.request_render();
+            vec![Effect::SendRpc {
+                request_id,
+                method: ChatRpcMethod::WithdrawVisualPage,
+                params: Box::new(json!({ "pageId": id })),
+            }]
+        }
+        ActionKind::UndoWithdrawPage => {
+            let id = text(action, "id").trim().to_string();
+            if id.is_empty() {
+                return Vec::new();
+            }
+            let lower = id.to_ascii_lowercase();
+            let previous = state.extras.panels.pending_page_withdrawals.remove(&lower);
+            let undo_token = previous.as_ref().and_then(|p| p.undo_token.clone());
+            let request_id = next_request_id();
+            state.extras.panels.board_change_requests.insert(
+                request_id,
+                crate::state::PendingBoardChange::UndoWithdrawPage {
+                    id_lower: lower,
+                    previous,
+                },
+            );
+            state.core.request_publish();
+            state.core.request_render();
+            let mut params = json!({ "pageId": id });
+            if let Some(token) = undo_token {
+                params["undoToken"] = json!(token);
+            }
+            vec![Effect::SendRpc {
+                request_id,
+                method: ChatRpcMethod::UndoWithdrawVisualPage,
+                params: Box::new(params),
+            }]
+        }
+        ActionKind::RequestPageChanges => {
+            let id = text(action, "id")
+                .trim()
+                .chars()
+                .take(64)
+                .collect::<String>();
+            let note = {
+                let raw = text(action, "text").trim();
+                if !raw.is_empty() {
+                    raw.to_string()
+                } else {
+                    text(action, "note").trim().to_string()
+                }
+            };
+            if id.is_empty() || note.is_empty() {
+                return Vec::new();
+            }
+            let lower = id.to_ascii_lowercase();
+            let title = {
+                let raw = text(action, "title").trim();
+                if !raw.is_empty() {
+                    raw.to_string()
+                } else {
+                    state
+                        .session
+                        .resource_index
+                        .view()
+                        .page_by_id_ignore_ascii_case(&id)
+                        .map(|e| e.title.clone())
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| "Live page".to_string())
+                }
+            };
+            let target_title = text(action, "targetTitle").trim().to_string();
+            let now = context.now_millis();
+            let request_id = next_request_id();
+            let previous = state.extras.panels.pending_page_updates.insert(
+                lower.clone(),
+                crate::state::PendingPageUpdate {
+                    id: id.clone(),
+                    title,
+                    note: note.clone(),
+                    target_title,
+                    target_state: "sent".to_string(),
+                    computer_name: None,
+                    requested_at_ms: now,
+                },
+            );
+            state.extras.panels.board_change_requests.insert(
+                request_id,
+                crate::state::PendingBoardChange::RequestPageChanges {
+                    id_lower: lower,
+                    previous,
+                },
+            );
+            state.core.request_publish();
+            state.core.request_render();
+            vec![Effect::SendRpc {
+                request_id,
+                method: ChatRpcMethod::RequestVisualPageChanges,
+                params: Box::new(json!({ "pageId": id, "note": note })),
+            }]
+        }
         ActionKind::JumpToWorkCard => {
             crate::extras::coordinator_board::focus_row(state, text(action, "key"))
         }
         // A work ask snoozed from its card: out of the dock and the counts until its end
         // (server/src/coordinators/work.rs `snooze`).
         ActionKind::SnoozeWorkAsk => {
-            let hours = action.param("hours").and_then(Value::as_u64).unwrap_or(1);
+            let length = SnoozeFor::from_params(&action.params).unwrap_or(SnoozeFor::Hours(1));
             let request_id = next_request_id();
             snooze_work_ask(
                 state,
@@ -234,7 +381,7 @@ pub fn handle_with_ids(
                 text(action, "key"),
                 text(action, "item"),
                 text(action, "ask"),
-                hours,
+                length,
                 request_id,
             )
             .into_iter()
@@ -734,7 +881,7 @@ pub(crate) fn read_terminal_tail(request_id: u64) -> Effect {
     }
 }
 
-/// Snoozes work ask or to-do `key` (`item`, `ask`) for `hours`: out of the dock and the counts
+/// Snoozes work ask or to-do `key` (`item`, `ask`) for `length`: out of the dock and the counts
 /// at once, until gxserver's `snoozedUntil` agrees (server/src/coordinators/work.rs `snooze`).
 /// A card's Snooze and the Pings header's Snooze all both send it (extras/inbox_pings.rs).
 pub(crate) fn snooze_work_ask(
@@ -743,13 +890,17 @@ pub(crate) fn snooze_work_ask(
     key: &str,
     item: &str,
     ask: &str,
-    hours: u64,
+    length: SnoozeFor,
     request_id: u64,
 ) -> Option<Effect> {
     if key.is_empty() {
         return None;
     }
-    let until = context.now_millis() + hours as i64 * 3_600_000;
+    let now_ms = context.now_millis();
+    let until = match length.ends_at(now_ms) {
+        Ok(until) => until,
+        Err(message) => return Some(snooze_refused(message)),
+    };
     if state
         .extras
         .panels
@@ -778,18 +929,27 @@ pub(crate) fn snooze_work_ask(
         },
     );
     state.core.request_publish();
+    let mut params = Map::from_iter([
+        ("projectId".to_string(), json!(state.identity.project_id)),
+        ("sessionId".to_string(), json!(state.identity.session_id)),
+        ("op".to_string(), json!("snooze")),
+        ("item".to_string(), json!(item)),
+        ("ask".to_string(), json!(ask)),
+    ]);
+    length.write(&mut params, now_ms);
     Some(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::CoordinatorBoard,
-        params: Box::new(json!({
-            "projectId": state.identity.project_id,
-            "sessionId": state.identity.session_id,
-            "op": "snooze",
-            "item": item,
-            "ask": ask,
-            "hours": hours,
-        })),
+        params: Box::new(Value::Object(params)),
     })
+}
+
+/// A Custom… end that passed before it was sent (or is too far off): nothing is snoozed.
+pub(crate) fn snooze_refused(message: &str) -> Effect {
+    Effect::Toast {
+        level: "error".to_string(),
+        message: crate::session::error_card::failure_toast_message("Not snoozed", message),
+    }
 }
 
 /// `command.<name> === true`, which is how every one of these folds is sent.
@@ -814,6 +974,8 @@ fn label(action: &UserAction, name: &str) -> Option<String> {
 /// How long a Seen, Not needed or Clear Inbox press can be undone: the renderers show its toast
 /// for the time that is left (work_cards/dock.rs `undoToast`).
 pub(crate) const UNDO_TOAST_MS: i64 = 8_000;
+/// How long a user-initiated "Withdraw page" can be undone before the agent is told.
+pub(crate) const WITHDRAW_UNDO_TOAST_MS: i64 = 10_000;
 
 /// What the Undo toast says for a press that cleared `pages` statuses (pages that ask nothing and
 /// to-do style statuses), `todos` to-dos and marked `pings` pings read: "Marked 1 status seen",

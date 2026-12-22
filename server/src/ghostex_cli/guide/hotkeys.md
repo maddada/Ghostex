@@ -120,7 +120,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Session: Pin / Unpin | unassigned |  | unassigned |  | Pin or unpin the focused session in the sidebar. | `pinFocusedSession` |
 | Session: Snooze | unassigned |  | unassigned |  | Snooze or unsnooze the focused session. | `snoozeFocusedSession` |
 | Session: Park | unassigned |  | unassigned |  | Park or unpark the focused session. | `parkFocusedSession` |
-| Session: Copy Link | unassigned |  | unassigned |  | Copy the link to the focused session. | `copyFocusedSessionLink` |
+| Session: Copy Session Link | unassigned |  | unassigned |  | Copy the link to the focused session. | `copyFocusedSessionLink` |
 | Previous Group | unassigned |  | unassigned |  | Focus the previous group. | `focusPreviousGroup` |
 | Next Group | unassigned |  | unassigned |  | Focus the next group. | `focusNextGroup` |
 | Back | `cmd+[` | `cmd+alt+shift+[` | `cmd+[` | `cmd+alt+shift+[` | Go back to the previously active session or project. | `navigateHistoryBack` |

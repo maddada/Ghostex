@@ -683,3 +683,59 @@ fn a_list_id_names_no_row_even_with_one_matching_item() {
         .update_session(plain.as_object().unwrap())
         .expect("plain ids update");
 }
+
+#[test]
+fn reorder_skips_unchanged_rows_and_rolls_back_when_projection_fails() {
+    let (temp, db) = open_test_database();
+    let repo = DomainRepository::new(&db, "S7k");
+    let project = repo
+        .create_project(
+            json!({"name":"Rows","path":temp.path()})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+    let pid = project["projectId"].as_str().unwrap();
+    let ids: Vec<_> = ["First", "Second", "Third"]
+        .into_iter()
+        .map(|title| {
+            repo.create_session(
+                json!({"projectId":pid,"title":title}).as_object().unwrap(),
+                false,
+            )
+            .unwrap()["sessionId"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let original = json!({"projectId":pid,"sessionIds":ids});
+    repo.update_session_order(original.as_object().unwrap())
+        .unwrap();
+    db.execute_batch("CREATE TRIGGER reject_unchanged BEFORE UPDATE OF sidebarOrder ON sessions WHEN NEW.sidebarOrder = OLD.sidebarOrder BEGIN SELECT RAISE(ABORT,'redundant update'); END;").unwrap();
+    assert_eq!(
+        repo.update_session_order(original.as_object().unwrap())
+            .unwrap()
+            .len(),
+        3
+    );
+    let swap = json!({"projectId":pid,"sessionIds":[ids[1],ids[0],ids[2]]});
+    let tx = db.unchecked_transaction().unwrap();
+    let failed = repo.update_session_order_in_transaction(swap.as_object().unwrap(), |_, _| {
+        Err(crate::domain::DomainStateError::bad_request(
+            "projection failed",
+        ))
+    });
+    assert!(failed.is_err());
+    tx.rollback().unwrap();
+    assert_eq!(
+        repo.get_session(pid, &ids[0]).unwrap().unwrap()["sidebarOrder"].as_f64(),
+        Some(1000.0)
+    );
+    assert_eq!(
+        repo.update_session_order(swap.as_object().unwrap())
+            .unwrap()
+            .len(),
+        3
+    );
+}

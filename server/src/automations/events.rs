@@ -520,26 +520,21 @@ impl AutomationRuntime {
             let ready = !has_active_run(db, &automation.id)?
                 && last_run_ms(db, &automation.id)
                     .is_none_or(|last| now_ms - last >= cooldown_ms(&automation));
-            let taken = {
-                let Ok(mut pending) = PENDING.lock() else {
-                    continue;
-                };
-                let Some(entry) = pending.get_mut(&automation_id) else {
-                    continue;
-                };
-                entry.events.retain(|event| keep(event));
-                if entry.events.is_empty() {
-                    pending.remove(&automation_id);
-                    continue;
-                }
-                if !ready {
-                    continue;
-                }
-                pending.remove(&automation_id)
-            };
-            let Some(taken) = taken else {
+            if !ready {
+                continue;
+            }
+            // Claim only this batch. Events arriving during the lookups stay queued.
+            let Some(mut taken) = PENDING
+                .lock()
+                .ok()
+                .and_then(|mut pending| pending.remove(&automation_id))
+            else {
                 continue;
             };
+            taken.events.retain(keep);
+            if taken.events.is_empty() {
+                continue;
+            }
             automation.prompt = format!(
                 "{}\n\n{}",
                 automation.prompt,

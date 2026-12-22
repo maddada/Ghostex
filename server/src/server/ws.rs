@@ -631,12 +631,15 @@ pub(crate) async fn handle_event_client_message(
                         .await,
                 );
             }
-            send_presentation_snapshot_for_subscription(
-                state,
-                outbound_tx,
-                &parsed,
-                socket_icon_refs,
-            )
+            crate::server::blocking_section(|| {
+                send_presentation_snapshot_for_subscription(
+                    state,
+                    outbound_tx,
+                    &parsed,
+                    socket_icon_refs,
+                )
+            })
+            .await
         }
         Some("subscribeSessionChat") => {
             if let Some((project_id, session_id)) = event_message_session_ids(&parsed) {
@@ -662,15 +665,18 @@ pub(crate) async fn handle_event_client_message(
                         resume.get("seq").and_then(Value::as_i64)?,
                     ))
                 });
-                if let Some(position) = resume {
+                if resume.is_some() || new_subscriber {
                     let resumed = crate::session_chat_follower::resume_session_chat_follower(
                         state,
                         &project_id,
                         &session_id,
                         limit,
                         new_subscriber,
-                        position,
+                        resume,
                         |current_seq| {
+                            let Some(position) = resume else {
+                                return;
+                            };
                             let _ = outbound_tx.try_send(json!({
                                 "type": "sessionChatResumed",
                                 "projectId": project_id.clone(),

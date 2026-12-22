@@ -10,10 +10,14 @@ use crate::domain::{DomainRepository, DomainStateError};
 use super::*;
 
 pub(super) fn read_automation_target_projects(
-    repository: &DomainRepository<'_>,
+    projects: &[Value],
+    active_only: bool,
 ) -> Result<Value, DomainStateError> {
     let mut targets = Vec::new();
-    for project in repository.list_projects()? {
+    for project in projects {
+        if active_only && !crate::presentation::should_include_presentation_project(project) {
+            continue;
+        }
         let record = project_record_from_value(&project)?;
         if record.path.trim().is_empty() {
             continue;
@@ -160,7 +164,7 @@ pub(super) fn resolve_automation_project(
         return project_record_from_value(&repository.add_project_path(&add_params)?);
     }
     repository
-        .list_projects()?
+        .list_projects_without_session_history()?
         .into_iter()
         .find_map(|project| {
             project_record_from_value(&project)
@@ -175,7 +179,7 @@ pub(super) fn resolve_project_by_id(
     project_id: &str,
 ) -> Result<ProjectRecord, DomainStateError> {
     let value = repository
-        .get_project(project_id)?
+        .get_project_without_session_history(project_id)?
         .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
     project_record_from_value(&value)
 }
@@ -186,7 +190,7 @@ pub(super) fn find_project_by_path(
 ) -> Result<Option<ProjectRecord>, DomainStateError> {
     let normalized = normalize_path(path);
     let mut records = Vec::new();
-    for project in repository.list_projects()? {
+    for project in repository.list_projects_without_session_history()? {
         let record = project_record_from_value(&project)?;
         let record_path = normalize_path(&record.path);
         records.push((record, record_path));
@@ -227,7 +231,7 @@ pub(super) fn resolve_thread_session(
     {
         return Ok((default_project_id.to_string(), session_id.to_string()));
     }
-    for project in repository.list_projects()? {
+    for project in repository.list_projects_without_session_history()? {
         let project_id = project
             .get("projectId")
             .and_then(Value::as_str)
@@ -360,7 +364,7 @@ pub(super) fn find_run_session_project_id(
         return Some(run.project_id.clone());
     }
     repository
-        .list_projects()
+        .list_projects_without_session_history()
         .ok()?
         .into_iter()
         .filter_map(|project| {

@@ -88,9 +88,17 @@ pub(crate) fn publish_presentation_snapshot(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let _sequence = lock_presentation_event_sequence(state)?;
     let sessions = repository.list_presentation_sessions()?;
-    let snapshot =
-        read_presentation_snapshot_in_sequence(state, &db, &state.metadata.server_id, sessions)?;
+    let snapshot = build_snapshot_locked(
+        state,
+        &db,
+        &state.metadata.server_id,
+        sessions,
+        session_lifecycle::read_sweep_auto_settle_after_days(&state.paths),
+        session_lifecycle::read_sidebar_v2_selected(&state.paths),
+        crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths),
+    )?;
     let revision = snapshot
         .get("revision")
         .and_then(Value::as_i64)

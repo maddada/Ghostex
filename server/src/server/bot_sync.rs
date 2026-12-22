@@ -70,7 +70,7 @@ pub(crate) fn run_bot_refresh_once(state: &Arc<AppState>) -> Result<(), DomainSt
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    repository.try_with_projects(|projects| {
+    repository.try_with_project_metadata(|projects| {
         let bots: Vec<(&str, &str)> = projects
             .iter()
             .filter(|project| crate::presentation::should_include_presentation_project(project))

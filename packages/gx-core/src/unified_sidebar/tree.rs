@@ -548,7 +548,12 @@ pub(super) fn tree_deadline_ms(tops: &[UnifiedRow], now_ms: u64) -> Option<i64> 
         }
         // A snoozed worker nests again when it wakes.
         if session.coordinator_parent.is_some() {
-            keep(session.timing.snoozed_until_ms);
+            keep(
+                session
+                    .timing
+                    .snoozed_until_ms
+                    .filter(|at| !ghostex_gx_protocol::snooze::is_indefinite(*at)),
+            );
         }
         stack.extend(row.threads.iter().map(|child| (child, true)));
     }

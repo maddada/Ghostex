@@ -54,6 +54,7 @@ pub(super) struct PumpOutcome {
     /// True when at least one store event was drained and applied to `core`.
     pub(super) applied: bool,
     pub(super) tab_lists_changed: bool,
+    prune_groups: bool,
     /// The daemon's copy of the workspace session groups document landed. The guard decides what
     /// that means, one level up, where there is a `cx` to write storage and book a push with.
     pub(super) workspace_groups_changed: bool,
@@ -158,6 +159,8 @@ pub(crate) struct GxStoreHost {
     pub(super) sidebar_snooze: super::sidebar_snooze::SidebarSnoozeCounters,
     pub(super) sidebar_bulk: super::sidebar_bulk::SidebarBulkCounters,
     pub(super) sidebar_drag: super::sidebar_drag::SidebarDragCounters,
+    /// A move to Manual session order, numbered from the order the list showed.
+    pub(super) manual_order_seed: super::manual_order_seed::ManualOrderSeed,
     /// Close Project's successor, which the sidebar page used to fill in.
     pub(super) close_project: super::sidebar_close_project::CloseProjectCounters,
     /// A local row's click, performed by the store's focus route instead of through the page.
@@ -323,6 +326,10 @@ impl GxStoreHost {
             thread_ended,
             applied: true,
             tab_lists_changed: output.changes.tab_lists_changed(),
+            prune_groups: !output.changes.machines_reloaded.is_empty()
+                || !output.changes.projects_removed.is_empty()
+                || !output.changes.sessions_removed.is_empty()
+                || output.changes.side_state.workspace_groups,
             workspace_groups_changed: output.changes.side_state.workspace_groups,
             project_collections_changed: output.changes.side_state.project_collections,
             spaces_changed: output.changes.side_state.spaces,
@@ -600,12 +607,10 @@ impl GhostexGpuiApp {
         if collections_wanted || spaces_wanted {
             self.gx_store_reconcile_project_docs(collections_wanted, spaces_wanted, cx);
         }
-        // A session the daemon stopped listing is a member no group may keep, which the old runtime
-        // asked on every `createSidebarGroups`. Asked here on the same cadence, and free for the
-        // users who have no user-made groups at all: the document's project map is empty.
-        self.gx_store_prune_workspace_groups(cx);
-        // A project the daemon stopped listing takes its parked pages with it.
-        self.close_parked_pages_of_removed_projects(cx);
+        if outcome.prune_groups {
+            self.gx_store_prune_workspace_groups(cx);
+            self.close_parked_pages_of_removed_projects(cx);
+        }
         let mut notify = self.gx_store_after_pump(outcome.tab_lists_changed, cx);
         // CDXC:Extensions 2026-12-07 WHY:
         // Native extension panels (sidebar mode, Projects sections, and side panel views) read

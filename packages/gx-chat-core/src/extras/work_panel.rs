@@ -19,6 +19,7 @@
 //! SEE-ALSO: packages/gx-chat-core/src/extras/coordinator_board.rs (the wording, folds and menus),
 //! packages/gx-chat-core/src/extras/work_cards/cards.rs (the same items as cards in the chat).
 
+use ghostex_gx_protocol::snooze;
 use serde_json::{json, Map, Value};
 
 use crate::extras::work_cards::{owner_words, waits_line_in};
@@ -489,7 +490,12 @@ fn ask_row(items: &[&Value], item: &Value, ask: &Value, is_snoozed: bool) -> Val
     } else {
         ""
     };
-    let snoozed_text = if !snoozed_label.is_empty() {
+    let snoozed_text = if is_snoozed
+        && crate::extras::work_cards::at_ms(text(ask, "snoozedUntil"))
+            .is_some_and(snooze::is_indefinite)
+    {
+        snooze::INDEFINITE_LABEL.to_string()
+    } else if !snoozed_label.is_empty() {
         format!("Snoozed until {snoozed_label}")
     } else if is_snoozed {
         "Snoozed".to_string()

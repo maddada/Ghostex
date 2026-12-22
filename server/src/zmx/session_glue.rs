@@ -264,6 +264,21 @@ fn get_agent_launch_startup_text_for_session(session: &Value) -> Option<String> 
         .and_then(Value::as_object)
         .and_then(|settings| settings.get("agentLaunchPlan"))
         .and_then(Value::as_object)?;
+    // A chat switched to Terminal-based keeps the plan it was created with, whose command starts the
+    // Native host: it starts on the agent's own command instead.
+    if !crate::acp::session_is_acp(session)
+        && plan
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(crate::acp::is_acp_host_command)
+    {
+        return session
+            .pointer("/runtimeSettings/agentCommand")
+            .and_then(Value::as_str)
+            .filter(|command| !command.trim().is_empty())
+            .map(crate::agent_cli::launch_path::with_reachable_program)
+            .map(|command| crate::agents::as_atuin_ignored_shell_input(&command));
+    }
     // The plan froze the OpenCode the PATH named when the session was created; a session restarted
     // after OpenCode 2 was installed beside OpenCode 1 must start the OpenCode 2 (agent_cli/opencode.rs).
     if let (Some(agent), Some(command)) = (
@@ -528,4 +543,33 @@ pub(crate) fn cwd_exists(cwd: &str) -> bool {
 
 pub(crate) fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+#[cfg(test)]
+mod switched_to_terminal_tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_switched_to_terminal_never_starts_its_native_host_again() {
+        let mut session = json!({
+            "agentId": "claude",
+            "launchSettings": { "agentLaunchPlan": {
+                "command": "\"${GHOSTEX_CLI_EXECUTABLE:-ghostex}\" acp-host --agent claude",
+                "startupText": " \"${GHOSTEX_CLI_EXECUTABLE:-ghostex}\" acp-host --agent claude\r",
+            } },
+            "runtimeSettings": {
+                "agentCommand": "claude --effort high",
+                "acpFamily": "claude",
+                "acpMode": true,
+                "nonCliMode": true,
+            },
+        });
+        let native = get_agent_launch_startup_text_for_session(&session).expect("native start");
+        assert!(native.contains("acp-host"), "{native}");
+        session["runtimeSettings"]["acpMode"] = json!(false);
+        session["runtimeSettings"]["nonCliMode"] = json!(false);
+        let terminal = get_agent_launch_startup_text_for_session(&session).expect("terminal start");
+        assert!(!terminal.contains("acp-host"), "{terminal}");
+        assert!(terminal.contains("--effort high"), "{terminal}");
+    }
 }

@@ -314,8 +314,14 @@ pub(crate) fn refresh_work_feeds(plan: &WorkFeedPlan, force: bool) {
                     .as_ref()
                     .is_none_or(|cached| cached.fetched_at.elapsed() >= VIEWER_LOGIN_TTL)
             });
-        for cwd in stale_github {
-            scope.spawn(move || {
+        let workers = stale_github.len().min(6);
+        let queue = std::sync::Arc::new(std::sync::Mutex::new(stale_github.into_iter()));
+        for _ in 0..workers {
+            let queue = queue.clone();
+            scope.spawn(move || loop {
+                let Some(cwd) = queue.lock().ok().and_then(|mut q| q.next()) else {
+                    break;
+                };
                 let value = fetch_github_feed(&cwd);
                 if let Ok(mut cache) = cache().lock() {
                     cache.github.insert(

@@ -324,13 +324,25 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
                         .map(|version| version.draft_id.clone())
                 })
                 .unwrap_or_else(|| index.to_string());
+            let (changes, change_rest) =
+                crate::transcript::page_change::split_all_page_changes(&text);
+            let preview_source = if !changes.is_empty() {
+                crate::transcript::page_change::preview_line(&text)
+            } else {
+                text.clone()
+            };
+            let display_text = if !changes.is_empty() {
+                crate::transcript::page_change::combine_user_words(&changes, &change_rest)
+            } else {
+                text
+            };
             let (images, pictures_label) = queue_row_pictures(&submission.image_paths);
             Some(QueuedPrompt {
                 id: format!("{QUEUEING_PROMPT_ID_PREFIX}{key}"),
                 images,
                 pictures_label,
-                preview: queue_row_preview(&text),
-                text,
+                preview: queue_row_preview(&preview_source),
+                text: display_text,
                 state: "queued".to_string(),
                 busy: true,
                 ..Default::default()
@@ -347,11 +359,13 @@ fn queued_prompt(prompt: &Value) -> Option<QueuedPrompt> {
         }
         row.text = plain;
     }
-    // Answers a page or question form queued (`transcript/page_answers.rs`) read as what they are,
-    // not as their envelope.
+    // Answers or change requests a Live page queued read cleanly as what the user wrote, never
+    // as their raw XML envelopes.
     let (envelopes, rest) = crate::transcript::page_answers::split_all_page_answers(&row.text);
-    row.preview = if !envelopes.is_empty() && rest.is_empty() {
-        match envelopes.as_slice() {
+    let (page_changes, change_rest) =
+        crate::transcript::page_change::split_all_page_changes(&row.text);
+    if !envelopes.is_empty() && rest.is_empty() {
+        row.preview = match envelopes.as_slice() {
             [only] => queue_row_preview(&format!("Answers to \u{201c}{}\u{201d}", only.title)),
             many => {
                 let titles = many
@@ -361,17 +375,28 @@ fn queued_prompt(prompt: &Value) -> Option<QueuedPrompt> {
                     .join(", ");
                 queue_row_preview(&format!("Answers to {titles}"))
             }
+        };
+        (row.detail_title, row.detail_text) = queue_row_detail(&row.text);
+    } else if !page_changes.is_empty() {
+        let words = crate::transcript::page_change::combine_user_words(&page_changes, &change_rest);
+        let label = crate::transcript::page_change::page_change_label(&page_changes);
+        row.preview = queue_row_preview(&crate::transcript::page_change::preview_line(&row.text));
+        if let Some(more) = queue_row_more(&words) {
+            row.more_lines = more.label;
+            row.full_text = more.full_text;
         }
+        row.detail_title = label;
+        row.detail_text = words;
     } else {
         if let Some(more) = queue_row_more(&row.text) {
             row.more_lines = more.label;
             row.full_text = more.full_text;
         }
-        queue_row_preview(&row.text)
-    };
+        row.preview = queue_row_preview(&row.text);
+        (row.detail_title, row.detail_text) = queue_row_detail(&row.text);
+    }
     row.busy = is_queue_row_busy(&row.state);
     (row.images, row.pictures_label) = queue_row_pictures(&row.image_paths);
-    (row.detail_title, row.detail_text) = queue_row_detail(&row.text);
     (row.detail_markdown, row.detail_references) = queue_row_detail_markdown(&row.detail_text);
     row.detail_images = queue_row_pictures_not_in_text(row.images.clone(), &row.detail_markdown);
     // A gxserver from before the status chip sends the sentence alone; its chip says this.

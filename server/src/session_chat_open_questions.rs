@@ -29,6 +29,7 @@ use ghostex_gx_chat_core::transcript::open_questions::{
 };
 use ghostex_gx_chat_core::transcript::page_answers::answers_page_ids;
 use ghostex_gx_chat_core::transcript::question_forms::{question_forms, QuestionForm};
+use ghostex_gx_protocol::snooze;
 use rusqlite::OptionalExtension;
 use serde_json::{json, Map, Value};
 
@@ -49,7 +50,7 @@ mod answers_sent;
 mod tag_question;
 pub(crate) use answers_sent::{
     mark as mark_answers_sent, refresh_soon, sent_ids as read_answers_sent_ids,
-    take_back as take_back_answers_sent,
+    take_back as take_back_answers_sent, SENT_KEY as ANSWERS_SENT_KEY,
 };
 pub(crate) use tag_question::chat_question;
 
@@ -65,7 +66,8 @@ const LATER_KEY: &str = "sessionChatQuestionsForLater";
 /// CDXC:SessionChat 2026-11-10 DECISION:
 /// User: "for any ask i should be able to click 'Snooze' and snooze it for 1h 6h 24h or cancel it".
 /// Snooze is For later with an end: the form or page leaves the counts until then and comes back by
-/// itself, also after a restart (the lists below leave out an end that has passed).
+/// itself, also after a restart (the lists below leave out an end that has passed). The lengths,
+/// and the end of a snooze that has none, are in gx-protocol snooze.rs.
 const LATER_UNTIL_KEY: &str = "sessionChatQuestionsForLaterUntil";
 /// The forms and pages back from a snooze that ended and still waiting (ids): the chat's frames
 /// carry them (`remindedQuestionIds`) and every Inbox draws their rows with a clock, as a
@@ -433,6 +435,59 @@ pub(crate) fn removed_ids(session: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Load the question and page lists for one queue frame together, using
+/// the same read transaction and expiry instant for both snooze fields.
+pub(crate) struct FrameLists {
+    pub later: Vec<String>,
+    pub until: Value,
+    pub reminded: Vec<String>,
+    pub removed: Vec<String>,
+    pub starred: Vec<String>,
+    pub opened: Vec<String>,
+    pub pings: Vec<String>,
+}
+pub(crate) fn frame_lists(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> FrameLists {
+    let runtime: Value = db
+        .prepare_cached(
+            "SELECT runtimeSettingsJson FROM sessions WHERE projectId=?1 AND sessionId=?2",
+        )
+        .ok()
+        .and_then(|mut q| {
+            q.query_row([project_id, session_id], |r| r.get::<_, String>(0))
+                .ok()
+        })
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let list =
+        |key: &str| serde_json::from_value::<Vec<String>>(runtime[key].clone()).unwrap_or_default();
+    let mut later = list(LATER_KEY);
+    let expired = expired(Some(&runtime[LATER_UNTIL_KEY]));
+    later.retain(|id| !expired.contains(id));
+    let now = now_ms();
+    let until = Value::Object(
+        runtime[LATER_UNTIL_KEY]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(id, at)| later.contains(id) && at.as_i64().is_some_and(|at| at > now))
+            .map(|(id, at)| (id.clone(), at.clone()))
+            .collect(),
+    );
+    FrameLists {
+        later,
+        until,
+        reminded: list(REMINDED_KEY),
+        removed: list(REMOVED_KEY),
+        starred: list(STARRED_KEY),
+        opened: list(OPENED_KEY),
+        pings: list(READ_PINGS_KEY),
+    }
+}
+
 /// [`later_ids`] read straight from the database, for the chat's frames (`laterQuestionIds`).
 pub(crate) fn read_later_ids(
     db: &rusqlite::Connection,
@@ -594,14 +649,12 @@ pub(crate) fn set_later(
     session_id: &str,
     id: &str,
     later: bool,
-    hours: Option<u64>,
+    snooze_end: Option<i64>,
 ) -> anyhow::Result<()> {
     let db = open_gxserver_database(&state.paths)?;
     // A snooze's end, or none for For later with no end; back to unanswered forgets it.
     let mut until = read_until(&db, project_id, session_id);
-    let ends_at = hours
-        .filter(|_| later)
-        .map(|hours| now_ms() + hours as i64 * 3_600_000);
+    let ends_at = snooze_end.filter(|_| later);
     if let Some(map) = until.as_object_mut() {
         map.retain(|_, at| at.as_i64().is_some_and(|at| at > now_ms()));
         match ends_at {
@@ -615,7 +668,7 @@ pub(crate) fn set_later(
     }
     write_until(&db, project_id, session_id, &until)?;
     crate::session_chat_queue::bump_inbox_version(project_id, session_id);
-    if let Some(at) = ends_at {
+    if let Some(at) = ends_at.filter(|at| !snooze::is_indefinite(*at)) {
         // It comes back by itself: the count and every client's list are brought up to date at
         // its end (after a restart, the lists leave out an end that has passed).
         let (state, project_id, session_id) = (
@@ -767,7 +820,7 @@ pub(crate) fn unset_removed(
         if removed.len() != before {
             remove_timestamp_entry(&db, project_id, session_id, REMOVED_AT_KEY, id);
             crate::session_chat_resources::forget_page_answered_immediately(id);
-            crate::session_chat_resources::invalidate_cache();
+            crate::session_chat_resources::invalidate_session(project_id, session_id);
             write_id_list(state, &db, project_id, session_id, REMOVED_KEY, &removed)?;
             true
         } else {
@@ -1077,7 +1130,7 @@ pub(crate) fn remove_without_refresh(
             &removed,
         );
     }
-    crate::session_chat_resources::invalidate_cache();
+    crate::session_chat_resources::invalidate_session(project_id, session_id);
     write_id_list(state, db, project_id, session_id, REMOVED_KEY, &removed)?;
     Ok(true)
 }
@@ -1449,7 +1502,7 @@ pub(crate) fn set_opened(
         chrono::Utc::now().timestamp_millis(),
         &ids,
     );
-    crate::session_chat_resources::invalidate_cache();
+    crate::session_chat_resources::invalidate_session(project_id, session_id);
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
     let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
     let _ = crate::session_needs_you::settle_done_statuses_for_page(
@@ -1487,7 +1540,7 @@ pub(crate) fn unset_opened(
         return Ok(());
     }
     remove_timestamp_entry(&db, project_id, session_id, OPENED_AT_KEY, page_id);
-    crate::session_chat_resources::invalidate_cache();
+    crate::session_chat_resources::invalidate_session(project_id, session_id);
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
     refresh(state, project_id, session_id, None);
     Ok(())
@@ -3389,6 +3442,14 @@ fn refresh_with_session(
     if is_coordinator {
         crate::session_chat_resources::backfill_threads(state, db, project_id, session_id);
     }
+    if turn_end.is_some() {
+        crate::visual_pages::clear_stale_change_requests_for_session(
+            state,
+            project_id,
+            session_id,
+            Some(chrono::Utc::now().timestamp_millis()),
+        );
+    }
     let (open, newly) = if is_active_thread {
         // A running thread's questions go to its coordinator, but its pages are indexed.
         let _ = read_open(state, db, session, false, Some(&mut read_flags));
@@ -3929,7 +3990,10 @@ fn session_has_pending_sweep_timers(
     let has_snooze = session
         .pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"))
         .and_then(Value::as_object)
-        .is_some_and(|map| !map.is_empty());
+        .is_some_and(|map| {
+            map.values()
+                .any(|at| !at.as_i64().is_some_and(snooze::is_indefinite))
+        });
     if has_snooze {
         return true;
     }
@@ -4305,6 +4369,19 @@ mod tests {
         let snoozed = snoozes_running(Some(&until));
         let (_, _, still) = leave_out_later(Vec::new(), Vec::new(), &later, &snoozed);
         assert_eq!(still, vec!["unread-page".to_string()]);
+    }
+
+    /// A snooze with no end is read as still running, also by a gxserver started later.
+    #[test]
+    fn an_indefinite_snooze_of_a_form_never_ends() {
+        let until = json!({ "form": snooze::INDEFINITE_MS });
+        assert!(snoozes_running(Some(&until)).contains("form"));
+        let session = json!({ "runtimeSettings": { LATER_KEY: ["form"], LATER_UNTIL_KEY: until } });
+        let in_a_century = now_ms() + 100 * 365 * 86_400_000;
+        assert_eq!(
+            next_question_snooze_deadline_ms(&session, in_a_century),
+            Some(snooze::INDEFINITE_MS)
+        );
     }
 
     /// A page published to be marked seen (`awaitsSeen`, no questions) waits like a page that asks,

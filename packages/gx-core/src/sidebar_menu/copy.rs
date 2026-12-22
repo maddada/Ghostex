@@ -27,11 +27,54 @@ pub(crate) fn copy_id_row(row: &SessionRow, group: &MenuGroup<'_>) -> Option<Men
         .filter(|text| !text.trim().is_empty())
         .map(|text| {
             MenuItem::row(
-                "Copy Reference",
+                "Ghostex Session ID",
                 "hash",
                 MenuCommand::command(message::copy_text(&text)),
             )
         })
+}
+
+/// The agent's own name for its Session ID row: "Claude", "Codex", "Grok", or a custom ACP
+/// agent's display name.
+fn agent_session_id_owner(row: &SessionRow) -> Option<String> {
+    let built_in = row
+        .agent_icon
+        .as_deref()
+        .and_then(crate::sidebar_view::agents::agent_name_by_icon)
+        .filter(|name| *name != "Browser");
+    let name = built_in
+        .map(str::to_string)
+        .or_else(|| row.menu_facts.agent_name.clone())?;
+    let name = name.trim();
+    let name = [" (cloud)", " Build", " CLI"]
+        .iter()
+        .fold(name, |name, suffix| {
+            name.strip_suffix(suffix).unwrap_or(name)
+        })
+        .trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The Copy submenu's "<Agent> Session ID" row: the agent's own id for this conversation (what
+/// `claude --resume <id>` or `codex resume <id>` take), or `None` while the session has none.
+///
+/// CDXC:ContextMenus 2026-12-22 DECISION:
+/// User: "please allow me to copy the id of the session from the agent provider tool itself (claude sdk etc) if possible ... call it "Claude Session ID" or "Codex Session ID" etc. (based on name of that agent tool". It sits right after Copy Reference and is left out, never disabled, while the session has no provider id. It reads the row's live `agentSessionId`, so after a resume, fork, /clear or account switch it copies the new one. The phone's Copy submenu matches.
+pub(crate) fn copy_agent_session_id_row(row: &SessionRow) -> Option<MenuItem> {
+    let id = row
+        .menu_facts
+        .agent_session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())?;
+    let owner = agent_session_id_owner(row)?;
+    let mut item = MenuItem::row(
+        &format!("{owner} {}", ghostex_i18n::tr("Session ID")),
+        "hash",
+        MenuCommand::command(message::copy_text(id)),
+    );
+    item.agent_icon = row.agent_icon.clone();
+    Some(item)
 }
 
 /// The Copy submenu's Copy Link row (`https://ghostex.dev/open/session#<Global Ref>`), or `None`
@@ -41,7 +84,7 @@ pub(crate) fn copy_link_row(row: &SessionRow, group: &MenuGroup<'_>) -> Option<M
         .filter(|text| !text.trim().is_empty())
         .map(|text| {
             MenuItem::row(
-                "Copy Link",
+                "Session Link",
                 "link",
                 MenuCommand::command(message::copy_text(&text)),
             )
@@ -57,10 +100,14 @@ pub(crate) fn copy_link_row(row: &SessionRow, group: &MenuGroup<'_>) -> Option<M
 ///
 /// CDXC:ContextMenus 2026-10-31 DECISION:
 /// User (GitHub issue #373): a "Copy link" item next to Copy Details and Copy ID, named Copy Link to match the other Copy rows, and it copies the https page that works where people paste it (`session_page_url` in gx-protocol). Left out when the machine's daemon id is not known yet, since a link without the ref reaches nobody. The phone's Copy submenu matches.
+///
+/// CDXC:ContextMenus 2026-12-22 DECISION:
+/// User: "make the copy buttons list what we are copying better instead of repeating the word copy on each one. Copy Reference -> Ghostex Session ID. Copy Details -> Ghostex Details. same for other cases". Inside the Copy submenu each row names what it copies: Ghostex Session ID, <Agent> Session ID, Ghostex Details, Session Link, Branch Name, Linear ID(s), Linear Issue Link, PR Link, Issue Link, Linear Project Link, claude.ai Link. The submenu keeps the name Copy. Supersedes the "Copy …" row names of the decisions above; elsewhere (thread and message menus) Copy Reference keeps its name. The phone matches.
 pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) -> MenuItem {
     let mut children: Vec<MenuItem> = copy_id_row(row, group).into_iter().collect();
+    children.extend(copy_agent_session_id_row(row));
     children.push(MenuItem::row(
-        "Copy Details",
+        "Ghostex Details",
         "copy",
         MenuCommand::command(message::copy_session_details(
             id,
@@ -79,7 +126,7 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
             ));
         }
     };
-    copy_row("Copy Branch", "git-branch", row.menu_facts.branch.clone());
+    copy_row("Branch Name", "git-branch", row.menu_facts.branch.clone());
     let work = row.work.as_ref();
     let linear_issues = work
         .map(|work| work.linear_issues.as_slice())
@@ -88,9 +135,9 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
     // a Linear search takes.
     copy_row(
         if linear_issues.len() > 1 {
-            "Copy Linear IDs"
+            "Linear IDs"
         } else {
-            "Copy Linear ID"
+            "Linear ID"
         },
         "hash",
         (!linear_issues.is_empty()).then(|| {
@@ -102,7 +149,7 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
         }),
     );
     copy_row(
-        "Copy Linear Link",
+        "Linear Issue Link",
         "link",
         joined_lines(
             linear_issues
@@ -111,13 +158,13 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
         ),
     );
     copy_row(
-        "Copy PR Link",
+        "PR Link",
         "git-pull-request",
         work.and_then(|work| work.pull_request.as_ref())
             .and_then(|pr| pr.url.clone()),
     );
     copy_row(
-        "Copy Issue Link",
+        "Issue Link",
         "circle-dot",
         joined_lines(
             work.map(|work| work.github_issues.as_slice())
@@ -127,14 +174,14 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
         ),
     );
     copy_row(
-        "Copy Linear Project Link",
+        "Linear Project Link",
         "box",
         work.and_then(|work| work.linear_project.as_ref())
             .and_then(|project| project.url.clone()),
     );
     // The claude.ai conversation a Claude cloud session's row is linked to.
     copy_row(
-        "Copy claude.ai Link",
+        "claude.ai Link",
         "link",
         row.claude_cloud
             .as_ref()
@@ -211,7 +258,7 @@ mod tests {
     #[test]
     fn copy_id_copies_a_mention() {
         let item = copy_id_row(&row(), &group(Some("S90"))).expect("a Copy ID row");
-        assert_eq!(item.label.as_deref(), Some("Copy Reference"));
+        assert_eq!(item.label.as_deref(), Some("Ghostex Session ID"));
         let message = item
             .command
             .as_ref()
@@ -227,12 +274,12 @@ mod tests {
     #[test]
     fn copy_link_copies_the_page_under_copy_details() {
         let rows = copied(&group(Some("S90")));
-        assert_eq!(rows[0].0, "Copy Reference");
-        assert_eq!(rows[1].0, "Copy Details");
+        assert_eq!(rows[0].0, "Ghostex Session ID");
+        assert_eq!(rows[1].0, "Ghostex Details");
         assert_eq!(
             rows[2],
             (
-                "Copy Link".to_string(),
+                "Session Link".to_string(),
                 "https://ghostex.dev/open/session#S90:P3lv0:G7hgi".to_string()
             )
         );
@@ -241,7 +288,7 @@ mod tests {
     #[test]
     fn copy_link_waits_for_the_daemon_id() {
         let labels: Vec<String> = copied(&group(None)).into_iter().map(|row| row.0).collect();
-        assert_eq!(labels, vec!["Copy Details".to_string()]);
+        assert_eq!(labels, vec!["Ghostex Details".to_string()]);
     }
 
     #[test]

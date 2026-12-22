@@ -1163,7 +1163,7 @@ its parent coordinator (noted in the coordinator's passive digest).
 pub fn secret_usage() -> String {
     r#"Usage:
   ghostex secret guide              How to ask for a secret and use it safely (sudo, 1Password)
-  ghostex secret request --label <text> --reason <text> [--placeholder <text>] [--timeout-minutes N] [--session <alias|id|title>]
+  ghostex secret request --label <text> --reason <text> [--placeholder <text>] [--timeout-minutes N] [--ask-again] [--session <alias|id|title>]
   ghostex secret providers [list]
   ghostex secret providers add --name <text> --account <1Password account>
   ghostex secret providers remove <id>
@@ -1175,7 +1175,9 @@ at most 60). The value never enters the chat, the transcript or your context. Pr
   {"status":"saved","file":"<owner-only file>","next":"…"}   read it inside the command
   {"status":"declined"|"timedOut"|"cancelled","next":"…"}    exit code 1
 The file has no expiry unless the user picked 1 week or 1 month when answering (its "next" says
-which). Use it only inside the command that needs it, e.g.
+which). Asking again for the same --label while its card is open waits on that card (no second
+one); asking within an hour of a saved answer (yours, or your coordinator's in this project)
+returns that file with "reused":true. --ask-again shows a new card when that answer was wrong. Use it only inside the command that needs it, e.g.
   CLOUDFLARE_API_TOKEN="$(cat '<file>')" wrangler whoami
 For a sudo password: once `sudo -n <command>` fails for lack of a password, run
   sudo -k -S -p '' <command> < '<file>'

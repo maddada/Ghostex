@@ -199,6 +199,10 @@ fn inputs(machines: &[&str], space_id: Option<&str>) -> SidebarInputs {
     inputs.host.merge_machines = true;
     inputs.ui.selected_machine_id = "local".to_string();
     inputs.settings.sidebar_spaces_enabled = space_id.is_some();
+    // The rows' order is not what these tests are about; Recent activity, the default before
+    // 2026-12-22, keeps the order they were written against.
+    inputs.settings.project_session_order = ghostex_gx_core::ProjectSessionOrder::Recent;
+    inputs.settings.sort_mode = ghostex_gx_core::SessionSortMode::LastActivity;
     if let Some(space_id) = space_id {
         inputs
             .ui

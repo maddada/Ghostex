@@ -839,9 +839,15 @@ works.
    link printed on stderr, never a raw local `.html` file path.
 
 Publishing a newer version of the same file with `ghostex show` replaces its
-older cards by itself. To take back a page you replaced with another file or
-that is out of date, with its open questions, run `ghostex page retire <page>`
-(newer Ghostex; `ghostex page --help` says how).
+older cards by itself. To replace an older page from a different file, pass
+`--replaces <id|url|file.html>` to `ghostex show` (the reader's draft picks
+carry over automatically). To take back a page that is out of date, with its
+open questions, run `ghostex page retire <page>` (newer Ghostex;
+`ghostex page --help` says how). When the reader asks for edits from a Live
+page's menu or bottom bar, Ghostex sends `<ghostex-page-change>` with their
+note, picks so far, and the exact `--replaces` command; when they withdraw a
+page, Ghostex delivers `<ghostex-page-withdrawn>` so you stop waiting for its
+answers.
 
 If `ghostex show` is an unknown command, say this Ghostex is too old to show
 pages and give the HTML file's path instead.

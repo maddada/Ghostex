@@ -10,11 +10,11 @@ pub(crate) fn schedule_session_chat_option_redetect(
     project_id: &str,
     session_id: &str,
     agent: Option<&str>,
-) {
+) -> bool {
     if crate::session_chat_options::session_chat_option_agent(agent).is_none()
         && !crate::acp::family_options::is_acp_option_agent(agent)
     {
-        return;
+        return false;
     }
     let detector = SessionChatOptionDetector::new(state);
     let followers = state.session_chat_followers.clone();
@@ -156,6 +156,7 @@ pub(crate) fn schedule_session_chat_option_redetect(
             );
         }
     });
+    true
 }
 
 #[allow(clippy::too_many_arguments)]

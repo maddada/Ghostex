@@ -364,8 +364,11 @@ pub fn extract_recordable_request_text(text: &str) -> Option<String> {
         return None;
     }
     let without_sys = ghostex_gx_chat_core::session::appended_notes::without_notes(trimmed);
+    let without_page_actions = crate::visual_pages::strip_page_action_envelopes(&without_sys);
     let (_, around_envelopes) =
-        ghostex_gx_chat_core::transcript::page_answers::split_all_page_answers(&without_sys);
+        ghostex_gx_chat_core::transcript::page_answers::split_all_page_answers(
+            &without_page_actions,
+        );
     let without_boosts =
         ghostex_gx_chat_core::extras::boosts::without_boost_links(&around_envelopes);
     let kept: Vec<&str> = without_boosts

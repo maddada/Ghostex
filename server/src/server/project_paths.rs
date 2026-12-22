@@ -77,10 +77,17 @@ fn browse_project_directories_with_inspection(
         .get("parentPath")
         .and_then(Value::as_str)
         .map(PathBuf::from);
+    let registered = std::cell::OnceCell::new();
+    let paths = || {
+        registered.get_or_init(|| {
+            let db = open_gxserver_database(&state.paths).map_err(|e| e.to_string())?;
+            super::project_picker::visible_project_paths(&db).map_err(|e| e.to_string())
+        })
+    };
     if let Some(parent) =
         parent.filter(|_| params.get("details").and_then(Value::as_bool) == Some(true))
     {
-        add_entry_details(&mut result, &parent, state);
+        add_entry_details(&mut result, &parent, paths().as_deref().unwrap_or_default());
     }
     let Some(input) = params.get("inspectPath") else {
         return Ok(result);
@@ -142,27 +149,18 @@ fn browse_project_directories_with_inspection(
     }
     let project_path = git_root.as_deref().map(Path::new).unwrap_or(&path);
     if kind != "missing" {
-        let db = open_gxserver_database(&state.paths).map_err(|error| {
-            ProjectPathHttpError::bad_request(format!("Unable to read projects: {error}"))
-        })?;
-        let projects = DomainRepository::new(&db, state.metadata.server_id.as_str())
-            .list_projects()
-            .map_err(|error| ProjectPathHttpError::bad_request(error.message))?;
+        let projects = paths()
+            .as_ref()
+            .map_err(|e| ProjectPathHttpError::bad_request(e.to_owned()))?;
         let canonical = fs::canonicalize(project_path).ok();
-        for project in projects {
-            let Some(registered) = project.get("path").and_then(Value::as_str) else {
-                continue;
-            };
-            if project.get("visibility").and_then(Value::as_str) == Some("hidden") {
-                continue;
-            }
+        for (registered, id) in projects {
             if Path::new(registered) == project_path
                 || canonical
                     .as_ref()
                     .is_some_and(|path| fs::canonicalize(registered).ok().as_ref() == Some(path))
             {
                 inspection["projectPath"] = json!(registered);
-                inspection["projectId"] = project["projectId"].clone();
+                inspection["projectId"] = json!(id);
                 break;
             }
         }

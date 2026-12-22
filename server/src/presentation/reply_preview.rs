@@ -20,7 +20,10 @@ const WORD_BREAK_LOOKBACK_CHARS: usize = 28;
 /// Turns a raw Markdown reply into a short plain-text excerpt suitable for a desktop notification
 /// body, or `None` if no readable text remains.
 pub(crate) fn format_reply_preview(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
+    let cleaned = ghostex_gx_chat_core::transcript::page_change::preview_line(
+        &ghostex_gx_chat_core::session::appended_notes::without_notes(raw),
+    );
+    let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         return None;
     }
@@ -414,5 +417,14 @@ Published the report and verified all checks pass.
     fn returns_none_for_blank_or_syntax_only_input() {
         assert_eq!(format_reply_preview("   \n\t  "), None);
         assert_eq!(format_reply_preview("---\n\n<!-- hidden -->"), None);
+    }
+
+    #[test]
+    fn formats_page_change_envelope_cleanly_without_raw_tags() {
+        let raw = "<ghostex-page-change page=\"0123456789abcdef0123456789abcdef\" title=\"Pricing options\">\n{\n  \"change\": \"Add annual tier\"\n}\nPublish the new version with: ghostex show <file.html> --replaces 0123456789abcdef0123456789abcdef\n</ghostex-page-change>";
+        let preview = format_reply_preview(raw).expect("preview");
+        assert!(!preview.contains("<ghostex-page-change"));
+        assert!(preview.contains("Add annual tier"));
+        assert!(preview.contains("Pricing options"));
     }
 }

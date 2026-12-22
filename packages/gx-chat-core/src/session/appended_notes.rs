@@ -288,8 +288,10 @@ pub fn is_system_only(message: &ChatMessage) -> bool {
     if message.role != ChatRole::User {
         return false;
     }
-    let only_notes =
-        |text: &str| without_system_blocks(text).is_some_and(|plain| plain.trim().is_empty());
+    let only_notes = |text: &str| {
+        without_system_blocks(text).is_some_and(|plain| plain.trim().is_empty())
+            || crate::transcript::page_change::is_page_withdrawn_only(text)
+    };
     match message.blocks.as_slice() {
         [ChatBlock::Text { text }] => only_notes(text),
         blocks
@@ -805,10 +807,11 @@ pub fn without_system_blocks(text: &str) -> Option<String> {
 /// `text` without anything gxserver added for the agent: its `<ghostex-system>` blocks, and the
 /// bare notes of older versions under it (`without_appended_notes`). What the user sent.
 pub fn without_notes(text: &str) -> String {
-    match without_system_blocks(text) {
+    let base = match without_system_blocks(text) {
         Some(plain) => without_appended_notes(&plain).to_string(),
         None => without_appended_notes(text).to_string(),
-    }
+    };
+    crate::transcript::page_change::without_page_withdrawn(&base)
 }
 
 /// `text` without the notes gxserver added under it: what the user sent.
