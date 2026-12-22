@@ -252,6 +252,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "6ab295552df809d4",
         changes: "- **User Live page requests (`<ghostex-page-change>` and `<ghostex-page-withdrawn>`):** when the user asks for changes on a Live page, Ghostex sends `<ghostex-page-change>` with their note, picks so far, and the exact `ghostex show <file.html> --replaces <old-id>` command; revise the page, keep any picks where the same question still applies, and publish with `--replaces <old-id>` (their draft carries over automatically). When the user withdraws a page, Ghostex delivers `<ghostex-page-withdrawn>` passively so you stop waiting for its answers without re-asking unless still needed.",
     },
+    CoordinatorRelease {
+        version: "2.37",
+        instructions: "87414959d285a057",
+        changes: "- **Ask for each secret once.** If you already have the secret file, include only its path in the intended worker’s brief. The worker can use it without asking the user again. Never include the secret itself.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
