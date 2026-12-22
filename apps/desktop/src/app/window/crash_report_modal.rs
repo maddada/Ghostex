@@ -53,7 +53,7 @@ pub(crate) struct CrashReportPreview {
 
 pub(crate) struct CrashReportModalConfig {
     pub(crate) palette: ModalPalette,
-    /// What happened, in one line: `Ghostex 11.8.2 crashed in list.rs:488: RefCell already borrowed`.
+    /// What happened, in one line: `Ghostex 11.8.2 crashed on 17 Nov 2026 in list.rs:488: RefCell already borrowed`.
     pub(crate) summary: String,
     /// The report with the person's note in it, so "What's sent" always shows what Send sends.
     pub(crate) report_for_note: Rc<dyn Fn(&str) -> CrashReportPreview>,

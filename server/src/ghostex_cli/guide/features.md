@@ -12595,9 +12595,10 @@ long report has its diagnostics shortened to fit in the link, and the issue says
 so; a message too long even on its own is put on your clipboard for you to paste.
 
 If the desktop app closes unexpectedly, the next time you open it a window says
-"Ghostex closed unexpectedly" with one line on what happened. "What's sent"
-shows the whole report: where it crashed and the error, the Ghostex version,
-how it was installed, your system and computer model, when it happened, and the
+"Ghostex closed unexpectedly" with one line on what happened and the day it
+happened. On a Mac, a crash in native code from more than 14 days ago is not
+offered. "What's sent" shows the whole report: where it crashed and the error,
+the Ghostex version, how it was installed, your system and computer model, when it happened, and the
 last lines of Ghostex's own log. Your home folder, file paths, emails, tokens
 and keys are removed first, and your chats, files and terminal text are never in
 it. You can add what you were doing. Send report files it as a public issue on
