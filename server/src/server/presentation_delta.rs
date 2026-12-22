@@ -6,6 +6,112 @@ use crate::session_chat_follower::{
 };
 use crate::sidebar_hud::SidebarAgentRosterUpdate;
 
+#[derive(Default)]
+pub(crate) struct PresentationBatch {
+    events: Vec<Value>,
+    sessions: Vec<(usize, String, String)>,
+    pub(crate) work_mode_changes: std::collections::HashSet<String>,
+}
+impl PresentationBatch {
+    pub(crate) fn push(&mut self, event: Value) {
+        self.events.push(event);
+    }
+}
+
+/// Build complete events inside the data transaction, including any failed
+/// projection or revision write in its rollback. Publish in revision order
+/// after commit. Callers only supply event-specific fields.
+pub(crate) fn presentation_write<T>(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    write: impl FnOnce(&mut PresentationBatch) -> std::result::Result<T, DomainStateError>,
+) -> std::result::Result<T, DomainStateError> {
+    let _sequence = lock_presentation_event_sequence(state)?;
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(crate::domain::sql_error)?;
+    let mut batch = PresentationBatch::default();
+    let result = write(&mut batch)?;
+    let mut events = batch.events;
+    // Use the final lineage once, including any order changes to duplicate legacy IDs.
+    let mut families = None;
+    let repository = DomainRepository::new(db, &state.metadata.server_id);
+    // Leave room for other producers on the bounded event stream. Sending a
+    // large edit as individual frames could disconnect even a fast client.
+    let snapshot_needed = events.len() > crate::events::EVENT_STREAM_QUEUE_CAPACITY / 2;
+    if snapshot_needed {
+        // The named document events still go out to clients that watch those
+        // documents directly. The snapshot replaces all project/session deltas.
+        events.retain(|event| !event.is_null() && event["type"] != "presentationDelta");
+        events.push(json!({"type":"presentationSnapshot"}));
+    } else {
+        for (slot, pid, sid) in batch.sessions {
+            let delta = crate::presentation::session_delta_with_families(
+                db,
+                &repository,
+                &pid,
+                &sid,
+                &mut families,
+            )?;
+            events[slot] = json!({"type":"presentationDelta","delta":delta});
+        }
+    }
+    let count = events.len() as i64;
+    let first = if count > 0 {
+        crate::presentation::reserve_presentation_revisions(db, count)? - count + 1
+    } else {
+        0
+    };
+    if snapshot_needed {
+        let snapshot = build_snapshot_locked(
+            state,
+            db,
+            &state.metadata.server_id,
+            repository.list_presentation_sessions()?,
+            session_lifecycle::read_sweep_auto_settle_after_days(&state.paths),
+            session_lifecycle::read_sidebar_v2_selected(&state.paths),
+            crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths),
+        )?;
+        events.last_mut().expect("snapshot slot")["snapshot"] = snapshot;
+    }
+    tx.commit().map_err(crate::domain::sql_error)?;
+    super::work_mode_sync::forget_published_projects(&batch.work_mode_changes);
+    for (i, mut event) in events.into_iter().enumerate() {
+        event["revision"] = json!(first + i as i64);
+        event["serverId"] = json!(state.metadata.server_id);
+        event["protocolVersion"] = json!(GXSERVER_PROTOCOL_VERSION);
+        state.event_hub.broadcast(event);
+    }
+    if count > 0 {
+        state.live_activity.poke();
+    }
+    Ok(result)
+}
+
+pub(crate) fn queue_session_change(
+    events: &mut PresentationBatch,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+) -> std::result::Result<(), DomainStateError> {
+    debug_assert!(!repository.connection().is_autocommit());
+    events.sessions.push((
+        events.events.len(),
+        project_id.to_owned(),
+        session_id.to_owned(),
+    ));
+    events.push(Value::Null);
+    Ok(())
+}
+pub(crate) fn queue_project_change(
+    events: &mut PresentationBatch,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+) -> std::result::Result<(), DomainStateError> {
+    let delta = build_presentation_project_delta(repository, project_id, "projectUpdated")?;
+    events.push(json!({"type":"presentationDelta","delta":delta}));
+    Ok(())
+}
+
 /// CDXC:AgentLauncher 2026-12-21 WHY:
 /// Even a pin moves projectsRevision. Rebuild from the original request after a miss,
 /// including the confirmation and any deferred cleanup. Compare with the first read
@@ -123,6 +229,26 @@ pub(crate) fn schedule_presentation_project_delta(
     project_id: &str,
     delta_type: &str,
 ) -> std::result::Result<(), DomainStateError> {
+    warm_project_metadata(db, repository, project_id)?;
+    let _event_sequence = lock_presentation_event_sequence(state)?;
+    state.event_hub.broadcast(project_delta_event(
+        state, db, repository, project_id, delta_type,
+    )?);
+    state.live_activity.poke();
+    Ok(())
+}
+pub(crate) fn warm_project_metadata(
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+) -> std::result::Result<(), DomainStateError> {
+    if let Some(project) = repository.get_project_without_session_history(project_id)? {
+        warm_project_row(db, &project);
+    }
+    Ok(())
+}
+
+pub(crate) fn warm_project_row(db: &rusqlite::Connection, project: &Value) {
     /*
     CDXC:StateSync 2026-07-29-00:00 (warm widened in the P5 fix
     round):
@@ -144,33 +270,22 @@ pub(crate) fn schedule_presentation_project_delta(
     repository grouping and the classic sidebar offers Copy Remote URL. Warm it
     before publishing either version so the menu does not appear a pass later.
     */
-    if let Some(project) = repository.get_project(project_id)? {
-        project_git_remote::ensure_published_project_git_remote_probed_and_persist(
-            db, &project, true,
-        );
-        /*
-        CDXC:Icons 2026-07-29 (discovered icons):
-        The project's own icon rides the same first-sighting warm, for the same
-        reason and under the same gate: a project should reach the sidebar with
-        its repository's icon already on it instead of showing a folder glyph
-        until the next background pass. Same bounded cost — the warm reads the
-        candidate list once per NEW family root and never again.
-        */
-        project_icon::ensure_published_project_icon_probed(&project);
-        // A new project reaches the sidebar with its repos already on it (multi_repo/cache.rs).
-        if crate::presentation::should_include_presentation_project(&project) {
-            if let Some(key) = crate::multi_repo::extras::repo_key(&project) {
-                crate::multi_repo::cache::ensure(&key);
-            }
+    project_git_remote::ensure_published_project_git_remote_probed_and_persist(db, &project, true);
+    /*
+    CDXC:Icons 2026-07-29 (discovered icons):
+    The project's own icon rides the same first-sighting warm, for the same
+    reason and under the same gate: a project should reach the sidebar with
+    its repository's icon already on it instead of showing a folder glyph
+    until the next background pass. Same bounded cost — the warm reads the
+    candidate list once per NEW family root and never again.
+    */
+    project_icon::ensure_published_project_icon_probed(&project);
+    // A new project reaches the sidebar with its repos already on it (multi_repo/cache.rs).
+    if crate::presentation::should_include_presentation_project(&project) {
+        if let Some(key) = crate::multi_repo::extras::repo_key(&project) {
+            crate::multi_repo::cache::ensure(&key);
         }
     }
-    let _event_sequence = lock_presentation_event_sequence(state)?;
-    state.event_hub.broadcast(project_delta_event(
-        state, db, repository, project_id, delta_type,
-    )?);
-    // A project's name or visibility is part of what a phone's banner shows.
-    state.live_activity.poke();
-    Ok(())
 }
 
 /// CDXC:Projects 2026-09-27 WHY:
@@ -210,6 +325,16 @@ pub(crate) fn schedule_presentation_session_delta(
             "type": "presentationDelta",
         }));
     }
+    session_change_committed(state, repository, project_id, session_id);
+    Ok(())
+}
+
+pub(crate) fn session_change_committed(
+    state: &AppState,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+) {
     // A session's change may change what a phone's Lock Screen banner shows; the worker reads it soon.
     state.live_activity.poke();
     crate::chat_search::notify_dirty();
@@ -232,7 +357,6 @@ pub(crate) fn schedule_presentation_session_delta(
         */
         Err(_) => {}
     }
-    Ok(())
 }
 
 pub(crate) fn lock_presentation_event_sequence(
@@ -301,6 +425,25 @@ pub(crate) fn read_presentation_snapshot_in_sequence(
     let sidebar_v2_selected = session_lifecycle::read_sidebar_v2_selected(&state.paths);
     let sidebar_spaces_enabled = crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths);
     let _event_sequence = lock_presentation_event_sequence(state)?;
+    build_snapshot_locked(
+        state,
+        db,
+        server_id,
+        sessions,
+        auto_settle_after_days,
+        sidebar_v2_selected,
+        sidebar_spaces_enabled,
+    )
+}
+pub(crate) fn build_snapshot_locked(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    server_id: &str,
+    sessions: Vec<Value>,
+    auto_settle_after_days: Option<f64>,
+    sidebar_v2_selected: bool,
+    sidebar_spaces_enabled: bool,
+) -> std::result::Result<Value, DomainStateError> {
     let mut snapshot = read_presentation_snapshot(
         db,
         server_id,
@@ -678,7 +821,9 @@ async fn handle_zmx_title_observation(
     title: &str,
 ) {
     crate::hookless_activity::observe_opencode_terminal_title(project_id, session_id, title);
-    let should_probe_identity = ingest_zmx_title_observation(state, project_id, session_id, title);
+    let should_probe_identity =
+        blocking_section(|| ingest_zmx_title_observation(state, project_id, session_id, title))
+            .await;
     if should_probe_identity {
         /*
         CDXC:SessionIdentity 2026-08-16:

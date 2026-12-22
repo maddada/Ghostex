@@ -115,6 +115,27 @@ impl SessionChatStream {
         true
     }
 
+    /// A new viewer can join privately if the buffer still contains the whole
+    /// generation from its opening snapshot. A gap or eviction needs a fresh read.
+    pub fn join(&self, mut send: impl FnMut(Value), register: impl FnOnce()) -> bool {
+        let _order = self.lock_emit_order();
+        let (epoch, seq) = self.current();
+        let recent = self.lock_recent();
+        if epoch == 0
+            || recent.frames.len() as i64 != seq
+            || !recent.frames.front().is_some_and(|(n, frame, _)| {
+                *n == 1 && frame["type"] == "sessionChatSnapshot" && frame["epoch"] == epoch
+            })
+        {
+            return false;
+        }
+        for (_, frame, _) in &recent.frames {
+            send(frame.clone());
+        }
+        register();
+        true
+    }
+
     /// Starts a new follower generation: takes a fresh epoch, resets seq to 0.
     pub fn begin_generation(&self) -> i64 {
         let _order = self.lock_emit_order();
@@ -402,3 +423,27 @@ impl Default for SessionChatFollowerTuning {
 }
 
 pub type SessionChatFrameEmitter = Arc<dyn Fn(Value) + Send + Sync>;
+
+#[test]
+fn second_subscriber_replays_a_complete_generation_without_resetting_other_views() {
+    use serde_json::json;
+    let stream = SessionChatStream::new();
+    let epoch = stream.begin_generation();
+    assert!(!stream.join(|_| panic!(), || panic!()));
+    for kind in ["sessionChatSnapshot", "sessionChatAppended"] {
+        stream.emit_sequenced(|seq| json!({"type":kind,"epoch":epoch,"seq":seq}), |_| {});
+    }
+    let mut seqs = Vec::new();
+    let mut registered = false;
+    assert!(stream.join(
+        |row| seqs.push(row["seq"].as_i64().unwrap()),
+        || registered = true
+    ));
+    assert!(registered);
+    assert_eq!(seqs, vec![1, 2]);
+    assert_eq!(stream.current(), (epoch, 2));
+    for _ in 0..RECENT_FRAMES_MAX {
+        stream.emit_sequenced(|seq| json!({"seq":seq}), |_| {});
+    }
+    assert!(!stream.join(|_| panic!(), || panic!()));
+}

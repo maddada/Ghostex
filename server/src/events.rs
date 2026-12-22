@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::constants::GXSERVER_PROTOCOL_VERSION;
 
-const EVENT_STREAM_QUEUE_CAPACITY: usize = 256;
+pub(crate) const EVENT_STREAM_QUEUE_CAPACITY: usize = 256;
 
 /// CDXC:StateSync 2026-09-13 WHY:
 /// Every renderer used to clone each broadcast's JSON tree and serialize it again.

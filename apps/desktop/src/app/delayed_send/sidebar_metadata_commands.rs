@@ -306,10 +306,7 @@ impl GhostexGpuiApp {
             .filter(|value| !value.is_empty())
             .map(str::to_string);
         if gpui_save_gxserver_pinned_prompt(content, title, prompt_id.as_deref()).is_ok() {
-            self.refresh_open_gpui_app_modal_sidebar_state(
-                self.gpui_app_modal_sidebar_state_message(),
-                cx,
-            );
+            self.refresh_open_gpui_app_modal_sidebar_state_in_background(cx);
         }
     }
 }

@@ -83,7 +83,18 @@ fn compaction_note_paths() -> &'static OnceLock<crate::paths::GxserverPaths> {
     &PATHS
 }
 
-fn persist_queued_notes(notes: &HashMap<SessionKey, Vec<QueuedCoordinatorNote>>) {
+fn persist_queued_notes() {
+    // Serialize writes, then snapshot the latest state. Readers never wait for SQLite.
+    static WRITE: Mutex<()> = Mutex::new(());
+    let Ok(_writer) = WRITE.lock() else {
+        return;
+    };
+    let Ok(notes) = compaction_gate()
+        .lock()
+        .map(|gate| gate.queued_notes.clone())
+    else {
+        return;
+    };
     let Some(paths) = compaction_note_paths().get() else {
         return;
     };
@@ -158,7 +169,8 @@ pub(super) fn take_recovered_notes(coordinator: &SessionKey) -> Vec<QueuedCoordi
     }
     let drained = gate.queued_notes.remove(coordinator).unwrap_or_default();
     if !drained.is_empty() {
-        persist_queued_notes(&gate.queued_notes);
+        drop(gate);
+        persist_queued_notes();
     }
     drained
 }
@@ -224,7 +236,8 @@ pub(super) fn enqueue_note_if_holding(
         message,
         send_request_id,
     });
-    persist_queued_notes(&gate.queued_notes);
+    drop(gate);
+    persist_queued_notes();
     NoteHold::Queued
 }
 
@@ -239,7 +252,8 @@ fn set_gate_holding(coordinator: &SessionKey, holding: bool) -> Vec<QueuedCoordi
         gate.holding.remove(coordinator);
         let removed = gate.queued_notes.remove(coordinator).unwrap_or_default();
         if !removed.is_empty() {
-            persist_queued_notes(&gate.queued_notes);
+            drop(gate);
+            persist_queued_notes();
         }
         removed
     }
@@ -252,7 +266,8 @@ fn sync_gate_pruned(active_coordinators: &HashSet<SessionKey>) {
         gate.queued_notes
             .retain(|key, _| active_coordinators.contains(key));
         if gate.queued_notes.len() != before {
-            persist_queued_notes(&gate.queued_notes);
+            drop(gate);
+            persist_queued_notes();
         }
     }
 }

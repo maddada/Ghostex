@@ -812,7 +812,7 @@ fn agent_names_from_projects(projects: &[Value]) -> HashMap<String, String> {
 /// `ghostex agents types` show them.
 pub(super) fn agent_names(repository: &DomainRepository<'_>) -> HashMap<String, String> {
     repository
-        .with_projects(agent_names_from_projects)
+        .with_project_metadata(agent_names_from_projects)
         .unwrap_or_else(|_| agent_names_from_projects(&[]))
 }
 
@@ -1056,6 +1056,7 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
         threads,
     );
     drop(memory);
+    db.finish_committed_writes();
     // A worker's question card that has waited a minute becomes Pings in its coordinator's Inbox,
     // before the panels below are built, so they show on this tick.
     output.question_answers = coordinators::sweep(
@@ -1074,6 +1075,7 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             .into_iter()
             .map(|(_, followup)| followup)
             .collect();
+    db.finish_committed_writes();
     let mut coordinator_keys_valid = true;
     if !output.conversion_followups.is_empty() {
         sessions.invalidate_all();
@@ -6472,6 +6474,8 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
                 );
                 let repo = DomainRepository::new(&db, sync_state.metadata.server_id.as_str());
                 for (pid, sid) in coordinators::refresh_coordinator_panels(&db, &repo) {
+                    let _ =
+                        schedule_presentation_session_delta(&sync_state, &db, &repo, &pid, &sid);
                     republish_session_chat(&sync_state, &pid, &sid);
                 }
             }

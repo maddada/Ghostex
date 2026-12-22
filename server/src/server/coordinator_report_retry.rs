@@ -109,7 +109,15 @@ fn load_persisted_given_up(paths: &crate::paths::GxserverPaths) -> HashSet<Sessi
     .unwrap_or_default()
 }
 
-fn persist_given_up(keys: &HashSet<SessionKey>) {
+fn persist_given_up() {
+    // Serialize writes, then snapshot the latest state. Readers never wait for SQLite.
+    static WRITE: Mutex<()> = Mutex::new(());
+    let Ok(_writer) = WRITE.lock() else {
+        return;
+    };
+    let Ok(keys) = given_up().lock().map(|keys| keys.clone()) else {
+        return;
+    };
     let Some(paths) = retry_paths().get() else {
         return;
     };
@@ -148,7 +156,7 @@ pub(super) fn init_report_retry(
         tracked.clear();
     }
     retry.clear();
-    persist_given_up(&HashSet::new());
+    persist_given_up();
 }
 
 /// Removes a coordinator's retry streak (after a clean round) and updates `retry_tracked()`.
@@ -172,7 +180,8 @@ pub(crate) fn request_report_retry(key: &SessionKey) {
         .map(|mut set| {
             let changed = set.remove(key);
             if changed {
-                persist_given_up(&set);
+                drop(set);
+                persist_given_up();
             }
             changed
         })
@@ -289,7 +298,8 @@ pub(super) fn record_failed_round(
         streak.gave_up = true;
         if let Ok(mut set) = given_up().lock() {
             if set.insert(coordinator.clone()) {
-                persist_given_up(&set);
+                drop(set);
+                persist_given_up();
             }
         }
         gave_up = Some((streak.failures, now - streak.failing_since));
@@ -402,7 +412,8 @@ fn post_reports_notice(
 fn clear_reports_notice(state: &AppState, coordinator: &SessionKey) {
     if let Ok(mut set) = given_up().lock() {
         if set.remove(coordinator) {
-            persist_given_up(&set);
+            drop(set);
+            persist_given_up();
         }
     }
     let Ok(db) = open_gxserver_database(&state.paths) else {

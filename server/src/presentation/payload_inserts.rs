@@ -609,6 +609,26 @@ pub(crate) fn insert_attention_notification_ids_presentation_payload(
     let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) else {
         return Ok(());
     };
+    let mut stmt = db
+        .prepare_cached(
+            "SELECT projectId,sessionId,attentionEventId,id FROM notification_feed
+         WHERE attentionEventId IS NOT NULL ORDER BY createdAt,id",
+        )
+        .map_err(crate::domain::sql_error)?;
+    let ids = stmt
+        .query_map([], |r| {
+            Ok((
+                (
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ),
+                r.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(crate::domain::sql_error)?
+        .collect::<rusqlite::Result<HashMap<_, _>>>()
+        .map_err(crate::domain::sql_error)?;
     for session in sessions
         .iter_mut()
         .filter(|session| session.get("attention").is_some())
@@ -617,11 +637,17 @@ pub(crate) fn insert_attention_notification_ids_presentation_payload(
             super::string_field(session, "projectId").unwrap_or_default(),
             super::string_field(session, "sessionId").unwrap_or_default(),
         );
-        insert_attention_notification_id(
-            session,
-            db,
-            attention_event_ids.get(&key).map(String::as_str),
-        )?;
+        if let Some(event) = attention_event_ids.get(&key) {
+            if session
+                .pointer("/attention/eventId")
+                .and_then(Value::as_str)
+                == Some(event.as_str())
+            {
+                if let Some(id) = ids.get(&(key.0, key.1, event.clone())) {
+                    session["attention"]["notificationId"] = Value::String(id.clone());
+                }
+            }
+        }
     }
     Ok(())
 }

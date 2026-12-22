@@ -121,7 +121,7 @@ pub(crate) fn gpui_gxserver_workspace_project_path_by_id(
 ) -> Result<PathBuf, String> {
     let result = gpui_gxserver_rpc_result(
         "/api/listProjects",
-        &serde_json::json!({}),
+        &serde_json::json!({"omitHistory":true,"onlyProjectId":project_id}),
         Duration::from_secs(5),
     )?;
     let projects = result

@@ -11,13 +11,10 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 
-use super::upgrade::{rekey_sessions, session_id_taken};
+use super::upgrade::{rekey_rows, session_id_taken};
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
-use crate::server::{
-    domain_error_response, internal_rpc, routed_json, schedule_presentation_project_delta,
-    AppState, RoutedResponse,
-};
+use crate::server::{domain_error_response, internal_rpc, routed_json, AppState, RoutedResponse};
 use crate::storage::open_gxserver_database;
 
 /// The runtime mark on a chat that left No project: `{ projectId, sessionId, movedAt }` of where it
@@ -207,65 +204,72 @@ fn move_in_place(
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
     let target_id = text(&plan.target, "projectId");
     let folder = text(&plan.target, "path");
-    let mut new_ids: Vec<String> = Vec::new();
-    let mut fresh_id = |old: &str| -> String {
-        let mut id = old.to_string();
-        while session_id_taken(&db, &target_id, &id) || new_ids.contains(&id) {
-            id = crate::ids::create_session_id();
-        }
-        new_ids.push(id.clone());
-        id
-    };
-    let moves: Vec<(String, String)> = std::iter::once(plan.session_id.clone())
-        .chain(plan.side_chats.iter().cloned())
-        .map(|old| {
-            let new = fresh_id(&old);
-            (old, new)
-        })
-        .collect();
-    rekey_sessions(
-        &db,
-        &state.metadata.server_id,
-        &plan.project_id,
-        &target_id,
-        &moves,
-    )?;
-    let new_session_id = moves[0].1.clone();
-    for (index, (_, id)) in moves.iter().enumerate() {
-        let Some(row) = repository.get_session(&target_id, id)? else {
-            continue;
+    let (moved, moves) = crate::server::presentation_write(state, &db, |events| {
+        let mut new_ids: Vec<String> = Vec::new();
+        let mut fresh_id = |old: &str| -> String {
+            let mut id = old.to_string();
+            while session_id_taken(&db, &target_id, &id) || new_ids.contains(&id) {
+                id = crate::ids::create_session_id();
+            }
+            new_ids.push(id.clone());
+            id
         };
-        let mut runtime = row
-            .get("runtimeSettings")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        runtime.insert(MOVED_FROM_NO_PROJECT_KEY.to_string(), moved_from.clone());
-        if index > 0 {
-            runtime.insert(
-                crate::side_chats::PARENT_KEY.to_string(),
-                json!(new_session_id),
-            );
-        }
-        let mut update = Map::new();
-        update.insert("projectId".into(), json!(target_id));
-        update.insert("sessionId".into(), json!(id));
-        update.insert("cwd".into(), json!(folder));
-        update.insert("runtimeSettings".into(), Value::Object(runtime));
-        repository.update_session(&update)?;
-    }
-    for project_id in [&plan.project_id, &target_id] {
-        let _ = schedule_presentation_project_delta(
-            state,
+        let moves: Vec<(String, String)> = std::iter::once(plan.session_id.clone())
+            .chain(plan.side_chats.iter().cloned())
+            .map(|old| {
+                let new = fresh_id(&old);
+                (old, new)
+            })
+            .collect();
+        rekey_rows(
             &db,
-            &repository,
-            project_id,
-            "projectUpdated",
-        );
+            &state.metadata.server_id,
+            &plan.project_id,
+            &target_id,
+            &moves,
+        )?;
+        let new_session_id = moves[0].1.clone();
+        for (index, (_, id)) in moves.iter().enumerate() {
+            let Some(row) = repository.get_session(&target_id, id)? else {
+                continue;
+            };
+            let mut runtime = row
+                .get("runtimeSettings")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            runtime.insert(MOVED_FROM_NO_PROJECT_KEY.to_string(), moved_from.clone());
+            if index > 0 {
+                runtime.insert(
+                    crate::side_chats::PARENT_KEY.to_string(),
+                    json!(new_session_id),
+                );
+            }
+            let mut update = Map::new();
+            update.insert("projectId".into(), json!(target_id));
+            update.insert("sessionId".into(), json!(id));
+            update.insert("cwd".into(), json!(folder));
+            update.insert("runtimeSettings".into(), Value::Object(runtime));
+            repository.update_session(&update)?;
+        }
+        for id in [&plan.project_id, &target_id] {
+            crate::server::queue_project_change(events, &repository, id)?;
+        }
+        for (old, new) in &moves {
+            crate::server::queue_session_change(events, &repository, &plan.project_id, old)?;
+            crate::server::queue_session_change(events, &repository, &target_id, new)?;
+        }
+        let moved = repository
+            .get_session(&target_id, &new_session_id)?
+            .ok_or_else(|| DomainStateError::corrupt_state("The moved chat is missing."))?;
+        Ok((moved, moves))
+    })?;
+    super::moved_refs::load(&db);
+    for (old, new) in moves {
+        crate::server::session_change_committed(state, &repository, &plan.project_id, &old);
+        crate::server::session_change_committed(state, &repository, &target_id, &new);
     }
-    repository
-        .get_session(&target_id, &new_session_id)?
-        .ok_or_else(|| DomainStateError::corrupt_state("The moved chat is missing."))
+    Ok(moved)
 }
 
 /// Every other agent: a handover. The conversation is written to a Markdown file (the user's

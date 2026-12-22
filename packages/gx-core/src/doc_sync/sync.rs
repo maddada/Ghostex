@@ -86,6 +86,7 @@ pub struct DocumentSync<D: SyncedDocument> {
     /// Whether a push is already booked, which is the TypeScript's `timeoutId !== undefined`: a
     /// failed push re-books only when nothing else has.
     booked: bool,
+    in_flight: Option<u64>,
     /// Whether any echo of this run has been parsed yet, which is `adoptedCollections.has(id)`.
     seen_echo: bool,
     /// Whether this document has a VALUE rather than the default it starts as.
@@ -113,6 +114,7 @@ impl<D: SyncedDocument> DocumentSync<D> {
             revision: 0,
             pending: false,
             booked: false,
+            in_flight: None,
             seen_echo: false,
             has_document: false,
         }
@@ -172,6 +174,17 @@ impl<D: SyncedDocument> DocumentSync<D> {
 
     /// The booked push is running now. What comes back is the document to send and the revision to
     /// hand to [`Self::push_finished`], which is what makes the flag safe to clear.
+    /// A later timer may expire before the previous write is acknowledged.
+    /// Its edit stays pending and is scheduled again by push_finished.
+    pub fn try_start_push(&mut self) -> Option<(Value, u64)> {
+        self.booked = false;
+        if self.in_flight.is_some() || !self.pending {
+            return None;
+        }
+        self.in_flight = Some(self.revision);
+        Some(self.push_started())
+    }
+
     pub fn push_started(&mut self) -> (Value, u64) {
         self.booked = false;
         (self.document.to_wire(), self.revision)
@@ -184,6 +197,15 @@ impl<D: SyncedDocument> DocumentSync<D> {
     /// what `this.workspaceGroups === pushed` asks. A failure leaves the flag up and re-books,
     /// unless something else already has.
     pub fn push_finished(&mut self, revision: u64, ok: bool) -> Vec<SyncEffect> {
+        if self.in_flight == Some(revision) {
+            self.in_flight = None;
+            if revision != self.revision && self.pending && !self.booked {
+                self.booked = true;
+                return vec![SyncEffect::SchedulePush {
+                    delay_ms: self.policy.delay_ms,
+                }];
+            }
+        }
         if ok {
             if revision == self.revision {
                 self.pending = false;
@@ -261,4 +283,21 @@ impl<D: SyncedDocument> DocumentSync<D> {
             }],
         }
     }
+}
+
+#[test]
+fn overlapping_pushes_send_the_latest_document_after_ack() {
+    let mut guard = crate::WorkspaceGroupsSync::default();
+    guard.edit(Default::default());
+    let (_, first) = guard.try_start_push().unwrap();
+    guard.edit(Default::default());
+    assert!(guard.try_start_push().is_none());
+    assert!(matches!(
+        guard.push_finished(first, true).as_slice(),
+        [SyncEffect::SchedulePush { .. }]
+    ));
+    let (_, last) = guard.try_start_push().unwrap();
+    assert!(last > first);
+    assert!(guard.push_finished(last, true).is_empty());
+    assert!(!guard.is_pending());
 }

@@ -174,12 +174,10 @@ pub(crate) fn begin(
     endpoint: &str,
     needles: &[String],
 ) -> Result<Begin, DomainStateError> {
-    let mut in_flight = in_flight_sends()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(done) = in_flight.get(key) {
-        return Ok(Begin::InFlight(done.clone()));
-    }
+    let attempt = match reserve_attempt(paths, key) {
+        Ok(a) => a,
+        Err(waiting) => return Ok(Begin::InFlight(waiting)),
+    };
     let db = open_gxserver_database(paths).map_err(internal_error)?;
     prune(&db, key)?;
     let row = db
@@ -212,7 +210,7 @@ pub(crate) fn begin(
                 needles: serde_json::from_str(&stored_needles).unwrap_or_default(),
             })
         }
-        _ => start_attempt(&db, &mut in_flight, paths, key, endpoint, needles).map(Begin::Send),
+        _ => start_attempt(&db, attempt, key, endpoint, needles).map(Begin::Send),
     }
 }
 
@@ -224,20 +222,17 @@ pub(crate) fn begin_again(
     endpoint: &str,
     needles: &[String],
 ) -> Result<Begin, DomainStateError> {
-    let mut in_flight = in_flight_sends()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(done) = in_flight.get(key) {
-        return Ok(Begin::InFlight(done.clone()));
-    }
+    let attempt = match reserve_attempt(paths, key) {
+        Ok(a) => a,
+        Err(waiting) => return Ok(Begin::InFlight(waiting)),
+    };
     let db = open_gxserver_database(paths).map_err(internal_error)?;
-    start_attempt(&db, &mut in_flight, paths, key, endpoint, needles).map(Begin::Send)
+    start_attempt(&db, attempt, key, endpoint, needles).map(Begin::Send)
 }
 
 fn start_attempt(
     db: &Connection,
-    in_flight: &mut HashMap<SendRequestKey, watch::Receiver<bool>>,
-    paths: &GxserverPaths,
+    attempt: Attempt,
     key: &SendRequestKey,
     endpoint: &str,
     needles: &[String],
@@ -274,6 +269,21 @@ fn start_attempt(
             message: "The coordinator changed. Retry the same request at the verified successor."
                 .into(),
         });
+    }
+    Ok(attempt)
+}
+
+// The guard drops on a ledger hit or error as well as after an actual
+// send. Only the same request ID waits for this database lookup.
+fn reserve_attempt(
+    paths: &GxserverPaths,
+    key: &SendRequestKey,
+) -> Result<Attempt, watch::Receiver<bool>> {
+    let mut in_flight = in_flight_sends()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(done) = in_flight.get(key) {
+        return Err(done.clone());
     }
     let (done, waiting) = watch::channel(false);
     in_flight.insert(key.clone(), waiting);

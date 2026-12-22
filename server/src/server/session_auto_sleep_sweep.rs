@@ -116,10 +116,8 @@ fn select_targets(state: &AppState, settings: AutoSleepSettings) -> Vec<(String,
     };
     let server_id = state.metadata.server_id.as_str();
     let repository = DomainRepository::new(&db, server_id);
-    let Ok(sessions) = repository.list_presentation_sessions() else {
-        return Vec::new();
-    };
-    let Ok(snapshot) = read_presentation_snapshot_in_sequence(state, &db, server_id, sessions)
+    let Ok(snapshot) = read_cached_full_presentation_snapshot_in_sequence(state, &db, server_id)
+        .map(|entry| entry.snapshot(false))
     else {
         return Vec::new();
     };

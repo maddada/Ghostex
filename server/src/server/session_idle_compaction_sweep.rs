@@ -329,16 +329,9 @@ fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Vec<Candidat
         };
         let server_id = state.metadata.server_id.as_str();
         let repository = DomainRepository::new(&db, server_id);
-        let Ok(mut sessions) = repository.list_presentation_sessions() else {
-            break 'read;
-        };
-        if let Some((project_id, session_id)) = only {
-            sessions.retain(|session| {
-                session.get("projectId").and_then(Value::as_str) == Some(project_id.as_str())
-                    && session.get("sessionId").and_then(Value::as_str) == Some(session_id.as_str())
-            });
-        }
-        let Ok(snapshot) = read_presentation_snapshot_in_sequence(state, &db, server_id, sessions)
+        let Ok(snapshot) =
+            read_cached_full_presentation_snapshot_in_sequence(state, &db, server_id)
+                .map(|entry| entry.snapshot(false))
         else {
             break 'read;
         };
@@ -358,6 +351,9 @@ fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Vec<Candidat
             else {
                 continue;
             };
+            if only.is_some_and(|(p, s)| p != &project_id || s != &session_id) {
+                continue;
+            }
             let Ok(Some(session)) = repository.get_session(&project_id, &session_id) else {
                 continue;
             };

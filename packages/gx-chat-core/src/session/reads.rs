@@ -146,21 +146,13 @@ pub fn arm_read_deadline(state: &mut ChatState, context: &ChatContext) {
 
 /// Takes the outstanding read a settled request belongs to.
 ///
-/// By id first, which is what a real host answers with. The replay that checked the port fed back
-/// the ids of the other brain's own rpc sequence, so an id this core never issued falls through to
-/// the oldest read in flight; the caller only reaches here for a payload that already parsed as a
-/// chat read, so nothing else can be consumed by the fallback.
+/// Late replies to expired requests must never consume a different page.
 pub fn take_read(state: &mut ChatState, request_id: u64) -> Option<OutstandingRead> {
     let at = state
         .messages
         .reads
         .iter()
-        .position(|read| read.request_id == request_id)
-        .or(if state.messages.reads.is_empty() {
-            None
-        } else {
-            Some(0)
-        })?;
+        .position(|read| read.request_id == request_id)?;
     Some(state.messages.reads.remove(at))
 }
 
@@ -428,6 +420,14 @@ mod tests {
             .timers
             .next_wake_ms(now)
             .expect("a retry is armed")
+    }
+
+    #[test]
+    fn late_reply_cannot_consume_a_newer_read() {
+        let mut state = ChatState::default();
+        state.messages.reads.push(read(ReadKind::Resync, 3));
+        assert!(take_read(&mut state, 1).is_none());
+        assert_eq!(take_read(&mut state, 3).unwrap().request_id, 3);
     }
 
     #[test]

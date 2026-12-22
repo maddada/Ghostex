@@ -80,15 +80,14 @@ impl DelayedSendRuntime {
         */
         let runtime = self.clone();
         tokio::spawn(async move {
-            let _ = runtime.recover_after_restart();
+            let _ = crate::server::blocking_section(|| runtime.recover_after_restart()).await;
             let mut interval =
                 crate::ticks::steady_interval(Duration::from_secs(DELAYED_SEND_TICK_SECONDS));
             loop {
                 tokio::select! {
                     _ = shutdown_rx.recv() => break,
                     _ = interval.tick() => {
-                        let _ = runtime
-                            .run_scheduler_tick(&chat_sender_factory, &chat_publisher_factory);
+                        let _ = crate::server::blocking_section(||runtime.run_scheduler_tick(&chat_sender_factory,&chat_publisher_factory)).await;
                     }
                 }
             }
@@ -368,6 +367,7 @@ impl DelayedSendRuntime {
                             &record,
                             "The selected agent session no longer exists.",
                         )?;
+                        self.publish_session_change(db, &record.project_id, &record.session_id)?;
                         return Ok(());
                     };
                     effective_lifecycle_state(&watched) != "running" || session_is_working(&watched)
@@ -375,7 +375,7 @@ impl DelayedSendRuntime {
                     session_is_working(&target)
                 } else {
                     repository
-                        .list_sessions(Some(&record.project_id))?
+                        .list_sessions_excluding_stopped(Some(&record.project_id))?
                         .iter()
                         .filter(|session| {
                             matches!(

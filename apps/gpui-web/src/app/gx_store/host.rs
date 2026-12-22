@@ -17,6 +17,7 @@ use crate::GhostexGpuiApp;
 
 #[derive(Default)]
 pub(crate) struct GxStoreHost {
+    sidebar_update_pending: bool,
     pub(crate) core: Core,
     /// The close a close confirmation holds while it is open (`sidebar_close_confirm.rs`).
     pub(crate) pending_session_close: Option<super::sidebar_close_confirm::PendingSessionClose>,
@@ -443,8 +444,23 @@ impl GhostexGpuiApp {
             }
         }
         self.gx_store_hud_store_changed(&output.changes, cx);
-        self.gx_store.sidebar_list.note_changes(&output.changes);
-        self.gx_store_update_sidebar_list(cx);
+        if !output.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&output.changes);
+            if !self.gx_store.sidebar_update_pending {
+                self.gx_store.sidebar_update_pending = true;
+                let timer = cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_millis(16));
+                cx.spawn(async move |app, cx| {
+                    timer.await;
+                    let _ = app.update(cx, |app, cx| {
+                        app.gx_store.sidebar_update_pending = false;
+                        app.gx_store_update_sidebar_list(cx);
+                    });
+                })
+                .detach();
+            }
+        }
         if cloud_boxes_changed {
             self.gx_store_sync_cloud_boxes(cx);
         }

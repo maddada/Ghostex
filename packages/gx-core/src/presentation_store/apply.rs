@@ -84,7 +84,7 @@ impl PresentationStore {
             side.workspaces = None;
         }
         if let Some(spaces) = snapshot.sidebar_spaces.take() {
-            summary.side_state.spaces = side.spaces.as_ref() != Some(&spaces);
+            summary.side_state.spaces |= side.spaces.as_ref() != Some(&spaces);
             side.spaces = Some(spaces);
         }
         if let Some(enabled) = snapshot.sidebar_spaces_enabled.take() {
@@ -374,7 +374,7 @@ impl PresentationStore {
                 side.project_collections = Some(state);
             }
             SideStateUpdate::Spaces(state) => {
-                summary.side_state.spaces = side.spaces.as_ref() != Some(&state);
+                summary.side_state.spaces |= side.spaces.as_ref() != Some(&state);
                 side.spaces = Some(state);
             }
             SideStateUpdate::CustomSessionTags(state) => {
@@ -434,7 +434,12 @@ impl PresentationStore {
         }
         let changed: Vec<String> = next
             .keys()
-            .chain(entry.domain_projects.keys())
+            .chain(
+                entry
+                    .domain_projects
+                    .keys()
+                    .filter(|key| !next.contains_key(*key)),
+            )
             .filter(|project_id| next.get(*project_id) != entry.domain_projects.get(*project_id))
             .cloned()
             .collect();

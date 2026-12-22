@@ -6,7 +6,7 @@ use crate::*;
 impl GhostexGpuiApp {
     /// CDXC:AppModal 2026-09-26 WHY:
     /// Every app-modal open used to read projects, agents, actions, Recent Projects, pinned prompts and session tags from gxserver synchronously on the UI thread before its window existed. That was about 60 ms on macOS, but on Windows gxserver usually runs inside WSL, so each fresh connection crossed WSL's localhost relay while the app, CEF's message pump included, stood still.
-    /// An open now assembles the message from fresh local settings plus the gxserver data held from the previous read, and refreshes that data in the background. Only the first open of a launch still reads synchronously, and the warm spare's preload normally makes that read first, in the background.
+    /// Even the first open uses local settings and receives server rows in the background.
     pub(crate) fn gpui_app_modal_sidebar_state_message_from_held_hydrate(
         &mut self,
         cx: &mut gpui::Context<Self>,
@@ -17,20 +17,17 @@ impl GhostexGpuiApp {
             .as_ref()
             .filter(|hydrate| hydrate.active_project_id == active_project_id)
             .cloned();
-        let hydrate = match held {
-            Some(hydrate) => {
-                self.refresh_gpui_app_modal_gxserver_hydrate(cx);
-                crate::app::settings_open_timing::mark("hydrateHeld");
-                hydrate
-            }
-            None => {
-                let hydrate = gpui_fetch_app_modal_gxserver_hydrate(active_project_id.as_deref());
-                self.app_modal_gxserver_hydrate = Some(hydrate.clone());
-                crate::app::settings_open_timing::mark("hydrateRead");
-                hydrate
-            }
-        };
-        self.gpui_app_modal_sidebar_state_message_for_hydrate(&hydrate)
+        let fallback = GpuiAppModalGxserverHydrate::waiting(active_project_id);
+        let hydrate = held.as_ref().unwrap_or(&fallback);
+        let message = self.gpui_app_modal_sidebar_state_message_for_hydrate(hydrate);
+        let stale = matches!(
+            &self.app_modal_gxserver_hydrate_resend,
+            GpuiAppModalHydrateResend::Waiting { stale: true, .. }
+        );
+        self.app_modal_gxserver_hydrate_resend =
+            GpuiAppModalHydrateResend::Waiting { sent: held, stale };
+        self.refresh_gpui_app_modal_gxserver_hydrate(cx);
+        message
     }
 
     pub(crate) fn gpui_app_modal_sidebar_state_message_for_hydrate(
@@ -112,6 +109,10 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.app_modal_gxserver_hydrate_refreshing = false;
+        if hydrate.active_project_id != self.gpui_app_modal_hydrate_active_project_id() {
+            self.refresh_gpui_app_modal_gxserver_hydrate(cx);
+            return;
+        }
         self.app_modal_gxserver_hydrate = Some(hydrate.clone());
         match std::mem::take(&mut self.app_modal_gxserver_hydrate_resend) {
             GpuiAppModalHydrateResend::Idle => {}

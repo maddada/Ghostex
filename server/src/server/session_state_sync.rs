@@ -557,8 +557,57 @@ pub(crate) fn sync_session_state_sidecars(
     sessions: &[Value],
     _reason: &str,
 ) -> std::result::Result<bool, DomainStateError> {
-    let mut changed_any = false;
-    for session in sessions.iter().cloned() {
+    // Old rows without a working folder used to trigger a full project
+    // history read, a full-row rewrite and a separate commit per session.
+    // Recheck missing values while holding the writer. One batch allows a single snapshot.
+    let missing = sessions
+        .iter()
+        .filter(|row| read_session_text(row, "cwd").is_none())
+        .filter_map(|row| Some((row["projectId"].as_str()?, row["sessionId"].as_str()?)))
+        .collect::<Vec<_>>();
+    let mut repaired = std::collections::HashMap::new();
+    if !missing.is_empty() {
+        presentation_write(state, db, |events| {
+            let mut paths = std::collections::HashMap::new();
+            let mut update = db
+                .prepare_cached(
+                    "UPDATE sessions SET cwd=?3,updatedAt=?4
+                 WHERE projectId=?1 AND sessionId=?2 AND (cwd IS NULL OR trim(cwd)='')",
+                )
+                .map_err(crate::domain::sql_error)?;
+            for &(pid, sid) in &missing {
+                if !paths.contains_key(pid) {
+                    paths.insert(
+                        pid,
+                        repository
+                            .get_project_without_session_history(pid)?
+                            .as_ref()
+                            .and_then(|p| read_session_text(p, "path")),
+                    );
+                }
+                if let Some(Some(path)) = paths.get(pid) {
+                    if update
+                        .execute(rusqlite::params![pid, sid, path, crate::domain::now_iso()])
+                        .map_err(crate::domain::sql_error)?
+                        > 0
+                    {
+                        queue_session_change(events, repository, pid, sid)?;
+                        repaired.insert((pid, sid), path.clone());
+                    }
+                }
+            }
+            Ok(())
+        })?;
+    }
+    let mut changed_any = !repaired.is_empty();
+    for mut session in sessions.iter().cloned() {
+        if let (Some(pid), Some(sid)) =
+            (session["projectId"].as_str(), session["sessionId"].as_str())
+        {
+            if let Some(path) = repaired.get(&(pid, sid)) {
+                session["cwd"] = json!(path);
+            }
+        }
         let Some(session_project_id) = read_session_text(&session, "projectId") else {
             continue;
         };

@@ -271,6 +271,15 @@ pub(crate) fn recent_projects(
         let machine = MachineId::Remote(machine_id.clone());
         // The runtime reconciled against the machine's LIVE presentation only.
         let presentation = store.loaded_live(&machine);
+        let mut counts = BTreeMap::new();
+        if let Some(loaded) = presentation {
+            for session in loaded
+                .server_sessions()
+                .filter(|session| session.listed_in_sidebar())
+            {
+                *counts.entry(session.project_id.as_str()).or_insert(0_i64) += 1;
+            }
+        }
         for project in projects {
             let project_id = trimmed(project.get("projectId"));
             let presented = presentation.and_then(|loaded| loaded.project(project_id));
@@ -295,12 +304,7 @@ pub(crate) fn recent_projects(
                 continue;
             }
             let session_count = match presentation {
-                Some(loaded) => loaded
-                    .server_sessions()
-                    .filter(|session| {
-                        session.project_id == project_id && session.listed_in_sidebar()
-                    })
-                    .count() as i64,
+                Some(_) => counts.get(project_id).copied().unwrap_or(0),
                 None => session_count(project.get("sessionCount")),
             };
             let mut row = Map::new();

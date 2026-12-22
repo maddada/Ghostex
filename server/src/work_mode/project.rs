@@ -98,7 +98,7 @@ pub(crate) fn resolve_work_mode_project(
         .ok_or_else(|| DomainStateError::bad_request("Pass projectId or path."))?;
     let wanted = comparable_path(path);
     let mut best: Option<(usize, Value)> = None;
-    for project in repository.list_projects()? {
+    for project in repository.list_projects_without_session_history()? {
         let Some(project_path) = project.get("path").and_then(Value::as_str) else {
             continue;
         };

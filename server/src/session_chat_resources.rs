@@ -36,11 +36,16 @@ pub(crate) fn epoch() -> u64 {
     EPOCH.load(Ordering::Relaxed)
 }
 
-/// A composed index with the epoch it was read at and a digest of its content.
-type CachedIndex = (u64, Arc<Vec<Value>>, u64);
+/// Remember empty threads too, so their first page refreshes the coordinator.
+struct CachedIndex {
+    entries: Arc<Vec<Value>>,
+    digest: u64,
+    threads: HashSet<(String, String)>,
+    pages: HashSet<String>,
+}
 
 /// Frames read the index for each snapshot; the composed index (a coordinator's own entries plus
-/// its threads' pages) is cached until the next write anywhere.
+/// its threads' pages) is cached until one of its source rows changes.
 fn cache() -> &'static Mutex<HashMap<(String, String), CachedIndex>> {
     static CACHE: OnceLock<Mutex<HashMap<(String, String), CachedIndex>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
@@ -112,15 +117,28 @@ fn write_entries(
             chrono::Utc::now().to_rfc3339(),
         ],
     )?;
-    EPOCH.fetch_add(1, Ordering::Relaxed);
+    invalidate_session(project_id, session_id);
     crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     Ok(())
 }
 
-/// Invalidates the in-memory `frame_index` cache when seen/opened timestamps change without a full
-/// transcript re-write (W172).
-pub(crate) fn invalidate_cache() {
-    EPOCH.fetch_add(1, Ordering::Relaxed);
+fn invalidate_matching(affected: impl Fn(&(String, String), &CachedIndex) -> bool) {
+    if let Ok(mut cache) = cache().lock() {
+        // A build that started before this change may still be reading SQLite.
+        EPOCH.fetch_add(1, Ordering::Relaxed);
+        cache.retain(|key, index| !affected(key, index));
+    }
+}
+
+/// Changes to a thread also affect any coordinator showing its pages.
+pub(crate) fn invalidate_session(project_id: &str, session_id: &str) {
+    let key = (project_id.to_owned(), session_id.to_owned());
+    invalidate_matching(|owner, index| owner == &key || index.threads.contains(&key));
+}
+
+fn invalidate_page(id: &str) {
+    let id = id.trim().to_ascii_lowercase();
+    invalidate_matching(|_, index| index.pages.contains(&id));
 }
 
 const SETTLED_PAGES_LIMIT: usize = 2_000;
@@ -141,6 +159,7 @@ pub(crate) fn note_page_answered_immediately(page_id: &str, seen_only: bool, ans
     if key.is_empty() {
         return;
     }
+    let mut evicted = None;
     if let Ok(mut map) = settled_pages_overlay().lock() {
         if map.len() >= SETTLED_PAGES_LIMIT && !map.contains_key(&key) {
             if let Some(oldest) = map
@@ -149,6 +168,7 @@ pub(crate) fn note_page_answered_immediately(page_id: &str, seen_only: bool, ans
                 .map(|(k, _)| k.clone())
             {
                 map.remove(&oldest);
+                evicted = Some(oldest);
             }
         }
         map.entry(key)
@@ -159,7 +179,10 @@ pub(crate) fn note_page_answered_immediately(page_id: &str, seen_only: bool, ans
             })
             .or_insert((seen_only, answered_at_ms));
     }
-    invalidate_cache();
+    invalidate_page(page_id);
+    if let Some(id) = evicted {
+        invalidate_page(&id);
+    }
 }
 
 /// Removes `page_id` from the synchronous settled-pages overlay (used when restoring a dismissed
@@ -174,7 +197,7 @@ pub(crate) fn forget_page_answered_immediately(page_id: &str) {
         .ok()
         .is_some_and(|mut map| map.remove(&key).is_some());
     if removed {
-        invalidate_cache();
+        invalidate_page(&key);
     }
 }
 
@@ -427,7 +450,6 @@ pub(crate) fn restore_withdrawn_page(
     }
     if changed {
         let _ = write_entries(db, project_id, session_id, &entries);
-        invalidate_cache();
     }
 }
 
@@ -467,14 +489,12 @@ pub(crate) fn frame_index_with_digest(
 ) -> (Arc<Vec<Value>>, u64) {
     let epoch = epoch();
     let key = (project_id.to_string(), session_id.to_string());
-    if let Some((at, index, digest)) = cache()
-        .lock()
-        .ok()
-        .and_then(|cache| cache.get(&key).cloned())
-    {
-        if at == epoch {
-            return (index, digest);
-        }
+    if let Some(hit) = cache().lock().ok().and_then(|cache| {
+        cache
+            .get(&key)
+            .map(|index| (index.entries.clone(), index.digest))
+    }) {
+        return hit;
     }
     let settled_map =
         crate::session_chat_open_questions::read_settled_timestamps(db, project_id, session_id);
@@ -521,8 +541,19 @@ pub(crate) fn frame_index_with_digest(
         .filter_map(|entry| entry.get("id").and_then(Value::as_str))
         .map(str::to_ascii_lowercase)
         .collect();
+    let mut sources = HashSet::new();
+    let threads = thread_pages_with_overlay(
+        db,
+        &root_dir,
+        project_id,
+        session_id,
+        &overlay,
+        &mut sources,
+    );
+    let complete = threads.is_ok();
     entries.extend(
-        thread_pages_with_overlay(db, &root_dir, project_id, session_id, &overlay)
+        threads
+            .unwrap_or_default()
             .into_iter()
             .filter(|entry| !is_coordinators_own(entry, &own_ids)),
     );
@@ -532,9 +563,25 @@ pub(crate) fn frame_index_with_digest(
         entry.to_string().hash(&mut hasher);
     }
     let digest = hasher.finish();
+    let pages = entries
+        .iter()
+        .filter(|entry| entry["kind"] == "page")
+        .filter_map(|entry| entry["id"].as_str())
+        .map(str::to_ascii_lowercase)
+        .collect();
     let index = Arc::new(entries);
     if let Ok(mut cache) = cache().lock() {
-        cache.insert(key, (epoch, index.clone(), digest));
+        if complete && epoch == self::epoch() && db.is_autocommit() {
+            cache.insert(
+                key,
+                CachedIndex {
+                    entries: index.clone(),
+                    digest,
+                    threads: sources,
+                    pages,
+                },
+            );
+        }
     }
     (index, digest)
 }
@@ -544,7 +591,15 @@ pub(crate) fn frame_index_with_digest(
 fn thread_pages(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> Vec<Value> {
     let overlay = snapshot_settled_pages_overlay();
     let root_dir = crate::paths::get_gxserver_paths(None).root_dir;
-    thread_pages_with_overlay(db, &root_dir, project_id, session_id, &overlay)
+    thread_pages_with_overlay(
+        db,
+        &root_dir,
+        project_id,
+        session_id,
+        &overlay,
+        &mut HashSet::new(),
+    )
+    .unwrap_or_default()
 }
 
 fn thread_pages_with_overlay(
@@ -553,70 +608,85 @@ fn thread_pages_with_overlay(
     project_id: &str,
     session_id: &str,
     overlay: &HashMap<String, (bool, i64)>,
-) -> Vec<Value> {
-    let Ok(threads) = crate::coordinators::list_threads_for(db, project_id, session_id) else {
-        return Vec::new();
-    };
-    let repository = DomainRepository::new(db, "");
+    sources: &mut HashSet<(String, String)>,
+) -> rusqlite::Result<Vec<Value>> {
+    // Keep even threads with no pages as dependencies. Fetch the session
+    // and forwarding record only for threads whose page lists are nonempty.
     let mut pages = Vec::new();
-    for thread in threads {
-        let text: Option<String> = db
-            .query_row(
-                "SELECT pagesJson FROM session_chat_resources WHERE projectId = ?1 AND sessionId = ?2",
-                rusqlite::params![thread.project_id, thread.session_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten();
-        let Some(text) = text else {
-            continue;
-        };
-        let Ok(mut entries) = serde_json::from_str::<Vec<ResourceEntry>>(&text) else {
-            continue;
-        };
-        let forwarded = crate::visual_pages::read_forwarded_thread_pages(
-            db,
-            &format!("{}:{}", thread.project_id, thread.session_id),
-        );
-        entries.retain(|entry| !is_forwarded_unpasted(entry, &forwarded));
-        if entries.is_empty() {
-            continue;
-        }
-        let title = repository
-            .get_session(&thread.project_id, &thread.session_id)
-            .ok()
-            .flatten()
-            .map(|session| crate::coordinators::session_title_of(&session))
-            .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| "Worker".to_string());
-        let reference = ThreadRef {
-            title,
-            project_id: thread.project_id.clone(),
-            session_id: thread.session_id.clone(),
-        };
-        let thread_sent: HashSet<String> =
-            crate::session_chat_open_questions::read_answers_sent_ids(
-                db,
-                &thread.project_id,
-                &thread.session_id,
-            )
-            .into_iter()
-            .map(|id| id.to_ascii_lowercase())
-            .collect();
-        for mut entry in entries {
-            apply_immediate_page_settlement(&mut entry, overlay, &thread_sent);
-            crate::visual_pages::hydrate_page_resource_entry(root_dir, &mut entry);
-            let entry = ResourceEntry {
-                thread: Some(reference.clone()),
-                ..entry
+    {
+        let mut statement = db.prepare_cached(
+            "SELECT t.projectId AS threadProject, t.sessionId AS threadSession,
+                    r.pagesJson, f.value AS forwarded,
+                    CASE WHEN json_valid(s.runtimeSettingsJson)
+                         THEN json_extract(s.runtimeSettingsJson, ?4) END AS answersSent,
+                    s.*
+             FROM coordinator_threads t
+             LEFT JOIN session_chat_resources r
+               ON r.projectId=t.projectId AND r.sessionId=t.sessionId AND r.pagesJson <> '[]'
+             LEFT JOIN sessions s
+               ON r.projectId=s.projectId AND r.sessionId=s.sessionId
+             LEFT JOIN metadata f ON f.key = ?3 || r.projectId || ':' || r.sessionId
+             WHERE t.coordinatorProjectId=?1 AND t.coordinatorSessionId=?2
+             ORDER BY t.createdAt",
+        )?;
+        let mut rows = statement.query(rusqlite::params![
+            project_id,
+            session_id,
+            crate::visual_pages::forwarded_thread_pages_key(""),
+            format!("$.{}", crate::session_chat_open_questions::ANSWERS_SENT_KEY),
+        ])?;
+        while let Some(row) = rows.next()? {
+            let project_id: String = row.get("threadProject")?;
+            let session_id: String = row.get("threadSession")?;
+            sources.insert((project_id.clone(), session_id.clone()));
+            let Some(text) = row.get::<_, Option<String>>("pagesJson")? else {
+                continue;
             };
-            if let Ok(value) = serde_json::to_value(&entry) {
-                pages.push(value);
+            let Ok(mut entries) = serde_json::from_str::<Vec<ResourceEntry>>(&text) else {
+                continue;
+            };
+            let ids = |name: &str| -> HashSet<String> {
+                row.get::<_, String>(name)
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|id| id.to_ascii_lowercase())
+                    .collect()
+            };
+            let forwarded = ids("forwarded");
+            entries.retain(|entry| !is_forwarded_unpasted(entry, &forwarded));
+            if entries.is_empty() {
+                continue;
+            }
+            let title = crate::domain::session_row_from_sql(row)
+                .ok()
+                .and_then(|session| crate::domain::session_from_row("", session).ok())
+                .map(|session| crate::coordinators::session_title_of(&session))
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or_else(|| "Worker".to_string());
+            let reference = ThreadRef {
+                title,
+                project_id,
+                session_id,
+            };
+            let sent = ids("answersSent");
+            for mut entry in entries {
+                apply_immediate_page_settlement(&mut entry, overlay, &sent);
+                entry.thread = Some(reference.clone());
+                pages.push(entry);
             }
         }
     }
-    pages
+    // Looking up withdrawal and replacement information can read files.
+    // Release the SQLite cursor before doing that work.
+    Ok(pages
+        .into_iter()
+        .filter_map(|mut page| {
+            crate::visual_pages::hydrate_page_resource_entry(root_dir, &mut page);
+            serde_json::to_value(page).ok()
+        })
+        .collect())
 }
 
 /// The pages the threads of coordinator `project_id`/`session_id` published without pasting their
@@ -679,7 +749,7 @@ fn is_forwarded_unpasted(entry: &ResourceEntry, forwarded: &HashSet<String>) -> 
 /// Marks every composed index stale, for a change that is not a write to the table (a thread's
 /// page forwarded to its coordinator, which leaves the coordinator's index).
 pub(crate) fn mark_changed() {
-    EPOCH.fetch_add(1, Ordering::Relaxed);
+    invalidate_matching(|_, _| true);
 }
 
 /// When each session was last checked for a missing index, so a long poll that reads the chat every
@@ -1052,6 +1122,57 @@ mod tests {
             vec![entry("a-page-2", "page", "other", 7)],
         );
         assert_eq!(frame_index(&db, "cip", "ci-coord").len(), 4);
+    }
+
+    #[test]
+    fn cached_page_lists_follow_a_late_link_move_and_unlink() {
+        use crate::coordinators::{link_thread, unlink_thread};
+        let (_temp, db) = database();
+        let first = || frame_index(&db, "owner", "late-first");
+        let next = || frame_index(&db, "owner", "late-next");
+        assert!(first().is_empty() && next().is_empty());
+        link_thread(&db, "worker", "late-source", "owner", "late-first", "task").unwrap();
+        // Cache the list again before the new thread has any resources.
+        assert!(first().is_empty());
+        write_entries(
+            &db,
+            "worker",
+            "late-source",
+            &[entry("late-page", "page", "waiting", 1)],
+        )
+        .unwrap();
+        assert_eq!(first()[0]["id"], "late-page");
+        link_thread(&db, "worker", "late-source", "owner", "late-next", "task").unwrap();
+        assert!(first().is_empty());
+        assert_eq!(next()[0]["thread"]["sessionId"], "late-source");
+        unlink_thread(&db, "worker", "late-source").unwrap();
+        assert!(next().is_empty());
+    }
+
+    #[test]
+    fn cached_page_status_tracks_answers_withdrawals_undo_and_forwarding() {
+        let (_temp, db) = database();
+        let id = "index-cache-page";
+        let mut page = entry(id, "page", "waiting", 1);
+        page.linked_from = Some("published".into());
+        let chat = || frame_index(&db, "icp", "ic-source");
+        let parent = || frame_index(&db, "icp", "ic-parent");
+        crate::coordinators::link_thread(&db, "icp", "ic-source", "icp", "ic-parent", "").unwrap();
+        write_entries(&db, "icp", "ic-source", &[page]).unwrap();
+        assert_eq!(chat()[0]["status"], "waiting");
+        assert_eq!(parent()[0]["status"], "waiting");
+        note_page_answered_immediately(id, true, 1234);
+        assert_eq!(chat()[0]["status"], "seen");
+        assert_eq!(parent()[0]["status"], "seen");
+        forget_page_answered_immediately(id);
+        assert_eq!(parent()[0]["status"], "waiting");
+        mark_entries_withdrawn(&db, "icp", "ic-source", &[id.into()]);
+        assert_eq!(parent()[0]["status"], "withdrawn");
+        restore_withdrawn_page(&db, "icp", "ic-source", id);
+        assert_eq!(parent()[0]["status"], "waiting");
+        crate::visual_pages::note_forwarded_thread_pages(&db, "icp:ic-source", &[id.into()]);
+        assert!(parent().is_empty());
+        assert_eq!(chat()[0]["status"], "waiting");
     }
 
     /// The digest the long poll's fingerprint holds moves for this session's own index (and a

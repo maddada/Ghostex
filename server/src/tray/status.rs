@@ -416,7 +416,7 @@ fn here_grouped(
             .list_sessions_excluding_stopped(None)
             .map_err(|error| error.message)?;
         let rows = repository
-            .with_projects(|projects| {
+            .with_project_metadata(|projects| {
                 crate::live_activity::runtime::rows_only_of(projects, &sessions, now)
             })
             .map_err(|error| error.message)?;

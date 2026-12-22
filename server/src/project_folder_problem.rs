@@ -299,7 +299,7 @@ fn check(state: &AppState) {
         .lock()
         .map(|last| last.clone())
         .unwrap_or_default();
-    let Ok(()) = repository.with_projects(|projects| {
+    let Ok(()) = repository.with_project_metadata(|projects| {
         // Drain explicit recheck requests only after project loading succeeds so a transient DB
         // error cannot discard queued rechecks for WatchRead::Never network projects.
         let asked: HashSet<String> = rechecks()

@@ -123,7 +123,7 @@ pub(crate) fn read_open_sessions_for_prompt_search(
     let db = open_prompt_launch_database(state)?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let projects = repository
-        .list_projects()
+        .list_projects_without_session_history()
         .map_err(prompt_launch_domain_error)?
         .into_iter()
         .filter_map(|project| {
@@ -144,9 +144,8 @@ pub(crate) fn read_open_sessions_for_prompt_search(
                 .get("projectId")
                 .and_then(Value::as_str)
                 .and_then(|project_id| projects.get(project_id))
-                .cloned()
-                .unwrap_or(Value::Null);
-            prompt_launch_session(&project, session)
+                .unwrap_or(&Value::Null);
+            prompt_launch_session(project, session)
         })
         .collect())
 }

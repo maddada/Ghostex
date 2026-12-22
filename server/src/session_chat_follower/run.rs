@@ -11,7 +11,7 @@ const PROMPT_SUGGESTION_PROBE_TICKS: u64 = 8;
 /*
 Per-session follower task. Runs only while ≥1 client subscribes AND the
 session is running (the server.rs registry enforces both). `resnapshot` is
-signaled when another subscriber joins a live follower: every subscribe must
+signaled when the buffer cannot serve another subscriber: every subscribe must
 be answered by an authoritative snapshot, so the follower starts a fresh
 generation (epoch bump, seq reset) and re-reads the tail instead of being
 torn down and respawned mid-drain.
@@ -187,7 +187,7 @@ pub async fn run_session_chat_follower(
     loop {
         heartbeat.stamp();
         if want_snapshot {
-            let live = read_live_state();
+            let live = crate::server::blocking_section(&read_live_state).await;
             if live.agent_session_id.is_some() && live.agent_session_id != identity.agent_session_id
             {
                 // CDXC:SessionChat 2026-09-07 WHY:
@@ -247,7 +247,7 @@ pub async fn run_session_chat_follower(
                     last_identity_probe = Some(std::time::Instant::now());
                     let _ =
                         tokio::task::spawn_blocking(move || (hooks.probe_live_identity)()).await;
-                    identity.adopt(read_live_state());
+                    identity.adopt(crate::server::blocking_section(&read_live_state).await);
                 }
             }
             let current_identity_key = (
@@ -304,7 +304,7 @@ pub async fn run_session_chat_follower(
                 changed. The first pass keeps reading the cache — the
                 subscribe's own seed probe just captured at t=0.
                 */
-                let live = read_live_state();
+                let live = crate::server::blocking_section(&read_live_state).await;
                 if live.working && !last_unresolved_working {
                     next_transcript_resolve_at = None;
                     resolve_delay = INITIAL_RESOLVE_POLL;
@@ -452,7 +452,7 @@ pub async fn run_session_chat_follower(
                 }
                 // A stale hook identity is the usual reason the path never
                 // appears: re-read the session's current identity each poll.
-                let next_live = read_live_state();
+                let next_live = crate::server::blocking_section(&read_live_state).await;
                 if next_live.working && !last_unresolved_working {
                     next_transcript_resolve_at = None;
                     resolve_delay = INITIAL_RESOLVE_POLL;
@@ -491,7 +491,7 @@ pub async fn run_session_chat_follower(
         };
         file_state = returned_state;
         // One live-state read per reconcile: it opens the domain database.
-        let live = read_live_state();
+        let live = crate::server::blocking_section(&read_live_state).await;
 
         match outcome {
             FollowerDrainOutcome::Missing => {
@@ -948,7 +948,7 @@ pub async fn run_session_chat_follower(
                 // Detection can project a fleet/compaction transition into the shared status.
                 // Read it before emitting this fleet so the same frame carries its working truth.
                 // CDXC:SessionChat 2026-10-06 WHY: one fresh read after the capture serves both the working flag and the prompt. The prompt used to come from the read taken before the capture while working came from this one, so a question its hook retired DURING the capture went out again on the working change (observed: the answered card's question re-published for a second until its tool result landed).
-                let probe_live = read_live_state();
+                let probe_live = crate::server::blocking_section(&read_live_state).await;
                 let detected_working = probe_live.working;
                 let working_changed = detected_working != published_working;
                 published_working = detected_working;

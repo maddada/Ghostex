@@ -113,6 +113,25 @@ pub(crate) fn rewrite_database(
     root: &MovedRoot,
     apply: bool,
 ) -> Result<Rewrite, DomainStateError> {
+    let (rewrite, updates) = plan_database(db, root)?;
+    if apply {
+        apply_database(db, updates)?;
+    }
+    Ok(rewrite)
+}
+
+struct PathUpdate {
+    table: &'static str,
+    rowid: i64,
+    columns: Vec<(&'static str, String)>,
+    old_cwd: Option<String>,
+}
+
+fn plan_database(
+    db: &Connection,
+    root: &MovedRoot,
+) -> Result<(Rewrite, Vec<PathUpdate>), DomainStateError> {
+    let mut updates = Vec::new();
     let mut rewrite = Rewrite::default();
     for (table, wanted) in PATH_COLUMNS {
         let present = columns_of(db, table)?;
@@ -179,44 +198,60 @@ pub(crate) fn rewrite_database(
             if let (Some(key), Some(_)) = (&session_key, &old_cwd) {
                 rewrite.moved_sessions.push(key.clone());
             }
-            if !apply {
-                continue;
-            }
-            for (index, moved) in changes {
-                db.execute(
-                    &format!(
-                        "UPDATE {table} SET {} = ?1 WHERE rowid = ?2",
-                        columns[index]
-                    ),
-                    rusqlite::params![moved, rowid],
-                )
-                .map_err(sql_error)?;
-            }
-            // A session whose folder moved is marked for its next resume (risk 1).
-            if let (Some(old_cwd), true) = (old_cwd, *table == "sessions") {
-                let runtime: Option<String> = db
-                    .query_row(
-                        "SELECT runtimeSettingsJson FROM sessions WHERE rowid = ?1",
-                        [rowid],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(sql_error)?;
-                let mut runtime: Value = runtime
-                    .and_then(|text| serde_json::from_str(&text).ok())
-                    .filter(Value::is_object)
-                    .unwrap_or_else(|| json!({}));
-                runtime[MOVED_FOLDER_SESSION_RUNTIME_KEY] =
-                    json!({ "from": old_cwd, "at": crate::domain::now_iso() });
-                db.execute(
-                    "UPDATE sessions SET runtimeSettingsJson = ?1 WHERE rowid = ?2",
-                    rusqlite::params![runtime.to_string(), rowid],
-                )
-                .map_err(sql_error)?;
-            }
+            updates.push(PathUpdate {
+                table,
+                rowid,
+                columns: changes
+                    .into_iter()
+                    .map(|(index, value)| (columns[index], value))
+                    .collect(),
+                old_cwd,
+            });
         }
     }
-    Ok(rewrite)
+    Ok((rewrite, updates))
+}
+
+fn apply_database(db: &Connection, updates: Vec<PathUpdate>) -> Result<(), DomainStateError> {
+    for PathUpdate {
+        table,
+        rowid,
+        columns,
+        old_cwd,
+    } in updates
+    {
+        for (column, moved) in columns {
+            db.prepare_cached(&format!(
+                "UPDATE {table} SET {column} = ?1 WHERE rowid = ?2"
+            ))
+            .map_err(sql_error)?
+            .execute(rusqlite::params![moved, rowid])
+            .map_err(sql_error)?;
+        }
+        // A session whose folder moved is marked for its next resume (risk 1).
+        if let (Some(old_cwd), true) = (old_cwd, table == "sessions") {
+            let runtime: Option<String> = db
+                .query_row(
+                    "SELECT runtimeSettingsJson FROM sessions WHERE rowid = ?1",
+                    [rowid],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(sql_error)?;
+            let mut runtime: Value = runtime
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({}));
+            runtime[MOVED_FOLDER_SESSION_RUNTIME_KEY] =
+                json!({ "from": old_cwd, "at": crate::domain::now_iso() });
+            db.execute(
+                "UPDATE sessions SET runtimeSettingsJson = ?1 WHERE rowid = ?2",
+                rusqlite::params![runtime.to_string(), rowid],
+            )
+            .map_err(sql_error)?;
+        }
+    }
+    Ok(())
 }
 
 /// The JSON files outside the database that can hold a folder path: Ghostex's own remembered
@@ -273,10 +308,23 @@ pub(crate) fn record(
     journal: &Journal,
 ) -> Result<Value, DomainStateError> {
     let root = journal.root();
+    // Collect changes before taking the writer. If another connection committed
+    // during the scan, discard the plan and re-read under the reservation.
+    let version = || {
+        db.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
+            .map_err(sql_error)
+    };
+    let before = version()?;
+    let planned = plan_database(db, &root)?;
     let transaction =
         rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(sql_error)?;
-    let rewrite = rewrite_database(&transaction, &root, true)?;
+    let (rewrite, updates) = if version()? == before {
+        planned
+    } else {
+        plan_database(&transaction, &root)?
+    };
+    apply_database(&transaction, updates)?;
     transaction.commit().map_err(sql_error)?;
     let files = rewrite_files(root_dir, &root, true);
     let _ = super::registry::record_former_path(

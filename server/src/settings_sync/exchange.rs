@@ -117,7 +117,10 @@ pub(crate) async fn handle_settings_sync_exchange(
                 let record = engine.store.peers.entry(caller.clone()).or_default();
                 record.name = name.clone();
                 if same {
-                    record.last_sync_ms = now_ms();
+                    let now = now_ms();
+                    if now.abs_diff(record.last_sync_ms) >= 60_000 {
+                        record.last_sync_ms = now;
+                    }
                 }
                 let mut answer = json!({
                     "serverId": engine.server_id,

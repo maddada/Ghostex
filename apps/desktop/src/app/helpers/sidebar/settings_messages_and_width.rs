@@ -45,7 +45,7 @@ fn gpui_app_modal_sidebar_state_message_from_settings_snapshot_for_active_projec
 }
 
 /// The parts of the app-modal hydrate that come from gxserver. Settings themselves are local and are always read fresh when the message is assembled, so a held copy of this struct only ever lags on projects, agents, actions, Recent Projects, pinned prompts and session tags.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Default)]
 pub(crate) struct GpuiAppModalGxserverHydrate {
     pub(crate) active_project_id: Option<String>,
     agents: serde_json::Value,
@@ -55,6 +55,18 @@ pub(crate) struct GpuiAppModalGxserverHydrate {
     recent_projects: Vec<serde_json::Value>,
     pinned_prompts: Vec<serde_json::Value>,
     custom_session_tags: Option<serde_json::Value>,
+}
+
+impl GpuiAppModalGxserverHydrate {
+    pub(crate) fn waiting(active_project_id: Option<String>) -> Self {
+        Self {
+            active_project_id,
+            agents: serde_json::json!([]),
+            commands: serde_json::json!([]),
+            global_commands: serde_json::json!([]),
+            ..Self::default()
+        }
+    }
 }
 
 /// A settings change waiting on the background hydrate read (`app_modal_hydrate.rs`).

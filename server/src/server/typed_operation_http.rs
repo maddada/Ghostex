@@ -14,25 +14,13 @@ pub(crate) async fn handle_typed_operation_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    let projects = {
-        let db = match open_gxserver_database(&state.paths) {
-            Ok(db) => db,
-            Err(error) => {
-                return domain_error_response(
-                    endpoint_path,
-                    request_id,
-                    DomainStateError {
-                        code: "internalError",
-                        message: format!("SQLite gxserver state error: {error}"),
-                    },
-                );
-            }
-        };
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        match repository.list_projects() {
-            Ok(projects) => projects,
-            Err(error) => return domain_error_response(endpoint_path, request_id, error),
-        }
+    let projects = match crate::server::blocking_section(|| {
+        crate::project_git_state::operation_projects(state, &params, &endpoint_path)
+    })
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
     match dispatch_typed_operation_endpoint(&endpoint_path, &params, projects).await {
         Ok(result) => {

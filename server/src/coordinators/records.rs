@@ -547,6 +547,13 @@ pub fn link_thread(
     )
     .map_err(sql_error)?;
     note_coordinator_threads_written();
+    // The previous owner knows this thread, but the new owner may have cached
+    // its list before the thread existed.
+    crate::session_chat_resources::invalidate_session(project_id, session_id);
+    crate::session_chat_resources::invalidate_session(
+        coordinator_project_id,
+        coordinator_session_id,
+    );
     Ok(())
 }
 
@@ -565,6 +572,7 @@ pub fn unlink_thread(
         .map_err(sql_error)?;
     if removed > 0 {
         note_coordinator_threads_written();
+        crate::session_chat_resources::invalidate_session(project_id, session_id);
     }
     Ok(removed > 0)
 }

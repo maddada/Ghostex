@@ -98,15 +98,22 @@ pub(super) async fn route_projects_http(
                     kept = crate::bot_projects::keep_bot_project_marks(stored.as_ref(), params);
                     &kept
                 };
-                let project = repository.update_project(params)?;
-                let project_id = value_text(&project, "projectId")?;
-                schedule_presentation_project_delta(
-                    &state,
-                    db,
-                    repository,
-                    &project_id,
-                    "projectUpdated",
-                )?;
+                if let Some(id) = params.get("projectId").and_then(Value::as_str) {
+                    if let Some(row) = repository.get_project_without_session_history(id)? {
+                        let candidate = crate::domain::merge_project_update(
+                            row,
+                            &crate::domain::now_iso(),
+                            params,
+                        )?;
+                        warm_project_row(db, &candidate);
+                    }
+                }
+                let project = presentation_write(&state, db, |events| {
+                    let project = repository.update_project(params)?;
+                    let id = value_text(&project, "projectId")?;
+                    queue_project_change(events, repository, &id)?;
+                    Ok(project)
+                })?;
                 Ok(json!({ "project": project }))
             },
         ).await,
@@ -149,8 +156,35 @@ pub(super) async fn route_projects_http(
             request_id,
             &body_json,
             |repository, _, params, _| {
-                if slim_payloads::wants(params, "slim") {
+                if slim_payloads::wants(params, "checkOnly") {
+                    Ok(crate::domain::repository::ListProjectsResult::Read(Vec::new()))
+                } else if slim_payloads::wants(params, "slim") {
                     repository.list_projects_slim_result()
+                } else if slim_payloads::wants(params, "omitHistory") {
+                    use crate::domain::repository::ListProjectsResult;
+                    let only = params
+                        .get("onlyProjectId")
+                        .and_then(serde_json::Value::as_str);
+                    if only.is_none() && slim_payloads::wants(params, "includeProjectsRevision") {
+                        let revision = repository.projects_revision()?;
+                        if params
+                            .get("knownProjectsRevision")
+                            .and_then(serde_json::Value::as_str)
+                            == Some(revision.as_str())
+                        {
+                            return Ok(ListProjectsResult::Current(revision));
+                        }
+                        let rows = repository.project_metadata_result(None)?;
+                        return Ok(match rows {
+                            ListProjectsResult::Cached(set)
+                                if repository.projects_revision()? == revision =>
+                            {
+                                ListProjectsResult::Versioned(set, revision)
+                            }
+                            rows => rows,
+                        });
+                    }
+                    repository.project_metadata_result(only)
                 } else {
                     repository.list_projects_result()
                 }

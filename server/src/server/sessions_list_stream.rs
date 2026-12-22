@@ -69,6 +69,43 @@ impl Drop for SessionsListStream {
     }
 }
 
+type Summary = Arc<Map<String, Value>>;
+struct BuiltSummary {
+    stamp: String,
+    at: u64,
+    summary: Summary,
+}
+async fn shared_summary(
+    stamp: &str,
+    icon_refs: bool,
+    recent_preview: bool,
+) -> Option<(Summary, u64)> {
+    // Each wire shape has its own build slot. Patches, sequence numbers and
+    // request acknowledgements remain per socket. Rebuild for clock changes too.
+    static SLOTS: std::sync::OnceLock<[tokio::sync::Mutex<Option<BuiltSummary>>; 4]> =
+        std::sync::OnceLock::new();
+    let slot = &SLOTS.get_or_init(Default::default)
+        [2 * usize::from(icon_refs) + usize::from(recent_preview)];
+    let mut held = slot.lock().await;
+    let now = now_ms();
+    if let Some(old) = held
+        .as_ref()
+        .filter(|old| old.stamp == stamp && now.saturating_sub(old.at) < REBUILD_MS)
+    {
+        return Some((old.summary.clone(), old.at));
+    }
+    let summary = Arc::new(build(icon_refs, recent_preview).await?);
+    // A cold build can itself take a full refresh interval. Start the
+    // freshness window on completion, keeping the pre-build change stamp.
+    let now = now_ms();
+    *held = Some(BuiltSummary {
+        stamp: stamp.to_string(),
+        at: now,
+        summary: summary.clone(),
+    });
+    Some((summary, now))
+}
+
 async fn build(icon_refs: bool, recent_preview: bool) -> Option<Map<String, Value>> {
     tokio::task::spawn_blocking(move || {
         let mut flags = parse_args(&[]).flags;
@@ -130,7 +167,7 @@ async fn run(
     icon_refs: bool,
     recent_preview: bool,
 ) {
-    let mut sent: Option<Map<String, Value>> = None;
+    let mut sent: Option<Summary> = None;
     let mut sent_boxes: Option<Value> = None;
     let mut seq: u64 = 0;
     let mut built_stamp = String::new();
@@ -168,11 +205,14 @@ async fn run(
                     sent_boxes = Some(boxes);
                 }
             }
-            if let Some(next) = build(icon_refs, recent_preview).await {
+        }
+        if due && may_push {
+            if let Some((next, at)) = shared_summary(&stamp, icon_refs, recent_preview).await {
                 built_stamp = stamp;
-                built_at = now;
+                built_at = at;
                 frame = match &sent {
                     None => Some(summary_frame(seq + 1, &next)),
+                    Some(previous) if Arc::ptr_eq(previous, &next) => None,
                     Some(previous) => match list_patch(previous, &next) {
                         PatchOutcome::Unchanged => None,
                         PatchOutcome::Patch(mut patch) => {
@@ -185,7 +225,7 @@ async fn run(
                 };
                 if frame.is_some() {
                     seq += 1;
-                    pushed_at = now;
+                    pushed_at = now_ms();
                     sent = Some(next);
                 }
             }
@@ -211,7 +251,7 @@ async fn run(
         if outbound.try_send(frame).is_err() {
             return;
         }
-        sent_at = now;
+        sent_at = now_ms();
     }
 }
 

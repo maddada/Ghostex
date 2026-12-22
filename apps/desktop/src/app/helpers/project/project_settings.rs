@@ -157,12 +157,18 @@ pub(crate) fn gpui_recent_projects_result_message(
         .map(str::to_string)
         .collect::<HashSet<_>>();
     let presentation_snapshot = match request.machine_id.as_deref() {
-        None => gpui_read_gxserver_presentation_snapshot().ok(),
+        None => gpui_gxserver_rpc_result(
+            "/api/readPresentationSnapshot",
+            &serde_json::json!({"projectsOnly":true}),
+            Duration::from_secs(10),
+        )
+        .ok()
+        .and_then(|mut result| result.get_mut("snapshot").map(serde_json::Value::take)),
         Some(_) => request.remote_target.as_ref().and_then(|target| {
             gpui_remote_gxserver_rpc_result(
                 target,
                 "/api/readPresentationSnapshot",
-                &serde_json::json!({}),
+                &serde_json::json!({"projectsOnly":true}),
                 Duration::from_secs(10),
             )
             .ok()
@@ -243,7 +249,15 @@ pub(crate) fn gpui_open_projects_from_presentation_snapshot(
             item.insert("projectId".to_string(), serde_json::json!(project_id));
             item.insert(
                 "sessionCount".to_string(),
-                serde_json::json!(session_counts.get(raw_project_id).copied().unwrap_or(0)),
+                serde_json::json!(
+                    session_counts
+                        .get(raw_project_id)
+                        .copied()
+                        .or_else(|| project
+                            .get("sessionCount")
+                            .and_then(serde_json::Value::as_u64))
+                        .unwrap_or(0)
+                ),
             );
             item.insert("title".to_string(), serde_json::json!(title));
             gpui_insert_optional_nonempty_string(

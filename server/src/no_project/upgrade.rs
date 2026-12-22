@@ -189,11 +189,24 @@ pub(super) fn rekey_sessions(
     to: &str,
     moves: &[(String, String)],
 ) -> Result<(), DomainStateError> {
-    let error = |error: rusqlite::Error| DomainStateError::corrupt_state(error.to_string());
-    let pairs = session_key_columns(db).map_err(error)?;
-    db.execute_batch("BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON;")
-        .map_err(error)?;
-    let result = (|| {
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(crate::domain::sql_error)?;
+    rekey_rows(&tx, server_id, from, to, moves)?;
+    tx.commit().map_err(crate::domain::sql_error)?;
+    super::moved_refs::load(db);
+    Ok(())
+}
+
+pub(super) fn rekey_rows(
+    db: &Connection,
+    server_id: &str,
+    from: &str,
+    to: &str,
+    moves: &[(String, String)],
+) -> Result<(), DomainStateError> {
+    let write = || -> rusqlite::Result<()> {
+        let pairs = session_key_columns(db)?;
+        db.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
         let now = crate::coordinators::now_iso();
         for (old_id, new_id) in moves {
             for (table, project_column, session_column) in &pairs {
@@ -210,17 +223,7 @@ pub(super) fn rekey_sessions(
                 params![new_id, to, now],
             )?;
         }
-        Ok(())
-    })();
-    match result {
-        Ok(()) => {
-            db.execute_batch("COMMIT;").map_err(error)?;
-            super::moved_refs::record(db, server_id, from, to, moves);
-            Ok(())
-        }
-        Err(failure) => {
-            let _ = db.execute_batch("ROLLBACK;");
-            Err(error(failure))
-        }
-    }
+        super::moved_refs::record(db, server_id, from, to, moves)
+    };
+    write().map_err(crate::domain::sql_error)
 }

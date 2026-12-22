@@ -212,11 +212,56 @@ async fn read_from_transcript(
     session_id: &str,
     call_id: &str,
 ) -> Option<String> {
+    // Walk the same stitched rows as the chat. Match results, since the
+    // preceding tool call can carry the same ID but has no output.
+    let from_file = crate::server::blocking_section(|| {
+        let (agent, path) =
+            crate::session_chat_read::session_transcript(state, project_id, session_id)?;
+        let mut before = None;
+        let mut visited = std::collections::HashSet::new();
+        loop {
+            let page = crate::session_chat_fork_stitch::read_session_chat_tail_page_stitched(
+                agent, &path, 200, before,
+            )
+            .ok()?;
+            let crate::session_chat::SessionChatTailPage::Page {
+                messages,
+                has_more,
+                before_offset,
+                ..
+            } = page.page
+            else {
+                return Some(None);
+            };
+            for block in messages.into_iter().rev().flat_map(|row| row.blocks) {
+                if let crate::session_chat::SessionChatBlock::ToolResult {
+                    output,
+                    call_id: Some(id),
+                    ..
+                } = block
+                {
+                    if id == call_id {
+                        return Some(Some(output));
+                    }
+                }
+            }
+            if !has_more || !visited.insert(before_offset) {
+                return Some(None);
+            }
+            before = Some(before_offset);
+        }
+    })
+    .await;
+    if let Some(output) = from_file {
+        return output;
+    }
+    // Some agents provide chat rows without a local transcript file.
     let body = json!({
         "protocolVersion": 1,
         "params": {
             "projectId": project_id,
             "sessionId": session_id,
+            "historyMode":"detail",
             "limit": crate::session_chat::SESSION_CHAT_MAX_LIMIT,
         },
     });
@@ -240,6 +285,9 @@ async fn read_from_transcript(
         .iter()
         .filter_map(|message| message.get("blocks")?.as_array())
         .flatten()
-        .find(|block| block.get("callId").and_then(Value::as_str) == Some(call_id))
+        .find(|block| {
+            block.get("callId").and_then(Value::as_str) == Some(call_id)
+                && block.get("output").is_some_and(Value::is_string)
+        })
         .and_then(|block| block.get("output")?.as_str().map(str::to_string))
 }

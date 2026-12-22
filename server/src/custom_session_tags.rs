@@ -75,26 +75,15 @@ pub(crate) fn write_custom_session_tags_and_publish(
     repository: &crate::domain::DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    let (tags, cleared) = {
-        let _event_sequence = crate::server::lock_presentation_event_sequence(state)?;
+    crate::server::presentation_write(state, db, |events| {
         let tags = update_custom_session_tags(db, params)?;
         let cleared = clear_session_tags_missing_from_catalog(db, &tags)?;
-        let revision = crate::presentation::increment_presentation_revision(db)?;
-        state.event_hub.broadcast(json!({
-            "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
-            "revision": revision,
-            "serverId": state.metadata.server_id.clone(),
-            "customSessionTags": tags.clone(),
-            "type": "customSessionTagsChanged",
-        }));
-        (tags, cleared)
-    };
-    for (project_id, session_id) in &cleared {
-        crate::server::schedule_presentation_session_delta(
-            state, db, repository, project_id, session_id,
-        )?;
-    }
-    Ok(tags)
+        events.push(json!({"type":"customSessionTagsChanged","customSessionTags":tags}));
+        for (pid, sid) in cleared {
+            crate::server::queue_session_change(events, repository, &pid, &sid)?;
+        }
+        Ok(tags)
+    })
 }
 
 /// Clear `sessionTag` on every session whose custom tag is no longer in the

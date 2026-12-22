@@ -32,7 +32,10 @@ pub(super) async fn route_prompts_http(
             )
         }
         "/api/scheduleDelayedSend" | "/api/cancelDelayedSend" | "/api/postponeDelayedSend" => {
-            handle_delayed_send_http(&state, endpoint.path, request_id, &body_json)
+            crate::server::blocking_section(|| {
+                handle_delayed_send_http(&state, endpoint.path, request_id, &body_json)
+            })
+            .await
         }
         "/api/savePinnedPrompt" => {
             handle_domain_http(

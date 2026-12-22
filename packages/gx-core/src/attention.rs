@@ -191,8 +191,12 @@ impl AttentionTracker {
                 .into_iter()
                 .filter_map(|key| effective(store, &key).map(|session| (key, session)))
                 .collect();
+            let current_keys = current
+                .iter()
+                .map(|(key, _)| key)
+                .collect::<std::collections::HashSet<_>>();
             for key in held {
-                if !current.iter().any(|(held, _)| *held == key) {
+                if !current_keys.contains(&key) {
                     self.forget(&key);
                 }
             }

@@ -364,6 +364,8 @@ fn import_one(
         "runtimeSettings": runtime,
     });
     let params = params.as_object().expect("object");
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(crate::domain::sql_error)?;
     let created = if read_only {
         repository.import_read_only_chat_session(params)?
     } else {
@@ -390,6 +392,7 @@ fn import_one(
     )
     .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
     retire_outside_history(db, repository, candidate)?;
+    tx.commit().map_err(crate::domain::sql_error)?;
     restore_parked_project_for_new_session(state, db, repository, &project_id)?;
     schedule_presentation_session_delta(state, db, repository, &project_id, &session_id)?;
     Ok(Imported::Created {

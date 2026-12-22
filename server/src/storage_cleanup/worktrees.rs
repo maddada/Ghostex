@@ -32,7 +32,9 @@ pub(crate) fn prune_git_worktrees(db: &Connection) -> WorktreePruneSummary {
     };
     let mut seen_common_dirs: HashSet<PathBuf> = HashSet::new();
     let mut summary = WorktreePruneSummary::default();
-    for path_text in rows.flatten() {
+    let paths = rows.flatten().collect::<Vec<_>>();
+    drop(stmt);
+    for path_text in paths {
         let trimmed = path_text.trim();
         if trimmed.is_empty() {
             continue;

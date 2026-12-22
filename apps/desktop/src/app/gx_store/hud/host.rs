@@ -25,7 +25,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ghostex_gx_core::hud::{HudSources, compose_sidebar_hud};
+use ghostex_gx_core::hud::{HudCache, HudSources, compose_sidebar_hud_if_changed};
 use ghostex_gx_core::{ChangeSummary, Effect, MachineId};
 use serde_json::{Value, json};
 
@@ -41,6 +41,7 @@ use crate::app::helpers::gpui_remote_project_reference_from_project_id;
 #[derive(Default)]
 pub(crate) struct HudHost {
     sources: HudSources,
+    cache: HudCache,
     /// The saved settings JSON string `sources.settings` was last parsed from, so unchanged
     /// settings are not re-parsed on every HUD composition.
     parsed_settings_json: Option<String>,
@@ -194,6 +195,7 @@ impl GhostexGpuiApp {
                 match rows {
                     None => this.gx_store.hud.counters.failed_reads += 1,
                     Some(rows) => {
+                        this.gx_store.hud.cache.invalidate_recent_projects();
                         this.gx_store.hud.sources.recent_projects = rows;
                         this.gx_store_hud_sources_changed(cx);
                     }
@@ -390,10 +392,14 @@ impl GhostexGpuiApp {
             .as_ref()
             .map(|project| project.to_workspace_project_id());
         hud_host.counters.composes += 1;
-        let hud = compose_sidebar_hud(&self.gx_store.core, &hud_host.sources);
-        if self.gx_store.runtime_facts.hud.as_deref() == Some(&hud) {
+        let Some(hud) = compose_sidebar_hud_if_changed(
+            &self.gx_store.core,
+            &hud_host.sources,
+            self.gx_store.runtime_facts.hud.as_deref(),
+            &mut hud_host.cache,
+        ) else {
             return false;
-        }
+        };
         self.gx_store.hud.counters.changes += 1;
         // The Settings window shows the machine-scoped Actions of a remote project; a HUD whose
         // row for that project moved refreshes it (`with_remote_project_action_rows`).

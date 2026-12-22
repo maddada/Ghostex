@@ -67,7 +67,8 @@ impl ProjectSet {
 struct CachedProjects {
     database: String,
     revision: String,
-    set: Arc<ProjectSet>,
+    full: Arc<OnceLock<Option<Arc<ProjectSet>>>>,
+    metadata: Arc<OnceLock<Option<Arc<ProjectSet>>>>,
 }
 
 fn cache() -> &'static Mutex<VecDeque<CachedProjects>> {
@@ -91,76 +92,125 @@ fn cache() -> &'static Mutex<VecDeque<CachedProjects>> {
 /// `None` means read the rows directly (no file-backed database, a transaction, a registry
 /// without the revision, or a row that does not parse, whose error the direct read reports).
 pub(crate) fn cached_projects(db: &Connection, build: bool) -> Option<Arc<ProjectSet>> {
+    cached_set(db, build, false)
+}
+
+pub(super) fn existing_metadata(db: &Connection) -> Option<Arc<ProjectSet>> {
+    cached_set(db, false, true)
+}
+
+pub(super) fn cached_metadata(db: &Connection) -> Option<Arc<ProjectSet>> {
+    cached_set(db, true, true)
+}
+
+// Install an empty cell before parsing. Concurrent misses share the work, and
+// an older build completing late cannot replace a newer revision. No global
+// mutex is held while accessing SQLite or waiting for a build.
+fn cached_set(db: &Connection, build: bool, metadata: bool) -> Option<Arc<ProjectSet>> {
     let database = db.path().filter(|path| !path.is_empty())?;
     if !db.is_autocommit() {
         return None;
     }
-    let transaction = db.unchecked_transaction().ok()?;
-    let revision: String = transaction
+    let tx = db.unchecked_transaction().ok()?;
+    let revision: String = tx
         .query_row(
             "SELECT value FROM metadata WHERE key = 'projectsRevision'",
             [],
-            |row| row.get(0),
+            |r| r.get(0),
         )
         .optional()
         .ok()??;
-    {
-        let cache = cache().lock().ok()?;
-        if let Some(entry) = cache
+    let mut retired = None;
+    let cell = {
+        let mut cache = cache().lock().ok()?;
+        let entry = if let Some(entry) = cache
             .iter()
             .find(|entry| entry.database == database && entry.revision == revision)
         {
-            return Some(entry.set.clone());
+            entry
+        } else {
+            if !build {
+                return None;
+            }
+            // A full set can contain every old transcript. Keep one revision per
+            // database. In-flight callers keep their own cell alive via Arc.
+            if let Some(i) = cache.iter().position(|entry| entry.database == database) {
+                retired = cache.remove(i);
+            } else if cache.len() >= MAX_DATABASES {
+                retired = cache.pop_front();
+            }
+            cache.push_back(CachedProjects {
+                database: database.to_owned(),
+                revision,
+                full: Default::default(),
+                metadata: Default::default(),
+            });
+            cache.back()?
+        };
+        if metadata {
+            entry.metadata.clone()
+        } else {
+            entry.full.clone()
         }
-    }
-    if !build {
-        return None;
-    }
-    let rows = {
-        let mut statement = transaction
-            .prepare_cached("SELECT * FROM projects ORDER BY updatedAt DESC, projectId ASC")
-            .ok()?;
-        let rows = statement
-            .query_map([], project_row_from_sql)
-            .ok()?
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?;
-        rows
     };
-    transaction.commit().ok()?;
-    let projects = rows
-        .into_iter()
-        .map(project_from_row)
-        .collect::<DomainResult<Vec<_>>>()
-        .ok()?;
-    let by_id = projects
-        .iter()
-        .enumerate()
-        .filter_map(|(index, project)| {
-            project
-                .get("projectId")
-                .and_then(Value::as_str)
-                .map(|project_id| (project_id.to_string(), index))
-        })
-        .collect();
-    let set = Arc::new(ProjectSet {
-        projects,
-        by_id,
-        list_result: OnceLock::new(),
-        slim_list_result: OnceLock::new(),
-    });
-    if let Ok(mut cache) = cache().lock() {
-        cache.retain(|entry| entry.database != database);
-        if cache.len() >= MAX_DATABASES {
-            cache.pop_front();
-        }
-        cache.push_back(CachedProjects {
-            database: database.to_string(),
-            revision,
-            set: set.clone(),
-        });
+    // Dropping a large parsed tree must not block unrelated cache lookups.
+    drop(retired);
+    if !build {
+        return cell.get().cloned().flatten();
     }
-    Some(set)
+    cell.get_or_init(|| {
+        let rows = if metadata {
+            let mut statement = tx
+                .prepare_cached(&format!(
+                    "SELECT {} FROM projects ORDER BY updatedAt DESC, projectId ASC",
+                    super::project::PROJECT_COLUMNS_WITHOUT_SESSION_HISTORY
+                ))
+                .ok()?;
+            let rows = statement
+                .query_map(
+                    [],
+                    crate::domain::project_row_without_session_history_from_sql,
+                )
+                .ok()?
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            rows
+        } else {
+            let mut statement = tx
+                .prepare_cached("SELECT * FROM projects ORDER BY updatedAt DESC, projectId ASC")
+                .ok()?;
+            let rows = statement
+                .query_map([], project_row_from_sql)
+                .ok()?
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            rows
+        };
+        tx.commit().ok()?;
+        let projects = rows
+            .into_iter()
+            .map(project_from_row)
+            .collect::<DomainResult<Vec<_>>>()
+            .ok()?;
+        let by_id = projects
+            .iter()
+            .enumerate()
+            .filter_map(|(index, project)| {
+                project
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .map(|project_id| (project_id.to_string(), index))
+            })
+            .collect();
+        let set = Arc::new(ProjectSet {
+            projects,
+            by_id,
+            list_result: OnceLock::new(),
+            slim_list_result: OnceLock::new(),
+        });
+        Some(set)
+    })
+    .clone()
 }
 
 /// `/api/listProjects`' result: the cached set's text when the cache holds the set, else the
@@ -169,6 +219,8 @@ pub(crate) enum ListProjectsResult {
     Cached(Arc<ProjectSet>),
     CachedSlim(Arc<ProjectSet>),
     Read(Vec<Value>),
+    Current(String),
+    Versioned(Arc<ProjectSet>, String),
 }
 
 impl serde::Serialize for ListProjectsResult {
@@ -178,6 +230,23 @@ impl serde::Serialize for ListProjectsResult {
             projects: &'a [Value],
         }
         match self {
+            Self::Current(revision) => {
+                serde_json::json!({"projectsCurrent":true,"projectsRevision":revision})
+                    .serialize(serializer)
+            }
+            Self::Versioned(set, revision) => {
+                #[derive(serde::Serialize)]
+                struct Rows<'a> {
+                    projects: &'a [Value],
+                    #[serde(rename = "projectsRevision")]
+                    revision: &'a str,
+                }
+                Rows {
+                    projects: &set.projects,
+                    revision,
+                }
+                .serialize(serializer)
+            }
             Self::Cached(set) => match set.list_result() {
                 Some(text) => text.serialize(serializer),
                 None => ListResult {

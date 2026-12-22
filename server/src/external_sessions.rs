@@ -124,6 +124,30 @@ pub(crate) fn discover(
     if !conversations.is_empty() {
         reconcile_pending_codex_forks(&DomainRepository::new(db, server_id), home)?;
     }
+    let before = DomainRepository::new(db, server_id);
+    let mut resolved = HashMap::new();
+    if !conversations.is_empty() {
+        before.with_project_metadata(|projects| {
+            for path in projects.iter().filter_map(|p| p["path"].as_str()) {
+                resolved
+                    .entry(path.to_owned())
+                    .or_insert_with(|| project_key(path));
+            }
+        })?;
+        for conversation in &conversations {
+            resolved
+                .entry(conversation.cwd.clone())
+                .or_insert_with(|| project_key(&conversation.cwd));
+        }
+    }
+    // Read the current registry in the transaction. A new path still
+    // resolves normally if it was absent from the preflight.
+    let project_key = |path: &str| {
+        resolved
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| project_key(path))
+    };
     let transaction =
         Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(error)?;
     if conversations.is_empty() {
