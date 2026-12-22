@@ -23,10 +23,14 @@ mod repair;
 use crate::hub::{Client, Hub, Out};
 use bytes::Bytes;
 use repair::{Sender, KEPT};
+use std::cell::Cell;
 use std::collections::VecDeque;
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 use str0m::channel::ChannelId;
 use str0m::config::DtlsCert;
@@ -78,6 +82,7 @@ const CONNECT: Duration = Duration::from_secs(15);
 pub fn offer(client: &Client, config: &Config, rtt_ms: u32) {
     let mut state = client.direct.lock();
     if rtt_ms < config.min_rtt_ms
+        || !client.video.load(Ordering::Relaxed)
         || state.task.is_some()
         || state.asked >= TRIES
         || state.since.is_some_and(|t| t.elapsed() < RETRY)
@@ -115,13 +120,39 @@ pub fn start(hub: &Arc<Hub>, client: &Arc<Client>, config: &Arc<Config>, sdp: &s
         began: Instant::now(),
     };
     tokio::spawn(async move {
-        let ended = run(&route.hub, &route.client, &config, &sdp, handle, rx).await;
+        let ended = contain(run(&route.hub, &route.client, &config, &sdp, handle, rx)).await;
+        let ended = ended.unwrap_or_else(|| "it crashed".into());
         log::info!("client {}: direct route ended: {ended}", route.client.id);
     });
 }
 
-/// Puts the picture back on the WebSocket when the route's task ends in any way, a panic on some
-/// packet included.
+thread_local! {
+    static CONTAINED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether a panic on this thread now is one of a route's, which ends only the route: strangers can
+/// send its sockets anything, and the screen must not stop for that (`run` in lib.rs ends the
+/// helper on every other panic).
+pub fn contained() -> bool {
+    CONTAINED.get()
+}
+
+/// What `f` comes to, or None when it panicked.
+async fn contain<T>(f: impl Future<Output = T>) -> Option<T> {
+    let mut f = std::pin::pin!(f);
+    std::future::poll_fn(|cx| {
+        CONTAINED.set(true);
+        let polled = catch_unwind(AssertUnwindSafe(|| f.as_mut().poll(cx)));
+        CONTAINED.set(false);
+        match polled {
+            Ok(poll) => poll.map(Some),
+            Err(_) => Poll::Ready(None),
+        }
+    })
+    .await
+}
+
+/// Puts the picture back on the WebSocket when the route ends, however it does.
 struct Route {
     hub: Arc<Hub>,
     client: Arc<Client>,
@@ -134,7 +165,12 @@ impl Drop for Route {
             let mut state = self.client.direct.lock();
             state.task = None;
             state.since = Some(Instant::now());
-            if self.began.elapsed() > HELD {
+            // A viewer out of sight answers nothing, which says nothing about the route.
+            let hidden = !self.client.video.load(Ordering::Relaxed);
+            if hidden {
+                state.since = None;
+            }
+            if hidden || self.began.elapsed() > HELD {
                 state.asked = 0;
             }
         }

@@ -161,7 +161,10 @@ pub fn run(args: impl IntoIterator<Item = String>) {
         let hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             hook(info);
-            std::process::abort();
+            // Ghostex: a crash on the direct route ends only that.
+            if !direct::contained() {
+                std::process::abort();
+            }
         }));
     }
     let rt = tokio::runtime::Builder::new_multi_thread()

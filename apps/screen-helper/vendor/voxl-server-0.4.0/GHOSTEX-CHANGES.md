@@ -121,7 +121,8 @@ left 13 to 18 frames a second of a 60 fps stream; this route shows 54 to 61.
 - `src/direct/mod.rs`: with `--direct`, a viewer at least `--direct-min-rtt` milliseconds away is
   offered a WebRTC data channel (str0m; UDP, unordered, nothing sent again by the channel itself). Only
   the picture moves to it. Input, sound, the clipboard and all control stay on the WebSocket, and so
-  does the picture whenever the route can't open or goes quiet. `--direct-stun` names a STUN server;
+  does the picture whenever the route can't open, goes quiet or crashes (`contain`: a panic on it
+  ends only the route, while any other still ends the helper). `--direct-stun` names a STUN server;
   without one it opens only where one side can reach the other's own address.
 - `src/direct/repair.rs`: each picture travels with spare packets, as many as the measured loss calls
   for, that rebuild lost ones without another round trip. What they don't cover is asked for again.

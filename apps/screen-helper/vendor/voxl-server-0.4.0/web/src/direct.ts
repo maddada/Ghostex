@@ -90,11 +90,21 @@ export class Direct {
 
 	constructor(private out: DirectOut) {}
 
-	/** The WebSocket says which route carries the picture from here on; null: none does. */
-	use(route: number | null) {
-		if (this.on && route === this.route) return;
+	/** The WebSocket carries the picture again. `number` is later than that of any route so far, so
+	 * packets still on their way from one don't bring it back. */
+	stop(number: number) {
+		this.restart(number, false);
+	}
+
+	/** This route carries the picture from here on. */
+	use(route: number) {
+		if (!this.on || route !== this.route) this.restart(route, true);
+	}
+
+	private restart(route: number, on: boolean) {
 		this.acked = 'b';
-		this.on = route !== null;
+		this.on = on;
+		this.route = route;
 		this.messages.clear();
 		this.gaps.clear();
 		this.next = 0;
@@ -102,8 +112,7 @@ export class Direct {
 		this.top = 0;
 		if (this.timer) clearInterval(this.timer);
 		this.timer = null;
-		if (route === null) return;
-		this.route = route;
+		if (!on) return;
 		this.timer = setInterval(() => this.tick(), 5);
 		const early = this.early;
 		this.early = [];
@@ -121,7 +130,7 @@ export class Direct {
 		const kind = v.getUint8(0);
 		if (kind === BEAT) this.out.reply(this.acked);
 		const ahead = (v.getUint8(1) - this.route) & 0xff;
-		if (!this.on && kind !== BEAT) {
+		if (!this.on && kind !== BEAT && ahead > 0 && ahead < 128) {
 			// The WebSocket says so too, but behind the pictures it is still carrying.
 			this.use(v.getUint8(1));
 			this.out.started();

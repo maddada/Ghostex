@@ -110,7 +110,7 @@ function connect() {
 	});
 	sock.addEventListener('close', () => {
 		post({ t: 'status', s: 'closed' });
-		direct.use(null);
+		direct.stop(0);
 		resetDecoder();
 		setTimeout(connect, 1000);
 	});
@@ -156,7 +156,8 @@ function onText(s: string) {
 		return;
 	}
 	if (m.t === 'direct') {
-		direct.use(m.on ? m.n : null);
+		if (m.on) direct.use(m.n);
+		else direct.stop(m.n);
 		if (!m.on) resetDecoder();
 		return;
 	}
