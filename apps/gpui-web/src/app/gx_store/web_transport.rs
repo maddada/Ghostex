@@ -76,9 +76,10 @@ async fn post_envelope_with(
             .map_err(js_error)?;
     }
     let window = web_sys::window().ok_or("no window")?;
+    // The browser rejects with a TypeError, whose fields `js_error` reads as a bare "{}".
     let response: Response = JsFuture::from(window.fetch_with_request(&request))
         .await
-        .map_err(js_error)?
+        .map_err(|_| ghostex_gx_chat_core::session::reads::UNREACHABLE_MESSAGE.to_string())?
         .dyn_into()
         .map_err(js_error)?;
     // CDXC:RemoteMachines 2026-11-11 WHY: the desktop's transport says when an answer was cut off
