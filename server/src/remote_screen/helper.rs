@@ -25,6 +25,10 @@ const HELPER_PATH_VARIABLE: &str = "GHOSTEX_SCREEN_HELPER";
 pub(crate) const HELPER_LOG_FILE: &str = "remote-screen-helper.log";
 /// How long a starting helper has to answer its health check.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
+/// How much longer it has while the desktop's screen sharing dialog (GNOME, KDE) waits for someone
+/// at this computer. The viewers wait 80 seconds for a start
+/// (apps/desktop/src/app/window/remote_screen/window.rs, the phone's src/remoteScreen/api.ts).
+const DIALOG_TIMEOUT: Duration = Duration::from_secs(55);
 const STATS_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What a viewer needs to reach the running helper through gxserver.
@@ -523,8 +527,10 @@ async fn launch(
         StartError::Failed(format!("Could not start {}: {error}", binary.display()))
     })?;
     crate::platform::process::end_with_server(child.id());
+    let ready_log = log_path.clone();
     let ready = tokio::task::spawn_blocking(move || {
-        let deadline = Instant::now() + READY_TIMEOUT;
+        let mut deadline = Instant::now() + READY_TIMEOUT;
+        let mut asked_dialog = false;
         loop {
             if let Ok(Some(status)) = child.try_wait() {
                 return Err((child, format!("The screen helper stopped ({status}).")));
@@ -533,6 +539,13 @@ async fn launch(
                 return Ok(child);
             }
             if Instant::now() >= deadline {
+                if !asked_dialog
+                    && super::diagnose::sharing_dialog_shown(&log_since(&ready_log, log_start))
+                {
+                    asked_dialog = true;
+                    deadline += DIALOG_TIMEOUT;
+                    continue;
+                }
                 return Err((
                     child,
                     "The screen helper did not answer in time.".to_string(),

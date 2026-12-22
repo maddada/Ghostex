@@ -13,6 +13,7 @@ mod host;
 mod menu;
 mod model;
 mod render;
+mod tooltip;
 
 pub(crate) use model::*;
 #[cfg(not(ghostex_web))]

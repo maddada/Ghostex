@@ -511,6 +511,7 @@ impl GhostexGpuiApp {
                 ) {
                     return;
                 }
+                app.sidebar_rail_tooltip_panel_opened(cx);
                 if content.agents_column {
                     // The sessions column just came back on screen in a second window, so every
                     // gate that reads `agents_workspace_visible()` is reconciled at this boundary,
@@ -625,6 +626,7 @@ impl GhostexGpuiApp {
             self.reconcile_agents_pane_surfaces(cx);
             self.update_active_mode_cef_child_visibility(cx);
         }
+        self.place_sidebar_rail_tooltip(cx);
         cx.notify();
     }
 }

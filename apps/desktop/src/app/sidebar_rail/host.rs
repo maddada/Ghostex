@@ -414,6 +414,7 @@ impl GhostexGpuiApp {
         if std::mem::take(&mut self.sidebar_rail.reveal_armed) {
             self.disarm_floating_reveal_edge();
         }
+        self.drop_sidebar_rail_tooltip(cx);
         self.close_floating_reveal(cx);
     }
 }

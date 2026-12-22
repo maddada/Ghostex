@@ -9,11 +9,11 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, deferred, div, px,
 };
-use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::{h_flex, v_flex};
 
 use super::model::*;
 use super::render::{RAIL_SLOT, rail_drop_slot};
+use super::tooltip::RailTooltipExt as _;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
@@ -229,13 +229,16 @@ impl GhostexGpuiApp {
                     },
                 ))
             })
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
-                crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
-                    tooltip.clone(),
-                    window,
-                    cx,
-                )
-            })
+            .rail_tooltip(
+                move |window, cx| {
+                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
+                        tooltip.clone(),
+                        window,
+                        cx,
+                    )
+                },
+                cx,
+            )
             .into_any_element();
         rail_drop_slot(arrow, Some(drop_target), cx)
     }
@@ -248,10 +251,11 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         let pinned = self.sidebar_rail.fold.pinned;
         let label = if pinned {
-            "Close by itself again"
+            ghostex_i18n::tr("Close by itself again").to_string()
         } else {
-            "Keep open"
+            ghostex_i18n::tr("Keep open").to_string()
         };
+        let tooltip = label.clone();
         let selected = appearance.selected;
         let hover = if pinned { selected } else { appearance.hover };
         let pin = rail_plain_button("ghostex-gpui-sidebar-rail-keep-open")
@@ -274,13 +278,16 @@ impl GhostexGpuiApp {
                 app.toggle_sidebar_rail_fold_pin(cx);
             }))
             .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
-                crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
-                    label.to_string(),
-                    window,
-                    cx,
-                )
-            })
+            .rail_tooltip(
+                move |window, cx| {
+                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
+                        tooltip.clone(),
+                        window,
+                        cx,
+                    )
+                },
+                cx,
+            )
             .into_any_element();
         rail_drop_slot(pin, None, cx)
     }
