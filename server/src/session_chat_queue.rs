@@ -174,6 +174,8 @@ pub struct SessionChatQueueSnapshot {
     /// When gxserver restarted this session's agent after its Native host died mid-turn, oldest
     /// first (`session_chat_agent_restarts::read_agent_restarted_at`).
     pub agent_restarted_at: Vec<i64>,
+    /// How this chat's secret requests ended, oldest first (secret_requests/lines.rs).
+    pub secret_lines: Vec<ghostex_gx_protocol::SecretLine>,
     pub retired_async_question_ids: Vec<String>,
     /// The question forms and pages put off "For later" (`session_chat_open_questions::read_later_ids`).
     pub later_question_ids: Vec<String>,
@@ -237,6 +239,7 @@ impl SessionChatQueueSnapshot {
             "agentRestartedAt".to_string(),
             json!(self.agent_restarted_at),
         );
+        target.insert("secretLines".to_string(), json!(self.secret_lines));
         target.insert(
             "laterQuestionIds".to_string(),
             json!(self.later_question_ids),
@@ -364,6 +367,7 @@ impl SessionChatQueueSnapshot {
         revision.push_str(&serde_json::to_string(&self.async_questions_since).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.forked_at).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.agent_restarted_at).unwrap_or_default());
+        revision.push_str(&serde_json::to_string(&self.secret_lines).unwrap_or_default());
         revision
             .push_str(&serde_json::to_string(&self.retired_async_question_ids).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.later_question_ids).unwrap_or_default());
@@ -1538,6 +1542,7 @@ fn read_snapshot(
             agent_restarted_at: crate::session_chat_agent_restarts::read_agent_restarted_at(
                 db, project_id, session_id,
             ),
+            secret_lines: crate::secret_requests::read_secret_lines(db, project_id, session_id),
             later_question_ids: lists.later,
             later_question_until: lists.until,
             unavailable_modes: crate::session_chat_mode_availability::read_unavailable_modes(

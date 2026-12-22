@@ -244,4 +244,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0103_role_handoffs_and_cleanup",
     "0104_project_extra_folders",
     "0105_lead_links_report_marker",
+    "0106_session_secret_lines",
 ];

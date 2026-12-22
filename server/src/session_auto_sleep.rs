@@ -84,6 +84,44 @@ pub fn sessions_to_sleep(
     settings: AutoSleepSettings,
     now_ms: i64,
 ) -> Vec<SessionRef> {
+    sessions_passing(
+        snapshot,
+        held,
+        settings,
+        &|session, last_thread_activity_ms| {
+            should_sleep(session, settings, now_ms, last_thread_activity_ms)
+        },
+    )
+}
+
+/// The sessions only a waiting approval keeps from sleeping. The sweep reads their screens, since
+/// an approval refused in the terminal can leave its card behind
+/// (`retire_answered_approval_card` in server/session_auto_sleep_sweep.rs).
+pub fn sessions_held_by_approval(
+    snapshot: &Value,
+    held: &dyn Fn(&str, &str) -> bool,
+    settings: AutoSleepSettings,
+    now_ms: i64,
+) -> Vec<SessionRef> {
+    sessions_passing(
+        snapshot,
+        held,
+        settings,
+        &|session, last_thread_activity_ms| {
+            awaits_approval(session)
+                && idle_long_enough(session, settings, now_ms, last_thread_activity_ms)
+        },
+    )
+}
+
+/// The sessions `test` picks among those no client shows, no group keeps awake and no active
+/// thread needs, in the snapshot's session order.
+fn sessions_passing(
+    snapshot: &Value,
+    held: &dyn Fn(&str, &str) -> bool,
+    settings: AutoSleepSettings,
+    test: &dyn Fn(&Value, Option<i64>) -> bool,
+) -> Vec<SessionRef> {
     if settings.idle_minutes == 0 {
         return Vec::new();
     }
@@ -101,10 +139,8 @@ pub fn sessions_to_sleep(
             (!protected.contains(&key) && !held(&key.0, &key.1))
                 .then_some(())
                 .filter(|_| {
-                    should_sleep(
+                    test(
                         session,
-                        settings,
-                        now_ms,
                         thread_activity.and_then(|activity| activity.last_thread_activity_ms),
                     )
                 })
@@ -196,6 +232,22 @@ fn protected_sessions(snapshot: &Value, held: &dyn Fn(&str, &str) -> bool) -> Ha
 /// `last_thread_activity_ms` is an orchestrator's latest thread activity, which its idle clock
 /// does not start before.
 pub fn should_sleep(
+    session: &Value,
+    settings: AutoSleepSettings,
+    now_ms: i64,
+    last_thread_activity_ms: Option<i64>,
+) -> bool {
+    // CDXC:SessionSleep 2026-12-22 WHY: GitHub #2078: opening a chat that waits for an approval acknowledges its attention to idle, so the idle clock ran out and Auto Sleep stopped the agent at its prompt. An approval is the same wait on the user as the question the 2026-10-01 decision below keeps awake.
+    !awaits_approval(session)
+        && idle_long_enough(session, settings, now_ms, last_thread_activity_ms)
+}
+
+fn awaits_approval(session: &Value) -> bool {
+    session.get("awaitingApproval").and_then(Value::as_bool) == Some(true)
+}
+
+/// Every Auto Sleep rule but the waiting approval.
+fn idle_long_enough(
     session: &Value,
     settings: AutoSleepSettings,
     now_ms: i64,
