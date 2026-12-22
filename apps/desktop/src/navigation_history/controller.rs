@@ -9,8 +9,8 @@
 //! changed one waits 150 ms and only one visit is ever in flight, a navigation first flushes the
 //! pending visit so the daemon walks back from where the user really is, a stop that no longer
 //! exists is forgotten and the walk continues (at most 12 tries), a second click while one hop is
-//! still activating is queued once, and for 4 s after a landing the intermediate focus changes
-//! are not recorded. The focus itself still goes out as the `focusSession` / `focusGroup` a
+//! still activating is queued once, and for up to 4 s after a landing the focus changes the
+//! landing itself causes are not recorded (`NavigationTrail::record_visit`). The focus itself still goes out as the `focusSession` / `focusGroup` a
 //! sidebar click sends. Only `gx_rpc`, gx-core and GPUI are used, so the web build can compile it.
 //!
 //! SEE-ALSO: packages/gx-core/src/navigation_history.rs (the bookkeeping and the wire contract),
@@ -77,6 +77,11 @@ impl GhostexGpuiApp {
         if self.navigation_history.trail.record_visit(entry, now_ms()) {
             self.arm_navigation_visit(cx);
         }
+    }
+
+    /// The user clicked a session's row, or did what stands for a click on it.
+    pub(crate) fn navigation_history_session_clicked(&mut self, session_id: &str) {
+        self.navigation_history.trail.session_clicked(session_id);
     }
 
     /// One arrow click, hotkey or swipe.
@@ -191,9 +196,15 @@ impl GhostexGpuiApp {
                     app.finish_navigation_history(cx);
                     return;
                 };
+                let current = app.gx_store_navigation_entry();
+                let left = app
+                    .navigation_history
+                    .trail
+                    .leaving(current.as_ref(), now_ms());
                 if app.activate_navigation_history_entry(&target, cx) {
+                    let active = app.gx_store_navigation_entry();
                     let host = &mut app.navigation_history;
-                    host.trail.landed(target, now_ms());
+                    host.trail.landed(target, active.as_ref(), left, now_ms());
                     host.visit_timer += 1;
                     host.visit_timer_armed = false;
                     app.finish_navigation_history(cx);
