@@ -476,8 +476,8 @@ fn chats_for_page(db: &rusqlite::Connection, id: &str, record: &Value) -> Vec<(S
 }
 
 fn bump_and_emit_chats(state: &AppState, chats: &[(String, String)]) {
-    crate::session_chat_resources::invalidate_cache();
     for (project_id, session_id) in chats {
+        crate::session_chat_resources::invalidate_session(project_id, session_id);
         crate::session_chat_queue::bump_inbox_version(project_id, session_id);
         retire::emit_frame(state, project_id, session_id);
     }

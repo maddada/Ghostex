@@ -50,7 +50,7 @@ mod answers_sent;
 mod tag_question;
 pub(crate) use answers_sent::{
     mark as mark_answers_sent, refresh_soon, sent_ids as read_answers_sent_ids,
-    take_back as take_back_answers_sent,
+    take_back as take_back_answers_sent, SENT_KEY as ANSWERS_SENT_KEY,
 };
 pub(crate) use tag_question::chat_question;
 
@@ -820,7 +820,7 @@ pub(crate) fn unset_removed(
         if removed.len() != before {
             remove_timestamp_entry(&db, project_id, session_id, REMOVED_AT_KEY, id);
             crate::session_chat_resources::forget_page_answered_immediately(id);
-            crate::session_chat_resources::invalidate_cache();
+            crate::session_chat_resources::invalidate_session(project_id, session_id);
             write_id_list(state, &db, project_id, session_id, REMOVED_KEY, &removed)?;
             true
         } else {
@@ -1130,7 +1130,7 @@ pub(crate) fn remove_without_refresh(
             &removed,
         );
     }
-    crate::session_chat_resources::invalidate_cache();
+    crate::session_chat_resources::invalidate_session(project_id, session_id);
     write_id_list(state, db, project_id, session_id, REMOVED_KEY, &removed)?;
     Ok(true)
 }
@@ -1502,7 +1502,7 @@ pub(crate) fn set_opened(
         chrono::Utc::now().timestamp_millis(),
         &ids,
     );
-    crate::session_chat_resources::invalidate_cache();
+    crate::session_chat_resources::invalidate_session(project_id, session_id);
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
     let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
     let _ = crate::session_needs_you::settle_done_statuses_for_page(
@@ -1540,7 +1540,7 @@ pub(crate) fn unset_opened(
         return Ok(());
     }
     remove_timestamp_entry(&db, project_id, session_id, OPENED_AT_KEY, page_id);
-    crate::session_chat_resources::invalidate_cache();
+    crate::session_chat_resources::invalidate_session(project_id, session_id);
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
     refresh(state, project_id, session_id, None);
     Ok(())
