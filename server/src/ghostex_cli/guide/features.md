@@ -11752,15 +11752,16 @@ to change first; otherwise the card says to run a full system update (for
 example `sudo pacman -Syu`) in a terminal. The prompt opens only for a click in
 the Ghostex app on that computer while someone is at it (unlocked). Everywhere
 else (the phone, another computer's Ghostex, Ghostex in a browser, a computer
-you only reach over SSH) these rows show a lock, and Update opens a small popup,
-"Password needed to update Claude", with one password field. Type the password
-of the computer the agent is on. It goes straight to sudo there for this one
-update: Ghostex doesn't save it, log it or show it in a chat or terminal, and
-sudo doesn't remember it. The popup then shows the progress and the result, with
-Show details for the package manager's output; after a wrong password you can try
-again. Closing it while it updates doesn't stop the update, and a notice says when it
-ends. Update all asks once per computer for all of its password updates.
-**Skip the password next time** in the popup says how to stop needing it. A
+you only reach over SSH) these rows show a lock, and Update opens a small card
+with the agent, its old and new version and one password field. Type the
+password of the computer the agent is on and press Update. It goes straight to
+sudo there for this one update: Ghostex doesn't save it, log it or show it in a
+chat or terminal, and sudo doesn't remember it. The card then shows the progress
+and the result, with Show details for the package manager's output; after a
+wrong password you can try again. Closing it while it updates doesn't stop the
+update, and a notice says when it ends. Update all asks once per computer for
+all of its password updates. When the update is done, **Set it up** next to "Want
+one-click updates next time?" switches the agent so it stops asking (see below). A
 computer with an older Ghostex, or whose sudo takes a password only in a
 terminal, opens a terminal that asks for it instead. The same runs from a
 terminal: `ghostex agent-cli update claude`, or `ghostex shown-command open
