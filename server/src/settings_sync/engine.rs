@@ -160,6 +160,9 @@ const HOLD_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 /// What the queue takes: patches in order, each flagged when it only retries a held value.
 type PatchBatch = Vec<(serde_json::Map<String, Value>, bool)>;
 
+/// The queue of one gxserver ([`app_patch_queue`]), made with its first patch.
+pub(crate) type AppPatchQueue = OnceLock<tokio::sync::mpsc::UnboundedSender<PatchBatch>>;
+
 /// One task hands the patches to the app, in the order they were made.
 ///
 /// CDXC:ScreenshotMode 2026-12-17 WHY: while a hold waits for the file (up to `HOLD_SETTLE`),
@@ -167,10 +170,10 @@ type PatchBatch = Vec<(serde_json::Map<String, Value>, bool)>;
 /// ended the hold (the value was changed in the open app meanwhile, which wins), a queued retry
 /// would hand the old value to the app again and undo that change. So a retry hands over only the
 /// values still held when its turn comes, and is dropped when none is; new values from sync always
-/// go.
-fn app_patch_queue(state: &AppState) -> &'static tokio::sync::mpsc::UnboundedSender<PatchBatch> {
-    static QUEUE: OnceLock<tokio::sync::mpsc::UnboundedSender<PatchBatch>> = OnceLock::new();
-    QUEUE.get_or_init(|| {
+/// go. The queue lives on [`AppState`]: a process-wide one handed every patch to the app of the
+/// first state that sent any, so a second gxserver state in the process (the tests) reached none.
+fn app_patch_queue(state: &AppState) -> &tokio::sync::mpsc::UnboundedSender<PatchBatch> {
+    state.settings_patch_queue.get_or_init(|| {
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel::<PatchBatch>();
         let hub = state.event_hub.clone();
         let paths = state.paths.clone();

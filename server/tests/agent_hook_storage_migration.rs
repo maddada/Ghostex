@@ -169,6 +169,7 @@ fn repairs_installed_agent_hooks_after_storage_directory_migration() {
             }
         }),
     );
+    let cursor_config_before = fs::read_to_string(&cursor_config).expect("Cursor config");
     let rovodev_config = home.join(".rovodev").join("config.yml");
     write_text(
         &rovodev_config,
@@ -248,11 +249,25 @@ fn repairs_installed_agent_hooks_after_storage_directory_migration() {
     assert!(hook_output.status.success());
     assert_eq!(hook_output.stdout, br#"{"continue":true}"#);
 
-    for config_path in [&codex_config, &claude_config, &cursor_config] {
+    for config_path in [&codex_config, &claude_config] {
         let text = fs::read_to_string(config_path).expect("provider config");
-        assert!(text.contains(&current_notify_text));
-        assert!(!text.contains(&legacy_notify_text));
+        assert!(
+            text.contains(&current_notify_text),
+            "{} still says:\n{text}",
+            config_path.display()
+        );
+        assert!(
+            !text.contains(&legacy_notify_text),
+            "{} still says:\n{text}",
+            config_path.display()
+        );
     }
+    // Cursor CLI is retired: its hooks are only ever taken out (agent_hooks/cursor_retired.rs), so
+    // the repair leaves its config as it was.
+    assert_eq!(
+        fs::read_to_string(&cursor_config).expect("Cursor config after repair"),
+        cursor_config_before
+    );
     assert!(fs::read_to_string(&claude_config)
         .expect("claude config")
         .contains("user-owned-hook"));
@@ -285,7 +300,10 @@ fn repairs_installed_agent_hooks_after_storage_directory_migration() {
         })
         .collect::<Vec<_>>();
     assert!(repaired_profile_commands.contains(&"codex-profile-user-hook"));
-    assert!(repaired_profile_commands.contains(&format!("'{current_notify_text}'").as_str()));
+    // Hook scripts start through bash (CDXC:AgentHooks 2026-12-17 in agent_hooks/plugin_sources.rs).
+    assert!(
+        repaired_profile_commands.contains(&format!("/bin/bash '{current_notify_text}'").as_str())
+    );
     assert!(!repaired_profile_commands.contains(&current_notify_text.as_str()));
     assert!(repaired.contains(&unquoted_current_codex_profile.to_string_lossy().to_string()));
     let status = read_agent_hook_status(
@@ -331,7 +349,7 @@ fn repairs_installed_agent_hooks_after_storage_directory_migration() {
             .join("ghostex-session.ts"),
     )
     .expect("migrated Pi extension");
-    assert!(migrated_pi_text.contains("ghostex-pi-session-extension-marker v9"));
+    assert!(migrated_pi_text.contains("ghostex-pi-session-extension-marker v10"));
     assert!(migrated_pi_text.contains(&current_notify_text));
     assert!(!migrated_pi_text.contains(&legacy_notify_text));
     assert!(
