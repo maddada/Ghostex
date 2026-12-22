@@ -5,10 +5,7 @@
 //! itself, writes the one for the user's click and signs it, so nothing gxserver says can get
 //! something else signed. Joining needs the owner session of the computer that joins; every later
 //! change is accepted by its signature alone.
-use super::{
-    file, mesh, start, sync, After, Block, Closed, Id, Joined, Pending, State, BROKEN,
-    NEW_MEMBER_ACCESS_ON,
-};
+use super::{file, mesh, start, sync, After, Block, Closed, Id, Joined, Pending, State, BROKEN};
 use crate::{
     connected_computers::pairs,
     paths::GxserverPaths,
@@ -61,7 +58,7 @@ pub(crate) fn manage(
     start(paths, server_id)?;
     let (result, after, notes) = if action == "prepare" {
         (
-            prepare(paths, security, server_id)?,
+            prepare(paths, security, server_id, params)?,
             After::default(),
             vec![],
         )
@@ -102,12 +99,28 @@ fn app_keys(security: &SecurityState) -> Vec<String> {
 }
 
 /// A new identity for this computer, for one approval, and what the app there needs to add it.
-fn prepare(paths: &GxserverPaths, security: &SecurityState, server_id: &str) -> Result<Value> {
+fn prepare(
+    paths: &GxserverPaths,
+    security: &SecurityState,
+    server_id: &str,
+    params: &Value,
+) -> Result<Value> {
     let (name, address) = pairs::local_node(paths, server_id)?;
     let fresh = Identity::new(server_id.to_owned(), name, address)
         .map_err(|_| anyhow::anyhow!("Could not prepare this computer's mesh identity."))?;
     let nonce = rand::random::<Id>();
-    let owner_key = app_keys(security).pop();
+    let mut keys = app_keys(security);
+    let owner_key = match params["ownerKey"].as_str() {
+        // The app here names its own; asked from another computer, the newest one is taken.
+        Some(asked) => {
+            keys.retain(|key| key == asked);
+            Some(
+                keys.pop()
+                    .context("Open Ghostex on this computer and try again.")?,
+            )
+        }
+        None => keys.pop(),
+    };
     let mut guard = mesh();
     let state = guard.as_mut().context(UPDATE)?;
     let result = json!({
@@ -334,7 +347,7 @@ fn status(state: &State) -> Value {
         .collect();
     json!({
         "version":1, "serverId":state.server_id, "name":super::super::this_computer_name(),
-        "newComputersOn":NEW_MEMBER_ACCESS_ON, "mesh":mesh, "blocked":blocked,
+        "mesh":mesh, "blocked":blocked,
         "wasRemoved":state.saved.was_removed, "broken":BROKEN.load(Ordering::SeqCst),
     })
 }

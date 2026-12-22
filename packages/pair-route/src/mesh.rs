@@ -34,6 +34,12 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
 };
 
+/// Whether Agent access starts on for a computer that is added.
+///
+/// CDXC:RemotePairing 2026-12-22 DECISION:
+/// W731's brief asks for Agent access off by default; the user's earlier answer (Q2200, 21 Dec)
+/// was on. Off until the user settles it on the W731 page; this is the one place to change.
+pub const NEW_MEMBER_ACCESS_ON: bool = false;
 /// How many computers the app lets a mesh grow to. Every two of them check in with each other.
 pub const MAX_MEMBERS: usize = 16;
 /// Above this no agent passes, so a computer that adds many others gains nothing by it.
@@ -743,7 +749,8 @@ impl Mesh {
         };
         let mut records = vec![];
         if !now.is_empty() {
-            records = self.remove(by, &server, now_ms)?;
+            let old: Vec<_> = now.iter().map(|m| m.id.as_str()).collect();
+            records = self.remove_all(by, &old, now_ms)?;
         }
         ensure!(
             self.members.len() < MAX_MEMBERS || !records.is_empty(),
@@ -768,9 +775,13 @@ impl Mesh {
         Ok(records)
     }
 
-    /// Takes `server_id` out. The computers it let in, and the switches it turned on, stay as
-    /// the user sees them now.
-    pub fn remove(&self, by: &str, server_id: &str, now_ms: u64) -> Result<Vec<Record>> {
+    /// Takes the computer in place `gone` out. The computers it let in, and the switches it
+    /// turned on, stay as the user sees them now.
+    pub fn remove(&self, by: &str, gone: &str, now_ms: u64) -> Result<Vec<Record>> {
+        self.remove_all(by, &[gone], now_ms)
+    }
+
+    fn remove_all(&self, by: &str, gone: &[&str], now_ms: u64) -> Result<Vec<Record>> {
         ensure!(
             self.member(by).is_some(),
             "This computer isn't in the mesh."
@@ -780,7 +791,7 @@ impl Mesh {
         for gone in self
             .members
             .iter()
-            .filter(|m| m.member.end.server_id == server_id)
+            .filter(|m| gone.contains(&m.id.as_str()))
         {
             // With too many computers in, what this one added goes with it.
             let keep = self

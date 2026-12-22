@@ -1,24 +1,25 @@
 //! The "Your mesh" card on the Devices page.
-use super::mesh::{Candidate, Operation};
+use super::mesh::{Candidate, Operation, Shown, removal_effects};
 use super::*;
 use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
     switch_row_wash,
 };
+use ghostex_pair_route::mesh::{Access, Listed, NEW_MEMBER_ACCESS_ON};
 
 /// How a member reads under its name.
-fn state_line(member: &Value, hub_name: &str) -> String {
-    if member["me"] == true {
+fn state_line(about: &Value, me: bool, hub_name: &str) -> String {
+    if me {
         return "Online".into();
     }
-    if member["online"] != true {
-        return if member["lastHeardMs"].is_i64() {
+    if about["online"] != true {
+        return if about["lastHeardMs"].is_i64() {
             "Offline".into()
         } else {
             "Offline. It joins in when it connects.".into()
         };
     }
-    if member["route"] == "hub" {
+    if about["route"] == "hub" {
         format!("Online, through {hub_name}")
     } else {
         "Online, direct".into()
@@ -26,21 +27,58 @@ fn state_line(member: &Value, hub_name: &str) -> String {
 }
 
 /// What keeps agents from working with a computer whose switch is on.
-fn agents_line(member: &Value, my_name: &str) -> Option<String> {
-    match member["agents"].as_str()? {
+fn agents_line(member: &Listed, about: &Value, my_name: &str) -> Option<String> {
+    if member.access != Access::On {
+        return None;
+    }
+    match about["agents"].as_str()? {
         "vetoed" => Some(
             "Agent access for it is off in its saved connection or an approved pair on this computer.".into(),
         ),
         "checking" => Some("Checking the mesh before agents may use it…".into()),
-        "unset" | "offHere" if member["access"] == "on" => {
-            Some(format!("Turn on Agent access for {my_name} too."))
-        }
+        "unset" | "offHere" => Some(format!("Turn on Agent access for {my_name} too.")),
         _ => None,
     }
 }
 
+/// "A", "A and B", "A, B and C".
+fn names(list: &[String]) -> String {
+    match list {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// The question before a computer goes.
+fn removal_question(shown: &Shown, member: &Listed, me: bool) -> String {
+    if me {
+        return "Leave the mesh? The other computers cut this one off, and it needs a new approval to come back.".into();
+    }
+    let name = &member.member.end.name;
+    let mut question = format!(
+        "Remove {name}? Every computer in the mesh cuts it off, on older agent links too. Computers that are off do it when they wake. Its SSH and saved connections stay: remove those in Saved computers."
+    );
+    if let (Some(mesh), Some(mine)) = (&shown.mesh, shown.me()) {
+        let (stay, go) = removal_effects(mesh, &mine.id, &member.id);
+        if !stay.is_empty() {
+            question += &format!(
+                " {} came in through it and stay in your mesh.",
+                names(&stay)
+            );
+            if stay.len() == 1 {
+                question = question.replace(" and stay in", " and stays in");
+            }
+        }
+        if !go.is_empty() {
+            question += &format!(" It also takes out {}.", names(&go));
+        }
+    }
+    question
+}
+
 impl GhostexGpuiApp {
-    fn mesh_candidates(&self, c: &Checks, members: &[Value]) -> Vec<Candidate> {
+    fn mesh_candidates(&self, c: &Checks, members: &[&Listed]) -> Vec<Candidate> {
         let mut out: Vec<Candidate> = vec![];
         for computer in computers(c) {
             if self.is_this_computer(&computer.id) {
@@ -53,7 +91,7 @@ impl GhostexGpuiApp {
             else {
                 continue;
             };
-            if members.iter().any(|m| m["serverId"] == json!(server))
+            if members.iter().any(|m| m.member.end.server_id == server)
                 || out.iter().any(|o| o.server == server)
             {
                 continue;
@@ -113,18 +151,24 @@ impl GhostexGpuiApp {
 
     pub(super) fn mesh_card(&self, c: &Checks, cx: &mut Context<Self>) -> AnyElement {
         let panel = &c.mesh;
-        let Some(status) = &panel.status else {
+        let Some(shown) = &panel.shown else {
             return div().into_any_element();
         };
-        let mesh = &status["mesh"];
+        let status = &shown.status;
+        let me = shown.me().map(|m| m.id.as_str()).unwrap_or_default();
+        // This computer first, then by name.
+        let mut members: Vec<&Listed> = shown.mesh.iter().flat_map(|m| m.members()).collect();
+        members.sort_by_key(|m| (m.id != me, m.member.end.name.to_lowercase(), m.id.clone()));
+        let candidates = self.mesh_candidates(c, &members);
         let empty = vec![];
-        let members = mesh["members"].as_array().unwrap_or(&empty);
-        let candidates = self.mesh_candidates(c, members);
-        let wanted = status["wanted"].as_array().unwrap_or(&empty);
         let blocked = status["blocked"].as_array().unwrap_or(&empty);
-        let broken = status["broken"] == true;
+        let broken = status["broken"] == true && status["mesh"].is_null();
         let was_removed = status["wasRemoved"] == true;
-        if mesh.is_null() && candidates.is_empty() && blocked.is_empty() && !broken && !was_removed
+        if status["mesh"].is_null()
+            && candidates.is_empty()
+            && blocked.is_empty()
+            && !broken
+            && !was_removed
         {
             return div().into_any_element();
         }
@@ -167,7 +211,7 @@ impl GhostexGpuiApp {
         }
         if broken {
             return card
-                .child(muted("The saved mesh on this computer can’t be read, so agents can’t use other computers. Start again, then add this computer to your mesh from another one."))
+                .child(muted("The saved mesh on this computer can’t be read, so agents can’t use other computers. Start again, then add this computer to your mesh from another one. Starting again also forgets which computers were removed or turned off here: older links to them work again."))
                 .child(h_flex().child(press(
                     "Start again",
                     Look::Danger,
@@ -191,48 +235,63 @@ impl GhostexGpuiApp {
                     )),
             );
         }
-        let may_change = mesh.is_null()
-            || panel.signer.as_ref().is_some_and(|key| {
-                mesh["signers"]
-                    .as_array()
-                    .is_some_and(|keys| keys.iter().any(|k| k == key))
-            });
-        if !may_change && panel.signer.is_some() {
+        let may_change = shown.may_change();
+        if shown.unreadable {
+            card = card.child(note("The mesh on this computer doesn’t check out, so it isn’t shown and can’t be changed here. Check your mesh in Settings › Devices on another computer.".to_owned()));
+        } else if status["broken"] == true {
+            card = card.child(note("The mesh can’t be saved on this computer, so agents can’t use other computers. Free up space on its disk.".to_owned()));
+        } else if shown.another_mesh() {
+            card = card.child(
+                note("This is a different mesh than the one you used here before. Use it only if you added this computer to it.".to_owned())
+                    .child(h_flex().gap(px(8.)).pt(px(8.)).child(press(
+                        "Use this mesh",
+                        Look::Secondary,
+                        Operation::UseThisMesh,
+                        cx,
+                    ))),
+            );
+        } else if let Some(problem) = shown.key_problem() {
+            card = card.child(muted(format!("Ghostex can’t open its keys on this computer, so it can’t change the mesh here. ({problem})")));
+        } else if !may_change {
             card = card.child(muted("This computer can’t change the mesh. Use Settings › Devices on another computer in it."));
         }
-        let name_of = |id: &Value| {
+        let name_of = |id: &str| {
             members
                 .iter()
-                .find(|m| &m["serverId"] == id)
-                .map(|m| text(m, "name").to_owned())
+                .find(|m| m.id == id)
+                .map(|m| m.member.end.name.clone())
                 .unwrap_or_default()
         };
-        let hub_name = name_of(&mesh["hub"]);
-        let my_name = name_of(&status["serverId"]);
-        let hub_offline = members
-            .iter()
-            .any(|m| m["hub"] == true && m["online"] != true);
-        if hub_offline && may_change && members.len() > 2 {
+        let hub = shown.mesh.as_ref().map_or("", |m| m.hub());
+        let hub_name = name_of(hub);
+        let my_name = name_of(me);
+        let online = |id: &str| id == me || shown.about(id)["online"] == true;
+        if !online(hub) && may_change && members.len() > 2 {
             card = card.child(
                 note(format!("{hub_name} is the mesh hub and is offline. Computers that connect directly carry on."))
                     .child(h_flex().pt(px(8.)).child(press(
                         "Make this computer the hub",
                         Look::Secondary,
-                        Operation::Hub(text(status, "serverId").to_owned()),
+                        Operation::Hub(me.to_owned()),
                         cx,
                     ))),
             );
         }
+        if shown.mesh.as_ref().is_some_and(|m| m.crowded()) {
+            card = card.child(note("There are more computers in your mesh than one person has, so agents are off for all of them. Remove the ones you don’t know.".to_owned()));
+        }
+        let mine_id = me.to_owned();
         for (n, member) in members.iter().enumerate() {
-            let server = text(member, "serverId").to_owned();
-            let name = text(member, "name").to_owned();
-            let me = member["me"] == true;
-            let on = member["access"] == "on";
+            let id = member.id.clone();
+            let name = member.member.end.name.clone();
+            let me = id == mine_id;
+            let about = shown.about(&id);
+            let on = member.access == Access::On;
             let mut tags = vec![];
             if me {
                 tags.push("This computer");
             }
-            if member["hub"] == true && members.len() > 1 {
+            if id == hub && members.len() > 1 {
                 tags.push("Mesh hub");
             }
             let mut row = v_flex()
@@ -265,10 +324,10 @@ impl GhostexGpuiApp {
                                                 .bg(ink.opacity(0.08))
                                         })),
                                 )
-                                .child(muted(state_line(member, &hub_name))),
+                                .child(muted(state_line(about, me, &hub_name))),
                         )
                         .when(may_change, |row| {
-                            let id = server.clone();
+                            let id = id.clone();
                             row.child(
                                 button(
                                     if me { "Leave mesh" } else { "Remove from mesh" },
@@ -285,21 +344,30 @@ impl GhostexGpuiApp {
                             )
                         }),
                 );
-            if panel.removing.as_ref() == Some(&server) {
-                let what = if me {
-                    "Leave the mesh? The other computers cut this one off, and it needs a new approval to come back.".to_owned()
-                } else {
-                    format!(
-                        "Remove {name}? Every computer in the mesh cuts it off, on older agent links too. Computers that are off do it when they wake. Its SSH and saved connections stay: remove those in Saved computers."
-                    )
-                };
-                row = row.child(muted(what)).child(
+            if member.doubled {
+                let by: Vec<_> = member.added_by.iter().map(|id| name_of(id)).collect();
+                let by = by
+                    .iter()
+                    .filter(|n| !n.is_empty())
+                    .cloned()
+                    .collect::<Vec<_>>();
+                row = row.child(note(format!(
+                    "Two computers in your mesh say they are {name}, so agents use neither.{} Remove the one you don’t know.",
+                    if by.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" This one was added by {}.", names(&by))
+                    }
+                )));
+            }
+            if panel.removing.as_ref() == Some(&id) {
+                row = row.child(muted(removal_question(shown, member, me))).child(
                     h_flex()
                         .gap(px(8.))
                         .child(press(
                             if me { "Leave" } else { "Remove" },
                             Look::Danger,
-                            Operation::Remove(server.clone()),
+                            Operation::Remove(id.clone()),
                             cx,
                         ))
                         .child(button("Keep", 9640 + n, Look::Secondary, None).on_click(
@@ -309,8 +377,12 @@ impl GhostexGpuiApp {
                             }),
                         )),
                 );
+            } else if member.off_by_itself && !me {
+                row = row.child(muted(format!(
+                    "Agent access was turned off on {name}. Turn it on there."
+                )));
             } else if may_change {
-                let id = server.clone();
+                let id = id.clone();
                 row = row.child(self.mesh_switch(
                     n,
                     format!("Agent access for {name}"),
@@ -325,30 +397,36 @@ impl GhostexGpuiApp {
                     "Agent access is off"
                 }));
             }
-            if let Some(why) = agents_line(member, &my_name) {
+            if let Some(why) = agents_line(member, about, &my_name) {
                 row = row.child(muted(why));
             }
             card = card.child(row);
         }
         let behind: Vec<_> = members
             .iter()
-            .filter(|m| m["upToDate"] != true)
-            .map(|m| text(m, "name").to_owned())
+            .filter(|m| m.id != mine_id && shown.about(&m.id)["upToDate"] != true)
+            .map(|m| m.member.end.name.clone())
             .collect();
         if !behind.is_empty() && members.len() > 1 {
             card = card.child(muted(format!(
                 "Not heard about the latest change yet: {}. A removed computer can still reach a computer until it hears.",
-                behind.join(", ")
+                names(&behind)
             )));
         }
-        if !members.is_empty() && members.iter().any(|m| m["access"] != "on") {
-            card = card.child(muted("Agents work between two computers when Agent access is on for both. It lets them read, message and start chats there, and gives no files, terminal or screen access."));
+        if members.iter().any(|m| m.access != Access::On) {
+            let older = if members.iter().any(|m| m.access == Access::Unset) {
+                " Links you approved before the mesh keep working until you turn a computer off."
+            } else {
+                ""
+            };
+            card = card.child(muted(format!("Agents work between two computers when Agent access is on for both. It lets them read, message and start chats there, and gives no files, terminal or screen access.{older}")));
         }
 
+        let wanted = shown.wanted();
         for item in wanted {
             let old = candidates
                 .iter()
-                .any(|c| c.old_ghostex && item["serverId"] == json!(c.server));
+                .any(|c| c.old_ghostex && item.server == c.server);
             let when = if old {
                 "joins once you update Ghostex on it."
             } else {
@@ -358,24 +436,23 @@ impl GhostexGpuiApp {
                 h_flex()
                     .gap(px(10.))
                     .items_center()
-                    .child(muted(format!("{} {when}", text(item, "name"))).flex_1())
+                    .child(muted(format!("{} {when}", item.name)).flex_1())
                     .child(press(
                         "Cancel",
                         Look::Quiet,
-                        Operation::Local(json!({"action":"unwant","server":item["serverId"]})),
+                        Operation::Forget(item.server.clone()),
                         cx,
                     )),
             );
         }
         if let Some((new, on)) = &panel.adding {
-            card = card.child(self.mesh_approval(new, *on, mesh, &my_name, &mut press, cx));
+            card = card.child(self.mesh_approval(new, *on, &members, &mut press, cx));
         } else if may_change {
             for (n, new) in candidates
                 .into_iter()
-                .filter(|new| !wanted.iter().any(|w| w["serverId"] == json!(new.server)))
+                .filter(|new| !wanted.iter().any(|w| w.server == new.server))
                 .enumerate()
             {
-                let start_on = status["newComputersOn"] == true;
                 let mut row = h_flex()
                     .id(("mesh-candidate", n))
                     .gap(px(10.))
@@ -398,7 +475,7 @@ impl GhostexGpuiApp {
                         button("Add to mesh", 9700 + n, Look::Primary, None).on_click(cx.listener(
                             move |app, _, _, cx| {
                                 let mesh = &mut app.native_sidebar.checks.mesh;
-                                mesh.adding = Some((new.clone(), start_on));
+                                mesh.adding = Some((new.clone(), NEW_MEMBER_ACCESS_ON));
                                 mesh.notice.clear();
                                 cx.notify();
                             },
@@ -415,10 +492,10 @@ impl GhostexGpuiApp {
                     .gap(px(10.))
                     .items_center()
                     .child(
-                        muted(if item["why"] == "removed" {
-                            format!("{name} was removed. Its agents stay off on every link to this computer.")
-                        } else {
-                            format!("{name}’s saved connection was removed here, so the mesh link between it and this computer is off.")
+                        muted(match item["why"].as_str() {
+                            Some("removed") => format!("{name} was removed. Its agents stay off on every link to this computer."),
+                            Some("off") => format!("Agent access with {name} was off when it or this computer left the mesh, so it stays off on every link."),
+                            _ => format!("{name}’s saved connection was removed here, so the mesh link between it and this computer is off."),
                         })
                         .flex_1(),
                     )
@@ -454,16 +531,16 @@ impl GhostexGpuiApp {
             );
             if open {
                 card = card.child(muted(format!("Mesh hub: {hub_name}. When two computers can’t connect directly, it passes their encrypted traffic on and can’t read it. Pick one that is usually on.")));
-                for member in members.iter().filter(|m| m["hub"] != true) {
+                for member in members.iter().filter(|m| m.id != hub) {
                     card = card.child(
                         h_flex()
                             .gap(px(10.))
                             .items_center()
-                            .child(muted(text(member, "name").to_owned()).flex_1())
+                            .child(muted(member.member.end.name.clone()).flex_1())
                             .child(press(
                                 "Make it the hub",
                                 Look::Secondary,
-                                Operation::Hub(text(member, "serverId").to_owned()),
+                                Operation::Hub(member.id.clone()),
                                 cx,
                             )),
                     );
@@ -478,8 +555,7 @@ impl GhostexGpuiApp {
         &self,
         new: &Candidate,
         on: bool,
-        mesh: &Value,
-        my_name: &str,
+        members: &[&Listed],
         press: &mut impl FnMut(
             &'static str,
             Look,
@@ -488,20 +564,13 @@ impl GhostexGpuiApp {
         ) -> gpui::Stateful<gpui::Div>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut others: Vec<String> = mesh["members"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|m| text(m, "name").to_owned())
-            .collect();
-        if others.is_empty() {
-            others.push(if my_name.is_empty() {
-                "this computer".into()
-            } else {
-                my_name.to_owned()
-            });
-        }
-        let first = mesh.is_null();
+        let first = members.is_empty();
+        let others = if first {
+            "this computer".to_owned()
+        } else {
+            let all: Vec<_> = members.iter().map(|m| m.member.end.name.clone()).collect();
+            names(&all)
+        };
         v_flex()
             .id("mesh-approval")
             .gap(px(10.))
@@ -518,8 +587,7 @@ impl GhostexGpuiApp {
                     ))),
             )
             .child(muted(format!(
-                "This is the only approval. It gets a link of its own with {}, and with every computer you add later.",
-                others.join(", ")
+                "This is the only approval. It gets a link of its own with {others}, and with every computer you add later."
             )))
             .when(new.target.is_none(), |card| {
                 card.child(muted("It isn’t connected now, so it joins the next time it connects."))

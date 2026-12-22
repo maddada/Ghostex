@@ -61,7 +61,7 @@ fn sign_click(key: &EcdsaKeyPair, status: &Value, click: &Value) -> Result<Value
             .map_or("", |m| &m.id);
         let records = match op {
             "add" => mesh.add(me, member(&click["ready"]), on, now),
-            "remove" => mesh.remove(me, server, now),
+            "remove" => mesh.remove(me, who, now),
             "access" => mesh.switch(me, who, on, now).map(|r| vec![r]),
             "hub" => mesh.use_hub(me, who, now).map(|r| vec![r]),
             _ => panic!("unknown click {op}"),
@@ -125,7 +125,6 @@ async fn only_the_owner_session_with_the_computers_token_reaches_the_mesh() {
         post_with_owner_header(&state, mesh::ENDPOINT, &state.auth_token, Some(&door), ask).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["result"]["mesh"], Value::Null);
-    assert_eq!(body["result"]["newComputersOn"], false);
 }
 
 #[tokio::test]

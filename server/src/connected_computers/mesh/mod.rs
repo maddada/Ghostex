@@ -42,11 +42,6 @@ use std::{
 
 pub(crate) const ENDPOINT: &str = "/api/computerMesh";
 
-/// CDXC:RemotePairing 2026-12-22 DECISION:
-/// W731's brief asks for Agent access off by default; the user's earlier answer (Q2200, 21 Dec)
-/// was on. Off until the user settles it on the W731 page; this is the one place to change.
-pub(super) const NEW_MEMBER_ACCESS_ON: bool = false;
-
 pub(super) type Id = [u8; 32];
 
 /// Why this computer's agents and another's don't reach each other over the mesh.

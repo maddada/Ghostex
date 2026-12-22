@@ -1,16 +1,27 @@
-//! The mesh on the Devices page: what gxserver says about it, and the owner's changes.
+//! The mesh on the Devices page: what this app read and checked itself, and the owner's changes.
 //!
 //! CDXC:RemotePairing 2026-12-22 DECISION:
 //! User (W769, W731): a computer is added to the mesh, not connected to each other computer: one
 //! approval on one computer, and it reaches every other one. Nothing joins until it is clicked.
-//! gxserver writes each new list, this app checks that it says what was clicked and signs it.
+//!
+//! CDXC:RemotePairing 2026-12-22 WHY:
+//! The app opens the records gxserver holds and checks them itself, shows only that, and writes
+//! and signs the one record a click means. gxserver only adds how each computer is doing. The
+//! first version had gxserver write the change and keep the waiting computers; its review showed
+//! that a program that took over gxserver could then get its own computer approved.
 use super::*;
 use crate::app::{
     gx_store::gx_rpc_with_timeout,
     model::GpuiRemoteGxserverRequestTarget,
-    owner_security::mesh_sign::{MeshText, mesh_signer, sign_mesh_text},
+    owner_security::mesh_sign::{MeshNote, MeshSigner, Wanted, change_mesh_note, mesh_note},
 };
-use std::time::Duration;
+use ghostex_pair_route::mesh::{
+    Access, Bundle, Listed, Member, MemberId, Mesh, NEW_MEMBER_ACCESS_ON, Record,
+};
+use std::{
+    sync::{Arc, LazyLock},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 type Target = Option<GpuiRemoteGxserverRequestTarget>;
 
@@ -18,13 +29,12 @@ type Target = Option<GpuiRemoteGxserverRequestTarget>;
 pub(super) struct Panel {
     pub(super) busy: bool,
     polling: bool,
-    pub(super) status: Option<Value>,
-    pub(super) signer: Option<String>,
+    pub(super) shown: Option<Shown>,
     pub(super) notice: String,
     /// The computer whose approval card is open, and its Agent access switch there.
     pub(super) adding: Option<(Candidate, bool)>,
     /// The member whose Remove was clicked once.
-    pub(super) removing: Option<String>,
+    pub(super) removing: Option<MemberId>,
     pub(super) advanced: bool,
 }
 
@@ -40,11 +50,156 @@ pub(super) struct Candidate {
 #[derive(Clone)]
 pub(super) enum Operation {
     Add(Candidate, bool),
-    Remove(String),
-    Access(String, bool),
-    Hub(String),
-    /// A step only this computer's gxserver takes: no signature.
+    /// A computer that was to join when it connects doesn't have to any more.
+    Forget(String),
+    Remove(MemberId),
+    Access(MemberId, bool),
+    Hub(MemberId),
+    /// This computer is in another mesh than the one this app knew: the user says it is theirs.
+    UseThisMesh,
+    /// A step only this computer's gxserver takes: nothing is signed.
     Local(Value),
+}
+
+/// This app's own side: its key and what it remembers.
+#[derive(Clone)]
+struct Own {
+    key: String,
+    note: MeshNote,
+}
+
+/// What the card draws.
+#[derive(Clone)]
+pub(super) struct Shown {
+    pub(super) status: Value,
+    /// Every record in it was checked here.
+    pub(super) mesh: Option<Arc<Mesh>>,
+    /// gxserver has a mesh whose records don't check out.
+    pub(super) unreadable: bool,
+    own: Result<Own, String>,
+}
+
+impl Shown {
+    fn new(status: Value, own: Result<Own, String>) -> Self {
+        let records = &status["mesh"]["records"];
+        let mesh = (!records.is_null()).then(|| {
+            let bundle: Bundle = serde_json::from_value(records.clone()).ok()?;
+            Mesh::open(&bundle).ok().map(Arc::new)
+        });
+        Self {
+            unreadable: matches!(mesh, Some(None)),
+            mesh: mesh.flatten(),
+            status,
+            own,
+        }
+    }
+
+    pub(super) fn server(&self) -> &str {
+        text(&self.status, "serverId")
+    }
+
+    /// This computer in the mesh.
+    pub(super) fn me(&self) -> Option<&Listed> {
+        let me = self
+            .mesh
+            .as_ref()?
+            .member(self.status["mesh"]["me"].as_str()?)?;
+        (me.member.end.server_id == self.server()).then_some(me)
+    }
+
+    /// The mesh is another one than this app started or changed before.
+    pub(super) fn another_mesh(&self) -> bool {
+        let known = self
+            .own
+            .as_ref()
+            .ok()
+            .and_then(|own| own.note.mesh.as_ref());
+        self.mesh
+            .as_ref()
+            .zip(known)
+            .is_some_and(|(mesh, known)| mesh.id() != known)
+    }
+
+    /// The place this app signs for, when it may change the mesh.
+    fn signer(&self) -> Option<&str> {
+        let own = self.own.as_ref().ok()?;
+        let mesh = self.mesh.as_ref().filter(|_| !self.another_mesh())?;
+        mesh.signer(self.server(), &own.key)
+    }
+
+    pub(super) fn may_change(&self) -> bool {
+        !self.unreadable
+            && match self.mesh {
+                Some(_) => self.signer().is_some(),
+                None => self.own.is_ok(),
+            }
+    }
+
+    pub(super) fn key_problem(&self) -> Option<&str> {
+        self.own.as_ref().err().map(String::as_str)
+    }
+
+    pub(super) fn wanted(&self) -> &[Wanted] {
+        self.own.as_ref().map_or(&[], |own| &own.note.wanted)
+    }
+
+    /// What gxserver knows about how a computer is doing.
+    pub(super) fn about(&self, id: &str) -> &Value {
+        &self.status["mesh"]["members"][id]
+    }
+}
+
+const CHANGED: &str = "The mesh changed while you were deciding. Check it and try again.";
+const NOT_FROM_HERE: &str =
+    "This computer can’t change the mesh. Use Settings › Devices on another computer in it.";
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
+/// The records for one click on what the user saw, and nothing else.
+fn records_for(mesh: &Mesh, me: &str, op: &Operation) -> Result<Vec<Record>, String> {
+    let now = now_ms();
+    match op {
+        Operation::Remove(who) => mesh.remove(me, who, now),
+        Operation::Access(who, on) => mesh.switch(me, who, *on, now).map(|r| vec![r]),
+        Operation::Hub(who) => mesh.use_hub(me, who, now).map(|r| vec![r]),
+        _ => return Err(CHANGED.into()),
+    }
+    .map_err(|error| error.to_string())
+}
+
+/// What else a removal does: the computers `gone` added that stay, and those that go with it.
+pub(super) fn removal_effects(mesh: &Mesh, me: &str, gone: &str) -> (Vec<String>, Vec<String>) {
+    let mut after = mesh.clone();
+    let Ok(()) = mesh
+        .remove(me, gone, now_ms())
+        .and_then(|records| after.preview(&records))
+    else {
+        return Default::default();
+    };
+    let name = |m: &Listed| m.member.end.name.clone();
+    let others = || mesh.members().iter().filter(|m| m.id != gone);
+    (
+        others()
+            .filter(|m| m.added_by.contains(gone) && after.member(&m.id).is_some())
+            .map(name)
+            .collect(),
+        others()
+            .filter(|m| after.member(&m.id).is_none())
+            .map(name)
+            .collect(),
+    )
+}
+
+/// How often `server` was removed, as far as this copy knows.
+fn times_removed(mesh: Option<&Mesh>, server: &str) -> usize {
+    mesh.into_iter()
+        .flat_map(Mesh::removed)
+        .filter(|(_, member)| member.end.server_id == server)
+        .count()
 }
 
 /// Whether an answer means that computer's gxserver is from before the mesh.
@@ -74,280 +229,264 @@ async fn status(background: bool) -> Result<Value, String> {
     .await
 }
 
-/// What the user clicked, as the next list has to show it.
-enum Click<'a> {
-    Start {
-        end: &'a Value,
-        signer: &'a str,
-    },
-    Add {
-        end: &'a Value,
-        owner_key: &'a Value,
-        on: bool,
-    },
-    Remove {
-        server: &'a str,
-    },
-    Access {
-        server: &'a str,
-        on: bool,
-    },
-    Hub {
-        server: &'a str,
-    },
+fn read_own() -> Result<Own, String> {
+    Ok(Own {
+        key: MeshSigner::load()?.public(),
+        note: mesh_note()?,
+    })
 }
 
-const CHANGED: &str = "The mesh changed while you were deciding. Check it and try again.";
-
-/// Refuses to sign a list that says anything but `click` applied to the list the user saw.
-fn check_draft(shown: &Value, draft: &Value, click: &Click) -> Result<(), String> {
-    let refuse = || CHANGED.to_owned();
-    let read = |key: &str| -> Result<Option<Value>, String> {
-        match &draft[key] {
-            Value::Null => Ok(None),
-            Value::String(body) => serde_json::from_str(body).map(Some).map_err(|_| refuse()),
-            _ => Err(refuse()),
-        }
-    };
-    let list = read("list")?;
-    let removal = read("removal")?;
-    let id = |m: &Value| m["end"]["serverId"].clone();
-    let members = |list: &Value| list["members"].as_array().cloned().unwrap_or_default();
-    let before = members(shown);
-    let find = |server: &str| before.iter().find(|m| id(m) == server).cloned();
-
-    // The computer a removal cuts off is the one clicked, or the old identity of one added again.
-    let gone = match click {
-        Click::Remove { server } => Some(find(server).ok_or_else(refuse)?),
-        Click::Add { end, .. } => end["serverId"].as_str().and_then(find),
-        _ => None,
-    };
-    match (&gone, &removal) {
-        (None, None) => {}
-        (Some(gone), Some(removal))
-            if removal["end"] == gone["end"] && removal["mesh"] == shown["mesh"] => {}
-        _ => return Err(refuse()),
-    }
-    let Some(list) = list else {
-        // Only the last computer leaves without a list.
-        return match click {
-            Click::Remove { .. } if before.len() == 1 => Ok(()),
-            _ => Err(refuse()),
-        };
-    };
-    let after = members(&list);
-    if let Click::Start { end, signer } = click {
-        let [first] = after.as_slice() else {
-            return Err(refuse());
-        };
-        let fine = &first["end"] == *end
-            && first["ownerKey"] == *signer
-            && list["epoch"] == 1
-            && list["hub"] == end["serverId"];
-        return if fine { Ok(()) } else { Err(refuse()) };
-    }
-    let mut expected: Vec<Value> = before
-        .into_iter()
-        .filter(|m| gone.as_ref().is_none_or(|g| id(g) != id(m)))
-        .collect();
-    let mut hub = shown["hub"].clone();
-    match click {
-        Click::Start { .. } => {}
-        Click::Add { end, owner_key, on } => {
-            let Some(added) = after.last() else {
-                return Err(refuse());
-            };
-            if &added["end"] != *end
-                || &added["ownerKey"] != *owner_key
-                || (added["access"]["on"] == true) != *on
-            {
-                return Err(refuse());
-            }
-            expected.push(added.clone());
-        }
-        Click::Remove { server } => {
-            if hub == *server {
-                hub = list["hub"].clone();
-            }
-        }
-        Click::Access { server, on } => {
-            let changed = after.iter().find(|m| id(m) == *server).ok_or_else(refuse)?;
-            if changed["access"]["on"] != *on {
-                return Err(refuse());
-            }
-            for member in expected.iter_mut().filter(|m| id(m) == *server) {
-                member["access"] = changed["access"].clone();
-            }
-        }
-        Click::Hub { server } => hub = json!(server),
-    }
-    let next_epoch = shown["epoch"].as_u64().unwrap_or(u64::MAX - 1) + 1;
-    // Removing and adding again in one step counts twice.
-    let steps = list["epoch"].as_u64().unwrap_or(0).checked_sub(next_epoch);
-    let fine = after == expected
-        && list["mesh"] == shown["mesh"]
-        && list["hub"] == hub
-        && matches!(steps, Some(0 | 1));
-    if fine { Ok(()) } else { Err(refuse()) }
+/// Reads and checks the mesh. The key store may ask the OS, so off the main thread.
+async fn look(executor: &gpui::BackgroundExecutor, background: bool) -> Result<Shown, String> {
+    let status = status(background).await?;
+    Ok(executor
+        .spawn(async move { Shown::new(status, read_own()) })
+        .await)
 }
 
-/// Signs a checked draft. The key store may ask the OS, so off the main thread.
-async fn sign(executor: &gpui::BackgroundExecutor, draft: Value) -> Result<Value, String> {
-    executor
-        .spawn(async move {
-            let part = |kind, key: &str| -> Result<Vec<Value>, String> {
-                draft[key]
-                    .as_str()
-                    .map(|body| sign_mesh_text(kind, body))
-                    .transpose()
-                    .map(|signed| signed.into_iter().collect())
-            };
-            Ok(json!({
-                "log":part(MeshText::List, "list")?,
-                "removals":part(MeshText::Removal, "removal")?,
-            }))
-        })
-        .await
-}
-
-struct Owner {
-    server: String,
-    signer: String,
+/// One change, from what the user saw to every computer it concerns.
+struct Change {
+    shown: Shown,
+    signer: MeshSigner,
     executor: gpui::BackgroundExecutor,
     background: bool,
 }
 
-impl Owner {
+impl Change {
+    async fn new(
+        shown: Shown,
+        executor: &gpui::BackgroundExecutor,
+        background: bool,
+    ) -> Result<Self, String> {
+        if shown.unreadable {
+            return Err(NOT_FROM_HERE.into());
+        }
+        let signer = executor.spawn(async { MeshSigner::load() }).await?;
+        Ok(Self {
+            shown,
+            signer,
+            executor: executor.clone(),
+            background,
+        })
+    }
+
+    async fn note(
+        &self,
+        change: impl FnOnce(&mut MeshNote) + Send + 'static,
+    ) -> Result<MeshNote, String> {
+        self.executor
+            .spawn(async move { change_mesh_note(change) })
+            .await
+    }
+
     async fn local(&self, mut params: Value) -> Result<Value, String> {
-        params["expected"] = json!(self.server);
+        params["expected"] = json!(self.shown.server());
         params["background"] = json!(self.background);
         call(None, "this computer", params).await
     }
 
-    /// Has gxserver write the list for `click`, checks it against `shown` and signs it.
-    async fn signed(
-        &self,
-        shown: &Value,
-        mut ask: Value,
-        click: Click<'_>,
-    ) -> Result<Value, String> {
-        ask["action"] = json!("draft");
-        ask["signer"] = json!(self.signer);
-        let draft = self.local(ask).await?;
-        check_draft(shown, &draft, &click)?;
-        sign(&self.executor, draft).await
+    /// The mesh as shown and this computer's place in it. The user's first change here settles
+    /// which mesh is theirs; nothing in the background may.
+    async fn mine(&self) -> Result<(Arc<Mesh>, MemberId), String> {
+        let mesh = self.shown.mesh.clone().ok_or(NOT_FROM_HERE)?;
+        let me = self.shown.signer().ok_or(NOT_FROM_HERE)?.to_owned();
+        let id = mesh.id().to_owned();
+        let note = if self.background {
+            self.note(|_| {}).await?
+        } else {
+            let id = id.clone();
+            self.note(move |note| {
+                note.mesh.get_or_insert(id);
+            })
+            .await?
+        };
+        if note.mesh != Some(id) {
+            return Err(CHANGED.into());
+        }
+        Ok((mesh, me))
     }
 
-    async fn apply(&self, shown: &Value, ask: Value, click: Click<'_>) -> Result<Value, String> {
-        let bundle = self.signed(shown, ask, click).await?;
+    /// Signs `records` and has gxserver take them. Returns the mesh with them in it.
+    async fn apply(&self, mesh: &Mesh, records: &[Record]) -> Result<Mesh, String> {
+        let bundle = self.signer.sign(records)?;
+        let mut after = mesh.clone();
+        after.merge(&bundle);
+        if !bundle.records.iter().all(|record| after.holds(record)) {
+            return Err(CHANGED.into());
+        }
         self.local(json!({"action":"apply","bundle":bundle}))
             .await?;
-        Ok(bundle)
+        Ok(after)
     }
 
-    async fn start(&self, on: bool) -> Result<Value, String> {
-        let ready = self.local(json!({"action":"prepare"})).await?;
-        let bundle = self
-            .signed(
-                &Value::Null,
-                json!({"op":"start","on":on}),
-                Click::Start {
-                    end: &ready["end"],
-                    signer: &self.signer,
-                },
-            )
+    /// A new mesh with this computer in it.
+    async fn start(&self, on: bool) -> Result<(Arc<Mesh>, MemberId), String> {
+        let key = self.signer.public();
+        let ready = self
+            .local(json!({"action":"prepare","ownerKey":key}))
             .await?;
+        let member = member_from(&ready, self.shown.server())?;
+        if member.owner_key != Some(key) {
+            return Err(CHANGED.into());
+        }
+        let me = member.id();
+        let access = if on { Access::On } else { Access::Unset };
+        let bundle = self.signer.sign(&[Mesh::start(member, access)])?;
+        let mesh = Mesh::open(&bundle).map_err(|error| error.to_string())?;
+        let (id, background) = (mesh.id().to_owned(), self.background);
+        // The app knows the mesh as its own before anyone else hears of it.
+        let note = self
+            .note(move |note| {
+                if !background || note.mesh.is_none() {
+                    note.mesh = Some(id);
+                }
+            })
+            .await?;
+        if note.mesh.as_deref() != Some(mesh.id()) {
+            return Err(CHANGED.into());
+        }
         self.local(json!({"action":"join","bundle":bundle,"nonce":ready["nonce"]}))
             .await?;
-        status(self.background).await
+        Ok((Arc::new(mesh), me))
     }
 
-    async fn add(&self, shown: &Value, new: &Candidate, on: bool) -> Result<String, String> {
+    async fn add(&self, new: &Candidate, on: bool) -> Result<String, String> {
         let there = async |mut params: Value| {
             params["expected"] = json!(new.server);
             params["background"] = json!(self.background);
             call(new.target.clone(), &new.name, params).await
         };
+        let server = new.server.clone();
+        let settled = async || {
+            self.note(move |note| note.wanted.retain(|w| w.server != server))
+                .await
+                .map(drop)
+        };
         // Ask the new computer first: nothing here changes when it can't join.
         let ready = there(json!({"action":"prepare"})).await?;
-        if ready["end"]["serverId"] != json!(new.server) {
-            return Err("That computer answered as a different one. Check it in Devices.".into());
+        let member = member_from(&ready, &new.server)?;
+        let known: Vec<&Listed> = self
+            .shown
+            .mesh
+            .iter()
+            .flat_map(|mesh| mesh.members())
+            .filter(|m| m.member.end.server_id == new.server)
+            .collect();
+        // It says so itself; believing it signs nothing.
+        if let Some(theirs) = ready["mesh"].as_str() {
+            if self.shown.mesh.as_ref().is_none_or(|m| m.id() != theirs) {
+                return Err(format!(
+                    "{} is already in a mesh. Open Settings › Devices on it and add this computer there, or remove it from that mesh first.",
+                    new.name
+                ));
+            }
+            if !known.is_empty() {
+                settled().await?;
+                return Ok(format!("{} is in your mesh.", new.name));
+            }
         }
-        let mine = &shown["mesh"]["id"];
-        if ready["mesh"].is_string() && &ready["mesh"] != mine {
-            return Err(format!(
-                "{} is already in a mesh. Open Settings › Devices on it and add this computer there, or remove it from that mesh first.",
-                new.name
-            ));
-        }
-        let started;
-        let shown = if shown["mesh"].is_null() {
-            started = self.start(on).await?;
-            &started
+        // One that lost its place (a reset) gets a new one and keeps its switch.
+        let on = if known.is_empty() {
+            on
         } else {
-            shown
+            known.iter().all(|m| m.access == Access::On)
         };
-        let bundle = self
-            .apply(
-                &shown["mesh"]["list"],
-                json!({"op":"add","end":ready["end"],"ownerKey":ready["ownerKey"],"on":on}),
-                Click::Add {
-                    end: &ready["end"],
-                    owner_key: &ready["ownerKey"],
-                    on,
-                },
-            )
-            .await?;
-        there(json!({"action":"join","bundle":bundle,"nonce":ready["nonce"]}))
+        let (mesh, me) = match self.shown.mesh {
+            Some(_) => self.mine().await?,
+            None => self.start(on).await?,
+        };
+        let records = mesh
+            .add(&me, member, on, now_ms())
+            .map_err(|error| error.to_string())?;
+        let after = self.apply(&mesh, &records).await?;
+        there(json!({"action":"join","bundle":after.bundle(),"nonce":ready["nonce"]}))
             .await
             .map_err(|error| {
                 format!("{} is on the list but hasn’t joined yet. Remove it and add it again. ({error})", new.name)
             })?;
+        settled().await?;
         Ok(format!(
             "{} is in your mesh. It reaches the others as soon as they are online.",
             new.name
         ))
     }
+
+    /// Remembers to add `new` when it connects.
+    async fn want(&self, new: &Candidate, on: bool) -> Result<String, String> {
+        if self.shown.mesh.is_some() {
+            self.mine().await?;
+        }
+        let want = Wanted {
+            server: new.server.clone(),
+            name: new.name.chars().take(80).collect(),
+            on,
+            removed: times_removed(self.shown.mesh.as_deref(), &new.server),
+        };
+        self.note(move |note| {
+            note.wanted.retain(|w| w.server != want.server);
+            note.wanted.push(want);
+        })
+        .await?;
+        Ok(format!("{} joins your mesh when it connects.", new.name))
+    }
+
+    async fn run(&self, op: Operation) -> Result<String, String> {
+        match &op {
+            Operation::Local(_) => return Err(CHANGED.into()),
+            Operation::Add(new, on) if new.target.is_none() => return self.want(new, *on).await,
+            Operation::Add(new, on) => return self.add(new, *on).await,
+            Operation::Forget(server) => {
+                let server = server.clone();
+                self.note(move |note| note.wanted.retain(|w| w.server != server))
+                    .await?;
+            }
+            Operation::UseThisMesh => {
+                let id = self.shown.mesh.as_ref().map(|mesh| mesh.id().to_owned());
+                // What was wished for the other mesh isn't wished for this one.
+                self.note(move |note| {
+                    *note = MeshNote {
+                        mesh: id,
+                        ..MeshNote::default()
+                    }
+                })
+                .await?;
+            }
+            Operation::Remove(who) => {
+                let (mesh, me) = self.mine().await?;
+                let server = mesh
+                    .member(who)
+                    .map(|m| m.member.end.server_id.clone())
+                    .ok_or(CHANGED)?;
+                self.apply(&mesh, &records_for(&mesh, &me, &op)?).await?;
+                let left = who == &me;
+                self.note(move |note| {
+                    if left {
+                        *note = MeshNote::default();
+                    } else {
+                        note.wanted.retain(|w| w.server != server);
+                    }
+                })
+                .await?;
+            }
+            Operation::Access(..) | Operation::Hub(_) => {
+                let (mesh, me) = self.mine().await?;
+                self.apply(&mesh, &records_for(&mesh, &me, &op)?).await?;
+            }
+        }
+        Ok(String::new())
+    }
 }
 
-async fn run(op: Operation, shown: Value, owner: Owner) -> Result<String, String> {
-    let list = &shown["mesh"]["list"];
-    match op {
-        Operation::Local(params) => {
-            owner.local(params).await?;
-            Ok(String::new())
-        }
-        Operation::Add(new, on) if new.target.is_none() => {
-            owner
-                .local(json!({"action":"want","server":new.server,"name":new.name,"on":on}))
-                .await?;
-            Ok(format!("{} joins your mesh when it connects.", new.name))
-        }
-        Operation::Add(new, on) => owner.add(&shown, &new, on).await,
-        Operation::Remove(server) => {
-            let ask = json!({"op":"remove","server":server});
-            owner
-                .apply(list, ask, Click::Remove { server: &server })
-                .await?;
-            Ok(String::new())
-        }
-        Operation::Access(server, on) => {
-            let ask = json!({"op":"access","server":server,"on":on});
-            let click = Click::Access {
-                server: &server,
-                on,
-            };
-            owner.apply(list, ask, click).await?;
-            Ok(String::new())
-        }
-        Operation::Hub(server) => {
-            let ask = json!({"op":"hub","server":server});
-            owner
-                .apply(list, ask, Click::Hub { server: &server })
-                .await?;
-            Ok(String::new())
-        }
+/// A computer's answer to "prepare", as the member it becomes.
+fn member_from(ready: &Value, server: &str) -> Result<Member, String> {
+    let member = Member {
+        end: serde_json::from_value(ready["end"].clone()).map_err(|_| CHANGED.to_owned())?,
+        owner_key: ready["ownerKey"].as_str().map(str::to_owned),
+    };
+    if member.end.server_id != server {
+        return Err("That computer answered as a different one. Check it in Devices.".into());
     }
+    Ok(member)
 }
 
 impl GhostexGpuiApp {
@@ -358,17 +497,28 @@ impl GhostexGpuiApp {
         }
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let signer = executor.spawn(async { mesh_signer().ok() }).await;
-            let _ = this.update(cx, |app, _| app.native_sidebar.checks.mesh.signer = signer);
+            // The app's own side changes only with its actions, which read it again themselves.
+            let mut own = executor.spawn(async { read_own() }).await;
             loop {
                 let answer = status(true).await;
+                let known = this.update(cx, |app, _| app.native_sidebar.checks.mesh.shown.clone());
+                let known = known.ok().flatten();
+                if let Some(known) = &known {
+                    own = known.own.clone();
+                }
+                let fresh = match answer {
+                    Ok(answer) if known.is_none_or(|known| known.status != answer) => {
+                        let own = own.clone();
+                        Some(executor.spawn(async move { Shown::new(answer, own) }).await)
+                    }
+                    _ => None,
+                };
                 let open = this.update(cx, |app, cx| {
                     let checks = &mut app.native_sidebar.checks;
                     if !checks.mesh.busy
-                        && let Ok(answer) = answer
-                        && checks.mesh.status.as_ref() != Some(&answer)
+                        && let Some(fresh) = fresh
                     {
-                        checks.mesh.status = Some(answer);
+                        checks.mesh.shown = Some(fresh);
                         cx.notify();
                     }
                     if !checks.open {
@@ -391,26 +541,26 @@ impl GhostexGpuiApp {
             return;
         }
         panel.notice.clear();
-        let shown = panel.status.clone();
+        let shown = panel.shown.clone();
         let executor = cx.background_executor().clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = async {
                 let shown = match shown {
                     Some(shown) => shown,
-                    None => status(false).await?,
+                    None => look(&executor, false).await?,
                 };
-                let signer = executor.spawn(async { mesh_signer() }).await?;
-                let owner = Owner {
-                    server: text(&shown, "serverId").to_owned(),
-                    signer,
-                    executor: executor.clone(),
-                    background: false,
-                };
-                run(op, shown, owner).await
+                if let Operation::Local(mut params) = op {
+                    // Needs no key, so it also works when the key store doesn't.
+                    params["expected"] = json!(shown.server());
+                    return call(None, "this computer", params)
+                        .await
+                        .map(|_| String::new());
+                }
+                Change::new(shown, &executor, false).await?.run(op).await
             }
             .await;
-            let answer = status(false).await;
+            let answer = look(&executor, false).await;
             let _ = this.update(cx, |app, cx| {
                 let panel = &mut app.native_sidebar.checks.mesh;
                 panel.busy = false;
@@ -423,7 +573,7 @@ impl GhostexGpuiApp {
                     Err(error) => panel.notice = error,
                 }
                 if let Ok(answer) = answer {
-                    panel.status = Some(answer);
+                    panel.shown = Some(answer);
                 }
                 cx.notify();
             });
@@ -436,36 +586,36 @@ impl GhostexGpuiApp {
         targets: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
         cx: &mut Context<Self>,
     ) {
+        static ONE_AT_A_TIME: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let Ok(first) = status(true).await else {
-                return;
-            };
-            let wanted = first["wanted"].as_array().cloned().unwrap_or_default();
-            for item in wanted {
-                let Some((server, target)) = targets
-                    .iter()
-                    .find(|(id, _)| item["serverId"] == json!(id))
-                    .cloned()
+            let _one = ONE_AT_A_TIME.lock().await;
+            let note = executor.spawn(async { mesh_note() }).await;
+            let mut touched = false;
+            for want in note.map(|note| note.wanted).unwrap_or_default() {
+                let Some((server, target)) =
+                    targets.iter().find(|(id, _)| *id == want.server).cloned()
                 else {
                     continue;
                 };
                 let new = Candidate {
                     server,
-                    name: text(&item, "name").to_owned(),
+                    name: want.name.clone(),
                     target: Some(target),
                     old_ghostex: false,
                 };
-                let done: Result<String, String> = async {
-                    let shown = status(true).await?;
-                    let signer = executor.spawn(async { mesh_signer() }).await?;
-                    let owner = Owner {
-                        server: text(&shown, "serverId").to_owned(),
-                        signer,
-                        executor: executor.clone(),
-                        background: true,
-                    };
-                    owner.add(&shown, &new, item["on"] == true).await
+                touched = true;
+                let done: Result<(), String> = async {
+                    let shown = look(&executor, true).await?;
+                    let change = Change::new(shown, &executor, true).await?;
+                    // Removed since: the later click counts.
+                    if times_removed(change.shown.mesh.as_deref(), &want.server) > want.removed {
+                        return change
+                            .note(move |note| note.wanted.retain(|w| w != &want))
+                            .await
+                            .map(drop);
+                    }
+                    change.add(&new, want.on).await.map(drop)
                 }
                 .await;
                 // It stays wanted when it fails, and the page says why.
@@ -476,10 +626,13 @@ impl GhostexGpuiApp {
                     });
                 }
             }
-            let answer = status(true).await;
+            if !touched {
+                return;
+            }
+            let answer = look(&executor, true).await;
             let _ = this.update(cx, |app, cx| {
                 if let Ok(answer) = answer {
-                    app.native_sidebar.checks.mesh.status = Some(answer);
+                    app.native_sidebar.checks.mesh.shown = Some(answer);
                     cx.notify();
                 }
             });
@@ -505,16 +658,23 @@ impl GhostexGpuiApp {
                     .ok()
                     .flatten();
                 if let Some((server, target)) = found {
-                    let Ok(shown) = status(false).await else {
-                        return;
+                    let executor = cx.background_executor().clone();
+                    let new = Candidate {
+                        server: server.clone(),
+                        name,
+                        target: None,
+                        old_ghostex: false,
                     };
-                    let want = json!({"action":"want","expected":shown["serverId"],
-                        "server":server,"name":name,"on":shown["newComputersOn"]});
-                    if call(None, "this computer", want).await.is_ok() {
-                        let _ = this.update(cx, |_, cx| {
-                            Self::finish_wanted_joins(vec![(server, target)], cx)
-                        });
+                    let wanted: Result<String, String> = async {
+                        let shown = look(&executor, false).await?;
+                        let change = Change::new(shown, &executor, false).await?;
+                        change.want(&new, NEW_MEMBER_ACCESS_ON).await
                     }
+                    .await;
+                    let _ = this.update(cx, |app, cx| match wanted {
+                        Ok(_) => Self::finish_wanted_joins(vec![(server, target)], cx),
+                        Err(error) => app.native_sidebar.checks.mesh.notice = error,
+                    });
                     return;
                 }
                 cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -525,98 +685,4 @@ impl GhostexGpuiApp {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn member(n: u8, on: bool) -> Value {
-        json!({"end":{"serverId":format!("S{n}"),"name":format!("C{n}"),"certificate":[n]},
-            "ownerKey":format!("k{n}"),"access":{"turn":on as u8,"on":on}})
-    }
-    fn list(epoch: u64, hub: &str, members: Vec<Value>) -> Value {
-        json!({"mesh":[1],"epoch":epoch,"hub":hub,"members":members})
-    }
-    fn draft(list: &Value, removal: Option<Value>) -> Value {
-        json!({"list":list.to_string(),"removal":removal.map(|r| r.to_string())})
-    }
-
-    #[test]
-    fn it_signs_only_the_change_that_was_clicked() {
-        let shown = list(4, "S1", vec![member(1, true), member(2, false)]);
-        let new = member(3, false);
-        let click = || Click::Add {
-            end: &new["end"],
-            owner_key: &new["ownerKey"],
-            on: false,
-        };
-        let good = list(
-            5,
-            "S1",
-            vec![member(1, true), member(2, false), new.clone()],
-        );
-        assert!(check_draft(&shown, &draft(&good, None), &click()).is_ok());
-        // Another computer slipped in, a switch flipped, the hub moved, a removal on the side,
-        // a different mesh, or access on for the new one.
-        let extra = list(
-            5,
-            "S1",
-            vec![
-                member(1, true),
-                member(2, false),
-                member(9, true),
-                new.clone(),
-            ],
-        );
-        let flipped = list(5, "S1", vec![member(1, true), member(2, true), new.clone()]);
-        let moved = list(
-            5,
-            "S2",
-            vec![member(1, true), member(2, false), new.clone()],
-        );
-        let mut other = good.clone();
-        other["mesh"] = json!([2]);
-        let opened = list(
-            5,
-            "S1",
-            vec![member(1, true), member(2, false), member(3, true)],
-        );
-        for bad in [&extra, &flipped, &moved, &other, &opened] {
-            assert!(
-                check_draft(&shown, &draft(bad, None), &click()).is_err(),
-                "{bad}"
-            );
-        }
-        let removal = json!({"mesh":[1],"end":member(2, false)["end"],"seen":[]});
-        assert!(check_draft(&shown, &draft(&good, Some(removal)), &click()).is_err());
-    }
-
-    #[test]
-    fn a_removal_names_the_clicked_computer_and_nothing_else_changes() {
-        let shown = list(
-            4,
-            "S2",
-            vec![member(1, true), member(2, true), member(3, true)],
-        );
-        let click = Click::Remove { server: "S2" };
-        let after = list(5, "S1", vec![member(1, true), member(3, true)]);
-        let gone = |n| json!({"mesh":[1],"end":member(n, true)["end"],"seen":[]});
-        assert!(check_draft(&shown, &draft(&after, Some(gone(2))), &click).is_ok());
-        assert!(check_draft(&shown, &draft(&after, Some(gone(3))), &click).is_err());
-        assert!(check_draft(&shown, &draft(&after, None), &click).is_err());
-        let both = list(5, "S1", vec![member(1, true)]);
-        assert!(check_draft(&shown, &draft(&both, Some(gone(2))), &click).is_err());
-    }
-
-    #[test]
-    fn a_switch_changes_one_computer() {
-        let shown = list(4, "S1", vec![member(1, true), member(2, false)]);
-        let click = Click::Access {
-            server: "S2",
-            on: true,
-        };
-        let good = list(5, "S1", vec![member(1, true), member(2, true)]);
-        let bad = list(5, "S1", vec![member(1, false), member(2, true)]);
-        assert!(check_draft(&shown, &draft(&good, None), &click).is_ok());
-        assert!(check_draft(&shown, &draft(&bad, None), &click).is_err());
-        assert!(check_draft(&shown, &draft(&shown, None), &click).is_err());
-    }
-}
+mod tests;

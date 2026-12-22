@@ -250,6 +250,11 @@ pub(super) struct LastWords {
 }
 
 impl LastWords {
+    #[cfg(test)]
+    pub(super) fn bundle(&self) -> Option<&Bundle> {
+        self.message.bundle.as_ref()
+    }
+
     pub(super) fn say(self) {
         if let (Ok(pair), Ok(message)) = (
             super::pairs::for_tests_block_direct(self.pair, &self.me),
@@ -282,6 +287,43 @@ impl LastWords {
             },
         })
     }
+}
+
+/// To the computers that are out because the one that let them in was removed: the removals, which
+/// say so. Nothing here knows them any more, so this is said over the link they had.
+fn dropped_out(before: &Joined, after: &Joined) -> Vec<LastWords> {
+    let Some(me) = before.listed() else {
+        return vec![];
+    };
+    let removals = || -> Vec<_> {
+        let removed = after.mesh.removed();
+        removed
+            .flat_map(|(gone, _)| after.mesh.removals_of(gone))
+            .collect()
+    };
+    before
+        .mesh
+        .members()
+        .iter()
+        .filter(|m| {
+            after.mesh.member(&m.id).is_none()
+                && !after.mesh.removed().any(|(gone, _)| gone == m.id)
+        })
+        .filter_map(|m| {
+            Some(LastWords {
+                me: before.me.clone(),
+                pair: before.mesh.link(&me.id, &m.id)?.0,
+                backup: false,
+                message: Message {
+                    version: after.mesh.version(),
+                    agreement: after.mesh.agreement(),
+                    bundle: Some(Bundle {
+                        records: removals(),
+                    }),
+                },
+            })
+        })
+        .collect()
 }
 
 /// Merges what another computer sent and follows the change. Checking signatures takes a while,
@@ -384,6 +426,9 @@ pub(super) fn follow(state: &mut State, mut next: Saved) -> (After, Vec<String>)
             if (out || !is_in.contains_key(id)) && (state.is_off(id) || turned_off) {
                 off.push((*id).to_owned());
             }
+        }
+        if let Some(before) = before {
+            last_words.extend(dropped_out(before, joined));
         }
         if let Some(mine) = mine {
             // The switches speak for a computer that is in, once somebody has set them.

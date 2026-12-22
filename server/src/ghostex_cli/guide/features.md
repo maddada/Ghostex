@@ -8735,7 +8735,8 @@ agents, a connection from either side is enough.
   from mesh (or Leave mesh) cuts a computer off from all the others, also on
   older agent links; a computer that was off cuts it off when it wakes and
   hears about it, and the card names the ones that haven't heard. Its SSH and
-  saved connections stay until you remove them in Saved computers.
+  saved connections stay until you remove them in Saved computers. A computer
+  whose access was turned off on itself can only be turned on there.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.

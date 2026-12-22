@@ -117,7 +117,11 @@ impl Fixture {
         sync::follow(&mut self.state, saved).0
     }
     fn remove(&mut self, server_id: &str) -> After {
-        let records = self.mesh().remove(&self.ids[0], server_id, 0).unwrap();
+        let place: usize = server_id[1..].parse().unwrap();
+        let records = self
+            .mesh()
+            .remove(&self.ids[0], &self.ids[place - 1], 0)
+            .unwrap();
         self.change(records)
     }
     fn link(&self, a: usize, b: usize) -> Id {
@@ -252,6 +256,37 @@ fn being_removed_drops_the_membership_and_its_key_but_not_an_off_switch() {
         }
         reset_for_tests();
     }
+}
+
+#[test]
+fn a_computer_that_goes_with_the_one_that_added_it_is_told() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let mut f = fixture([ON, ON, ON]);
+    let brought = Member {
+        end: identity(4).public,
+        owner_key: Some(f.owner.public()),
+    };
+    let add = Record::Add {
+        mesh: f.mesh().id().to_owned(),
+        by: f.ids[2].clone(),
+        member: brought.clone(),
+        access: ON,
+    };
+    let _ = f.change(vec![add]);
+    let mut its_copy = f.mesh().clone();
+    // S3 is removed by someone who never saw what it added.
+    let out = Record::Remove {
+        mesh: f.mesh().id().to_owned(),
+        by: f.ids[1].clone(),
+        gone: f.ids[2].clone(),
+        keep: vec![],
+    };
+    let after = f.change(vec![out]);
+    assert!(f.mesh().member(&brought.id()).is_none());
+    assert_eq!(after.last_words.len(), 2, "to S3 and to the one it added");
+    let told = after.last_words[1].bundle().unwrap();
+    assert!(its_copy.merge(told) && its_copy.member(&brought.id()).is_none());
 }
 
 #[test]

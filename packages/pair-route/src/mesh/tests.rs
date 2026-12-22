@@ -59,7 +59,7 @@ impl Computer {
         assert!(self.tell(mesh, &records));
     }
     fn remove(&self, mesh: &mut Mesh, gone: &Computer) {
-        let records = mesh.remove(&self.id(), gone.server(), 0).unwrap();
+        let records = mesh.remove(&self.id(), &gone.id(), 0).unwrap();
         assert!(self.tell(mesh, &records));
     }
     fn switch(&self, mesh: &mut Mesh, who: &Computer, on: bool) {
@@ -594,7 +594,7 @@ fn copies_that_heard_the_same_things_are_the_same() {
             }
             match pick(7) {
                 0 => {
-                    if let Ok(records) = meshes[i].remove(&me, all[j].server(), 0) {
+                    if let Ok(records) = meshes[i].remove(&me, &all[j].id(), 0) {
                         all[i].tell(&mut meshes[i], &records);
                     }
                 }

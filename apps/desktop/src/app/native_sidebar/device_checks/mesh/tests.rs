@@ -1,0 +1,127 @@
+use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ghostex_pair_route::{Identity, mesh::Signed};
+use ring::{
+    rand::SystemRandom,
+    signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
+};
+
+/// A computer and its app's key.
+struct Computer(Member, EcdsaKeyPair);
+
+impl Computer {
+    fn new(n: u8) -> Self {
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
+        let address = format!("100.70.0.{n}:55001").parse().unwrap();
+        let end = Identity::new(format!("S{n}"), format!("C{n}"), address)
+            .unwrap()
+            .public;
+        let owner_key = Some(STANDARD.encode(key.public_key().as_ref()));
+        Self(Member { end, owner_key }, key)
+    }
+    fn sign(&self, records: &[Record]) -> Bundle {
+        let sign = |record: &Record| {
+            let body = record.body().unwrap();
+            let payload = Record::signing_payload(&body);
+            let signature = self.1.sign(&SystemRandom::new(), &payload).unwrap();
+            Signed {
+                body,
+                signature: STANDARD.encode(signature),
+            }
+        };
+        Bundle {
+            records: records.iter().map(sign).collect(),
+        }
+    }
+    fn mesh(&self) -> Mesh {
+        Mesh::open(&self.sign(&[Mesh::start(self.0.clone(), Access::On)])).unwrap()
+    }
+    fn add(&self, mesh: &mut Mesh, new: &Computer) {
+        let records = mesh.add(&self.0.id(), new.0.clone(), true, 0).unwrap();
+        assert!(mesh.merge(&self.sign(&records)));
+    }
+    /// What S1's app draws when its gxserver answers with `mesh`, remembering `known`.
+    fn sees(&self, mesh: &Mesh, known: Option<&Mesh>) -> Shown {
+        let status = json!({"serverId":self.0.end.server_id,"mesh":{
+            "me":self.0.id(),"records":mesh.bundle(),"members":{}}});
+        let own = Own {
+            key: self.0.owner_key.clone().unwrap(),
+            note: MeshNote {
+                mesh: known.map(|mesh| mesh.id().to_owned()),
+                wanted: vec![],
+            },
+        };
+        Shown::new(status, Ok(own))
+    }
+}
+
+#[test]
+fn it_shows_and_changes_only_records_that_check_out() {
+    let (a, b, stranger) = (Computer::new(1), Computer::new(2), Computer::new(9));
+    let mut mesh = a.mesh();
+    a.add(&mut mesh, &b);
+    let shown = a.sees(&mesh, Some(&mesh));
+    assert!(shown.may_change() && shown.me().unwrap().id == a.0.id());
+
+    // gxserver slips a computer in: a record nobody in the mesh signed is not shown.
+    let mut bundle = mesh.bundle();
+    let extra = mesh.add(&a.0.id(), stranger.0.clone(), true, 0).unwrap();
+    bundle.records.extend(stranger.sign(&extra).records);
+    let mut status = shown.status.clone();
+    status["mesh"]["records"] = json!(bundle);
+    let shown = Shown::new(status.clone(), shown.own);
+    assert_eq!(shown.mesh.as_ref().unwrap().members().len(), 2);
+
+    // A mesh that doesn't check out at all can't be changed, and isn't taken for "no mesh".
+    status["mesh"]["records"]["records"][0]["signature"] = json!("AAAA");
+    let shown = Shown::new(status, shown.own);
+    assert!(shown.unreadable && !shown.may_change());
+}
+
+#[test]
+fn another_mesh_is_not_changed_until_the_user_says_it_is_theirs() {
+    let (a, stranger) = (Computer::new(1), Computer::new(9));
+    let mine = a.mesh();
+    // gxserver shows a stranger's mesh that lists this computer with its real key.
+    let mut theirs = stranger.mesh();
+    stranger.add(&mut theirs, &a);
+    let shown = a.sees(&theirs, Some(&mine));
+    assert!(shown.another_mesh() && !shown.may_change() && shown.signer().is_none());
+    assert!(a.sees(&theirs, Some(&theirs)).may_change());
+}
+
+#[test]
+fn a_click_becomes_records_about_that_click_only() {
+    let (a, b, c) = (Computer::new(1), Computer::new(2), Computer::new(3));
+    let mut mesh = a.mesh();
+    a.add(&mut mesh, &b);
+    b.add(&mut mesh, &c);
+    let (me, b_id, c_id) = (a.0.id(), b.0.id(), c.0.id());
+    let off = records_for(&mesh, &me, &Operation::Access(b_id.clone(), false)).unwrap();
+    assert!(matches!(&off[..], [Record::Switch { who, on: false, .. }] if who == &b_id));
+    let hub = records_for(&mesh, &me, &Operation::Hub(c_id.clone())).unwrap();
+    assert!(matches!(&hub[..], [Record::Hub { who, .. }] if who == &c_id));
+    let out = records_for(&mesh, &me, &Operation::Remove(b_id.clone())).unwrap();
+    assert!(matches!(&out[..], [Record::Remove { gone, keep, .. }]
+        if gone == &b_id && keep == &vec![c_id.clone()]));
+    // The confirmation says which computers stay because this one keeps them.
+    assert_eq!(
+        removal_effects(&mesh, &me, &b_id),
+        (vec!["C3".into()], vec![])
+    );
+}
+
+#[test]
+fn a_later_removal_ends_an_old_wish() {
+    let (a, b) = (Computer::new(1), Computer::new(2));
+    let mut mesh = a.mesh();
+    assert_eq!(times_removed(None, "S2"), 0);
+    a.add(&mut mesh, &b);
+    let wished = times_removed(Some(&mesh), "S2");
+    let out = mesh.remove(&a.0.id(), &b.0.id(), 0).unwrap();
+    mesh.merge(&a.sign(&out));
+    assert!(times_removed(Some(&mesh), "S2") > wished);
+}
