@@ -21,11 +21,15 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::hex::Failure;
+use super::wav;
 
 /// How long one command may take; the first one after a restart starts the service.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
-/// How often `read` is asked while Superwhisper transcribes.
-const RESULT_POLL: Duration = Duration::from_millis(200);
+/// How often `read` is asked while Superwhisper transcribes, and how often after [`POLL_SLOWER`]:
+/// short dictations are back within half a second, so a long pause between asks is most of the wait.
+const RESULT_POLL: Duration = Duration::from_millis(40);
+const SLOW_POLL: Duration = Duration::from_millis(200);
+const POLL_SLOWER: Duration = Duration::from_secs(5);
 
 const NOT_INSTALLED: &str =
     "Superwhisper isn't installed on this computer. Install it, or pick another engine for Dictate.";
@@ -187,18 +191,30 @@ pub(crate) fn transcribe(home: &Path, audio: &Path, timeout: Duration) -> Result
             }
         }
     }
+    let unprepared = |detail: String| {
+        failure(
+            "badAudio",
+            "Ghostex couldn't prepare the recording for Superwhisper. Transcribe again.",
+            false,
+            Some(detail),
+        )
+    };
     let decoded_guard = if audio.extension().is_some_and(|ext| ext == "m4a") {
-        let wav = crate::voice_agent::recordings::decode_m4a_to_wav(audio).map_err(|detail| {
-            failure(
-                "badAudio",
-                "Ghostex couldn't prepare the recording for Superwhisper. Transcribe again.",
-                false,
-                Some(detail),
-            )
-        })?;
+        let wav = crate::voice_agent::recordings::decode_m4a_to_wav(audio).map_err(unprepared)?;
         TempWavGuard(Some(wav))
     } else {
-        TempWavGuard(None)
+        // 16 kHz: Superwhisper's Offline modes take nothing else (wav.rs).
+        let recorded = std::fs::read(audio).map_err(|error| unprepared(error.to_string()))?;
+        match wav::wav_at_16k(&recorded) {
+            Some(converted) => {
+                let path =
+                    audio.with_extension(format!("{}.16k.wav", uuid::Uuid::new_v4().simple()));
+                let guard = TempWavGuard(Some(path.clone()));
+                std::fs::write(&path, converted).map_err(|error| unprepared(error.to_string()))?;
+                guard
+            }
+            None => TempWavGuard(None),
+        }
     };
     let effective_audio = decoded_guard.0.as_deref().unwrap_or(audio);
     // Also starts the service when it isn't running, so the ids below come from one run of it.
@@ -229,9 +245,13 @@ pub(crate) fn transcribe(home: &Path, audio: &Path, timeout: Duration) -> Result
             Some(accepted.to_string()),
         ));
     };
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        std::thread::sleep(RESULT_POLL);
+    let began = Instant::now();
+    while began.elapsed() < timeout {
+        std::thread::sleep(if began.elapsed() < POLL_SLOWER {
+            RESULT_POLL
+        } else {
+            SLOW_POLL
+        });
         // A failed `read` (the service restarting) is asked again until the deadline.
         let Ok(last) = run(&binary, &["read"], COMMAND_TIMEOUT) else {
             continue;

@@ -1,8 +1,11 @@
 //! Dictate's recordings API (`recordings.rs` keeps them, `transcribe.rs` transcribes them):
 //!
 //! - `/api/saveDictationRecording` `{id, offset, chunk (base64), done?, createdAt, durationMs,
-//!   client, dismissed?, language?}`: one piece of a recording's WAV (pieces under 1 MiB, so the
-//!   ordinary body limit holds); answers `{received}` and, after `done`, `{dictation}`.
+//!   client, dismissed?, language?, transcribe?}`: one piece of a recording's WAV (pieces under
+//!   1 MiB, so the ordinary body limit holds); answers `{received, partialText?}` and, after `done`,
+//!   `{dictation}`. `partialText` is what Hex heard so far while the client still records
+//!   (`speech/hex_live.rs`). `transcribe` with the last piece starts the transcription at once: the
+//!   client's `/api/transcribeDictation` then waits for that one.
 //! - `/api/transcribeDictation` `{id}` or `{latest: true}`: transcribes it (Transcribe again,
 //!   Recover, Transcribe previous) and answers `{dictation}` with its text or why it failed.
 //! - `/api/dismissDictation` `{id}`: the reader cancelled; the recording is kept as dismissed.
@@ -16,7 +19,9 @@ use axum::http::StatusCode;
 use base64::Engine as _;
 use serde_json::{json, Map, Value};
 
-use super::recordings::{self, Finished, Piece, Saved};
+use super::recordings::{self, Finished, Piece, Saved, Status};
+use super::speech::settings::Engine;
+use super::speech::{dictate, hex, hex_live};
 use super::transcribe;
 use crate::domain::{read_domain_rpc_params, DomainStateError};
 use crate::protocol::rpc_success;
@@ -111,10 +116,13 @@ async fn route(state: &AppState, path: &str, body: &Value) -> Result<Value, Doma
         }
         "/api/dismissDictation" => {
             let id = id_param(&params)?;
+            hex_live::cancel(&id);
             let recording = {
                 let paths = paths.clone();
+                let id = id.clone();
                 blocking(move || recordings::dismiss(&paths, &id)).await?
             };
+            transcribe::compress_soon(&paths, &id);
             Ok(json!({"dictation": recording.to_client(&paths)}))
         }
         "/api/listDictations" => {
@@ -170,6 +178,7 @@ async fn route(state: &AppState, path: &str, body: &Value) -> Result<Value, Doma
         }
         "/api/deleteDictation" => {
             let id = id_param(&params)?;
+            hex_live::cancel(&id);
             blocking(move || recordings::delete(&paths, &id)).await?;
             Ok(json!({"deleted": true}))
         }
@@ -223,11 +232,14 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
                 })
                 .map(str::to_string),
         });
+    let transcribe_now = params.get("transcribe").and_then(Value::as_bool) == Some(true);
     let paths = state.paths.clone();
-    let saved = {
+    let (saved, heard) = {
         let paths = paths.clone();
+        let id = id.clone();
         blocking(move || {
-            recordings::save_piece(
+            let last = done.is_some();
+            let saved = recordings::save_piece(
                 &paths,
                 Piece {
                     id: &id,
@@ -235,15 +247,48 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
                     bytes: &chunk,
                     done,
                 },
-            )
+            )?;
+            let heard = hex_live::piece(&id, offset, &chunk, last, || live_start(&paths));
+            Ok((saved, heard))
         })
         .await?
     };
     Ok(match saved {
-        Saved::Partial(received) => json!({"received": received}),
-        Saved::Complete(recording) => json!({
-            "received": recording.audio_bytes,
-            "dictation": recording.to_client(&paths),
-        }),
+        Saved::Partial(received) => {
+            let mut answer = json!({"received": received});
+            if let Some(heard) = heard {
+                answer["partialText"] = json!(heard);
+            }
+            answer
+        }
+        Saved::Complete(recording) => {
+            match recording.status {
+                Status::Dismissed => {
+                    hex_live::cancel(&id);
+                    transcribe::compress_soon(&paths, &id);
+                }
+                Status::Recorded if transcribe_now => {
+                    let state = state.clone();
+                    tokio::spawn(async move {
+                        let _ = transcribe::transcribe(&state, &id).await;
+                    });
+                }
+                _ => {}
+            }
+            json!({
+                "received": recording.audio_bytes,
+                "dictation": recording.to_client(&paths),
+            })
+        }
+    })
+}
+
+/// What a live transcription starts with, when Hex is what transcribes.
+fn live_start(paths: &crate::paths::GxserverPaths) -> Option<hex_live::Start> {
+    let settings = dictate::current_settings(paths);
+    (settings.engine == Engine::Hex).then(|| hex_live::Start {
+        discovery: hex::discovery_file(&paths.home_dir),
+        model: settings.hex_model.clone(),
+        language: settings.language_hint().map(str::to_string),
     })
 }
