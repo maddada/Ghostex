@@ -9716,8 +9716,10 @@ card's Keep menu sets how long that file is kept: No expiry (the default), 1
 week or 1 month. This works for every agent Ghostex runs
 (Claude, Codex, OpenCode and the rest), in the chat on the computer and on the
 phone, and covers a sudo password too. The card closes on its own when the
-agent stops waiting (10 minutes unless it asked for longer). Once saved, its
-lock turns green and Got it puts the card away on all your devices. While a
+agent stops waiting (10 minutes unless it asked for longer). Once you save or
+decline, the card goes away on all your devices and one line in the chat says
+what happened, such as "Secret saved: SSH password" or "Secret declined: SSH
+password"; the line never shows the value. While a
 card is open the chat box still works: typing goes to the card until you click
 into the chat box, and from then on to the chat. If something you send from the
 chat box looks like a key or password, Ghostex warns you inside the box and

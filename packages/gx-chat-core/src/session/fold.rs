@@ -271,6 +271,10 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .agent_restarted_at
         .clone()
         .or_else(|| previous_side.and_then(|state| state.agent_restarted_at.clone()));
+    folded.result.state.secret_lines = side
+        .secret_lines
+        .clone()
+        .or_else(|| previous_side.and_then(|state| state.secret_lines.clone()));
 
     folded.result.state.unavailable_modes = side
         .unavailable_modes

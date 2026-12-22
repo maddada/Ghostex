@@ -78,6 +78,7 @@ pub mod run_command;
 pub mod screen_mask;
 pub mod script_loops;
 pub mod search_results;
+pub mod secret_lines;
 pub mod sent_message;
 pub mod sent_message_script;
 pub mod session_mentions;
