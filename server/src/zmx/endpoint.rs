@@ -684,6 +684,23 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                     });
                 }
                 /*
+                CDXC:SessionSleep 2026-12-22 WHY:
+                GitHub #2078: a session waiting for an approval waits on the user exactly as one
+                with an open question does, also after opening the chat acknowledged its attention
+                to idle, so every client's inactivity sweep is declined; an explicit Sleep on the
+                row still goes through.
+                */
+                if crate::session_approval::session_awaits_approval(
+                    &session,
+                    &crate::presentation::now_iso(),
+                ) {
+                    return Ok(ZmxEndpointOutput {
+                        created_workspace_terminal: None,
+                        result: json!({ "declined": "pendingApproval", "session": session }),
+                        presentation_session: None,
+                    });
+                }
+                /*
                 CDXC:SessionSleep 2026-10-21 DECISION:
                 User: "let's please not sleep main coordinator when there's threads under it that
                 are active". A coordinator with a thread that is working or waiting on a question
