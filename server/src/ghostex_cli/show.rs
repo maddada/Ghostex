@@ -543,10 +543,10 @@ fn repairs_note(repairs: &[String]) -> String {
     note
 }
 
-/// What the publishing agent is told when a video or audio on its page is a format Ghostex's page
-/// viewer can't play (visual_page_media.rs). A warning: the page is published.
+/// What the publishing agent is told when a video or audio on its page is a format some page
+/// viewers can't play (visual_page_media.rs). A warning: the page is published.
 fn media_note(findings: &[String]) -> String {
-    let mut note = "Video and audio: the page is published, but the reader sees a blank video where it has one of these. Put WebM (VP9 or AV1, Opus sound) in its place, then run ghostex show again and reply with the new block.".to_string();
+    let mut note = "Video and audio: the page is published, but some viewers can’t play one of these. To reach them too, add a WebM (VP9 or AV1, Opus sound) `<source>` beside it, then run ghostex show again and reply with the new block.".to_string();
     for finding in findings {
         note.push_str("\n- ");
         note.push_str(finding);
@@ -665,9 +665,18 @@ fn remote_page(flags: &Flags, computer: &str, file: &str) -> CliResult<ShowPage>
         .and_then(Value::as_str)
         .filter(|html| !html.trim().is_empty())
         .ok_or_else(|| CliError::Other(format!("{computer} sent no page for {file}.")))?;
+    let (html, missing) = crate::visual_pages::carry_videos(html.to_string(), |params| {
+        request_gxserver_rpc(
+            &target,
+            crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT,
+            &params,
+            flags,
+        )
+        .ok()
+    });
     Ok(ShowPage {
         path,
-        html: html.to_string(),
+        html,
         title: answer
             .get("title")
             .and_then(Value::as_str)
@@ -692,7 +701,10 @@ fn remote_page(flags: &Flags, computer: &str, file: &str) -> CliResult<ShowPage>
                     .collect()
             })
             .unwrap_or_default(),
-        videos: Vec::new(),
+        videos: missing
+            .into_iter()
+            .map(|line| format!("Video: {line}"))
+            .collect(),
     })
 }
 

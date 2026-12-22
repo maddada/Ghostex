@@ -8,7 +8,7 @@ use crate::{
 };
 use axum::{
     body::{to_bytes, Body},
-    http::{header, Method, StatusCode, Uri},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     response::IntoResponse,
 };
 use std::time::Duration;
@@ -31,7 +31,8 @@ pub(crate) fn peer_page<'a>(
         return None;
     }
     let id = allowed(method, visual)?;
-    if !super::page_is_stored(&state.paths.root_dir, id) {
+    // A recording's address is its own grant (videos/files.rs); it names no page.
+    if !super::is_video_route(visual) && !super::page_is_stored(&state.paths.root_dir, id) {
         return None;
     }
     let port = headers.get(PORT)?.to_str().ok()?.parse::<u16>().ok()?;
@@ -49,6 +50,9 @@ pub(crate) fn split(path: &str) -> Option<(&str, &str)> {
 }
 
 pub(crate) fn allowed<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
+    if *method == Method::GET && super::is_video_route(path) {
+        return Some(path);
+    }
     let tail = path.strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)?;
     let (id, suffix) = tail.split_at_checked(32)?;
     if !store::is_page_id(id) {
@@ -81,6 +85,7 @@ pub(crate) async fn relay(
     state: &AppState,
     method: Method,
     uri: &Uri,
+    headers: &HeaderMap,
     body: Body,
 ) -> RoutedResponse {
     if crate::server::request_client_address().is_some_and(|addr| !addr.ip().is_loopback()) {
@@ -109,6 +114,15 @@ pub(crate) async fn relay(
         return refuse(StatusCode::FORBIDDEN);
     }
     let port = state.config.listeners.local.port;
+    if super::is_video_route(path) {
+        let url = format!("{}{PEER}{sid}{path}", computer.base_url);
+        let range = headers.get(header::RANGE).cloned();
+        return tokio::task::spawn_blocking(move || relay_video(&computer, &url, range, port))
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| refuse(StatusCode::BAD_GATEWAY));
+    }
     let query = uri.query().unwrap_or_default();
     let mut url = format!("{}{PEER}{sid}{path}", computer.base_url);
     if !query.is_empty() {
@@ -199,4 +213,82 @@ pub(crate) async fn relay(
         .ok()
         .flatten()
         .unwrap_or_else(|| refuse(StatusCode::BAD_GATEWAY))
+}
+
+/// The most of a recording one answer carries; the player asks for the rest from where it ends.
+const VIDEO_RANGE_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// One part of a recording a linked page plays. Players ask for `bytes=<start>-` and take a shorter
+/// answer, so a part is held in memory instead of the whole file.
+fn relay_video(
+    computer: &computers::ConnectedComputer,
+    url: &str,
+    range: Option<HeaderValue>,
+    port: u16,
+) -> Option<RoutedResponse> {
+    let Some((start, end)) = range
+        .as_ref()
+        .and_then(|value| value.to_str().ok())
+        .and_then(video_range)
+    else {
+        return Some(refuse(StatusCode::RANGE_NOT_SATISFIABLE));
+    };
+    computer.check_listener(url).ok()?;
+    let mut answer = crate::http_agent::answering_agent()
+        .get(url)
+        .header("authorization", format!("Bearer {}", computer.token()))
+        .header(PORT, port.to_string())
+        .header(header::RANGE.as_str(), format!("bytes={start}-{end}"))
+        .config()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(60)))
+        .build()
+        .call()
+        .ok()?;
+    if answer.status() != StatusCode::PARTIAL_CONTENT {
+        return Some(refuse(match answer.status() {
+            StatusCode::RANGE_NOT_SATISFIABLE => StatusCode::RANGE_NOT_SATISFIABLE,
+            _ => StatusCode::NOT_FOUND,
+        }));
+    }
+    let content_range = crate::http_agent::header(&answer, "content-range")?.to_string();
+    let mime = match crate::http_agent::header(&answer, "content-type").unwrap_or("") {
+        kind @ ("video/mp4" | "video/webm" | "video/quicktime" | "video/ogg"
+        | "video/x-matroska" | "audio/mp4") => kind.to_string(),
+        _ => "application/octet-stream".to_string(),
+    };
+    let data = answer
+        .body_mut()
+        .with_config()
+        .limit(VIDEO_RANGE_MAX_BYTES)
+        .read_to_vec()
+        .ok()?;
+    let response = axum::http::Response::builder()
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_RANGE, content_range)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::REFERRER_POLICY, "no-referrer")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .body(Body::from(data))
+        .ok()?;
+    Some(RoutedResponse {
+        endpoint_path: None,
+        response,
+    })
+}
+
+/// `bytes=<start>-` or `bytes=<start>-<end>`, cut to [`VIDEO_RANGE_MAX_BYTES`].
+fn video_range(value: &str) -> Option<(u64, u64)> {
+    let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;
+    let start = start.parse::<u64>().ok()?;
+    let most = start.checked_add(VIDEO_RANGE_MAX_BYTES - 1)?;
+    let end = if end.is_empty() {
+        most
+    } else {
+        end.parse::<u64>().ok()?.min(most)
+    };
+    (start <= end).then_some((start, end))
 }
