@@ -534,10 +534,10 @@ pub(crate) fn question_reminded(state: &ChatState, id: &str, now_ms: i64) -> boo
 }
 
 /// When a snoozed ask, to-do, form or page comes back, as its dock row says it: "back in 40m",
-/// "back in 5h", "back in 2d", or "Snoozed indefinitely" for one with no end.
+/// "back in 5h", "back in 2d", or "Indefinitely" for one with no end.
 pub(crate) fn back_in(until: i64, now_ms: i64) -> String {
     if snooze::is_indefinite(until) {
-        return snooze::INDEFINITE_LABEL.to_string();
+        return snooze::INDEFINITE_ROW_LABEL.to_string();
     }
     let minutes = ((until - now_ms).max(0) + 59_999) / 60_000;
     if minutes < 60 {

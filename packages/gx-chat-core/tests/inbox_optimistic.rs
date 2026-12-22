@@ -1582,10 +1582,9 @@ fn snooze_lengths_indefinite_custom_and_old_ones() {
         "for an older gxserver"
     );
     assert_eq!(host.snoozed_row_keys(), vec![key.clone()]);
-    assert!(
-        host.work_dock()["snoozed"][0]
-            .to_string()
-            .contains("Snoozed indefinitely"),
+    assert_eq!(
+        host.work_dock()["snoozed"][0]["age"],
+        json!("Indefinitely"),
         "{}",
         host.work_dock()["snoozed"][0]
     );

@@ -2676,6 +2676,7 @@ impl NativeChatView {
         };
         // Wrapped, the answers and Open take the line under the title, after the mark's room.
         let mut under = None;
+        let mut trail_buttons = None;
         if wrap && !buttons.is_empty() {
             under = Some(
                 div()
@@ -2689,7 +2690,7 @@ impl NativeChatView {
                     .children(buttons),
             );
         } else if !buttons.is_empty() || count.is_some() {
-            head = head.child(
+            trail_buttons = Some(
                 div()
                     .flex_shrink_0()
                     .flex()
@@ -2717,7 +2718,16 @@ impl NativeChatView {
             None => self.row_age_menu(&key, &age, &hover, row, p, cx),
         };
         let right_row = row.clone();
-        let line = head.child(age_menu);
+        // CDXC:Snooze 2026-12-22 DECISION: User, of the Snoozed rows: "swap the placement of the
+        // "back in xyz" text on the right with the buttons so the buttons are most right on the
+        // item so they're always aligned with each other". A snoozed row (`unsnooze`) says when it
+        // is back left of its buttons; other rows keep their age at the end.
+        // SEE-ALSO: apps/mobile/app/src/chat/native/cards/WorkCards.tsx (the phone's rows).
+        let line = if row["unsnooze"].is_object() {
+            head.child(age_menu).children(trail_buttons)
+        } else {
+            head.children(trail_buttons).child(age_menu)
+        };
         // CDXC:Coordinators 2026-11-25 DECISION:
         // User, of Inbox rows above the composer drawing a second, dimmer preview line under the
         // title: "sir showing 2 lines here is NOT A THING. please only show the title line for all
