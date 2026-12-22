@@ -462,6 +462,12 @@ pub(crate) fn create_bot_chat_with(
     .as_object()
     .cloned()
     .unwrap_or_default();
+    if bot.model.is_some() {
+        params.insert(
+            crate::agent_model_follow::SAVED_PICK_PARAM.to_string(),
+            Value::Bool(true),
+        );
+    }
     if family.as_deref() == Some("opencode")
         && bot.model.is_none()
         && bot.effort.is_none()

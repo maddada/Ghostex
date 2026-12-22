@@ -4356,6 +4356,10 @@ pub(crate) fn start_orchestrator_role(
     family: &str,
     params: &Map<String, Value>,
 ) -> std::result::Result<(), DomainStateError> {
+    // A saved model starts on the newest version of its family here too, as the session's own
+    // launch did (agent_model_follow.rs); the switch is read from the shared settings file.
+    let followed = crate::agent_model_follow::follow_saved_pick(params, Some(family), &Map::new());
+    let params = followed.as_ref().map_or(params, |(followed, _)| followed);
     if let Some(Value::Object(mut selection)) =
         coordinators::coordinator_model_selection(family, params)
     {

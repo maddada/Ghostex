@@ -124,6 +124,29 @@ pub(crate) fn check_client_key(url: &str, client_key: &str) -> Result<(), String
     }
 }
 
+/// The model ids the hub lists for its clients (`GET /v1/models`), so a saved pick moves to a
+/// newer model only when the hub offers it (agent_model_follow.rs).
+pub(crate) fn client_model_ids(url: &str, client_key: &str) -> Result<Vec<String>, String> {
+    let answer = answer(
+        agent()
+            .get(format!("{url}/v1/models"))
+            .header("Authorization", format!("Bearer {client_key}"))
+            .call(),
+    )?;
+    if !(200..=299).contains(&answer.status) {
+        return Err(format!("The hub answered with HTTP {}.", answer.status));
+    }
+    Ok(answer
+        .body
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|model| model.get("id").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect())
+}
+
 fn management_get(url: &str, key: &str, path: &str) -> Result<Value, String> {
     let answer = answer(
         agent()

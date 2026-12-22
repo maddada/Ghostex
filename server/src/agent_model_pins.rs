@@ -363,10 +363,22 @@ pub(crate) fn explicit_settings_default_model(
 ///   2. Remembered "last used" choice picked in a chat (`launch_default(family)`)
 ///   3. Concrete default from the agent's live model list (`preferred_default_model`), except
 ///      OpenCode, whose own default is that model already, so its launch is left alone.
+///
+/// A saved pick (1 and 2) starts on the newest version of its family this computer lists
+/// (agent_model_follow.rs).
 pub(crate) fn resolve_launch_default(
     family: &str,
     settings: Option<&Map<String, Value>>,
 ) -> Option<ModelPin> {
+    launch_default_and_saved_pick(family, settings).map(|(pin, _)| pin)
+}
+
+/// [`resolve_launch_default`], and the saved model and effort it followed from when the saved
+/// pick moved to a newer version of its family.
+pub(crate) fn launch_default_and_saved_pick(
+    family: &str,
+    settings: Option<&Map<String, Value>>,
+) -> Option<(ModelPin, Option<Value>)> {
     let family = pin_family(family)?;
     if family == "cursor" {
         // Cursor's own configured default outranks Settings > Agents and never gets overridden
@@ -375,15 +387,31 @@ pub(crate) fn resolve_launch_default(
             return None;
         }
     }
-    if let Some(model) = explicit_settings_default_model(family, settings) {
-        let entry = crate::agent_model_catalog::catalog_model(family, &model);
-        let label = entry
+    if let Some(saved) = explicit_settings_default_model(family, settings) {
+        let saved_effort = explicit_settings_default_effort(family, settings);
+        let followed =
+            crate::agent_model_follow::follow(family, &saved, saved_effort.as_deref(), settings);
+        let model = followed
             .as_ref()
-            .and_then(|row| row.get("label").and_then(Value::as_str))
-            .filter(|l| !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_label(l))
-            .map(str::to_string);
-        let explicit_effort = explicit_settings_default_effort(family, settings)
-            .filter(|effort| model_offers_effort(entry.as_ref(), effort));
+            .map_or_else(|| saved.clone(), |newer| newer.model.clone());
+        let entry = crate::agent_model_catalog::catalog_model(family, &model);
+        let label = followed
+            .as_ref()
+            .map(|newer| newer.label.clone())
+            .or_else(|| {
+                entry
+                    .as_ref()
+                    .and_then(|row| row.get("label").and_then(Value::as_str))
+                    .map(str::to_string)
+            })
+            .filter(|l| !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_label(l));
+        let followed_from = followed
+            .as_ref()
+            .map(|_| crate::agent_model_follow::saved_pick(&saved, saved_effort.as_deref()));
+        let explicit_effort = match &followed {
+            Some(newer) => newer.effort.clone(),
+            None => saved_effort.filter(|effort| model_offers_effort(entry.as_ref(), effort)),
+        };
         let effort = explicit_effort
             .or_else(|| {
                 entry
@@ -398,16 +426,40 @@ pub(crate) fn resolve_launch_default(
                         .map(str::to_string)
                 })
             });
-        return Some(ModelPin {
+        let pin = ModelPin {
             model,
             effort,
             model_label: label,
             effort_label: None,
-        });
+        };
+        return Some((pin, followed_from));
     }
     if let Some(pin) = launch_default(family) {
         if !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(&pin.model) {
-            return Some(pin);
+            return Some(
+                match crate::agent_model_follow::follow(
+                    family,
+                    &pin.model,
+                    pin.effort.as_deref(),
+                    settings,
+                ) {
+                    Some(newer) => {
+                        let effort_label = pin.effort_label.filter(|_| newer.effort == pin.effort);
+                        let followed = ModelPin {
+                            model: newer.model,
+                            effort: newer.effort,
+                            model_label: Some(newer.label),
+                            effort_label,
+                        };
+                        let saved = crate::agent_model_follow::saved_pick(
+                            &pin.model,
+                            pin.effort.as_deref(),
+                        );
+                        (followed, Some(saved))
+                    }
+                    None => (pin, None),
+                },
+            );
         }
     }
     // Cursor's `--model` flag rewrites `~/.cursor/cli-config.json` and rejects non-CLI names
@@ -421,12 +473,13 @@ pub(crate) fn resolve_launch_default(
     if !launchable_model(family, &model) {
         return None;
     }
-    Some(ModelPin {
+    let pin = ModelPin {
         model,
         effort,
         model_label: Some(label),
         effort_label: None,
-    })
+    };
+    Some((pin, None))
 }
 
 /// Fills human-readable display labels for a resolved launch default pin using the live catalog
@@ -992,6 +1045,10 @@ pub(crate) fn apply_coordinator_choice(params: &mut Map<String, Value>, family: 
         return;
     };
     params.insert("agentModel".to_string(), json!(pin.model));
+    params.insert(
+        crate::agent_model_follow::SAVED_PICK_PARAM.to_string(),
+        json!(true),
+    );
     if let Some(effort) = pin
         .effort
         .filter(|_| ghostex_gx_chat_core::protocol::coordinator_launch_takes_effort(family))

@@ -305,7 +305,7 @@ pub(crate) fn resolve_background_model_for_state(
         }
     }
 
-    let pick = title_model_pick_from_settings(settings, &desired);
+    let pick = title_model_pick_for_job(state, settings, &desired, &command, session);
     Ok(ResolvedBackgroundAgent {
         agent: desired,
         command,
@@ -523,6 +523,27 @@ pub(crate) struct TitleModelPick {
 }
 
 pub(crate) fn title_model_pick_from_settings(settings: &Value, agent: &str) -> TitleModelPick {
+    let saved = title_model_pick_as_saved(settings, agent);
+    // A saved pick runs on the newest version of its family (agent_model_follow.rs).
+    let followed = saved.model.as_deref().and_then(|model| {
+        crate::agent_model_follow::follow(
+            agent,
+            model,
+            saved.effort.as_deref(),
+            settings.as_object(),
+        )
+    });
+    match followed {
+        Some(newer) => TitleModelPick {
+            model: Some(newer.model),
+            effort: newer.effort.filter(|_| saved.effort.is_some()),
+        },
+        None => saved,
+    }
+}
+
+/// The Title Generation Agent's model and effort as saved, before following a newer version.
+fn title_model_pick_as_saved(settings: &Value, agent: &str) -> TitleModelPick {
     if settings
         .get("sessionTitleGenerationAgent")
         .and_then(Value::as_str)
@@ -541,6 +562,32 @@ pub(crate) fn title_model_pick_from_settings(settings: &Value, agent: &str) -> T
     TitleModelPick {
         model: read("sessionTitleGenerationModel"),
         effort: read("sessionTitleGenerationEffort"),
+    }
+}
+
+/// [`title_model_pick_from_settings`] for a job that runs `command` for `session`: a job on a
+/// CLIProxyAPI hub that does not list the newer model runs the saved pick, as a session on that
+/// hub does (`keep_on_hub` in agent_model_follow.rs).
+fn title_model_pick_for_job(
+    state: &AppState,
+    settings: &Value,
+    agent: &str,
+    command: &str,
+    session: &Value,
+) -> TitleModelPick {
+    let pick = title_model_pick_from_settings(settings, agent);
+    let saved = title_model_pick_as_saved(settings, agent);
+    if pick == saved {
+        return pick;
+    }
+    let hub = crate::accounts::launch::one_shot_hub(state, agent, command, Some(session));
+    match (hub, pick.model.as_deref()) {
+        (Some(hub), Some(model))
+            if !crate::agent_model_follow::hub_offers(&state.paths, &hub, agent, model) =>
+        {
+            saved
+        }
+        _ => pick,
     }
 }
 

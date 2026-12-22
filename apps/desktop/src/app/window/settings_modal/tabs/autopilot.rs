@@ -497,9 +497,9 @@ impl AutopilotTab {
                     p,
                     supervisor_picker::Slot::Fallback,
                     RowSpec::new("When it's at its limit").description(if automatic {
-                        "Opus 5.6 or GPT 6.1 Sol, whichever has room."
+                        "Opus 5.6 or GPT 6.2 Sol, whichever has room."
                     } else {
-                        "Then Opus 5.6 or GPT 6.1 Sol."
+                        "Then Opus 5.6 or GPT 6.2 Sol."
                     }),
                     window,
                     cx,
@@ -516,7 +516,7 @@ impl AutopilotTab {
                 None,
                 &[
                     option("Claude Opus 5.6 · Medium", "opusMedium"),
-                    option("Codex GPT 6.1 Sol · High", "solHigh"),
+                    option("Codex GPT 6.2 Sol · High", "solHigh"),
                 ],
                 supervisor.as_str(),
                 Some(240.0),

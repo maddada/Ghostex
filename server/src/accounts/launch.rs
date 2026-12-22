@@ -541,6 +541,51 @@ pub(crate) fn one_shot_command(
         .unwrap_or_else(|| command.to_string())
 }
 
+/// The CLIProxyAPI hub a one-shot job for `session` runs on, as [`one_shot_command`] picks it:
+/// `None` for a command with its own login or a session with an account of its own here.
+pub(crate) fn one_shot_hub(
+    state: &crate::server::AppState,
+    agent_id: &str,
+    command: &str,
+    session: Option<&Value>,
+) -> Option<String> {
+    let provider = agent_provider(agent_id, None)?;
+    if uses_own_login(command, provider) {
+        return None;
+    }
+    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+    let registry = store::read(&db).ok()?;
+    let snapshot = super::runtime::current_snapshot();
+    let own_account = session
+        .and_then(|session| session.pointer("/runtimeSettings/accountId"))
+        .and_then(Value::as_str)
+        .and_then(|id| registry.accounts.iter().find(|account| account.id == id))
+        .is_some_and(|account| {
+            account.provider == provider
+                && !account.user_disabled
+                && account.disabled.is_none()
+                && snapshot
+                    .accounts
+                    .iter()
+                    .find(|row| super::endpoint::account_id(row) == account.id)
+                    .is_none_or(|row| row.status == "ready")
+        });
+    if own_account {
+        return None;
+    }
+    job_hub(&registry, provider, session)
+}
+
+/// The hub a job for `session` runs on when the session has no account of its own: the session's
+/// own hub, else the hub New sessions start on.
+fn job_hub(registry: &Registry, provider: Provider, session: Option<&Value>) -> Option<String> {
+    session
+        .and_then(|session| session.pointer("/runtimeSettings/cliproxyHubId"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| super::hub::launch::default_hub(registry, provider))
+}
+
 fn one_shot_account_command(
     state: &crate::server::AppState,
     agent_id: &str,
@@ -574,12 +619,7 @@ fn one_shot_account_command(
     // A session On a CLIProxyAPI hub, or with no account of its own while New sessions start on
     // a hub, runs its jobs on that hub too, in the hub's profile folder (hub/launch.rs `apply`).
     if session_account.is_none() {
-        let hub = session
-            .and_then(|session| session.pointer("/runtimeSettings/cliproxyHubId"))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or_else(|| super::hub::launch::default_hub(&registry, provider));
-        if let Some(hub) = hub {
+        if let Some(hub) = job_hub(&registry, provider, session) {
             if let Ok(command) = super::hub::launch::apply(
                 &state.paths,
                 provider,

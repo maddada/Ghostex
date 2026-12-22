@@ -61,7 +61,7 @@ pub(super) fn supervisor_pickers(
                     pick_op: "supervisorPick",
                     extra: (slot == Slot::Fallback).then(|| ExtraRow {
                         label: "Automatic",
-                        detail: "Opus 5.5 · Medium, then GPT 6.1 Sol · High",
+                        detail: "Opus 5.6 · Medium, then GPT 6.2 Sol · High",
                         selected_key: "automatic",
                         change: json!({ "automatic": true }),
                     }),
