@@ -97,7 +97,7 @@ pub fn receive(state: &mut ChatState, requests: Value) {
             let now = status_of(Some(&requests), id);
             match kind.as_str() {
                 "dismiss" => !now.is_empty(),
-                "decline" => now == "pending",
+                "decline" | "save" => now == "pending",
                 _ => false,
             }
         });
@@ -167,10 +167,13 @@ fn close_attachment(panels: &mut crate::state::PanelsState) {
 /// The cards, oldest first: `[{ id, label, reason, placeholder, status, open, saved, dismissible,
 /// busy, error, note, closedLabel, closeLabel, keepChoice, keep, keepLabel, keepValueLabel,
 /// keepMenu, fromThread? }]`. `keepMenu` rows are `{ value, label, checked, command }`, `command`
-/// being the action that picks the row. Answered cards linger briefly so a second client sees them
-/// close; a saved one closes for good on its Got it.
+/// being the action that picks the row. Only open requests are cards: one that ended is a line in
+/// the transcript (`transcript/secret_lines.rs`, CDXC:Secrets 2026-12-22 there). A gxserver that
+/// sends no lines keeps its closed cards, or an answer would leave nothing on screen: they linger
+/// briefly, and a saved one closes for good on its Got it.
 pub fn project(state: &ChatState) -> Value {
     let panels = &state.extras.panels;
+    let ended_are_lines = state.session.secret_lines.is_some();
     let rows = state
         .session
         .secret_requests
@@ -192,6 +195,12 @@ pub fn project(state: &ChatState) -> Value {
                 .get(id)
                 .map(String::as_str)
                 != Some("dismiss")
+        })
+        .filter(|row| {
+            let answered = panels
+                .secret_request_optimistic_closed
+                .contains_key(text(row, "id"));
+            !ended_are_lines || (text(row, "status") == "pending" && !answered)
         })
         .map(|row| {
             let id = text(row, "id");
@@ -547,6 +556,13 @@ pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, Str
     let Some(call) = panels.secret_request_calls.remove(&request_id) else {
         return false;
     };
+    if answer.is_ok() && call.kind == "save" && state.session.secret_lines.is_some() {
+        // Saved: the card goes now, not when the frame with its line arrives a moment later.
+        panels
+            .secret_request_optimistic_closed
+            .insert(call.id.clone(), call.kind.clone());
+        state.core.request_publish();
+    }
     if let Err(message) = answer {
         if matches!(call.kind.as_str(), "dismiss" | "decline") {
             panels.secret_request_optimistic_closed.remove(&call.id);
@@ -640,6 +656,46 @@ mod tests {
             "Timed out: the agent stopped waiting"
         );
         assert_eq!(project(&state)[0]["placeholder"], REFERENCE_PLACEHOLDER);
+    }
+
+    #[test]
+    fn an_ended_request_is_no_card_once_gxserver_sends_lines() {
+        for status in ["saved", "declined", "timedOut", "cancelled"] {
+            let mut state = state_with(row(status));
+            assert_eq!(project(&state).as_array().unwrap().len(), 1, "{status}");
+            state.session.secret_lines = Some(Vec::new());
+            assert_eq!(project(&state), json!([]), "{status}");
+        }
+        let mut state = state_with(row("pending"));
+        state.session.secret_lines = Some(Vec::new());
+        assert_eq!(project(&state)[0]["open"], true);
+    }
+
+    #[test]
+    fn an_answered_card_goes_before_the_next_frame() {
+        // Save: the card stays, busy, until gxserver took it, so a refusal still shows on it.
+        let mut state = state_with(row("pending"));
+        state.session.secret_lines = Some(Vec::new());
+        let save = action(json!({ "requestId": "r1", "secret": "not-a-real-token" }));
+        answer(&mut state, &save, 1).unwrap();
+        assert_eq!(project(&state)[0]["busy"], true);
+        assert!(settle(&mut state, 1, Err("Could not save".to_string())));
+        assert_eq!(project(&state)[0]["error"], "Could not save");
+        answer(&mut state, &save, 2).unwrap();
+        assert!(settle(&mut state, 2, Ok(&json!({ "ok": true }))));
+        assert_eq!(project(&state), json!([]));
+        // Decline: at once, and back if gxserver refuses it.
+        let mut state = state_with(row("pending"));
+        state.session.secret_lines = Some(Vec::new());
+        answer(
+            &mut state,
+            &action(json!({ "requestId": "r1", "decline": true })),
+            3,
+        )
+        .unwrap();
+        assert_eq!(project(&state), json!([]));
+        assert!(settle(&mut state, 3, Err("Try again".to_string())));
+        assert_eq!(project(&state)[0]["error"], "Try again");
     }
 }
 

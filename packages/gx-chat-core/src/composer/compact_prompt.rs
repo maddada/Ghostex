@@ -370,7 +370,7 @@ fn cache_status(state: &ChatState, agent: &str, now_ms: i64) -> CacheStatus {
 }
 
 /// "330K" for 330,200 tokens, "1M" for 1,000,000, "1.1M" for 1,120,000.
-fn format_tokens(tokens: u64) -> String {
+pub fn format_tokens(tokens: u64) -> String {
     if tokens >= 999_500 {
         let millions = format!("{:.1}", tokens as f64 / 1_000_000.0);
         format!("{}M", millions.trim_end_matches(".0"))

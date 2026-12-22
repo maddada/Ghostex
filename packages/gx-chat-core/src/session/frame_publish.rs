@@ -145,6 +145,10 @@ pub fn side_state_moves_with_folded(
             .as_ref()
             .is_some_and(|times| &session.agent_restarted_at != times)
         || side
+            .secret_lines
+            .as_ref()
+            .is_some_and(|lines| session.secret_lines.as_ref() != Some(lines))
+        || side
             .unavailable_modes
             .as_ref()
             .is_some_and(|modes| &session.unavailable_modes != modes)
