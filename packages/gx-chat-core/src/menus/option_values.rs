@@ -366,15 +366,17 @@ pub fn set_option_value(
 
 /// `reconcileSessionChatOptionsFromCommand`.
 ///
-/// A command the USER typed reconciles the pills: `/model claude-opus-5-6` makes the model pill
-/// read Opus 5.6 without a second dispatch. Exact match against the catalog's own builders, so an
-/// unrelated `/model` argument is ignored.
+/// A command the USER typed reconciles the pills: `/effort high` makes the effort pill read High
+/// without a second dispatch. Exact match against the catalog's own builders, so an unrelated
+/// argument is ignored.
 ///
 /// CDXC:AgentScreenDetection 2026-12-22 WHY:
-/// A typed Claude alias (`/model sonnet`) moves nothing: which version it runs is Claude Code's
-/// choice (Sonnet 5.6 on 2.1.354, Sonnet 5.5 on older ones), so the catalog's label for it was a
-/// guess, and on the 14.0.0 smoke (winvm) the pill read Sonnet 5.6 while Claude confirmed Sonnet
-/// 5.5. The pill changes when Claude's confirmation is read, which gxserver pushes at once.
+/// A typed Claude `/model` moves nothing; the pill changes when Claude's confirmation is read,
+/// which gxserver pushes at once. An alias's version is Claude Code's choice (winvm's 14.0.0 smoke
+/// read Sonnet 5.6 while Claude confirmed Sonnet 5.5), and a full id showed before Claude had
+/// answered: on Mac16 (W816) `/model claude-fable-5-2` read Fable 5.2 at once, fell back to Haiku
+/// when a slow confirmation outlasted the grace window and came back later, and stayed up for the
+/// whole window after Claude refused the model.
 pub fn reconcile_options_from_command(
     catalog: &SessionOptionCatalog,
     state: &OptionState,
@@ -394,7 +396,7 @@ pub fn reconcile_options_from_command(
             continue;
         };
         for choice in descriptor.choice_list() {
-            if descriptor.id == catalog.model.id && is_claude_alias(&choice.value) {
+            if descriptor.id == catalog.model.id && catalog.is_claude() {
                 continue;
             }
             if build.build(&choice.value) == normalized {
@@ -587,17 +589,19 @@ pub(crate) fn same_model(left: &str, right: &str) -> bool {
     without_variant(left) == without_variant(right)
 }
 
-/// Whether `text` is the `/model` command of one of the catalog's Claude alias rows, with or
-/// without the row's bracket variant (`/model opus` for an `opus[1m]` row).
-pub(crate) fn typed_model_alias(catalog: &SessionOptionCatalog, text: &str) -> bool {
+/// Whether `text` is the `/model` command of one of a Claude catalog's rows, with or without the
+/// row's bracket variant (`/model opus` for an `opus[1m]` row).
+pub(crate) fn typed_claude_model(catalog: &SessionOptionCatalog, text: &str) -> bool {
     let OptionDispatch::Command(build) = &catalog.model.dispatch else {
         return false;
     };
+    if !catalog.is_claude() {
+        return false;
+    }
     let normalized = collapse_whitespace(text.trim());
     catalog.model.choice_list().iter().any(|choice| {
-        is_claude_alias(&choice.value)
-            && (build.build(&choice.value) == normalized
-                || build.build(without_variant(&choice.value)) == normalized)
+        build.build(&choice.value) == normalized
+            || build.build(without_variant(&choice.value)) == normalized
     })
 }
 
