@@ -362,7 +362,7 @@ fn select_mesh_result(
         }
     }
     checks.screen_help = None;
-    checks.scroll.scroll_to_bottom();
+    scroll_down(&checks.scroll);
     cx.notify();
 }
 

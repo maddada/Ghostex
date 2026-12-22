@@ -304,7 +304,7 @@ impl GhostexGpuiApp {
         checks.expanded = selection_key_for_computer(checks, id);
         checks.pair = None;
         checks.screen_help = None;
-        checks.scroll.scroll_to_bottom();
+        scroll_down(&checks.scroll);
         cx.notify();
     }
 
@@ -344,7 +344,7 @@ impl GhostexGpuiApp {
                     let c = &mut app.native_sidebar.checks;
                     c.details = !c.details;
                     if c.details {
-                        c.scroll.scroll_to_bottom();
+                        scroll_down(&c.scroll);
                     }
                     cx.notify();
                 })
@@ -358,7 +358,7 @@ impl GhostexGpuiApp {
                     let c = &mut app.native_sidebar.checks;
                     c.pairs.open = !c.pairs.open;
                     if c.pairs.open {
-                        c.scroll.scroll_to_bottom();
+                        scroll_down(&c.scroll);
                     }
                     cx.notify();
                 })

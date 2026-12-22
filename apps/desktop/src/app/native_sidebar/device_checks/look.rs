@@ -83,6 +83,17 @@ pub(super) fn note(s: impl Into<gpui::SharedString>) -> gpui::Div {
         .py(px(10.))
 }
 
+/// Scrolls the page down to what a click just added at its end.
+///
+/// CDXC:RemoteMachines 2026-12-22 WHY: GPUI drops a scroll to the bottom asked of a page that is
+/// at its bottom already when any window finishes a frame, and the main window can draw before
+/// Settings has laid the new part out. A pixel away from the bottom, the request is kept.
+pub(super) fn scroll_down(scroll: &gpui::ScrollHandle) {
+    let at = scroll.offset();
+    scroll.set_offset(gpui::point(at.x, at.y + px(1.)));
+    scroll.scroll_to_bottom();
+}
+
 pub(super) fn detail_card() -> gpui::Div {
     v_flex()
         .w_full()

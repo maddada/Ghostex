@@ -25,6 +25,7 @@ mod removal;
 mod selected;
 use look::{
     Look, action, button, detail_card, fact, name_and_status, note, quiet_ink, row_body, row_frame,
+    scroll_down,
 };
 #[derive(Default)]
 pub(crate) struct Checks {
@@ -1084,7 +1085,7 @@ impl GhostexGpuiApp {
         checks.expanded = None;
         checks.pair = Some((from, to));
         checks.screen_help = None;
-        checks.scroll.scroll_to_bottom();
+        scroll_down(&checks.scroll);
         cx.notify();
     }
 
