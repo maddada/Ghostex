@@ -38,8 +38,6 @@ pub(super) enum Part {
     QueuedMessage,
     /// A numbered list carried on in the chat box.
     AutoList,
-    /// The chat box keeps its full size while you scroll.
-    FullSizeWhileScrolling,
     /// Two Escapes interrupt, so the working line asks for Esc twice.
     TwoEscapes,
     // The Chat Transcript page.
@@ -83,7 +81,6 @@ impl Part {
             Part::ModEnterSends => "Send with Cmd+Enter",
             Part::QueuedMessage => "Tab to queue",
             Part::AutoList => "Auto List",
-            Part::FullSizeWhileScrolling => "Full size while scrolling",
             Part::TwoEscapes => "Two Escapes to interrupt",
             Part::CustomWidth => "Transcript width",
             Part::LeftAligned => "Left aligned",
@@ -110,7 +107,6 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         "chatComposerTerminalButton" => &[Part::TerminalButton],
         "chatComposerMaximize" => &[Part::MaximizeButton],
         "chatComposerMatchesTranscriptWidth" => &[Part::Composer],
-        "sessionChatKeepComposerExpanded" => &[Part::Composer, Part::FullSizeWhileScrolling],
         "chatEnterSends" => &[Part::ModEnterSends],
         "sessionChatConfirmEscapeInterrupt" => &[Part::TwoEscapes],
         "chatTabQueues" => &[Part::QueuedMessage],
@@ -153,10 +149,6 @@ pub(super) fn parts(values: &SettingsValues, status_line: bool) -> HashMap<Part,
         (Part::ModEnterSends, !on("chatEnterSends")),
         (Part::QueuedMessage, on("chatTabQueues")),
         (Part::AutoList, on("chatAutoList")),
-        (
-            Part::FullSizeWhileScrolling,
-            on("sessionChatKeepComposerExpanded"),
-        ),
         (Part::TwoEscapes, on("sessionChatConfirmEscapeInterrupt")),
         (
             Part::CustomWidth,

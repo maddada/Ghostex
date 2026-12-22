@@ -141,7 +141,7 @@ impl NativeChatView {
         if let Some(part) = reveal.extent.take() {
             let view = self.list.viewport_bounds();
             let view_top = view.top().as_f32();
-            let view_bottom = view.bottom().as_f32() - self.transcript_inset;
+            let view_bottom = view.bottom().as_f32();
             // Only a part painted in the transcript moves it: a card beside the list or over the
             // composer opens where it is.
             let in_list = part.center_x >= view.left().as_f32()

@@ -1,4 +1,6 @@
+use super::composer_rows::{BUTTON_GAP, BUTTON_SIZE, ROW_GAP};
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
+use ghostex_gx_chat_core::composer::layout::ONE_ROW_TEXT_ROOM_PX;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -7,24 +9,15 @@ use serde_json::{Value, json};
 
 /// CDXC:SessionChat 2026-10-20 DECISION:
 /// User: "please remove the summary mode button from the composer (it's already there under view mode) also please remove the stash prompt button and instead move it under the ... more actions button as the 2nd from the bottom there". Summary mode lives only in More actions > View, Stash prompt is a More actions row (actions.rs, `stash_menu_row`); supersedes the 2026-09-11 decision that put Summary mode on this row.
+///
+/// CDXC:SessionChat 2026-12-22 DECISION:
+/// User, on the pictures of the built chat box: "let's remove + button, show ... instead, terminal button needs to be closer to the send button also we need to order these buttons on the right: ... | terminal | voice | send button". The row is ••• (with Note after it while there is one), Terminal View, Dictate and Send, all round; attaching is the first row under ••• (actions.rs, `attach_row`) and has no button of its own. Supersedes the paperclip button. Maximize left the row for the text's top right corner, from four lines (composer_rows.rs). The phone's NativeComposer.tsx matches.
 /// This order is also the order controls fold into More actions. Files and links left this row for More actions on 2026-10-15 (actions.rs, `files_links_row`).
 ///
 /// CDXC:SessionChat 2026-10-20 DECISION:
 /// User: "Please make the dictation button always show up here. At the bottom right next to the send button." Dictate is not in this list: `render_toolbar` draws it right before Send and it never folds into More actions. The phone does the same (apps/mobile/app/src/chat/native/composer/menus.ts).
-pub(super) const COMPOSER_CONTROLS: [(&str, &str, &str, &str); 4] = [
+pub(super) const COMPOSER_CONTROLS: [(&str, &str, &str, &str); 2] = [
     ("note", "sessionNote", "Note", "titlebar/note.svg"),
-    (
-        "attach",
-        "attachPath",
-        "Attach a file or folder",
-        "titlebar/paperclip.svg",
-    ),
-    (
-        "maximize",
-        "maximizeComposer",
-        "Maximize chat box",
-        "titlebar/maximize.svg",
-    ),
     (
         "terminal",
         "terminalView",
@@ -54,7 +47,6 @@ pub(super) fn busy_wait_phrase(busy_coordinator: bool, busy_threads: usize) -> S
 #[derive(Default)]
 pub(super) struct ComposerButtonBounds {
     pub(super) more_actions: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
-    pub(super) attach: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) send: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) dictate: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
 }
@@ -66,7 +58,6 @@ impl ComposerButtonBounds {
     ) -> Option<std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>> {
         match action {
             "moreActions" => Some(self.more_actions.clone()),
-            "attachPath" => Some(self.attach.clone()),
             "dictate" => Some(self.dictate.clone()),
             _ => None,
         }
@@ -85,7 +76,7 @@ pub(super) fn button_trigger(
     }
 }
 
-/// The Linux Attach button's trigger id, so a second press closes its Files/Folders menu.
+/// The Attach shortcut's menu, so a second press closes it.
 const ATTACH_PATH_TRIGGER: &str = "chat-attach-path";
 
 impl NativeChatView {
@@ -126,6 +117,29 @@ impl NativeChatView {
         }
     }
 
+    /// What attaching offers when there is more than one thing to pick; empty when it goes straight
+    /// to the system's picker.
+    pub(super) fn attach_rows(&self) -> Vec<Value> {
+        let secret = self.can_attach_secret();
+        if !cfg!(target_os = "linux") && !secret {
+            return Vec::new();
+        }
+        let mut rows = if cfg!(target_os = "linux") {
+            vec![
+                json!({"label":"Images or files…","iconPath":"titlebar/photo.svg","command":{"type":"host","action":"pickAttachments","requestId":"native-chat-attachments","selection":"files"}}),
+                json!({"label":"Folders…","iconPath":"titlebar/folder.svg","command":{"type":"host","action":"pickAttachments","requestId":"native-chat-attachments","selection":"folders"}}),
+            ]
+        } else {
+            vec![
+                json!({"label":"Images or files…","iconPath":"titlebar/photo.svg","command":{"type":"host","action":"pickAttachments","requestId":"native-chat-attachments"}}),
+            ]
+        };
+        if secret {
+            rows.push(json!({"label":"Secret","iconPath":"titlebar/lock.svg","command":{"type":"answerSecretRequest","requestId":"composer-secret","open":true}}));
+        }
+        rows
+    }
+
     pub(super) fn perform_composer_action(
         &mut self,
         action: &str,
@@ -133,96 +147,32 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let secret = self.can_attach_secret();
         match action {
             "moreActions" => self.show_actions(position, window, cx),
             "maximizeComposer" => self.toggle_maximized(window, cx),
             "dictate" => self.toggle_dictation(window, cx),
             "transcribePreviousDictation" => self.transcribe_previous_dictation(window, cx),
             "dictationHistory" => self.open_dictation_history(cx),
-            "attachPath"
-                if (cfg!(target_os = "linux") || secret)
-                    && self.chat_menu_toggled_shut(ATTACH_PATH_TRIGGER, cx) => {}
-            "attachPath" if cfg!(target_os = "linux") || secret => {
-                self.menu_side = Some(super::option_menu::MenuSide::Right);
-                let trigger = button_trigger(self.composer_button_bounds.attach.get(), position);
-                let mut rows = if cfg!(target_os = "linux") {
-                    vec![
-                        json!({"label":"Images or files…","iconPath":"titlebar/photo.svg","command":{"type":"host","action":"pickAttachments","requestId":"native-chat-attachments","selection":"files"}}),
-                        json!({"label":"Folders…","iconPath":"titlebar/folder.svg","command":{"type":"host","action":"pickAttachments","requestId":"native-chat-attachments","selection":"folders"}}),
-                    ]
-                } else {
-                    vec![
-                        json!({"label":"Images or files…","iconPath":"titlebar/photo.svg","command":{"type":"host","action":"pickAttachments","requestId":"native-chat-attachments"}}),
-                    ]
-                };
-                if secret {
-                    rows.push(json!({"label":"Secret","iconPath":"titlebar/lock.svg","command":{"type":"answerSecretRequest","requestId":"composer-secret","open":true}}));
+            "attachPath" => {
+                let rows = self.attach_rows();
+                if rows.is_empty() {
+                    self.host(
+                        "pickAttachments",
+                        json!({"requestId":"native-chat-attachments"}),
+                        cx,
+                    );
+                } else if !self.chat_menu_toggled_shut(ATTACH_PATH_TRIGGER, cx) {
+                    self.menu_side = Some(super::option_menu::MenuSide::Right);
+                    let trigger =
+                        button_trigger(self.composer_button_bounds.more_actions.get(), position);
+                    self.show_chat_menu(rows, trigger, 200.0, window, cx)
                 }
-                self.show_chat_menu(rows, trigger, 200.0, window, cx)
             }
-            "attachPath" => self.host(
-                "pickAttachments",
-                json!({"requestId":"native-chat-attachments"}),
-                cx,
-            ),
             "stashPrompt" => self.stash_prompt_or_open_saved(cx),
             "sessionNote" => self.invoke(json!({"type":"toggleNote"}), cx),
             "filesLinks" => self.invoke(json!({"type":"filesLinks"}), cx),
             _ => self.host(action, json!({}), cx),
         }
-    }
-
-    /// Non-interactive visual mirror of the collapsed toolbar (`...` + Send) positioned in its
-    /// exact collapsed slot, faded in as the box settles shut and faded out as it lifts open.
-    pub(super) fn render_compact_toolbar_overlay(
-        &self,
-        opacity: f32,
-        p: &ChatAppearance,
-    ) -> AnyElement {
-        let s = p.scale;
-        let metrics = &*super::composer_animation::METRICS;
-        let mut row = div()
-            .absolute()
-            .top(px(metrics.collapsed_padding_block_px * s))
-            .right(px(16.0 * s))
-            .h(px(
-                super::composer_animation::COLLAPSED_ROW_MIN_HEIGHT_PX * s
-            ))
-            .flex()
-            .items_center()
-            .gap(px(6.0 * s))
-            .opacity(opacity);
-        if !self.collab_guest() {
-            let issue_tint = self.snapshot["composerRow"]["terminalIssue"]
-                .as_str()
-                .map(|_| gpui::Hsla::from(gpui::rgb(0xf0a3a3)));
-            let pressed = self.chat_menu_is_open(super::actions::MORE_ACTIONS_TRIGGER);
-            let mut dots = div()
-                .size(px(28.0 * s))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full();
-            if pressed {
-                dots = dots.bg(p.border);
-            }
-            dots = dots.child(
-                gpui::svg()
-                    .path("titlebar/dots.svg")
-                    .size(px(16.0 * s))
-                    .text_color(if let Some(tint) = issue_tint {
-                        tint
-                    } else if pressed {
-                        p.control_primary
-                    } else {
-                        p.primary
-                    }),
-            );
-            row = row.child(dots);
-        }
-        row.child(self.render_send_control_visual(p))
-            .into_any_element()
     }
 
     fn coordinator_v2_toolbar_width(&self) -> f32 {
@@ -321,24 +271,19 @@ impl NativeChatView {
             .flex()
             .flex_shrink_0()
             .items_center()
-            .gap(px(6.0 * p.scale));
-        if !self.composer_animation.shown_collapsed()
-            && let Some(v2_button) = self.render_coordinator_v2_toolbar_button(p, cx)
-        {
+            .gap(px(BUTTON_GAP * p.scale));
+        if let Some(v2_button) = self.render_coordinator_v2_toolbar_button(p, cx) {
             toolbar = toolbar.child(v2_button);
         }
         toolbar = toolbar.child(self.host_button("moreActions", "titlebar/dots.svg", p, cx));
+        if self.maximized_window.is_some() {
+            toolbar =
+                toolbar.child(self.host_button("maximizeComposer", "titlebar/minimize.svg", p, cx));
+        }
         for (id, action, _, icon) in COMPOSER_CONTROLS {
-            if self.composer_animation.shown_collapsed()
-                || self.composer_control_overflowed(id)
-                || !self.composer_control_available(id)
-            {
+            if self.composer_control_overflowed(id) || !self.composer_control_available(id) {
                 continue;
             }
-            let icon = match id {
-                "maximize" if self.maximized_window.is_some() => "titlebar/minimize.svg",
-                _ => icon,
-            };
             // CDXC:SessionChat 2026-10-25 DECISION: User: Copy Report shows "when the chat composer shows red", i.e. while the Terminal View glyph reads not ready, so its pill sits right before that glyph. The phone's NativeComposer.tsx matches.
             if id == "terminal" && self.copy_report_pill_shown() {
                 toolbar = toolbar.child(self.render_copy_report_pill(p, cx));
@@ -350,8 +295,7 @@ impl NativeChatView {
                 self.host_button(action, icon, p, cx)
             });
         }
-        if !self.composer_animation.shown_collapsed() && self.composer_control_available("dictate")
-        {
+        if self.composer_control_available("dictate") {
             let icon = if self.dictating(cx) {
                 "titlebar/player-stop.svg"
             } else {
@@ -364,43 +308,78 @@ impl NativeChatView {
             .into_any_element()
     }
 
+    /// The controls the row can fold, in order, and the buttons' whole width with all of them on.
+    fn composer_toolbar_parts(&self, p: &ChatAppearance) -> (Vec<&'static str>, f32) {
+        // A control the host cannot serve is never drawn, so it must not claim room either.
+        let controls: Vec<&'static str> = COMPOSER_CONTROLS
+            .iter()
+            .map(|(id, ..)| *id)
+            .filter(|id| self.composer_control_available(id) && !self.composer_control_folded(id))
+            .collect();
+        // More actions and Send, each drawn control and Dictate, with the gaps between them.
+        let buttons = 2 + controls.len() + usize::from(self.composer_control_available("dictate"));
+        let report_pill = if self.copy_report_pill_shown() && controls.contains(&"terminal") {
+            COPY_REPORT_PILL_WIDTH + BUTTON_GAP
+        } else {
+            0.0
+        };
+        let width = buttons as f32 * (BUTTON_SIZE + BUTTON_GAP) - BUTTON_GAP
+            + report_pill
+            + self.coordinator_v2_toolbar_width();
+        (controls, width * p.scale)
+    }
+
+    /// The buttons' width as drawn, with what More actions took off the row.
+    pub(super) fn composer_toolbar_width(&self, p: &ChatAppearance) -> f32 {
+        let (controls, width) = self.composer_toolbar_parts(p);
+        let folded: f32 = controls
+            .iter()
+            .filter(|id| self.composer_control_overflowed(id))
+            .map(|id| {
+                let report = if *id == "terminal" && self.copy_report_pill_shown() {
+                    COPY_REPORT_PILL_WIDTH + BUTTON_GAP
+                } else {
+                    0.0
+                };
+                BUTTON_SIZE + BUTTON_GAP + report
+            })
+            .sum();
+        width - folded * p.scale
+    }
+
+    /// Reports the box's width to the chat core, which says which controls fit it. Placed over the
+    /// box's whole inner width, so one row and two fold the same ones.
     pub(super) fn composer_measurement(
         &self,
         p: &ChatAppearance,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let options_width = self.option_pills_width(p, window);
+        let options_width =
+            self.option_pills_width(super::option_pills::PillFit::Full, false, p, window);
         let scale = p.scale;
         // With the merged model picker there is no options pill to move into More actions.
         let has_overflow_options = (self.snapshot["optionLabels"]["showOptions"] == true
             && !self.snapshot["modelMenu"].is_object())
             || self.snapshot["contextMeter"].is_object();
-        // A control the host cannot serve is never drawn, so it must not claim room either.
-        let controls: Vec<Value> = COMPOSER_CONTROLS
+        let (controls, actions_width) = self.composer_toolbar_parts(p);
+        let controls: Vec<Value> = controls
             .iter()
-            .filter(|(id, _, _, _)| {
-                self.composer_control_available(id) && !self.composer_control_folded(id)
-            })
-            .map(|(id, _, _, _)| json!({"id":id,"width":28.0*scale}))
+            .map(|id| json!({"id":id,"width":BUTTON_SIZE*scale}))
             .collect();
-        // More actions, each drawn control, Dictate (never folded) and Send, with the gaps between them.
-        let buttons = 1 + controls.len() + usize::from(self.composer_control_available("dictate"));
-        let report_pill =
-            if self.copy_report_pill_shown() && !self.composer_control_folded("terminal") {
-                COPY_REPORT_PILL_WIDTH + 6.0
-            } else {
-                0.0
-            };
-        let v2_pill = self.coordinator_v2_toolbar_width();
-        let actions_width = (buttons as f32 * (28.0 + 6.0) + 24.0 + report_pill + v2_pill) * scale;
+        let text_room = if self.collab_guest() || self.maximized_window.is_some() {
+            0.0
+        } else {
+            ONE_ROW_TEXT_ROOM_PX as f32
+        };
         let chat = cx.weak_entity();
         gpui::canvas(
             move |bounds, window, cx| {
                 let measurements = json!({
                     "available":bounds.size.width.as_f32(), "options":options_width,
-                    "actions":actions_width, "footerGap":8.0*scale, "actionGap":6.0*scale,
-                    "clearance":16.0*scale, "hasOverflowOptions":has_overflow_options,
+                    "actions":actions_width, "footerGap":ROW_GAP*scale, "actionGap":BUTTON_GAP*scale,
+                    "clearance":16.0*scale, "textRoom":text_room*scale,
+                    "hasOverflowOptions":has_overflow_options,
                     "controls":controls.clone(),
                 });
                 let chat = chat.clone();
