@@ -206,7 +206,8 @@ impl GhostexGpuiApp {
                         "Add a computer once and it reaches every other one here, with no approval on each. They connect directly when they can.",
                     )),
             );
-        if !panel.notice.is_empty() {
+        // While the approval card is open its answer shows there, beside its buttons.
+        if !panel.notice.is_empty() && panel.adding.is_none() {
             card = card.child(note(panel.notice.clone()));
         }
         if broken {
@@ -628,6 +629,9 @@ impl GhostexGpuiApp {
                 cx,
             ))
             .child(muted("Tailscale is needed on each computer. Any computer in the mesh with Ghostex open can add or remove others."))
+            .when(!self.native_sidebar.checks.mesh.notice.is_empty(), |card| {
+                card.child(note(self.native_sidebar.checks.mesh.notice.clone()))
+            })
             .child(
                 h_flex()
                     .gap(px(8.))
