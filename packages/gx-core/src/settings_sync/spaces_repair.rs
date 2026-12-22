@@ -103,7 +103,7 @@ pub struct SpacesMove {
     pub from: Option<String>,
     pub to: Option<String>,
     /// It left every Space, or its group for no other group (a deleted group's projects stay in
-    /// the group's Space).
+    /// the group's Space), or stayed in a group that left every Space.
     pub taken_out: bool,
 }
 
@@ -153,6 +153,18 @@ pub fn spaces_moves(
                 Place::Space(space) => Some(name(spaces, "spaces", space, "name")),
                 Place::Nowhere => None,
             };
+            // A Space deleted elsewhere can leave its group here, in no Space.
+            if let (Place::Group(group), true) = (&after, after == before) {
+                let left = space_of_group(before_spaces, group)?;
+                return space_of_group(after_spaces, group)
+                    .is_none()
+                    .then(|| SpacesMove {
+                        from: Some(name(before_spaces, "spaces", &left, "name")),
+                        to: None,
+                        taken_out: true,
+                        project,
+                    });
+            }
             (after != before).then(|| SpacesMove {
                 taken_out: matches!(
                     (&before, &after),

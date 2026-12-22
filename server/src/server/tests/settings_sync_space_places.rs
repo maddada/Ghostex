@@ -372,8 +372,14 @@ async fn a_second_checkout_of_a_filed_repository_joins_its_space() {
     let members = members.as_array().expect("list");
     assert!(members.contains(&json!(first)) && members.contains(&json!(second)));
 
-    // Taking one copy out is still the user's edit for the repository.
+    // Taking one copy out leaves the other one, and the repository, where they are.
     studio.file(&[&first]).await;
+    studio.exchange("S8b", an_unrelated_change()).await;
+    assert_eq!(studio.place(), synced);
+    assert_eq!(studio.members().await, json!([first]));
+
+    // Taking the last one out takes the repository out.
+    studio.file(&[]).await;
     studio.exchange("S8b", json!([])).await;
     assert_eq!(studio.place()["value"], json!({ "space": null }));
     assert_eq!(studio.members().await, json!([]));
@@ -437,12 +443,11 @@ async fn one_of_two_checkouts_taken_out_and_put_back_keeps_both_in_the_space() {
     for moved in [0, 1] {
         let (studio, checkouts) = studio_with_two_checkouts().await;
         let both = sorted(json!(checkouts));
+        let synced = studio.place();
 
         studio.file(&[&checkouts[1 - moved]]).await;
         studio.round_that_applies_nothing().await;
-        assert!(studio.place()["value"]
-            .get("space")
-            .is_none_or(Value::is_null));
+        assert_eq!(studio.place(), synced, "{moved}");
         studio.file(&[&checkouts[0], &checkouts[1]]).await;
         studio.round_that_applies_nothing().await;
         assert_eq!(
@@ -453,6 +458,42 @@ async fn one_of_two_checkouts_taken_out_and_put_back_keeps_both_in_the_space() {
 
         studio.exchange("S8b", an_unrelated_change()).await;
         assert_eq!(sorted(studio.members().await), both, "{moved}");
+    }
+}
+
+#[tokio::test]
+async fn one_of_two_checkouts_taken_out_stays_out_and_the_other_stays_in() {
+    for moved in [0, 1] {
+        let (studio, checkouts) = studio_with_two_checkouts().await;
+        let stays = checkouts[1 - moved].as_str();
+        let synced = studio.place();
+        studio.file(&[stays]).await;
+        for _ in 0..2 {
+            studio.exchange("S8b", an_unrelated_change()).await;
+            assert_eq!(studio.members().await, json!([stays]), "{moved}");
+            assert_eq!(studio.place(), synced, "{moved}");
+        }
+        assert_eq!(studio.moves(), Vec::<String>::new(), "{moved}");
+
+        // Another computer moving the repository moves the checkout that is filed.
+        let mut elsewhere = place_edit(json!({ "space": OTHER_SPACE }));
+        elsewhere.as_array_mut().expect("list").push(json!({
+            "key": format!("spaces/space/exists/{OTHER_SPACE}"), "value": true,
+            "hlc": stamp(1_000, "S8b"), "origin": "S8b", "originName": "Laptop",
+        }));
+        studio.exchange("S8b", elsewhere).await;
+        assert_eq!(studio.members_of(OTHER_SPACE).await, json!([stays]));
+
+        // Out everywhere and filed again: every checkout follows.
+        for (place, there) in [
+            (json!({ "space": null }), vec![]),
+            (json!({ "space": SPACE }), sorted(json!(checkouts))),
+        ] {
+            let mut edit = place_edit(place);
+            edit[0]["hlc"] = json!(stamp(if there.is_empty() { 2_000 } else { 3_000 }, "S8b"));
+            studio.exchange("S8b", edit).await;
+            assert_eq!(sorted(studio.members().await), there, "{moved}");
+        }
     }
 }
 
@@ -530,7 +571,12 @@ const GROUP: &str = "group-1-kino";
 #[tokio::test]
 async fn a_group_another_computer_took_a_project_out_of_leaves_a_line_and_one_deleted_here_does_not(
 ) {
-    for change in ["deleted there", "moved there", "deleted here"] {
+    for change in [
+        "deleted there",
+        "moved there",
+        "deleted here",
+        "Space deleted there",
+    ] {
         let (studio, project) = studio().await;
         studio
             .call(
@@ -553,6 +599,23 @@ async fn a_group_another_computer_took_a_project_out_of_leaves_a_line_and_one_de
         studio.exchange("S8b", json!([])).await;
         assert_eq!(studio.place()["value"], json!({ "group": GROUP }));
         assert_eq!(studio.moves(), Vec::<String>::new());
+
+        if change == "Space deleted there" {
+            let deletion = json!([{
+                "key": format!("spaces/space/exists/{SPACE}"), "value": null,
+                "hlc": stamp(1_000, "S8b"), "origin": "S8b", "originName": "Laptop",
+            }]);
+            studio.exchange("S8b", deletion).await;
+            assert_eq!(
+                studio.moves(),
+                vec!["Sync moved 1 project: films out of Films (from Laptop)"]
+            );
+            let groups = studio
+                .call("/api/readSidebarProjectCollections", json!({}))
+                .await;
+            assert!(groups.to_string().contains(&project), "{groups}");
+            continue;
+        }
 
         // Each leaves the project directly in the group's Space.
         match change {

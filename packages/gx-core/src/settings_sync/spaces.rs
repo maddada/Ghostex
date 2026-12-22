@@ -106,7 +106,8 @@ fn is_place_key(key: &str) -> bool {
 
 /// The place of every repository with a project the user filed or moved here since `baseline`, so
 /// one of several checkouts moved speaks for the repository, and of every filed repository `baseline`
-/// doesn't know. A project taken out of every Space is `{"space": null}`.
+/// doesn't know. A repository whose last filed checkout here was taken out is `{"space": null}`; one
+/// taken out while another stays filed changes only this computer (`checkouts_kept_out`).
 ///
 /// CDXC:SettingsSync 2026-12-22 WHY:
 /// Each project is compared with its own place at the last sync, never the repository's place then and now: with two checkouts in one Space, one taken out and put back between two exchanges left the repository's place looking unchanged, so the removal stayed the shared entry and took both out; and whichever checkout was worked in last is listed first, so its place undid a move of the other one.
@@ -122,7 +123,13 @@ fn places_moved_here(
         let new_here = !baseline.repos.iter().any(|(_, known)| known == repo);
         let place = match (now.get(project), before.get(project)) {
             (Some(place), was) if was != Some(place) || new_here => place.clone(),
-            (None, Some(_)) if baseline.repos.iter().any(|(id, _)| id == project) => {
+            (None, Some(_))
+                if baseline.repos.iter().any(|(id, _)| id == project)
+                    && !current
+                        .repos
+                        .iter()
+                        .any(|(other, known)| known == repo && now.contains_key(other)) =>
+            {
                 json!({ "space": null })
             }
             _ => continue,
@@ -130,6 +137,53 @@ fn places_moved_here(
         moved.entry(key("repo", "place", repo)).or_insert(place);
     }
     moved
+}
+
+/// The checkouts here that are in no Space although their repository is filed: the ones taken out
+/// since `baseline` while another checkout stayed, and the ones of `known` (what the last step kept
+/// out) not filed since. Read after this computer's edits went into `entries`; a repository that is
+/// in no Space itself keeps none out, so filing it again files every checkout.
+///
+/// CDXC:SettingsSync 2026-12-22 WHY:
+/// One entry holds a repository's place for every checkout of it on every computer, so it can't say that one of two folders was taken out: written as a removal it emptied the Space of the folder nobody touched, here and elsewhere, and left alone it put the removed folder back. The folder taken out is remembered on this computer only, which needs nothing from the computers on older versions.
+pub fn checkouts_kept_out(
+    current: LocalSpaces<'_>,
+    baseline: Option<LocalSpaces<'_>>,
+    entries: &BTreeMap<String, SyncEntry>,
+    known: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let now = project_places(current);
+    let before = baseline.map(project_places).unwrap_or_default();
+    let value = |kind: &str, field: &str, id: &str| {
+        entries
+            .get(&key(kind, field, id))
+            .and_then(|entry| entry.value.as_ref())
+    };
+    let live = |kind: &str, id: &str| value(kind, "exists", id) == Some(&Value::Bool(true));
+    let filed = |repo: &str| {
+        let place = value("repo", "place", repo);
+        let named = |kind: &str| place.and_then(|place| place.get(kind)?.as_str());
+        match (named("group"), named("space")) {
+            (Some(group), _) => {
+                live("group", group)
+                    || value("group", "space", group)
+                        .and_then(Value::as_str)
+                        .is_some_and(|space| live("space", space))
+            }
+            (None, Some(space)) => live("space", space),
+            (None, None) => false,
+        }
+    };
+    current
+        .repos
+        .iter()
+        .filter(|(project, repo)| {
+            !now.contains_key(project)
+                && (known.contains(project) || before.contains_key(project))
+                && filed(repo)
+        })
+        .map(|(project, _)| project.clone())
+        .collect()
 }
 
 /// The places this computer kept although the shared entry is null, as edits that write them back
@@ -164,20 +218,30 @@ pub fn places_kept_over_null(
 }
 
 /// The entry that takes a repository's projects out of the Space or group they were in: the
-/// deletion of the group or Space its place names, or else the place.
+/// deletion of the group or Space its place names, what took its group out of its Space when the
+/// group is still there, or else the place.
 pub fn entry_taking_out<'a>(
     entries: &'a BTreeMap<String, SyncEntry>,
     repo: &str,
 ) -> Option<&'a SyncEntry> {
     let place = entries.get(&key("repo", "place", repo))?;
-    let deleted = |kind: &str| {
-        let id = place.value.as_ref()?.get(kind)?.as_str()?;
+    let deletion_of = |kind: &str, id: &str| {
         entries
             .get(&key(kind, "exists", id))
             .filter(|entry| entry.value != Some(Value::Bool(true)))
     };
+    let named = |kind: &str| place.value.as_ref()?.get(kind)?.as_str();
+    let deleted = |kind: &str| deletion_of(kind, named(kind)?);
+    let group_left_space = || {
+        let filed = entries.get(&key("group", "space", named("group")?))?;
+        match filed.value.as_ref().and_then(Value::as_str) {
+            Some(space) => deletion_of("space", space),
+            None => Some(filed),
+        }
+    };
     Some(
         deleted("group")
+            .or_else(group_left_space)
             .or_else(|| deleted("space"))
             .unwrap_or(place),
     )
@@ -323,10 +387,12 @@ enum Placement {
     Nowhere,
 }
 
-/// This computer's documents rebuilt from the entries.
+/// This computer's documents rebuilt from the entries. A project of `kept_out`
+/// ([`checkouts_kept_out`]) stays in no Space.
 pub fn apply_spaces_entries(
     entries: &BTreeMap<String, SyncEntry>,
     local: LocalSpaces<'_>,
+    kept_out: &BTreeSet<String>,
 ) -> SpacesApplied {
     let value_of = |kind: &str, field: &str, id: &str| {
         entries
@@ -411,10 +477,8 @@ pub fn apply_spaces_entries(
             .find(|(known, _)| known == project)
             .map(|(_, placement)| placement.clone())
             .unwrap_or(Placement::Nowhere);
-        placed.push((
-            project.clone(),
-            resolve(place_of_repo(repo).unwrap_or(here)),
-        ));
+        let shared = place_of_repo(repo).filter(|_| !kept_out.contains(project));
+        placed.push((project.clone(), resolve(shared.unwrap_or(here))));
     }
     for (project, placement) in &current {
         if !repo_of.contains_key(project.as_str()) {
@@ -871,7 +935,7 @@ mod tests {
         // own, and applying gives it the laptop's order.
         let studio = derive_spaces_edits(local(&synced), Some(local(&synced)), &entries);
         assert!(studio.is_empty(), "{studio:?}");
-        let applied = apply_spaces_entries(&entries, local(&synced));
+        let applied = apply_spaces_entries(&entries, local(&synced), &BTreeSet::new());
         assert_eq!(applied.spaces["order"], json!(["play", "work"]));
     }
 

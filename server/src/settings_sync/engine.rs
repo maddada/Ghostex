@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use ghostex_gx_core::settings_sync::{
-    apply_spaces_entries, derive_spaces_edits, describe_list_key, describe_setting_key,
-    describe_spaces_key, entries_digest, entry_taking_out, is_seed_hlc, key_category, local_edit,
-    member_key, merge_entries, merge_spaces_by_name, next_hlc, places_kept_over_null, removed_key,
-    repair_folded_spaces, spaces_moves, spaces_named_apart, LocalSpaces, SpacesMove, SyncEntry,
-    ALWAYS_CATEGORY, GROUP_CATEGORY, PRIMARY_CATEGORY, SYNC_CATEGORIES,
+    apply_spaces_entries, checkouts_kept_out, derive_spaces_edits, describe_list_key,
+    describe_setting_key, describe_spaces_key, entries_digest, entry_taking_out, is_seed_hlc,
+    key_category, local_edit, member_key, merge_entries, merge_spaces_by_name, next_hlc,
+    places_kept_over_null, removed_key, repair_folded_spaces, spaces_moves, spaces_named_apart,
+    LocalSpaces, SpacesMove, SyncEntry, ALWAYS_CATEGORY, GROUP_CATEGORY, PRIMARY_CATEGORY,
+    SYNC_CATEGORIES,
 };
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -387,6 +388,12 @@ impl Engine<'_> {
                 }
             }
         }
+        self.store.checkouts_kept_out = checkouts_kept_out(
+            local(&read),
+            baseline.as_ref().map(local_baseline),
+            &self.store.entries,
+            &self.store.checkouts_kept_out,
+        );
         self.store.spaces_baseline = Some(baseline_of(read));
         if projects_added {
             self.apply_spaces()?;
@@ -591,7 +598,11 @@ impl Engine<'_> {
         if !read.remotes_probed {
             return Ok(());
         }
-        let applied = apply_spaces_entries(&self.store.entries, local(&read));
+        let applied = apply_spaces_entries(
+            &self.store.entries,
+            local(&read),
+            &self.store.checkouts_kept_out,
+        );
         if applied.spaces != read.spaces || applied.collections != read.collections {
             if !self.store.spaces_backed_up {
                 back_up_spaces(self.state, &read)?;

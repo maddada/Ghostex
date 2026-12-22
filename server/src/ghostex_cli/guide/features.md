@@ -1185,7 +1185,8 @@ says so, so name a Space the same on each computer to keep them together.
 A computer that joins later takes the Spaces the others already share: its own
 arrangement only fills in projects no other computer has filed. Taking a project
 out of every Space takes it out on the others too. Another checkout of a
-repository added to a computer joins the Space the repository is in.
+repository added to a computer joins the Space the repository is in, and taking
+one of several checkouts out takes out only that one, on that computer.
 Ghostex saves a copy of every computer's Spaces and groups first, in the
 `backups` folder of its state folder. If Ghostex 11.0.0's sync moved every
 folder of one repository into a single Space, the update puts them back once,

@@ -2,7 +2,7 @@
 //! entry, its clock, what the last sync left its own documents as, the recent notes and the
 //! computers it has synced with.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_core::settings_sync::{SyncConflict, SyncEntry};
 use rusqlite::{Connection, OptionalExtension};
@@ -34,6 +34,9 @@ pub(crate) struct SyncStore {
     /// The places this computer kept while versions before 13.9.0 ignored a null were written back
     /// (gx-core `places_kept_over_null`).
     pub(crate) ignored_places_settled: bool,
+    /// The projects taken out of their Space here while another checkout of the repository stayed
+    /// (gx-core `checkouts_kept_out`). Never sent to another computer.
+    pub(crate) checkouts_kept_out: BTreeSet<String>,
     /// A coordinator playbook edited for one project syncs under `coordinator/playbook/folder/`,
     /// keyed by repository and folder, instead of the repository-only `…/project/` keys (#488).
     pub(crate) playbooks_keyed_by_folder: bool,
