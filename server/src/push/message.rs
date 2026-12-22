@@ -322,16 +322,9 @@ pub(crate) fn alert_message(
 ) -> Option<String> {
     let mut message = Map::new();
     message.insert("to".into(), json!(token));
-    if broadcast {
-        message.insert("title".into(), json!("Ghostex"));
-        message.insert("body".into(), json!(kind.broadcast_words()));
-    } else {
-        message.insert(
-            "title".into(),
-            json!(alert_title_for(event, session_names, hide_project_names)),
-        );
-        message.insert("body".into(), json!(kind.words()));
-    }
+    let (title, body) = alert_text(event, kind, session_names, hide_project_names, broadcast);
+    message.insert("title".into(), json!(title));
+    message.insert("body".into(), json!(body));
     message.insert("data".into(), alert_data(machine_id, event));
     message.insert(CONTENT_AVAILABLE_FIELD.into(), json!(true));
     // A Silent kind, or a notice right after another one sounded, shows without the sound; the
@@ -349,14 +342,29 @@ pub(crate) fn alert_message(
     within_limit(Value::Object(message))
 }
 
+/// The title and body the phone shows, alike for Expo and for the text sealed for a phone on the
+/// push relay: without any name while `broadcast` is on (CDXC:ScreenshotMode 2026-12-16 on
+/// [`alert_message`]).
+pub(crate) fn alert_text(
+    event: &AlertEvent,
+    kind: AlertKind,
+    session_names: bool,
+    hide_project_names: bool,
+    broadcast: bool,
+) -> (String, &'static str) {
+    if broadcast {
+        return ("Ghostex".to_string(), kind.broadcast_words());
+    }
+    (
+        alert_title_for(event, session_names, hide_project_names),
+        kind.words(),
+    )
+}
+
 /// The alert's title for a phone's switches (CDXC:Notifications 2026-11-11 on [`alert_message`]):
 /// the agent's name, or the session's title with "Show session names" on, and the project unless
 /// "Hide project names" is on.
-pub(crate) fn alert_title_for(
-    event: &AlertEvent,
-    session_names: bool,
-    hide_project_names: bool,
-) -> String {
+fn alert_title_for(event: &AlertEvent, session_names: bool, hide_project_names: bool) -> String {
     let session_title = one_line(&event.session_title);
     let project = if hide_project_names {
         ""

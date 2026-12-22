@@ -24,7 +24,7 @@ use super::{
     expo::{ExpoClient, Failure, ReceiptState, ReceiptsOutcome, SendOutcome},
     limiter::prune_budgets,
     message::{
-        alert_message, alert_title_for, silent_message, AgentStartEvent, AlertEvent, AlertKind,
+        alert_message, alert_text, silent_message, AgentStartEvent, AlertEvent, AlertKind,
         ALERT_TTL_MS, SILENT_TTL_MS,
     },
     registration::pairing_key_bytes,
@@ -724,14 +724,21 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
             return;
         }
     };
+    let broadcast = crate::session_chat_notice::screenshot_mode_on_at(&shared.paths);
     let outcome = if let Some(route) = apns {
         let envelope = route
             .pairing_key
             .as_deref()
             .and_then(pairing_key_bytes)
             .and_then(|key| {
-                let title = alert_title_for(&job.event, session_names, hide_project_names);
-                let sealed = relay_alert::seal_alert(&key, &title, effective_kind.words());
+                let (title, body) = alert_text(
+                    &job.event,
+                    effective_kind,
+                    session_names,
+                    hide_project_names,
+                    broadcast,
+                );
+                let sealed = relay_alert::seal_alert(&key, &title, body);
                 if sealed.is_none() {
                     // Without a fresh nonce the text is not sent at all: the relay's fixed words go alone.
                     shared.warn("pushEnvelopeUnsealed", "alert");
@@ -759,7 +766,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
             &job.event,
             session_names,
             hide_project_names,
-            crate::session_chat_notice::screenshot_mode_on(),
+            broadcast,
             sound.as_deref(),
             effective_kind,
             ttl_secs,
