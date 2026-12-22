@@ -36,7 +36,7 @@
 
 - **New chats follow the latest stable version of your saved model by default.** If your agent offers Opus 5.6 and you saved Opus 5.5, your next chat starts on 5.6. Resumed chats keep their model. To opt out, turn off Follow new model versions under Settings > Agents > Defaults.
 - **Claude in Chrome is on by default** in supported local Claude Code chats. The browser tools work when Chrome is running with the extension. To turn them off on this computer, choose Advanced in Settings > Experience and open Settings > Agents > Claude Code.
-- **Choose Claude Opus 5.6 or Sonnet 5.6.** When Claude confirms a `/model` switch, the chat box shows the new model right away. You can use Fetch latest models even on short lists, including chats that run through a hub.
+- **Choose Claude Opus 5.6 or Sonnet 5.6.** When you type `/model sonnet` or another shortcut, the chat box shows the version Claude confirms. You can use Fetch latest models even on short lists, including chats that run through a hub.
 - **See which version of Opus or Sonnet a hub uses.** The model list and the chat box show the version when Claude Code supplies it.
 - **Open custom ACP agents in Chat.** When two models share a name, their descriptions help you tell them apart.
 - **Move an Any ACP draft to another project with its model and effort.** If the move fails, your draft stays in the original project.
