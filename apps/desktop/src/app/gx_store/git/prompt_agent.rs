@@ -156,11 +156,9 @@ impl GhostexGpuiApp {
             .unwrap_or("claude")
             .to_string();
         let command = match agent.as_str() {
-            "custom" => object
-                .get("customSessionTitleGenerationCommand")
-                .and_then(Value::as_str)
-                .map(|command| command.trim().chars().take(240).collect::<String>())
-                .filter(|command| !command.is_empty()),
+            "custom" => ghostex_gx_core::custom_background_command(
+                object.get("customSessionTitleGenerationCommand"),
+            ),
             _ => self
                 .git_hud_agent(&agent)
                 .and_then(|agent| agent.command)

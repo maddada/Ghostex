@@ -243,12 +243,9 @@ pub(crate) fn resolve_background_model_for_state(
         normalize_title_generation_agent(configured_raw.as_deref().or(session_agent.as_deref()));
 
     if desired == "custom" {
-        let custom = settings
-            .get("customSessionTitleGenerationCommand")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|command| !command.is_empty())
-            .map(|command| command.chars().take(240).collect::<String>());
+        let custom = ghostex_gx_core::custom_background_command(
+            settings.get("customSessionTitleGenerationCommand"),
+        );
         let runtime = if let Some(command) = custom {
             json!({"runtimeSettings": {
                 "firstPromptTitleGenerationAgent": "custom",
@@ -636,9 +633,8 @@ pub(crate) fn stdin_title_generation_command(
     let command = match agent {
         "codex" => {
             let command = one_shot_text_job_command(command, "codex");
-            // Without the tools a title never needs (CDXC:AgentProviders 2026-11-20 in
-            // agents/codex_lean.rs).
-            let lean = crate::agents::lean_codex_flags();
+            // Without the tools a title never needs (agents/codex_lean.rs, agents/lean_text_job.rs).
+            let lean = crate::agents::lean_codex_text_job_flags(&command);
             format!(
                 "{command} exec --sandbox read-only --ephemeral --skip-git-repo-check -m gpt-6-luna -c 'model_reasoning_effort=\"low\"'{lean}"
             )
@@ -649,7 +645,8 @@ pub(crate) fn stdin_title_generation_command(
             // `--no-session-persistence`: like Codex's `--ephemeral`, no transcript is written, so
             // the job never comes back as a sidebar session (`external_sessions` imports Claude
             // transcripts by their folder).
-            format!("{command} -p --permission-mode dontAsk --model claude-haiku-5-5 --effort low --no-session-persistence")
+            let lean = crate::agents::lean_claude_text_job_flags(&command);
+            format!("{command} -p --permission-mode dontAsk --model claude-haiku-5-5 --effort low --no-session-persistence{lean}")
         }
         "empryo" => {
             format!("{command} --headless --quiet --no-genome --marionette-mode none --max-steps 1")

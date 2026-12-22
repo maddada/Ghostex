@@ -2065,7 +2065,9 @@ matching a new chat: pick any supported agent (Claude, Codex, Grok Build, Pi, Em
 of its models and any effort, or turn on Custom background command under Power User Flags. Session & coordinator naming,
 Generate Name, Git commit messages, Catch Me Up, untitled board items, GBot memory
 reflection and script extensions (`ctx.ai.quick`) run on that model and effort; with no
-model picked each agent uses a fast default (Haiku 5.5 low, GPT 6 Luna low). Untitled
+model picked each agent uses a fast default (Haiku 5.5 low, GPT 6 Luna low). Claude and
+Codex run these jobs without your MCP servers, tools and skills, so they stay quick and
+small; your own API endpoint or provider still applies. Untitled
 board items get a task-style name ("Fix login timeout"), not a chat title. A saved Cursor
 pick uses Claude. Empryo always uses its own default model. Picking a big model (Opus,
 Fable, a Pro or Sol model) or a high effort shows a hint under the row, since Catch Me Up
