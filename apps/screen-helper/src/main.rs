@@ -71,7 +71,7 @@ fn main() {
                     Err(_) => break,
                 }
             }
-            std::process::exit(0);
+            voxl::leave(0);
         });
     }
     voxl::allow_audio(

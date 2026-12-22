@@ -109,6 +109,8 @@ the paint-over settles it:
   `--encoder=software` always uses x264, and so does a picture split into stripes.
 - Windows builds have the same encoder (`nvcuda.dll`, `nvEncodeAPI64.dll`), used only with
   `--encoder=hardware`: nobody has run it on a Windows computer yet.
+- `leave()` in `src/lib.rs` ends the helper without the libraries' exit handlers: NVIDIA's never
+  returns while the encoder is open.
 - The card has no CRF, so `--crf` and the paint-over CRF are the lowest QP it may use.
 
 ## Mac permission guide

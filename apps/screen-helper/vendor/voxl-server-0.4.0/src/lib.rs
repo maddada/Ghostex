@@ -120,6 +120,18 @@ pub fn allow_audio(on: bool) {
     }
 }
 
+/// Ghostex: ends the program at once. On Linux `std::process::exit` first runs the exit handlers of
+/// the libraries in it, and NVIDIA's waits forever while the encoder is open: the helper stayed,
+/// still sharing the screen, after gxserver had gone.
+pub fn leave(code: i32) -> ! {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        nix::libc::_exit(code)
+    }
+    #[cfg(not(target_os = "linux"))]
+    std::process::exit(code)
+}
+
 /// The most frames a second while big areas of the screen change (scrolling, a moved window), for
 /// a program that embeds the server; 0 (or the stream's own `--framerate` or more) means no
 /// limit. `roomy` is the same limit while the viewer's connection has room to spare. They may
@@ -529,7 +541,7 @@ async fn serve(a: HashMap<String, String>) {
             let _ = tx.send(input::InputEvent::Shutdown);
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        std::process::exit(0);
+        leave(0);
     });
     if let Some(config) = tls {
         return tls::serve(listener, app, config).await;
