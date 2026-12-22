@@ -156,12 +156,7 @@ impl GhostexGpuiApp {
             self.web_reveal.generation += 1;
             return;
         }
-        let rail_menu_open = self
-            .native_sidebar
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.rail);
-        if !self.web_reveal_available() || rail_menu_open {
+        if !self.web_reveal_available() || self.sidebar_rail_holds_reveal() {
             return;
         }
         self.web_reveal.generation += 1;
@@ -197,6 +192,9 @@ impl GhostexGpuiApp {
                 .h_full()
                 .occlude()
                 .on_mouse_move(cx.listener(|app, _: &gpui::MouseMoveEvent, _, cx| {
+                    if app.sidebar_rail_holds_reveal() {
+                        return;
+                    }
                     app.web_open_floating_reveal(cx);
                 }))
                 .on_hover(cx.listener(|app, hovered: &bool, _, cx| {
