@@ -1248,7 +1248,7 @@ pub fn coordinator_drift_delivery(
                             );
                         } else {
                             notes.push(
-                                "Reminder: keep Coordinator v2 chat to 1-2 short lines for quick factual questions; put longer answers or steps in Inbox with `ghostex coordinator answer \"<headline>\" --detail \"<markdown>\"` or a Live page.".to_string(),
+                                "Reminder: keep Coordinator v2 chat to 1-2 short lines for quick factual questions; put opinions (\"what do you think?\") and longer answers or steps in Inbox with `ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` (one topic per card, naming the subject in the title so it stands on its own without chat) or a Live page.".to_string(),
                             );
                         }
                     }
