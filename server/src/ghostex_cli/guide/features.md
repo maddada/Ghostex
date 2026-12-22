@@ -2706,9 +2706,11 @@ picks the xAI or OpenAI key when one is saved, Superwhisper when there is no key
 and it is installed (Linux), and Hex otherwise, then keeps that choice until you
 change it; Dictate never switches engine by itself. Each
 computer has its own engine, and the phone changes it for each computer in its
-Settings > Voice. The phone has no engine of its own: it records and the
-computer transcribes, so with Hex picked there, the phone's dictation uses Hex
-on that computer. The text goes into the chat box as the engine wrote it:
+Settings > Voice. The phone records and the computer transcribes, so with Hex
+picked there, the phone's dictation uses Hex on that computer. To let the phone do
+it by itself, turn on Dictate on this phone in the phone's Settings > Voice: the
+phone's own speech recognizer is quicker and usually less accurate, and keeps no
+recording. The text goes into the chat box as the engine wrote it:
 Ghostex no longer polishes it with AI, removes filler words or keeps a
 dictionary of its own. For punctuation fixes, filler removal or words it should
 spell your way, use Hex's own settings (with OpenAI or xAI, names are misheard
@@ -2761,7 +2763,9 @@ Install Hex or Open settings to fix it or pick another engine. In
 the chat box, a small pill right above the microphone shows what Dictate is
 doing: ✕ to cancel, the recording time and a live waveform of your voice while
 you talk (so you can see the microphone hears you; after 3 seconds of silence it
-says "Can't hear you"), and ✓ to finish, then Transcribing. Esc cancels too. A cancelled recording is never
+says "Can't hear you"), then Transcribing. With Hex, in versions newer than 14.0.0, the
+words show above the pill while you are still talking, and the finished text is typed in
+when you stop; the other engines give their text only after you stop. Esc cancels too. A cancelled recording is never
 lost: right after a cancel the pill says "Dictation cancelled" with Restore, which
 types that recording where it was going, and later you can rest the pointer on the
 microphone (or right-click it) and choose Transcribe previous to type the newest
@@ -2774,7 +2778,8 @@ Dictation > Past recordings. On the phone (Android or iPhone), Dictate is the mi
 the chat box, which stays there even when other buttons move into More actions; it
 uses the engine (and key) of the computer the chat lives on, keeps the recording on the phone
 until that computer has it, shows the recording time with a live waveform, then
-Transcribing, above the chat box, and when something goes wrong a card that says
+Transcribing, above the chat box (with the words so far while you talk, when that computer
+uses Hex or Dictate on this phone is on), and when something goes wrong a card that says
 your recording is safe with Try again (or Open settings); the microphone is
 greyed while that computer's engine can't transcribe, and a long press on it
 offers Transcribe previous.

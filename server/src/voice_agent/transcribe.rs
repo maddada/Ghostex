@@ -12,6 +12,8 @@
 //! CDXC:Dictate 2026-11-10 DECISION:
 //! User: "let's please take out polishing with AI step from ghostex, this should be part of hex i don't want ghostex to deal with this", then (Q2108) filler removal and the Dictionary go too: the text goes into the chat box as the engine wrote it, on every engine, and Hex does any clean-up the user wants. The only word OpenAI and xAI are still told to expect is "Ghostex" (`dictate.rs`); the user's words and project names are no longer hints, knowing those engines will mishear names more. Supersedes the 2026-11-05 decisions (Q1264 the dictionary, filler removal and AI polish in that order; Q1273 polish on by default with a Polishing pill and Skip). Phones at 11.2.1 and desktops at 11.2.2 still send and read those settings: `settings.rs` ignores them in a patch, `speech/http.rs` answers them empty and off, and `/api/skipDictationPolish` answers `{"skipped": false}`.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -20,8 +22,8 @@ use super::hex_waiting;
 use super::keys::{self, KeyState};
 use super::provider::{self, Provider};
 use super::recordings::{self, Problem, Recording, Status};
-use super::speech::dictate;
 use super::speech::settings::{DictateSettings, Engine};
+use super::speech::{dictate, hex_live};
 use crate::server::AppState;
 
 const XAI_BATCH_STT_URL: &str = "https://api.x.ai/v1/stt";
@@ -55,9 +57,51 @@ impl Problem {
     }
 }
 
+/// One transcription of a recording at a time: whoever asks while one runs waits for its answer.
+fn running(id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static RUNNING: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let mut running = RUNNING
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Nobody holds or waits for these any more.
+    running.retain(|_, turn| Arc::strong_count(turn) > 1);
+    running.entry(id.to_string()).or_default().clone()
+}
+
+/// Shrinks a recording's audio in the background, off the way of its text.
+pub(super) fn compress_soon(paths: &crate::paths::GxserverPaths, id: &str) {
+    let paths = paths.clone();
+    let id = id.to_string();
+    tokio::task::spawn_blocking(move || recordings::compress_kept(&paths, &id, false));
+}
+
 /// Transcribes `id`, saving its text or why it failed. A recording dismissed while this ran stays
 /// dismissed and its text is not saved. Answers the recording as it now is.
+///
+/// The transcription may have started with the recording's last piece (`transcribe` in
+/// `/api/saveDictationRecording`); a client asking for the text then gets that one's answer, text or
+/// failure, instead of a second transcription.
 pub(super) async fn transcribe(state: &AppState, id: &str) -> Result<Recording, String> {
+    let turn = running(id);
+    let _turn = match turn.try_lock() {
+        Ok(turn) => turn,
+        Err(_) => {
+            let turn = turn.lock().await;
+            let answered = recordings::read(&state.paths, id)
+                .ok_or_else(|| "That recording no longer exists.".to_string())?;
+            if matches!(answered.status, Status::Transcribed | Status::Failed) {
+                return Ok(answered);
+            }
+            turn
+        }
+    };
+    let answer = transcribe_in_turn(state, id).await;
+    compress_soon(&state.paths, id);
+    answer
+}
+
+async fn transcribe_in_turn(state: &AppState, id: &str) -> Result<Recording, String> {
     let paths = state.paths.clone();
     let recording = recordings::read(&paths, id)
         .ok_or_else(|| "That recording no longer exists.".to_string())?;
@@ -99,7 +143,10 @@ pub(super) async fn transcribe(state: &AppState, id: &str) -> Result<Recording, 
     let words = dictate::hint_words();
     let engine_used =
         json!({"engine": settings.engine.id(), "label": dictate::engine_label(&settings)});
-    let mut outcome = call_once(&paths, &recording, &settings, &words).await;
+    let mut outcome = match live_text(&recording, &settings).await {
+        Some(text) => Outcome::Text(text),
+        None => call_once(&paths, &recording, &settings, &words).await,
+    };
     for delay in RETRY_DELAYS {
         if !matches!(outcome, Outcome::Transient(_)) || recordings::generation(id) != generation {
             break;
@@ -160,6 +207,29 @@ async fn save(
     .map_err(|error| error.to_string())?
 }
 
+/// What Hex heard while the recording was made, when that is its text (`speech/hex_live.rs`).
+async fn live_text(recording: &Recording, settings: &DictateSettings) -> Option<String> {
+    if settings.engine != Engine::Hex {
+        hex_live::cancel(&recording.id);
+        return None;
+    }
+    let id = recording.id.clone();
+    let bytes = recording.audio_bytes;
+    let length = Duration::from_millis(recording.duration_ms);
+    let language = wanted_language(recording, settings);
+    tokio::task::spawn_blocking(move || hex_live::finish(&id, bytes, length, language.as_deref()))
+        .await
+        .ok()?
+}
+
+/// The setting wins; a client's hint ("en") applies when the setting is Auto.
+fn wanted_language(recording: &Recording, settings: &DictateSettings) -> Option<String> {
+    settings
+        .language_hint()
+        .map(str::to_string)
+        .or_else(|| recording.language.clone())
+}
+
 async fn call_once(
     paths: &crate::paths::GxserverPaths,
     recording: &Recording,
@@ -167,11 +237,7 @@ async fn call_once(
     words: &[String],
 ) -> Outcome {
     let audio_path = recordings::folder(paths).join(&recording.audio_file);
-    // The setting wins; a client's hint ("en") applies when the setting is Auto.
-    let language = settings
-        .language_hint()
-        .map(str::to_string)
-        .or_else(|| recording.language.clone());
+    let language = wanted_language(recording, settings);
     let provider = match settings.engine {
         Engine::Hex => {
             return transcribe_with_hex(paths, recording, settings, &audio_path, language).await
@@ -201,6 +267,17 @@ async fn call_once(
         Ok(None) => return Outcome::Final(problem("noKey", Some(provider), no_key(provider))),
         Err(message) => return Outcome::Final(problem("noKey", Some(provider), message)),
     };
+    // The small file: a minute as WAV is 2.9 MB to upload.
+    let small = {
+        let paths = paths.clone();
+        let id = recording.id.clone();
+        tokio::task::spawn_blocking(move || recordings::compress_kept(&paths, &id, true))
+            .await
+            .ok()
+            .flatten()
+    };
+    let recording = small.as_ref().unwrap_or(recording);
+    let audio_path = recordings::folder(paths).join(&recording.audio_file);
     let audio = match tokio::fs::read(&audio_path).await {
         Ok(audio) if !audio.is_empty() => audio,
         _ => {
