@@ -232,8 +232,11 @@ fn a_round_from_before_a_sleep_or_a_join_does_not_count() {
             .iter()
             .map(|id| sync::Asking::new(id, soon).unwrap())
             .collect();
+        let rounds = sync::ROUNDS.load(Ordering::SeqCst);
         let round = std::thread::spawn(sync::round);
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        while sync::ROUNDS.load(Ordering::SeqCst) == rounds {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert_eq!(mesh().as_ref().unwrap().checked_ms, None);
         if changed {
             mesh().as_mut().unwrap().uncheck();
@@ -262,7 +265,9 @@ fn a_removed_computer_is_cut_off_and_only_told_goodbye() {
     let paths = f.state.paths.clone();
     // It survives a restart, which also finishes taking its older links away.
     *mesh() = Some(State::load(&paths, "S1").unwrap());
-    assert!(mesh().as_ref().unwrap().saved.blocked["S2"].cutting);
+    assert!(mesh().as_ref().unwrap().saved.blocked["S2"]
+        .cutting
+        .is_some());
     assert!(off("S2"));
     let Some((
         pair,

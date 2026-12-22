@@ -147,6 +147,10 @@ fn overslept() -> bool {
         .is_some_and(|s| s.saved.joined.is_some() && !s.checked_lately())
 }
 
+/// Rounds that have read whom to ask.
+#[cfg(test)]
+pub(super) static ROUNDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Asks every other computer once. The ones heard from last come first, so strangers that never
 /// answer don't hold the others up. Whether anybody answered, or there is nobody to ask.
 pub(super) fn round() -> bool {
@@ -165,6 +169,8 @@ pub(super) fn round() -> bool {
             .collect();
         (due, state.unchecked)
     };
+    #[cfg(test)]
+    ROUNDS.fetch_add(1, Ordering::SeqCst);
     due.sort();
     let (done, ended) = mpsc::channel();
     let (mut asking, mut answered, mut all_asked) = (0, due.is_empty(), true);
@@ -515,7 +521,7 @@ pub(super) fn follow(state: &mut State, mut next: Saved) -> (After, Vec<String>)
                 Blocked {
                     name: name.clone(),
                     why: Block::Removed,
-                    cutting: true,
+                    cutting: Some(now_ms()),
                 },
             );
         }
@@ -573,7 +579,7 @@ fn keep_off(state: &State, next: &mut Saved, servers: Vec<String>) {
         let block = next.blocked.entry(id).or_insert(Blocked {
             name,
             why: Block::Off,
-            cutting: false,
+            cutting: None,
         });
         if block.why == Block::Here {
             block.why = Block::Off;

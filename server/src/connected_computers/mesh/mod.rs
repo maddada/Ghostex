@@ -81,9 +81,10 @@ enum Block {
 struct Blocked {
     name: String,
     why: Block,
-    /// Its older approved links still have to be taken away (`pairs::forget_pairs`).
+    /// Its older approved links still have to be taken away (`pairs::forget_pairs`): when that
+    /// removal was, so that an earlier one that ends late doesn't count for it.
     #[serde(default)]
-    cutting: bool,
+    cutting: Option<i64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -473,14 +474,18 @@ fn cut_older_links(paths: &GxserverPaths, servers: Vec<String>) {
         .name("gx-mesh-cut".into())
         .spawn(move || {
             for server in servers {
+                let blocked = |state: &State| state.saved.blocked.get(&server)?.cutting;
+                let cutting = mesh().as_ref().and_then(blocked);
                 // Tried again at the next start when it couldn't be saved.
                 if !pairs::forget_pairs(&paths, &server) {
                     continue;
                 }
                 if let Some(state) = mesh().as_mut() {
                     if let Some(block) = state.saved.blocked.get_mut(&server) {
-                        block.cutting = false;
-                        state.save();
+                        if block.cutting == cutting {
+                            block.cutting = None;
+                            state.save();
+                        }
                     }
                 }
             }
@@ -499,7 +504,7 @@ fn start(paths: &GxserverPaths, server_id: &str) -> Result<()> {
         .saved
         .blocked
         .iter()
-        .filter(|(_, block)| block.cutting)
+        .filter(|(_, block)| block.cutting.is_some())
         .map(|(id, _)| id.clone())
         .collect();
     *guard = Some(state);
@@ -544,7 +549,7 @@ pub(super) fn block_here(server_id: &str) {
         Blocked {
             name,
             why: Block::Here,
-            cutting: false,
+            cutting: None,
         },
     );
     let after = state.commit(next);

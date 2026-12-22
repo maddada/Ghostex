@@ -1325,7 +1325,8 @@ pub(super) fn forget_pairs(paths: &GxserverPaths, server: &str) -> bool {
         state.data.remove_pair(*id);
     }
     let connections = state.connections.clone();
-    let saved = !changed || save(&state.path, &state.data).is_ok();
+    // Also without a change: an earlier removal may have gone from memory and not from the file.
+    let saved = (!changed && !state.path.exists()) || save(&state.path, &state.data).is_ok();
     if !saved {
         eprintln!("[gxserver] could not save computer pair removal");
     }
