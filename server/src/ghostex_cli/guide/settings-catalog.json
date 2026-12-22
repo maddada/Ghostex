@@ -11231,7 +11231,7 @@
       "section": "internalState",
       "sectionTitle": "Internal state (not user settings)",
       "type": "string",
-      "default": "compact",
+      "default": "send",
       "agentWritable": false
     },
     {
@@ -12546,19 +12546,6 @@
       "agentWritable": true
     },
     {
-      "key": "offerCompactBeforeSending",
-      "title": "Offer to compact long chats before sending",
-      "subtitle": "When a chat is at or above Compact chats above and its prompt cache has expired, pressing Enter offers to compact it first to save usage (Option + Enter). For every agent with a compact command.",
-      "tab": "agents",
-      "tabTitle": "Agents",
-      "section": "agentList",
-      "sectionTitle": "Agents",
-      "type": "boolean",
-      "default": true,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
       "key": "compactWorkersBeforeReturn",
       "title": "Compact workers before a coordinator returns to them",
       "subtitle": "When a coordinator messages one of its workers after the worker sat idle longer than its prompt cache lasts (5 minutes or 1 hour for Claude, 30 minutes for Codex), Ghostex compacts a worker at or above Compact chats above first, then hands it the message, to save tokens. Messages you type are never held.",
@@ -12913,7 +12900,7 @@
     {
       "key": "claudeIdleCompactAbove",
       "title": "Compact chats above",
-      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex offers to compact before sending or compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
+      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -12942,6 +12929,52 @@
           "value": "500000"
         }
       ],
+      "agentWritable": true
+    },
+    {
+      "key": "compactBeforeSendingAbove",
+      "title": "Offer to compact before sending",
+      "subtitle": "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic uses the size each agent compacts at by itself: all of it for Claude (367K tokens with a 1M window), 80% of it for the others (196K for Codex with 272K). Or pick a size, or Never.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "config",
+      "sectionTitle": "Defaults",
+      "type": "enum",
+      "default": "auto",
+      "options": [
+        {
+          "label": "Automatic",
+          "value": "auto"
+        },
+        {
+          "label": "200K",
+          "value": "200000"
+        },
+        {
+          "label": "300K",
+          "value": "300000"
+        },
+        {
+          "label": "400K",
+          "value": "400000"
+        },
+        {
+          "label": "500K",
+          "value": "500000"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "offerCompactBeforeSending",
+      "title": "Offer to compact before sending: on or off",
+      "subtitle": "Whether sending to a big chat after a long break offers to compact it first. Off is Never in the Offer to compact before sending row, and what the card's Don't ask again: Always sets; compactBeforeSendingAbove is the size it asks at.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "config",
+      "sectionTitle": "Defaults",
+      "type": "boolean",
+      "default": true,
       "agentWritable": true
     },
     {
@@ -15031,8 +15064,8 @@
     },
     {
       "key": "backgroundCompaction",
-      "title": "Background compaction",
-      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Beta, off by default.",
+      "title": "Quick Compact",
+      "subtitle": "Turn Quick Compact on or off: Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. On by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15386,14 +15419,14 @@
     },
     {
       "key": "backgroundCompactionEnabled",
-      "title": "Background compaction",
-      "subtitle": "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Beta, off by default.",
+      "title": "Quick Compact",
+      "subtitle": "Turn Quick Compact on or off: Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. On by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
       "sectionTitle": "Beta",
       "type": "boolean",
-      "default": false,
+      "default": true,
       "agentWritable": true
     },
     {

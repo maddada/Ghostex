@@ -198,18 +198,22 @@ pub struct CompactBeforeSendOffer {
     pub tokens: u64,
     /// Short formatted token count, e.g. "330K".
     pub tokens_label: String,
+    /// How full the chat is, e.g. "330K of 1M tokens (33%)", or "330K tokens" when the agent
+    /// reports no window. Absent on an older core.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_label: Option<String>,
     /// Concise idle time since the last reply, e.g. "1h 40m", when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_label: Option<String>,
     /// Short plain-language card title.
     pub title: String,
-    /// Plain-language explanation noting that compacting first saves usage.
+    /// Why the card asks, in two plain sentences.
     pub detail: String,
     /// What the card runs when its countdown ends: `"compact"` (Compact, then send) or `"send"`
     /// (Send now), the user's last pick.
     #[serde(default)]
     pub choice: String,
-    /// Whole seconds left on the countdown while it runs; absent once the user typed or pressed
+    /// Whole seconds left on the countdown while it runs or stands still under the pointer; absent once the user typed or pressed
     /// the card (and on an older core).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub countdown_seconds: Option<u32>,

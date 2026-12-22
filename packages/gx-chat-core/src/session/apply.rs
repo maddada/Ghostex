@@ -614,9 +614,9 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
             state.core.offer_compact_before_sending = Some(offer);
         }
     }
-    if !state.core.compact_chats_above_from_host {
-        if let Some(above) = result.compact_chats_above {
-            state.core.compact_chats_above = Some(above);
+    if !state.core.compact_before_sending_above_from_host {
+        if let Some(above) = &result.compact_before_sending_above {
+            state.core.compact_before_sending_above = Some(above.clone());
         }
     }
     if !state.core.compact_before_sending_choice_from_host {

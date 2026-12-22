@@ -870,10 +870,11 @@ pub struct ReadSessionChatResult {
     /// so clients without the settings file (web, phone) follow the computer's switch; absent on older daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer_compact_before_sending: Option<bool>,
-    /// The "Compact chats above" token threshold (`claudeIdleCompactAbove`), the same way; absent on older daemons.
+    /// The size at which that offer starts (`compactBeforeSendingAbove`: `"auto"` or tokens), the
+    /// same way; absent on older daemons, which reads as Automatic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compact_chats_above: Option<u64>,
-    /// The last pick on the compact-before-sending card (`compactBeforeSendingChoice`: `"compact"`
+    pub compact_before_sending_above: Option<String>,
+    /// The last pick on the compact-before-sending card (`compactBeforeSendingChoice`: `"compact-picked"`
     /// or `"send"`), app-wide on this computer, which the card's countdown runs; absent on older
     /// daemons and before the first pick.
     #[serde(default, skip_serializing_if = "Option::is_none")]

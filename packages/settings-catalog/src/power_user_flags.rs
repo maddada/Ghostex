@@ -311,7 +311,6 @@ pub const PAGES: &[PageFlags] = &[
             "defaultPromptAgent",
             "defaultPromptAgentId",
             "newSessionAgentScope",
-            "offerCompactBeforeSending",
             "compactWorkersBeforeReturn",
             "leanCodexWorkers",
             "agentResumeHooks",

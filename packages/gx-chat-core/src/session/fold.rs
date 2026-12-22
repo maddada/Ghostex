@@ -808,7 +808,7 @@ fn empty_result() -> ReadSessionChatResult {
         quiet_view: None,
         status_line_pins: None,
         offer_compact_before_sending: None,
-        compact_chats_above: None,
+        compact_before_sending_above: None,
         compact_before_sending_choice: None,
         native_mode_switch_capable: None,
         native_default_for_agent: None,

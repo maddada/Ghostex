@@ -415,7 +415,9 @@ impl GhostexGpuiApp {
                 let choice = message["choice"]
                     .as_str()
                     .or_else(|| message["params"]["choice"].as_str())
-                    .filter(|choice| matches!(*choice, "compact" | "send"))
+                    .filter(|choice| {
+                        ghostex_gx_chat_core::composer::compact_prompt::is_saved_pick(choice)
+                    })
                     .map(str::to_string);
                 if let Some(choice) = choice {
                     let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
@@ -936,6 +938,9 @@ impl GhostexGpuiApp {
             Some("openSettingsPage") => self.web_chat_needs_app_toast(
                 "Settings are in the Ghostex app",
                 match message["page"].as_str() {
+                    Some("agents") if message["search"].is_string() => {
+                        "Choose when it asks in Settings > Agents > Defaults in the Ghostex app."
+                    }
                     Some("agents") => {
                         "Install or turn on agents in Settings > Agents in the Ghostex app."
                     }
