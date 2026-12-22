@@ -631,19 +631,15 @@ fn options_changed(
                 .and_then(|info| crate::acp::acp_family_from_channel_agent(&info.agent))
         })
         .ok_or_else(|| DomainStateError::bad_request("optionsChanged needs the agent's family."))?;
-    if let Ok(mut cache) = state.session_chat_option_cache.lock() {
-        cache.remove(&crate::server::session_observer_key(
-            &project_id,
-            &session_id,
-        ));
-    }
-    crate::session_chat_options::schedule_session_chat_option_redetect(
+    // The redetect reads past the option cache on its own; keeping the entry keeps a running
+    // background job's start time, which the next read inherits from it.
+    let scheduled = crate::session_chat_options::schedule_session_chat_option_redetect(
         state,
         &project_id,
         &session_id,
         Some(family.as_str()),
     );
-    Ok(json!({ "scheduled": true }))
+    Ok(json!({ "scheduled": scheduled }))
 }
 
 /// `/api/agentChatChannel`: `poll`, `ack`, `close`, `trust`, `readGrants`, `startupError`,
