@@ -10,7 +10,7 @@ use crate::{
     storage::open_gxserver_database,
 };
 
-use super::relay_registrations::{ApnsEnvironment, ApnsRoute};
+use super::relay_registrations::{pairing_stands, ApnsEnvironment, ApnsRoute};
 use super::sounds::PushSounds;
 use super::store::{
     AlertChoice, AlertChoices, PushKinds, PushRegistration, PushRegistrationStore, PushStoreError,
@@ -411,6 +411,10 @@ fn apply_push_token_request(
 ) -> Result<(), PushTokenError> {
     let store = PushRegistrationStore::open(paths);
     let mut data = store.read()?;
+    let stored = data.registrations.len();
+    // Only a pairing known to be gone counts for nothing (`pairing_stands`).
+    data.registrations
+        .retain(|registration| pairing_stands(paths, registration).unwrap_or(true));
     let registrations = &mut data.registrations;
     match request {
         PushTokenRequest::Unregister { machine_id } => {
@@ -424,12 +428,17 @@ fn apply_push_token_request(
                     ));
                 }
             }
-            let before = registrations.len();
             registrations.retain(|registration| registration.machine_id != machine_id);
-            if registrations.len() == before {
-                return Ok(());
+            if registrations.len() != stored {
+                data.sounds.remove(&machine_id);
+                store.write(&data)?;
             }
-            data.sounds.remove(&machine_id);
+            // The unreadable file may still hold this phone, whose pushes would go on once it reads
+            // again: an error, as for an unreadable push-registrations.json, so the phone does not
+            // take itself for signed off.
+            if data.relay_file.damaged {
+                return Err(PushStoreError::RelayDamaged.into());
+            }
         }
         PushTokenRequest::Register {
             token,
@@ -512,9 +521,9 @@ fn apply_push_token_request(
                 Some(sounds) => data.sounds.insert(machine_id_key, sounds),
                 None => data.sounds.remove(&machine_id_key),
             };
+            store.write(&data)?;
         }
     }
-    store.write(&data)?;
     Ok(())
 }
 

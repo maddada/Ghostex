@@ -277,7 +277,7 @@ pub(crate) enum PushStoreError {
     /// The write failed after `push-registrations.json` was already replaced.
     PartlySaved(io::Error),
     /// `push-relay-registrations.json` could not be read or is damaged, so no phone can register
-    /// for the push relay.
+    /// for the push relay or sign off.
     RelayDamaged,
     /// One of the two registration files was replaced and the other could not be.
     HalfSaved(io::Error),
@@ -304,7 +304,7 @@ impl fmt::Display for PushStoreError {
             ),
             Self::RelayDamaged => write!(
                 formatter,
-                "The phone push registrations file {RELAY_REGISTRATIONS_FILE_NAME} in gxserver's auth folder could not be read or is damaged, so the phones that get their pushes through the push relay get none and cannot register for it; phones on Expo are not affected. Delete the file to reset those phones' push registrations; they register again."
+                "The phone push registrations file {RELAY_REGISTRATIONS_FILE_NAME} in gxserver's auth folder could not be read or is damaged, so the phones that get their pushes through the push relay get none and can neither register for it nor sign off; phones on Expo keep their pushes. Delete the file to reset those phones' push registrations; they register again."
             ),
             Self::HalfSaved(error) => write!(
                 formatter,

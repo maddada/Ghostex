@@ -29,7 +29,7 @@ use super::{
     },
     registration::pairing_key_bytes,
     relay_alert,
-    relay_registrations::{drop_unpaired_relay_registrations, ApnsRoute},
+    relay_registrations::{drop_unpaired_relay_registrations, pairing_stands, ApnsRoute},
     sounds::DEFAULT_SOUND,
     store::{
         token_fingerprint, AlertChoice, PendingReceipt, PushRegistration, PushRegistrationStore,
@@ -68,6 +68,8 @@ struct AlertJob {
     machine_id: String,
     token_hash: String,
     sends: usize,
+    /// How often this alert waited because the paired devices could not be read (`charge_budget`).
+    pairing_waits: usize,
     not_before: i64,
     expires_at: i64,
 }
@@ -109,6 +111,8 @@ struct Shared {
     relay_cleaned: AtomicBool,
     /// Whether the cleanup's failure was logged since it last ran or since gxserver started.
     relay_cleanup_failure_logged: AtomicBool,
+    /// Whether alerts waiting for unreadable paired devices were logged since those last read.
+    pairings_unreadable_logged: AtomicBool,
     logger: Arc<GxserverLogger>,
     presence: Arc<ClientPresence>,
 }
@@ -205,7 +209,7 @@ impl Shared {
 
 /// CDXC:Notifications 2026-10-31 WHY:
 /// One worker thread sends every push, so the hook that committed a feed row only queues it and never waits on the network. Alerts go before start messages, at most 64 alert jobs wait (a full queue drops the newest with one warning per overflow), and start messages coalesce into one pending wake per phone, so they never take an alert's place.
-/// Each send checks the phone again first: an unregistered or rotated token, a switched-off kind or a spent budget ends the job. A message expires an hour (alerts) or a minute (start messages) after its event; up to two retries on rate limits, server errors or no answer wait 1 s and then 2 s, or longer if Expo or the phone's budget asks, never past that expiry, and resend the same feed row id. A request already handed to Expo cannot be taken back.
+/// Each send checks the phone again first: an unregistered or rotated token, a removed pairing (phones on the push relay, `pairing_stands`), a switched-off kind or a spent budget ends the job. While the paired devices cannot be read, an alert to a paired phone on the relay waits, at most until it expires. A message expires an hour (alerts) or a minute (start messages) after its event; up to two retries on rate limits, server errors or no answer wait 1 s and then 2 s, or longer if Expo or the phone's budget asks, never past that expiry, and resend the same feed row id. A request already handed to Expo cannot be taken back.
 /// Receipts are read about 15 minutes after a send and kept 24 hours in the private store, so they are checked after a restart too; a dead token is deleted only while it is still the phone's current one. When the store cannot be read or written during a receipt reading, the next one waits another 15 minutes instead of asking Expo again at once. A stop drops the queued messages (the feed keeps the rows, and nothing is replayed later) and waits at most for the request in flight, which times out after 5 s.
 /// A phone that registered an APNs device token is sent to through the push relay instead (push/relay_alert.rs), through the same queue, checks, budget and retries. The relay has no receipts: its "token gone" answer is the only one that deletes the registration, and its other refusals are logged or retried like Expo's.
 pub(crate) struct PushRuntime {
@@ -262,6 +266,7 @@ impl PushRuntime {
             relay_damage_logged: AtomicBool::new(false),
             relay_cleaned: AtomicBool::new(false),
             relay_cleanup_failure_logged: AtomicBool::new(false),
+            pairings_unreadable_logged: AtomicBool::new(false),
             logger,
             presence,
         });
@@ -469,7 +474,7 @@ fn note_relay_file(shared: &Shared, data: &PushStoreData) {
 /// Whether the cleanup of unpaired relay registrations has run since gxserver started, running it
 /// now when it has not; a failure is logged once until the cleanup succeeds.
 ///
-/// CDXC:Notifications 2026-12-07 WHY: removing a paired device revokes its pushes (ai/security-tokens-and-approvals.md, `/api/removePairedDevice`), but an older gxserver after going back unpairs a phone without knowing push-relay-registrations.json, and only this cleanup drops that phone's entry. When the cleanup failed at the start (the paired devices or the store unreadable or unwritable), delivery went on to every stored relay phone, so an unpaired one kept getting alerts whose names its key opens. Until the cleanup has run, no push goes to a relay phone bound to a paired device; each fan-out tries again. Expo phones and relay phones registered without a paired device are not held back.
+/// CDXC:Notifications 2026-12-07 WHY: removing a paired device revokes its pushes (ai/security-tokens-and-approvals.md, `/api/removePairedDevice`), but an older gxserver after going back unpairs a phone without knowing push-relay-registrations.json, and this cleanup drops that phone's entry at the next start (the sender also asks for the pairing before every push, `pairing_stands`). When the cleanup failed at the start (the paired devices or the store unreadable or unwritable), delivery went on to every stored relay phone, so an unpaired one kept getting alerts whose names its key opens. Until the cleanup has run, no push goes to a relay phone bound to a paired device; each fan-out tries again. Expo phones and relay phones registered without a paired device are not held back.
 fn relay_cleanup_done(shared: &Shared) -> bool {
     if shared.relay_cleaned.load(Ordering::Relaxed) {
         return true;
@@ -542,6 +547,7 @@ fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentSta
                 machine_id: registration.machine_id.clone(),
                 token_hash: token_fingerprint(&registration.token),
                 sends: 0,
+                pairing_waits: 0,
                 not_before: now,
                 expires_at,
             });
@@ -623,6 +629,9 @@ enum Admission {
         sound: Option<String>,
     },
     Later(i64),
+    /// The paired devices cannot be read now, or the alert waited for them and its session's gap
+    /// still runs: an alert is tried again until it expires, a start message is dropped.
+    Wait,
     Drop,
 }
 
@@ -631,7 +640,8 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
     if now >= job.expires_at {
         return;
     }
-    let effective_kind = alert_kind_at_send(shared, &job.event, true);
+    let waited = job.pairing_waits > 0;
+    let effective_kind = alert_kind_at_send(shared, &job.event, !waited);
     let active_presence = (!job.event.kind.bypasses_quiet_while_active()
         && quiet_phone_while_active_enabled(&shared.paths))
     .then(|| shared.presence.active_source())
@@ -657,12 +667,14 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         // that sent its choices, a notice within 30 s of the last one to it shows without the sound.
         let plays = delivery == AlertChoice::Sound
             && !(chose_choices && budget.alerted_within(now, BURST_QUIET_MS));
+        // An alert that waited for the paired devices comes late through no doing of its own, so it
+        // waits for its turn where a fresh one is dropped.
         if first && !budget.session_free(&job.event.session_id, now) {
-            return None;
+            return waited.then_some(Admission::Wait);
         }
         let slot = budget.alert_slot_at(now);
         if slot > now {
-            return Some(if first || slot >= job.expires_at {
+            return Some(if (first && !waited) || slot >= job.expires_at {
                 Admission::Drop
             } else {
                 Admission::Later(slot)
@@ -693,6 +705,13 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         } => (token, apns, session_names, hide_project_names, sound),
         Admission::Later(at) => {
             job.not_before = at;
+            requeue(shared, |queue| queue.jobs.push(job));
+            return;
+        }
+        Admission::Wait => {
+            let step = job.pairing_waits.min(RETRY_DELAYS_MS.len() - 1);
+            job.not_before = now + RETRY_DELAYS_MS[step];
+            job.pairing_waits += 1;
             requeue(shared, |queue| queue.jobs.push(job));
             return;
         }
@@ -874,9 +893,9 @@ fn send_silent(shared: &Shared, mut job: SilentJob, next_receipt_due: &mut Optio
     }
 }
 
-/// Checks the phone's registration against the job under the store lock and lets `decide`
-/// charge its budget. The lock is released before any request. `decide` changes only the budgets,
-/// so only `push-registrations.json` is replaced (`write_main_only`).
+/// Checks the phone's registration and its pairing against the job under the store lock and lets
+/// `decide` charge its budget. The lock is released before any request. `decide` changes only the
+/// budgets, so only `push-registrations.json` is replaced (`write_main_only`).
 fn charge_budget(
     shared: &Shared,
     machine_id: &str,
@@ -892,11 +911,31 @@ fn charge_budget(
             return Admission::Drop;
         }
     };
-    let current = data
+    let Some(registration) = data
         .registration(machine_id)
-        .is_some_and(|registration| token_fingerprint(&registration.token) == token_hash);
-    if !current {
+        .filter(|registration| token_fingerprint(&registration.token) == token_hash)
+    else {
         return Admission::Drop;
+    };
+    // Asked under the store lock, which unpairing holds until the phone's row is gone.
+    match pairing_stands(&shared.paths, registration) {
+        Ok(true) => {
+            if awaits_relay_cleanup(registration) {
+                shared
+                    .pairings_unreadable_logged
+                    .store(false, Ordering::Relaxed);
+            }
+        }
+        Ok(false) => return Admission::Drop,
+        Err(_) => {
+            if !shared
+                .pairings_unreadable_logged
+                .swap(true, Ordering::Relaxed)
+            {
+                shared.warn("pushPairingsUnreadable", "relayPushesWait");
+            }
+            return Admission::Wait;
+        }
     }
     prune_budgets(&mut data.budgets, now);
     let admission = decide(&mut data).unwrap_or(Admission::Drop);
