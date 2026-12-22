@@ -192,6 +192,13 @@ pub fn chat_model_label(label: &str) -> &str {
         .unwrap_or(label)
 }
 
+/// The name the chat box's model pill shows for a model label or a raw id: an id reads as its
+/// name (`claude-opus-5-6` is "Opus 5.6", `gpt-6.2-sol` is "6.2 Sol"); a name stays as it is.
+pub fn chat_model_name(label: &str) -> String {
+    let named = humanize_raw_model_slug(label).unwrap_or_else(|| label.to_string());
+    chat_model_label(&named).to_string()
+}
+
 /// `truncateAgentModelLabel`: cuts a long model label for a pill, keeping whole words where it
 /// can and closing with an ellipsis. The full label belongs in the pill's tooltip.
 pub fn truncate_agent_model_label(label: &str, max_chars: usize) -> String {
