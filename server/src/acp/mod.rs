@@ -59,6 +59,7 @@ mod live_rate_limits;
 pub(crate) mod local_command;
 pub(crate) mod local_command_api;
 mod omp_elicitation;
+mod options_changed;
 pub(crate) mod pending_switch;
 pub(crate) mod spec;
 
