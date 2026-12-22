@@ -14,6 +14,10 @@ mod controls;
 mod evidence;
 mod link_pair;
 mod look;
+#[cfg(not(ghostex_web))]
+mod mesh;
+#[cfg(not(ghostex_web))]
+mod mesh_card;
 mod picker;
 mod removal;
 mod selected;
@@ -22,6 +26,8 @@ use look::{Look, action, button, detail_card, fact, note};
 pub(crate) struct Checks {
     #[cfg(not(ghostex_web))]
     pairs: approved_pairs::Panel,
+    #[cfg(not(ghostex_web))]
+    mesh: mesh::Panel,
     controls: controls::Controls,
     /// The tab a search last flashed, and how many flashes so far (each flash a new animation).
     search_flash: (Option<&'static str>, u64),
@@ -541,6 +547,10 @@ impl GhostexGpuiApp {
             body = body.child(graph);
         }
         body = body.child(self.graph_tools(checks, cx));
+        #[cfg(not(ghostex_web))]
+        {
+            body = body.child(self.mesh_card(checks, cx));
+        }
         body = body.child(self.mesh_panel(checks, caption, cx));
         #[cfg(not(ghostex_web))]
         {
@@ -1180,7 +1190,10 @@ impl GhostexGpuiApp {
             self.native_sidebar.checks.quiet_followup = true;
             self.request_device_checks(false, cx);
             #[cfg(not(ghostex_web))]
-            self.refresh_approved_pairs_quietly(cx);
+            {
+                self.refresh_approved_pairs_quietly(cx);
+                self.poll_mesh(cx);
+            }
         }
         self.notify_native_sidebar(cx);
         cx.notify();

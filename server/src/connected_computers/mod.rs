@@ -6,6 +6,7 @@ pub(crate) mod checks;
 mod coordinator_calls;
 mod held_sends;
 mod http;
+pub(crate) mod mesh;
 pub(crate) mod pairs;
 mod peer_listener;
 pub(crate) mod probe;

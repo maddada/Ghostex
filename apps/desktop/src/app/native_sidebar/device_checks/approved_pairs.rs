@@ -1,6 +1,8 @@
 //! CDXC:RemotePairing 2026-12-20 DECISION: Q2061. The computer managing both
 //! endpoints can approve one named pair. The agents' switch is a separate click.
 //! No pairing, grant or SSH change on discovery. Older computers keep Link computers.
+//! Since 2026-12-22 the mesh (mesh.rs) takes the place of approving pairs one by one: this panel
+//! only manages pairs approved before it, and is gone when there are none.
 use super::*;
 use crate::app::{gx_store::gx_rpc_with_timeout, model::GpuiRemoteGxserverRequestTarget};
 use std::time::Duration;
@@ -234,7 +236,6 @@ impl Participant {
 #[derive(Clone)]
 enum Operation {
     List,
-    Allow([Participant; 3]),
     RemoveBackup(Participant, Value),
     Change(Vec<Participant>, Value, Option<bool>),
 }
@@ -301,56 +302,6 @@ async fn run(op: Operation) -> Result<String, String> {
                 None => "Pair removed. Its direct and backup paths are closed.",
             }
             .into())
-        }
-        Operation::Allow(ends) => {
-            let targets = ends
-                .iter()
-                .filter_map(|end| Some((end.server.clone(), end.target.clone()?)))
-                .collect::<Vec<_>>();
-            // Deliver any earlier removal before prepare issues fresh keys.
-            // Other pairs with a shared endpoint do not block this approval.
-            list_and_retry(&targets, false).await?;
-            let mut prepared = vec![];
-            for end in &ends {
-                let reply = end.request(json!({"action":"prepare"})).await?;
-                if reply["end"]["serverId"] != end.server {
-                    return Err("A computer changed. Check Devices again.".into());
-                }
-                prepared.push(reply);
-            }
-            let id = &prepared[2]["nonce"];
-            let entry = json!({"pair":{"id":id,"ends":[prepared[0]["end"],prepared[1]["end"]],"hub":prepared[2]["end"]["address"]},
-                "hub_id":ends[2].server,"hub_name":prepared[2]["end"]["name"],"enabled":false});
-            let allow = async {
-                // Verify on the main computer first so both saved computers and their
-                // known identities are checked before either endpoint stores a key.
-                for end in [&ends[2], &ends[0], &ends[1]] {
-                    let reply = end
-                        .request(json!({"action":"allow","id":id,"entry":entry}))
-                        .await?;
-                    if reply["enabled"] != false {
-                        return Err("Couldn’t confirm Agent access is off. Update Ghostex on all three computers and try again.".to_string());
-                    }
-                }
-                Ok::<_, String>(())
-            }
-            .await;
-            if let Err(error) = allow {
-                if change(
-                    &[ends[2].clone(), ends[0].clone(), ends[1].clone()],
-                    id,
-                    None,
-                )
-                .await
-                .is_err()
-                {
-                    return Err(format!(
-                        "{error} Open Approved pairs on each computer to check for an unfinished link."
-                    ));
-                }
-                return Err(error);
-            }
-            Ok("Approved both ways. Agent access is off until you turn it on.".into())
         }
     }
 }
@@ -424,13 +375,16 @@ impl GhostexGpuiApp {
 
     pub(crate) fn retry_pair_removals_on_registration(&self, cx: &mut Context<Self>) {
         let targets = self.collect_pair_remote_targets();
+        Self::finish_wanted_joins(targets.clone(), cx);
         cx.spawn(async move |_, _| {
             let _ = list_and_retry(&targets, true).await;
         })
         .detach();
     }
 
-    fn collect_pair_remote_targets(&self) -> Vec<(String, GpuiRemoteGxserverRequestTarget)> {
+    pub(super) fn collect_pair_remote_targets(
+        &self,
+    ) -> Vec<(String, GpuiRemoteGxserverRequestTarget)> {
         let mut targets: Vec<(String, GpuiRemoteGxserverRequestTarget)> = self
             .remote_gxserver_connections
             .iter()
@@ -553,6 +507,9 @@ impl GhostexGpuiApp {
     pub(super) fn approved_pair_panel(&self, c: &Checks, cx: &mut Context<Self>) -> AnyElement {
         let panel = &c.pairs;
         let mut body = v_flex().w_full().gap(px(8.));
+        if panel.rows.is_empty() && !panel.pending_removals && panel.notice.is_empty() {
+            return body.into_any_element();
+        }
         if panel.busy {
             return body
                 .child(muted("Checking computer permissions…"))
@@ -591,11 +548,6 @@ impl GhostexGpuiApp {
         }
         if panel.pending_removals {
             body = body.child(muted("Pair removal pending. A direct link may still work until a computer reconnects. Ghostex will retry automatically."));
-        }
-        if !panel.loaded && panel.refreshing {
-            body = body.child(muted("Loading approved pairs…"));
-        } else if panel.loaded && panel.rows.is_empty() {
-            body = body.child(muted("No approved pairs on this computer."));
         }
         for row in &panel.rows {
             let server = if row["other"].is_string() {
@@ -702,70 +654,6 @@ impl GhostexGpuiApp {
                 body = body.child(muted("Backup stops immediately. Ghostex retries direct link removal when a computer reconnects."));
             }
             body = body.child(actions);
-        }
-        // A manager sees the suggestion as soon as it knows both endpoints.
-        // For larger sets use the existing pair picker, never a guessed pair.
-        let remotes = pc.iter().filter(|p| !local_id(&p.id)).collect::<Vec<_>>();
-        let suggested = match remotes.as_slice() {
-            [a, b] => Some((a.id.clone(), b.id.clone())),
-            _ => None,
-        };
-        if c.pair.is_none() && remotes.len() > 2 {
-            body=body.child(muted("Select two other computers on the map to offer a direct link with this computer as backup."));
-        }
-        if let Some((a, b)) = c.pair.as_ref().or(suggested.as_ref())
-            && a != b
-            && !local_id(a)
-            && !local_id(b)
-        {
-            let ids = [a.as_str(), b.as_str(), local];
-            let ready = ids.iter().all(|id| report(c, id).is_some());
-            if !ready {
-                body = body
-                    .child(muted("Check the three computers before approving a link."))
-                    .child(h_flex().child(
-                        button("Check connections", 9901, Look::Secondary, None).on_click(
-                            cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)),
-                        ),
-                    ));
-            } else if ids
-                .iter()
-                .any(|id| report(c, id).is_none_or(|r| r["pairVersion"] != 1))
-            {
-                body = body.child(muted(UPDATE));
-            } else if let (Some(left), Some(right), Some(main)) =
-                (participant(a), participant(b), participant(local))
-            {
-                let exists = panel.rows.iter().any(|row| {
-                    row["servers"].as_array().is_some_and(|v| {
-                        v.iter().any(|s| s == &left.server) && v.iter().any(|s| s == &right.server)
-                    })
-                });
-                if !exists {
-                    let name = |id: &str| {
-                        pc.iter()
-                            .find(|p| p.id == id)
-                            .map(|p| p.name.clone())
-                            .unwrap_or_default()
-                    };
-                    let label = format!(
-                        "Locked · Allow {} and {} to connect both ways?",
-                        name(a),
-                        name(b)
-                    );
-                    let detail = format!(
-                        "Try direct first, then use {} as backup. All three need Tailscale.",
-                        name(local)
-                    );
-                    body=body.child(v_flex().gap(px(8.)).rounded(px(12.)).bg(card_fill()).p(px(14.))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(crate::app::screenshot_mode::masked_string(label)))
-                        .child(muted(detail))
-                        .child(muted("Only an owner of both computers can approve here. Remove the pair on either computer to stop both paths."))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(crate::app::screenshot_mode::masked_string("Agent access · Off on both computers")))
-                        .child(muted("Allow both ways keeps it off. Turn it on separately to let agents read, message and start chats in both directions."))
-                        .child(h_flex().child(press("Allow both ways",Look::Primary,Operation::Allow([left,right,main])))));
-                }
-            }
         }
         body.into_any_element()
     }

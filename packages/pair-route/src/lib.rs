@@ -22,6 +22,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod mesh;
+
 const DNS: &str = "pair.ghostex.invalid";
 const LIMIT: usize = 16 * 1024 * 1024;
 const HELLO: &[u8; 6] = b"GXPR1\0";
@@ -38,6 +40,7 @@ const HOP_HUB_REVOKE: u8 = 3;
 const MODE_CALL: u8 = 1;
 const MODE_REVOKE_PAIR: u8 = 2;
 const MODE_REVOKE_BACKUP: u8 = 3;
+const MODE_MESH: u8 = 4;
 
 const MAX_ACTIVE_TOTAL: usize = 24;
 const MAX_ACTIVE_PER_PAIR: usize = 8;
@@ -390,6 +393,21 @@ pub fn exchange(
     Ok((route, read_frame(&mut tls)?))
 }
 
+/// Trades mesh lists over the link of two computers. It works while Agent access is off, so a
+/// removal or an off switch always gets through, and it never starts or messages an agent.
+pub fn exchange_mesh(
+    pair: &Pair,
+    me: &Identity,
+    message: &[u8],
+    backup: bool,
+) -> Result<(Route, Vec<u8>)> {
+    let (route, mut tls) = open_tls(pair, me, backup)?;
+    tls.write_all(&[MODE_MESH])?;
+    frame(&mut tls, message)?;
+    tls.sock.set_read_timeout(Some(Duration::from_secs(15)))?;
+    Ok((route, read_frame(&mut tls)?))
+}
+
 /// Sends an authenticated pair or backup revocation to the paired endpoint
 /// (direct first, then backup if allowed). Works even while Agent access is off.
 pub fn revoke(pair: &Pair, me: &Identity, kind: RevokeKind, backup: bool) -> Result<Route> {
@@ -438,6 +456,9 @@ pub trait Handler: Send + Sync + 'static {
     fn handle(&self, id: &[u8; 32], sender: &str, request: Vec<u8>) -> Result<Vec<u8>>;
     fn revoke(&self, _id: &[u8; 32], _sender: &str, _kind: RevokeKind) -> Result<()> {
         Ok(())
+    }
+    fn mesh(&self, _id: &[u8; 32], _sender: &str, _message: Vec<u8>) -> Result<Vec<u8>> {
+        bail!("This link isn't part of a mesh.")
     }
     fn accepts_source(&self, _source: IpAddr) -> bool {
         true
@@ -851,6 +872,11 @@ fn serve(
                     handler.revoke(&id, &peer.server_id, RevokeKind::Backup)?;
                     tls.write_all(&[1])?;
                     tls.flush()?;
+                    return Ok(());
+                }
+                MODE_MESH => {
+                    let message = read_frame(&mut tls)?;
+                    frame(&mut tls, &handler.mesh(&id, &peer.server_id, message)?)?;
                     return Ok(());
                 }
                 MODE_CALL => {}

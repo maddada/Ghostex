@@ -8720,6 +8720,22 @@ agents, a connection from either side is enough.
   again by itself every five minutes.
   From one computer use `ghostex computers check [--json]` for the checks
   without a model. A phone's last contact is historical evidence only.
+  **Your mesh** (Settings > Devices) lets you add a computer once so its
+  agents and those on every other computer in it can work with each other,
+  with no approval for each pair. Click Add to mesh beside a computer there, or
+  leave Add it to your mesh on while you connect a new one. You approve it once, on the computer you add it from; one that is
+  off joins when it next connects. Every computer needs Tailscale and a
+  Ghostex with this feature. They connect directly when they can; when two
+  can't, the mesh hub passes their encrypted traffic on and can't read it.
+  Pick a computer that is usually on. When the hub is off, computers that
+  connect directly carry on, and Ghostex offers Make this computer the hub.
+  Each computer has one Agent access switch there, off for a new one: agents
+  work between two computers only while it is on for both, and they can read,
+  message and start chats, with no files, terminal or screen access. Remove
+  from mesh (or Leave mesh) cuts a computer off from all the others, also on
+  older agent links; a computer that was off cuts it off when it wakes and
+  hears about it, and the card names the ones that haven't heard. Its SSH and
+  saved connections stay until you remove them in Saved computers.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.

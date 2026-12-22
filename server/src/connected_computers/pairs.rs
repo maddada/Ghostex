@@ -24,7 +24,7 @@ pub(crate) const OWNER_SESSION_HEADER: &str = "x-ghostex-owner-session";
 const UPDATE: &str =
     "Update Ghostex on all three computers to use direct connections with a backup.";
 type Id = [u8; 32];
-type Reply = (u16, Option<String>, Vec<u8>);
+pub(super) type Reply = (u16, Option<String>, Vec<u8>);
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Entry {
@@ -147,7 +147,7 @@ pub(crate) fn reset_for_tests() {
 
 // Other settings readers may already have replaced damaged bytes with an
 // older backup or defaults. Require a fresh switch-on after that repair.
-fn settings_recovery(paths: &GxserverPaths) -> Option<String> {
+pub(super) fn settings_recovery(paths: &GxserverPaths) -> Option<String> {
     let path = crate::shared_settings_file::shared_settings_path(paths);
     ghostex_paths::settings_file::newest_corrupt_copy(&path)
         .and_then(|p| p.file_name()?.to_str().map(str::to_owned))
@@ -293,6 +293,50 @@ fn saved_access_check(
     Ok(())
 }
 
+/// This computer's own vetoes for a mesh link to `server_id`: its saved computers, server links and
+/// the app's switches. The same ones an approved pair answers to.
+pub(super) fn saved_access_permits(
+    paths: &GxserverPaths,
+    server_id: &str,
+    recovery: Option<&str>,
+) -> bool {
+    let (known, off) = {
+        let guard = node();
+        match guard.as_ref() {
+            Some(state) => (
+                state.data.known_machines.clone(),
+                state.data.entries.iter().any(|e| {
+                    !e.enabled
+                        && e.other(&state.data.me)
+                            .is_some_and(|p| p.server_id == server_id)
+                }),
+            ),
+            // A pair file that didn't load may hold a switch that is off.
+            None if RESTORE_FAILED.load(std::sync::atomic::Ordering::SeqCst) => return false,
+            None => Default::default(),
+        }
+    };
+    !off && access_permitted(paths, server_id, None, recovery, &known)
+}
+
+/// This computer as the pair listener names it, with the listener up.
+pub(super) fn local_node(
+    paths: &GxserverPaths,
+    server: &str,
+) -> Result<(String, std::net::SocketAddr)> {
+    start(paths, server)?;
+    let guard = node();
+    let me = &guard.as_ref().context("Pair state unavailable.")?.data.me;
+    Ok((me.name.clone(), me.address))
+}
+
+pub(super) fn close_link(id: &Id) {
+    let connections = node().as_ref().map(|state| state.connections.clone());
+    if let Some(connections) = connections {
+        connections.close_pair(id);
+    }
+}
+
 pub(crate) fn machine_exists_in_settings(paths: &GxserverPaths, machine_id: &str) -> bool {
     crate::shared_settings_file::read_shared_settings_checked(paths)
         .ok()
@@ -308,7 +352,7 @@ fn file(paths: &GxserverPaths) -> PathBuf {
     paths.root_dir.join("pairing").join("approved-pairs.json")
 }
 
-fn tailnet(ip: IpAddr) -> bool {
+pub(super) fn tailnet(ip: IpAddr) -> bool {
     matches!(ip,IpAddr::V4(v) if v.octets()[0]==100 && (64..128).contains(&v.octets()[1]))
 }
 
@@ -1194,6 +1238,12 @@ pub(super) fn remember_saved_hub(server: &str, machine: &str) {
 /// - On an endpoint where `server` is the paired peer: revokes on peer + hub, removes/retires locally, drops key, closes sockets.
 /// - On an endpoint where `server` is the backup hub: revokes backup on peer + hub, disables backup locally, closes sockets.
 pub(crate) fn forget_computer(paths: &GxserverPaths, server: &str) {
+    super::mesh::block_here(server);
+    forget_pairs(paths, server);
+}
+
+/// [`forget_computer`] for the approved pairs alone.
+pub(super) fn forget_pairs(paths: &GxserverPaths, server: &str) {
     if server.is_empty() {
         return;
     }
@@ -1420,44 +1470,70 @@ pub(super) fn send(server: &str, path: &str, body: &[u8]) -> Result<Reply> {
         (row.clone(), local, backup, permitted)
     };
     if !row.enabled || !permitted {
-        let error = crate::protocol::rpc_error(
-            "agentAccessOff",
-            "Agent access is off for this computer in Devices.",
-            None,
-        );
-        return Ok((
-            403,
-            Some("application/json".into()),
-            serde_json::to_vec(&error)?,
-        ));
+        return access_off_reply("Agent access is off for this computer in Devices.");
     }
+    exchange_call(
+        row.pair,
+        &me,
+        path,
+        body,
+        backup,
+        "Agent access is off on the other computer. Open Devices there to change it.",
+        "The pair did not answer. Check Approved pairs on both computers and the backup computer.",
+    )
+}
+
+pub(super) fn access_off_reply(message: &str) -> Result<Reply> {
+    let error = crate::protocol::rpc_error("agentAccessOff", message, None);
+    Ok((
+        403,
+        Some("application/json".into()),
+        serde_json::to_vec(&error)?,
+    ))
+}
+
+/// Sends one call over an approved link, once: direct, or through the hub only when the direct
+/// connection never opened.
+pub(super) fn exchange_call(
+    pair: Pair,
+    me: &Identity,
+    path: &str,
+    body: &[u8],
+    backup: bool,
+    access_off: &str,
+    no_answer: &'static str,
+) -> Result<Reply> {
+    ensure!(
+        allowed(path),
+        "This action isn't available over a computer pair."
+    );
     let request = serde_json::to_vec(&Call {
-        id: row.pair.id,
+        id: pair.id,
         path: path.to_owned(),
         body: body.to_vec(),
     })?;
-    let pair = row.pair;
-    #[cfg(test)]
-    let pair = if BLOCK_DIRECT.load(std::sync::atomic::Ordering::SeqCst) {
-        let mut blocked = pair;
-        let peer = 1 - blocked.side(&me)?;
-        blocked.ends[peer].address.set_port(0);
-        blocked
-    } else {
-        pair
-    };
-    let (route,reply)=match ghostex_pair_route::exchange(&pair,&me,&request,backup){
-        Ok(result)=>result,
-        Err(e) if e.is::<ghostex_pair_route::AccessOff>()=>{
-            let error=crate::protocol::rpc_error("agentAccessOff","Agent access is off on the other computer. Open Devices there to change it.",None);
-            return Ok((403,Some("application/json".into()),serde_json::to_vec(&error)?))
-        }
-        Err(e)=>return Err(e.context("The pair did not answer. Check Approved pairs on both computers and the backup computer.")),
+    let pair = for_tests_block_direct(pair, me)?;
+    let (route, reply) = match ghostex_pair_route::exchange(&pair, me, &request, backup) {
+        Ok(result) => result,
+        Err(e) if e.is::<ghostex_pair_route::AccessOff>() => return access_off_reply(access_off),
+        Err(e) => return Err(e.context(no_answer)),
     };
     #[cfg(test)]
     println!("TRANSPORT {route:?}");
     let _ = route;
     Ok(serde_json::from_slice(&reply)?)
+}
+
+/// The pair as given, unless a test has cut the direct way (`block_test_direct`).
+pub(super) fn for_tests_block_direct(pair: Pair, _me: &Identity) -> Result<Pair> {
+    #[cfg(test)]
+    if BLOCK_DIRECT.load(std::sync::atomic::Ordering::SeqCst) {
+        let mut blocked = pair;
+        let peer = 1 - blocked.side(_me)?;
+        blocked.ends[peer].address.set_port(0);
+        return Ok(blocked);
+    }
+    Ok(pair)
 }
 
 // A short-lived local credential for the peer-only listener. Never goes over
@@ -1478,6 +1554,14 @@ pub(super) fn authorize(token: &str) -> Option<registry::PeerAuthorization> {
     }
     let map = tickets().lock().unwrap();
     let ticket = map.get(token)?;
+    if super::mesh::is_mesh_link(&ticket.id) {
+        let name = super::mesh::authorizes(&ticket.id, &ticket.server)
+            .filter(|_| ticket.until >= Instant::now())?;
+        return Some(registry::PeerAuthorization::Allowed {
+            server_id: ticket.server.clone(),
+            name,
+        });
+    }
     let guard = node();
     let state = guard.as_ref()?;
     let row = state.data.entries.iter().find(|e| {
@@ -1507,6 +1591,9 @@ pub(super) fn authorize(token: &str) -> Option<registry::PeerAuthorization> {
 struct Incoming;
 impl Handler for Incoming {
     fn accepts_source(&self, source: IpAddr) -> bool {
+        if super::mesh::accepts_source(source) {
+            return true;
+        }
         let guard = node();
         let Some(state) = guard.as_ref() else {
             return false;
@@ -1515,7 +1602,13 @@ impl Handler for Incoming {
             row.pair.hub.ip() == source || row.pair.ends.iter().any(|e| e.address.ip() == source)
         })
     }
+    fn mesh(&self, id: &Id, sender: &str, message: Vec<u8>) -> Result<Vec<u8>> {
+        super::mesh::answer(id, sender, &message)
+    }
     fn lookup(&self, id: &Id) -> Option<(Pair, Permit)> {
+        if super::mesh::is_mesh_link(id) {
+            return super::mesh::lookup(id);
+        }
         let mut guard = node();
         let state = guard.as_mut()?;
         prune_removed_hub_entries(state);
@@ -1545,6 +1638,8 @@ impl Handler for Incoming {
         Some((row.pair.clone(), permit))
     }
     fn revoke(&self, id: &Id, sender: &str, kind: RevokeKind) -> Result<()> {
+        // Only a signed removal ends a mesh link.
+        ensure!(!super::mesh::is_mesh_link(id), "Unknown pair.");
         let mut guard = node();
         let state = guard.as_mut().context("Pair state unavailable.")?;
         let Some(index) = state.data.entries.iter().position(|e| &e.pair.id == id) else {
@@ -1586,7 +1681,9 @@ impl Handler for Incoming {
     }
     fn handle(&self, id: &Id, sender: &str, request: Vec<u8>) -> Result<Vec<u8>> {
         let call: Call = serde_json::from_slice(&request)?;
-        let permitted = {
+        let permitted = if super::mesh::is_mesh_link(id) {
+            super::mesh::authorizes(id, sender).is_some()
+        } else {
             let guard = node();
             let state = guard.as_ref().context("Pair state unavailable.")?;
             let row = state
