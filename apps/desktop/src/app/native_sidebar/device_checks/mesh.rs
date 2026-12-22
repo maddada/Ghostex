@@ -628,6 +628,11 @@ impl GhostexGpuiApp {
                 let done: Result<(), String> = async {
                     let shown = look(&executor, true).await?;
                     let change = Change::new(shown, &executor, true).await?;
+                    // Wished for another mesh. It waits there, with Cancel.
+                    let now = change.shown.mesh.as_ref().map(|mesh| mesh.id());
+                    if want.mesh.is_some() && want.mesh.as_deref() != now {
+                        return Ok(());
+                    }
                     // Removed since: the later click counts.
                     if times_removed(change.shown.mesh.as_deref(), &want.server) > want.removed {
                         return change

@@ -171,6 +171,19 @@ async fn private_mesh_participant() {
     let server = std::env::var("GX_MESH_TEST_ID").unwrap();
     let (_dir, state) = temp_state(&server);
     crate::server::peer_http::start_peer_listener(state.clone()).await;
+    // A project whose git address holds a token, which must not cross a link.
+    let project = state.paths.root_dir.join("project").display().to_string();
+    std::fs::create_dir_all(&project).unwrap();
+    let made = json!({"name":"Project","path":project});
+    let (status, body) = post(&state, "/api/createProject", &state.auth_token, made).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    crate::project_git_remote::set_cached_project_git_remote_for_test(
+        &project,
+        Some(crate::project_git_remote::ProjectGitRemote {
+            origin_url: Some("https://user:FAKETOKEN@github.com/o/r".into()),
+            repository_root_path: Some(project.clone()),
+        }),
+    );
     let device = format!("app-{server}");
     let key = app_key(&state, &device);
     let door = state
@@ -250,6 +263,11 @@ async fn private_mesh_participant() {
                         let (status, body) =
                             post(&state, &relay, &state.auth_token, json!({"slim":true})).await;
                         assert_eq!(status, wanted, "{path}: {body}");
+                        if wanted == StatusCode::OK {
+                            let list = body.to_string();
+                            assert!(list.contains("https://github.com/o/r"), "{list}");
+                            assert!(!list.contains("FAKETOKEN"), "{list}");
+                        }
                     }
                 }
                 json!({"status":status.as_u16(),"ok":body["ok"],"message":body["message"]})

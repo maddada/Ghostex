@@ -1438,7 +1438,7 @@ pub(super) fn allowed(path: &str) -> bool {
                 | "/api/listSessions"
                 | "/api/findSessions"
                 // `ghostex sessions --computer` and `agents list` read each session's title and
-                // state here: the same facts as the lists above.
+                // state here. `link_reply` takes out what the other lists don't carry.
                 | "/api/readPresentationSnapshot"
                 | "/api/readSessionChat"
                 | "/api/readSessionChatQueue"
@@ -1774,7 +1774,8 @@ impl Handler for Incoming {
             call.body,
         );
         tickets().lock().unwrap().remove(&token);
-        Ok(serde_json::to_vec(&result?)?)
+        let reply = super::link_reply::for_the_other_computer(&call.path, result?)?;
+        Ok(serde_json::to_vec(&reply)?)
     }
 }
 
