@@ -16,8 +16,8 @@
 
 - **Queue follow-ups automatically while an agent works.** In Advanced experience, turn on Queue while working under Settings > Chat > Power User Flags, or Settings > Advanced > Chat on your phone. Send becomes a clock. Right-click it or hold it on your phone to choose Send now.
 - **Project sessions now use Manual order by default.** Your first message moves a new session to the top of its project. It stays where you drag it after that. If you already picked a sort order, Ghostex keeps it.
-- **Snooze for an hour, a day or indefinitely.** Choose Custom to set a duration or pick the date and time you want the item back.
-- **Copy the agent’s own session ID** from the chat or sidebar Copy menu. You can use it to resume the conversation in the agent’s command line.
+- **Snooze for an hour, a day or indefinitely.** Choose Custom to set a duration or pick the date and time you want the item back. Snoozed Inbox rows show when they’ll return or say “Indefinitely” beside the buttons.
+- **Copy the agent’s own session ID** from the chat or sidebar Copy menu. The menu now names each item, so you can tell the Ghostex session ID from the agent’s ID and the link to the chat.
 - **Switch to Terminal-based works before the first message** in a Claude chat and when the agent failed to start. Open Terminal View to see the agent’s terminal.
 - **Grok keeps what you’ve typed in the terminal** when a report arrives before you’ve sent your message.
 
@@ -29,13 +29,14 @@
 - **Ask for changes to a Live page** and send a note with the choices you’ve made so far. Chat shows your note and a link to the page. If you withdraw a page, you have 10 seconds to undo it.
 - **See your Live page answers as a checklist in Chat.** It starts collapsed. Expand it to see the original questions and the answers you chose or typed. In Quiet View, use the arrow to reopen the page.
 - **Coordinator chats hide Links by default** on the computer and phone, including linked work in sidebar rows and menus. To bring them back, choose Advanced in Settings > Experience and turn on Show links on coordinator sessions under Sidebar > Power User Flags.
+- **Answer a repeated request for a secret once.** If the same thread asks again, Ghostex reuses the open card or a valid answer saved within the last hour.
 - **Send a review from an extension panel.** If you allow Send to a coordinator on click, choose Send review to send the exact text shown to the project’s coordinator. Your draft stays untouched.
 
 ### ⚙️ Models and agents
 
 - **New chats follow the latest stable version of your saved model by default.** If your agent offers Opus 5.6 and you saved Opus 5.5, your next chat starts on 5.6. Resumed chats keep their model. To opt out, turn off Follow new model versions under Settings > Agents > Defaults.
 - **Claude in Chrome is on by default** in supported local Claude Code chats. The browser tools work when Chrome is running with the extension. To turn them off on this computer, choose Advanced in Settings > Experience and open Settings > Agents > Claude Code.
-- **Choose Claude Opus 5.6 or Sonnet 5.6.** When Claude confirms a `/model` switch, the chat box shows the new model right away. In Settings, use Fetch latest models to refresh the list.
+- **Choose Claude Opus 5.6 or Sonnet 5.6.** When Claude confirms a `/model` switch, the chat box shows the new model right away. You can use Fetch latest models even on short lists, including chats that run through a hub.
 - **See which version of Opus or Sonnet a hub uses.** The model list and the chat box show the version when Claude Code supplies it.
 - **Open custom ACP agents in Chat.** When two models share a name, their descriptions help you tell them apart.
 - **Move an Any ACP draft to another project with its model and effort.** If the move fails, your draft stays in the original project.
