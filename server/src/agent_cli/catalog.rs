@@ -17,6 +17,8 @@ pub(crate) struct Definition {
     /// Packages a package-manager install puts on the computer in the same command, before `npm_package`.
     #[serde(default)]
     pub npm_companions: Vec<NpmCompanion>,
+    /// The agent's own install guide, linked from the password popup (password_prompt.rs).
+    pub docs_url: Option<String>,
     pub package_managers: Option<Vec<String>>,
     pub brew_formula: Option<String>,
     #[serde(default)]

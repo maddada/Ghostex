@@ -16,7 +16,7 @@ mod main_hub_card;
 mod media_gen;
 mod menu_panels;
 mod merged_pr_popup;
-mod modals;
+pub(crate) mod modals;
 mod new_thread_picker;
 mod path_links;
 mod privacy;
