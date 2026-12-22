@@ -138,6 +138,9 @@ struct State {
     /// When the last round of asking every computer ended, on the wall clock, so time asleep
     /// counts.
     checked_ms: Option<i64>,
+    /// Counts the times a check stopped counting, so a round under way since before then doesn't
+    /// count either.
+    unchecked: u64,
     heard: BTreeMap<MemberId, Heard>,
 }
 
@@ -218,6 +221,7 @@ impl State {
             view: None,
             pending: None,
             checked_ms: None,
+            unchecked: 0,
             heard: BTreeMap::new(),
         };
         state.refresh();
@@ -400,8 +404,16 @@ impl State {
     /// allows access. Computers that connect directly carry on while the hub is off (Q2199), so
     /// one that can reach nobody else goes by the copy it has once it has asked.
     fn checked_lately(&self) -> bool {
-        self.checked_ms
-            .is_some_and(|at| (0..=sync::STALE_MS).contains(&(now_ms() - at)))
+        sync::awake()
+            && self
+                .checked_ms
+                .is_some_and(|at| (0..=sync::STALE_MS).contains(&(now_ms() - at)))
+    }
+
+    /// No agent passes until a round that starts from now on has ended.
+    fn uncheck(&mut self) {
+        self.checked_ms = None;
+        self.unchecked += 1;
     }
 }
 
@@ -451,7 +463,10 @@ fn cut_older_links(paths: &GxserverPaths, servers: Vec<String>) {
         .name("gx-mesh-cut".into())
         .spawn(move || {
             for server in servers {
-                pairs::forget_pairs(&paths, &server);
+                // Tried again at the next start when it couldn't be saved.
+                if !pairs::forget_pairs(&paths, &server) {
+                    continue;
+                }
                 if let Some(state) = mesh().as_mut() {
                     if let Some(block) = state.saved.blocked.get_mut(&server) {
                         block.cutting = false;

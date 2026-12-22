@@ -787,7 +787,7 @@ impl Mesh {
         let additions = |h: &&Held| matches!(h.record, Record::Add { .. });
         ensure!(
             self.held.values().filter(additions).count() < MAX_ADDS,
-            FULL
+            "This mesh has had {MAX_ADDS} computers added over time and takes no more. To add another, leave it on every computer and start a new one."
         );
         records.push(Record::Add {
             mesh: self.id.clone(),

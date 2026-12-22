@@ -193,7 +193,7 @@ fn join(params: &Value) -> Result<Changed> {
     ensure!(me.member.owner_key == pending.owner_key, CHANGED);
     next.joined = Some(joined);
     next.was_removed = false;
-    state.checked_ms = None;
+    state.uncheck();
     state.heard.clear();
     let (after, mut notes) = sync::follow(state, next);
     notes.insert(0, "This computer joined the mesh".to_owned());

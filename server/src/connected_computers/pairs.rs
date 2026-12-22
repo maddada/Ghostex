@@ -1266,15 +1266,18 @@ pub(crate) fn forget_computer(paths: &GxserverPaths, server: &str) {
 }
 
 /// [`forget_computer`] for the approved pairs alone. This computer lets go first; the others may
-/// be away, and telling them takes a while.
-pub(super) fn forget_pairs(paths: &GxserverPaths, server: &str) {
+/// be away, and telling them takes a while. Whether nothing is left of them in the saved file.
+pub(super) fn forget_pairs(paths: &GxserverPaths, server: &str) -> bool {
     if server.is_empty() {
-        return;
+        return true;
     }
     let mut guard = node();
-    let Some(state) = guard.as_mut() else { return };
+    let Some(state) = guard.as_mut() else {
+        // Not loaded: either there are none, or the file couldn't be read.
+        return !file(paths).exists();
+    };
     if state.path != file(paths) {
-        return;
+        return false;
     }
     let to_notify: Vec<(Pair, Identity, RevokeKind, bool)> = {
         let me = &state.data.me;
@@ -1322,7 +1325,8 @@ pub(super) fn forget_pairs(paths: &GxserverPaths, server: &str) {
         state.data.remove_pair(*id);
     }
     let connections = state.connections.clone();
-    if changed && save(&state.path, &state.data).is_err() {
+    let saved = !changed || save(&state.path, &state.data).is_ok();
+    if !saved {
         eprintln!("[gxserver] could not save computer pair removal");
     }
     drop(guard);
@@ -1332,6 +1336,7 @@ pub(super) fn forget_pairs(paths: &GxserverPaths, server: &str) {
     for (pair, local, kind, backup) in to_notify {
         let _ = notify_remote_revocation(&pair, &local, kind, backup);
     }
+    saved
 }
 
 /// Called when a paired computer (Connect a Computer) is removed in Pairing & access

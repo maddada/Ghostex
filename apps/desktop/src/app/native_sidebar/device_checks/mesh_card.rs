@@ -53,7 +53,7 @@ fn names(list: &[String]) -> String {
 /// The question before a computer goes.
 fn removal_question(shown: &Shown, member: &Listed, me: bool) -> String {
     if me {
-        return "Leave the mesh? The other computers cut this one off, and it needs a new approval to come back.".into();
+        return "Leave the mesh? The other computers cut this one off, and it needs a new approval to come back. Agent access you turned on from here goes off there.".into();
     }
     let name = &member.member.end.name;
     let mut question = format!(

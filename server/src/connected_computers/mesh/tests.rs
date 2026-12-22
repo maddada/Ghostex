@@ -192,6 +192,55 @@ fn after_a_start_or_sleep_it_checks_before_it_allows() {
 }
 
 #[test]
+fn a_short_sleep_counts_too() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let f = fixture([ON, ON, ON]);
+    *mesh() = Some(f.state);
+    let usable = || mesh().as_ref().unwrap().usable("S2").err();
+    sync::beat_after_sleep_for_tests(2);
+    sync::beat_for_tests();
+    assert_eq!(usable(), None);
+    // Shut before the beat notices, and until a new round has ended.
+    sync::beat_after_sleep_for_tests(30);
+    assert_eq!(usable(), Some(Closed::Checking));
+    sync::beat_for_tests();
+    assert_eq!(usable(), Some(Closed::Checking));
+    mesh().as_mut().unwrap().checked_ms = Some(now_ms());
+    assert_eq!(usable(), None);
+    sync::no_beat_for_tests();
+}
+
+#[test]
+fn a_round_from_before_a_sleep_or_a_join_does_not_count() {
+    let _serial = crate::connected_computers::tests::serial();
+    for changed in [false, true] {
+        crate::connected_computers::tests::reset();
+        let mut f = fixture([ON, ON, ON]);
+        f.state.checked_ms = None;
+        *mesh() = Some(f.state);
+        // The others are still busy with an earlier question, so the round waits.
+        let soon = std::time::Instant::now();
+        let busy: Vec<_> = f.ids[1..]
+            .iter()
+            .map(|id| sync::Asking::new(id, soon).unwrap())
+            .collect();
+        let round = std::thread::spawn(sync::round);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(mesh().as_ref().unwrap().checked_ms, None);
+        if changed {
+            mesh().as_mut().unwrap().uncheck();
+        }
+        // Nobody left to ask, so nothing here goes over the network.
+        mesh().as_mut().unwrap().saved.joined = None;
+        drop(busy);
+        round.join().unwrap();
+        let checked = mesh().as_ref().unwrap().checked_ms;
+        assert_eq!(checked.is_none(), changed);
+    }
+}
+
+#[test]
 fn a_removed_computer_is_cut_off_and_only_told_goodbye() {
     let _serial = crate::connected_computers::tests::serial();
     crate::connected_computers::tests::reset();

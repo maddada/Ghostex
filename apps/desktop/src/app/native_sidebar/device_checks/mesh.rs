@@ -21,7 +21,10 @@ use ghostex_pair_route::mesh::{
     Access, Bundle, Listed, Member, MemberId, Mesh, NEW_MEMBER_ACCESS_ON, Record,
 };
 use std::{
-    sync::{Arc, LazyLock},
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -30,7 +33,8 @@ type Target = Option<GpuiRemoteGxserverRequestTarget>;
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) busy: bool,
-    polling: bool,
+    /// Which open Devices page is reading the mesh. A page opened again gets a number of its own.
+    polling: Option<u64>,
     pub(super) shown: Option<Shown>,
     pub(super) notice: String,
     /// The computer whose approval card is open, and its Agent access switch there.
@@ -365,17 +369,28 @@ impl Change {
         Ok((Arc::new(mesh), me))
     }
 
-    async fn add(&self, new: &Candidate, on: bool) -> Result<String, String> {
+    /// `wish` is the earlier click this finishes, when it isn't a click now.
+    async fn add(
+        &self,
+        new: &Candidate,
+        on: bool,
+        wish: Option<&Wanted>,
+    ) -> Result<String, String> {
         let there = async |mut params: Value| {
             params["expected"] = json!(new.server);
             params["background"] = json!(self.background);
             call(new.target.clone(), &new.name, params).await
         };
-        let server = new.server.clone();
+        let (server, done) = (new.server.clone(), wish.cloned());
         let settled = async || {
-            self.note(move |note| note.wanted.retain(|w| w.server != server))
-                .await
-                .map(drop)
+            self.note(move |note| {
+                note.wanted.retain(|w| match &done {
+                    Some(done) => w != done,
+                    None => w.server != server,
+                });
+            })
+            .await
+            .map(drop)
         };
         // Ask the new computer first: nothing here changes when it can't join.
         let ready = there(json!({"action":"prepare"})).await?;
@@ -406,10 +421,21 @@ impl Change {
         } else {
             known.iter().all(|m| m.access == Access::On)
         };
+        // Cancelled, or chosen anew, while the other computer was being asked.
+        let still_wanted = async || match wish {
+            Some(wish) => Ok(self.note(|_| {}).await?.wanted.contains(wish)),
+            None => Ok::<_, String>(true),
+        };
+        if !still_wanted().await? {
+            return Ok(String::new());
+        }
         let (mesh, me) = match self.shown.mesh {
             Some(_) => self.mine().await?,
             None => self.start(on).await?,
         };
+        if !still_wanted().await? {
+            return Ok(String::new());
+        }
         let records = mesh
             .add(&me, member, on, now_ms())
             .map_err(|error| error.to_string())?;
@@ -454,7 +480,7 @@ impl Change {
         match &op {
             Operation::Local(_) => return Err(CHANGED.into()),
             Operation::Add(new, on) if new.target.is_none() => return self.want(new, *on).await,
-            Operation::Add(new, on) => return self.add(new, *on).await,
+            Operation::Add(new, on) => return self.add(new, *on, None).await,
             Operation::Forget(server) => {
                 let server = server.clone();
                 self.note(move |note| note.wanted.retain(|w| w.server != server))
@@ -512,9 +538,12 @@ fn member_from(ready: &Value, server: &str) -> Result<Member, String> {
 impl GhostexGpuiApp {
     /// Reads the mesh now and every few seconds while Devices is open.
     pub(super) fn poll_mesh(&mut self, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.native_sidebar.checks.mesh.polling, true) {
+        static PAGES: AtomicU64 = AtomicU64::new(0);
+        if self.native_sidebar.checks.mesh.polling.is_some() {
             return;
         }
+        let page = Some(PAGES.fetch_add(1, Ordering::Relaxed));
+        self.native_sidebar.checks.mesh.polling = page;
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             // The app's own side changes only with its actions, which read it again themselves.
@@ -535,6 +564,9 @@ impl GhostexGpuiApp {
                 };
                 let open = this.update(cx, |app, cx| {
                     let checks = &mut app.native_sidebar.checks;
+                    if checks.mesh.polling != page {
+                        return false;
+                    }
                     if !checks.mesh.busy
                         && let Some(fresh) = fresh
                     {
@@ -542,7 +574,7 @@ impl GhostexGpuiApp {
                         cx.notify();
                     }
                     if !checks.open {
-                        checks.mesh.polling = false;
+                        checks.mesh.polling = None;
                     }
                     checks.open
                 });
@@ -643,7 +675,7 @@ impl GhostexGpuiApp {
                             .await
                             .map(drop);
                     }
-                    change.add(&new, want.on).await.map(drop)
+                    change.add(&new, want.on, Some(&want)).await.map(drop)
                 }
                 .await;
                 // It stays wanted when it fails, and the page says why.

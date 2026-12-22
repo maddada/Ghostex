@@ -436,7 +436,9 @@ impl GpuiConnectDeviceWindow {
                     && !flow.tunnel_only
                     && !flow.looks_after;
                 // Same rule: only the pairing the user just started here, never a retry.
-                if std::mem::take(&mut self.start_mesh) && !flow.tunnel_only && !flow.looks_after {
+                // Otherwise the choice stands, and the window says that it isn't in yet.
+                if self.start_mesh && !flow.tunnel_only && !flow.looks_after {
+                    self.start_mesh = false;
                     (self.host)(
                         ConnectDeviceCommand::AddToMesh {
                             remote_machine_id: remote_machine_id.clone(),
@@ -1456,6 +1458,7 @@ impl GpuiConnectDeviceWindow {
                 ]))
                 .child(self.muted(format!("Connect both ways lets {name} open this computer’s chats and terminals. Approvals still apply. It won’t change existing Agent access settings.")).text_size(px(12.5)))
                 .when(self.code.is_none() && !self.own_code_needs_ssh(), |v| v.child(self.muted("This computer needs its own pairing code to connect back. Check owner permissions if it doesn’t appear.")))
+                .when(self.start_mesh, |v| v.child(self.muted(format!("{name} isn’t in your mesh yet. Once this computer manages it, add it in Settings › Devices."))))
                 // The one ask to manage that computer, where its terminal let this one in
                 // (CDXC:Security 2026-11-17 DECISION at `terminal_may_approve`).
                 .children(manage_words.as_deref().map(|words| match words {

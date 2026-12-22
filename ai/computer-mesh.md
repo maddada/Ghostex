@@ -18,9 +18,9 @@ A computer's place in the mesh (`MemberId`) is a hash of everything about it: se
 
 - Additions and removals are never dropped, and a removal counts for good, from anyone who was ever let in, whatever happens to its signer later. Don't "tidy" either: dropping what a removed computer's additions had signed brought other removed computers back (second review, 2026-12-22).
 - What the removed computer added goes with it, except the computers the removal names. An on it signed stops counting; an off stays. The app names the ones the user could see, and the question before the click says which computers stay. Anything it added unseen goes with it.
-- The switches it had turned on stay as the user saw them: the remover signs them again.
+- The switches it had turned on stay as the user saw them: the remover signs them again. A computer that leaves by itself can't do that, since its own signature stops counting, so those switches go off.
 - The removed computer gets the signed removals, nothing else, and drops its key. One that never knew the remover can't check that signature: it then shows the others as offline until it is added again or leaves.
-- Its older approved links are taken away too (`pairs::forget_pairs`), and its agents stay refused on every link until the owner of a computer allows them again there.
+- Its older approved links are taken away too (`pairs::forget_pairs`), and its agents stay refused on every link until the owner of a computer allows them again there. Adding it to the mesh again, on any computer in it, is also the owner's word: once its Agent access is switched on, that lifts the refusal on every computer.
 
 ## Agent access
 
@@ -41,7 +41,7 @@ Each computer asks every other one each minute, and at once after a change (`mes
 ## Offline
 
 - Computers that connect directly carry on while the hub, or any other computer, is off.
-- After a start or sleep a computer asks the others for the newest records before it lets agents through (`State::checked_lately`). One that reaches nobody goes by its own copy once it has asked.
+- After a start or sleep, however short, and after joining, a computer asks the others for the newest records before it lets agents through (`State::checked_lately`; a missed beat in `mesh/sync.rs` is how it notices sleep). One that reaches nobody goes by its own copy once it has asked.
 - A computer that is away when another is removed cuts it off when it next hears from any computer that knows. Until then it still trusts the removed one. The card names the computers that haven't heard.
 - When the hub is off, Ghostex offers "Make this computer the hub". It never moves by itself.
 
@@ -49,7 +49,7 @@ Each computer asks every other one each minute, and at once after a change (`mes
 
 A computer in the mesh can add others, remove others (everything fails shut) and turn access on for one that didn't turn itself off. It can't change another computer's key, keep itself from being removed, take a removal back, or keep anything it added unseen once it is out. With more than 32 computers no agent passes until some are removed, and two computers that claim to be the same one are both refused.
 
-It can fill the history (`MAX_ADDS`, `MAX_REMOVALS`). The mesh is then `full`: every computer is off on every copy, on older links too, and the user starts again on each. That is as much harm as removing everyone, which it could do anyway. A mesh in normal use gets there after 128 additions.
+It can fill the history (`MAX_ADDS`, `MAX_REMOVALS`). The mesh is then `full`: every computer is off on every copy, on older links too, and the user starts again on each. That is as much harm as removing everyone, which it could do anyway. Normal use never gets there: after 128 additions Ghostex adds no more computers to that mesh, and what is in it keeps working.
 
 A record has to be written exactly as `Record::body` writes it and holds a limited number of ids, so everything a copy can hold fits in one message and a removal always gets through (`everything_a_copy_can_hold_fits_in_one_message`). That also means a kind of record can never gain a field: older copies would refuse it and never hear of a removal. New data needs a new kind of record, and removals stay as they are.
 

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
         mpsc, Condvar, Mutex,
     },
     time::{Duration, Instant},
@@ -19,8 +19,12 @@ use std::{
 const EVERY: Duration = Duration::from_secs(60);
 /// A round older than this means the computer slept, or its clock moved.
 pub(super) const STALE_MS: i64 = 4 * 60 * 1000;
-/// How many computers are asked at once, and how long a round waits for the slow ones.
-const AT_ONCE: usize = 16;
+/// The gap between two beats that means the computer slept (or its clock moved).
+const ASLEEP_MS: i64 = 15 * 1000;
+/// How many computers are asked at once, and how long a round waits for the slow ones. Agents pass
+/// only in a mesh this size or smaller, so ones that never answer can't keep others from being
+/// asked.
+const AT_ONCE: usize = 32;
 const ROUND: Duration = Duration::from_secs(45);
 
 /// Both copies' marks, and the records when they differ. A removed computer gets only the records
@@ -48,6 +52,15 @@ pub(super) fn run() {
     if STARTED.swap(true, Ordering::SeqCst) {
         return wake();
     }
+    let beating = std::thread::Builder::new()
+        .name("gx-mesh-beat".into())
+        .spawn(|| loop {
+            beat();
+            std::thread::sleep(Duration::from_secs(3));
+        });
+    if beating.is_err() {
+        return STARTED.store(false, Ordering::SeqCst);
+    }
     let spawned = std::thread::Builder::new()
         .name("gx-mesh".into())
         .spawn(|| loop {
@@ -71,6 +84,44 @@ pub(super) fn run() {
     }
 }
 
+/// When the beat last went, on the wall clock. 0 before the first.
+static BEAT: AtomicI64 = AtomicI64::new(0);
+
+/// Whether the computer has been awake since the last beat. No clock tells time asleep the same way
+/// on every system, so a thread that should have run and didn't is the sign.
+pub(super) fn awake() -> bool {
+    let last = BEAT.load(Ordering::SeqCst);
+    last == 0 || (0..=ASLEEP_MS).contains(&(now_ms() - last))
+}
+
+/// After sleep, however short, what was checked before it no longer counts.
+fn beat() {
+    let mut guard = mesh();
+    let slept = !awake();
+    if let Some(state) = guard.as_mut().filter(|_| slept) {
+        state.uncheck();
+    }
+    // Under the lock, so no call is let through between the two.
+    BEAT.store(now_ms(), Ordering::SeqCst);
+    drop(guard);
+    if slept {
+        wake();
+    }
+}
+
+#[cfg(test)]
+pub(super) fn beat_after_sleep_for_tests(seconds: i64) {
+    BEAT.store(now_ms() - seconds * 1000, Ordering::SeqCst);
+}
+#[cfg(test)]
+pub(super) fn beat_for_tests() {
+    beat();
+}
+#[cfg(test)]
+pub(super) fn no_beat_for_tests() {
+    BEAT.store(0, Ordering::SeqCst);
+}
+
 fn overslept() -> bool {
     mesh()
         .as_ref()
@@ -80,20 +131,20 @@ fn overslept() -> bool {
 /// Asks every other computer once. The ones heard from last come first, so strangers that never
 /// answer don't hold the others up.
 pub(super) fn round() {
-    let mut due: Vec<_> = {
+    let until = Instant::now() + ROUND;
+    let (mut due, unchecked): (Vec<_>, u64) = {
         let guard = mesh();
         let Some(state) = guard.as_ref() else { return };
         let Some((view, mesh)) = state.view.as_ref().zip(state.mesh()) else {
             return;
         };
-        mesh.members()
-            .iter()
-            .filter(|m| m.id != view.me)
+        let others = mesh.members().iter().filter(|m| m.id != view.me);
+        let due = others
             .map(|m| (state.heard.get(&m.id).map(|h| h.at_ms), m.id.clone()))
-            .collect()
+            .collect();
+        (due, state.unchecked)
     };
     due.sort();
-    let until = Instant::now() + ROUND;
     let (done, ended) = mpsc::channel();
     let mut asking = 0;
     loop {
@@ -101,7 +152,7 @@ pub(super) fn round() {
             let Some((_, member)) = due.pop() else { break };
             let done = done.clone();
             let ask = move || {
-                if let Some(_asking) = Asking::new(&member) {
+                if let Some(_asking) = Asking::new(&member, until) {
                     let _ = sync_with(&member);
                 }
                 let _ = done.send(());
@@ -120,7 +171,10 @@ pub(super) fn round() {
         asking -= 1;
     }
     if let Some(state) = mesh().as_mut() {
-        state.checked_ms = Some(now_ms());
+        // This computer slept or joined again since: the round that `wake` asked for counts.
+        if state.unchecked == unchecked {
+            state.checked_ms = Some(now_ms());
+        }
         if super::BROKEN.load(Ordering::SeqCst) {
             state.save();
         }
@@ -128,15 +182,22 @@ pub(super) fn round() {
 }
 
 /// One conversation per computer, also when a slow one outlasts its round.
-struct Asking(MemberId);
+pub(super) struct Asking(MemberId);
 static ASKING: Mutex<BTreeSet<MemberId>> = Mutex::new(BTreeSet::new());
 impl Asking {
-    fn new(member: &str) -> Option<Self> {
-        ASKING
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(member.to_owned())
-            .then(|| Self(member.to_owned()))
+    /// Waits for an earlier one to end: its answer may be from before this round.
+    pub(super) fn new(member: &str, until: Instant) -> Option<Self> {
+        loop {
+            let mut asking = ASKING.lock().unwrap_or_else(|e| e.into_inner());
+            if asking.insert(member.to_owned()) {
+                return Some(Self(member.to_owned()));
+            }
+            drop(asking);
+            if Instant::now() >= until {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
     }
 }
 impl Drop for Asking {
@@ -152,7 +213,12 @@ fn message(state: &State, with_bundle: bool) -> Option<Message> {
     let mesh = state.mesh()?;
     Some(Message {
         version: mesh.version(),
-        agreement: mesh.agreement(),
+        // What isn't saved could be forgotten, so the others don't count this one as up to date.
+        agreement: if super::BROKEN.load(Ordering::SeqCst) {
+            Id::default()
+        } else {
+            mesh.agreement()
+        },
         bundle: with_bundle.then(|| mesh.bundle()),
     })
 }
