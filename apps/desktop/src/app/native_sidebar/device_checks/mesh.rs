@@ -223,8 +223,10 @@ async fn call(target: Target, name: &str, mut params: Value) -> Result<Value, St
             } else if let Some(approve) = crate::app::link_computers::approval_first(&e.message) {
                 approve
             } else if elsewhere && e.message.starts_with(NOT_OWNER) {
-                // Nobody owns that computer yet, so no ask waits there.
-                format!("{name} has no owner yet. Open Ghostex on {name} once, then try again.")
+                // Nobody owns that computer yet, or this app's ask is only now on its way there.
+                format!(
+                    "{name} doesn’t let this computer manage it yet. Open Ghostex on {name}, answer it if it asks, then try again."
+                )
             } else {
                 e.message
             }
