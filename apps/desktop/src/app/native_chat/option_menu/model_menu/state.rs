@@ -326,16 +326,19 @@ fn reasoning_for(setting: &Value, row: Option<&Value>, effort: Option<&str>) -> 
     setting["choices"] = efforts
         .iter()
         .map(|entry| {
-            json!({
-                "value": entry["value"],
-                "label": entry["label"],
-                "selected": entry["value"] == effort,
-                "isDefault": false,
-            })
+            // The level's own words (badge, info, description, setApart) come along.
+            let mut choice = entry.clone();
+            choice["selected"] = (entry["value"] == effort).into();
+            choice["isDefault"] = false.into();
+            choice
         })
         .collect();
     if let Some(object) = setting.as_object_mut() {
         object.remove("toggle");
+        object.remove("intro");
+    }
+    if row["effortIntro"].is_string() {
+        setting["intro"] = row["effortIntro"].clone();
     }
     setting["browse"] = row["key"].clone();
     setting["browseCurrent"] = selected.into();
@@ -373,12 +376,20 @@ pub(super) fn step_effort(row: &Value, current: &str, forward: bool) -> Option<S
     let efforts = row["efforts"]
         .as_array()
         .filter(|efforts| !efforts.is_empty())?;
-    let value = |index: usize| efforts.get(index)?["value"].as_str().map(str::to_owned);
-    match efforts.iter().position(|entry| entry["value"] == current) {
-        None => value(if forward { 0 } else { efforts.len() - 1 }),
-        Some(index) if forward => value(index + 1),
-        Some(index) => index.checked_sub(1).and_then(value),
-    }
+    let position = efforts.iter().position(|entry| entry["value"] == current);
+    // Levels this chat can't use are passed over.
+    let usable = |entry: &&Value| !entry["unavailable"].is_string();
+    let next = if forward {
+        efforts[position.map_or(0, |index| index + 1)..]
+            .iter()
+            .find(usable)
+    } else {
+        efforts[..position.unwrap_or(efforts.len())]
+            .iter()
+            .rev()
+            .find(usable)
+    };
+    next?["value"].as_str().map(str::to_owned)
 }
 
 impl ChatOptionMenuPanel {

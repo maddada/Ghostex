@@ -602,15 +602,6 @@ fn cursor_pins_replace_its_model_and_take_no_effort_flag() {
 #[test]
 fn a_coordinator_offered_low_gets_it_in_every_agents_launch_command() {
     use crate::coordinators::{coordinator_create_params, CoordinatorLaunch};
-    use ghostex_gx_chat_core::menus::orchestrator_effort::orchestrator_efforts;
-
-    let claude = ["low", "medium", "high", "xhigh", "max", "ultracode"];
-    let codex = ["low", "medium", "high", "xhigh", "ultra"];
-    let antigravity = ["low", "medium", "high", "max"];
-    for levels in [&claude[..], &codex[..], &antigravity[..]] {
-        assert_eq!(orchestrator_efforts(levels, false, None)[0], "low");
-    }
-
     let rows =
         vec![json!({"agentId": "claude", "name": "Claude", "icon": "claude", "command": "claude"})];
     let params = coordinator_create_params(CoordinatorLaunch {

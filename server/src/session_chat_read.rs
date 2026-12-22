@@ -730,12 +730,8 @@ pub(crate) async fn handle_read_session_chat_http(
         "answersWaitForIdle".to_string(),
         json!(setting_bool("chatAnswersWaitForIdle")),
     );
-    // Show all effort levels rides every read too, so an orchestrator's pickers on the phone follow
-    // the computer's value (CDXC:Coordinators 2026-10-20 in packages/gx-chat-core/src/menus/orchestrator_effort.rs).
-    result.insert(
-        "allOrchestratorEfforts".to_string(),
-        json!(setting_bool("orchestratorAllEfforts")),
-    );
+    // Off, so a phone on a chat core older than CDXC:Coordinators 2026-12-22 (packages/gx-chat-core/src/menus/orchestrator_effort.rs) keeps hiding the levels a coordinator can't use. Newer clients dim them and don't read it.
+    result.insert("allOrchestratorEfforts".to_string(), json!(false));
     // Handover heading color strength rides every read too, so the phone draws the computer's
     // strength (CDXC:MarkedHandovers 2026-10-20 in packages/gx-chat-core/src/transcript/marked_sections.rs).
     result.insert(

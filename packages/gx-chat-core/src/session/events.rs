@@ -180,9 +180,6 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(wait) = settings.queue_while_working {
                 state.core.queue_while_working = wait;
             }
-            if let Some(all_efforts) = settings.all_orchestrator_efforts {
-                state.core.all_orchestrator_efforts_enabled = all_efforts;
-            }
             if let Some(varied) = settings.varied_working_words {
                 state.core.varied_working_words = varied;
             }
@@ -368,9 +365,6 @@ pub fn boot_read(
         }
         if let Some(wait) = settings.queue_while_working {
             state.core.queue_while_working = wait;
-        }
-        if let Some(all_efforts) = settings.all_orchestrator_efforts {
-            state.core.all_orchestrator_efforts_enabled = all_efforts;
         }
         if let Some(varied) = settings.varied_working_words {
             state.core.varied_working_words = varied;

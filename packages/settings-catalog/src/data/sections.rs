@@ -59,7 +59,7 @@ use crate::json::J;
 /// their page's other rows. What is left here keeps its page's Advanced fold, which always shows
 /// (Autopilot's Supervisor section marks its own rows, pages/autopilot.rs).
 /// CDXC:Coordinators 2026-12-04 DECISION:
-/// User (Q402): the coordinator playbook, every effort level, board view and Quiet View for coordinators rows move from the Chat page to Settings > Coordinators (pages/coordinators.rs). Supersedes the 2026-11-27 "keep coordinator rows as is".
+/// User (Q402): the coordinator playbook, board view and Quiet View for coordinators rows move from the Chat page to Settings > Coordinators (pages/coordinators.rs). Supersedes the 2026-11-27 "keep coordinator rows as is".
 /// CDXC:Settings 2026-12-10 DECISION:
 /// User: "man i really hate seeing advanced then power user flags in 1 place ... please move the advanced stuff under power user flags". The last four rows here (Bold coordinator title on Sidebar, and Marked handovers' style, emoji and heading strength on Chat) are now Power User Flags of their pages (`crate::power_user_flags`), so no Settings page shows an Advanced fold beside its Power User Flags. Keys, defaults and behaviour are unchanged. Supersedes the 2026-11-27 "keeps its page's Advanced fold" above.
 pub const ADVANCED_MAIN_SETTING_KEYS: &[&str] = &[];

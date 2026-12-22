@@ -382,7 +382,6 @@ pub(crate) mod tests {
             send_on_pick: Some(true),
             branch_changed_card: Some(true),
             answers_wait_for_idle: Some(false),
-            all_orchestrator_efforts: Some(true),
             varied_working_words: None,
             inbox_reply_in_chat: None,
             model_picks_session_only: None,
