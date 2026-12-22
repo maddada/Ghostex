@@ -295,3 +295,56 @@ fn a_typed_alias_retires_a_model_request_still_waiting_for_claude() {
     );
     assert_eq!(pill_label(&store, &older).as_deref(), Some("Sonnet 5.5"));
 }
+
+#[test]
+fn a_typed_alias_without_the_rows_variant_retires_a_waiting_request_too() {
+    // The catalog's Opus row is `opus[1m]`; the user types the bare alias.
+    let older = catalog(false);
+    let mut store = chat_on(&older, "haiku", "Haiku 5.5");
+    store.reconcile_typed_command(Some(&older), "/model claude-opus-5-6", SENT);
+    store.reconcile_typed_command(Some(&older), "/model opus", SENT + 500);
+    assert_eq!(pill_label(&store, &older).as_deref(), Some("Haiku 5.5"));
+    assert_eq!(store.next_wake_ms(), None);
+    store.apply_detected(
+        Some(&older),
+        Some(&detected("claude-opus-5-5", "Opus 5.5", CONFIRMED)),
+    );
+    assert_eq!(pill_label(&store, &older).as_deref(), Some("Opus 5.5"));
+}
+
+#[test]
+fn a_typed_alias_never_brings_back_an_earlier_unconfirmed_guess() {
+    // Nothing read from Claude yet: two full ids, then an alias, before any answer.
+    let older = catalog(false);
+    let mut store = OptionStore::seeded(Some(&older), None, &OptionState::new(), SENT - 60_000);
+    store.reconcile_typed_command(Some(&older), "/model claude-opus-5-6", SENT);
+    store.reconcile_typed_command(Some(&older), "/model claude-sonnet-5-6", SENT + 200);
+    store.reconcile_typed_command(Some(&older), "/model haiku", SENT + 400);
+    assert_ne!(
+        store.state().get(&older.model.id).map(|entry| entry.source),
+        Some(OptionSource::Dispatched),
+        "neither earlier guess comes back"
+    );
+    store.apply_detected(
+        Some(&older),
+        Some(&detected("claude-haiku-5-5", "Haiku 5.5", CONFIRMED)),
+    );
+    assert_eq!(pill_label(&store, &older).as_deref(), Some("Haiku 5.5"));
+}
+
+#[test]
+fn the_model_from_before_the_switch_minus_its_variant_is_no_answer() {
+    let current = catalog(true);
+    let mut store = chat_on(&current, "claude-sonnet-5-4[1m]", "Sonnet 5.4 (1M context)");
+    store.record_dispatched(&current.model.id, "sonnet", SENT);
+    store.apply_detected(
+        Some(&current),
+        Some(&detected("claude-sonnet-5-4", "Sonnet 5.4", SENT + 150)),
+    );
+    assert_eq!(
+        pill(&store, &current),
+        "sonnet",
+        "a stale read is not Claude's answer"
+    );
+    assert!(store.next_wake_ms().is_some());
+}

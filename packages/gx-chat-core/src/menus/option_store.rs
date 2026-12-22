@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 
 use crate::menus::option_catalog::SessionOptionCatalog;
 use crate::menus::option_values::{
-    apply_detected_options, reconcile_options_from_command, resolves_sent_value, seed_option_state,
-    typed_model_alias, DetectedOptions, OptionSource, OptionState, OptionValue,
+    apply_detected_options, reconcile_options_from_command, resolves_sent_value, same_model,
+    seed_option_state, typed_model_alias, DetectedOptions, OptionSource, OptionState, OptionValue,
     SESSION_CHAT_DISPATCH_GRACE_MS,
 };
 use crate::menus::time::{iso_from_millis, parse_iso_millis};
@@ -291,6 +291,9 @@ impl OptionStore {
                     .and_then(|change| change.previous.get(&model_id).cloned());
                 self.release(&model_id, change_id);
                 let mut next = self.state.clone();
+                // An earlier request's own guess is no evidence either: only what Claude reported,
+                // or what showed before any request, goes back up.
+                let previous = previous.filter(|before| before.source != OptionSource::Dispatched);
                 match self.detected_state.get(&model_id).cloned().or(previous) {
                     Some(value) => {
                         next.insert(model_id, value);
@@ -360,7 +363,7 @@ impl OptionStore {
                         && change
                             .previous
                             .get(&id)
-                            .is_none_or(|before| before.value != actual.value))
+                            .is_none_or(|before| !same_model(&before.value, &actual.value)))
             };
             match actual {
                 Some(actual) if fresh && answers(actual) => {

@@ -574,7 +574,7 @@ fn apply_detected_choice(
 /// `claude-opus-5-6[1m]`), or any model of a sent Claude alias's family (`sonnet` and
 /// `claude-sonnet-5-5`). The caller rules out the value from before the switch.
 pub(crate) fn resolves_sent_value(sent: &str, detected: &str) -> bool {
-    if without_variant(sent) == without_variant(detected) {
+    if same_model(sent, detected) {
         return true;
     }
     is_claude_alias(sent)
@@ -582,17 +582,23 @@ pub(crate) fn resolves_sent_value(sent: &str, detected: &str) -> bool {
             == Some(without_variant(sent).to_ascii_lowercase().as_str())
 }
 
-/// Whether `text` is the `/model` command of one of the catalog's Claude alias rows.
+/// The same model, with or without a bracket variant (`claude-opus-5-5[1m]`, `claude-opus-5-5`).
+pub(crate) fn same_model(left: &str, right: &str) -> bool {
+    without_variant(left) == without_variant(right)
+}
+
+/// Whether `text` is the `/model` command of one of the catalog's Claude alias rows, with or
+/// without the row's bracket variant (`/model opus` for an `opus[1m]` row).
 pub(crate) fn typed_model_alias(catalog: &SessionOptionCatalog, text: &str) -> bool {
     let OptionDispatch::Command(build) = &catalog.model.dispatch else {
         return false;
     };
     let normalized = collapse_whitespace(text.trim());
-    catalog
-        .model
-        .choice_list()
-        .iter()
-        .any(|choice| is_claude_alias(&choice.value) && build.build(&choice.value) == normalized)
+    catalog.model.choice_list().iter().any(|choice| {
+        is_claude_alias(&choice.value)
+            && (build.build(&choice.value) == normalized
+                || build.build(without_variant(&choice.value)) == normalized)
+    })
 }
 
 /// A Claude model alias (`sonnet`, `opus[1m]`): Claude Code picks its version, so its catalog
