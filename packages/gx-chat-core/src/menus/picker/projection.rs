@@ -291,6 +291,36 @@ fn search_query<'a>(
     }
 }
 
+/// The agent whose models the open tab lists: none on the favorites tab and on a "Start with" tab.
+pub fn open_provider(state: &crate::state::ChatState) -> Option<ModelPickerProvider> {
+    let context = state.pickers.model_menu_context.as_ref()?;
+    let entries = model_menu_entries(&state.pickers.catalogs);
+    let requested = state
+        .pickers
+        .model_menu_view
+        .tab
+        .clone()
+        .unwrap_or_else(|| {
+            agent_tabs::opening_tab(
+                &context.agent_tabs,
+                context.draft_agent_id.as_deref(),
+                &entries,
+                context.provider,
+                &context.order(),
+            )
+        });
+    let open = agent_tabs::resolve(
+        &requested,
+        &context.agent_tabs,
+        context.draft_agent_id.as_deref(),
+        &entries,
+    );
+    match open.models_tab() {
+        Some(ModelMenuTabId::Provider(provider)) => Some(provider),
+        _ => None,
+    }
+}
+
 /// `modelMenuProjection`: the whole `modelMenu` document key.
 pub fn model_menu_projection(
     context: &ModelMenuContext,
