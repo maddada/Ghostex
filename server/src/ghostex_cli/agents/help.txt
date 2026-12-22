@@ -1,7 +1,7 @@
 Create, message, switch the account of, reload, and close agent sessions in Ghostex.
 
 USAGE
-  ghostex agents guide                 How to work with other agents: habits, Copy Details,
+  ghostex agents guide                 How to work with other agents: habits, Copy > Ghostex Details,
                                        stuck sessions, reading a thread, renaming
   ghostex agents whoami [--json]
   ghostex agents types [--json]
@@ -310,7 +310,7 @@ READ ANOTHER THREAD (past or present)
   ghostex read-session-chat <session> --all --role user --format text
   ghostex read-session-chat <session> --since 2026-09-21 --last 10 --format text
 
-  <session> can be any id from the sidebar's Copy Details block (Global Ref,
+  <session> can be any id from the sidebar's Copy > Ghostex Details block (Global Ref,
   Agent Session ID, the zmx name) or the title. Sleeping sessions work too;
   reading never wakes them.
   --all walks the thread back to its first turn: prompts and final replies,

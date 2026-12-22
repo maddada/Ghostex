@@ -250,7 +250,7 @@ pub fn resolve_gxserver_inventory_session(
     /*
      * CDXC:Cli 2026-09-24 WHY:
      * Session-chat verbs resolved only a raw session id or a global ref, so the Session ID,
-     * Routing ID, Agent Session ID, zmx name and title a user pastes from Copy Details all failed
+     * Routing ID, Agent Session ID, zmx name and title a user pastes from Copy > Ghostex Details all failed
      * here while attach/focus accepted them. Anything the exact match misses goes through the
      * same selector rules those verbs use, over the inventory that includes sleeping sessions.
      */
@@ -294,7 +294,7 @@ pub fn resolve_gxserver_inventory_session(
         }
     }
     Err(CliError::Other(format!(
-        "No gxserver session matched \"{selector}\". Pass a title, a session id, a global ref (S…:P…:G…), a zmx name, an agent session id, or the Session ID or Routing ID from Copy Details; ghostex sessions --json lists them."
+        "No gxserver session matched \"{selector}\". Pass a title, a session id, a global ref (S…:P…:G…), a zmx name, an agent session id, or the Session ID or Routing ID from Copy > Ghostex Details; ghostex sessions --json lists them."
     )))
 }
 
