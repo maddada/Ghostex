@@ -171,9 +171,10 @@ pub enum Record {
         who: MemberId,
         n: u64,
         on: bool,
-        /// For an on: the offs it undoes, as the newest one of each computer that turned it off.
-        #[serde(default)]
-        after: BTreeMap<MemberId, u64>,
+        /// For an on: the ids of the offs it undoes.
+        after: BTreeSet<String>,
+        /// Random, so nobody can name an off before it was made.
+        nonce: u64,
     },
     Hub {
         mesh: String,
@@ -191,6 +192,24 @@ impl Record {
 
     pub fn signing_payload(body: &str) -> Vec<u8> {
         [DOMAIN.as_bytes(), body.as_bytes()].concat()
+    }
+
+    /// Whether it holds nothing but ids where ids belong, and no more of them than are read.
+    fn tidy(&self) -> bool {
+        let id = |id: &String| {
+            id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        match self {
+            Self::Start { .. } => true,
+            Self::Add { by, .. } => id(by),
+            Self::Remove { by, gone, keep, .. } => {
+                id(by) && id(gone) && keep.len() <= MAX_ADDS && keep.iter().all(id)
+            }
+            Self::Switch { by, who, after, .. } => {
+                id(by) && id(who) && after.len() <= MAX_SWITCHERS + 1 && after.iter().all(id)
+            }
+            Self::Hub { by, who, .. } => id(by) && id(who),
+        }
     }
 
     fn mesh(&self) -> Option<&str> {
@@ -253,7 +272,10 @@ struct Held {
 impl Held {
     fn parse(signed: &Signed) -> Option<Self> {
         (signed.body.len() <= MAX_REMOVE_BODY && signed.signature.len() <= 128).then_some(())?;
-        let record = serde_json::from_str(&signed.body).ok()?;
+        let record: Record = serde_json::from_str(&signed.body).ok()?;
+        // Written in the one way this code writes it, so nobody can pad a record or say the same
+        // thing in many: the sizes above are what a full copy can really take.
+        (record.tidy() && record.body().is_ok_and(|body| body == signed.body)).then_some(())?;
         let most = match record {
             Record::Start { .. } | Record::Add { .. } => MAX_ADD_BODY,
             Record::Remove { .. } => MAX_REMOVE_BODY,
@@ -695,24 +717,22 @@ impl Mesh {
             if let Record::Switch {
                 by,
                 who: w,
-                n,
                 on,
                 after,
                 ..
             } = &held.record
             {
                 if w == who && !on {
-                    offs.push((by, *n));
+                    offs.push((by, &held.id));
                 } else if w == who && current.contains(by) {
                     // An on from a computer that is out, or was never in, turns nothing on.
                     ons.push((by, after));
                 }
             }
         }
-        let undone = |(by, n): &(&MemberId, u64)| {
+        let undone = |(by, id): &(&MemberId, &String)| {
             ons.iter().any(|(on_by, after)| {
-                (by.as_str() != who || on_by.as_str() == who)
-                    && after.get(*by).is_some_and(|seen| seen >= n)
+                (by.as_str() != who || on_by.as_str() == who) && after.contains(*id)
             })
         };
         let left: Vec<_> = offs.iter().filter(|off| !undone(off)).collect();
@@ -849,7 +869,7 @@ impl Mesh {
             "{} turned its own Agent access off. Turn it on there.",
             member.member.end.name
         );
-        let mut after = BTreeMap::new();
+        let mut after = BTreeSet::new();
         let mut last = 0;
         for held in self.held.values() {
             if let Record::Switch {
@@ -862,7 +882,7 @@ impl Mesh {
             {
                 if w == who {
                     if !was_on {
-                        after.insert(b.clone(), *n);
+                        after.insert(held.id.clone());
                     }
                     if b == by {
                         last = last.max(*n);
@@ -880,7 +900,10 @@ impl Mesh {
             who: who.to_owned(),
             n: last.saturating_add(1).max(now_ms),
             on,
-            after: if on { after } else { BTreeMap::new() },
+            after: if on { after } else { BTreeSet::new() },
+            nonce: ring::rand::generate(&ring::rand::SystemRandom::new())
+                .map(|random| u64::from_be_bytes(random.expose()))
+                .map_err(|_| anyhow::anyhow!("Try again."))?,
         })
     }
 

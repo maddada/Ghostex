@@ -58,7 +58,7 @@ pub(super) enum Operation {
     Access(MemberId, bool),
     Hub(MemberId),
     /// This app didn't start the mesh shown: the user says it is theirs.
-    UseThisMesh,
+    UseThisMesh(String),
     /// A step only this computer's gxserver takes: nothing is signed.
     Local(Value),
 }
@@ -152,7 +152,7 @@ impl Shown {
 }
 
 const CHANGED: &str = "The mesh changed while you were deciding. Check it and try again.";
-const UNCONFIRMED: &str = "Check the computers in your mesh in Settings › Devices, choose Use this mesh, then add this one there.";
+const UNCONFIRMED: &str = "Check the computers in your mesh in Settings › Devices, then choose Use this mesh to add the new one.";
 const NOT_FROM_HERE: &str =
     "This computer can’t change the mesh. Use Settings › Devices on another computer in it.";
 
@@ -407,9 +407,10 @@ impl Change {
         ))
     }
 
-    /// Remembers to add `new` when it connects.
+    /// Remembers to add `new` when it connects, and once the user says the mesh is theirs.
     async fn want(&self, new: &Candidate, on: bool) -> Result<String, String> {
-        if self.shown.mesh.is_some() {
+        let unconfirmed = self.shown.unconfirmed();
+        if self.shown.mesh.is_some() && !unconfirmed {
             self.mine().await?;
         }
         let want = Wanted {
@@ -423,6 +424,9 @@ impl Change {
             note.wanted.push(want);
         })
         .await?;
+        if unconfirmed {
+            return Err(UNCONFIRMED.into());
+        }
         Ok(format!("{} joins your mesh when it connects.", new.name))
     }
 
@@ -436,13 +440,13 @@ impl Change {
                 self.note(move |note| note.wanted.retain(|w| w.server != server))
                     .await?;
             }
-            Operation::UseThisMesh => {
-                let id = self.shown.mesh.as_ref().map(|mesh| mesh.id().to_owned());
-                // What was wished for the other mesh isn't wished for this one.
+            // The one whose computers were on the screen, whatever gxserver shows since.
+            Operation::UseThisMesh(id) => {
+                let id = id.clone();
                 self.note(move |note| {
-                    *note = MeshNote {
-                        mesh: id,
-                        ..MeshNote::default()
+                    // What was wished for another mesh isn't wished for this one.
+                    if note.mesh.replace(id).is_some() {
+                        note.wanted.clear();
                     }
                 })
                 .await?;
@@ -537,6 +541,7 @@ impl GhostexGpuiApp {
             return;
         }
         panel.notice.clear();
+        let confirmed = matches!(op, Operation::UseThisMesh(_));
         let shown = panel.shown.clone();
         let executor = cx.background_executor().clone();
         cx.notify();
@@ -570,6 +575,10 @@ impl GhostexGpuiApp {
                 }
                 if let Ok(answer) = answer {
                     panel.shown = Some(answer);
+                }
+                if confirmed {
+                    let targets = app.collect_pair_remote_targets();
+                    Self::finish_wanted_joins(targets, cx);
                 }
                 cx.notify();
             });
@@ -669,7 +678,16 @@ impl GhostexGpuiApp {
                     .await;
                     let _ = this.update(cx, |app, cx| match wanted {
                         Ok(_) => Self::finish_wanted_joins(vec![(server, target)], cx),
-                        Err(error) => app.native_sidebar.checks.mesh.notice = error,
+                        // The pairing window is closed by now.
+                        Err(error) => {
+                            app.dispatch_gpui_workspace_action_toast(
+                                "warning",
+                                "Not in your mesh yet",
+                                &error,
+                                cx,
+                            );
+                            app.native_sidebar.checks.mesh.notice = error;
+                        }
                     });
                     return;
                 }

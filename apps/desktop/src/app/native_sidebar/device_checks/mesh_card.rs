@@ -240,7 +240,8 @@ impl GhostexGpuiApp {
             card = card.child(note("The mesh on this computer doesn’t check out, so it isn’t shown and can’t be changed here. Check your mesh in Settings › Devices on another computer.".to_owned()));
         } else if status["broken"] == true {
             card = card.child(note("The mesh can’t be saved on this computer, so agents can’t use other computers. Free up space on its disk.".to_owned()));
-        } else if shown.unconfirmed() {
+        } else if let Some(mesh) = shown.mesh.as_ref().filter(|_| shown.unconfirmed()) {
+            let mesh_id = mesh.id().to_owned();
             card = card.child(
                 note(format!(
                     "{} To change it from here, check that every computer below is yours.",
@@ -253,7 +254,7 @@ impl GhostexGpuiApp {
                 .child(h_flex().gap(px(8.)).pt(px(8.)).child(press(
                     "Use this mesh",
                     Look::Secondary,
-                    Operation::UseThisMesh,
+                    Operation::UseThisMesh(mesh_id.clone()),
                     cx,
                 ))),
             );

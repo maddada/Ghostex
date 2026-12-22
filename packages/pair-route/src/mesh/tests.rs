@@ -312,7 +312,8 @@ fn a_hostile_computer_cannot_stop_its_own_removal() {
                 who: who.id(),
                 n: u64::MAX - by,
                 on: by % 2 == 0,
-                after: BTreeMap::new(),
+                after: BTreeSet::new(),
+                nonce: 0,
             });
         }
     }
@@ -426,6 +427,86 @@ fn remove(mesh: &Mesh, by: &Computer, gone: &Computer, keep: &[&Computer]) -> Re
     }
 }
 
+/// The most a copy can hold, as it is sent. Nothing that isn't written the usual way is taken.
+#[test]
+fn everything_a_copy_can_hold_fits_in_one_message() {
+    let (all, mut meshes) = group(2);
+    let mesh = &mut meshes[0];
+    let ids = |n: usize| (0..n).map(|i| format!("{i:064}")).collect::<Vec<_>>();
+    let sent = |record: &Record| {
+        let body = record.body().unwrap();
+        assert!(Held::parse(&Signed {
+            body: body.clone(),
+            signature: String::new()
+        })
+        .is_some());
+        let signature = "x".repeat(128);
+        serde_json::to_vec(&Signed { body, signature })
+            .unwrap()
+            .len()
+            + 1
+    };
+    let mut off = mesh
+        .switch(&all[0].id(), &all[1].id(), false, u64::MAX)
+        .unwrap();
+    let mut on = off.clone();
+    for (record, names) in [(&mut off, 0), (&mut on, MAX_SWITCHERS + 1)] {
+        if let Record::Switch { after, nonce, .. } = record {
+            *after = ids(names).into_iter().collect();
+            *nonce = u64::MAX;
+        }
+    }
+    let mut out = remove(mesh, &all[0], &all[1], &[]);
+    if let Record::Remove { keep, .. } = &mut out {
+        *keep = ids(MAX_ADDS);
+    }
+    let hub = mesh.use_hub(&all[0].id(), &all[1].id(), u64::MAX).unwrap();
+    let everyone = MAX_ADDS + 2;
+    let most = everyone * 2 * MAX_ADD_BODY
+        + (MAX_REMOVALS + 1) * sent(&out)
+        + everyone * (MAX_SWITCHERS + 1) * (sent(&on) + sent(&off))
+        + everyone * sent(&hub);
+    assert!(most < crate::LIMIT * 3 / 4, "{most}");
+    let records = everyone * (2 * (MAX_SWITCHERS + 1) + 2) + MAX_REMOVALS + 1;
+    assert!(records <= MAX_OFFERED);
+
+    // Padded, with a field of its own, or with something else where an id belongs.
+    let body = hub.body().unwrap();
+    let mut odd = hub.clone();
+    if let Record::Hub { who, .. } = &mut odd {
+        *who = "\n".repeat(64);
+    }
+    for body in [
+        format!("{body}\n"),
+        body.replace("\"n\":", "\"x\":1,\"n\":"),
+        odd.body().unwrap(),
+    ] {
+        assert!(Held::parse(&Signed {
+            body,
+            signature: String::new()
+        })
+        .is_none());
+    }
+}
+
+#[test]
+fn an_on_cannot_undo_offs_that_come_later() {
+    let (all, mut meshes) = group(3);
+    let bad = &all[2];
+    // S3 names every off there is, for itself and for S2, before anyone turned them off.
+    for who in [&all[1], bad] {
+        let mut on = meshes[0]
+            .switch(&bad.id(), &who.id(), true, u64::MAX)
+            .unwrap();
+        if let Record::Switch { after, .. } = &mut on {
+            *after = meshes[0].held.keys().cloned().collect();
+        }
+        assert!(bad.tell(&mut meshes[0], &[on]));
+        all[0].switch(&mut meshes[0], who, false);
+        assert_eq!(access(&meshes[0], who), Access::Off);
+    }
+}
+
 #[test]
 fn a_removed_computer_stays_out_when_its_remover_goes_too() {
     // S2 added S4, S4 removed S3 and turned S5 off, then left, and S1 removed S2.
@@ -465,7 +546,7 @@ fn no_later_removal_takes_an_earlier_one_back() {
                 if let Record::Remove { keep, .. } = &mut record {
                     if times > 1 {
                         *keep = everyone(&all);
-                        keep.push(n.to_string());
+                        keep.push(format!("{n:064}"));
                     }
                 }
                 all[signer].tell(&mut meshes[0], &[record]);
@@ -567,7 +648,8 @@ fn a_computer_that_turned_itself_off_is_turned_on_only_there() {
         who: all[1].id(),
         n: 9,
         on: true,
-        after: BTreeMap::from([(all[1].id(), u64::MAX)]),
+        after: meshes[0].held.keys().take(MAX_SWITCHERS).cloned().collect(),
+        nonce: 0,
     };
     all[0].tell(&mut meshes[0], &[record]);
     assert_eq!(access(&meshes[0], &all[1]), Access::Off);
@@ -622,7 +704,8 @@ fn a_removed_computer_comes_back_only_with_a_new_place_and_stays_shut_until_turn
         who: new.id(),
         n: 5,
         on: true,
-        after: BTreeMap::new(),
+        after: BTreeSet::new(),
+        nonce: 0,
     };
     new.tell(&mut meshes[0], &[record]);
     assert_eq!(access(&meshes[0], new), Access::Off);
@@ -746,12 +829,9 @@ fn whatever_happens_the_copies_agree_and_a_removal_stands() {
         assert!(!mesh.full());
         assert!(gone.iter().all(|id| mesh.member(id).is_none()), "run {run}");
         for (who, off) in offs {
-            let Record::Switch { by, n, .. } = serde_json::from_str(&off.body).unwrap() else {
-                panic!()
-            };
             let undone = ons.iter().any(|(w, on)| {
                 matches!(on, Record::Switch { after, .. }
-                    if *w == who && after.get(&by).is_some_and(|seen| *seen >= n))
+                    if *w == who && after.contains(&off.id()))
             });
             let still = mesh.member(&who).map(|m| m.access);
             assert!(

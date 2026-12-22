@@ -26,7 +26,7 @@ A computer's place in the mesh (`MemberId`) is a hash of everything about it: se
 
 One switch per computer. Agents pass between two computers only while both are on, and every older veto still counts: Saved computers, server links, an approved pair that is off, a damaged settings or mesh file. Off covers older links to that computer too, in both directions, and stays when one of the two leaves the mesh. A switch nobody touched leaves older links as they were.
 
-- An off counts until an on that names it, so an on signed without knowing about it can't undo it.
+- An off counts until an on that names it by its id, so an on signed without knowing about it can't undo it. The id hangs on a random number, so nobody can name an off before it was made.
 - A computer that turned itself off can only be turned on there.
 - `NEW_MEMBER_ACCESS_ON` in `mesh.rs` is what a new computer starts with.
 
@@ -48,6 +48,10 @@ Each computer asks every other one each minute, and at once after a change (`mes
 A computer in the mesh can add others, remove others (everything fails shut) and turn access on for one that didn't turn itself off. It can't change another computer's key, keep itself from being removed, take a removal back, or keep anything it added unseen once it is out. With more than 32 computers no agent passes until some are removed, and two computers that claim to be the same one are both refused.
 
 It can fill the history (`MAX_ADDS`, `MAX_REMOVALS`). The mesh is then `full`: every computer is off on every copy, on older links too, and the user starts again on each. That is as much harm as removing everyone, which it could do anyway. A mesh in normal use gets there after 128 additions.
+
+A record has to be written exactly as `Record::body` writes it and holds a limited number of ids, so everything a copy can hold fits in one message and a removal always gets through (`everything_a_copy_can_hold_fits_in_one_message`). Keep that test true when you add a field.
+
+When it had many made-up computers turn a real one off, those offs stay after it is removed: that computer is then removed and added again to turn it on.
 
 ## Checking it
 
