@@ -102,6 +102,9 @@ pub struct SpacesMove {
     pub project: String,
     pub from: Option<String>,
     pub to: Option<String>,
+    /// It left every Space, or its group for no other group (a deleted group's projects stay in
+    /// the group's Space).
+    pub taken_out: bool,
 }
 
 /// The projects that sit somewhere else in `after` than in `before`, in `after`'s order (then the
@@ -151,6 +154,10 @@ pub fn spaces_moves(
                 Place::Nowhere => None,
             };
             (after != before).then(|| SpacesMove {
+                taken_out: matches!(
+                    (&before, &after),
+                    (_, Place::Nowhere) | (Place::Group(_), Place::Space(_))
+                ),
                 from: named(&before, before_spaces, before_collections),
                 to: named(&after, after_spaces, after_collections),
                 project,

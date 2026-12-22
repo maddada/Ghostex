@@ -5907,7 +5907,7 @@
  "When it asks permission": "許可を求めたとき",
  "When it's at its limit": "上限に達したとき",
  "When no account with Auto-switch on has Fable usage left, the session continues on Opus at the same effort, on an account with room. It stays on Opus until you pick Fable again.": "自動切り替えがオンのどのアカウントにも Fable の使用量が残っていない場合、セッションは同じエフォートで、余裕のあるアカウントの Opus で続行します。Fable を再び選ぶまで Opus のままです。",
- "When one sync moves three or more projects between Spaces at once, or takes a project out of its Space. Ghostex keeps a copy of your Spaces from before sync first changed them in the backups folder of its state folder.": "1回の同期でスペース間の3つ以上のプロジェクトが一度に移動したとき、またはプロジェクトがスペースから外れたとき。Ghostex は、同期が最初に変更する前のスペースのコピーを、状態フォルダのバックアップフォルダに保持します。",
+ "When one sync moves three or more projects between Spaces at once, or takes a project out of its Space or group. Ghostex keeps a copy of your Spaces from before sync first changed them in the backups folder of its state folder.": "1回の同期でスペース間の3つ以上のプロジェクトが一度に移動したとき、またはプロジェクトがスペースやグループから外れたとき。Ghostex は、同期が最初に変更する前のスペースのコピーを、状態フォルダのバックアップフォルダに保持します。",
  "When switching to a Space": "スペースに切り替えたとき",
  "When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.": "チャットが作業するフォルダが、チャットが最後に実行されたブランチから離れたとき、チャットボックスの上にそのことを示すカードを、そのブランチを再びチェックアウトする「戻す」付きで表示します。チャットボックスのブランチチップは、どちらの場合もフォルダのブランチを表示します。",
  "When this agent finishes": "このエージェントが完了したとき",

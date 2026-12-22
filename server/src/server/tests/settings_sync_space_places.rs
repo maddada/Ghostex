@@ -61,23 +61,58 @@ impl Computer {
 
     /// Saves the one Space with these projects, as the sidebar does.
     async fn file(&self, projects: &[&str]) {
+        self.file_in(&[(SPACE, "Films", projects)]).await;
+    }
+
+    async fn file_in(&self, filed: &[(&str, &str, &[&str])]) {
+        let order: Vec<&str> = filed.iter().map(|(id, _, _)| *id).collect();
+        let spaces: serde_json::Map<String, Value> = filed
+            .iter()
+            .map(|(id, name, projects)| {
+                let space = json!({
+                    "spaceId": id, "name": name, "icon": "stack", "color": "#3aa675",
+                    "memberCollectionIds": [], "memberProjectIds": projects,
+                });
+                (id.to_string(), space)
+            })
+            .collect();
         self.call(
             "/api/updateSidebarSpaces",
-            json!({ "state": {
-                "order": [SPACE],
-                "spaces": { SPACE: {
-                    "spaceId": SPACE, "name": "Films", "icon": "stack", "color": "#3aa675",
-                    "memberCollectionIds": [], "memberProjectIds": projects,
-                } },
-            } }),
+            json!({ "state": { "order": order, "spaces": spaces } }),
         )
         .await;
     }
 
     async fn members(&self) -> Value {
+        self.members_of(SPACE).await
+    }
+
+    async fn members_of(&self, space: &str) -> Value {
         let read = self.call("/api/readSidebarSpaces", json!({})).await;
         let spaces = read.get("sidebarSpaces").unwrap_or(&read);
-        spaces["spaces"][SPACE]["memberProjectIds"].clone()
+        spaces["spaces"][space]["memberProjectIds"].clone()
+    }
+
+    /// A round that finds both computers alike: this computer's edits go into its entries and
+    /// nothing is applied, as when no other computer can be reached.
+    async fn round_that_applies_nothing(&self) {
+        self.exchange_with(json!({
+            "serverId": "S8b", "name": "Laptop", "probe": true, "digest": "other",
+            "categories": ["spaces", "group", "always", "primary", "boosts"],
+        }))
+        .await;
+    }
+
+    /// Makes `project` the most recently updated one, which lists it first.
+    fn touch(&self, project: &str, day: u8) {
+        let changed = self
+            .db()
+            .execute(
+                "UPDATE projects SET updatedAt = ?2 WHERE projectId = ?1",
+                [project, &format!("2099-01-{day:02}T00:00:00.000Z")],
+            )
+            .expect("touch");
+        assert_eq!(changed, 1);
     }
 
     /// `caller` sends `entries`; the answer holds everything this computer has.
@@ -203,11 +238,7 @@ async fn an_old_null_this_computer_ignored_does_not_empty_its_space_after_an_upd
     studio.holds_an_ignored_null();
 
     // Rounds that find both computers alike apply nothing, however long the server runs.
-    let probe = |digest: Value| {
-        json!({ "serverId": "S8b", "name": "Laptop", "probe": true,
-                "categories": ["spaces", "group", "always", "primary", "boosts"], "digest": digest })
-    };
-    studio.exchange_with(probe(json!("other"))).await;
+    studio.round_that_applies_nothing().await;
     assert_eq!(studio.members().await, json!([project]));
 
     // The first full one, for a change that has nothing to do with this project.
@@ -383,4 +414,174 @@ async fn a_computer_joining_sync_keeps_a_project_the_others_never_filed() {
     assert_eq!(studio.members().await, json!([project]));
     laptop.exchange("S7a", entries(&answer)).await;
     assert_eq!(laptop.members().await.as_array().expect("list").len(), 1);
+}
+
+/// The computer with two checkouts of the repository in the Films Space, synced, as listed.
+async fn studio_with_two_checkouts() -> (Computer, [String; 2]) {
+    let (studio, first) = studio().await;
+    let second = studio.add_checkout("films-review").await;
+    studio.file(&[&first, &second]).await;
+    studio.touch(&second, 1);
+    studio.exchange("S8b", json!([])).await;
+    (studio, [second, first])
+}
+
+fn sorted(members: Value) -> Vec<String> {
+    let mut members: Vec<String> = serde_json::from_value(members).expect("members");
+    members.sort();
+    members
+}
+
+#[tokio::test]
+async fn one_of_two_checkouts_taken_out_and_put_back_keeps_both_in_the_space() {
+    for moved in [0, 1] {
+        let (studio, checkouts) = studio_with_two_checkouts().await;
+        let both = sorted(json!(checkouts));
+
+        studio.file(&[&checkouts[1 - moved]]).await;
+        studio.round_that_applies_nothing().await;
+        assert!(studio.place()["value"]
+            .get("space")
+            .is_none_or(Value::is_null));
+        studio.file(&[&checkouts[0], &checkouts[1]]).await;
+        studio.round_that_applies_nothing().await;
+        assert_eq!(
+            studio.place()["value"],
+            json!({ "space": SPACE }),
+            "{moved}"
+        );
+
+        studio.exchange("S8b", an_unrelated_change()).await;
+        assert_eq!(sorted(studio.members().await), both, "{moved}");
+    }
+}
+
+const OTHER_SPACE: &str = "space-3-shorts";
+
+#[tokio::test]
+async fn one_of_two_checkouts_moved_to_another_space_and_back_keeps_both_in_the_first() {
+    for moved in [0, 1] {
+        let (studio, checkouts) = studio_with_two_checkouts().await;
+        let both = sorted(json!(checkouts));
+        let (stays, moves) = (checkouts[1 - moved].as_str(), checkouts[moved].as_str());
+
+        studio
+            .file_in(&[
+                (SPACE, "Films", &[stays]),
+                (OTHER_SPACE, "Shorts", &[moves]),
+            ])
+            .await;
+        studio.round_that_applies_nothing().await;
+        assert_eq!(
+            studio.place()["value"],
+            json!({ "space": OTHER_SPACE }),
+            "{moved}"
+        );
+        studio
+            .file_in(&[
+                (SPACE, "Films", &[stays, moves]),
+                (OTHER_SPACE, "Shorts", &[]),
+            ])
+            .await;
+        studio.round_that_applies_nothing().await;
+        assert_eq!(
+            studio.place()["value"],
+            json!({ "space": SPACE }),
+            "{moved}"
+        );
+
+        studio.exchange("S8b", an_unrelated_change()).await;
+        assert_eq!(sorted(studio.members().await), both, "{moved}");
+        assert_eq!(studio.members_of(OTHER_SPACE).await, json!([]), "{moved}");
+    }
+}
+
+#[tokio::test]
+async fn a_checkout_moved_here_stays_the_edit_when_the_other_one_is_listed_first() {
+    for moved in [0, 1] {
+        let (studio, checkouts) = studio_with_two_checkouts().await;
+        let (stays, moves) = (checkouts[1 - moved].as_str(), checkouts[moved].as_str());
+        studio.touch(moves, 2);
+        studio
+            .file_in(&[
+                (SPACE, "Films", &[stays]),
+                (OTHER_SPACE, "Shorts", &[moves]),
+            ])
+            .await;
+        studio.round_that_applies_nothing().await;
+        let edit = studio.place();
+        assert_eq!(edit["value"], json!({ "space": OTHER_SPACE }), "{moved}");
+
+        // Work in the other checkout lists it first. No one moved anything.
+        studio.touch(stays, 3);
+        studio.round_that_applies_nothing().await;
+        assert_eq!(studio.place(), edit, "{moved}");
+        studio.exchange("S8b", an_unrelated_change()).await;
+        assert_eq!(
+            sorted(studio.members_of(OTHER_SPACE).await),
+            sorted(json!(checkouts)),
+            "{moved}"
+        );
+    }
+}
+
+const GROUP: &str = "group-1-kino";
+
+#[tokio::test]
+async fn a_group_another_computer_took_a_project_out_of_leaves_a_line_and_one_deleted_here_does_not(
+) {
+    for change in ["deleted there", "moved there", "deleted here"] {
+        let (studio, project) = studio().await;
+        studio
+            .call(
+                "/api/updateSidebarProjectCollections",
+                json!({ "state": { "order": [GROUP], "nextCollectionNumber": 2, "collections": {
+                    GROUP: { "collectionId": GROUP, "title": "Kino", "color": "#3aa675",
+                             "projectIds": [project] },
+                } } }),
+            )
+            .await;
+        studio
+            .call(
+                "/api/updateSidebarSpaces",
+                json!({ "state": { "order": [SPACE], "spaces": { SPACE: {
+                    "spaceId": SPACE, "name": "Films", "icon": "stack", "color": "#3aa675",
+                    "memberCollectionIds": [GROUP], "memberProjectIds": [],
+                } } } }),
+            )
+            .await;
+        studio.exchange("S8b", json!([])).await;
+        assert_eq!(studio.place()["value"], json!({ "group": GROUP }));
+        assert_eq!(studio.moves(), Vec::<String>::new());
+
+        // Each leaves the project directly in the group's Space.
+        match change {
+            "deleted there" => {
+                let deletion = json!([{
+                    "key": format!("spaces/group/exists/{GROUP}"), "value": null,
+                    "hlc": stamp(1_000, "S8b"), "origin": "S8b", "originName": "Laptop",
+                }]);
+                studio.exchange("S8b", deletion).await;
+            }
+            "moved there" => {
+                let edit = place_edit(json!({ "space": SPACE }));
+                studio.exchange("S8b", edit).await;
+            }
+            _ => {
+                let params = json!({ "collectionId": GROUP });
+                studio.call("/api/deleteSyncedProjectGroup", params).await;
+            }
+        }
+        let elsewhere = change != "deleted here";
+        assert_eq!(studio.members().await, json!([project]), "{change}");
+        let line = "Sync moved 1 project: films out of Kino to Films (from Laptop)";
+        let lines: Vec<String> = elsewhere.then(|| line.to_string()).into_iter().collect();
+        assert_eq!(studio.moves(), lines, "{change}");
+        let log = std::fs::read_to_string(&studio.state.paths.log_file).unwrap_or_default();
+        assert_eq!(
+            log.contains("settingsSyncProjectLeftSpace"),
+            elsewhere,
+            "{change}"
+        );
+    }
 }

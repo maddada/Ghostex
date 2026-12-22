@@ -59,21 +59,19 @@ pub fn derive_spaces_edits(
     baseline: Option<LocalSpaces<'_>>,
     entries: &BTreeMap<String, SyncEntry>,
 ) -> Vec<(String, Option<Value>)> {
-    let mut now = values(current);
-    if let Some(baseline) = baseline {
-        now.extend(places_moved_here(current, baseline));
-    }
+    let now = values(current);
     let before = baseline.map(values).unwrap_or_default();
-    // CDXC:SettingsSync 2026-12-22 WHY:
-    // Only a project that was filed here and that the user took out says "nowhere" (`places_moved_here`). A project added here that is in no Space yet says nothing: it takes the place the other computers gave it, now or once they sync (the user: "a project that exists on one device but not another keeps its place and appears when it is added there"). Its "nowhere" used to go out as an edit newer than the other computers' arrangement and took it out of its Space on every computer; the 2026-11-12 fix covered only a repository new to this computer, so a second checkout of a filed one, or one removed and added back between two rounds, still did.
-    let says_nothing =
-        |key: &str, value: &Value| baseline.is_some() && value.is_null() && is_place_key(key);
+    // After the first sync the places come from `places_moved_here`.
     let mut edits: Vec<(String, Option<Value>)> = now
         .iter()
         .filter(|(key, value)| before.get(*key) != Some(*value))
-        .filter(|(key, value)| !says_nothing(key, value))
+        .filter(|(key, _)| baseline.is_none() || !is_place_key(key))
         .map(|(key, value)| (key.clone(), Some(value.clone())))
         .collect();
+    if let Some(baseline) = baseline {
+        let moved = places_moved_here(current, baseline);
+        edits.extend(moved.into_iter().map(|(key, place)| (key, Some(place))));
+    }
     for key in before.keys() {
         if !now.contains_key(key)
             && parse_key(key).is_some_and(|(kind, field, _)| kind == "space" && field == "exists")
@@ -106,11 +104,13 @@ fn is_place_key(key: &str) -> bool {
     parse_key(key).is_some_and(|(kind, field, _)| kind == "repo" && field == "place")
 }
 
-/// The place of every repository with a project the user moved here since `baseline`, so one of
-/// several checkouts moved speaks for the repository. One taken out of every Space is
-/// `{"space": null}`.
+/// The place of every repository with a project the user filed or moved here since `baseline`, so
+/// one of several checkouts moved speaks for the repository, and of every filed repository `baseline`
+/// doesn't know. A project taken out of every Space is `{"space": null}`.
 ///
 /// CDXC:SettingsSync 2026-12-22 WHY:
+/// Each project is compared with its own place at the last sync, never the repository's place then and now: with two checkouts in one Space, one taken out and put back between two exchanges left the repository's place looking unchanged, so the removal stayed the shared entry and took both out; and whichever checkout was worked in last is listed first, so its place undid a move of the other one.
+/// A project added here that is in no Space yet says nothing: it takes the place the other computers gave it, now or once they sync (the user: "a project that exists on one device but not another keeps its place and appears when it is added there"). Its "nowhere" used to go out as an edit newer than the other computers' arrangement and took it out of its Space on every computer; the 2026-11-12 fix covered only a repository new to this computer, so a second checkout of a filed one, or one removed and added back between two rounds, still did.
 /// A removal is written as an object, not as JSON null: every version since 11.0.0 reads an object without a Space or group as "nowhere", while versions before 13.9.0 ignore a null. As a null, a removal never reached such a computer, which on its update would then find the null it had ignored and put the project back everywhere (`places_kept_over_null`).
 fn places_moved_here(
     current: LocalSpaces<'_>,
@@ -119,13 +119,15 @@ fn places_moved_here(
     let (now, before) = (project_places(current), project_places(baseline));
     let mut moved = BTreeMap::new();
     for (project, repo) in current.repos {
-        let known = baseline.repos.iter().any(|(id, _)| id == project);
-        if known && now.get(project) != before.get(project) {
-            let place = now.get(project).cloned();
-            moved
-                .entry(key("repo", "place", repo))
-                .or_insert_with(|| place.unwrap_or_else(|| json!({ "space": null })));
-        }
+        let new_here = !baseline.repos.iter().any(|(_, known)| known == repo);
+        let place = match (now.get(project), before.get(project)) {
+            (Some(place), was) if was != Some(place) || new_here => place.clone(),
+            (None, Some(_)) if baseline.repos.iter().any(|(id, _)| id == project) => {
+                json!({ "space": null })
+            }
+            _ => continue,
+        };
+        moved.entry(key("repo", "place", repo)).or_insert(place);
     }
     moved
 }
@@ -161,18 +163,24 @@ pub fn places_kept_over_null(
         .collect()
 }
 
-/// The entry that takes a repository's projects out of the Space or group they were in: its place,
-/// or the deletion of the Space or group that place names.
+/// The entry that takes a repository's projects out of the Space or group they were in: the
+/// deletion of the group or Space its place names, or else the place.
 pub fn entry_taking_out<'a>(
     entries: &'a BTreeMap<String, SyncEntry>,
     repo: &str,
 ) -> Option<&'a SyncEntry> {
     let place = entries.get(&key("repo", "place", repo))?;
-    let named = |kind: &str| {
+    let deleted = |kind: &str| {
         let id = place.value.as_ref()?.get(kind)?.as_str()?;
-        entries.get(&key(kind, "exists", id))
+        entries
+            .get(&key(kind, "exists", id))
+            .filter(|entry| entry.value != Some(Value::Bool(true)))
     };
-    Some(named("group").or_else(|| named("space")).unwrap_or(place))
+    Some(
+        deleted("group")
+            .or_else(|| deleted("space"))
+            .unwrap_or(place),
+    )
 }
 
 /// The ordered lists of a computer's documents, by kind and container: the Spaces, the groups,

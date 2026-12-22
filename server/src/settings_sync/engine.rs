@@ -482,6 +482,7 @@ impl Engine<'_> {
         for moved in moves {
             let name = names.get(&moved.project).cloned().unwrap_or(moved.project);
             let place = match (moved.to, moved.from) {
+                (Some(to), Some(from)) if moved.taken_out => format!("out of {from} to {to}"),
                 (Some(to), _) => format!("to {to}"),
                 (None, Some(from)) => format!("out of {from}"),
                 (None, None) => continue,
@@ -624,7 +625,7 @@ impl Engine<'_> {
     ) -> Result<(), DomainStateError> {
         let mut taken_out: Vec<SpacesMove> = Vec::new();
         let mut computers: Vec<String> = Vec::new();
-        for moved in moves.iter().filter(|moved| moved.to.is_none()) {
+        for moved in moves.iter().filter(|moved| moved.taken_out) {
             let repo = repos.iter().find(|(project, _)| *project == moved.project);
             let entry = repo.and_then(|(_, repo)| entry_taking_out(&self.store.entries, repo));
             // An Ungroup or an Undo made here is no news.
@@ -645,6 +646,7 @@ impl Engine<'_> {
                     details: Some(json!({
                         "projectId": moved.project,
                         "from": moved.from,
+                        "to": moved.to,
                         "key": entry.key,
                         "stamp": entry.hlc,
                         "origin": entry.origin,
