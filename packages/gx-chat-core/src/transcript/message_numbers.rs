@@ -114,7 +114,10 @@ pub fn message_link_named(reference: &MessageRef, text: &str) -> String {
     let written = reference.written();
     format!(
         "[{}]({MESSAGE_LINK_SCHEME}{written})",
-        crate::transcript::item_references::reference_label(text, &format!("M{}", reference.number))
+        crate::transcript::item_references::reference_label(
+            text,
+            &format!("M{}", reference.number)
+        )
     )
 }
 
@@ -139,7 +142,10 @@ pub fn copied_message_link(full: &str, text: &str) -> Option<String> {
     let reference = parse_message_ref(full)?;
     Some(format!(
         "[{}]({MESSAGE_LINK_SCHEME}{})",
-        crate::transcript::item_references::reference_label(text, &format!("M{}", reference.number)),
+        crate::transcript::item_references::reference_label(
+            text,
+            &format!("M{}", reference.number)
+        ),
         reference.written()
     ))
 }
@@ -173,10 +179,12 @@ pub fn is_own_prompt(message: &ChatMessage) -> bool {
         && !shown_text(message).trim().is_empty()
 }
 
-/// What the user wrote in `message`, as the chat shows it: without Ghostex's notes and quotes.
+/// What the user wrote in `message`, as the chat shows it: without Ghostex's notes and quotes,
+/// and with any `<ghostex-page-change>` envelope unwrapped into the user's words plus page name.
 pub fn shown_text(message: &ChatMessage) -> String {
     let prose = crate::transcript::prose::prose_markdown(&message.blocks);
-    neutralised(&crate::session::appended_notes::without_notes(&prose))
+    let stripped = neutralised(&crate::session::appended_notes::without_notes(&prose));
+    crate::transcript::page_change::preview_line(&stripped)
 }
 
 /// `text` with every `<ghostex-system>` and `</ghostex-system>` it holds broken by a zero-width

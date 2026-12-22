@@ -44,13 +44,19 @@ impl NativeChatView {
         // A message with pictures and no words draws only its pictures and icons, the icons still
         // at the row's right end under Band (as the phone does).
         let secrets = self.secret_tiles(Some(message), p, cx);
-        let has_body =
-            secrets.is_some() || !body.trim().is_empty() || self.attaching_pictures(id) > 0;
+        let page_change = self.page_change_chip(id, message, p, cx);
+        let has_body = secrets.is_some()
+            || page_change.is_some()
+            || !body.trim().is_empty()
+            || self.attaching_pictures(id) > 0;
         let prompt = div()
             .min_w_0()
             // A slash command reads as one, in the chat's monospace (gx-chat-core `is_slash_command_line`).
             .when(message["slashCommand"] == true, |prompt| {
                 prompt.font_family(super::fonts::CHAT_MONO)
+            })
+            .when_some(page_change, |prompt, chip| {
+                prompt.flex().flex_col().gap(px(5.0 * s)).child(chip)
             })
             .child(self.with_loading_pictures(
                 id,

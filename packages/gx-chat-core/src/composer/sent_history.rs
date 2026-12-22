@@ -56,7 +56,7 @@ use crate::effect::Effect;
 use crate::questions::form_links::plain_words;
 use crate::state::{ChatContext, ChatState};
 use crate::transcript::message_numbers::{
-    copied_message_link, is_own_prompt, link_labels, message_link_named, shown_text, MessageRef,
+    copied_message_link, is_own_prompt, link_labels, message_link_named, MessageRef,
 };
 use crate::transcript::page_answers::{split_all_page_answers, PageAnswers};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
@@ -165,15 +165,21 @@ pub fn card(message: &ChatMessage) -> Option<SentCard> {
         })
         .collect::<Vec<SentImage>>();
     // A side chat's first message without the note to its agent, as the transcript shows it.
-    let text = crate::composer::side_chat::without_side_chat_note(&shown_text(message))
+    // Keep `<ghostex-page-change>` raw on `SentCard` so `item()` can attach the clickable page
+    // badge and unwrap the user's own words cleanly (just like `<ghostex-page-answers>`).
+    let prose = crate::transcript::prose::prose_markdown(&message.blocks);
+    let raw_shown = crate::transcript::message_numbers::neutralised(
+        &crate::session::appended_notes::without_notes(&prose),
+    );
+    let text = crate::composer::side_chat::without_side_chat_note(&raw_shown)
         .trim()
         .to_string();
     let mut files = message.mention_paths.clone().unwrap_or_default();
     // A picture's own marker links its file too; the picture already shows as its thumbnail. The
     // answers a page or form sent are not the user's words, so links inside them name no file.
-    for reference in
-        crate::transcript::markdown_links::markdown_references(&split_all_page_answers(&text).1)
-    {
+    let stripped_for_files =
+        crate::transcript::page_change::plain_text(&split_all_page_answers(&text).1);
+    for reference in crate::transcript::markdown_links::markdown_references(&stripped_for_files) {
         let Some(path) = reference["path"].as_str() else {
             continue;
         };
@@ -232,14 +238,25 @@ pub fn matches(card: &SentCard, query: &str, filter: SentFilter) -> bool {
 /// place ("answered" and the page's or form's title), never the answers' JSON.
 fn searched_words(text: &str) -> String {
     let (answered, words) = split_all_page_answers(text);
-    if answered.is_empty() {
+    let (changes, change_rest) = crate::transcript::page_change::split_all_page_changes(&words);
+    if answered.is_empty() && changes.is_empty() {
         return text.to_string();
     }
     let mut searched: Vec<String> = answered
         .iter()
         .map(|answers| format!("answered {}", plain_words(&answers.title)))
         .collect();
-    searched.push(words);
+    for change in &changes {
+        searched.push(format!("changes to {}", plain_words(&change.title)));
+    }
+    if changes.is_empty() {
+        searched.push(words);
+    } else {
+        searched.push(crate::transcript::page_change::combine_user_words(
+            &changes,
+            &change_rest,
+        ));
+    }
     searched.join("\n")
 }
 
@@ -833,8 +850,15 @@ fn draft(card: &SentCard, words: &str) -> String {
 }
 
 pub fn item(card: &SentCard, context: &ChatContext) -> SentItem {
-    let (answers, words) = split_all_page_answers(&card.text);
-    let answered: Vec<SentAnswered> = answers
+    let (answers, words_after_answers) = split_all_page_answers(&card.text);
+    let (changes, change_rest) =
+        crate::transcript::page_change::split_all_page_changes(&words_after_answers);
+    let words = if changes.is_empty() {
+        words_after_answers
+    } else {
+        crate::transcript::page_change::combine_user_words(&changes, &change_rest)
+    };
+    let mut answered: Vec<SentAnswered> = answers
         .iter()
         .map(|answers| {
             let title = plain_words(&answers.title);
@@ -849,13 +873,33 @@ pub fn item(card: &SentCard, context: &ChatContext) -> SentItem {
             }
         })
         .collect();
+    for change in &changes {
+        let title = plain_words(&change.title);
+        answered.push(SentAnswered {
+            id: change.page_id.clone(),
+            kind: "page".to_string(),
+            label: crate::transcript::page_change::page_change_label(std::slice::from_ref(change)),
+            title,
+            visitor: None,
+            open: json!({"type": "openResource", "id": change.page_id}),
+        });
+    }
+    let has_envelopes = !answers.is_empty() || !changes.is_empty();
+    let display_text = if has_envelopes {
+        words.as_str()
+    } else {
+        card.text.as_str()
+    };
     // A reference to a message that only answered is named for what it answered.
     let named = match answered.first() {
         Some(first) if words.trim().is_empty() => {
-            answered_label(&first.title, first.visitor.as_deref(), true)
+            if !answers.is_empty() {
+                answered_label(&first.title, first.visitor.as_deref(), true)
+            } else {
+                first.label.clone()
+            }
         }
-        _ if answered.is_empty() => card.text.clone(),
-        _ => words.clone(),
+        _ => display_text.to_string(),
     };
     let images = card
         .images
@@ -893,23 +937,12 @@ pub fn item(card: &SentCard, context: &ChatContext) -> SentItem {
         id: card.id.clone(),
         timestamp: card.timestamp,
         answered,
-        preview: preview(if answers.is_empty() {
-            &card.text
-        } else {
-            &words
-        }),
+        preview: preview(display_text),
         time: crate::transcript::message_time::message_time(card.timestamp, context),
         images,
         files,
-        copy_text: card.text.clone(),
-        draft: draft(
-            card,
-            if answers.is_empty() {
-                &card.text
-            } else {
-                &words
-            },
-        ),
+        copy_text: display_text.to_string(),
+        draft: draft(card, display_text),
         reference_link,
         reference_pill,
     }

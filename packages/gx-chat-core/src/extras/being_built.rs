@@ -208,6 +208,7 @@ fn updating_page_entries(
 
     let build_row = |id: &str,
                      title: &str,
+                     note: &str,
                      target_title: &str,
                      target_state: &str,
                      computer_name: Option<&str>,
@@ -222,11 +223,14 @@ fn updating_page_entries(
             }),
             None => json!({ "type": "openResource", "id": id }),
         };
+        let clean_note = crate::transcript::page_change::plain_text(note.trim());
         let subtitle = if target_state == "waiting_computer" {
             match computer_name {
                 Some(name) if !name.is_empty() => format!("Waiting for {name}"),
                 _ => "Waiting for computer to reconnect".to_string(),
             }
+        } else if !clean_note.is_empty() {
+            clean_note
         } else if !target_title.is_empty() {
             target_title.to_string()
         } else {
@@ -301,6 +305,7 @@ fn updating_page_entries(
         out.push(build_row(
             &pending.id,
             &pending.title,
+            &pending.note,
             &pending.target_title,
             &pending.target_state,
             pending.computer_name.as_deref(),
@@ -336,6 +341,7 @@ fn updating_page_entries(
         out.push(build_row(
             &rec.id,
             &rec.title,
+            &upd.note,
             &upd.target_title,
             &upd.target_state,
             upd.computer_name.as_deref(),

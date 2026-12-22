@@ -757,9 +757,11 @@ async fn finalize_user_withdrawal(state: Arc<AppState>, page_id: String, expecte
 
     if let Some((server_id, project_id, session_id)) = remote_target {
         let safe_title = escape_attr(&title);
-        let message = format!(
+        let note = format!(
             "<ghostex-page-withdrawn page=\"{page_id}\" title=\"{safe_title}\">\nThe user withdrew this page. Stop waiting for its answers. If you still need them, ask again in a new page.\n</ghostex-page-withdrawn>"
         );
+        let message =
+            ghostex_gx_chat_core::session::appended_notes::system_message(&[&note]).unwrap_or(note);
         let request_id = format!("visual-page-withdrawn-{page_id}");
         let _ = crate::server::deliver_remote_page_answers(
             &server_id,
@@ -1563,4 +1565,45 @@ fn strip_tag_block(text: &str, open: &str, close: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn change_request_delivers_full_tag_to_agent_and_unwraps_cleanly_for_ui_and_notifications() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let mut picked = Map::new();
+        picked.insert("Q1".to_string(), json!("Option A"));
+        let wire = format_change_request_message(
+            id,
+            "Pricing & Plans",
+            "Make option B clearer and add annual pricing",
+            &picked,
+        );
+        // Agent still receives the full tag, JSON picks, and exact --replaces command.
+        assert!(wire.starts_with("<ghostex-page-change page=\"0123456789abcdef0123456789abcdef\" title=\"Pricing &amp; Plans\">"));
+        assert!(wire.contains("\"picked so far\""));
+        assert!(
+            wire.contains("ghostex show <file.html> --replaces 0123456789abcdef0123456789abcdef")
+        );
+        assert!(wire.ends_with("</ghostex-page-change>"));
+
+        // Chat core parses it cleanly into user words + quiet page chip.
+        let parsed = ghostex_gx_chat_core::transcript::page_change::parse_page_change(&wire)
+            .expect("parsed by gx-chat-core");
+        assert_eq!(parsed.page_id, id);
+        assert_eq!(parsed.title, "Pricing & Plans");
+        assert_eq!(parsed.note, "Make option B clearer and add annual pricing");
+        assert_eq!(parsed.picked_count, 1);
+
+        // Notification body shows user words + page name with zero raw tags.
+        let notif = crate::notification_feed::store::bounded_notification_body(&wire);
+        assert!(!notif.contains("<ghostex-page-change"));
+        assert_eq!(
+            notif,
+            "Make option B clearer and add annual pricing \u{b7} Changes to \u{201c}Pricing & Plans\u{201d}"
+        );
+    }
 }

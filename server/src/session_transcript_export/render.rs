@@ -21,7 +21,7 @@ pub(super) fn export_title(session_title: Option<&str>, transcript: &ParsedTrans
         .entries
         .iter()
         .find(|entry| entry.section == TranscriptExportSection::UserMessage)
-        .map(|entry| entry.text.as_str())
+        .map(|entry| ghostex_gx_chat_core::transcript::page_change::preview_line(&entry.text))
         .unwrap_or_default();
     let first_line = first_prompt
         .lines()

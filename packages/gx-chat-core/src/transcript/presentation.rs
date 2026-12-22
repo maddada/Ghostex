@@ -42,6 +42,9 @@ use crate::transcript::open_questions::{
 use crate::transcript::page_answers::{
     page_answers_in, project_page_answers, split_all_page_answers, PageAnswers,
 };
+use crate::transcript::page_change::{
+    combine_user_words as combine_page_change_words, project_page_change, split_all_page_changes,
+};
 use crate::transcript::prose::prose_markdown;
 use crate::transcript::question_exchange::answered_question_exchange;
 use crate::transcript::question_forms::{question_forms, QuestionForm};
@@ -271,11 +274,22 @@ fn project_message_quoting(
     } else {
         (Vec::new(), String::new())
     };
-    let user_words = if !page_answers.is_empty() && !rest.is_empty() {
+    let after_answers = if !page_answers.is_empty() && !rest.is_empty() {
         rest.as_str()
     } else {
         body.as_str()
     };
+    // Change requests a reader sent from a Live page ("Ask for changes…"): the agent receives the
+    // full `<ghostex-page-change>` tag, while every chat bubble shows only the user's own words
+    // plus a quiet chip/line naming the page (`page_change.rs`).
+    let (page_changes, change_rest) = if is_user {
+        split_all_page_changes(after_answers)
+    } else {
+        (Vec::new(), String::new())
+    };
+    let page_change_words =
+        (!page_changes.is_empty()).then(|| combine_page_change_words(&page_changes, &change_rest));
+    let user_words = page_change_words.as_deref().unwrap_or(after_answers);
     // A side chat's first message: the bubble shows the question, not the note to its agent.
     let user_words = crate::composer::side_chat::without_side_chat_note(user_words);
     let user_markdown = is_user.then(|| normalize_user_message_markdown(user_words));
@@ -383,7 +397,14 @@ fn project_message_quoting(
                 .is_some_and(|inter| inter.cross_session))
         .into(),
     );
-    projected.insert("actionContent".to_string(), message_action_content(&body));
+    projected.insert(
+        "actionContent".to_string(),
+        message_action_content(if !page_changes.is_empty() {
+            user_words
+        } else {
+            &body
+        }),
+    );
     projected.insert("time".to_string(), message_time(message.timestamp, context));
     // A numbered message's two links (`message_numbers.rs`): Copy reference's, which keeps the
     // session in it, and Reference in chat's, both named by the message's words.
@@ -502,6 +523,21 @@ fn project_message_quoting(
     let extra_cards: Vec<Value> = cards.collect();
     if !extra_cards.is_empty() {
         projected.insert("extraPageAnswers".to_string(), Value::Array(extra_cards));
+    }
+    if let Some(first_change) = page_changes.first() {
+        let link = crate::transcript::page_answers::answered_page_link(
+            crate::state::messages_of(messages),
+            &first_change.page_id,
+        )
+        .or_else(|| {
+            scope.and_then(|scope| {
+                crate::transcript::page_labels::index_link(scope, &first_change.page_id)
+            })
+        });
+        projected.insert(
+            "pageChange".to_string(),
+            project_page_change(&page_changes, link),
+        );
     }
     projected.insert("questions".to_string(), Value::Array(questions));
     // A "Message to" card shows when it went, like a "Message from" card: its send's own call
