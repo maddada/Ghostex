@@ -14,7 +14,7 @@
 //! hold a snooze's end (`snoozedUntil`, the For later ends). Apps, phones and connected computers
 //! from before it read a missing or empty end as "not snoozed" and would bring the item back at
 //! once, and so would an older gxserver after going back a version. Everything from now on
-//! recognises the date with [`is_indefinite`], says "Snoozed indefinitely" and never shows it or
+//! recognises the date with [`is_indefinite`], says it is snoozed indefinitely and never shows it or
 //! waits for it. 2200 and not 9999: a timer in 64-bit nanoseconds (an older app waiting for the
 //! end) overflows after 292 years.
 use serde_json::{json, Map, Value};
@@ -23,8 +23,13 @@ use serde_json::{json, Map, Value};
 pub const INDEFINITE_MS: i64 = 7_258_118_400_000;
 /// [`INDEFINITE_MS`] as gxserver stores it.
 pub const INDEFINITE_ISO: &str = "2200-01-01T00:00:00.000Z";
-/// What an item snoozed with no end says where another says when it is back.
+/// What an item snoozed with no end says beside its title, where another says until when.
 pub const INDEFINITE_LABEL: &str = "Snoozed indefinitely";
+/// What an Inbox row snoozed with no end says where another says when it is back ("back in 2d").
+///
+/// CDXC:Snooze 2026-12-22 DECISION: User, of "Snoozed indefinitely" on an Inbox item: "please
+/// make that shorter just say "indefinitely" for that one". The row sits under Snoozed already.
+pub const INDEFINITE_ROW_LABEL: &str = "Indefinitely";
 
 const MINUTE_MS: i64 = 60_000;
 pub const HOUR_MS: i64 = 60 * MINUTE_MS;
