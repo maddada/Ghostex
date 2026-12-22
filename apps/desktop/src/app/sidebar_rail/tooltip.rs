@@ -37,7 +37,7 @@ mod desktop {
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
-    use gpui::{Bounds, MouseButton, Pixels, Task, WindowHandle};
+    use gpui::{AnyWindowHandle, Bounds, MouseButton, Pixels, Task};
     use gpui_component::Root;
     use gpui_component::tooltip::TooltipDefaults;
 
@@ -125,11 +125,12 @@ mod desktop {
     impl GhostexGpuiApp {
         /// The floating panel's window and `bounds` in its coordinates, while the panel sits
         /// beside the rail and reaches up to the button. A button above it (the panel hangs under
-        /// the header on Windows and Linux) has nothing covering its tooltip.
+        /// the header on Windows and Linux) has nothing covering its tooltip. The untyped handle:
+        /// updating through `WindowHandle<Root>` leases the Root that `Root::tooltip_overlay` reads.
         fn sidebar_rail_tooltip_panel(
             &self,
             bounds: Bounds<Pixels>,
-        ) -> Option<(WindowHandle<Root>, Bounds<Pixels>)> {
+        ) -> Option<(AnyWindowHandle, Bounds<Pixels>)> {
             let panel = self.floating_reveal.panel.as_ref()?;
             if !self.sidebar_layout_collapsed() {
                 return None;
@@ -138,7 +139,7 @@ mod desktop {
                 self.floating_reveal_frame(panel.width).origin - self.main_window_bounds.origin;
             (bounds.bottom() > origin.y).then(|| {
                 (
-                    panel.window,
+                    panel.window.into(),
                     Bounds::new(bounds.origin - origin, bounds.size),
                 )
             })
