@@ -21,6 +21,9 @@
 //! - What the removed computer added goes with it, except the computers the removal names.
 //! - An off switch counts until an on that names it, so an on signed without knowing about it
 //!   can't undo it. One a computer set for itself can only be undone there.
+//! - A removed computer that is added again stays off until an on that stands for every removal of
+//!   it so far. Records have no order, so an addition from a copy that hadn't heard of a removal
+//!   looks like one made to take it back. Adding it on purpose signs that on.
 //! - Since nothing is dropped, a hostile computer can fill the history. Then every computer is off
 //!   on every copy and the user starts a new mesh. It could already do as much harm by removing
 //!   everyone, and it gains nothing.
@@ -65,6 +68,7 @@ const DOMAIN: &str = "ghostex-mesh-record-v1\n";
 const LINK_DOMAIN: &[u8] = b"GXMESH1-LINK\0";
 const MEMBER_DOMAIN: &[u8] = b"GXMESH1-MEMBER\0";
 const RECORD_DOMAIN: &[u8] = b"GXMESH1-RECORD\0";
+const REMOVALS_DOMAIN: &[u8] = b"GXMESH1-REMOVALS\0";
 
 /// A computer's place in the mesh, new each time it is let in: a hash of everything in its
 /// [`Member`], so no record can change its key, certificate or address.
@@ -172,7 +176,8 @@ pub enum Record {
         who: MemberId,
         n: u64,
         on: bool,
-        /// For an on: the ids of the offs it undoes.
+        /// For an on: the ids of the offs it undoes, and one more id that stands for every
+        /// removal of this computer it was signed with ([`Mesh::removals_before`]).
         after: BTreeSet<String>,
         /// Random, so nobody can name an off before it was made.
         nonce: u64,
@@ -675,7 +680,7 @@ impl Mesh {
                 let (access, off_by_itself) = if self.full {
                     (Access::Off, false)
                 } else {
-                    self.switch_of(id, start[*id], &current)
+                    self.switch_of(id, start[*id], &current, &placed[*id])
                 };
                 Listed {
                     id: (*id).clone(),
@@ -719,8 +724,31 @@ impl Mesh {
         self.placed = placed;
     }
 
+    /// The id that stands for every removal so far of the computer that is now in place `who`, and
+    /// whether whoever let it in signed them all, so knew of them. None when it never was removed.
+    fn removals_before(&self, who: &str, added_by: &BTreeSet<MemberId>) -> Option<(String, bool)> {
+        let server = &self.everyone.get(who)?.end.server_id;
+        let (mut parts, mut knew) = (vec![REMOVALS_DOMAIN], true);
+        for held in self.held.values() {
+            if let Record::Remove { by, gone, .. } = &held.record {
+                let same = |m: &Member| m.end.server_id == *server;
+                if gone != who && self.everyone.get(gone).is_some_and(same) {
+                    parts.push(held.id.as_bytes());
+                    knew &= added_by.contains(by);
+                }
+            }
+        }
+        (parts.len() > 1).then(|| (hex(&hash(&parts)), knew))
+    }
+
     /// `who`'s switch, and whether it turned itself off.
-    fn switch_of(&self, who: &str, start: Access, current: &BTreeSet<&MemberId>) -> (Access, bool) {
+    fn switch_of(
+        &self,
+        who: &str,
+        start: Access,
+        current: &BTreeSet<&MemberId>,
+        added_by: &BTreeSet<MemberId>,
+    ) -> (Access, bool) {
         let (mut offs, mut ons) = (vec![], vec![]);
         for held in self.held.values() {
             if let Record::Switch {
@@ -747,6 +775,12 @@ impl Mesh {
         let left: Vec<_> = offs.iter().filter(|off| !undone(off)).collect();
         if !left.is_empty() || offs.len() > MAX_SWITCHERS {
             return (Access::Off, left.iter().any(|(by, _)| by.as_str() == who));
+        }
+        // Off until somebody says that they know it was removed. That is no off of its own.
+        if let Some((removals, false)) = self.removals_before(who, added_by) {
+            if !ons.iter().any(|(_, after)| after.contains(&removals)) {
+                return (Access::Off, false);
+            }
         }
         (if ons.is_empty() { start } else { Access::On }, false)
     }
@@ -790,6 +824,7 @@ impl Mesh {
             self.held.values().filter(additions).count() < MAX_ADDS,
             "This mesh has had {MAX_ADDS} computers added over time and takes no more. To add another, leave it on every computer and start a new one."
         );
+        let place = member.id();
         records.push(Record::Add {
             mesh: self.id.clone(),
             by: by.to_owned(),
@@ -801,11 +836,19 @@ impl Mesh {
                 (false, false) => Access::Unset,
             },
         });
+        // It was removed before: an on says that this is known and meant.
+        let mut after = self.clone();
+        after.preview(&records)?;
+        let shut = after.member(&place).is_some_and(|m| m.access != Access::On);
+        if on && shut && !after.full {
+            records.push(after.switch(by, &place, true, now_ms)?);
+        }
         Ok(records)
     }
 
     /// Takes the computer in place `gone` out. The computers it let in, and the switches it
-    /// turned on, stay as the user sees them now.
+    /// turned on, stay as the user sees them now: `by` signs those switches again. A computer that
+    /// takes itself out can't, since nothing it turned on counts once it is gone, so they go off.
     pub fn remove(&self, by: &str, gone: &str, now_ms: u64) -> Result<Vec<Record>> {
         self.remove_all(by, &[gone], now_ms)
     }
@@ -903,6 +946,10 @@ impl Mesh {
             !on || after.len() <= MAX_SWITCHERS,
             "Remove this computer from the mesh and add it again to turn its access on."
         );
+        if on {
+            let removals = self.removals_before(who, &member.added_by);
+            after.extend(removals.map(|(id, _)| id));
+        }
         Ok(Record::Switch {
             mesh: self.id.clone(),
             by: by.to_owned(),
