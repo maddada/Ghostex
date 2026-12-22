@@ -127,9 +127,22 @@ fn annotate_row_launch_defaults(row: &mut Value, settings: &serde_json::Map<Stri
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let family = icon.as_deref().unwrap_or(agent_id.as_str());
+    let family = match icon.as_deref() {
+        // Neon Hub's logo is no family: the entry has its own default model, and a custom agent
+        // that borrows the logo has OpenCode's.
+        None | Some(ghostex_gx_protocol::agent_presets::NEON_HUB_ICON) => {
+            crate::agent_model_pins::default_key(
+                &agent_id,
+                icon.as_deref()
+                    .and_then(crate::agents::default_agent_icon_to_id)
+                    .unwrap_or(&agent_id),
+            )
+        }
+        Some(icon) => icon,
+    };
     if let Some(native_family) = crate::acp::canonical_native_family(family)
         .or_else(|| crate::acp::canonical_native_family(&agent_id))
+        .or_else(|| ghostex_gx_protocol::agent_presets::preset_agent_family(&agent_id))
     {
         if crate::acp::agent_acp_enabled(settings, native_family) {
             obj.insert("nonCliMode".to_string(), Value::Bool(true));
@@ -226,5 +239,21 @@ mod tests {
         let mut row = json!({"agentId":"claude","command":"claude"});
         annotate_row_launch_defaults(&mut row, &Default::default());
         assert_eq!(row["modelPinFamily"], "claude");
+    }
+
+    #[test]
+    fn neon_hub_shows_its_own_default_model_beside_opencodes() {
+        let settings = json!({"agentDefaultModels":{"opencode":"openai/gpt-6-luna"}});
+        let settings = settings.as_object().unwrap();
+        let row = |id: &str, icon: &str| {
+            let mut row = json!({"agentId": id, "icon": icon, "command": "opencode"});
+            annotate_row_launch_defaults(&mut row, settings);
+            row
+        };
+        assert_eq!(row("neon-hub", "neon")["defaultModel"], "neon/kimi-k3");
+        assert_eq!(row("neon-hub", "neon")["modelPinFamily"], "neon-hub");
+        for (id, icon) in [("opencode", "opencode"), ("custom-oc-1", "neon")] {
+            assert_eq!(row(id, icon)["defaultModel"], "openai/gpt-6-luna", "{id}");
+        }
     }
 }

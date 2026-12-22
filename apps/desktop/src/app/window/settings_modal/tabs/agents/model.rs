@@ -180,12 +180,25 @@ pub(super) fn default_agent_by_icon(icon: Option<&str>) -> Option<&'static Defau
     default_agents().iter().find(|agent| agent.icon == icon)
 }
 
+/// The built-in agent whose CLI `agent_id` runs: itself, except Neon Hub, which runs OpenCode's.
+pub(super) fn cli_agent_of(agent_id: &str) -> &str {
+    ghostex_gx_protocol::agent_presets::preset_agent_family(agent_id).unwrap_or(agent_id)
+}
+
+/// The key of an agent's own default model and effort in the settings maps.
+pub(super) fn default_model_key(agent: &AgentButton) -> &str {
+    let id_or_icon = if ghostex_gx_protocol::agent_presets::is_neon_hub(&agent.agent_id) {
+        &agent.agent_id
+    } else {
+        agent.icon.as_deref().unwrap_or(&agent.agent_id)
+    };
+    ghostex_gx_chat_core::menus::catalog::canonical_model_family(id_or_icon)
+}
+
 /// The hook row of a roster agent: hooks are per CLI, so a launcher resolves to its default agent
 /// through its icon, the mapping session creation uses (CDXC:AgentHooks 2026-08-28).
 pub(super) fn hook_agent_id(agent: &AgentButton) -> Option<String> {
-    let default_id = default_agent_by_icon(agent.icon.as_deref())?
-        .agent_id
-        .clone();
+    let default_id = cli_agent_of(&default_agent_by_icon(agent.icon.as_deref())?.agent_id);
     hook_supported_agents()
         .iter()
         .find(|entry| entry.agent_id == default_id)
@@ -202,11 +215,12 @@ fn accept_all_spec_is_set(agent_id: &str) -> bool {
 /// `supportsAgentAcceptAll(agentId, icon)` (`resolveAgentAcceptAllSpec(..) !== undefined`).
 pub(super) fn supports_accept_all(agent_id: &str, icon: Option<&str>) -> bool {
     if let Some(default_agent) = default_agent_by_id(agent_id)
-        && accept_all_spec_is_set(&default_agent.agent_id)
+        && accept_all_spec_is_set(cli_agent_of(&default_agent.agent_id))
     {
         return true;
     }
-    default_agent_by_icon(icon).is_some_and(|agent| accept_all_spec_is_set(&agent.agent_id))
+    default_agent_by_icon(icon)
+        .is_some_and(|agent| accept_all_spec_is_set(cli_agent_of(&agent.agent_id)))
 }
 
 /// Per-agent Permission mode options (with muted descriptions). Claude Code, Codex and Antigravity
@@ -302,7 +316,7 @@ pub(super) fn non_cli_mode_family(agent_id: &str, icon: Option<&str>) -> Option<
         "antigravity" | "antigravity-cli" | "agy" => Some("antigravity"),
         "claude" | "claude-code" => Some("claude"),
         "codex" | "codex-cli" => Some("codex"),
-        "opencode" | "opencode-cli" => Some("opencode"),
+        "opencode" | "opencode-cli" | "neon-hub" | "neon" => Some("opencode"),
         "grok" | "grok-build" => Some("grok"),
         "hermes" | "hermes-agent" => Some("hermes"),
         "pi" | "pi-agent" => Some("pi"),

@@ -90,6 +90,8 @@ pub fn default_agent_id_for_icon(icon: Option<&str>) -> Option<&'static str> {
         "command-code" => "command-code",
         "devin" => "devin",
         "mastra" => "mastra",
+        // Neon Hub's logo: the entry runs OpenCode (gx-protocol agent_presets.rs).
+        "neon" => "opencode",
         "zcode" => "zcode",
         "freebuff" => "freebuff",
         "empryo" => "empryo",
@@ -310,6 +312,7 @@ fn default_session_agent_title_name(lowercased: &str) -> Option<&'static str> {
         "copilot" => "Copilot",
         "cursor" | "cursor-cli" => "Cursor CLI",
         "mastra" | "mastracode" => "Mastra Code",
+        "neon-hub" => "Neon Hub",
         "devin" => "Devin",
         "droid" | "factory-droid" => "Factory Droid",
         "empryo" | "em" => "Empryo",

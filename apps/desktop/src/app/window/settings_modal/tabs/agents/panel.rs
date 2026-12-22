@@ -184,10 +184,7 @@ impl AgentsTab {
             message["icon"] = json!(icon);
         }
         self.post(message, cx);
-        let family = ghostex_gx_chat_core::menus::catalog::canonical_model_family(
-            agent.icon.as_deref().unwrap_or(&agent.agent_id),
-        )
-        .to_string();
+        let family = super::model::default_model_key(agent).to_string();
         let mut defaults = self
             .store
             .read(cx)
@@ -542,15 +539,11 @@ impl AgentsTab {
                 }
             }
             if let Some(catalog) = crate::app::gx_chat::current_model_catalog() {
-                let model_family = ghostex_gx_chat_core::menus::catalog::canonical_model_family(
-                    agent.icon.as_deref().unwrap_or(&agent.agent_id),
-                )
-                .to_string();
-                let catalog_agent = catalog
-                    .agents
-                    .get(&model_family)
-                    .or_else(|| catalog.agents.get(&agent.agent_id));
-                if let Some(cat_agent) = catalog_agent {
+                let model_family = super::model::default_model_key(agent).to_string();
+                let catalog_agent =
+                    ghostex_gx_chat_core::menus::catalog::agent_lineup(&catalog, &model_family)
+                        .or_else(|| catalog.agents.get(&agent.agent_id).cloned());
+                if let Some(cat_agent) = &catalog_agent {
                     let options: Vec<super::super::super::catalog::SettingOption> = cat_agent
                         .models
                         .iter()
@@ -566,6 +559,20 @@ impl AgentsTab {
                             value: m.value.clone(),
                         })
                         .collect();
+                    if options.is_empty()
+                        && ghostex_gx_protocol::agent_presets::is_neon_hub(&agent.agent_id)
+                    {
+                        children.push(panel_child(setting_row(
+                            p,
+                            SharedString::from(format!("agent-default-model-row-{agent_id}")),
+                            RowSpec::new("Default model").description(
+                                "OpenCode lists no Neon models yet. Set up Neon's AI Gateway in OpenCode first: neon.com/guides/opencode-neon-ai-gateway",
+                            ),
+                            None,
+                            div().into_any_element(),
+                            cx,
+                        )));
+                    }
                     if !options.is_empty() {
                         let explicit = self
                             .store

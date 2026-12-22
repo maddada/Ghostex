@@ -38,6 +38,7 @@ const AGENTS: &[(&str, &str, &str)] = &[
     ("freebuff", "freebuff", "Freebuff"),
     ("empryo", "empryo", "Empryo"),
     ("dsh", "dsh", "DeepSeek Harness"),
+    ("neon-hub", "neon", "Neon Hub"),
 ];
 
 /// The icon of the browser rows; not an agent, but part of the same icon vocabulary.

@@ -306,6 +306,12 @@ pub(crate) const GPUI_DEFAULT_SIDEBAR_AGENTS: &[GpuiDefaultSidebarAgent] = &[
         icon: "dsh",
         name: "DeepSeek Harness",
     },
+    GpuiDefaultSidebarAgent {
+        agent_id: "neon-hub",
+        // Starts off like Empryo. SEE-ALSO: server/src/sidebar_hud/model.rs.
+        icon: "neon",
+        name: "Neon Hub",
+    },
 ];
 
 pub(crate) const GPUI_DEFAULT_SIDEBAR_COMMAND_ICON: &str = "playerPlay";

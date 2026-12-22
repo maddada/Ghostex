@@ -27,7 +27,7 @@ pub const SESSION_CHAT_AGENTS: [SessionChatAgent; 16] = [
     },
     SessionChatAgent {
         family: "opencode",
-        labels: &["opencode"],
+        labels: &["opencode", "neon-hub"],
         names: &["OpenCode"],
     },
     SessionChatAgent {

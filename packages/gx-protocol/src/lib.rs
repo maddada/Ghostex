@@ -16,6 +16,8 @@
 mod open_enum;
 
 pub mod agent_message_delivery;
+/// Built-in entries that run another agent's CLI (Neon Hub); used module-qualified.
+pub mod agent_presets;
 pub mod agentbox;
 /// Signed approvals for sensitive actions (GitHub #495); used module-qualified.
 pub mod approval;

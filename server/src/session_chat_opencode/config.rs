@@ -87,6 +87,27 @@ pub(crate) fn write_config_file(path: &Path, text: &str) -> Result<(), DomainSta
     Ok(())
 }
 
+/// The variables the user gave OpenCode's server (`opencode service set env <name> <value>`), from
+/// `service.json` in its config folder.
+pub(crate) fn service_env() -> Vec<(String, String)> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| Some(crate::resume_lookup::home_dir().join(".config")))
+        .and_then(|dir| fs::read_to_string(dir.join("opencode/service.json")).ok())
+        .map(|text| parse_service_env(&text))
+        .unwrap_or_default()
+}
+
+pub(super) fn parse_service_env(text: &str) -> Vec<(String, String)> {
+    read_config(text)
+        .ok()
+        .and_then(|config| config["env"].as_object().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some((key, value.as_str()?.to_string())))
+        .collect()
+}
+
 /// OpenCode's global config file (`opencode.jsonc`, else `opencode.json`, in its config folder),
 /// where its own default model lives. Ghostex only reads it, to notice a default changed in
 /// OpenCode (`agent_model_pins::settings_snapshot`).

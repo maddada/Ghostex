@@ -414,6 +414,7 @@ pub(crate) fn is_ignored_placeholder_session_title_text(lower: &str) -> bool {
             | "dsh session"
             | "mastra session"
             | "mastra code session"
+            | "neon hub session"
             | "devin session"
             | "droid session"
             | "factory droid session"

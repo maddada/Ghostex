@@ -577,8 +577,30 @@ pub fn canonical_model_family(agent_id: &str) -> &str {
         "grok" | "grok-build" => "grok",
         "hermes" | "hermes-agent" => "hermes",
         "dsh" | "dsh-tui" => "dsh",
+        // Neon Hub's default model is its own setting, apart from OpenCode's; its logo alone, on a
+        // custom agent, says only that the agent runs OpenCode.
+        "neon-hub" => "neon-hub",
+        "neon" => "opencode",
         other => other,
     }
+}
+
+/// The lineup agent `agent` (an id, an icon or a [`canonical_model_family`] key) picks its models
+/// from: its family's, and for Neon Hub the models of Neon's gateway in OpenCode's.
+pub fn agent_lineup(catalog: &AgentModelCatalog, agent: &str) -> Option<CatalogAgent> {
+    use ghostex_gx_protocol::agent_presets::{
+        agent_offers_model, NEON_HUB_AGENT_ID, NEON_HUB_FAMILY, NEON_HUB_NAME,
+    };
+    let family = canonical_model_family(agent);
+    if family != NEON_HUB_AGENT_ID {
+        return catalog.agents.get(family).cloned();
+    }
+    let mut lineup = catalog.agents.get(NEON_HUB_FAMILY)?.clone();
+    lineup.name = NEON_HUB_NAME.to_string();
+    lineup
+        .models
+        .retain(|model| agent_offers_model(NEON_HUB_AGENT_ID, &model.value));
+    Some(lineup)
 }
 
 /// CDXC:SessionChat 2026-11-24 DECISION:
@@ -685,6 +707,7 @@ fn newest_catalog_model_of<'a>(
 /// - Claude Code: newest Opus available (today Opus 5.6)
 /// - Codex: newest Sol model available (today GPT 6.2 Sol)
 /// - Antigravity: newest Neon model available (today Gemini 4 Neon)
+/// - Neon Hub: `NEON_HUB_DEFAULT_MODEL` while its lineup has it
 /// - Other agents: the lineup's non-placeholder `default: true` row, else its first non-legacy
 ///   concrete row, else its first concrete row.
 pub fn preferred_default_model<'a>(
@@ -705,6 +728,12 @@ pub fn preferred_default_model<'a>(
         .filter(|m| m.group.as_deref() != Some(LEGACY_GROUP_ID))
         .collect();
     let pool = if current.is_empty() { &all } else { &current };
+    if ghostex_gx_protocol::agent_presets::is_neon_hub(family) {
+        let own = ghostex_gx_protocol::agent_presets::NEON_HUB_DEFAULT_MODEL;
+        if let Some(model) = all.iter().copied().find(|model| model.value == own) {
+            return Some(model);
+        }
+    }
     preferred_default_family_words(family)
         .and_then(|words| {
             newest_catalog_model_of(pool, words).or_else(|| newest_catalog_model_of(&all, words))

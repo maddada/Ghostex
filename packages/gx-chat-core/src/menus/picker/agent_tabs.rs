@@ -4,6 +4,11 @@
 //! User (Q264, option A "One tab per agent"): "We shouldn't have two places where I can click to set the agent. Please only let me set the agent from the bottom left there in the chat box." and "If too many agents to fit the we need to make the list of agents scrollable. Also we need to make the list of tabs match the order we have in settings - Agents page." A new chat's model picker has a tab for every agent of its agent list (`availableAgents`, which gxserver sends in Settings > Agents order; a new chat reads it again each time its picker opens, `actions::model_menu_view`, so a reorder made on another computer or window shows at once), so the agent chip above the chat box is gone. An agent whose models chat can list shows them; any other agent (Copilot, another Any ACP agent than the one the chat runs, Pi before its models are known) shows one "Start with <agent>" row and starts on its own default model. A second agent of the same family (Claude (work)) gets its own tab, and a pick there starts that agent. A started chat's family tabs follow the same order. The tab row scrolls when it does not fit (desktop `option_menu/model_menu/render.rs`, phone `ModelMenuSheet.tsx`). The examples changed on 2026-11-30 with the Kiro, fx and Any ACP model lists the user OK'd (Q253): Kiro and fx tabs list their models once chat knows them (only in a chat that ran that agent; elsewhere they show "Start with"), and so does the tab of the Any ACP agent the chat runs, since only its models are known.
 //! SEE-ALSO: `actions::model_menu_pick_action` (what a pick on an agent tab starts), server/src/agents/drafts.rs `available_draft_agents` and `enabled_agent_icons` (the order).
 
+use std::borrow::Cow;
+
+use ghostex_gx_protocol::agent_presets::{
+    agent_offers_model, is_neon_hub, NEON_HUB_AGENT_ID, NEON_HUB_ICON, NEON_HUB_NAME,
+};
 use serde_json::{json, Value};
 
 use crate::menus::option_menus::DraftAgent;
@@ -69,6 +74,40 @@ pub fn provider_order(state: &ChatState) -> Vec<ModelPickerProvider> {
         }
     }
     order
+}
+
+/// The rows agent `agent_id` offers. Neon Hub runs OpenCode on one of its providers, so its
+/// OpenCode rows are that provider's alone, under Neon Hub's name and logo; every other agent
+/// offers its whole family.
+pub fn offered_entries<'a>(
+    entries: &'a ModelMenuEntries,
+    agent_id: Option<&str>,
+) -> Cow<'a, ModelMenuEntries> {
+    if !agent_id.is_some_and(is_neon_hub) {
+        return Cow::Borrowed(entries);
+    }
+    let mut offered = entries.clone();
+    if let Some(rows) = offered.get_mut(ModelPickerProvider::OpenCode.as_str()) {
+        rows.retain(|entry| agent_offers_model(NEON_HUB_AGENT_ID, &entry.value));
+        for entry in rows {
+            entry.icon = NEON_HUB_ICON.to_string();
+            entry.agent_name = NEON_HUB_NAME.to_string();
+        }
+    }
+    Cow::Owned(offered)
+}
+
+/// Whether Neon Hub is the only agent turned on that runs OpenCode, so a tab that belongs to no
+/// one agent offers its models alone.
+pub fn only_neon_hub_runs_opencode(state: &ChatState) -> bool {
+    let mut opencode = state
+        .session
+        .enabled_agent_icons
+        .iter()
+        .flatten()
+        .filter(|icon| model_picker_provider(Some(icon)) == Some(ModelPickerProvider::OpenCode))
+        .peekable();
+    opencode.peek().is_some() && opencode.all(|icon| icon == NEON_HUB_ICON)
 }
 
 /// What the open tab lists.

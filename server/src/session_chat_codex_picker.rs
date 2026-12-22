@@ -1393,7 +1393,10 @@ fn persist_session_chat_model_resume(
         ..Default::default()
     };
     if !session_only {
-        crate::agent_model_pins::record_default(&agent, pin.clone());
+        crate::agent_model_pins::record_default(
+            crate::agent_model_pins::session_default_key(&target.session, &agent),
+            pin.clone(),
+        );
     }
     crate::agent_model_pins::record_session_choice(
         &target.project_id,

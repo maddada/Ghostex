@@ -426,7 +426,10 @@ pub fn session_chat_composer_agent_id(session: &serde_json::Value) -> Option<Str
             }
             icon => icon.or(Some(agent_id)),
         },
-        Some(agent_id) => Some(agent_id),
+        // Neon Hub's terminal is OpenCode's.
+        Some(agent_id) => ghostex_gx_protocol::agent_presets::preset_agent_family(&agent_id)
+            .map(str::to_string)
+            .or(Some(agent_id)),
         None => launch_icon_agent(),
     }
 }

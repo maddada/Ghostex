@@ -775,7 +775,9 @@ pub fn catalog_agent(agent: &str) -> Option<Value> {
 }
 
 /// One agent's catalog row by its dispatch value.
+/// Neon Hub's models are rows of the OpenCode lineup.
 pub fn catalog_model(agent: &str, value: &str) -> Option<Value> {
+    let agent = ghostex_gx_protocol::agent_presets::preset_agent_family(agent).unwrap_or(agent);
     let family = ghostex_gx_chat_core::menus::catalog::canonical_model_family(agent);
     agent_models(&current(), family)
         .into_iter()

@@ -458,7 +458,7 @@ fn opencode_record_title(
 ) -> Option<String> {
     // A custom launch profile keeps its configured id; the provider is the CLI underneath it.
     let provider = agent_id
-        .filter(|agent| !agent.starts_with("custom-"))
+        .filter(|agent| !ghostex_gx_protocol::agent_presets::is_agent_configuration_id(agent))
         .map(str::to_string)
         .or_else(|| session_launch_agent_provider_id(session));
     if normalize_agent_id(provider.as_deref()).as_deref() != Some("opencode") {

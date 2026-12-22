@@ -452,12 +452,13 @@ fn create_chief_session(
     let model = family.and_then(|family| super::model::for_new_chat(family, hand_pick.as_ref()));
     // The coordinator's automatic catalog pick would count as an explicit model, bypassing
     // the Terminal-based OpenCode launch default. Keep a model the person picked for Chief.
-    let opencode_default =
-        if family == Some("opencode") && !model.as_ref().is_some_and(|model| model.by_hand) {
-            crate::session_chat_opencode::terminal_launch_default(&read_agent_settings(db)?)
-        } else {
-            None
-        };
+    let opencode_default = if family == Some("opencode")
+        && !model.as_ref().is_some_and(|model| model.by_hand)
+    {
+        crate::session_chat_opencode::terminal_launch_default(agent_id, &read_agent_settings(db)?)
+    } else {
+        None
+    };
     let mut params = coordinator_create_params(CoordinatorLaunch {
         agent_rows: &agent_rows,
         project_id: &project_id,

@@ -604,6 +604,9 @@ fn read_text_value(value: &Value, key: &str) -> Option<String> {
 /// a custom agent's titles are read by its own family's rules.
 fn session_status_agent_family(session: &Value) -> Option<String> {
     let agent_id = read_text_value(session, "agentId")?;
+    if let Some(family) = ghostex_gx_protocol::agent_presets::preset_agent_family(&agent_id) {
+        return Some(family.to_string());
+    }
     if !agent_id.starts_with("custom-") {
         return Some(agent_id);
     }

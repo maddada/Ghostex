@@ -41,6 +41,7 @@ export const SESSION_CHAT_SUPPORTED_AGENTS = new Set([
   'cursor',
   'empryo',
   'opencode',
+  'neon-hub',
   'grok',
   'grok-build',
   'hermes',
@@ -109,7 +110,7 @@ export function resolveSessionChatTranscriptAgent(
     if (normalized === 'grok' || normalized === 'grok-build') return 'grok';
     if (normalized === 'hermes' || normalized === 'hermes-agent' || normalized === 'hermes agent') return 'hermes';
     if (normalized === 'muse' || normalized === 'muse-code' || normalized === 'muse code') return 'muse';
-    if (normalized === 'opencode') return 'opencode';
+    if (normalized === 'opencode' || normalized === 'neon-hub') return 'opencode';
     if (normalized === 'pi' || normalized === 'omp') return 'pi';
     if (normalized === 'zcode' || normalized === 'zcode-cli') return 'zcode';
     if (normalized === 'freebuff') return 'freebuff';

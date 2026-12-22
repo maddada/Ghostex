@@ -812,9 +812,12 @@ pub(crate) fn create_agent_fork_session_params(
     source_session: &Value,
     plan: &Value,
 ) -> Value {
-    let agent_id = plan
+    let agent_id = source_session
         .get("agentId")
         .and_then(Value::as_str)
+        // A plan names the CLI family; a fork of Neon Hub is Neon Hub's, not plain OpenCode's.
+        .filter(|id| ghostex_gx_protocol::agent_presets::is_neon_hub(id))
+        .or_else(|| plan.get("agentId").and_then(Value::as_str))
         .or_else(|| source_session.get("agentId").and_then(Value::as_str))
         // Unreached in practice: a fork plan always names its agent (`build_agent_fork_plan`
         // builds a command only for a known agent), so this is only the default-agent fallback.

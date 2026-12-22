@@ -4,6 +4,9 @@
 //! e1's `computeNativeChatOptions` output; what it can be built from here is
 //! [`ModelMenuContext`], which carries the same fields.
 
+use std::borrow::Cow;
+
+use ghostex_gx_protocol::agent_presets::NEON_HUB_AGENT_ID;
 use ghostex_gx_protocol::{coordinator_effort_may_degrade, COORDINATOR_DEGRADED_TEXT};
 use serde_json::{json, Value};
 
@@ -64,6 +67,8 @@ pub struct ModelMenuContext {
     pub draft_agent_id: Option<String>,
     /// The family tabs' order: Settings > Agents order, then the rest.
     pub provider_order: Vec<ModelPickerProvider>,
+    /// [`agent_tabs::only_neon_hub_runs_opencode`].
+    pub only_neon_hub_runs_opencode: bool,
     /// The value `modelMenuContext` itself is published as.
     ///
     /// Its `descriptors` and `state` are family e1's own shapes, which e2 does not model, so e1
@@ -86,7 +91,28 @@ impl ModelMenuContext {
         }
     }
 
-    /// What the open tab lists, from the view's tab or the tab the picker opens on.
+    /// The rows the open tab's agent offers; a tab that belongs to no agent (Favorites, a started
+    /// chat's family tabs) offers what the chat's own agent does.
+    pub fn offered<'a>(
+        &self,
+        view: &ModelMenuView,
+        entries: &'a ModelMenuEntries,
+    ) -> Cow<'a, ModelMenuEntries> {
+        let tab_agent = view
+            .tab
+            .as_ref()
+            .and_then(ModelMenuTabId::agent_id)
+            .filter(|id| self.agent_tabs.iter().any(|agent| agent.agent_id == *id));
+        let agent = match tab_agent {
+            Some(agent) => Some(agent),
+            None if self.only_neon_hub_runs_opencode => Some(NEON_HUB_AGENT_ID),
+            None => self.draft_agent_id.as_deref(),
+        };
+        agent_tabs::offered_entries(entries, agent)
+    }
+
+    /// What the open tab lists, from the view's tab or the tab the picker opens on. `entries` are
+    /// the ones [`Self::offered`] answers.
     pub fn open_tab<'a>(&'a self, view: &ModelMenuView, entries: &ModelMenuEntries) -> OpenTab<'a> {
         let requested = view.tab.clone().unwrap_or_else(|| {
             agent_tabs::opening_tab(
@@ -297,6 +323,7 @@ fn search_query<'a>(
 pub fn open_provider(state: &crate::state::ChatState) -> Option<ModelPickerProvider> {
     let context = state.pickers.model_menu_context.as_ref()?;
     let entries = model_menu_entries(&state.pickers.catalogs);
+    let entries = context.offered(&state.pickers.model_menu_view, &entries);
     let requested = state
         .pickers
         .model_menu_view
@@ -331,7 +358,8 @@ pub fn model_menu_projection(
     favorites: &[String],
     catalog: &AgentModelCatalog,
 ) -> Value {
-    let entries = model_menu_entries(catalogs);
+    let all_entries = model_menu_entries(catalogs);
+    let entries = context.offered(view, &all_entries);
     let order = context.order();
     let requested = view.tab.clone().unwrap_or_else(|| {
         agent_tabs::opening_tab(
@@ -367,7 +395,7 @@ pub fn model_menu_projection(
         Vec::new()
     } else {
         model_menu_traits(
-            &entries,
+            &all_entries,
             &context.descriptors,
             context.provider.map(|provider| provider.as_str()),
             context.model_value.as_deref(),
@@ -532,7 +560,7 @@ pub fn model_menu_projection(
             OpenTab::Models { .. } => traits.iter().map(|row| row.to_json()).collect::<Vec<_>>(),
         },
         "pill": model_menu_pill_labels(
-            &entries,
+            &all_entries,
             context.provider.map(|provider| provider.as_str()),
             context.model_value.as_deref(),
             context.model_label.as_deref(),
@@ -596,6 +624,7 @@ pub fn model_menu_visible_rows(
     favorites: &[String],
 ) -> Vec<ModelMenuRow> {
     let entries = model_menu_entries(catalogs);
+    let entries = context.offered(view, &entries);
     let Some(tab) = context.open_tab(view, &entries).models_tab() else {
         return Vec::new();
     };

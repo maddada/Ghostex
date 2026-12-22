@@ -178,6 +178,7 @@ fn model_menu_pick_action(
     // A model on another agent's tab of a new chat starts that agent with it, even when it is of
     // the family the chat runs now (Claude (work) next to Claude).
     let entries = crate::menus::picker::model_menu::model_menu_entries(&state.pickers.catalogs);
+    let entries = menu.offered(&state.pickers.model_menu_view, &entries);
     let tab_agent = match menu.open_tab(&state.pickers.model_menu_view, &entries) {
         crate::menus::picker::agent_tabs::OpenTab::Models {
             agent: Some(agent), ..
@@ -255,11 +256,18 @@ fn model_menu_pick_action(
             // same `availableAgents.find(...)` before it dispatched `switchDraftAgent`, and the
             // core already holds the list.
             if state.session.available_agents.is_some() {
-                // The family's first agent in the list (a favorite names no agent).
+                // The family's first agent in the list that offers the model (a favorite names no
+                // agent).
                 let agent_id = menu
                     .agent_tabs
                     .iter()
-                    .find(|agent| agent.provider == Some(provider))
+                    .find(|agent| {
+                        agent.provider == Some(provider)
+                            && ghostex_gx_protocol::agent_presets::agent_offers_model(
+                                &agent.agent_id,
+                                &model,
+                            )
+                    })
                     .map(|agent| agent.agent_id.clone());
                 let Some(agent_id) = agent_id else {
                     state.pickers.model_menu_view = Default::default();

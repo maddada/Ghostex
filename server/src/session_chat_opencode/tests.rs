@@ -596,3 +596,50 @@ fn lineup_entry_names_the_provider_of_a_model_name_two_providers_share() {
     .unwrap();
     assert_eq!(model.label, "Kimi K3 \u{b7} opencode-go");
 }
+
+/// The shape OpenCode 2.6.7 leaves when a turn cannot start: no assistant message, and the error on
+/// the `idle` row that ends the turn.
+#[test]
+fn a_turn_that_could_not_start_says_why_once() {
+    let idle = |error: Value| json!({"id":"msg_3","type":"idle","outcome":"failed","error":error,"time":{"created":3}});
+    let user = json!({"id":"msg_1","type":"user","text":"hi","time":{"created":1}});
+    let unavailable =
+        json!({"type":"provider.no-route","message":"Model unavailable: neon/kimi-k3"});
+    let rows = decode_messages(&[user.clone(), idle(unavailable.clone())]);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].role, SessionChatRole::System);
+    let shown = serde_json::to_string(&rows[1]).unwrap();
+    assert!(shown.contains("Model unavailable: neon/kimi-k3"));
+    assert!(shown.contains("neon.com/guides/opencode-neon-ai-gateway"));
+    // The assistant's own error is the same failure, so the idle row adds nothing.
+    let assistant = json!({"id":"msg_2","type":"assistant","content":[],"error":{"message":"Rate limited"},"time":{"created":2}});
+    let rows = decode_messages(&[
+        user.clone(),
+        assistant,
+        idle(json!({"message":"Rate limited"})),
+    ]);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.role == SessionChatRole::System)
+            .count(),
+        1
+    );
+    // A turn that ended well has no error row.
+    let done = json!({"id":"msg_3","type":"idle","outcome":"completed","time":{"created":3}});
+    assert_eq!(decode_messages(&[user, done]).len(), 1);
+}
+
+#[test]
+fn reads_the_variables_the_user_gave_opencodes_server() {
+    assert_eq!(
+        parse_service_env(
+            r#"{"env":{"NEON_AI_GATEWAY_BASE_URL":"https://gateway.example","N":1}}"#
+        ),
+        [(
+            "NEON_AI_GATEWAY_BASE_URL".to_string(),
+            "https://gateway.example".to_string()
+        )]
+    );
+    assert!(parse_service_env("{}").is_empty());
+    assert!(parse_service_env("not json").is_empty());
+}

@@ -264,6 +264,9 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
         agent_tabs,
         draft_agent_id: state.session.session_agent_id.clone(),
         provider_order: crate::menus::picker::agent_tabs::provider_order(state),
+        only_neon_hub_runs_opencode: crate::menus::picker::agent_tabs::only_neon_hub_runs_opencode(
+            state,
+        ),
     })
 }
 
@@ -294,6 +297,9 @@ fn draft_context_without_models(
         agent_tabs,
         draft_agent_id,
         provider_order: crate::menus::picker::agent_tabs::provider_order(state),
+        only_neon_hub_runs_opencode: crate::menus::picker::agent_tabs::only_neon_hub_runs_opencode(
+            state,
+        ),
         ..Default::default()
     }
 }

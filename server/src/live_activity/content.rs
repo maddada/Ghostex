@@ -205,6 +205,9 @@ const AGENT_NAME_ALIASES: &[(&str, &str)] = &[
     ("π", "pi"),
     ("opencode", "opencode"),
     ("open code", "opencode"),
+    // The phone ships no Neon artwork yet, so Neon Hub shows the logo of the CLI it runs.
+    ("neon", "opencode"),
+    ("neon-hub", "opencode"),
     ("copilot", "copilot"),
     ("github copilot", "copilot"),
     ("droid", "factory-droid"),

@@ -119,13 +119,27 @@ fn lead_state(snapshot: &crate::session_chat_opencode::Snapshot) -> LeadState {
     }
 }
 
+/// Whether the built-in agent `agent_id` is OpenCode or runs it (Neon Hub).
+pub(crate) fn runs_opencode(agent_id: &str) -> bool {
+    ghostex_gx_protocol::agent_presets::preset_agent_family(agent_id).unwrap_or(agent_id)
+        == "opencode"
+}
+
 fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;
     };
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
     // Every two seconds: with no OpenCode session running there is nothing to watch.
-    match repository.has_running_session_with_agent("opencode") {
+    let running = repository
+        .has_running_session_with_agent("opencode")
+        .and_then(|found| {
+            Ok(found
+                || repository.has_running_session_with_agent(
+                    ghostex_gx_protocol::agent_presets::NEON_HUB_AGENT_ID,
+                )?)
+        });
+    match running {
         Ok(true) => {}
         Ok(false) => {
             seen.clear();
@@ -138,7 +152,7 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
     };
     let mut watched = HashSet::new();
     for session in &sessions {
-        if read_session_text(session, "agentId").as_deref() != Some("opencode")
+        if !read_session_text(session, "agentId").is_some_and(|id| runs_opencode(&id))
             || crate::acp::session_is_acp(session)
         {
             continue;

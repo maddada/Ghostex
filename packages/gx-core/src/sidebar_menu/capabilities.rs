@@ -96,7 +96,8 @@ pub(crate) fn can_wake(row: &SessionRow) -> bool {
 fn supports_fork(row: &SessionRow) -> bool {
     match row.agent_icon.as_deref().unwrap_or_default() {
         "codex" | "claude" | "copilot" | "pi" | "empryo" | "grok-build" | "muse" => true,
-        "opencode" | "antigravity-cli" => row.is_native_chat,
+        // Neon Hub (`neon`) runs OpenCode.
+        "opencode" | "neon" | "antigravity-cli" => row.is_native_chat,
         _ => false,
     }
 }
@@ -129,6 +130,6 @@ pub(crate) fn supports_full_reload(row: &SessionRow) -> bool {
     }
     matches!(
         icon,
-        "codex" | "claude" | "copilot" | "opencode" | "pi" | "cursor-cli"
+        "codex" | "claude" | "copilot" | "opencode" | "neon" | "pi" | "cursor-cli"
     )
 }
