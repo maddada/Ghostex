@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::menus::orchestrator_effort::{orchestrator_may_use, UNAVAILABLE_TEXT};
+
 /// The line above Claude's levels.
 const CLAUDE_INTRO: &str =
     "Higher effort is more thorough, but slower and uses your limits faster.";
@@ -27,6 +29,21 @@ pub struct EffortGuide {
     /// Drawn apart from the levels above it, under a hairline.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub set_apart: bool,
+    /// Why this chat can't use the level: the row is dimmed, can't be picked, and says this on
+    /// hover (on the phone, on a tap).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+}
+
+impl EffortGuide {
+    /// Dims `effort` in a coordinator's chat when a coordinator can't run on it. The reason takes
+    /// the place of the ⓘ's note, so the row has one hover text.
+    pub(crate) fn for_coordinator(&mut self, effort: &str) {
+        if !orchestrator_may_use(effort) {
+            self.info = None;
+            self.unavailable = Some(UNAVAILABLE_TEXT.to_string());
+        }
+    }
 }
 
 /// The line above `agent`'s levels, when Ghostex has one.

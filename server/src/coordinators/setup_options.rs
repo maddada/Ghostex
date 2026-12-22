@@ -1,7 +1,9 @@
 //! The lineup a coordinator's threads (and a New Coordinator form) can start on, built from the
 //! sidebar HUD's launchers and the model catalog gxserver serves.
 
-use ghostex_gx_chat_core::menus::orchestrator_effort::default_orchestrator_effort;
+use ghostex_gx_chat_core::menus::orchestrator_effort::{
+    default_orchestrator_effort, orchestrator_may_use,
+};
 use ghostex_gx_chat_core::protocol::{
     coordinator_default_model_label, coordinator_launch_takes_effort,
     coordinator_launch_takes_model, coordinator_model_label,
@@ -74,10 +76,14 @@ pub fn coordinator_options_from_hud(hud: &Value, paths: &GxserverPaths) -> Value
                         .filter_map(Value::as_str)
                         .filter(|_| takes_effort)
                         .collect();
-                    let efforts: Vec<Value> = super::setup_lineup::lowest_first(&levels)
-                        .iter()
-                        .map(|effort| json!({ "value": effort, "label": effort_label(effort) }))
-                        .collect();
+                    let ordered = super::setup_lineup::lowest_first(&levels);
+                    let listed = |coordinator: bool| -> Vec<Value> {
+                        ordered
+                            .iter()
+                            .filter(|effort| !coordinator || orchestrator_may_use(effort))
+                            .map(|effort| json!({ "value": effort, "label": effort_label(effort) }))
+                            .collect()
+                    };
                     json!({
                         "value": model["value"],
                         "label": coordinator_model_label(
@@ -88,11 +94,11 @@ pub fn coordinator_options_from_hud(hud: &Value, paths: &GxserverPaths) -> Value
                         "default": model.get("default").and_then(Value::as_bool) == Some(true),
                         // Under the picker's Legacy models: the setup page never offers it.
                         "legacy": model.get("group").and_then(Value::as_str) == Some("legacy"),
-                        // Every level the model has, for the coordinator itself (CDXC:Coordinators 2026-12-22 in packages/gx-chat-core/src/menus/orchestrator_effort.rs) and, under its own name, for its threads:
+                        // The levels the coordinator itself may run on (CDXC:Coordinators 2026-12-22 in packages/gx-chat-core/src/menus/orchestrator_effort.rs).
+                        "efforts": listed(true),
                         // CDXC:Coordinators 2026-12-07 DECISION:
                         // User, on Settings > Coordinators > Thread models: "please make them dropdowns so i can pick any effort i want". A thread may run at every level its model has (Max and the like too).
-                        "threadEfforts": efforts,
-                        "efforts": efforts,
+                        "threadEfforts": listed(false),
                         "defaultEffort": default_orchestrator_effort(&levels),
                     })
                 }))
@@ -147,7 +153,7 @@ pub fn coordinator_options_from_hud(hud: &Value, paths: &GxserverPaths) -> Value
     let agents: Vec<Value> = agents.into_iter().map(|(_, agent)| agent).collect();
     json!({
         "agents": agents,
-        // CDXC:Coordinators 2026-10-17 SEE-ALSO: packages/gx-chat-core/src/menus/orchestrator_effort.rs (every level is offered since 2026-12-22); each model's own `defaultEffort` is High (or its highest level at or below High), and this is the level where the model has it.
+        // CDXC:Coordinators 2026-10-17 SEE-ALSO: packages/gx-chat-core/src/menus/orchestrator_effort.rs (up to XHigh); each model's own `defaultEffort` is High (or its highest level at or below High), and this is the level where the model has it.
         "defaultEffort": "high",
     })
 }

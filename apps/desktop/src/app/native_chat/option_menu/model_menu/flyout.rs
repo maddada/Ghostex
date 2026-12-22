@@ -4,7 +4,8 @@ use super::style::{
 };
 use crate::app::window::native_modal_kit::{
     SideListPlace, side_list_choice_height, side_list_choice_spoken, side_list_choice_words,
-    side_list_divider, side_list_divider_height, side_list_intro, side_list_intro_height,
+    side_list_dimmed, side_list_divider, side_list_divider_height, side_list_intro,
+    side_list_intro_height, side_list_unavailable,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -200,6 +201,9 @@ impl ChatOptionMenuPanel {
         let Some(choice) = setting["choices"].get(index) else {
             return;
         };
+        if side_list_unavailable(choice).is_some() {
+            return;
+        }
         let depth = self.depth;
         // The Reasoning list follows the highlighted model; for any model but the one in use it only
         // sets the level that model's pick will carry.
@@ -276,12 +280,14 @@ impl ChatOptionMenuPanel {
                 if matches!(key.key.as_str(), "n" | "p") && !key.modifiers.control {
                     return true;
                 }
-                // The ends stop rather than wrap, as the picker's own list does.
+                // The ends stop rather than wrap, as the picker's own list does; dimmed choices are passed over.
+                let usable = |index: &usize| side_list_unavailable(&choices[*index]).is_none();
                 let next = if matches!(key.key.as_str(), "up" | "p") {
-                    cursor.saturating_sub(1)
+                    (0..cursor).rev().find(usable)
                 } else {
-                    (cursor + 1).min(choices.len() - 1)
-                };
+                    (cursor + 1..choices.len()).find(usable)
+                }
+                .unwrap_or(cursor);
                 self.selected = Some(next);
                 self.scroll.scroll_to_item(next);
             }
@@ -320,6 +326,7 @@ impl ChatOptionMenuPanel {
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
         for (index, choice) in choices.iter().enumerate() {
+            let unavailable = side_list_unavailable(choice).is_some();
             let row = div()
                 .id(("model-menu-flyout-choice", index))
                 .role(gpui::Role::MenuItemRadio)
@@ -336,7 +343,7 @@ impl ChatOptionMenuPanel {
                 .rounded(px(ITEM_RADIUS * scale))
                 .when(index == cursor, |row| row.bg(palette.ink(0.11)))
                 .on_mouse_move(cx.listener(move |panel, _, _, cx| {
-                    if panel.selected != Some(index) {
+                    if !unavailable && panel.selected != Some(index) {
                         panel.selected = Some(index);
                         cx.notify();
                     }
@@ -382,7 +389,7 @@ impl ChatOptionMenuPanel {
                     .flex()
                     .flex_col()
                     .children(side_list_divider(choice, palette.ink(0.1), scale))
-                    .child(row),
+                    .child(side_list_dimmed(row, choice, scale)),
             );
         }
         div()

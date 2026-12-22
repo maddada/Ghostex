@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use crate::menus::catalog::AgentModelCatalog;
 use crate::menus::effort_guide::{effort_guide, effort_intro};
 use crate::menus::option_catalog::{session_option_catalog, SessionOptionCatalog};
+use crate::menus::orchestrator_effort::{default_orchestrator_effort, orchestrator_may_use};
 use crate::menus::picker::agent_tabs::{self, ModelMenuAgentTab, OpenTab};
 use crate::menus::picker::model_menu::{
     model_menu_empty_text, model_menu_entries, model_menu_legacy_count, model_menu_pick_value,
@@ -249,6 +250,22 @@ fn model_menu_row_efforts(
     (efforts, effort)
 }
 
+/// Dims, in a coordinator's chat, the levels a coordinator can't run on (`orchestrator_effort.rs`).
+/// A model the chat isn't on never starts on one; the model in use keeps showing its real level.
+fn limit_to_coordinator(row: &mut ModelMenuRow) {
+    for effort in &mut row.efforts {
+        effort.guide.for_coordinator(&effort.value);
+    }
+    if !row.selected && !orchestrator_may_use(&row.effort) {
+        let levels: Vec<&str> = row
+            .efforts
+            .iter()
+            .map(|level| level.value.as_str())
+            .collect();
+        row.effort = default_orchestrator_effort(&levels).unwrap_or_default();
+    }
+}
+
 /// Marks, in a coordinator's chat, the row and each of its levels that may give a degraded
 /// experience: Low effort or below (CDXC:Coordinators 2026-12-07 in gx-protocol
 /// `coordinator_effort_may_degrade`). A row without levels is never marked.
@@ -377,6 +394,13 @@ pub fn model_menu_projection(
         model: context.model_value.clone(),
     };
     let mut provider_catalogs = std::collections::BTreeMap::new();
+    if context.coordinator {
+        for reasoning in traits.iter_mut().filter(|entry| entry.id == "effort") {
+            for choice in &mut reasoning.choices {
+                choice.guide.for_coordinator(&choice.value);
+            }
+        }
+    }
     let rows: Vec<ModelMenuRow> = match &open {
         OpenTab::Models { tab, agent } => {
             // Another agent of the same family lists the same models, but none of them is what
@@ -405,6 +429,7 @@ pub fn model_menu_projection(
                     row.effort_intro = effort_intro(row.entry.provider.as_str());
                 }
                 if context.coordinator {
+                    limit_to_coordinator(&mut row);
                     mark_degraded(&mut row);
                 }
                 if let Some(side) = &mut row.side_list {

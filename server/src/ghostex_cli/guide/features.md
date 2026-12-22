@@ -5850,8 +5850,8 @@ version of the Projects features in Cursor and Claude Code.
   what you want, and it starts a thread that runs that skill. `/compact`,
   `/clear` and the agent's other own commands work in its chat as usual.
   A project can have several coordinators, one per stream of work. In a
-  coordinator's chat the effort picker offers every level its agent and model have,
-  Max, Ultra and Ultracode included; it starts on High. From a terminal: `ghostex coordinator
+  coordinator's chat the effort picker offers Low to XHigh and starts on High. Max, Ultra and
+  Ultracode are dimmed there: a coordinator can't use them (its threads can). From a terminal: `ghostex coordinator
   create [--agent <id>] [--goal <text>] [--task <first request>]
   [--model <model>] [--effort <effort>]` (without `--model` or `--effort` it
   starts on the remembered model and effort).

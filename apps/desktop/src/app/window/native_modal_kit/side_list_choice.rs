@@ -6,8 +6,8 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Div, Hsla, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, div, px, svg,
+    AnyView, App, Div, Hsla, InteractiveElement as _, ParentElement as _, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
 };
 use serde_json::Value;
 
@@ -101,17 +101,7 @@ pub(crate) fn side_list_choice_words(
                             .id(("side-list-info", index))
                             .flex_shrink_0()
                             .p(px(2.0 * scale))
-                            .tooltip(move |window, cx| {
-                                // The list is its own small window, so the note wraps inside it.
-                                let info = info.clone();
-                                gpui_component::tooltip::Tooltip::element(move |_, _| {
-                                    div()
-                                        .max_w(px(INFO_TOOLTIP_WIDTH * scale))
-                                        .whitespace_normal()
-                                        .child(info.clone())
-                                })
-                                .build(window, cx)
-                            })
+                            .tooltip(note_tooltip(info, scale))
                             .child(
                                 svg()
                                     .path("titlebar/info-circle.svg")
@@ -132,9 +122,39 @@ pub(crate) fn side_list_choice_words(
         })
 }
 
+/// Why this chat can't use a choice, when it can't: the row is dimmed and can't be picked.
+pub(crate) fn side_list_unavailable(choice: &Value) -> Option<&str> {
+    words(&choice["unavailable"])
+}
+
+/// A note that wraps inside the list's own small window.
+fn note_tooltip(note: String, scale: f32) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let note = note.clone();
+        gpui_component::tooltip::Tooltip::element(move |_, _| {
+            div()
+                .max_w(px(INFO_TOOLTIP_WIDTH * scale))
+                .whitespace_normal()
+                .child(note.clone())
+        })
+        .build(window, cx)
+    }
+}
+
+/// Dims a choice's row when this chat can't use it, with the reason on hover.
+pub(crate) fn side_list_dimmed(row: Stateful<Div>, choice: &Value, scale: f32) -> Stateful<Div> {
+    match side_list_unavailable(choice) {
+        Some(reason) => row
+            .opacity(0.45)
+            .cursor_default()
+            .tooltip(note_tooltip(reason.to_owned(), scale)),
+        None => row,
+    }
+}
+
 /// What a screen reader says for a choice: its name, then everything its row says beside it.
 pub(crate) fn side_list_choice_spoken(choice: &Value) -> String {
-    ["label", "badge", "description", "info"]
+    ["label", "badge", "description", "info", "unavailable"]
         .iter()
         .filter_map(|key| words(&choice[*key]))
         .collect::<Vec<_>>()

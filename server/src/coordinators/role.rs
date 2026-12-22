@@ -493,7 +493,7 @@ pub use ghostex_gx_chat_core::protocol::{
 };
 
 /// The effort `ghostex orchestrator create` starts an orchestrator on when none is named, for the
-/// families whose launch takes one: high (CDXC:Coordinators 2026-10-29 DECISION: User: "allow picking medium here but default to high"; the pickers offer every level since 2026-12-22).
+/// families whose launch takes one: high (CDXC:Coordinators 2026-10-29 DECISION: User: "allow picking medium here but default to high"; Max, Ultra and Ultracode are dimmed since 2026-12-22).
 /// SEE-ALSO: `default_orchestrator_effort` in packages/gx-chat-core/src/menus/orchestrator_effort.rs (the dialog and the chat composer).
 pub fn default_orchestrator_effort(family: &str) -> Option<&'static str> {
     match family {

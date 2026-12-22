@@ -1,16 +1,23 @@
-//! The effort level an orchestrator starts on: in the New Orchestrator dialog (desktop and phone)
-//! and from `ghostex orchestrator create`. Its effort pickers list every level its agent and model
-//! have, like any other chat's.
+//! The effort levels a coordinator may run on, and the one it starts on: in its chat's effort
+//! pickers, in `ghostex orchestrator options` and from `ghostex orchestrator create`.
 //!
 //! CDXC:Coordinators 2026-12-22 DECISION:
-//! User: "please we need to show max and ultracode here in ghostex like claude code does", of the Reasoning list in a coordinator's chat. A coordinator is offered every level the agent and model have, Max, Ultra and Ultracode included, and still starts on High. Supersedes the 2026-10-17 decision to hide the levels above XHigh from coordinators ("no low/max/ultracode here in this pop up or in the effort level selection inside the orchestrator chat composer"), with its 2026-10-29 (Medium) and 2026-10-31 (Low) extensions, and the 2026-10-20 setting that brought them back (Every effort level in coordinator pickers, `orchestratorAllEfforts`), which had nothing left to do and is gone: a saved value is ignored.
+//! User, on the page showing Max and Ultracode opened up to coordinators: "ah it was just coordinators couldn't use these 2? ok please dim them when in coordinator and hover should explain not possible to use in a coordinator". A coordinator's Reasoning list shows the levels above XHigh (Max, Ultra, Ultracode) dimmed, a hover (a tap on the phone) says why, and they can't be picked. Supersedes hiding them (2026-10-17, 2026-10-29 and 2026-10-31) and the 2026-10-20 setting that brought them back (Every effort level in coordinator pickers, `orchestratorAllEfforts`), which is gone: a saved value is ignored.
 //!
 //! CDXC:Coordinators 2026-10-29 DECISION:
 //! User: "allow picking medium here but default to high". An orchestrator starts on High.
-//! SEE-ALSO: server/src/coordinators/setup_options.rs (`ghostex orchestrator options`, which the dialogs and the phone's sheet use), server/src/coordinators/role.rs (`default_orchestrator_effort`), server/src/session_chat_read.rs (`allOrchestratorEfforts`, which tells phones on an older chat core to list every level).
+//! SEE-ALSO: server/src/coordinators/setup_options.rs (`ghostex orchestrator options`), server/src/coordinators/role.rs (`default_orchestrator_effort`), server/src/session_chat_read.rs (`allOrchestratorEfforts`, which phones on an older chat core read: off, they hide these levels), server/src/agent_model_pins.rs (`apply_coordinator_choice`).
 
-/// Levels an orchestrator is offered but never starts on.
-const NEVER_A_START: [&str; 3] = ["max", "ultra", "ultracode"];
+/// Levels no orchestrator may run on.
+const BEYOND_ORCHESTRATOR: [&str; 3] = ["max", "ultra", "ultracode"];
+
+/// What a level's row says on hover when an orchestrator can't run on it.
+pub const UNAVAILABLE_TEXT: &str = "Can't be used in a coordinator.";
+
+/// True when an orchestrator may run on `effort`.
+pub fn orchestrator_may_use(effort: &str) -> bool {
+    !BEYOND_ORCHESTRATOR.contains(&effort)
+}
 
 /// The level an orchestrator starts on out of `efforts` (an agent's levels, in any order): High,
 /// or Medium when it has no High, else its highest level below Max.
@@ -21,7 +28,7 @@ pub fn default_orchestrator_effort<T: AsRef<str>>(efforts: &[T]) -> Option<Strin
     let mut starts: Vec<&str> = efforts
         .iter()
         .map(AsRef::as_ref)
-        .filter(|effort| !NEVER_A_START.contains(effort))
+        .filter(|effort| orchestrator_may_use(effort))
         .collect();
     if let Some(level) = ["high", "medium"]
         .into_iter()
