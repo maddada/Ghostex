@@ -41,13 +41,13 @@ Each computer asks every other one each minute, and at once after a change (`mes
 ## Offline
 
 - Computers that connect directly carry on while the hub, or any other computer, is off.
-- After a start or sleep, however short, and after joining, a computer asks the others for the newest records before it lets agents through (`State::checked_lately`; a missed beat in `mesh/sync.rs` is how it notices sleep). One that reaches nobody goes by its own copy once it has asked.
+- After a start, after more than 15 seconds of sleep and after joining, a computer asks the others for the newest records before it lets agents through (`State::checked_lately`; a missed beat in `mesh/sync.rs` is how it notices sleep). Older links to computers whose Agent access is on wait for that too. One that reaches nobody goes by its own copy once it has asked.
 - A computer that is away when another is removed cuts it off when it next hears from any computer that knows. Until then it still trusts the removed one. The card names the computers that haven't heard.
 - When the hub is off, Ghostex offers "Make this computer the hub". It never moves by itself.
 
 ## What one bad computer can do
 
-A computer in the mesh can add others, remove others (everything fails shut) and turn access on for one that didn't turn itself off. It can't change another computer's key, keep itself from being removed, take a removal back, or keep anything it added unseen once it is out. With more than 32 computers no agent passes until some are removed, and two computers that claim to be the same one are both refused.
+A computer in the mesh can add others, remove others (everything fails shut) and turn access on for one that didn't turn itself off. Adding a computer again with access on also lifts what was off on its older links. It can't change another computer's key, keep itself from being removed, take a removal back, or keep anything it added unseen once it is out. With more than 32 computers no agent passes until some are removed, and two computers that claim to be the same one are both refused.
 
 It can fill the history (`MAX_ADDS`, `MAX_REMOVALS`). The mesh is then `full`: every computer is off on every copy, on older links too, and the user starts again on each. That is as much harm as removing everyone, which it could do anyway. Normal use never gets there: after 128 additions Ghostex adds no more computers to that mesh, and what is in it keeps working.
 

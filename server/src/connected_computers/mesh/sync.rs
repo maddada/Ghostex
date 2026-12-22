@@ -17,9 +17,13 @@ use std::{
 };
 
 const EVERY: Duration = Duration::from_secs(60);
+/// After a start or sleep, the next few rounds come sooner while nobody answers.
+const SOON: Duration = Duration::from_secs(10);
+const SOON_TIMES: u32 = 6;
 /// A round older than this means the computer slept, or its clock moved.
 pub(super) const STALE_MS: i64 = 4 * 60 * 1000;
-/// The gap between two beats that means the computer slept (or its clock moved).
+/// The gap between two beats that means the computer slept (or its clock moved). A shorter sleep is
+/// no worse than the time a change takes to arrive anyway.
 const ASLEEP_MS: i64 = 15 * 1000;
 /// How many computers are asked at once, and how long a round waits for the slow ones. Agents pass
 /// only in a mesh this size or smaller, so ones that never answer can't keep others from being
@@ -63,20 +67,35 @@ pub(super) fn run() {
     }
     let spawned = std::thread::Builder::new()
         .name("gx-mesh".into())
-        .spawn(|| loop {
-            *DUE.lock().unwrap_or_else(|e| e.into_inner()) = false;
-            round();
-            let due = DUE.lock().unwrap_or_else(|e| e.into_inner());
-            // Short waits, so a computer that slept through one checks soon after it wakes.
-            let mut due = due;
-            let mut waited = Duration::ZERO;
-            while !*due && waited < EVERY && !overslept() {
-                let step = Duration::from_secs(5);
-                due = RING
-                    .wait_timeout(due, step)
-                    .unwrap_or_else(|e| e.into_inner())
-                    .0;
-                waited += step;
+        .spawn(|| {
+            let (mut woke, mut soon) = (None, SOON_TIMES);
+            loop {
+                // Notices a sleep first, so this round counts as one from after it.
+                beat();
+                *DUE.lock().unwrap_or_else(|e| e.into_inner()) = false;
+                // Right after waking the network may still be down, so it asks again soon, for a while.
+                let since = mesh().as_ref().map(|state| state.unchecked);
+                if since != woke {
+                    (woke, soon) = (since, SOON_TIMES);
+                }
+                let every = if round() || soon == 0 {
+                    EVERY
+                } else {
+                    soon -= 1;
+                    SOON
+                };
+                let due = DUE.lock().unwrap_or_else(|e| e.into_inner());
+                // Short waits, so a computer that slept through one checks soon after it wakes.
+                let mut due = due;
+                let mut waited = Duration::ZERO;
+                while !*due && waited < every && !overslept() {
+                    let step = Duration::from_secs(5);
+                    due = RING
+                        .wait_timeout(due, step)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
+                    waited += step;
+                }
             }
         });
     if spawned.is_err() {
@@ -94,7 +113,7 @@ pub(super) fn awake() -> bool {
     last == 0 || (0..=ASLEEP_MS).contains(&(now_ms() - last))
 }
 
-/// After sleep, however short, what was checked before it no longer counts.
+/// After sleep, what was checked before it no longer counts.
 fn beat() {
     let mut guard = mesh();
     let slept = !awake();
@@ -129,14 +148,16 @@ fn overslept() -> bool {
 }
 
 /// Asks every other computer once. The ones heard from last come first, so strangers that never
-/// answer don't hold the others up.
-pub(super) fn round() {
+/// answer don't hold the others up. Whether anybody answered, or there is nobody to ask.
+pub(super) fn round() -> bool {
     let until = Instant::now() + ROUND;
     let (mut due, unchecked): (Vec<_>, u64) = {
         let guard = mesh();
-        let Some(state) = guard.as_ref() else { return };
+        let Some(state) = guard.as_ref() else {
+            return true;
+        };
         let Some((view, mesh)) = state.view.as_ref().zip(state.mesh()) else {
-            return;
+            return true;
         };
         let others = mesh.members().iter().filter(|m| m.id != view.me);
         let due = others
@@ -146,39 +167,45 @@ pub(super) fn round() {
     };
     due.sort();
     let (done, ended) = mpsc::channel();
-    let mut asking = 0;
+    let (mut asking, mut answered, mut all_asked) = (0, due.is_empty(), true);
     loop {
         while asking < AT_ONCE {
             let Some((_, member)) = due.pop() else { break };
             let done = done.clone();
             let ask = move || {
-                if let Some(_asking) = Asking::new(&member, until) {
-                    let _ = sync_with(&member);
-                }
-                let _ = done.send(());
+                let answered = Asking::new(&member, until).is_some_and(|_asking| {
+                    // Held until it has answered.
+                    sync_with(&member).is_ok()
+                });
+                let _ = done.send(answered);
             };
-            asking += usize::from(
-                std::thread::Builder::new()
-                    .name("gx-mesh-sync".into())
-                    .spawn(ask)
-                    .is_ok(),
-            );
+            let thread = std::thread::Builder::new().name("gx-mesh-sync".into());
+            if thread.spawn(ask).is_ok() {
+                asking += 1;
+            } else {
+                all_asked = false;
+            }
         }
         let left = until.saturating_duration_since(Instant::now());
-        if asking == 0 || ended.recv_timeout(left).is_err() {
+        if asking == 0 {
             break;
         }
+        let Ok(one) = ended.recv_timeout(left) else {
+            break;
+        };
+        answered |= one;
         asking -= 1;
     }
     if let Some(state) = mesh().as_mut() {
         // This computer slept or joined again since: the round that `wake` asked for counts.
-        if state.unchecked == unchecked {
+        if state.unchecked == unchecked && all_asked {
             state.checked_ms = Some(now_ms());
         }
         if super::BROKEN.load(Ordering::SeqCst) {
             state.save();
         }
     }
+    answered
 }
 
 /// One conversation per computer, also when a slow one outlasts its round.

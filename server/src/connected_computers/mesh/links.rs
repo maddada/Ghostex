@@ -39,7 +39,10 @@ pub(in crate::connected_computers) fn list() -> Vec<ConnectedComputer> {
 /// Whether the mesh forbids agents between here and `server_id` on every link, older ones too.
 /// Takes the mesh's lock, so ask before taking the pairs' or the registry's.
 pub(in crate::connected_computers) fn off(server_id: &str) -> bool {
-    BROKEN.load(Ordering::SeqCst) || mesh().as_ref().is_some_and(|state| state.is_off(server_id))
+    BROKEN.load(Ordering::SeqCst)
+        || mesh()
+            .as_ref()
+            .is_some_and(|state| state.is_off(server_id) || state.waits_for_check(server_id))
 }
 
 pub(in crate::connected_computers) fn usable_link(server_id: &str) -> bool {

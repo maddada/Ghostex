@@ -42,13 +42,22 @@ fn clean(value: &mut Value) {
 fn origin(url: &str) -> Option<String> {
     let url = crate::cloud_boxes::without_credentials(url);
     let Some((scheme, rest)) = url.split_once("://") else {
-        // `git@github.com:o/r` or a folder. `ext::` and the like run a command.
-        return (!url.contains("::")).then_some(url);
+        // `git@github.com:o/r` or a folder. `ext::` and the like run a command, and a `:` before
+        // the `@` is a password.
+        let user = url.rsplit_once('@').map_or("", |(user, _)| user);
+        return (!url.contains("::") && !user.contains(':')).then_some(url);
     };
-    let web = matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https");
-    let known = web || matches!(scheme.to_ascii_lowercase().as_str(), "ssh" | "git");
-    // An `@` left in a web address is a password with a `/` in it.
-    if !known || (web && rest.contains('@')) {
+    let after_user = match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => rest,
+        "ssh" | "git" => rest.split_once('@').map_or(rest, |(_, host)| host),
+        _ => return None,
+    };
+    // An `@` that is still there comes after a password with a `/`, `?` or `#` in it.
+    if after_user.contains('@')
+        || rest
+            .split_once('@')
+            .is_some_and(|(user, _)| user.contains([':', '/', '?', '#']))
+    {
         return None;
     }
     let end = url.find(['?', '#']).unwrap_or(url.len());
@@ -93,6 +102,13 @@ mod tests {
             ("https://host/o/r#FAKE", Some("https://host/o/r")),
             ("https://user:FA/KE@host/o/r", None),
             ("https::https://FAKE@host/o/r", None),
+            ("https:/user:FAKE@host/o/r", None),
+            ("user:FAKE@host:o/r", None),
+            ("ssh://user:FA/KE@host/o/r", None),
+            ("ssh://user:FA?KE@host/o/r", None),
+            ("git://user:FA#KE@host/o/r", None),
+            ("ssh://git@host:22/o/r", Some("ssh://git@host:22/o/r")),
+            ("/home/me/r", Some("/home/me/r")),
             ("ext::tool --token FAKE", None),
             ("ssh://git:FAKE@host/o/r", Some("ssh://git@host/o/r")),
             ("git@github.com:o/r.git", Some("git@github.com:o/r.git")),

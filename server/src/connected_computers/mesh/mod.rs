@@ -388,6 +388,12 @@ impl State {
             .any(|m| mine_off || m.access == Access::Off)
     }
 
+    /// Whether `server_id` was let in when this computer last looked, and may have been removed
+    /// since: until that is checked, its older links stay shut as well.
+    fn waits_for_check(&self, server_id: &str) -> bool {
+        !self.checked_lately() && self.called(server_id).any(|m| self.allowed(m).is_ok())
+    }
+
     fn all_off(&self) -> BTreeSet<String> {
         self.mesh()
             .into_iter()
