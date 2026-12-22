@@ -10,6 +10,12 @@
 //! or the agent's name for a session without one). That is the push titles' privacy rule
 //! (`push::message`): no session title reaches a phone that keeps names off. No prompt, reply or tool text
 //! is ever part of it.
+//!
+//! Beside the three-valued `state` and the `counts` an older phone decodes, each row carries its board status
+//! (`status`, as the phone's `boardStatusOf` derives it) and the content the number of agents per board status
+//! (`statusCounts`, finished ones apart from waiting ones); an older phone ignores both. `approval`, `page`,
+//! `staleComputers` and `lastKnown` stay the phone's own: an approval's request and command text come only from the
+//! app's own approval data, the page from its pager, and the stale footer from the computers the phone itself reads.
 
 use std::collections::{HashMap, HashSet};
 
@@ -49,6 +55,45 @@ impl RowState {
     }
 }
 
+/// What the phone's Sessions list says of a session (its `BoardStatus`), most urgent first. `Finished`, which that
+/// list shows as waiting, is apart from `Waiting` here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BoardStatus {
+    Approval,
+    Question,
+    Error,
+    Waiting,
+    Finished,
+    Working,
+    Idle,
+}
+
+impl BoardStatus {
+    /// Every status, each at its own index; `statusCounts` lists the counted ones in this order.
+    const ALL: [Self; 7] = [
+        Self::Approval,
+        Self::Question,
+        Self::Error,
+        Self::Waiting,
+        Self::Finished,
+        Self::Working,
+        Self::Idle,
+    ];
+
+    /// Its key in `statusCounts` and a row's `status`.
+    fn wire(self) -> &'static str {
+        match self {
+            Self::Approval => "approval",
+            Self::Question => "question",
+            Self::Error => "error",
+            Self::Waiting => "waiting",
+            Self::Finished => "finished",
+            Self::Working => "working",
+            Self::Idle => "idle",
+        }
+    }
+}
+
 /// A row before it knows which phone it is for: both names, so each phone's switch picks one.
 #[derive(Clone, Debug)]
 pub(crate) struct Shown {
@@ -66,6 +111,8 @@ pub(crate) struct Shown {
     pub(crate) started_at_ms: i64,
     pub(crate) finished_at_ms: Option<i64>,
     pub(crate) has_question: bool,
+    /// `board_status_of`.
+    pub(crate) status: BoardStatus,
     /// Working, waiting: the start; finished: the finish.
     sort_time: i64,
 }
@@ -75,6 +122,8 @@ pub(crate) struct Shown {
 #[derive(Clone, Debug)]
 pub(crate) struct Candidate {
     pub(crate) state: RowState,
+    /// `board_status_of`, also for a candidate without a row, so `statusCounts` counts it.
+    pub(crate) status: BoardStatus,
     pub(crate) shown: Option<Shown>,
     pub(crate) finished_at_ms: Option<i64>,
 }
@@ -96,6 +145,9 @@ pub(crate) struct Candidates {
     pub(crate) read_at: HashMap<String, i64>,
     /// The computers with an agent on the banner (a working, waiting or recently finished candidate).
     pub(crate) shown_computers: HashSet<String>,
+    /// Every agent per board status, indexed as `BoardStatus::ALL` (`statusCounts`): the candidates and the agents
+    /// that are none, except finished ones; idle stays 0.
+    pub(crate) status_counts: [usize; BoardStatus::ALL.len()],
 }
 
 /// One computer's session list as the phone's summary carries it: this computer's, or a connected
@@ -112,6 +164,13 @@ pub(crate) struct Source<'a> {
 impl Candidates {
     pub(crate) fn active(&self) -> bool {
         self.working + self.waiting > 0
+    }
+}
+
+/// One agent under its board status; idle is never counted (the phone's `countStatus`).
+fn count_status(counts: &mut [usize; BoardStatus::ALL.len()], status: BoardStatus) {
+    if status != BoardStatus::Idle {
+        counts[status as usize] += 1;
     }
 }
 
@@ -353,8 +412,63 @@ pub(crate) fn session_agent_name(row: &Value, launchers: &[Value]) -> String {
 // Candidates and content (the phone's contentState.ts).
 // ---------------------------------------------------------------------------------------------------------
 
+fn flag(row: &Value, key: &str) -> bool {
+    row.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// An open question card or a counted question (the phone's `hasQuestion`); `awaitingAnswer` counts: this
+/// computer announces it.
+fn has_question(row: &Value) -> bool {
+    let pending_questions = row
+        .get("pendingQuestionCount")
+        .and_then(Value::as_f64)
+        .filter(|count| count.is_finite())
+        .unwrap_or(0.0);
+    pending_questions >= 1.0 || flag(row, "awaitingAnswer")
+}
+
+/// Whether the session's attention says that its agent finished, not that it waits for the user.
+fn attention_finished(row: &Value) -> bool {
+    row.get("attention")
+        .is_some_and(|attention| text(attention, "kind") == "finished")
+}
+
+/// The board status of a mobile session row (the phone's `boardStatusOf`, which has no `Finished`): the session
+/// row's dot (`rowActivityIndicator`) plus the question indicator. An approval wait wins; then a question; a quota
+/// wait shows no dot (idle); the program's reported error while in attention, or a blocked session, is `Error`; then
+/// working; attention is `Finished` or `Waiting` by its kind; anything else is `Idle`.
+fn board_status_of(row: &Value) -> BoardStatus {
+    if flag(row, "awaitingApproval") {
+        return BoardStatus::Approval;
+    }
+    if has_question(row) {
+        return BoardStatus::Question;
+    }
+    let quota_wait = text(row, "quotaWaitState");
+    if quota_wait == "waiting" {
+        return BoardStatus::Idle;
+    }
+    let activity = text(row, "activity");
+    let program_failed = row
+        .get("programStatus")
+        .filter(|status| status.is_object())
+        .is_some_and(|status| {
+            status.get("governs") == Some(&Value::Bool(true)) && text(status, "state") == "error"
+        });
+    let blocked = !text(row, "blockedSince").is_empty() || quota_wait == "blocked";
+    if (program_failed && activity == "attention") || blocked {
+        return BoardStatus::Error;
+    }
+    match activity {
+        "working" => BoardStatus::Working,
+        "attention" if attention_finished(row) => BoardStatus::Finished,
+        "attention" => BoardStatus::Waiting,
+        _ => BoardStatus::Idle,
+    }
+}
+
 /// The candidate a mobile session row makes at `now` (ms), or None (not an agent, idle, or a finish older
-/// than 2 minutes). `awaitingAnswer` counts: this computer announces it.
+/// than 2 minutes).
 pub(crate) fn candidate_for(row: &Value, launchers: &[Value], now: i64) -> Option<Candidate> {
     let agent_name = truncate(&session_agent_name(row, launchers));
     if agent_name.is_empty() {
@@ -363,20 +477,11 @@ pub(crate) fn candidate_for(row: &Value, launchers: &[Value], now: i64) -> Optio
     let activity = text(row, "activity");
     let attention = row.get("attention").filter(|value| value.is_object());
     let attention_text = |key: &str| attention.map(|value| text(value, key)).unwrap_or("");
-    let attention_kind = match attention_text("kind") {
-        kind @ ("finished" | "needsInput") => kind,
-        _ => "",
-    };
     let in_attention = activity == "attention";
-    let pending_questions = row
-        .get("pendingQuestionCount")
-        .and_then(Value::as_f64)
-        .filter(|count| count.is_finite())
-        .unwrap_or(0.0);
-    let flag = |key: &str| row.get(key).and_then(Value::as_bool).unwrap_or(false);
-    let question = pending_questions >= 1.0 || flag("awaitingAnswer");
-    let awaiting_approval = flag("awaitingApproval");
+    let question = has_question(row);
+    let awaiting_approval = flag(row, "awaitingApproval");
     let waits_on_user = awaiting_approval || question;
+    let status = board_status_of(row);
     let agent = text(row, "agent");
     let art = resolve_art_id(
         text(row, "agentIcon"),
@@ -402,18 +507,19 @@ pub(crate) fn candidate_for(row: &Value, launchers: &[Value], now: i64) -> Optio
         started_at_ms: started,
         finished_at_ms: finished,
         has_question: state == RowState::Waiting && question,
+        status,
         sort_time,
     };
     let can_route = routable(&session_id);
     let is_worker_thread = !text(row, "coordinatorSessionId").is_empty()
         || text(row, "coordinatorRole") == "thread"
-        || flag("startedByCoordinator");
+        || flag(row, "startedByCoordinator");
     let attention_suppressed = attention
         .and_then(|value| value.get("alerts"))
         .and_then(Value::as_bool)
         == Some(false);
 
-    if in_attention && attention_kind == "finished" && !waits_on_user {
+    if in_attention && attention_finished(row) && !waits_on_user {
         if is_worker_thread || attention_suppressed {
             return None;
         }
@@ -433,6 +539,7 @@ pub(crate) fn candidate_for(row: &Value, launchers: &[Value], now: i64) -> Optio
         };
         return Some(Candidate {
             state: RowState::Finished,
+            status,
             shown,
             finished_at_ms: Some(finished_at),
         });
@@ -441,6 +548,7 @@ pub(crate) fn candidate_for(row: &Value, launchers: &[Value], now: i64) -> Optio
         let since = host_time(attention_text("enteredAt")).filter(|_| can_route);
         return Some(Candidate {
             state: RowState::Waiting,
+            status,
             shown: since.map(|since| shown_with(RowState::Waiting, since, None, since)),
             finished_at_ms: None,
         });
@@ -449,6 +557,7 @@ pub(crate) fn candidate_for(row: &Value, launchers: &[Value], now: i64) -> Optio
         let since = host_time(text(row, "workingStartedAt")).filter(|_| can_route);
         return Some(Candidate {
             state: RowState::Working,
+            status,
             shown: since.map(|since| shown_with(RowState::Working, since, None, since)),
             finished_at_ms: None,
         });
@@ -493,7 +602,17 @@ pub(crate) fn collect_candidates(
             if candidate.is_some() || text(row, "activity") == "attention" {
                 memory.remove(&key);
             }
-            let Some(candidate) = candidate else { continue };
+            let Some(candidate) = candidate else {
+                // No candidate (idle, blocked while idle): still counted by its board status. A finished agent
+                // counts only as a candidate, for its 2 minutes.
+                let status = board_status_of(row);
+                if status != BoardStatus::Finished
+                    && !session_agent_name(row, source.launchers).is_empty()
+                {
+                    count_status(&mut candidates.status_counts, status);
+                }
+                continue;
+            };
             match candidate.state {
                 RowState::Working => {
                     candidates.working += 1;
@@ -521,6 +640,9 @@ pub(crate) fn collect_candidates(
             candidates.shown_computers.insert(server_id.to_string());
             candidates.list.push(candidate.clone());
         }
+    }
+    for candidate in &candidates.list {
+        count_status(&mut candidates.status_counts, candidate.status);
     }
     candidates
 }
@@ -616,12 +738,13 @@ pub(crate) fn render(
             Value::Object(row)
         })
         .collect();
-    fit(json!({
+    let content = fit(json!({
         "updatedAt": iso(data_time(candidates, now)),
         "counts": { "working": candidates.working, "waiting": candidates.waiting },
         "moreCount": candidates.list.len() - rows.len(),
         "agents": rows,
-    }))
+    }));
+    with_board_statuses(content, &shown, candidates)
 }
 
 /// Drops rows from the end into "+N more" until the content fits (the app does the same for its own).
@@ -639,11 +762,45 @@ fn fit(mut content: Value) -> Value {
     content
 }
 
+/// The fitted `content` with each row's `status` and the `statusCounts`, or as it was when they do not fit.
+///
+/// CDXC:Notifications 2026-12-22 WHY: They come only after `fit`, and only both together. Fitted with them, a large
+/// content would drop rows an older phone shows; with only one of them, a phone's header and rows would disagree.
+fn with_board_statuses(content: Value, shown: &[&Shown], candidates: &Candidates) -> Value {
+    let mut full = content.clone();
+    let rows = full["agents"].as_array_mut().into_iter().flatten();
+    for (row, shown) in rows.zip(shown) {
+        row["status"] = json!(shown.status.wire());
+    }
+    full["statusCounts"] = BoardStatus::ALL
+        .iter()
+        .map(|status| (status.wire(), candidates.status_counts[*status as usize]))
+        .filter(|(_, count)| *count > 0)
+        .map(|(status, count)| (status.to_string(), json!(count)))
+        .collect::<Map<String, Value>>()
+        .into();
+    if full.to_string().len() > CONTENT_BYTES_MAX {
+        return content;
+    }
+    full
+}
+
 /// The content without its data time, to tell a change from a newer read of the same content.
+///
+/// CDXC:Notifications 2026-12-22 WHY: The fields an older phone does not read are left out too. Counted as a change,
+/// they would send that phone urgent pushes that show nothing new and use up iOS's budget for them. They arrive with
+/// the next push that changes a row or a count, or with the keep-alive.
 pub(crate) fn shape_of(content: &Value) -> String {
     let mut shape = content.clone();
     if let Some(map) = shape.as_object_mut() {
         map.remove("updatedAt");
+        map.remove("statusCounts");
+    }
+    let rows = shape.get_mut("agents").and_then(Value::as_array_mut);
+    for row in rows.into_iter().flatten() {
+        if let Some(row) = row.as_object_mut() {
+            row.remove("status");
+        }
     }
     shape.to_string()
 }
