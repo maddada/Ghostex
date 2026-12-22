@@ -257,6 +257,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "87414959d285a057",
         changes: "- **Ask for each secret once.** If you already have the secret file, include only its path in the intended worker’s brief. The worker can use it without asking the user again. Never include the secret itself.",
     },
+    CoordinatorRelease {
+        version: "2.38",
+        instructions: "99f0e8ee7e37790a",
+        changes: "- **Name the subject in every answer card (one topic per card):** any direct answer or opinion (\"what do you think?\") that goes to Inbox via `ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` must start its title with what it is replying to (for example, `\"Fewer rail icons: keep fixed icons still\"`), stand on its own without reading chat, cover one topic only (never mix unrelated thread starts into the same answer), and not repeat the card's full text in chat. When Ghostex turns an uncarded chat answer into an Inbox card automatically, it now also carries the subject in the title, adds a short `You asked:` context line, trims cleanly without cutting mid-sentence, and avoids repeating the title in the body.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

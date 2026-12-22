@@ -2085,7 +2085,9 @@ matching a new chat: pick any supported agent (Claude, Codex, Grok Build, Pi, Em
 of its models and any effort, or turn on Custom background command under Power User Flags. Session & coordinator naming,
 Generate Name, Git commit messages, Catch Me Up, untitled board items, GBot memory
 reflection and script extensions (`ctx.ai.quick`) run on that model and effort; with no
-model picked each agent uses a fast default (Haiku 5.5 low, GPT 6 Luna low). Untitled
+model picked each agent uses a fast default (Haiku 5.5 low, GPT 6 Luna low). Claude and
+Codex run these jobs without your MCP servers, tools and skills, so they stay quick and
+small; your own API endpoint or provider still applies. Untitled
 board items get a task-style name ("Fix login timeout"), not a chat title. A saved Cursor
 pick uses Claude. Empryo always uses its own default model. Picking a big model (Opus,
 Fable, a Pro or Sol model) or a high effort shows a hint under the row, since Catch Me Up
@@ -8783,7 +8785,8 @@ agents, a connection from either side is enough.
   computer's ⋯ menu picks the hub at any time.
   Each computer has one Agent access switch there, on for a new one. To add
   one with it off, leave Add it to your mesh off while you connect it, then
-  click Add to mesh in the list and turn the switch off there. Agents
+  click Add to mesh in the list and turn the switch off there. A computer you
+  removed before and connect again comes back with it off. Agents
   work between two computers only while it is on for both, and they can read,
   message and start chats, with no files, terminal or screen access. Remove
   from mesh… (or Leave mesh…) in its ⋯ menu cuts a computer off from all the others, also on

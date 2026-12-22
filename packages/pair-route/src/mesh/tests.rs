@@ -717,6 +717,83 @@ fn a_removed_computer_comes_back_only_with_a_new_place_and_stays_shut_until_turn
     assert_eq!(access(&meshes[0], &all[1]), Access::On);
 }
 
+/// Somebody claims to be S2, which once turned itself off and on again. Taking the claim out works
+/// from any computer, and S2 stays on.
+#[test]
+fn taking_out_a_computer_that_claims_to_be_another_leaves_the_real_one_on() {
+    let (all, mut meshes) = group(4);
+    all[1].switch(&mut meshes[1], &all[1], false);
+    all[1].switch(&mut meshes[1], &all[1], true);
+    let fake = Computer::new(2);
+    let claim = Record::Add {
+        mesh: meshes[2].id().into(),
+        by: all[2].id(),
+        member: fake.member.clone(),
+        access: Access::On,
+    };
+    all[2].tell(&mut meshes[2], &[claim]);
+    settle(&mut meshes);
+    assert!(meshes[3].member(&fake.id()).unwrap().doubled);
+    all[3].remove(&mut meshes[3], &fake);
+    settle(&mut meshes);
+    let real = meshes[0].member(&all[1].id()).unwrap();
+    assert!(!real.doubled && real.access == Access::On);
+}
+
+/// An addition from a copy that hadn't heard of the removal, whether it was made before or after
+/// it, turns nothing on. One made knowing of it does.
+#[test]
+fn a_late_addition_does_not_take_a_removal_back() {
+    for on in [true, false] {
+        let (mut all, mut meshes) = group(4);
+        // S3, apart, lets S2 in anew. Without knowing, S1 removes S2.
+        let mut apart = meshes[2].clone();
+        all[0].remove(&mut meshes[0], &all[1]);
+        all[1].again(2);
+        all[2].add(&mut apart, &all[1], on);
+        let expected = if on { Access::On } else { Access::Unset };
+        assert_eq!(access(&apart, &all[1]), expected);
+        // Nor does turning it on there count, as long as S3 hasn't heard.
+        all[2].switch(&mut apart, &all[1], true);
+        meshes[2] = apart;
+        settle(&mut meshes);
+        for mesh in &meshes {
+            assert_eq!(access(mesh, &all[1]), Access::Off);
+            assert!(!mesh.member(&all[1].id()).unwrap().off_by_itself);
+        }
+        // Now S3 knows, and means it.
+        all[2].switch(&mut meshes[2], &all[1], true);
+        settle(&mut meshes);
+        assert_eq!(access(&meshes[0], &all[1]), Access::On);
+        // Another removal is news again, also for who turned it on.
+        let mut apart = meshes[3].clone();
+        all[0].remove(&mut meshes[0], &all[1]);
+        all[1].again(2);
+        all[3].add(&mut apart, &all[1], true);
+        meshes[3] = apart;
+        settle(&mut meshes);
+        assert_eq!(access(&meshes[1], &all[1]), Access::Off);
+    }
+}
+
+#[test]
+fn adding_a_removed_computer_on_purpose_turns_it_on_everywhere_and_it_stays_on() {
+    let (mut all, mut meshes) = group(4);
+    // More often than an on can name offs.
+    for _ in 0..MAX_SWITCHERS + 4 {
+        all[0].remove(&mut meshes[0], &all[1]);
+        settle(&mut meshes);
+        all[1].again(2);
+        all[2].add(&mut meshes[2], &all[1], true);
+        settle(&mut meshes);
+        assert_eq!(access(&meshes[3], &all[1]), Access::On);
+    }
+    // Also when the one that added it is removed.
+    all[0].remove(&mut meshes[0], &all[2]);
+    settle(&mut meshes);
+    assert_eq!(access(&meshes[3], &all[1]), Access::On);
+}
+
 #[test]
 fn adding_one_that_is_in_again_gives_it_a_new_place_and_keeps_older_links_as_they_were() {
     let (mut all, mut meshes) = group(3);
