@@ -1106,8 +1106,9 @@ mod tests {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(120));
             *hub_rm.pair.lock().unwrap() = None;
-            hub_c_rm.close_pair(&id);
+            // Set before the close: the exchange can return as soon as it happens.
             rm_flag.store(true, Ordering::SeqCst);
+            hub_c_rm.close_pair(&id);
         });
         let result = exchange(&pair_client, &a, b"hello-after-remove", true);
         assert!(removed.load(Ordering::SeqCst));
