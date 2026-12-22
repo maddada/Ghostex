@@ -92,7 +92,7 @@
     {
       "key": "experienceChatBox",
       "title": "Chat box",
-      "subtitle": "Chill: the field, the model, the effort, •••, attach, the mic and Send. Regular adds the mode and Maximize chat box; the terminal is in •••. Advanced adds the terminal button and the context ring.",
+      "subtitle": "Chill: the field, the model, the effort, •••, the mic and Send. Regular adds the mode and Maximize chat box; the terminal is in •••. Advanced adds the terminal button and the context ring.",
       "tab": "experience",
       "tabTitle": "Experience",
       "section": "experience",
@@ -530,7 +530,7 @@
     {
       "key": "chatComposerMaximize",
       "title": "Maximize chat box button",
-      "subtitle": "Show the Maximize chat box button, which makes the chat box fill the chat.",
+      "subtitle": "Show the Maximize chat box button beside a message of four lines or more. It makes the chat box fill the chat. Off, Maximize chat box is in the ••• menu.",
       "tab": "chatBox",
       "tabTitle": "Chat Box",
       "section": "chatBox",
@@ -544,19 +544,6 @@
       "key": "chatComposerMatchesTranscriptWidth",
       "title": "Chat box matches transcript width",
       "subtitle": "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.",
-      "tab": "chatBox",
-      "tabTitle": "Chat Box",
-      "section": "chatBox",
-      "sectionTitle": "Chat Box",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionChatKeepComposerExpanded",
-      "title": "While scrolling, the chat box",
-      "subtitle": "Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll.",
       "tab": "chatBox",
       "tabTitle": "Chat Box",
       "section": "chatBox",

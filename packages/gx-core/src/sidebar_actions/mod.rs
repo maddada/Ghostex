@@ -122,9 +122,9 @@ pub use remote::{
     REMOTE_FIRE_AND_FORGET_TIMEOUT_MS, REMOTE_SESSION_MESSAGE_TYPES,
 };
 pub use remote_focus::{
-    open_remote_session_terminal, plan_remote_focus, remote_focus_group,
-    PreferredInterfaceSettings, RemoteFocusPlan, RuntimeActiveGroup, REMOTE_FOCUS_MESSAGE_TYPE,
-    RUNTIME_GROUP_SENT_TRUST_MS,
+    open_created_remote_session_terminal, open_remote_session_terminal, plan_remote_focus,
+    remote_focus_group, PreferredInterfaceSettings, RemoteFocusPlan, RuntimeActiveGroup,
+    REMOTE_FOCUS_MESSAGE_TYPE, RUNTIME_GROUP_SENT_TRUST_MS,
 };
 pub use remote_machine_settings::normalize_remote_machine_settings;
 pub use resolve::{

@@ -183,8 +183,6 @@ pub struct Document {
     /// here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends_taken: Vec<String>,
-    pub composer_collapse_eligible: bool,
-    pub composer_collapsed: bool,
     pub composer_overflow: ComposerOverflow,
     pub composer_actions: ComposerActions,
     /// What the chat box row leaves out (Settings > Experience, `composer/row.rs`).

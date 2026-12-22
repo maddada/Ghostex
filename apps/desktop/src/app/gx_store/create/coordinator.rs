@@ -8,8 +8,8 @@
 use ghostex_gx_chat_core::menus::catalog::AgentModelCatalog;
 use ghostex_gx_core::{
     ProjectKey, SessionKey, created_session, default_agent_id_for_icon, local_agent_launch_params,
-    new_coordinator_modal_payload, open_remote_session_terminal, remote_agent_launch_params,
-    resolve_sidebar_agent, start_provider_params,
+    new_coordinator_modal_payload, open_created_remote_session_terminal,
+    remote_agent_launch_params, resolve_sidebar_agent, start_provider_params,
 };
 use serde_json::{Map, Value, json};
 
@@ -305,7 +305,7 @@ impl GhostexGpuiApp {
                                 created_project,
                                 session_id,
                             );
-                            let payload = open_remote_session_terminal(
+                            let payload = open_created_remote_session_terminal(
                                 &session.to_sidebar_session_id(),
                                 true,
                                 Some("chat"),

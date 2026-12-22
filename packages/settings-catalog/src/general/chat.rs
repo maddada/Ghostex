@@ -45,9 +45,8 @@ pub(crate) fn chat_box() -> Section {
             row("chatComposerModePicker", "Mode in the chat box", "Show the mode picker (Auto, Plan, Full permissions and the like) in the chat box. Off, new chats follow the permission level in Settings > Permissions. The phone has its own switch."),
             row("chatComposerTerminalButton", "Terminal button in the chat box", "Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem."),
             row("chatComposerContextRing", "Context ring in the phone's chat box", "Show how full the agent's context is as a ring in the phone's chat box. Off, it stays in ••• › More. On the computer the Session Details button at the top of the window shows it."),
-            row("chatComposerMaximize", "Maximize chat box button", "Show the Maximize chat box button, which makes the chat box fill the chat."),
+            row("chatComposerMaximize", "Maximize chat box button", "Show the Maximize chat box button beside a message of four lines or more. It makes the chat box fill the chat. Off, Maximize chat box is in the ••• menu."),
             row("chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width."),
-            row("sessionChatKeepComposerExpanded", "While scrolling, the chat box", "Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll."),
             // CDXC:SessionChat 2026-12-03 DECISION: User picked Build now for "Return sends on a hardware keyboard, on the
             // phone" (ghostex-mobile#74): the phone's chat box follows this same Send with setting when a hardware
             // keyboard is attached, so the row says so.

@@ -11,7 +11,10 @@
 //! `.ghostex-chat-footer-control[data-terminal-ready]` (packages/core-ui/styles/chat.css until
 //! 2026-09-25; the sheet was deleted 2026-11-06).
 
-use super::{appearance::ChatAppearance, state::NativeChatView};
+use super::{
+    appearance::{ChatAppearance, ChatFilledButton as _},
+    state::NativeChatView,
+};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -49,12 +52,12 @@ impl NativeChatView {
             .role(gpui::Role::Button)
             .aria_label("Terminal View")
             .chat_cursor_pointer()
-            .size(px(28.0 * p.scale))
+            .size(px(super::composer_rows::BUTTON_SIZE * p.scale))
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
-            .hover(|style| style.bg(p.border))
+            .chat_filled(p.neutral_button_fills(), true)
             .child(
                 gpui::svg()
                     .path("titlebar/terminal-2.svg")
@@ -110,7 +113,7 @@ impl NativeChatView {
             .border_color(p.border)
             .text_size(px(12.0 * p.scale))
             .text_color(tint)
-            .hover(|style| style.bg(p.border))
+            .chat_filled(p.neutral_button_fills(), true)
             .child(
                 gpui::svg()
                     .path("titlebar/copy.svg")

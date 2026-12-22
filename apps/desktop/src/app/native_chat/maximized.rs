@@ -106,7 +106,6 @@ impl NativeChatView {
             return;
         }
         self.maximized_wanted = true;
-        self.expand_composer(true, cx);
         self.sync_maximized_window(cx);
     }
 

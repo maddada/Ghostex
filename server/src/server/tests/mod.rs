@@ -27,6 +27,7 @@ mod renderer_and_titles;
 mod session_chat_agent_gone;
 mod settings_sync_appearance;
 mod settings_sync_session_tags;
+mod settings_sync_space_places;
 mod ssh_pairing_easy_connect;
 mod stall_subagent_output;
 mod tracker_sign_in_gate;

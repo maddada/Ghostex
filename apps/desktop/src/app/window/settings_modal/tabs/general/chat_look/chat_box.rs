@@ -30,7 +30,7 @@ fn rows(
             s,
             "chatComposerMaximize",
             "Maximize button in the chat box",
-            "Show the button that makes the chat box fill the chat.",
+            "Show the button that makes the chat box fill the chat, beside a message of four lines or more. Off, it is in the ••• menu.",
             false,
             cx,
         ),
@@ -40,7 +40,6 @@ fn rows(
     if g.values.bool("sessionChatCustomTranscriptWidthEnabled") {
         rows.push(("chatComposerMatchesTranscriptWidth", page.toggle(g, s, "chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.", false, cx)));
     }
-    rows.push(("sessionChatKeepComposerExpanded", page.bool_choice(g, s, "sessionChatKeepComposerExpanded", "While scrolling, the chat box", "Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll.", [("Shrinks", false), ("Stays full size", true)], false, cx)));
     rows.push((
         "chatEnterSends",
         page.bool_choice(
