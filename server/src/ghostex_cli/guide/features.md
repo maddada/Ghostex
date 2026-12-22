@@ -1543,10 +1543,13 @@ Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
 Each Space has a name, an icon and a colour; change them with Edit Space in the
-Space's right-click menu. Pick Color only at the top of the icon list to drop the
-icon and fill the Space's tile with its colour, or use Upload logo to show a
-picture (a company logo, say) in the tile instead; Remove logo goes back to the
-icon. The selected Space's colour tints the sidebar, the top of the window and
+Space's right-click menu. The Icon dropdown there picks what its tile shows: Icon
+(one from the list), Color only (the tile filled with its colour), Uploaded logo
+(a picture, such as a company logo) or First project's icon. First project's icon
+follows whichever project is first in that Space (hidden projects don't count)
+and hides project icons in that Space's list, so the same icon isn't shown twice;
+when the first project has no icon, the Space shows its own icon, colour or logo. Switching back brings back your icon or
+logo. The phone follows the choice too. The selected Space's colour tints the sidebar, the top of the window and
 the selected rows (not for a grey Space); turn that off with Tint the app with
 the Space's colour in Settings > Sidebar (`sidebarSpaceTint`).
 To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9

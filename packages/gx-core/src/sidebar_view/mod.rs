@@ -50,6 +50,9 @@ pub(crate) mod session_slot;
 mod session_text;
 pub(crate) mod slot_hotkey;
 mod space_landing;
+mod space_project_icon;
+#[cfg(test)]
+mod space_project_icon_tests;
 mod space_sleep;
 mod space_switch;
 pub(crate) mod spaces;
@@ -150,8 +153,8 @@ pub use view::{
     GroupView, LabelDeadline, MachineChip, MachineFold, MachineNotice, MachineSummary,
     MachineTabView, NeedsYou, OrderItem, OrderKind, ProjectContextView, ProjectCopy,
     RemoteMachineView, RowNesting, RowWorktree, SectionView, SessionMenuFacts, SessionRow,
-    SessionTiming, SessionView, ShowAllProjectsRow, SidebarView, SpaceView, ThreadTally,
-    WorktreeView, RENAME_SHAKE_FRESH_MS,
+    SessionTiming, SessionView, ShowAllProjectsRow, SidebarView, SpaceFirstProject, SpaceSavedIcon,
+    SpaceView, ThreadTally, WorktreeView, RENAME_SHAKE_FRESH_MS,
 };
 pub use work::{
     CleanupKept, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, SessionWork,

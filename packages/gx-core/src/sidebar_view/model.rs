@@ -952,6 +952,10 @@ impl SidebarViewModel {
             spaces: merged_documents.0,
             joined_spaces: super::workspaces::joined_space_workspaces(store, effective, &machine),
             spaces_enabled: super::machine_spaces::spaces_enabled_on(store, effective, &machine),
+            previous_spaces: previous
+                .as_ref()
+                .filter(|previous| previous.machine == machine)
+                .map_or(&[], |previous| previous.view.spaces.as_slice()),
             autopilot,
             collections: merged_documents.1,
             local_machine_loaded: store.loaded(&MachineId::Local).is_some(),
