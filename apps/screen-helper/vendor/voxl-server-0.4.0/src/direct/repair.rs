@@ -21,7 +21,7 @@ const PART: usize = 1000;
 /// Data packets one set of spares covers. With the spares it must stay under 256.
 const BLOCK: usize = 100;
 /// Packets kept for a viewer that asks for one again.
-const KEPT: usize = 6000;
+pub const KEPT: usize = 6000;
 
 /// Multiplication in GF(256), polynomial 0x11d: `EXP[LOG[a] + LOG[b]]`.
 const fn tables() -> ([u8; 512], [u8; 256]) {

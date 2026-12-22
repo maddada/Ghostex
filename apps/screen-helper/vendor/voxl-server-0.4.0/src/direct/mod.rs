@@ -22,7 +22,7 @@ mod repair;
 
 use crate::hub::{Client, Hub, Out};
 use bytes::Bytes;
-use repair::Sender;
+use repair::{Sender, KEPT};
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
@@ -55,8 +55,12 @@ pub type Handle = mpsc::UnboundedSender<In>;
 /// Where a viewer stands with the route.
 #[derive(Default)]
 pub struct State {
+    /// The one lasting way to reach the route's task until the picture is on it, so dropping this
+    /// ends it.
     task: Option<Handle>,
     asked: u32,
+    /// Asked, not answered yet: one offer is taken for each time.
+    expected: bool,
     /// When the viewer was last asked, or its route ended.
     since: Option<Instant>,
 }
@@ -81,6 +85,7 @@ pub fn offer(client: &Client, config: &Config, rtt_ms: u32) {
         return;
     }
     state.asked += 1;
+    state.expected = true;
     state.since = Some(Instant::now());
     let stun: Vec<_> = config.stun.iter().map(|s| format!("stun:{s}")).collect();
     client.send(Out::Text(
@@ -91,29 +96,53 @@ pub fn offer(client: &Client, config: &Config, rtt_ms: u32) {
 /// The viewer's connection offer (SDP): starts its route.
 pub fn start(hub: &Arc<Hub>, client: &Arc<Client>, config: &Arc<Config>, sdp: &str) {
     let mut state = client.direct.lock();
-    if state.task.is_some() || state.asked == 0 || sdp.len() > 64 * 1024 {
+    if state.task.is_some() || !state.expected || sdp.len() > 64 * 1024 {
         return;
     }
+    state.expected = false;
     let (tx, rx) = mpsc::unbounded_channel();
-    state.task = Some(tx.clone());
-    let (hub, client, config, sdp) = (hub.clone(), client.clone(), config.clone(), sdp.to_owned());
+    let handle = tx.downgrade();
+    state.task = Some(tx);
+    // Addresses come one by one (`candidate`), where they are looked at and counted.
+    let sdp: String = sdp
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("a=candidate"))
+        .collect();
+    let config = config.clone();
+    let route = Route {
+        hub: hub.clone(),
+        client: client.clone(),
+        began: Instant::now(),
+    };
     tokio::spawn(async move {
-        let began = Instant::now();
-        let ended = run(&hub, &client, &config, &sdp, tx, rx).await;
-        log::info!("client {}: direct route ended: {ended}", client.id);
+        let ended = run(&route.hub, &route.client, &config, &sdp, handle, rx).await;
+        log::info!("client {}: direct route ended: {ended}", route.client.id);
+    });
+}
+
+/// Puts the picture back on the WebSocket when the route's task ends in any way, a panic on some
+/// packet included.
+struct Route {
+    hub: Arc<Hub>,
+    client: Arc<Client>,
+    began: Instant,
+}
+
+impl Drop for Route {
+    fn drop(&mut self) {
         {
-            let mut state = client.direct.lock();
+            let mut state = self.client.direct.lock();
             state.task = None;
             state.since = Some(Instant::now());
-            if began.elapsed() > HELD {
+            if self.began.elapsed() > HELD {
                 state.asked = 0;
             }
         }
-        if client.direct_on.swap(false, Ordering::Relaxed) {
-            client.send(Out::Direct(None));
-            change_ways(&hub, &client);
+        if self.client.direct_on.swap(false, Ordering::Relaxed) {
+            self.client.send(Out::Direct(None));
+            change_ways(&self.hub, &self.client);
         }
-    });
+    }
 }
 
 pub fn candidate(client: &Client, line: &str) {
@@ -149,7 +178,7 @@ async fn run(
     client: &Client,
     config: &Config,
     sdp: &str,
-    handle: Handle,
+    handle: mpsc::WeakUnboundedSender<In>,
     mut rx: mpsc::UnboundedReceiver<In>,
 ) -> String {
     let (sockets, mut net, _readers) = open_sockets().await;
@@ -184,8 +213,6 @@ async fn run(
         Err(e) => return format!("bad offer: {e}"),
     }
 
-    // The writer owns the only other way to reach this task, so it ends with the viewer.
-    let mut handle = Some(handle);
     let opened = Instant::now();
     let mut addresses = 0;
     let mut channel: Option<ChannelId> = None;
@@ -214,7 +241,12 @@ async fn run(
                     Event::ChannelOpen(id, _) => {
                         channel = Some(id);
                         heard = Instant::now();
-                        if let Some(handle) = handle.take() {
+                        if !client.direct_on.load(Ordering::Relaxed) {
+                            // From here on the writer keeps the task alive, so it ends with the
+                            // viewer.
+                            let Some(handle) = handle.upgrade() else {
+                                return "viewer gone".into();
+                            };
                             client.direct_on.store(true, Ordering::Relaxed);
                             client.send(Out::Direct(Some(handle)));
                             change_ways(hub, client);
@@ -302,6 +334,7 @@ async fn run(
                 // Phones hide some of theirs behind a made-up name; their packets still arrive.
                 Some(In::Candidate(_)) if addresses >= ADDRESSES => {}
                 Some(In::Candidate(line)) => match Candidate::from_sdp_string(&line) {
+                    Ok(c) if !reachable(c.addr().ip()) => {}
                     Ok(c) => {
                         log::debug!("viewer at {}", c.addr());
                         rtc.add_remote_candidate(c);
@@ -368,8 +401,10 @@ fn on_text(
         "n" if numbers.next() == Some(sender.route() as u32) => {
             let rtt = client.min_rtt_ms.load(Ordering::Relaxed) as u64;
             let wait = Duration::from_millis(rtt * 3 / 4);
+            // More than a whole memory of packets waiting: asking again only adds to it.
+            let room = KEPT.saturating_sub(queue.len()).min(1000);
             let again: Vec<_> = numbers
-                .take(1000)
+                .take(room)
                 .filter_map(|n| sender.again(n, wait))
                 .collect();
             for packet in again.into_iter().rev() {
@@ -436,22 +471,34 @@ async fn open_sockets() -> (
     (sockets, rx, readers)
 }
 
-/// This computer's addresses a viewer could reach.
+/// Whether another computer can have this address: calls go out to no other, so a viewer can't
+/// point this computer at its own services or at everyone on its network.
+fn reachable(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    let local = match ip {
+        IpAddr::V4(v4) => v4.is_link_local() || v4.is_broadcast() || v4.octets()[0] == 0,
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
+    };
+    !(local || ip.is_loopback() || ip.is_unspecified() || ip.is_multicast())
+}
+
+/// This computer's addresses a viewer could reach. The networks of containers and virtual machines
+/// on this computer are left out.
 #[cfg(unix)]
 fn own_addresses() -> Vec<IpAddr> {
+    const INSIDE: [&str; 7] = ["docker", "br-", "veth", "virbr", "podman", "cni", "lxc"];
     let mut all: Vec<IpAddr> = Vec::new();
     for i in nix::ifaddrs::getifaddrs().into_iter().flatten() {
+        if INSIDE.iter().any(|name| i.interface_name.starts_with(name)) {
+            continue;
+        }
         let Some(address) = i.address else { continue };
         let ip = match (address.as_sockaddr_in(), address.as_sockaddr_in6()) {
             (Some(v4), _) => IpAddr::V4(v4.ip()),
             (_, Some(v6)) => IpAddr::V6(v6.ip()),
             _ => continue,
         };
-        let local = match ip {
-            IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local(),
-            IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xffc0) == 0xfe80,
-        };
-        if !local && !all.contains(&ip) {
+        if reachable(ip) && !all.contains(&ip) {
             all.push(ip);
         }
     }
