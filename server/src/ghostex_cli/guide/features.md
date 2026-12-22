@@ -873,11 +873,22 @@ Settings > Extensions.
 ### The rail (the column of icons at the window's left)
 
 The rail is a narrow column of icons at the window's left edge, left of the
-sidebar. It stays when you hide the sidebar. By default it holds Search,
-Ghostex AI, GBots, Agents Hub, All Automations, Remote screen (while another computer is
-saved), Hermes, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web and Freefall
+sidebar. It stays when you hide the sidebar. By default six icons are in view:
+Toggle sidebar, Search, Ghostex AI, Agents Hub, an arrow, and Settings at the
+bottom. **To see the rest, click the arrow**: the other pinned icons open below it,
+followed by ⋯ and a pin. They are GBots, All Automations, Remote screen (while another
+computer is saved), Hermes, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web and Freefall
 (GBots and these last seven each only while the feature is on), Storage (while Storage is
-installed), then ⋯. **Docs** (the book), **Usage** (the chart) and Settings sit at the bottom. **Autopilot** (the plane) shows
+installed) and Media Gen; **Docs** (the book), **Usage** (the line chart) and the account
+usage switch open at the bottom, above Settings. In a short window, icons that don't fit
+show in a second column beside the rail. The icons close again after you pick one, or
+8 seconds after the pointer leaves the rail; click the arrow to close them sooner, or the
+pin to keep them open until you click the arrow. A red dot on the arrow means one of the
+icons behind it needs you. **To choose which icons stay in view** (`sidebarRailKept`),
+right-click an icon and pick **Keep in rail** or **Tuck away**, or drag it above or below
+the arrow (hold it on the arrow for a moment to open the rest first). The arrow
+goes away when nothing is tucked away, and ⋯ is then always in view. An icon you pin
+from ⋯, or that a new feature adds, starts out behind the arrow. **Autopilot** (the plane) shows
 while any of your computers has an Autopilot chat: click it and the sidebar
 lists only Autopilot's chats, one per computer, named by the computer; click
 them to open them, and click Autopilot again (or a Space) to go back to your
@@ -897,8 +908,8 @@ Settings > Extensions) is in the sidebar's top bar. Views or a bell pinned by an
 pin shows at its right: click it to put the item on the rail. Drag any pinned
 icon, link or separator into any order in either the top group or the bottom
 group of the rail (a straight horizontal drop line shows where it will land).
-Right-click a pinned icon (its menu opens right beside it) to add a separator
-below it or unpin it (a link's menu also has Edit… and Change icon…).
+Right-click a pinned icon (its menu opens right beside it) to tuck it away or keep it
+in the rail, add a separator below it or unpin it (a link's menu also has Edit… and Change icon…).
 An unpinned item is back in ⋯. Right-click a separator to remove it.
 A separator in the bottom group also offers **Move to top**.
 Right-clicking empty space on the rail (or ⋯) lets you add a separator
@@ -906,7 +917,8 @@ to the top or bottom group or add a link. Clicking a
 row you have not pinned opens it at once. When that row opens a page (Hermes,
 Claude, Grok Bot, the Hubs or Voice Call), its icon shows on the rail under a
 dashed line, in an outline, while it is open, then leaves when you go
-elsewhere; Search and Commands just open. Agents Hub and All Automations open across the
+elsewhere; Search and Commands just open. A pinned icon behind the arrow shows
+under the dashed line in the same way while its page is open. Agents Hub and All Automations open across the
 whole window like Claude and Grok Bot: the sidebar, the side panel and the
 Commands pane step aside, and clicking the lit icon again (or showing the
 sidebar, or opening a session) brings them back as they were. Agents Hub opened
@@ -920,7 +932,7 @@ The pinned tiles have no hide chevron above them; use the
 rail's switch or right-click them for Hide account usage. The very last button
 on the rail, under the usage switch, is the Settings gear, which opens Settings
 like the ☰ menu's Settings row. It is on by default and always stays at the
-bottom; right-click it for Unpin from rail, and pin it again from Settings in
+bottom; right-click it for Tuck away or Unpin from rail, and pin it again from Settings in
 ⋯, where it shows only while unpinned.
 Toggle sidebar is the rail's top button, above Search, whether the sidebar is
 shown, hidden or sliding out (on Windows and Linux, and in full screen on
@@ -945,10 +957,10 @@ that icon. Search, Hermes, Claude and Grok Bot are on the rail, not in the
 sidebar's top row, the Spaces row or the work area header (the workspace tile
 stays at the start of the Spaces row). The rail is the only sidebar layout:
 the Classic layout without it is gone, and a Sidebar layout saved by an older
-version is ignored. The pinned icons are saved per computer
-(`sidebarRailPins`). The web app shows the rail with the items a browser can
+version is ignored. The pinned icons (`sidebarRailPins`) and which of them stay in view
+are saved per computer. The web app shows the rail with the items a browser can
 open (no Settings gear and no Theme row, since a browser page has neither
-window); pinning, dragging and moving icons are on the computer only.
+window); pinning, dragging and choosing which icons stay in view are on the computer only.
 
 ### Project and Unified sidebars
 
