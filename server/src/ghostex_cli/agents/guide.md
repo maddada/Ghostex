@@ -22,10 +22,10 @@ exists. If a verb in this guide is missing from the help on this machine, the
 installed Ghostex is older than the verb: tell the user to update instead of
 guessing a replacement.
 
-## A pasted Copy Details block
+## A pasted Copy > Ghostex Details block
 
 When the user pastes a block that starts with `Ghostex Session` (from the
-sidebar's Copy Details), it describes another session: its agent, title,
+sidebar's Copy > Ghostex Details), it describes another session: its agent, title,
 Global Ref, Agent Session ID, zmx name, and the project and path it works in.
 Use the Global Ref for every send, read, wait, and close, and treat the path
 as that agent's working folder when you agree on file ownership. The block
@@ -206,7 +206,7 @@ my messages in that thread", "did we already talk about this"). Read it through
 the CLI, not the agent's raw transcript file: the CLI works for every agent
 type, keeps the thread in order, and marks harness-injected rows.
 
-1. **Pick the reference.** Pass whatever the user pasted: a sidebar Copy Details
+1. **Pick the reference.** Pass whatever the user pasted: a sidebar Copy > Ghostex Details
    block gives a Global Ref (`S…:P…:G…`), which is best, plus an Agent Session
    ID and a zmx name; older releases also list a Session ID and Routing ID.
    All of them work. A

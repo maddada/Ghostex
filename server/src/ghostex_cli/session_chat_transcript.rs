@@ -51,7 +51,7 @@ pub fn read_session_chat_transcript(args: &[String]) -> CliResult<()> {
     let options = ReaderOptions::from_flags(flags)?;
     let Some(session_selector) = selector::session_selector_from_args(&parsed.rest, flags) else {
         return Err(CliError::Other(
-            "read-session-chat needs a session: a title, session id, global ref, zmx name, agent session id, or the Session ID from Copy Details."
+            "read-session-chat needs a session: a title, session id, global ref, zmx name, agent session id, or the Session ID from Copy > Ghostex Details."
                 .to_string(),
         ));
     };

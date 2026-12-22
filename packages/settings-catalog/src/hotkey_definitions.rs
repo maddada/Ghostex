@@ -1291,7 +1291,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "copyFocusedSessionLink",
-        title: "Session: Copy Link",
+        title: "Session: Copy Session Link",
         description: "Copy the link to the focused session.",
         default_key: "",
         windows_linux_default_key: None,

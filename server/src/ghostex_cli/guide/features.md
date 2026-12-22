@@ -5694,7 +5694,7 @@ sent (thread reports included), Message to <session title> for one this
 session's agent sent with `agents send`, `agents create --task` or
 `coordinator start-thread`. Click the title to switch to that session; click the
 rest of the line to read the whole message. A mention of a session in a message
-(from Copy Reference or the `+` list) shows as the agent's logo and the session's
+(from Copy > Ghostex Session ID or the `+` list) shows as the agent's logo and the session's
 current title with a faint dotted underline, which grows stronger under the
 pointer, and a dot while the session is busy (amber while it works, red when it
 needs you; none when it is idle or asleep); a session on another computer also
@@ -5709,25 +5709,26 @@ each recipient when opened. A session Ghostex cannot find any more reads
 An agent can also read or search any other thread, including a sleeping one:
 `ghostex read-session-chat <session> --all --format text` prints the whole
 conversation, and `--grep "<words>" --context 1` finds where a topic came up.
-`<session>` can be any id from the sidebar's Copy Details (right-click a session,
-Copy > Copy Details; its Global Ref is the most precise), or the title. The
-session's Copy menu starts with Copy Reference (named Copy ID up to 12.1.1), which copies a mention of
+`<session>` can be any id from the sidebar's Ghostex Details (right-click a session,
+Copy > Ghostex Details; its Global Ref is the most precise), or the title. Each
+row of a session's Copy menu names what it copies. It starts with Ghostex Session ID
+(named Copy Reference up to 14.0, Copy ID up to 12.1.1), which copies a mention of
 the session, `[<session title>](<Global Ref>)`, to paste into another chat (it
 shows there as the session's underlined name); dragging the session's row from the sidebar
 onto a chat box types the same mention where the cursor is (one per session
 when several selected rows are dragged together). Right under it, "<Agent>
 Session ID" (Claude Session ID, Codex Session ID, ...) copies the agent's own
 id for the conversation, the one `claude --resume <id>` or `codex resume <id>`
-takes; it shows once the agent has one. The Copy menu copies the
-session's branch, its Linear issue ID and link, and its pull request or GitHub
-issue link when it has them.
-A session's Copy menu also has Copy Link, which copies an https link to that
+takes; it shows once the agent has one. Branch Name, Linear ID, Linear Issue
+Link, PR Link and Issue Link copy the session's branch, Linear issue and pull
+request or GitHub issue when it has them.
+A session's Copy menu also has Session Link, which copies an https link to that
 session. Opening it from a browser, GitHub or a note brings Ghostex forward and
 focuses the session, on this computer or a connected machine. Ghostex asks
 first if that would start the session's agent, and offers to restore a closed
 session from Previous Sessions. On a computer that does not have the session,
 it says so and does nothing else.
-Copy Details lists the session's agent, title, Global Ref, agent session id,
+Ghostex Details lists the session's agent, title, Global Ref, agent session id,
 zmx name and project, and ends by telling the agent to run `ghostex agents`,
 which explains how to message other agents and check their status: paste it
 into another agent's chat and that agent can message or read that session. `ghostex sessions --json` prints the same short facts for
@@ -9441,7 +9442,7 @@ project of the repository's main folder, even when started from a worktree.
 - **The row**: it starts with the orange cloud of the Claude (cloud) agent; hover
   its title for the account, branch and latest status. Clicking it opens the session, whose chat pane is its
   claude.ai page; the row's menu has **Open on claude.ai** (the page in Ghostex's
-  Browser) and **Copy > Copy claude.ai Link**. The row shows working (orange), needs you (blue) and Done
+  Browser) and **Copy > claude.ai Link**. The row shows working (orange), needs you (blue) and Done
   like any session, read from claude.ai every few seconds whether or not the page
   is open; when Claude needs you, its status and notification say what it asks
   for ("Needs you: paste the ticket's title and description"). What reaches

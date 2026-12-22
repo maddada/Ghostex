@@ -19121,7 +19121,7 @@
     },
     {
       "id": "copyFocusedSessionLink",
-      "title": "Session: Copy Link",
+      "title": "Session: Copy Session Link",
       "description": "Copy the link to the focused session.",
       "defaultKey": "",
       "terminalDefaultKey": ""
