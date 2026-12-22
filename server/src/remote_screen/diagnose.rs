@@ -112,6 +112,17 @@ fn missing_from_list_steps() -> String {
     )
 }
 
+/// What the helper writes as it asks the desktop to share the screen, and once it may. The desktop
+/// shows a dialog in between, unless it remembers an earlier answer.
+/// SEE-ALSO: `open_session` in apps/screen-helper/vendor/voxl-server-0.4.0/src/linux/portal.rs.
+const SHARING_ASKED: &str = "asking the desktop to share the screen";
+const SHARING_ALLOWED: &str = "the desktop allowed screen sharing";
+
+/// Whether this start (its log lines) got as far as the desktop's screen sharing dialog.
+pub(crate) fn sharing_dialog_shown(log: &str) -> bool {
+    log.contains(SHARING_ASKED)
+}
+
 /// The problems the helper's own log lines (written since this start) show.
 pub(crate) fn from_helper_log(log: &str) -> Vec<Problem> {
     let name = crate::connected_computers::this_computer_name();
@@ -182,8 +193,10 @@ pub(crate) fn from_helper_log(log: &str) -> Vec<Problem> {
             format!("{name} is missing PipeWire."),
             format!("Screen sharing on Linux needs PipeWire and the desktop portal. On {name}, install pipewire and xdg-desktop-portal with the portal for its desktop (on Arch with Hyprland: sudo pacman -S pipewire xdg-desktop-portal-hyprland), sign out and back in, then try again."),
         );
-    } else if has("RemoteDesktop.")
+    } else if (has(SHARING_ASKED) && !has(SHARING_ALLOWED))
+        || has("RemoteDesktop.")
         || has("ScreenCast.")
+        || has("no monitor streams")
         || has("PipeWire stream error")
         || has("pw_stream_connect failed")
     {

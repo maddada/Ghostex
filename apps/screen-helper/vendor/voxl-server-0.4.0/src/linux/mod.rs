@@ -140,6 +140,19 @@ pub fn init(a: &HashMap<String, String>) {
     log::info!("Linux screen backend: {backend:?}");
 }
 
+/// Waits until the desktop allows sharing its screen, where it asks (the portal's dialog on GNOME
+/// and KDE). Call it before capture and input start.
+pub async fn connect() -> Result<(), String> {
+    let (backend, token_file) = {
+        let s = SETTINGS.lock();
+        (s.backend, s.portal_token_file.clone())
+    };
+    match backend {
+        BackendKind::WaylandPortal => portal::connect(token_file).await,
+        BackendKind::WaylandWlroots | BackendKind::X11 => Ok(()),
+    }
+}
+
 pub fn backend() -> BackendKind {
     SETTINGS.lock().backend
 }
@@ -266,7 +279,6 @@ pub mod capture {
             let max_pixels = s.max_pixels;
             let fps = s.fps;
             let show_cursor = s.show_cursor;
-            let portal_token_file = s.portal_token_file.clone();
             drop(s);
 
             match kind {
@@ -291,8 +303,7 @@ pub mod capture {
                     Ok(cap)
                 }
                 BackendKind::WaylandPortal => {
-                    let c =
-                        portal::PortalCapturer::new(portal_token_file, selected_id, max_pixels)?;
+                    let c = portal::PortalCapturer::new(selected_id, max_pixels)?;
                     let mut cap = Self {
                         width: c.width,
                         height: c.height,
@@ -510,7 +521,7 @@ pub mod desktop {
 // ============================================================================
 
 pub mod input {
-    use super::{backend, portal, wlroots, BackendKind, SETTINGS};
+    use super::{backend, portal, wlroots, BackendKind};
     use crate::linux::desktop::{ClipContent, ClipboardHandle};
     use std::sync::mpsc;
 
@@ -533,10 +544,7 @@ pub mod input {
     ) -> Result<mpsc::Sender<InputEvent>, String> {
         match backend() {
             BackendKind::WaylandWlroots => wlroots::spawn_input(clipboard, px_per_notch),
-            BackendKind::WaylandPortal => {
-                let token_file = SETTINGS.lock().portal_token_file.clone();
-                portal::spawn_input(token_file, clipboard, px_per_notch)
-            }
+            BackendKind::WaylandPortal => portal::spawn_input(clipboard, px_per_notch),
             BackendKind::X11 => {
                 let x11_tx = crate::x11_input::spawn(display, clipboard, px_per_notch)?;
                 let (tx, rx) = mpsc::channel::<InputEvent>();
