@@ -8,6 +8,7 @@ use serde_json::{json, Map, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::effect::Effect;
+use crate::menus::orchestrator_effort::orchestrator_may_use;
 use crate::menus::picker::favorites::{
     model_favorites_key, serialize_model_favorites, toggle_model_favorite,
 };
@@ -166,6 +167,14 @@ fn model_menu_pick_action(
     let Some(row) = rows.into_iter().find(|row| row.key == key) else {
         return Vec::new();
     };
+    // A coordinator can't move to a level it can't run on (`orchestrator_effort.rs`).
+    let level = action.param("effort").and_then(Value::as_str);
+    if menu.coordinator
+        && level.is_some_and(|level| !orchestrator_may_use(level))
+        && level != menu.effort_value.as_deref()
+    {
+        return Vec::new();
+    }
     // A model on another agent's tab of a new chat starts that agent with it, even when it is of
     // the family the chat runs now (Claude (work) next to Claude).
     let entries = crate::menus::picker::model_menu::model_menu_entries(&state.pickers.catalogs);

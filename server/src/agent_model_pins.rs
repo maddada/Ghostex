@@ -1051,6 +1051,9 @@ pub(crate) fn apply_coordinator_choice(params: &mut Map<String, Value>, family: 
     );
     if let Some(effort) = pin
         .effort
+        .filter(|effort| {
+            ghostex_gx_chat_core::menus::orchestrator_effort::orchestrator_may_use(effort)
+        })
         .filter(|_| ghostex_gx_chat_core::protocol::coordinator_launch_takes_effort(family))
     {
         params.insert("agentEffort".to_string(), json!(effort));
