@@ -30,6 +30,8 @@ One switch per computer. Agents pass between two computers only while both are o
 - A computer that turned itself off can only be turned on there.
 - `NEW_MEMBER_ACCESS_ON` in `mesh.rs` is what a new computer starts with.
 
+The calls that may cross an approved or mesh link are a short list (`pairs::allowed`): listing (`readPresentationSnapshot` is what `ghostex sessions --computer` reads), reading, messaging and starting chats. Terminals, stopping a chat and answering its prompts are not on it, and the relay answers those with `notOverMesh`. Adding one is a security change.
+
 A call goes over one link, once. The hub is only tried when the direct connection never opened; a call that may have arrived is never sent again.
 
 ## How it spreads
