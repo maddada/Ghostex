@@ -207,9 +207,10 @@ pub use crate::sidebar_actions::{
     UNIFIED_WORKING_SECTION_ACTION,
 };
 pub use crate::sidebar_actions::{
-    open_remote_session_terminal, plan_generate_session_title, plan_group_sleep,
-    provider_transition_committed, running_local_session_ids, terminal_lifecycle_fallback_focus,
-    title_command_runs_agy, titlebar_sleep_inactive_ids, TITLE_COMMAND_AGY_REFUSAL,
+    open_created_remote_session_terminal, open_remote_session_terminal,
+    plan_generate_session_title, plan_group_sleep, provider_transition_committed,
+    running_local_session_ids, terminal_lifecycle_fallback_focus, title_command_runs_agy,
+    titlebar_sleep_inactive_ids, TITLE_COMMAND_AGY_REFUSAL,
 };
 pub use crate::sidebar_actions::{
     plan_remote_project_open, session_history_id, session_is_restorable_on_close,

@@ -23,6 +23,8 @@ pub(crate) struct GpuiSidebarNativeProjectPathActionMessage {
     /// Only `openRemoteSessionTerminal` carries it; the remote twin of
     /// `GpuiSidebarWorkspaceTerminalFocusMessage::keep_view`.
     pub(crate) keep_view: bool,
+    /// Only `openRemoteSessionTerminal` carries it: this app just created the session.
+    pub(crate) created: bool,
     /// Only `openWorkspaceProjectInTarget` and `openRemoteWorkspaceProjectInTarget` carry it: the
     /// id of one visible Open In target.
     pub(crate) target_id: Option<String>,

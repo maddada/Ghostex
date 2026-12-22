@@ -84,10 +84,37 @@ impl GhostexGpuiApp {
 
         if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal {
             let remote_key = GpuiRemoteAttachSessionKey::from(&reference);
+            // CDXC:Drafts 2026-12-22 WHY:
+            // GitHub #2073: a project switch drops every pending Chat intent, so one armed before the switch was gone when the chat opened, its first message was never claimed and a handoff to another computer opened an empty chat. The switch comes first, and an intent the caller armed for this session is carried across it. The tab check below also needs the session's own project on screen: tab numbers are per project. The previous selection's follow-up is finished before the switch: left waiting, the open below runs it in the middle, and it publishes the old project, which switches back and drops the intent again (seen from one project of a connected computer to another).
+            let workspace_key = GpuiWorkspaceTerminalSessionKey::Remote(remote_key.clone());
+            let armed = self
+                .pending_agents_chat_launch_intents
+                .contains(&workspace_key);
+            let follow_view = self
+                .pending_agents_chat_launch_follow_view
+                .contains(&workspace_key);
+            self.gx_store_flush_local_selection(cx);
+            self.swap_agents_workspace_to_project_id(
+                Some(gpui_remote_scoped_project_id(
+                    remote_key.remote_machine_id.as_str(),
+                    remote_key.project_id.as_str(),
+                )),
+                cx,
+            );
+            if armed {
+                self.pending_agents_chat_launch_intents
+                    .insert(workspace_key.clone());
+            }
+            if follow_view {
+                self.pending_agents_chat_launch_follow_view
+                    .insert(workspace_key.clone());
+            }
             // CDXC:SessionChat 2026-09-20 WHY:
             // A remote session click now carries the agent's Default Agent View like a local one, so the same rule
             // applies: a session that already has a tab owns its recorded view, and only one without a tab yet
-            // takes the launch intent (see `focus_local_workspace_terminal_from_message`).
+            // takes the launch intent (see `focus_local_workspace_terminal_from_message`). A session this app just
+            // created takes it either way: its tab came from the new row, not from a view the user chose
+            // (see `arm_created_session_chat_launch_intent`).
             let session_has_tab = self
                 .remote_attach_sessions
                 .get(&remote_key)
@@ -97,10 +124,11 @@ impl GhostexGpuiApp {
                         .pane_id_for_session(shell_session_id)
                         .is_some()
                 });
-            if message.preferred_interface == GpuiPreferredAgentInterface::Chat && !session_has_tab
+            if message.preferred_interface == GpuiPreferredAgentInterface::Chat
+                && (message.created || !session_has_tab)
             {
                 self.pending_agents_chat_launch_intents
-                    .insert(GpuiWorkspaceTerminalSessionKey::Remote(remote_key.clone()));
+                    .insert(workspace_key);
             }
             // Every open re-decides the intent, so a stale keep-view left by
             // a failed plan cannot silence a later plain click.

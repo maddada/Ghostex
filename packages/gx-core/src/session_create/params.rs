@@ -277,6 +277,17 @@ pub fn check_startup_prompt_receipt(receipt: &Value) -> Result<(), &'static str>
     Ok(())
 }
 
+/// Whether the session a create answered with is a Native chat, which always opens in Chat: it has
+/// no terminal input box its first message could be typed into, whatever the Default Agent View is.
+pub fn created_session_is_native_chat(response: &Value) -> bool {
+    let flag = |key: &str| {
+        response
+            .pointer(&format!("/session/runtimeSettings/{key}"))
+            .and_then(Value::as_bool)
+    };
+    flag("nonCliMode").or_else(|| flag("acpMode")) == Some(true)
+}
+
 /// The created session a create answered with: `(projectId, sessionId)`, the project falling back
 /// to the one the create named (`normalizeNonEmptyString(response.session?.projectId) ?? projectId`).
 pub fn created_session(

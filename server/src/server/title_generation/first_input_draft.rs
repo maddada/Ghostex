@@ -11,6 +11,16 @@ pub(crate) struct FirstUserInputDraftTarget {
     session_id: String,
 }
 
+/// Held while a staged draft's marker is read and flipped, so only one of the terminal typing and
+/// the clients' claims ever gets the text.
+static FIRST_USER_INPUT_DRAFT_CLAIMS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_draft_claims() -> std::sync::MutexGuard<'static, ()> {
+    FIRST_USER_INPUT_DRAFT_CLAIMS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /*
 CDXC:Drafts 2026-08-20:
 A session created with `runtimeSettings.firstUserInputDraft` gets that text
@@ -32,7 +42,13 @@ pub(crate) fn claim_first_user_input_draft(
     {
         return None;
     }
+    let _claims = lock_draft_claims();
     let session = repository.get_session(project_id, session_id).ok()??;
+    // CDXC:Drafts 2026-12-22 WHY:
+    // GitHub #2073: a Native chat has no terminal input box. The draft typed at it was lost and still marked `applied`, so no chat could ask for it any more. It stays `pending` until the client that opens the chat claims it, which every desktop and phone since 11.2.1 does.
+    if crate::acp::session_is_acp(&session) {
+        return None;
+    }
     // An orchestrator always opens in Chat and starts by running `/ghostex-coordinator` in its
     // terminal, so its staged handoff draft stays pending for `/api/claimSessionChatLaunchDraft`
     // instead of being typed into the terminal on top of the skill send.
@@ -41,6 +57,11 @@ pub(crate) fn claim_first_user_input_draft(
     }
     if read_runtime_text(&session, FIRST_USER_INPUT_DRAFT_STATUS_KEY).as_deref() != Some("pending")
     {
+        return None;
+    }
+    // A Native chat that got its first message and then moved to Terminal-based has outlived a
+    // draft nobody claimed.
+    if crate::zmx::session_has_ever_been_active(&session) {
         return None;
     }
     let draft = read_first_user_input_draft(&session)?;
@@ -165,15 +186,11 @@ pub(crate) fn schedule_first_user_input_draft(state: AppState, target: FirstUser
         parked terminal, where it would sit unseen and later be stashed as a
         stray Saved Prompt by the chat send.
         */
-        let still_typing = repository
-            .get_session(&target.project_id, &target.session_id)
-            .ok()
-            .flatten()
-            .is_some_and(|session| {
-                read_runtime_text(&session, FIRST_USER_INPUT_DRAFT_STATUS_KEY).as_deref()
-                    == Some("typing")
-            });
-        if !still_typing {
+        if !take_first_user_input_draft_for_terminal(
+            &repository,
+            &target.project_id,
+            &target.session_id,
+        ) {
             return;
         }
         let mut params = Map::new();
@@ -185,25 +202,44 @@ pub(crate) fn schedule_first_user_input_draft(state: AppState, target: FirstUser
         );
         params.insert("submit".to_string(), Value::Bool(false));
         params.insert("text".to_string(), Value::String(target.draft));
-        let status = if dispatch_zmx_session_interaction_endpoint(
+        if dispatch_zmx_session_interaction_endpoint(
             &repository,
             "/api/sendSessionMessage",
             &params,
         )
-        .is_ok()
+        .is_err()
         {
-            "applied"
-        } else {
-            "failed"
-        };
-        let _ = update_first_user_input_draft_status(
-            &repository,
-            &target.project_id,
-            &target.session_id,
-            status,
-        );
+            let _ = update_first_user_input_draft_status(
+                &repository,
+                &target.project_id,
+                &target.session_id,
+                "failed",
+            );
+        }
         schedule_delta_for_ids(&state, &target.project_id, &target.session_id);
     });
+}
+
+/// Takes the draft for the terminal right before it is typed: true when the marker was still
+/// `typing`, which becomes `applied` in the same step so no chat claims text that is on its way to
+/// the terminal. A session that became a Native chat during the wait gets its draft back as
+/// `pending`, for its chat to claim.
+fn take_first_user_input_draft_for_terminal(
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+) -> bool {
+    let _claims = lock_draft_claims();
+    let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
+        return false;
+    };
+    if read_runtime_text(&session, FIRST_USER_INPUT_DRAFT_STATUS_KEY).as_deref() != Some("typing") {
+        return false;
+    }
+    let native = crate::acp::session_is_acp(&session);
+    let status = if native { "pending" } else { "applied" };
+    update_first_user_input_draft_status(repository, project_id, session_id, status).is_ok()
+        && !native
 }
 
 /*
@@ -226,6 +262,7 @@ pub(crate) fn claim_first_user_input_draft_for_chat(
     project_id: &str,
     session_id: &str,
 ) -> Result<Option<String>, DomainStateError> {
+    let _claims = lock_draft_claims();
     let Some(session) = repository.get_session(project_id, session_id)? else {
         return Ok(None);
     };

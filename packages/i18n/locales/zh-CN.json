@@ -5918,7 +5918,7 @@
  "When it asks permission": "当它请求权限时",
  "When it's at its limit": "当它达到限额时",
  "When no account with Auto-switch on has Fable usage left, the session continues on Opus at the same effort, on an account with room. It stays on Opus until you pick Fable again.": "当没有开启自动切换的账户还有 Fable 用量时，会话会在有余量的账户上以相同的推理强度继续使用 Opus。它会一直使用 Opus，直到你再次选择 Fable。",
- "When one sync moves three or more projects between Spaces at once. Ghostex keeps a copy of your Spaces from before sync first changed them in the backups folder of its state folder.": "当一次同步一次性在空间之间移动三个或更多项目时。Ghostex 会先在其状态文件夹的备份文件夹中保留同步更改之前的空间副本。",
+ "When one sync moves three or more projects between Spaces at once, or takes a project out of its Space or group. Ghostex keeps a copy of your Spaces from before sync first changed them in the backups folder of its state folder.": "当一次同步一次性在空间之间移动三个或更多项目，或将某个项目移出其空间或分组时。Ghostex 会先在其状态文件夹的备份文件夹中保留同步更改之前的空间副本。",
  "When switching to a Space": "当切换到某个空间时",
  "When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.": "当聊天所在的文件夹离开聊天上次运行的分支时，在聊天框上方显示一张卡片说明此情况，并提供“切换回去”以重新检出该分支。无论如何，聊天框中的分支标签都会显示该文件夹的分支。",
  "When this agent finishes": "当此智能体完成时",
