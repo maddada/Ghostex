@@ -198,7 +198,7 @@ pub(crate) fn with_launch_notes_for_workspace(
     let Some(text) = super::note_text_with_workspace(
         &paths,
         !coordinator && super::marked_handovers_enabled(&paths),
-        !coordinator,
+        super::NoteRole::of_launch(coordinator),
         workspace_instructions.as_deref(),
     ) else {
         return command.to_string();
@@ -259,7 +259,7 @@ pub(crate) fn acp_launch_note(
         super::note_text_with_workspace(
             &paths,
             !coordinator && super::marked_handovers_enabled(&paths),
-            !coordinator,
+            super::NoteRole::of_launch(coordinator),
             workspace_instructions.as_deref(),
         )
     };

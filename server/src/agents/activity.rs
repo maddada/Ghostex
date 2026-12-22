@@ -851,11 +851,15 @@ fn coordinator_session_start_context_for_key(
     let legacy_coordinator =
         coordinator && !crate::coordinators::coordinator_role_is_skill(session);
     let workspace_instructions = load_workspace_instructions(&paths);
-    // Extension lines are for ordinary sessions only, as on a launch flag (marked_handovers.rs).
+    let note_role = if thread && !coordinator {
+        super::NoteRole::Thread
+    } else {
+        super::NoteRole::of_launch(coordinator)
+    };
     let note = super::note_text_with_workspace(
         &paths,
         marked,
-        !coordinator && !thread,
+        note_role,
         workspace_instructions.as_deref(),
     );
     let standing_role = crate::agents::standing_role::read_standing_role(
