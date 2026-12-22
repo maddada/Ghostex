@@ -943,6 +943,8 @@ async fn read_state_with(
                 // A new agy version is when its model list is read again (Q5210).
                 if definition.agent_id == "antigravity" {
                     crate::agent_model_catalog::note_agy_version(line);
+                } else {
+                    crate::agent_model_reads::note_cli_version(&definition.agent_id, line);
                 }
             }
         }

@@ -144,6 +144,9 @@ pub enum ChatRpcMethod {
     /// The model picker's Fetch latest models: reads one agent's model list from its CLI again
     /// (`menus/picker/refresh.rs`).
     RefreshAgentModelLineup,
+    /// The model picker opened on an agent's tab: its list is read from its CLI in the background
+    /// (`menus/picker/refresh.rs` `opened`).
+    AgentModelPickerOpened,
     /// The sign-in card's code box: the code its sign-in page showed, into the agent's running
     /// login on the session's computer (server/src/agent_sign_in.rs `send_code`).
     AgentSignInCode,
@@ -226,6 +229,7 @@ impl ChatRpcMethod {
             Self::ListHeldSessionChatSends => "listHeldSessionChatSends",
             Self::CancelHeldSessionChatSend => "cancelHeldSessionChatSend",
             Self::RefreshAgentModelLineup => "refreshAgentModelLineup",
+            Self::AgentModelPickerOpened => "agentModelPickerOpened",
             Self::AgentSignInCode => "agentSignInCode",
             Self::Other(name) => name.as_str(),
         }
@@ -305,6 +309,7 @@ impl ChatRpcMethod {
             "listHeldSessionChatSends" => Self::ListHeldSessionChatSends,
             "cancelHeldSessionChatSend" => Self::CancelHeldSessionChatSend,
             "refreshAgentModelLineup" => Self::RefreshAgentModelLineup,
+            "agentModelPickerOpened" => Self::AgentModelPickerOpened,
             "agentSignInCode" => Self::AgentSignInCode,
             other => Self::Other(other.to_string()),
         }

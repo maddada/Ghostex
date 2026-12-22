@@ -55,19 +55,50 @@ fn ranked(mut efforts: Vec<String>) -> Vec<String> {
     efforts
 }
 
-/// Asks the agent's CLI for its lineup, as a catalog agent entry; `None` while the CLI is missing,
-/// logged out, or prints no model. `cache_dir` keeps the picker reads (one per CLI version);
-/// `fresh` reads the picker again even so (the model picker's Fetch latest models).
-pub(crate) fn read_lineup(agent: &str, cache_dir: &std::path::Path, fresh: bool) -> Option<Value> {
+/// What one read of a CLI's lineup answered.
+pub(crate) struct LineupRead {
+    /// The lineup as a catalog agent entry; `None` while the CLI is missing, logged out, or prints
+    /// no model.
+    pub(crate) entry: Option<Value>,
+    /// Whether the CLI was asked for its list, rather than its cached picker read used.
+    pub(crate) asked: bool,
+    /// Why Claude Code's picker could not be read.
+    pub(crate) failure: Option<crate::agent_model_pickers::PickerFailure>,
+}
+
+/// Claude Code's lineup from the picker of the installed `cli`. `cache_dir` keeps the picker reads
+/// (one per CLI version); `fresh` reads the picker again even so (the model picker opening, or its
+/// Fetch latest models).
+pub(crate) fn read_claude_lineup(
+    cli: &crate::agent_model_pickers::InstalledCli,
+    cache_dir: &std::path::Path,
+    fresh: bool,
+) -> LineupRead {
+    let read = crate::agent_model_pickers::picker_rows("claude", cli, cache_dir, fresh);
+    LineupRead {
+        entry: read.rows.and_then(|rows| {
+            let published = crate::agent_model_catalog::published_agent("claude")?;
+            crate::agent_model_pickers::claude_lineup(&rows, &published)
+        }),
+        asked: read.opened,
+        failure: read.failure,
+    }
+}
+
+/// Asks an agent's CLI for its lineup with its own list command (every agent but Claude Code).
+pub(crate) fn read_lineup(agent: &str) -> LineupRead {
+    LineupRead {
+        entry: printed_lineup(agent),
+        asked: true,
+        failure: None,
+    }
+}
+
+fn printed_lineup(agent: &str) -> Option<Value> {
     if agent == "opencode" {
         return opencode_lineup();
     }
     let home = crate::resume_lookup::home_dir();
-    if agent == "claude" {
-        let picker = crate::agent_model_pickers::picker_rows(agent, &home, cache_dir, fresh)?;
-        let published = crate::agent_model_catalog::published_agent(agent)?;
-        return crate::agent_model_pickers::claude_lineup(&picker, &published);
-    }
     let (command, args): (&str, &[&str]) = match agent {
         "antigravity" => ("agy", &["models"]),
         "codex" => ("codex", &["debug", "models"]),

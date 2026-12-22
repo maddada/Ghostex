@@ -4341,11 +4341,15 @@ with matching starred models still first. Older versions of a model (GPT 6 Sol
 once GPT 6.1 Sol is out, for example) sit under Legacy models at the bottom of
 the tab; click it (or reach it with the arrow keys and press Enter or Right) to show them. A starred legacy model also stands at the top of the list and stays in this list with its star lit. Codex,
 Grok Build, Antigravity and OpenCode's lists come from the agent installed on that computer, so
-new models show up without a Ghostex update. Ghostex reads them again every ten
-minutes, except Antigravity's: Ghostex asks `agy models` only once for each new
-Antigravity CLI version (and never on a timer, since each read asks Google on
-your account). To see a model the agent just added (after the agent updated itself,
-for example) right away, click the refresh button (Fetch latest models): it
+new models show up without a Ghostex update; Claude Code's list comes from its own
+model picker the same way. Ghostex reads a list again when you open the model picker
+on that agent's tab (at most once every two minutes), when the agent is updated to a
+new version, and in the background every ten minutes. The picker opens at once with the
+list it has and changes in place when the read ends, which can take 5 to 15 seconds for
+Claude. Antigravity's list is the exception: Ghostex asks `agy models` only once for
+each new Antigravity CLI version (never on a timer or when the picker opens, since each
+read asks Google on your account). To read a list again right away, click the refresh
+button (Fetch latest models): it
 sits at the right end of the search field, or, on a short list with no search
 field (Claude's, also through a CLIProxyAPI hub), at the right end of the row of
 agent tabs. Settings' model pickers have it in the same place. The list updates

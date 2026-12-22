@@ -74,14 +74,19 @@ fn model_menu_view(
             {
                 effects.extend(crate::session::reads::request_resync(state, context));
             }
+            effects.extend(crate::menus::picker::refresh::opened(state));
         }
         Some(Value::String(tab)) => {
             let tab = Some(ModelMenuTabId::from_wire(tab));
-            if state.pickers.model_menu_view.tab != tab {
+            let moved = state.pickers.model_menu_view.tab != tab;
+            if moved {
                 state.pickers.model_menu_view.legacy_open = false;
                 state.pickers.model_menu_view.side_list_open = None;
             }
             state.pickers.model_menu_view.tab = tab;
+            if moved {
+                effects.extend(crate::menus::picker::refresh::opened(state));
+            }
         }
         // `command.tab === undefined` leaves the tab alone.
         _ => {}

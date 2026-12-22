@@ -232,7 +232,7 @@ fn read_screen(argv: &[String], scratch: &Path) -> Option<(String, Instant)> {
     command.env_remove("ANTHROPIC_API_KEY");
     command.env_remove("CLAUDE_CONFIG_DIR");
     let cli = Hidden::spawn_command(command)?;
-    wait_for_claude_prompt(&cli)?;
+    wait_for_claude_prompt(&cli).ok()?;
     std::thread::sleep(Duration::from_millis(2000));
     let mut screen = None;
     for _ in 0..2 {

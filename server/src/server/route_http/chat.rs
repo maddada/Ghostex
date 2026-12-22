@@ -200,6 +200,15 @@ pub(super) async fn route_chat_http(
             )
             .await
         }
+        "/api/agentModelPickerOpened" => {
+            crate::agent_model_reads::handle_picker_opened_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/readSessionWhere" => {
             crate::session_where::handle_read_session_where_http(
                 &state,

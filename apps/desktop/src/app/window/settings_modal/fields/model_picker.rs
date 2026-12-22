@@ -102,6 +102,8 @@ struct OpenPicker {
     /// Why the last Fetch latest models read brought no list, shown above the rows until the next
     /// read or another tab.
     fetch_error: Option<String>,
+    /// The tab gxserver was last told is open ([`ModelPickerField::tell_opened`]).
+    told_tab: Option<String>,
     _search_subscription: Subscription,
 }
 
@@ -291,6 +293,7 @@ impl ModelPickerField {
             flyout_frame: Rc::new(Cell::new(None)),
             refreshing: None,
             fetch_error: None,
+            told_tab: None,
             _search_subscription: subscription,
         });
         self.refresh(cx);
@@ -358,7 +361,10 @@ impl ModelPickerField {
                         return;
                     }
                     match result {
-                        Ok(answer) if answer["menu"].is_object() => page.apply_menu(&answer),
+                        Ok(answer) if answer["menu"].is_object() => {
+                            page.apply_menu(&answer);
+                            page.tell_opened(cx);
+                        }
                         Ok(_) => {
                             page.open = None;
                             cx.emit(ModelPickerEvent::Failed(
@@ -422,6 +428,51 @@ impl ModelPickerField {
                         page.refresh(cx);
                     }
                     cx.notify();
+                });
+            },
+            cx,
+        );
+    }
+
+    /// The card opened on a tab, or moved to another: that agent's list is read again in the
+    /// background (`/api/agentModelPickerOpened`, which keeps a minimum gap; the decision is in
+    /// server/src/agent_model_reads.rs), then the menu is asked for again. The card shows the list
+    /// it has meanwhile, with no spinner. An older gxserver without the endpoint changes nothing.
+    fn tell_opened(&mut self, cx: &mut Context<Self>) {
+        let Some(picker) = self.open.as_mut() else {
+            return;
+        };
+        let Some(tab) = picker.menu["tab"].as_str().map(str::to_owned) else {
+            return;
+        };
+        if picker.told_tab.as_ref() == Some(&tab) {
+            return;
+        }
+        picker.told_tab = Some(tab.clone());
+        if picker.menu["refresh"]["available"] != true {
+            return;
+        }
+        let card = picker.search.entity_id();
+        let this = cx.weak_entity();
+        store_machine_gxserver_rpc(
+            &self.store.clone(),
+            self.machine.as_deref(),
+            "/api/agentModelPickerOpened",
+            json!({ "agent": tab, "wait": true }),
+            FETCH_TIMEOUT,
+            move |result, cx| {
+                // `reading` says a read ran or was shared; without one the rows are already right.
+                if !result.is_ok_and(|answer| answer["reading"] == true) {
+                    return;
+                }
+                let _ = this.update(cx, |page, cx| {
+                    let same = page
+                        .open
+                        .as_ref()
+                        .is_some_and(|picker| picker.search.entity_id() == card);
+                    if same {
+                        page.refresh(cx);
+                    }
                 });
             },
             cx,
