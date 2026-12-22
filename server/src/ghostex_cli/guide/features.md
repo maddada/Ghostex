@@ -3846,9 +3846,12 @@ now; without a pick it runs your last one after 5 seconds, and sends without com
 never picked. Moving the pointer over the card pauses the countdown, and typing or pressing the
 card stops it. Settings > Agents > Defaults > Offer to compact before sending sets when it asks.
 Automatic, the default, goes by the size the agent compacts at by itself. For Claude it is that
-size: 367K tokens with a 1M window and 167K with 200K, so the card seldom shows there. For the
+size: 367K tokens in a 1M chat, which is Claude Code's own number (its 400K automatic size minus
+the 33K it keeps free), and 167K in a 200K one, so the card seldom shows there. It doesn't know a
+size you set with Claude's `/autocompact`; pick a size here then. For the
 others it is 80% of it: 196K for Codex with 272K, 174K for Grok Build with 256K, never under
-100K or over 500K. Or pick 200K to 500K, or Never. On the card,
+100K or over 500K. Or pick 200K to 500K, or Never. The i beside the setting explains the choices
+and lists each agent's size. On the card,
 Don't ask again: This chat stops it in that chat for good, and Always sets Never. Your last pick is
 kept for every project and chat on that computer (`compactBeforeSendingChoice`). On the phone
 the row is under Settings > Chat > Every agent. Settings: `compactBeforeSendingAbove`,
