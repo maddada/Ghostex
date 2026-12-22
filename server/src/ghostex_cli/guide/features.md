@@ -8737,6 +8737,8 @@ agents, a connection from either side is enough.
   hears about it, and the card names the ones that haven't heard. Its SSH and
   saved connections stay until you remove them in Saved computers. A computer
   whose access was turned off on itself can only be turned on there.
+  To change the mesh from a computer that was added to it, check the list there
+  once and click Use this mesh.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.

@@ -27,7 +27,7 @@ pub(crate) struct Wanted {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MeshNote {
-    /// The mesh this app started or the user first changed from here.
+    /// The mesh this app started, or the one the user said is theirs.
     #[serde(default)]
     pub(crate) mesh: Option<String>,
     #[serde(default)]

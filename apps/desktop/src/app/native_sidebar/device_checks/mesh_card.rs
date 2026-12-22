@@ -240,15 +240,22 @@ impl GhostexGpuiApp {
             card = card.child(note("The mesh on this computer doesn’t check out, so it isn’t shown and can’t be changed here. Check your mesh in Settings › Devices on another computer.".to_owned()));
         } else if status["broken"] == true {
             card = card.child(note("The mesh can’t be saved on this computer, so agents can’t use other computers. Free up space on its disk.".to_owned()));
-        } else if shown.another_mesh() {
+        } else if shown.unconfirmed() {
             card = card.child(
-                note("This is a different mesh than the one you used here before. Use it only if you added this computer to it.".to_owned())
-                    .child(h_flex().gap(px(8.)).pt(px(8.)).child(press(
-                        "Use this mesh",
-                        Look::Secondary,
-                        Operation::UseThisMesh,
-                        cx,
-                    ))),
+                note(format!(
+                    "{} To change it from here, check that every computer below is yours.",
+                    if shown.knows_another() {
+                        "This is a different mesh than the one you used here before."
+                    } else {
+                        "This computer was added to this mesh from another one."
+                    }
+                ))
+                .child(h_flex().gap(px(8.)).pt(px(8.)).child(press(
+                    "Use this mesh",
+                    Look::Secondary,
+                    Operation::UseThisMesh,
+                    cx,
+                ))),
             );
         } else if let Some(problem) = shown.key_problem() {
             card = card.child(muted(format!("Ghostex can’t open its keys on this computer, so it can’t change the mesh here. ({problem})")));
@@ -277,7 +284,17 @@ impl GhostexGpuiApp {
                     ))),
             );
         }
-        if shown.mesh.as_ref().is_some_and(|m| m.crowded()) {
+        if shown.mesh.as_ref().is_some_and(|m| m.full()) {
+            card = card.child(
+                note("This mesh was changed too often to keep track of, so agents are off for every computer in it. Start again on each of your computers, then add them to a new mesh. They stay off for each other until you choose Allow again.".to_owned())
+                    .child(h_flex().pt(px(8.)).child(press(
+                        "Start again",
+                        Look::Danger,
+                        Operation::Local(json!({"action":"forget"})),
+                        cx,
+                    ))),
+            );
+        } else if shown.mesh.as_ref().is_some_and(|m| m.crowded()) {
             card = card.child(note("There are more computers in your mesh than one person has, so agents are off for all of them. Remove the ones you don’t know.".to_owned()));
         }
         let mine_id = me.to_owned();

@@ -180,9 +180,10 @@ fn sync_with(member: &str) -> Result<()> {
         let Some(state) = guard.as_mut() else {
             return Ok(());
         };
-        let Some(version) = state.mesh().map(|mesh| mesh.version()) else {
+        let Some(mesh) = state.mesh().filter(|mesh| mesh.member(member).is_some()) else {
             return Ok(());
         };
+        let version = mesh.version();
         state.heard.insert(
             member.to_owned(),
             Heard {
@@ -226,7 +227,9 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
     }
     let mut guard = mesh();
     let state = guard.as_mut().context("No mesh.")?;
-    let version = state.mesh().context("No mesh.")?.version();
+    let mesh = state.mesh().context("No mesh.")?;
+    mesh.member(&sender).context("Not in the mesh.")?;
+    let version = mesh.version();
     // Which way it came isn't known here, so keep what this computer's own round found.
     let direct = state.heard.get(&sender).is_none_or(|h| h.direct);
     state.heard.insert(
@@ -327,12 +330,14 @@ fn dropped_out(before: &Joined, after: &Joined) -> Vec<LastWords> {
 }
 
 /// Merges what another computer sent and follows the change. Checking signatures takes a while,
-/// so it happens on a copy, outside the lock that every agent call asks.
-fn take_in(from: &str, bundle: &Bundle) -> Result<()> {
+/// so it happens on a copy, outside the lock that every agent call asks. The sender may have been
+/// removed since it was asked or let through, so that is checked again with each copy.
+pub(super) fn take_in(from: &str, bundle: &Bundle) -> Result<()> {
     for _ in 0..5 {
         let mut merged = {
             let guard = mesh();
             let mesh = guard.as_ref().and_then(State::mesh).context("No mesh.")?;
+            mesh.member(from).context("Not in the mesh.")?;
             mesh.clone()
         };
         let before = merged.version();
@@ -346,10 +351,8 @@ fn take_in(from: &str, bundle: &Bundle) -> Result<()> {
         if joined.mesh.id() != merged.id() || joined.mesh.version() != before {
             continue;
         }
-        let sender = joined.mesh.member(from).map_or_else(
-            || "another computer".to_owned(),
-            |m| m.member.end.name.clone(),
-        );
+        let sender = joined.mesh.member(from).context("Not in the mesh.")?;
+        let sender = sender.member.end.name.clone();
         joined.mesh = merged;
         let (after, notes) = follow(state, next);
         let paths = state.paths.clone();

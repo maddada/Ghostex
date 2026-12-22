@@ -8,7 +8,9 @@
 //! The app opens the records gxserver holds and checks them itself, shows only that, and writes
 //! and signs the one record a click means. gxserver only adds how each computer is doing. The
 //! first version had gxserver write the change and keep the waiting computers; its review showed
-//! that a program that took over gxserver could then get its own computer approved.
+//! that a program that took over gxserver could then get its own computer approved. Which mesh is
+//! the user's is theirs to say too, with its computers in view: the next version took the first
+//! one gxserver showed when a computer was paired, and added that computer to it.
 use super::*;
 use crate::app::{
     gx_store::gx_rpc_with_timeout,
@@ -55,7 +57,7 @@ pub(super) enum Operation {
     Remove(MemberId),
     Access(MemberId, bool),
     Hub(MemberId),
-    /// This computer is in another mesh than the one this app knew: the user says it is theirs.
+    /// This app didn't start the mesh shown: the user says it is theirs.
     UseThisMesh,
     /// A step only this computer's gxserver takes: nothing is signed.
     Local(Value),
@@ -107,23 +109,23 @@ impl Shown {
         (me.member.end.server_id == self.server()).then_some(me)
     }
 
-    /// The mesh is another one than this app started or changed before.
-    pub(super) fn another_mesh(&self) -> bool {
-        let known = self
-            .own
-            .as_ref()
-            .ok()
-            .and_then(|own| own.note.mesh.as_ref());
+    /// The mesh isn't one this app started or the user called theirs here.
+    pub(super) fn unconfirmed(&self) -> bool {
         self.mesh
             .as_ref()
-            .zip(known)
-            .is_some_and(|(mesh, known)| mesh.id() != known)
+            .zip(self.own.as_ref().ok())
+            .is_some_and(|(mesh, own)| own.note.mesh.as_deref() != Some(mesh.id()))
+    }
+
+    /// The user called another mesh theirs before.
+    pub(super) fn knows_another(&self) -> bool {
+        self.unconfirmed() && self.own.as_ref().is_ok_and(|own| own.note.mesh.is_some())
     }
 
     /// The place this app signs for, when it may change the mesh.
     fn signer(&self) -> Option<&str> {
         let own = self.own.as_ref().ok()?;
-        let mesh = self.mesh.as_ref().filter(|_| !self.another_mesh())?;
+        let mesh = self.mesh.as_ref().filter(|_| !self.unconfirmed())?;
         mesh.signer(self.server(), &own.key)
     }
 
@@ -150,6 +152,7 @@ impl Shown {
 }
 
 const CHANGED: &str = "The mesh changed while you were deciding. Check it and try again.";
+const UNCONFIRMED: &str = "Check the computers in your mesh in Settings › Devices, choose Use this mesh, then add this one there.";
 const NOT_FROM_HERE: &str =
     "This computer can’t change the mesh. Use Settings › Devices on another computer in it.";
 
@@ -285,22 +288,15 @@ impl Change {
         call(None, "this computer", params).await
     }
 
-    /// The mesh as shown and this computer's place in it. The user's first change here settles
-    /// which mesh is theirs; nothing in the background may.
+    /// The mesh as shown and this computer's place in it. Only "Use this mesh" and starting one
+    /// here say which mesh is the user's.
     async fn mine(&self) -> Result<(Arc<Mesh>, MemberId), String> {
+        if self.shown.unconfirmed() {
+            return Err(UNCONFIRMED.into());
+        }
         let mesh = self.shown.mesh.clone().ok_or(NOT_FROM_HERE)?;
         let me = self.shown.signer().ok_or(NOT_FROM_HERE)?.to_owned();
-        let id = mesh.id().to_owned();
-        let note = if self.background {
-            self.note(|_| {}).await?
-        } else {
-            let id = id.clone();
-            self.note(move |note| {
-                note.mesh.get_or_insert(id);
-            })
-            .await?
-        };
-        if note.mesh != Some(id) {
+        if self.note(|_| {}).await?.mesh.as_deref() != Some(mesh.id()) {
             return Err(CHANGED.into());
         }
         Ok((mesh, me))

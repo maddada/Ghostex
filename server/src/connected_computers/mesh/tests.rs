@@ -232,6 +232,34 @@ fn a_removed_computer_is_cut_off_and_only_told_goodbye() {
 }
 
 #[test]
+fn an_answer_that_a_removed_computer_held_back_is_not_read() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let mut f = fixture([ON, ON, ON]);
+    let out = Record::Remove {
+        mesh: f.mesh().id().to_owned(),
+        by: f.ids[1].clone(),
+        gone: f.ids[2].clone(),
+        keep: vec![],
+    };
+    let held = f.owner.sign(vec![out]);
+    let _ = f.remove("S2");
+    let (s2, s3) = (f.ids[1].clone(), f.ids[2].clone());
+    *mesh() = Some(f.state);
+    assert!(sync::take_in(&s2, &held).is_err());
+    let in_mesh = |id: &str| {
+        mesh()
+            .as_ref()
+            .unwrap()
+            .mesh()
+            .unwrap()
+            .member(id)
+            .is_some()
+    };
+    assert!(in_mesh(&s3) && !in_mesh(&s2));
+}
+
+#[test]
 fn being_removed_drops_the_membership_and_its_key_but_not_an_off_switch() {
     let _serial = crate::connected_computers::tests::serial();
     crate::connected_computers::tests::reset();

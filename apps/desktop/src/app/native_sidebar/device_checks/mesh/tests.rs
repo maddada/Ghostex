@@ -82,14 +82,18 @@ fn it_shows_and_changes_only_records_that_check_out() {
 }
 
 #[test]
-fn another_mesh_is_not_changed_until_the_user_says_it_is_theirs() {
+fn a_mesh_is_not_changed_until_the_user_says_it_is_theirs() {
     let (a, stranger) = (Computer::new(1), Computer::new(9));
     let mine = a.mesh();
     // gxserver shows a stranger's mesh that lists this computer with its real key.
     let mut theirs = stranger.mesh();
     stranger.add(&mut theirs, &a);
-    let shown = a.sees(&theirs, Some(&mine));
-    assert!(shown.another_mesh() && !shown.may_change() && shown.signer().is_none());
+    // The first one it ever shows isn't taken for the user's either.
+    for known in [None, Some(&mine)] {
+        let shown = a.sees(&theirs, known);
+        assert!(shown.unconfirmed() && !shown.may_change() && shown.signer().is_none());
+        assert_eq!(shown.knows_another(), known.is_some());
+    }
     assert!(a.sees(&theirs, Some(&theirs)).may_change());
 }
 

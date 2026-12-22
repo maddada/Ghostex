@@ -288,7 +288,7 @@ fn a_hostile_computer_cannot_stop_its_own_removal() {
     let mesh = meshes[2].id().to_owned();
     // As many additions, removals, switches and hub changes as it likes, at the highest numbers.
     let mut flood = vec![];
-    for n in 0..200u8 {
+    for n in 0..60u8 {
         let mut member = Computer::new(10).member;
         member.end.server_id = format!("X{n}");
         flood.push(Record::Add {
@@ -336,62 +336,159 @@ fn a_hostile_computer_cannot_stop_its_own_removal() {
     assert_eq!(access(&meshes[0], &all[1]), Access::On);
 }
 
-#[test]
-fn a_full_mesh_with_every_limit_used_up_still_takes_a_removal() {
-    let (all, mut meshes) = group(3);
-    let bad = &all[2];
-    let mesh = meshes[2].id().to_owned();
-    // Computers that add computers, until no more fit.
-    let mut signers: Vec<Computer> = vec![];
-    for n in 0..(MAX_ADDS + 20) {
+/// Computers that add computers, all let in through `bad`.
+fn strangers(mesh: &mut Mesh, bad: &Computer, count: usize) -> Vec<Computer> {
+    let mut out: Vec<Computer> = vec![];
+    for n in 0..count {
         let mut new = Computer::new(20);
         new.member.end.server_id = format!("X{n}");
+        let by = if n < 20 { bad } else { &out[n % 20] };
         let record = Record::Add {
-            mesh: mesh.clone(),
-            by: if n < 20 {
-                bad.id()
-            } else {
-                signers[n % 20].id()
-            },
+            mesh: mesh.id().into(),
+            by: by.id(),
             member: new.member.clone(),
             access: Access::On,
         };
-        let by = if n < 20 { bad } else { &signers[n % 20] };
         let signed = by.bundle(&[record]);
-        meshes[0].merge(&signed);
-        signers.push(new);
+        mesh.merge(&signed);
+        out.push(new);
     }
-    assert!(meshes[0].crowded());
-    // Each of them signs a removal of each of the first few, so far more than are read.
-    for by in &signers[..20] {
-        let records: Vec<_> = signers[..6]
+    out
+}
+
+#[test]
+fn a_crowd_goes_with_the_computer_that_brought_it() {
+    let (all, mut meshes) = group(3);
+    let crowd = strangers(&mut meshes[0], &all[2], MAX_OPEN + 20);
+    assert!(meshes[0].crowded() && !meshes[0].full());
+    // They all turn the others off, and each other out.
+    for by in &crowd[..20] {
+        let mut records: Vec<_> = crowd[20..24]
             .iter()
-            .map(|gone| Record::Remove {
-                mesh: mesh.clone(),
-                by: by.id(),
-                gone: gone.id(),
-                keep: vec![],
-            })
+            .map(|x| remove(&meshes[0], by, x, &[]))
             .collect();
+        records.push(meshes[0].switch(&by.id(), &all[1].id(), false, 0).unwrap());
         by.tell(&mut meshes[0], &records);
     }
-    assert!(serde_json::to_vec(&meshes[0].bundle()).unwrap().len() < crate::LIMIT / 2);
-    let records = vec![Record::Remove {
-        mesh: mesh.clone(),
-        by: all[1].id(),
-        gone: bad.id(),
-        keep: vec![],
-    }];
-    assert!(all[1].tell(&mut meshes[0], &records));
+    all[1].remove(&mut meshes[0], &all[2]);
     assert_eq!(names(&meshes[0]), ["S1", "S2"]);
     assert!(!meshes[0].crowded());
-    // Everything it used up is free again.
-    assert!(meshes[0].bundle().records.len() < 8);
+    settle(&mut meshes);
     let new = Computer::new(9);
     all[0].add(&mut meshes[0], &new, true);
-    all[0].remove(&mut meshes[0], &new);
-    let saved = serde_json::to_string(&meshes[0]).unwrap();
-    assert_eq!(names(&serde_json::from_str(&saved).unwrap()), ["S1", "S2"]);
+    assert_eq!(names(&meshes[0]), ["S1", "S2", "S9"]);
+}
+
+#[test]
+fn a_mesh_without_room_for_more_history_is_off_for_good() {
+    for by_removals in [false, true] {
+        let (all, mut meshes) = group(3);
+        let bad = &all[2];
+        let count = if by_removals {
+            MAX_ADDS - 2
+        } else {
+            MAX_ADDS + 9
+        };
+        let crowd = strangers(&mut meshes[0], bad, count);
+        if by_removals {
+            assert!(!meshes[0].full());
+            for by in &crowd[..20] {
+                let records: Vec<_> = crowd[20..40]
+                    .iter()
+                    .map(|x| remove(&meshes[0], by, x, &[]))
+                    .collect();
+                by.tell(&mut meshes[0], &records);
+            }
+        }
+        assert!(meshes[0].full());
+        // One that already knew S3 is out hears of the flood; one that hadn't stays full too.
+        all[0].remove(&mut meshes[1], bad);
+        settle(&mut meshes);
+        for mesh in &meshes {
+            assert!(mesh.full() && mesh.members().iter().all(|m| m.access == Access::Off));
+        }
+        assert!(meshes[1]
+            .switch(&all[0].id(), &all[1].id(), true, 0)
+            .is_err());
+        assert!(meshes[1].remove(&all[0].id(), &all[1].id(), 0).is_err());
+        let size = serde_json::to_vec(&meshes[0].bundle()).unwrap().len();
+        assert!(size < crate::LIMIT / 2, "{size}");
+    }
+}
+
+/// A removal as any program could write it.
+fn remove(mesh: &Mesh, by: &Computer, gone: &Computer, keep: &[&Computer]) -> Record {
+    Record::Remove {
+        mesh: mesh.id().into(),
+        by: by.id(),
+        gone: gone.id(),
+        keep: keep.iter().map(|c| c.id()).collect(),
+    }
+}
+
+#[test]
+fn a_removed_computer_stays_out_when_its_remover_goes_too() {
+    // S2 added S4, S4 removed S3 and turned S5 off, then left, and S1 removed S2.
+    let (all, mut meshes) = group(3);
+    let mesh = &mut meshes[0];
+    let (s4, s5) = (Computer::new(4), Computer::new(5));
+    all[1].add(mesh, &s4, true);
+    all[0].add(mesh, &s5, true);
+    s4.remove(mesh, &all[2]);
+    s4.switch(mesh, &s5, false);
+    s4.remove(mesh, &s4);
+    all[0].remove(mesh, &all[1]);
+    assert_eq!(names(mesh), ["S1", "S5"]);
+    assert_eq!(access(mesh, &s5), Access::Off);
+    // The same when who removed the one that let S4 in had never heard of S4.
+    let (all, mut meshes) = group(3);
+    let s4 = Computer::new(4);
+    all[0].add(&mut meshes[0], &s4, true);
+    s4.remove(&mut meshes[0], &all[2]);
+    all[1].remove(&mut meshes[1], &all[0]);
+    settle(&mut meshes);
+    assert_eq!(names(&meshes[0]), ["S2"]);
+}
+
+#[test]
+fn no_later_removal_takes_an_earlier_one_back() {
+    let everyone = |all: &[Computer]| all.iter().map(Computer::id).collect::<Vec<_>>();
+    // S2 is removed. Then itself, or another one, removes the founder in ways that leave its own
+    // signer out, once or many times over.
+    for signer in [1, 2] {
+        for times in [1, 5] {
+            let (all, mut meshes) = group(4);
+            let old = meshes[3].bundle();
+            all[0].remove(&mut meshes[0], &all[1]);
+            for n in 0..times {
+                let mut record = remove(&meshes[0], &all[signer], &all[0], &[&all[3]]);
+                if let Record::Remove { keep, .. } = &mut record {
+                    if times > 1 {
+                        *keep = everyone(&all);
+                        keep.push(n.to_string());
+                    }
+                }
+                all[signer].tell(&mut meshes[0], &[record]);
+            }
+            meshes[0].merge(&old);
+            settle(&mut meshes);
+            for mesh in &meshes {
+                assert!(!names(mesh).contains(&"S2") && !names(mesh).contains(&"S1"));
+                assert!(names(mesh).contains(&"S4"));
+            }
+        }
+    }
+    // Two that never heard of each other remove the one that let both in.
+    let (all, meshes) = group(2);
+    let (a, b) = (Computer::new(5), Computer::new(6));
+    let (mut with_a, mut with_b) = (meshes[0].clone(), meshes[0].clone());
+    all[0].add(&mut with_a, &a, true);
+    all[0].add(&mut with_b, &b, true);
+    a.remove(&mut with_a, &all[0]);
+    b.remove(&mut with_b, &all[0]);
+    let mut copies = [with_a, with_b];
+    settle(&mut copies);
+    assert_eq!(names(&copies[0]), ["S2"]);
 }
 
 #[test]
@@ -574,9 +671,10 @@ fn a_damaged_file_is_refused_and_an_edited_message_changes_nothing() {
     assert!(!all[0].tell(&mut meshes[0], &[record]));
 }
 
-/// Random changes made while apart, heard in any order, end up the same everywhere.
+/// Random changes made while apart, by computers added meanwhile and by one that signs what it
+/// likes, end up the same everywhere. Nobody who was removed is in, and no off is lost.
 #[test]
-fn copies_that_heard_the_same_things_are_the_same() {
+fn whatever_happens_the_copies_agree_and_a_removal_stands() {
     let mut seed = 7u64;
     let mut pick = |n: usize| {
         seed = seed
@@ -584,45 +682,82 @@ fn copies_that_heard_the_same_things_are_the_same() {
             .wrapping_add(1442695040888963407);
         (seed >> 33) as usize % n
     };
-    for _ in 0..12 {
-        let (mut all, mut meshes) = group(5);
-        for step in 0..25 {
-            let (i, j) = (pick(5), pick(all.len()));
-            let me = all[i].id();
-            if meshes[i].member(&me).is_none() {
-                continue;
-            }
-            match pick(7) {
-                0 => {
-                    if let Ok(records) = meshes[i].remove(&me, &all[j].id(), 0) {
-                        all[i].tell(&mut meshes[i], &records);
-                    }
+    for run in 0..40 {
+        let hostile = run % 2 == 1;
+        let (mut all, mut meshes) = group(4);
+        let mut gone = BTreeSet::new();
+        // Offs of each computer, and the last on somebody signed for it.
+        let mut offs: Vec<(MemberId, Signed)> = vec![];
+        let mut ons: Vec<(MemberId, Record)> = vec![];
+        for step in 0..30 {
+            let (i, j) = (pick(meshes.len()), pick(all.len()));
+            let (me, who) = (all[i].id(), all[j].id());
+            let evil = hostile && i == 3;
+            let records = match pick(7) {
+                0 if evil => {
+                    let keep: Vec<_> = all.iter().filter(|_| pick(2) == 0).collect();
+                    Ok(vec![remove(&meshes[i], &all[i], &all[j], &keep)])
                 }
-                1 => {
+                0 => meshes[i].remove(&me, &who, 0),
+                1 if all.len() < 10 => {
                     let new = Computer::new(10 + step);
-                    if let Ok(records) = meshes[i].add(&me, new.member.clone(), pick(2) == 0, 0) {
-                        all[i].tell(&mut meshes[i], &records);
+                    let on = pick(2) == 0;
+                    let Ok(records) = meshes[i].add(&me, new.member.clone(), on, 0) else {
+                        continue;
+                    };
+                    all[i].tell(&mut meshes[i], &records);
+                    if meshes[i].member(&new.id()).is_some() {
+                        let copy = Mesh::open(&meshes[i].bundle()).unwrap();
+                        meshes.push(copy);
                         all.push(new);
                     }
+                    continue;
                 }
-                2 | 3 => {
-                    let who = all[j].id();
-                    if let Ok(record) = meshes[i].switch(&me, &who, pick(2) == 0, 0) {
-                        all[i].tell(&mut meshes[i], &[record]);
-                    }
-                }
-                4 => {
-                    let who = all[j].id();
-                    if let Ok(record) = meshes[i].use_hub(&me, &who, 0) {
-                        all[i].tell(&mut meshes[i], &[record]);
-                    }
-                }
+                2 | 3 => meshes[i]
+                    .switch(&me, &who, pick(2) == 0, 0)
+                    .map(|record| vec![record]),
+                4 => meshes[i].use_hub(&me, &who, 0).map(|record| vec![record]),
                 _ => {
-                    let offered = meshes[pick(5)].bundle();
+                    let offered = meshes[pick(meshes.len())].bundle();
                     meshes[i].merge(&offered);
+                    continue;
+                }
+            };
+            for record in records.unwrap_or_default() {
+                let signed = all[i].sign(&record);
+                meshes[i].merge(&Bundle {
+                    records: vec![signed.clone()],
+                });
+                if !meshes[i].holds(&signed) {
+                    continue;
+                }
+                match &record {
+                    Record::Remove { gone: g, .. } => {
+                        gone.insert(g.clone());
+                    }
+                    Record::Switch { who, on: false, .. } => offs.push((who.clone(), signed)),
+                    Record::Switch { who, .. } => ons.push((who.clone(), record.clone())),
+                    _ => {}
                 }
             }
         }
         settle(&mut meshes);
+        let mesh = &meshes[0];
+        assert!(!mesh.full());
+        assert!(gone.iter().all(|id| mesh.member(id).is_none()), "run {run}");
+        for (who, off) in offs {
+            let Record::Switch { by, n, .. } = serde_json::from_str(&off.body).unwrap() else {
+                panic!()
+            };
+            let undone = ons.iter().any(|(w, on)| {
+                matches!(on, Record::Switch { after, .. }
+                    if *w == who && after.get(&by).is_some_and(|seen| *seen >= n))
+            });
+            let still = mesh.member(&who).map(|m| m.access);
+            assert!(
+                undone || still.is_none_or(|a| a == Access::Off),
+                "run {run}"
+            );
+        }
     }
 }
