@@ -50,6 +50,7 @@ pub(crate) fn gpui_sidebar_native_project_path_action_from_json(
             "filePath",
             "preferredInterface",
             "keepView",
+            "created",
             "targetId",
         ]
         .contains(&key.as_str())
@@ -101,6 +102,15 @@ pub(crate) fn gpui_sidebar_native_project_path_action_from_json(
     {
         return Err(());
     }
+    let created = match object.get("created") {
+        None => false,
+        Some(value) => value.as_bool().ok_or(())?,
+    };
+    if object.contains_key("created")
+        && action != GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal
+    {
+        return Err(());
+    }
     // CDXC:Bots 2026-09-26 WHY:
     // A bot row's Open in names its target by id only.
     // The id is looked up in this app's own Settings before anything runs, so the page still sends no command, app name or path.
@@ -134,6 +144,7 @@ pub(crate) fn gpui_sidebar_native_project_path_action_from_json(
         preferred_interface,
         project_id,
         keep_view,
+        created,
         target_id,
     })
 }

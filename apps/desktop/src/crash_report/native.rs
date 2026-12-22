@@ -25,8 +25,18 @@ use super::record::{CrashKind, CrashRecord, STACK_MAX_FRAMES};
 
 /// A crash file this soon after a recorded panic or exception is the abort that followed it.
 pub(crate) const SAME_CRASH_WINDOW_MS: u64 = 15_000;
+/// CDXC:CrashReports 2026-12-22 DECISION:
+/// The user picked (Q2295, GitHub #2060): a native crash older than 14 days is not offered, and its
+/// crash file is left alone. The age is the crash's own time, not the file's: the crash handler
+/// writes the file at a later launch, so an October crash arrived in December looking new.
+const MAX_OFFER_AGE_MS: u64 = 14 * 24 * 60 * 60 * 1000;
 /// Files larger than this are not read (a minidump is usually 1 to 3 MB).
 const MAX_CRASH_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Whether a native crash that happened at `at_ms` is too old to offer.
+pub(crate) fn too_old_to_offer(at_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(at_ms) > MAX_OFFER_AGE_MS
+}
 
 fn ghostty_crash_dir() -> Option<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
@@ -168,7 +178,7 @@ pub(crate) fn read_crash_file(path: &Path, written_ms: u64) -> Option<CrashRecor
         .get("timestamp")
         .and_then(Value::as_str)
         .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
-        .map(|time| time.timestamp_millis() as u64)
+        .and_then(|time| u64::try_from(time.timestamp_millis()).ok())
         .unwrap_or(written_ms);
     let same_binary = match (current_exe_build_id(&exe), main.debug_id.as_deref()) {
         (Some(current_id), Some(crash_id)) => current_id.eq_ignore_ascii_case(crash_id),
@@ -215,13 +225,12 @@ pub(crate) fn read_crash_file(path: &Path, written_ms: u64) -> Option<CrashRecor
         .unwrap_or_default();
     Some(CrashRecord {
         kind: CrashKind::Native,
-        // The file says which build of the terminal library crashed, not which Ghostex: this
-        // build is the one that crashed only when its binary was in place before the crash.
-        version: if same_binary {
-            super::system::APP_VERSION.to_string()
-        } else {
-            "unknown".to_string()
-        },
+        // The version the crashed Ghostex left in the file (context.rs). A file from a version
+        // that left none is this version's only when this very binary crashed.
+        version: tag(&envelope.event, super::context::VERSION_TAG)
+            .or(same_binary.then_some(super::system::APP_VERSION))
+            .unwrap_or(super::record::UNKNOWN_VERSION)
+            .to_string(),
         commit: same_binary
             .then(super::system::build_commit)
             .flatten()

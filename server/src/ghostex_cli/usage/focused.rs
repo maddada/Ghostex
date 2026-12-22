@@ -1107,9 +1107,10 @@ and the user's answer still reaches you.
 status: a short report that asks nothing ("Settings search fixed and pushed"), shown under
 Statuses in the Inbox with the to-do's row and card and a Seen button. It never pings, plays no
 sound and never counts as Needs you. --detail is Markdown (text, bullets, links, ``` blocks), up to
-4000 characters, no pictures. Use it for a short status without pictures; publish a Live page
-(`ghostex visual guide`) for a long report, a mockup, pictures or anything that asks. It takes its
-own id (S3); the user's Seen reaches you with your next message. Inside a coordinator's thread it
+4000 characters, no pictures. In an ordinary chat send one only when the user asked for it, and
+answer in the chat otherwise, however long; a coordinator uses it for a short status without
+pictures and a Live page (`ghostex visual guide`) for a long report, a mockup, pictures or anything
+that asks. It takes its own id (S3); the user's Seen reaches you with your next message. Inside a coordinator's thread it
 goes to the coordinator's Inbox, named by the thread.
 list: the open to-dos and unseen statuses (--all adds the to-dos settled lately and how).
 done: you saw it happen yourself (the port answers now), so it leaves the user's list.
