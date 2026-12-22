@@ -295,7 +295,7 @@ pub(crate) fn handle(
         ));
     }
     let agents = super::settings::agents_here(repo)?;
-    let (setup, stored) = super::settings::shared_setup(db, &agents)?;
+    let (setup, stored) = super::settings::shared_setup_as_saved(db, &agents)?;
     let machines = computers(state, &setup.computers)?;
     let mut shared = super::settings::setup_view(&setup, stored.as_ref());
     // Setup::to_json stamps each read. Only effective values should invalidate an open editor.

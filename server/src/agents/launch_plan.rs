@@ -343,6 +343,7 @@ pub(crate) fn create_agent_session_params_for_project(
     // On the hub (CDXC:AgentProviders 2026-11-18 in accounts/hub/launch.rs): a launcher that picked
     // a CLIProxyAPI hub as the account starts the session in that hub's profile folder, which makes
     // it a session on its own login that `apply_new_session` leaves alone.
+    let mut kept_on_hub = None;
     let configured_command = match crate::accounts::hub::launch::picked_hub(&runtime_settings) {
         Some(_) if agentbox_provider.is_some() => {
             return Err(DomainStateError::bad_request(
@@ -373,13 +374,14 @@ pub(crate) fn create_agent_session_params_for_project(
             };
             match ready {
                 Ok(()) => {
-                    let base = crate::agent_model_follow::keep_on_hub(
+                    let (base, kept) = crate::agent_model_follow::keep_on_hub(
                         &paths,
                         &hub_id,
                         provider.id(),
                         base,
                         &mut runtime_settings,
                     );
+                    kept_on_hub = kept;
                     Some(crate::accounts::hub::launch::apply(
                         &paths,
                         provider,
@@ -416,6 +418,22 @@ pub(crate) fn create_agent_session_params_for_project(
             }
         }
         None => configured_command,
+    };
+    // A saved pick the hub sent back to its saved model runs that model everywhere, Native's
+    // model arguments included, which read `agentModel` before the session's pin.
+    let kept_params;
+    let params = match (&kept_on_hub, &followed_saved_pick) {
+        (Some(kept), Some(_)) => {
+            let mut back = params.clone();
+            back.insert("agentModel".to_string(), json!(kept.model));
+            match &kept.effort {
+                Some(effort) => back.insert("agentEffort".to_string(), json!(effort)),
+                None => back.remove("agentEffort"),
+            };
+            kept_params = back;
+            &kept_params
+        }
+        _ => params,
     };
     let account_command = if agentbox_provider.is_some() {
         None

@@ -12,7 +12,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use super::records::{now_iso, sql_error};
-use super::settings::{agents_here, apply_change, shared_setup};
+use super::settings::{agents_here, apply_change, shared_setup_as_saved};
 use super::setup_lineup::{find_agent, short_name};
 use super::{set_setup_default, setup_default};
 use crate::domain::{DomainRepository, DomainStateError};
@@ -112,7 +112,7 @@ fn source(
     settings: Option<&Value>,
 ) -> Result<Value, DomainStateError> {
     let agents = agents_here(repository)?;
-    let (setup, stored) = shared_setup(db, &agents)?;
+    let (setup, stored) = shared_setup_as_saved(db, &agents)?;
     let mut setup = setup.to_json();
     setup["weeklyCap"] = stored
         .as_ref()
@@ -150,7 +150,7 @@ fn plan(
         ));
     }
     let agents = agents_here(repository)?;
-    let (setup, stored) = shared_setup(db, &agents)?;
+    let (setup, stored) = shared_setup_as_saved(db, &agents)?;
     let here = setup.to_json();
     let mut plan = Plan {
         changes: Vec::new(),

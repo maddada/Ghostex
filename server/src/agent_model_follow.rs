@@ -19,8 +19,11 @@ pub(crate) const FOLLOWED_FROM_KEY: &str = "followedFrom";
 
 /// Words that mark a model that is not a release yet.
 const UNRELEASED_WORDS: [&str; 5] = ["preview", "beta", "alpha", "experimental", "exp"];
-/// Effort levels from lowest to highest, for the nearest level a newer model has.
-const EFFORT_ORDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+/// Effort levels from lowest to highest, for the nearest level a newer model has (the same order
+/// as `EFFORT_RANK` in agent_model_lineups.rs).
+const EFFORT_ORDER: [&str; 8] = [
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
 
 /// The newer model a saved pick starts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -236,21 +239,29 @@ pub(crate) fn mark_followed(runtime: &mut Map<String, Value>, saved: Value) {
     }
 }
 
+/// The saved model and effort a session on a hub went back to ([`keep_on_hub`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct KeptOnHub {
+    pub model: String,
+    pub effort: Option<String>,
+}
+
 /// A session starting on CLIProxyAPI hub `hub_id` whose model followed a newer version goes back
 /// to the saved pick when the hub does not list that newer model (or can't say which it lists): a
-/// hub refuses a model its own list lacks, even when Claude Code asks for it. Returns the command.
+/// hub refuses a model its own list lacks, even when Claude Code asks for it. Returns the command,
+/// and the saved model and effort when it went back, for the launch's other model arguments.
 pub(crate) fn keep_on_hub(
     paths: &crate::paths::GxserverPaths,
     hub_id: &str,
     family: &str,
     command: Option<String>,
     runtime: &mut Map<String, Value>,
-) -> Option<String> {
+) -> (Option<String>, Option<KeptOnHub>) {
     let Some(marker) = runtime
         .get_mut(crate::agent_model_pins::SESSION_PIN_KEY)
         .and_then(Value::as_object_mut)
     else {
-        return command;
+        return (command, None);
     };
     let (Some(saved), Some(model)) = (
         marker.get(FOLLOWED_FROM_KEY).cloned(),
@@ -259,33 +270,74 @@ pub(crate) fn keep_on_hub(
             .and_then(Value::as_str)
             .map(str::to_string),
     ) else {
-        return command;
+        return (command, None);
     };
-    let label = crate::agent_model_catalog::catalog_model(family, &model)
-        .and_then(|row| row.get("label").and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_else(|| model.clone());
-    let wanted = hub_model_id(family, &model, &label);
-    let offered = crate::accounts::hub::launch::offered_models(paths, hub_id);
-    if offered.is_some_and(|ids| ids.iter().any(|id| id.eq_ignore_ascii_case(&wanted))) {
-        return command;
+    if hub_offers(paths, hub_id, family, &model) {
+        return (command, None);
     }
     let Some(saved_model) = saved.get("model").and_then(Value::as_str) else {
-        return command;
+        return (command, None);
     };
-    let saved_effort = saved.get("effort").and_then(Value::as_str);
+    // A saved pick without an effort keeps the level the launch gave the newer model, in the
+    // command and the marker alike: the command helper can replace an effort, not take one out.
+    let effort = saved
+        .get("effort")
+        .and_then(Value::as_str)
+        .or_else(|| marker.get("effort").and_then(Value::as_str))
+        .map(str::to_string);
     let Some(back) = command.as_deref().and_then(|command| {
-        crate::agents::with_agent_model_options(command, family, Some(saved_model), saved_effort)
-            .ok()
+        crate::agents::with_agent_model_options(
+            command,
+            family,
+            Some(saved_model),
+            effort.as_deref(),
+        )
+        .ok()
     }) else {
-        return command;
+        return (command, None);
     };
     marker.insert("model".to_string(), json!(saved_model));
-    match saved_effort {
-        Some(effort) => marker.insert("effort".to_string(), json!(effort)),
-        None => marker.remove("effort"),
-    };
+    if let Some(effort) = &effort {
+        marker.insert("effort".to_string(), json!(effort));
+    }
     marker.remove(FOLLOWED_FROM_KEY);
-    Some(back)
+    let kept = KeptOnHub {
+        model: saved_model.to_string(),
+        effort,
+    };
+    (Some(back), Some(kept))
+}
+
+/// Whether CLIProxyAPI hub `hub_id` lists the model Claude Code or Codex asks it for when it runs
+/// `model`; `false` when the hub can't say which it lists.
+pub(crate) fn hub_offers(
+    paths: &crate::paths::GxserverPaths,
+    hub_id: &str,
+    family: &str,
+    model: &str,
+) -> bool {
+    let family = canonical_model_family(family);
+    let wanted = hub_model_id(family, model, &model_label(family, model));
+    crate::accounts::hub::launch::offered_models(paths, hub_id)
+        .is_some_and(|ids| ids.iter().any(|id| id.eq_ignore_ascii_case(&wanted)))
+}
+
+/// The label of `model`'s catalog row; a standard-context alias Ghostex made from a listed
+/// `[1m]` row (`opus` from `opus[1m]`) takes that row's label, which names its version.
+fn model_label(family: &str, model: &str) -> String {
+    let label = |value: &str| {
+        crate::agent_model_catalog::catalog_model(family, value)
+            .and_then(|row| row.get("label").and_then(Value::as_str).map(str::to_string))
+    };
+    label(model)
+        .or_else(|| {
+            split_variant(model)
+                .1
+                .is_empty()
+                .then(|| label(&format!("{model}[1m]")))
+                .flatten()
+        })
+        .unwrap_or_else(|| model.to_string())
 }
 
 /// The model id a hub is asked for when Claude Code runs `model` named `label`: a full

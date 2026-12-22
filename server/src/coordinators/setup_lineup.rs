@@ -605,12 +605,26 @@ fn follow_newest(agent: &Agent, pick: Pick) -> Pick {
 }
 
 pub(crate) fn setup_from_json(value: &Value, agents: &[Agent], base: &Setup) -> Setup {
+    setup_from_json_with(value, agents, base, true)
+}
+
+/// [`setup_from_json`] with each thread pick as the user saved it, for the paths that write the
+/// setup back: a newer version a pick follows is used, never saved over the pick.
+pub(crate) fn setup_from_json_as_saved(value: &Value, agents: &[Agent], base: &Setup) -> Setup {
+    setup_from_json_with(value, agents, base, false)
+}
+
+fn setup_from_json_with(value: &Value, agents: &[Agent], base: &Setup, follow: bool) -> Setup {
     let mut setup = base.clone();
     for (index, (key, _, _, _)) in KINDS.iter().enumerate() {
         if let Some(pick) = Pick::from_json(&value["work"][key]) {
             setup.work[index] = match find_agent(agents, &pick.agent) {
                 Some(agent) => {
-                    let pick = follow_newest(agent, pick);
+                    let pick = if follow {
+                        follow_newest(agent, pick)
+                    } else {
+                        pick
+                    };
                     // Keep an explicit unavailable pick visible. A launch must not silently
                     // trade a saved model or effort for a nearby one after a catalog refresh.
                     let model = if pick.model.is_empty() {

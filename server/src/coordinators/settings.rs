@@ -106,6 +106,22 @@ pub(crate) fn shared_setup(
     })
 }
 
+/// [`shared_setup`] with each thread pick as saved, not on the newer version it starts on, for
+/// the paths that save the setup again or copy it to another computer (agent_model_follow.rs).
+pub(crate) fn shared_setup_as_saved(
+    db: &Connection,
+    agents: &[Agent],
+) -> Result<(Setup, Option<Value>), DomainStateError> {
+    let base = base_setup(agents);
+    Ok(match setup_default(db)? {
+        Some(stored) => (
+            super::setup_lineup::setup_from_json_as_saved(&stored, agents, &base),
+            Some(stored),
+        ),
+        None => (base, None),
+    })
+}
+
 /// This computer's name and the connected ones agents may use, each with whether threads may run
 /// there.
 fn computers_view(setup: &Setup) -> Vec<Value> {
@@ -337,7 +353,7 @@ pub(super) fn apply_change(
     params: &Map<String, Value>,
 ) -> Result<(), DomainStateError> {
     let agents = agents_here(repository)?;
-    let (mut setup, stored) = shared_setup(db, &agents)?;
+    let (mut setup, stored) = shared_setup_as_saved(db, &agents)?;
     let mut weekly_cap = None;
     if let Some(work) = params.get("work") {
         let kind = work["kind"].as_str().unwrap_or_default();
@@ -563,7 +579,7 @@ fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), Domai
             save(db, &mut setup, None, None)?;
         }
     }
-    let (mut shared, stored) = shared_setup(db, agents)?;
+    let (mut shared, stored) = shared_setup_as_saved(db, agents)?;
     // A low-usage rule the page has no choice for becomes an override, word for word.
     let mut moved_rule = None;
     if matches!(shared.low.as_str(), "own" | "share") && !shared.rule.trim().is_empty() {

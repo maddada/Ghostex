@@ -86,6 +86,16 @@ fn the_effort_stays_or_moves_to_the_nearest_level() {
         follow_in("codex", &lineup, "gpt-6.1-sol", Some("xhigh")),
         followed("gpt-6.2-sol", "GPT 6.2 Sol", Some("high"))
     );
+    let to_max = json!({
+        "models": [
+            { "value": "gpt-6.1-sol", "label": "GPT 6.1 Sol", "efforts": ["high", "max", "ultra"] },
+            { "value": "gpt-6.2-sol", "label": "GPT 6.2 Sol", "efforts": ["low", "high", "max"] },
+        ],
+    });
+    assert_eq!(
+        follow_in("codex", &to_max, "gpt-6.1-sol", Some("ultra")),
+        followed("gpt-6.2-sol", "GPT 6.2 Sol", Some("max"))
+    );
 }
 
 #[test]
