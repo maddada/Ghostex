@@ -5,7 +5,6 @@ use super::{
     OWN_OWNER_KEY_IDS, TEST_COPY_LABEL, Transport, in_security_flow, machine_and_host,
     offered_unlock_title, re_added, rpc, text, this_computer_name, with_session,
 };
-use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use serde_json::{Value, json};
 
 /// Why this app can't make a code or approve on `transport`'s gxserver yet: its owner key waits
@@ -72,20 +71,6 @@ pub(super) fn owner_refusal(transport: &Transport) -> Option<String> {
                 "In Ghostex on {place} approve \"Let {me} manage {there}?\" first, only if it shows {check_phrase}. Then you can show {there}'s pairing code and approve its devices from here."
             )
         }
-    })
-}
-
-/// What this app's waiting ask to manage `target`'s computer shows on the card there: "PIN AB12",
-/// or the words of an older gxserver. `None` when no ask is waiting. Only reads what is kept here.
-pub(crate) fn waiting_ask_shows(target: &GpuiRemoteGxserverRequestTarget) -> Option<String> {
-    with_session(&Transport::Remote(target.clone()).key(), |session| {
-        session.waiting_approval.as_ref()?;
-        let words = session.key_words.as_ref()?;
-        Some(if session.key_is_pin {
-            format!("PIN {words}")
-        } else {
-            format!("the words {words}")
-        })
     })
 }
 

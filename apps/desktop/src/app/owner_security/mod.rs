@@ -43,7 +43,6 @@ use ghostex_gx_protocol::approval::{
 };
 use serde_json::{Value, json};
 
-pub(crate) use places::waiting_ask_shows;
 use places::{approver_places, owner_refusal};
 
 use crate::app::helpers::{
@@ -807,7 +806,7 @@ fn text(value: &Value, key: &str) -> Option<String> {
 }
 
 /// The name this computer goes by everywhere (host_name.rs), the one other computers know it by.
-pub(crate) fn this_computer_name() -> String {
+fn this_computer_name() -> String {
     crate::host_name::local_computer_name()
 }
 

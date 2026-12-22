@@ -605,7 +605,7 @@ impl GhostexGpuiApp {
                     ))),
             )
             .child(muted(format!(
-                "This is the only approval. It gets a link of its own with {others}, and with every computer you add later."
+                "You add it once. It gets a link of its own with {others}, and with every computer you add later."
             )))
             .when(new.target.is_none(), |card| {
                 card.child(muted("It isn’t connected now, so it joins the next time it connects."))
@@ -632,7 +632,12 @@ impl GhostexGpuiApp {
                 h_flex()
                     .gap(px(8.))
                     .child(press(
-                        "Add to mesh",
+                        // The first time it can wait on that computer's own SSH login.
+                        if self.native_sidebar.checks.mesh.busy {
+                            "Adding…"
+                        } else {
+                            "Add to mesh"
+                        },
                         Look::Primary,
                         Operation::Add(new.clone(), on),
                         cx,

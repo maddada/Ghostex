@@ -214,21 +214,17 @@ fn too_old(code: Option<&str>, message: &str) -> bool {
 
 async fn call(target: Target, name: &str, mut params: Value) -> Result<Value, String> {
     params["version"] = json!(1);
-    let elsewhere = target.clone();
+    let elsewhere = target.is_some();
     gx_rpc_with_timeout(target, "/api/computerMesh", params, Duration::from_secs(20))
         .await
         .map_err(|e| {
             if too_old(e.code.as_deref(), &e.message) {
                 format!("Update Ghostex on {name} to add it to your mesh.")
-            } else if let Some(there) = elsewhere.filter(|_| e.message.starts_with(NOT_OWNER)) {
-                // Its owner hasn't let this app act there yet; that card is already waiting.
-                let only_if = crate::app::owner_security::waiting_ask_shows(&there)
-                    .map(|shows| format!(", only if it shows {shows}"))
-                    .unwrap_or_default();
-                format!(
-                    "Approve “Let {} manage this computer?” in Ghostex on {name}{only_if}. Then add it again here.",
-                    crate::app::owner_security::this_computer_name()
-                )
+            } else if let Some(approve) = crate::app::link_computers::approval_first(&e.message) {
+                approve
+            } else if elsewhere && e.message.starts_with(NOT_OWNER) {
+                // Nobody owns that computer yet, so no ask waits there.
+                format!("{name} has no owner yet. Open Ghostex on {name} once, then try again.")
             } else {
                 e.message
             }
