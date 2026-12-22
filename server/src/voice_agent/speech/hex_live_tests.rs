@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::hex_live::{self, Heard, Start};
+use super::hex_live::{self, joined, Heard, Start};
 
 const TOKEN: &str = "hex_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const LONG: Duration = Duration::from_secs(40);
@@ -32,6 +32,32 @@ fn finished_parts_and_the_current_guess_read_as_one_text() {
     assert_eq!(heard.text(), "Four score and seven. Years");
     heard.take(&json!({"type": "state", "state": "listening"}));
     assert_eq!(heard.text(), "Four score and seven. Years");
+}
+
+#[test]
+fn a_cut_before_a_capital_ends_the_sentence_unless_it_has_its_mark() {
+    let parts = |parts: &[&str]| {
+        parts
+            .iter()
+            .map(|part| part.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        joined(&parts(&["all men are created equal", "Now we are engaged"])),
+        "all men are created equal. Now we are engaged"
+    );
+    assert_eq!(
+        joined(&parts(&[
+            "what we say here",
+            " but it can",
+            "",
+            "Never, ",
+            "Is it?",
+            "Yes"
+        ])),
+        "what we say here but it can. Never, Is it? Yes"
+    );
+    assert_eq!(joined(&[]), "");
 }
 
 /// What the fake Hex was asked, and the audio it was given.
@@ -127,7 +153,7 @@ fn serve(mut stream: TcpStream, streams: bool, seen: &Mutex<Seen>) {
         "POST /streams/7/finish" => answer(
             &mut stream,
             200,
-            r#"{"text": " Four score. And seven years. "}"#,
+            r#"{"text": "Four score. And seven Years ago our fathers", "segments": [{"text": "Four score."}, {"text": "And seven"}, {"text": "Years ago"}, {"text": "our fathers"}]}"#,
         ),
         "POST /streams/7/cancel" | "POST /streams/7/heartbeat" => answer(&mut stream, 204, ""),
         _ if request.starts_with("POST /transcriptions") => answer(
@@ -194,7 +220,10 @@ fn a_long_recording_has_its_words_while_recording_and_its_text_from_the_live_tra
     });
     hex_live::piece("live-long", most.len() as u64, last, true, || None);
     let text = hex_live::finish("live-long", wav.len() as u64, LONG, Some("en"));
-    assert_eq!(text.as_deref(), Some("Four score. And seven years."));
+    assert_eq!(
+        text.as_deref(),
+        Some("Four score. And seven. Years ago our fathers")
+    );
     let heard = seen.lock().unwrap().audio.len() as i64;
     let expected = 3 * 32_000;
     assert!((heard - expected).abs() <= 64, "3 s at 16 kHz, got {heard}");

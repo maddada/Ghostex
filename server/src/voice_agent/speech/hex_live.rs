@@ -8,7 +8,7 @@
 //! another model or language held there, a piece that went missing) the finished file is transcribed
 //! as before (`transcribe.rs`).
 //!
-//! CDXC:Dictate 2026-12-22 WHY: Hex runs a clip of up to 30 seconds on the model its own dictation holds, in 0.1 to 0.3 s on the user's Linux PC, but a longer one on a second copy it loads for that request: 40 s of speech took 2.4 s and 100 s took 3 to 8 s, against 0.25 s to finish the live transcription. Short recordings still take the whole-file text, whose punctuation is a little better: the live one is cut into parts at pauses, and a sentence that spans a cut can lose its comma or gain a capital.
+//! CDXC:Dictate 2026-12-22 WHY: Hex runs a clip of up to 30 seconds on the model its own dictation holds, in 0.1 to 0.3 s on the user's Linux PC, but a longer one on a second copy it loads for that request: 40 s of speech took 2.4 s and 100 s took 3 to 8 s, against 0.25 s to finish the live transcription. Short recordings still take the whole-file text, whose punctuation is a little better: the live one is cut into parts at pauses, every 4 to 10 s, and Hex leaves out the full stop at a cut (about eight in 100 s of speech). It does start a part with a capital when it hears a new sentence, so [`joined`] puts most of them back. That holds for English only (German nouns have capitals too), so other languages keep the whole-file text at any length.
 //! CDXC:Dictate 2026-12-22 SEE-ALSO: hex.rs (the one-request transcription and the discovery file), recordings_http.rs (hands the pieces over), the phone's src/voice/dictation.ts (sends them while recording and shows `partialText`).
 
 use std::collections::{BTreeMap, HashMap};
@@ -57,8 +57,27 @@ enum Job {
 
 /// What a finished stream heard, and in which language (`auto` when Hex detects it).
 struct LiveText {
-    text: String,
+    parts: Vec<String>,
     language: String,
+}
+
+/// A finished English text from its parts, with the full stops Hex leaves out where it cut (see the
+/// WHY above).
+pub(super) fn joined(parts: &[String]) -> String {
+    let mut text = String::new();
+    for part in parts.iter().map(|part| part.trim()) {
+        let Some(first) = part.chars().next() else {
+            continue;
+        };
+        if text.ends_with(char::is_alphanumeric) && first.is_uppercase() {
+            text.push('.');
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(part);
+    }
+    text
 }
 
 struct Session {
@@ -241,9 +260,13 @@ pub(crate) fn finish(
     let live = answered
         .recv_timeout(FINISH_TIMEOUT + REQUEST_TIMEOUT)
         .ok()??;
-    let same_language =
-        language.is_none_or(|wanted| live.language == "auto" || live.language == wanted);
-    (same_language && !live.text.is_empty()).then_some(live.text)
+    let english = match live.language.as_str() {
+        "en" => language.is_none_or(|wanted| wanted == "en"),
+        "auto" => language == Some("en"),
+        _ => false,
+    };
+    let text = joined(&live.parts);
+    (english && !text.is_empty()).then_some(text)
 }
 
 /// The thread: waits for Hex, then streams the audio to it until the recording ends.
@@ -344,12 +367,14 @@ impl<'a> Stream<'a> {
             let answer: Value = serde_json::from_str(&answer).unwrap_or(Value::Null);
             match (status, answer["code"].as_str()) {
                 (201, _) => {
+                    let only_english = matches!(model.languages.as_slice(), [one] if one == "en");
+                    let used = answer["language"].as_str().unwrap_or_default();
                     return Some(Stream {
                         client,
                         id: answer["id"].as_u64()?,
                         owner: answer["ownerToken"].as_str()?.to_string(),
-                        language: answer["language"].as_str().unwrap_or_default().to_string(),
-                    })
+                        language: if only_english { "en" } else { used }.to_string(),
+                    });
                 }
                 (409, Some("stream-busy")) => std::thread::sleep(OPEN_POLL),
                 _ => return None,
@@ -437,7 +462,11 @@ impl<'a> Stream<'a> {
         }
         let answer: Value = serde_json::from_str(&body).ok()?;
         Some(LiveText {
-            text: answer["text"].as_str()?.trim().to_string(),
+            parts: answer["segments"]
+                .as_array()?
+                .iter()
+                .filter_map(|part| Some(part["text"].as_str()?.to_string()))
+                .collect(),
             language: self.language.clone(),
         })
     }
