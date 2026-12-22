@@ -364,6 +364,7 @@ fn is_files_in_use_error(error_line: &str) -> bool {
 }
 
 fn files_in_use_failure(title: &'static str, folder: &Path, log: &SetupLog) -> SetupFailure {
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
     let mut names = Vec::new();
     #[cfg(target_os = "windows")]
     for program in windows_installer_processes::programs_holding(folder) {
