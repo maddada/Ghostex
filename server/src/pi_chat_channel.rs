@@ -617,8 +617,37 @@ fn agent_updating(params: &Map<String, Value>) -> Result<Value, DomainStateError
     Ok(json!({ "recorded": true }))
 }
 
+/// The host says its agent's model or effort just changed (acp/options_changed.rs): read the
+/// options again now and push them to every open chat, instead of waiting for the next scheduled
+/// read, which is up to 30 s away once the agent is idle.
+fn options_changed(
+    state: &crate::server::AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let (project_id, session_id) = channel_key(params)?;
+    let family = read_string(params, "family")
+        .or_else(|| {
+            live(&project_id, &session_id)
+                .and_then(|info| crate::acp::acp_family_from_channel_agent(&info.agent))
+        })
+        .ok_or_else(|| DomainStateError::bad_request("optionsChanged needs the agent's family."))?;
+    if let Ok(mut cache) = state.session_chat_option_cache.lock() {
+        cache.remove(&crate::server::session_observer_key(
+            &project_id,
+            &session_id,
+        ));
+    }
+    crate::session_chat_options::schedule_session_chat_option_redetect(
+        state,
+        &project_id,
+        &session_id,
+        Some(family.as_str()),
+    );
+    Ok(json!({ "scheduled": true }))
+}
+
 /// `/api/agentChatChannel`: `poll`, `ack`, `close`, `trust`, `readGrants`, `startupError`,
-/// `agentUpdating` and `rateLimits`.
+/// `agentUpdating`, `rateLimits` and `optionsChanged`.
 pub(crate) async fn dispatch(
     state: &crate::server::AppState,
     params: &Map<String, Value>,
@@ -631,6 +660,7 @@ pub(crate) async fn dispatch(
         Some("readGrants") => read_grants(state, params),
         Some("startupError") => startup_error(state, params),
         Some("agentUpdating") => agent_updating(params),
+        Some("optionsChanged") => options_changed(state, params),
         Some("rateLimits") => {
             let (project_id, session_id) = channel_key(params)?;
             Ok(crate::accounts::live_usage::record(
@@ -641,7 +671,7 @@ pub(crate) async fn dispatch(
             ))
         }
         _ => Err(DomainStateError::bad_request(
-            "The chat channel action is poll, ack, close, trust, readGrants, startupError, agentUpdating or rateLimits.",
+            "The chat channel action is poll, ack, close, trust, readGrants, startupError, agentUpdating, rateLimits or optionsChanged.",
         )),
     }
 }

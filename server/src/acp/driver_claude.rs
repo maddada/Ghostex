@@ -1762,6 +1762,9 @@ fn spawn_and_init_claude(
                                             model,
                                             s.usage_window_size,
                                         );
+                                    if s.current_model.as_deref() != Some(preserved.as_str()) {
+                                        super::options_changed::notify();
+                                    }
                                     s.current_model = Some(preserved);
                                 }
                                 if let Some(pm) = msg
@@ -1958,6 +1961,8 @@ fn spawn_and_init_claude(
                         }
                         "assistant" => {
                             let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                            let options_before =
+                                (s.current_model.clone(), s.current_effort.clone());
                             if let Some(model) = msg
                                 .pointer("/message/model")
                                 .and_then(Value::as_str)
@@ -1985,6 +1990,10 @@ fn spawn_and_init_claude(
                                 if let Some(effort) = switch.effort {
                                     s.current_effort = Some(effort);
                                 }
+                            }
+                            if (s.current_model.clone(), s.current_effort.clone()) != options_before
+                            {
+                                super::options_changed::notify();
                             }
                             if let Some(usage) = msg.pointer("/message/usage") {
                                 let used = usage
@@ -2732,6 +2741,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let endpoint = GxserverEndpoint::from_env_or_secret_file(parsed.channel_secret_file.as_deref());
     if let Some(ep) = endpoint.as_ref() {
         super::live_rate_limits::install(ep);
+        super::options_changed::install(ep, "claude");
     }
     let spool_session_id = endpoint
         .as_ref()
