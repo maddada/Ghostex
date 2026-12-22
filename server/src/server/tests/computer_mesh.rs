@@ -240,6 +240,18 @@ async fn private_mesh_participant() {
                     json!({"includeStopped":false,"slim":true}),
                 )
                 .await;
+                if status == StatusCode::OK {
+                    // What `ghostex sessions --computer` reads next, and what stays off.
+                    for (path, wanted) in [
+                        ("/api/readPresentationSnapshot", StatusCode::OK),
+                        ("/api/readSessionTerminalTail", StatusCode::FORBIDDEN),
+                    ] {
+                        let relay = format!("/api/computers/{id}/relay{path}");
+                        let (status, body) =
+                            post(&state, &relay, &state.auth_token, json!({"slim":true})).await;
+                        assert_eq!(status, wanted, "{path}: {body}");
+                    }
+                }
                 json!({"status":status.as_u16(),"ok":body["ok"],"message":body["message"]})
             }
             other => panic!("unknown step {other}"),

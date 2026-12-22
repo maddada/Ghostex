@@ -311,6 +311,13 @@ pub(crate) async fn relay(
             "Agent access is off for that computer in Settings › Devices.".into(),
         );
     }
+    if pair.is_some() && direct.is_none() && !super::pairs::allowed(forwarded) {
+        return call.refuse(
+            StatusCode::FORBIDDEN,
+            "notOverMesh",
+            "Agents can only list, read, message and start chats on that computer. Do this on it, or connect it in Settings › Devices › Saved computers.".into(),
+        );
+    }
     let use_pair = pair.is_some()
         && direct
             .as_ref()

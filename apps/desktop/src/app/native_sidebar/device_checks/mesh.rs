@@ -155,6 +155,8 @@ const CHANGED: &str = "The mesh changed while you were deciding. Check it and tr
 const UNCONFIRMED: &str = "Check the computers in your mesh in Settings › Devices, then choose Use this mesh to add the new one.";
 /// How gxserver's refusal starts (server/src/connected_computers/mesh/manage.rs).
 const NOT_OWNER: &str = "Only a signed-in owner";
+/// `owner_security::owner_refusal`, whose next sentence speaks of pairing codes.
+const ASK_EXPIRED: &str = "The approval request expired.";
 const NOT_FROM_HERE: &str =
     "This computer can’t change the mesh. Use Settings › Devices on another computer in it.";
 
@@ -222,6 +224,8 @@ async fn call(target: Target, name: &str, mut params: Value) -> Result<Value, St
                 format!("Update Ghostex on {name} to add it to your mesh.")
             } else if let Some(approve) = crate::app::link_computers::approval_first(&e.message) {
                 approve
+            } else if e.message.starts_with(ASK_EXPIRED) {
+                format!("Nobody answered on {name} in time. Try again to ask once more.")
             } else if elsewhere && e.message.starts_with(NOT_OWNER) {
                 // Nobody owns that computer yet, or this app's ask is only now on its way there.
                 format!(

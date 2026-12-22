@@ -1437,6 +1437,9 @@ pub(super) fn allowed(path: &str) -> bool {
                 | "/api/listRecentProjects"
                 | "/api/listSessions"
                 | "/api/findSessions"
+                // `ghostex sessions --computer` and `agents list` read each session's title and
+                // state here: the same facts as the lists above.
+                | "/api/readPresentationSnapshot"
                 | "/api/readSessionChat"
                 | "/api/readSessionChatQueue"
                 | "/api/createAgentSession"
