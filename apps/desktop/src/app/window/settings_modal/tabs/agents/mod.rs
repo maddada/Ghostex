@@ -15,6 +15,7 @@ mod chips;
 mod claude_context;
 mod cli;
 mod cli_switch;
+mod compact_sizes;
 mod config;
 mod default_agent;
 mod default_model_picker;
@@ -151,6 +152,9 @@ pub(crate) struct AgentsTab {
     skills: skills::SkillsState,
     /// The Uninstall hooks for all agents? confirmation is open (shares `confirm_focus`).
     confirming_uninstall_hooks: bool,
+    /// What the i beside Offer to compact before sending opens is open (compact_sizes.rs; shares
+    /// `confirm_focus`).
+    compact_sizes_open: bool,
     confirm_focus: FocusHandle,
     cli: cli::CliModel,
     dropdowns: HashMap<SharedString, select::DropdownState>,
@@ -256,6 +260,7 @@ impl AgentsTab {
             memory: Default::default(),
             skills: Default::default(),
             confirming_uninstall_hooks: false,
+            compact_sizes_open: false,
             confirm_focus: cx.focus_handle(),
             cli: cli::CliModel::default(),
             dropdowns: HashMap::new(),
@@ -306,6 +311,7 @@ impl AgentsTab {
             self.inline_inputs.clear();
             self.inline_committed.clear();
             self.confirming_uninstall_hooks = false;
+            self.compact_sizes_open = false;
             self.hooks_menu_open = false;
             // Read again on the next visit: a file may have changed meanwhile.
             self.reset_memory();
@@ -736,7 +742,9 @@ impl Render for AgentsTab {
             push_power_user_flags(&self.store, &p, tab, &mut blocks, flag_blocks, cx);
         }
         self.row_tier = None;
-        let dialog = self.render_uninstall_hooks_dialog(&p, window, cx);
+        let dialog = self
+            .render_uninstall_hooks_dialog(&p, window, cx)
+            .or_else(|| self.render_compact_sizes(&p, window, cx));
         div()
             .size_full()
             .child(settings_page(
