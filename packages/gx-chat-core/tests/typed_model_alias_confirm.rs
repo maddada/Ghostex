@@ -256,3 +256,42 @@ fn another_family_from_before_the_switch_still_waits_out_the_grace_window() {
     assert_eq!(pill(&store, &current), "sonnet");
     assert!(store.next_wake_ms().is_some());
 }
+
+#[test]
+fn launch_flags_never_confirm_a_picked_alias_row() {
+    let current = catalog(true);
+    let mut store = chat_on(&current, "claude-opus-5-5", "Opus 5.5");
+    store.record_dispatched(&current.model.id, "sonnet", SENT);
+    let launch = DetectedOptions::from_value(&json!({
+        "model": {"value": "claude-sonnet-5-5", "label": "Sonnet 5.5", "source": "launch"},
+        "detectedAt": iso_from_millis(SENT + 1_000),
+    }))
+    .unwrap();
+    store.apply_detected(Some(&current), Some(&launch));
+    assert_eq!(
+        pill(&store, &current),
+        "sonnet",
+        "the agent has not answered yet"
+    );
+    assert!(store.next_wake_ms().is_some());
+}
+
+#[test]
+fn a_typed_alias_retires_a_model_request_still_waiting_for_claude() {
+    let older = catalog(false);
+    let mut store = chat_on(&older, "haiku", "Haiku 5.5");
+    store.reconcile_typed_command(Some(&older), "/model claude-opus-5-6", SENT);
+    assert_eq!(pill(&store, &older), "claude-opus-5-6");
+    store.reconcile_typed_command(Some(&older), "/model sonnet", SENT + 500);
+    assert_eq!(
+        pill_label(&store, &older).as_deref(),
+        Some("Haiku 5.5"),
+        "back to what Claude last reported, with no guess for the alias"
+    );
+    assert_eq!(store.next_wake_ms(), None);
+    store.apply_detected(
+        Some(&older),
+        Some(&detected("claude-sonnet-5-5", "Sonnet 5.5", CONFIRMED)),
+    );
+    assert_eq!(pill_label(&store, &older).as_deref(), Some("Sonnet 5.5"));
+}

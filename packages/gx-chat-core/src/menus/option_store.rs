@@ -16,7 +16,8 @@ use std::collections::BTreeMap;
 use crate::menus::option_catalog::SessionOptionCatalog;
 use crate::menus::option_values::{
     apply_detected_options, reconcile_options_from_command, resolves_sent_value, seed_option_state,
-    DetectedOptions, OptionSource, OptionState, OptionValue, SESSION_CHAT_DISPATCH_GRACE_MS,
+    typed_model_alias, DetectedOptions, OptionSource, OptionState, OptionValue,
+    SESSION_CHAT_DISPATCH_GRACE_MS,
 };
 use crate::menus::time::{iso_from_millis, parse_iso_millis};
 
@@ -279,6 +280,28 @@ impl OptionStore {
         now_ms: i64,
     ) {
         let Some(catalog) = catalog else { return };
+        // A typed alias shows no guess (`reconcile_options_from_command`), but it still supersedes
+        // a model request that is waiting for Claude: left pending, Claude's answer to the alias
+        // would not match it and the pill would hold the older request until its window ran out.
+        if typed_model_alias(catalog, text) {
+            let model_id = catalog.model.id.clone();
+            if let Some(change_id) = self.owner_of(&model_id) {
+                let previous = self
+                    .change(change_id)
+                    .and_then(|change| change.previous.get(&model_id).cloned());
+                self.release(&model_id, change_id);
+                let mut next = self.state.clone();
+                match self.detected_state.get(&model_id).cloned().or(previous) {
+                    Some(value) => {
+                        next.insert(model_id, value);
+                    }
+                    None => {
+                        next.remove(&model_id);
+                    }
+                }
+                self.publish(next);
+            }
+        }
         let next = reconcile_options_from_command(catalog, &self.state, text, now_ms);
         let changed: Vec<(String, String)> = next
             .iter()
@@ -329,9 +352,11 @@ impl OptionStore {
             // up for the whole grace window (14.0.0 smoke on winvm: about 6 s). Such an answer
             // confirms at once, except the value from before the switch, which is what a read
             // taken before Claude confirmed shows and would flash the old model.
+            // Launch evidence is the command's own flags, never the agent's answer to a pick.
             let answers = |actual: &OptionValue| {
                 actual.value == wanted
-                    || (resolves_sent_value(&wanted, &actual.value)
+                    || (actual.detected_source.as_deref() != Some("launch")
+                        && resolves_sent_value(&wanted, &actual.value)
                         && change
                             .previous
                             .get(&id)
