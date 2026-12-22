@@ -583,21 +583,20 @@ impl GhostexGpuiApp {
             );
         }
         // Computers to add or removed ones without a saved connection here.
-        let gone =
-            |key: &str, name: &str, line: String, row: MenuRow, cx: &mut Context<Self>| {
-                row_frame().child(
-                    row_body(gpui::ElementId::Name(
-                        format!("other-computer-{key}").into(),
-                    ))
-                    .child(name_and_status(name, line, quiet_ink(), true))
-                    .child(self.dots_menu(
-                        format!("other-{key}"),
-                        format!("More for {name}"),
-                        vec![row],
-                        cx,
-                    )),
-                )
-            };
+        let gone = |key: &str, name: &str, line: String, row: MenuRow, cx: &mut Context<Self>| {
+            row_frame().child(
+                row_body(gpui::ElementId::Name(
+                    format!("other-computer-{key}").into(),
+                ))
+                .child(name_and_status(name, line, quiet_ink(), true))
+                .child(self.dots_menu(
+                    format!("other-{key}"),
+                    format!("More for {name}"),
+                    vec![row],
+                    cx,
+                )),
+            )
+        };
         for wish in &wanted {
             if !seen.contains(&wish.server) && !in_mesh(&wish.server) {
                 seen.push(wish.server.clone());

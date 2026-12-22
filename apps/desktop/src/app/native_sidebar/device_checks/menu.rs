@@ -188,7 +188,9 @@ impl GhostexGpuiApp {
         let hover = titlebar_popup_menu_hover_color();
         let (pressed, closing) = (key.clone(), key.clone());
         let panel = open.then(|| {
-            settings_menu_panel(p, content(cx))
+            // The panel's own backdrop is its first child, under the rows.
+            settings_menu_panel(p, v_flex())
+                .child(content(cx))
                 .id("devices-popover")
                 .occlude()
                 .when_some(state.focus.as_ref(), |panel, focus| {

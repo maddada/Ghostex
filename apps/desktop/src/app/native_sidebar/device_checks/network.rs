@@ -322,7 +322,7 @@ pub(super) fn network(
         .gap(px(12.))
         .child(graph)
         .when(can_drag, |map| {
-            map.child(muted("Drag one onto another to connect."))
+            map.child(muted("Drag one onto another to connect.").px(px(21.)))
         })
         .into_any_element()
 }

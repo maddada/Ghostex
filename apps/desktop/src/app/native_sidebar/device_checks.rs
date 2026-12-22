@@ -347,7 +347,6 @@ impl GhostexGpuiApp {
         }
         let checks = &self.native_sidebar.checks;
         let ink = titlebar_active_text_color();
-        let border = titlebar_popup_menu_border_color();
         let compact = window.viewport_size().width < px(1150.);
         let mut edges = Vec::new();
         let mut messages = Vec::new();
@@ -573,8 +572,6 @@ impl GhostexGpuiApp {
                     continue;
                 }
                 let mut card = detail_card()
-                    .border_1()
-                    .border_color(border)
                     .child(
                         h_flex()
                             .flex_wrap()
@@ -1087,6 +1084,7 @@ impl GhostexGpuiApp {
         checks.expanded = None;
         checks.pair = Some((from, to));
         checks.screen_help = None;
+        checks.scroll.scroll_to_bottom();
         cx.notify();
     }
 

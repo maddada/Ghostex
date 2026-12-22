@@ -604,6 +604,7 @@ impl GhostexGpuiApp {
                                 .id(("device-conn-local-switch", idx))
                                 .rounded_full()
                                 .p(px(2.))
+                                .mr(px(-2.))
                                 .switch_row_press(
                                     wash,
                                     false,

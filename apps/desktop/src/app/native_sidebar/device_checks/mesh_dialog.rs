@@ -215,7 +215,8 @@ impl GhostexGpuiApp {
             440.,
             None,
             20.,
-            16.,
+            // An empty body still has a gap on both sides.
+            if body.is_empty() { 8. } else { 16. },
             false,
             body,
             Some(

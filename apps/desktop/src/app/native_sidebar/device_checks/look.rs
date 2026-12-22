@@ -78,9 +78,9 @@ pub(super) fn action(label: &'static str, index: usize) -> gpui::Stateful<gpui::
 pub(super) fn note(s: impl Into<gpui::SharedString>) -> gpui::Div {
     muted(s)
         .bg(card_fill())
-        .rounded(px(10.))
-        .px(px(12.))
-        .py(px(9.))
+        .rounded(px(12.))
+        .px(px(21.))
+        .py(px(10.))
 }
 
 pub(super) fn detail_card() -> gpui::Div {
@@ -88,8 +88,11 @@ pub(super) fn detail_card() -> gpui::Div {
         .w_full()
         .flex_none()
         .bg(card_fill())
-        .rounded(px(11.))
-        .p(px(15.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(titlebar_popup_menu_border_color())
+        .px(px(20.))
+        .py(px(14.))
         .gap(px(8.))
 }
 
