@@ -1169,12 +1169,7 @@ pub fn shown_model_name(raw: &str) -> String {
     let raw = collapse_whitespace(&raw.replace('`', ""));
     let raw = js_trim(&raw);
     let named = |id: &str| humanize_raw_model_slug(id).map(|_| chat_model_name(id));
-    if let Some((head, inner)) = raw
-        .strip_suffix(')')
-        .and_then(|rest| rest.rsplit_once(" ("))
-        .map(|(head, inner)| (js_trim(head), js_trim(inner)))
-        .filter(|(head, inner)| !head.is_empty() && !inner.is_empty())
-    {
+    if let Some((head, inner)) = trailing_parenthesis(raw) {
         if let Some(name) = named(inner) {
             return name;
         }
@@ -1189,6 +1184,25 @@ pub fn shown_model_name(raw: &str) -> String {
         }
     }
     named(raw).unwrap_or_else(|| raw.to_string())
+}
+
+/// `head (inner)` split at the parenthesis that closes the text, so a nested
+/// "Default (Opus 5.6 (1M context))" splits into "Default" and "Opus 5.6 (1M context)".
+fn trailing_parenthesis(text: &str) -> Option<(&str, &str)> {
+    let body = text.strip_suffix(')')?;
+    let mut depth = 0usize;
+    for (at, character) in body.char_indices().rev() {
+        match character {
+            ')' => depth += 1,
+            '(' if depth > 0 => depth -= 1,
+            '(' => {
+                let (head, inner) = (js_trim(&body[..at]), js_trim(&body[at + 1..]));
+                return (!head.is_empty() && !inner.is_empty()).then_some((head, inner));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// A local or slash command's printed output (`<local-command-stdout>`, Codex's `bash-stdout`), which

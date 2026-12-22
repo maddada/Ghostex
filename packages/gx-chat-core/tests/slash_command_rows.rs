@@ -267,6 +267,10 @@ fn an_alias_reply_reads_as_the_model_claude_confirmed() {
             "Set model to Opus 5.6",
         ),
         ("Set model to `Default (Opus 5.6)`", "Set model to Opus 5.6"),
+        (
+            "Set model to `Default (Opus 5.6 (1M context))`",
+            "Set model to Opus 5.6",
+        ),
         // A model the chat cannot name keeps Claude's own words.
         (
             "Set model to `opus[1m] (some-new-model)`",
