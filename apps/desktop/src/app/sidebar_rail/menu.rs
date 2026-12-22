@@ -549,8 +549,9 @@ impl GhostexGpuiApp {
                 let layout = sidebar_rail_layout_now();
                 let next = layout.with_pin(&key, section, pinned);
                 let mut kept = sidebar_rail_kept(&layout);
-                // A removed separator's key is used again for a new one.
-                if is_rail_separator_key(&key) {
+                // A new pin starts behind the arrow, whatever an earlier pin of it was. A removed
+                // separator's key is used again for a new one.
+                if is_rail_separator_key(&key) || !layout.contains(&key) {
                     kept = kept.with(&key, false);
                 }
                 self.save_sidebar_rail(&next, &kept, cx);
@@ -627,6 +628,7 @@ impl GhostexGpuiApp {
         target: RailDropTarget,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.end_sidebar_rail_drag_wait();
         let layout = sidebar_rail_layout_now();
         let moved = layout.dropped(key, target.section, target.index);
         let kept = sidebar_rail_kept(&layout);

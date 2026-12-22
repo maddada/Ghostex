@@ -520,7 +520,13 @@ pub fn rail_kept(settings: &Map<String, Value>, layout: &RailLayout) -> RailKept
         .iter()
         .map(|key| key.to_string())
         .collect();
-    let of_top = |kept: &[String]| layout.top.iter().filter(|key| kept.contains(key)).count();
+    let of_top = |kept: &[String]| {
+        layout
+            .top
+            .iter()
+            .filter(|key| kept.contains(key) && !is_rail_foot_item(key))
+            .count()
+    };
     for key in &layout.top {
         if of_top(&kept) >= RAIL_DEFAULT_KEPT_TOP {
             break;

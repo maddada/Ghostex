@@ -37,7 +37,7 @@ pub(crate) struct RailFold {
     motion: PanelMotion,
     /// The pointer is on the rail, or on the second column beside it.
     pub(super) rail_hovered: bool,
-    spill_hovered: bool,
+    pub(super) spill_hovered: bool,
     /// Since when nothing has held the fold open.
     idle_since: Option<web_time::Instant>,
     /// Counts openings, so the watch of an earlier one ends.
@@ -150,6 +150,12 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    /// The dragged icon was dropped, so a wait it left on the arrow opens nothing.
+    pub(super) fn end_sidebar_rail_drag_wait(&mut self) {
+        self.sidebar_rail.fold.drag_waiting = false;
+        self.sidebar_rail.fold.drag_wait += 1;
+    }
+
     /// A dragged icon moved while the arrow shows: resting on it opens the rest.
     fn sidebar_rail_dragged_over_arrow(&mut self, over: bool, cx: &mut Context<Self>) {
         let fold = &mut self.sidebar_rail.fold;
@@ -197,7 +203,7 @@ impl GhostexGpuiApp {
         };
         let hover = appearance.hover;
         let tooltip = label.clone();
-        let arrow = rail_plain_button("ghostex-gpui-sidebar-rail-arrow")
+        let arrow = rail_plain_button("ghostex-gpui-sidebar-rail-arrow", appearance)
             .role(gpui::Role::Button)
             .aria_label(label)
             .aria_expanded(open)
@@ -258,7 +264,7 @@ impl GhostexGpuiApp {
         let tooltip = label.clone();
         let selected = appearance.selected;
         let hover = if pinned { selected } else { appearance.hover };
-        let pin = rail_plain_button("ghostex-gpui-sidebar-rail-keep-open")
+        let pin = rail_plain_button("ghostex-gpui-sidebar-rail-keep-open", appearance)
             .role(gpui::Role::Button)
             .aria_label(label)
             .aria_selected(pinned)
@@ -375,10 +381,25 @@ impl GhostexGpuiApp {
     }
 }
 
-/// A rail button without a pin of its own.
-fn rail_plain_button(id: &'static str) -> gpui::Stateful<gpui::Div> {
+/// A rail button without a pin of its own. Tab reaches it, since the icons it handles are out of
+/// reach until it is pressed; a click leaves the focus where it was, such as in the chat box.
+fn rail_plain_button(
+    id: &'static str,
+    appearance: &SidebarAppearance,
+) -> gpui::Stateful<gpui::Div> {
+    let ring = appearance.ring;
     div()
         .id(id)
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(move |button| {
+            button.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
+                ring, 1., true,
+            ))
+        })
+        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+            window.prevent_default();
+        })
         .relative()
         .flex_shrink_0()
         .size(px(RAIL_BUTTON))

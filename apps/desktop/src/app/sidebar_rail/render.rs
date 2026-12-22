@@ -689,10 +689,7 @@ impl GhostexGpuiApp {
         if !has_fold {
             top_children.push(self.render_sidebar_rail_more_button(more_target, &appearance, cx));
         } else if fold_drawn {
-            let bottom_tucked: Vec<RailEntry> =
-                bottom.tucked.into_iter().chain(foot.tucked).collect();
-            let bottom_tucked_height = rail_entries_height(&bottom_tucked);
-            // What the rail has left for the opened top icons, over ⋯ and the pin that end them.
+            // What the rail has left for the opened icons beside ⋯ and the pin.
             let room = rail_height
                 - icons_top
                 - top_kept_height
@@ -700,10 +697,21 @@ impl GhostexGpuiApp {
                 - showing_height
                 - 2.0 * RAIL_SLOT
                 - RAIL_SPACER_MIN
-                - bottom_tucked_height
                 - bottom_kept_height
                 - foot_height
                 - foot_padding;
+            // The ones at the bottom come first, from the lowest up; the top ones get the rest.
+            let mut bottom_tucked: Vec<RailEntry> =
+                bottom.tucked.into_iter().chain(foot.tucked).collect();
+            let mut bottom_tucked_height = rail_entries_height(&bottom_tucked);
+            let mut bottom_left_over = 0;
+            while bottom_tucked_height > room && bottom_left_over < bottom_tucked.len() {
+                bottom_tucked_height -= bottom_tucked[bottom_left_over].height;
+                bottom_left_over += 1;
+            }
+            let bottom_left_over: Vec<RailEntry> =
+                bottom_tucked.drain(..bottom_left_over).collect();
+            let room = room - bottom_tucked_height;
             let mut height = 0.0;
             let mut opened: Vec<AnyElement> = Vec::new();
             let mut left_over: Vec<RailEntry> = Vec::new();
@@ -715,6 +723,7 @@ impl GhostexGpuiApp {
                     left_over.push(entry);
                 }
             }
+            left_over.extend(bottom_left_over);
             opened.push(self.render_sidebar_rail_more_button(more_target, &appearance, cx));
             opened.push(self.render_sidebar_rail_fold_pin(&appearance, cx));
             height += 2.0 * RAIL_SLOT;
@@ -739,6 +748,10 @@ impl GhostexGpuiApp {
                     true,
                 ));
             }
+        }
+        if spill.is_none() {
+            // A column that goes away under the pointer never reports its leave.
+            self.sidebar_rail.fold.spill_hovered = false;
         }
         let foot_target = end_target(RailSection::Bottom, true);
         let foot_slot = if has_foot {
