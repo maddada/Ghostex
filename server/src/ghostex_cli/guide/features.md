@@ -4348,7 +4348,10 @@ and a row of controls along the bottom. Use the brain to choose reasoning,
 the bolt to switch Fast mode and the map to switch Codex Plan mode. The chart
 bars appear only when you can switch context windows. When space is tight,
 the buttons keep their icons and drop the values. Hover to read a value.
-Unavailable reasoning and Fast controls stay dimmed. Grok Build's fast model (Grok 4.7
+Unavailable reasoning and Fast controls stay dimmed. For Claude models the
+reasoning list marks High as Recommended, explains Max behind an info icon, and
+sets Ultracode apart at the bottom: Claude plans and runs the workflow, for big
+coding tasks. Opus 4.6, Sonnet 4.6 and older have no Ultracode. Grok Build's fast model (Grok 4.7
 Fast) is not its own row: pick Grok 4.7 and switch Fast mode on or off. Auto, where an agent offers it,
 sits at the top of that agent's list, below any starred models. A tab with more
 than six models (OpenCode and Pi, for example) has a search field above
@@ -5847,10 +5850,8 @@ version of the Projects features in Cursor and Claude Code.
   what you want, and it starts a thread that runs that skill. `/compact`,
   `/clear` and the agent's other own commands work in its chat as usual.
   A project can have several coordinators, one per stream of work. In a
-  coordinator's chat the effort picker offers the same Low, Medium, High and XHigh only.
-  To pick from every level the agent has (Max, Ultra and the like), turn on
-  **Every effort level in coordinator pickers** (Settings > Coordinators > Playbook);
-  a coordinator works best on High or XHigh. From a terminal: `ghostex coordinator
+  coordinator's chat the effort picker offers Low to XHigh and starts on High. Max, Ultra and
+  Ultracode are dimmed there: a coordinator can't use them (its threads can). From a terminal: `ghostex coordinator
   create [--agent <id>] [--goal <text>] [--task <first request>]
   [--model <model>] [--effort <effort>]` (without `--model` or `--effort` it
   starts on the remembered model and effort).
@@ -6591,7 +6592,7 @@ version of the Projects features in Cursor and Claude Code.
   threads after Ghostex closes** (off by default: without it, the coordinator asks
   you first), **Customize coordinator**, **How coordinators
   work** (a short page about working with a coordinator, opened in your
-  browser), every effort level in pickers, how the board opens and Quiet View
+  browser), how the board opens and Quiet View
   for coordinators. Run `ghostex coordinator setup show` to see the defaults.
 - Find **Control panel** beside **Boost** in a coordinator chat or after turning
   on **Coordinator** before the first message. In a narrow chat, look for the
@@ -11754,15 +11755,16 @@ to change first; otherwise the card says to run a full system update (for
 example `sudo pacman -Syu`) in a terminal. The prompt opens only for a click in
 the Ghostex app on that computer while someone is at it (unlocked). Everywhere
 else (the phone, another computer's Ghostex, Ghostex in a browser, a computer
-you only reach over SSH) these rows show a lock, and Update opens a small popup,
-"Password needed to update Claude", with one password field. Type the password
-of the computer the agent is on. It goes straight to sudo there for this one
-update: Ghostex doesn't save it, log it or show it in a chat or terminal, and
-sudo doesn't remember it. The popup then shows the progress and the result, with
-Show details for the package manager's output; after a wrong password you can try
-again. Closing it while it updates doesn't stop the update, and a notice says when it
-ends. Update all asks once per computer for all of its password updates.
-**Skip the password next time** in the popup says how to stop needing it. A
+you only reach over SSH) these rows show a lock, and Update opens a small card
+with the agent, its old and new version and one password field. Type the
+password of the computer the agent is on and press Update. It goes straight to
+sudo there for this one update: Ghostex doesn't save it, log it or show it in a
+chat or terminal, and sudo doesn't remember it. The card then shows the progress
+and the result, with Show details for the package manager's output; after a
+wrong password you can try again. Closing it while it updates doesn't stop the
+update, and a notice says when it ends. Update all asks once per computer for
+all of its password updates. When the update is done, **Set it up** next to "Want
+one-click updates next time?" switches the agent so it stops asking (see below). A
 computer with an older Ghostex, or whose sudo takes a password only in a
 terminal, opens a terminal that asks for it instead. The same runs from a
 terminal: `ghostex agent-cli update claude`, or `ghostex shown-command open

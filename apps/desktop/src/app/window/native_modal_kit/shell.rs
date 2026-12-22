@@ -26,6 +26,8 @@ pub(crate) struct ModalFit {
     fixed: bool,
     /// The content is taller than the window can be: it is drawn inside one scroll area.
     scrolls: Rc<Cell<bool>>,
+    /// The number of blocks changes, so the gaps between them are counted (`any_blocks`).
+    any_blocks: bool,
 }
 
 impl ModalFit {
@@ -34,6 +36,16 @@ impl ModalFit {
             requested: Rc::new(Cell::new(None)),
             fixed: false,
             scrolls: Rc::new(Cell::new(false)),
+            any_blocks: false,
+        }
+    }
+
+    /// For a dialog that isn't always a header and one body: the fixed extra height counts the gaps
+    /// of exactly those two, so one block left a hole and three lost the bottom padding.
+    pub(crate) fn any_blocks() -> Self {
+        Self {
+            any_blocks: true,
+            ..Self::new()
         }
     }
 
@@ -44,6 +56,7 @@ impl ModalFit {
             requested: Rc::new(Cell::new(None)),
             fixed: true,
             scrolls: Rc::new(Cell::new(false)),
+            any_blocks: false,
         }
     }
 
@@ -66,6 +79,7 @@ impl ModalFit {
         let requested = self.requested.clone();
         let fixed = self.fixed;
         let scrolls = self.scrolls.clone();
+        let any_blocks = self.any_blocks;
         move |bounds, window, cx| {
             if bounds.is_empty() {
                 return;
@@ -74,7 +88,12 @@ impl ModalFit {
                 .iter()
                 .map(|bounds| f32::from(bounds.size.height))
                 .sum();
-            let mut needed = (content + extra_height).round();
+            let more_gaps = if any_blocks {
+                (bounds.len() as f32 - 2.0) * MODAL_SECTION_GAP
+            } else {
+                0.0
+            };
+            let mut needed = (content + extra_height + more_gaps).round();
             let current = f32::from(window.viewport_size().height).round();
             // gpui can resize a window but not move it, and the resize keeps the top edge, so the
             // tallest a fitted window may grow is the room below its top.

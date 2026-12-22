@@ -10,6 +10,12 @@
 //! stays for a computer whose Ghostex or sudo can't take the popup's password, for older clients and
 //! for `ghostex agent-cli update`.
 //!
+//! CDXC:Updates 2026-12-22 DECISION: User, on the first popup: "the dialog itself is ugly and text is
+//! repeating the word password twice and we need to simplify it please make it more friendly and
+//! clear". Of three looks they picked the update card (the agent, its two versions, one field, one
+//! button), and to say how to stop needing the password only after the update finishes. Supersedes
+//! the reason, the "never saved" line and "Skip the password next time" in the asking popup.
+//!
 //! CDXC:Updates 2026-12-22 WHY: the password is never written anywhere. The route moves it out of
 //! the request before anything else reads the request (`take_password`), gxserver's copies of it
 //! (the request's bytes and the password itself) are wiped from memory when dropped (the HTTP
@@ -83,6 +89,29 @@ pub(crate) fn take_password(body: &mut Value) -> Option<Password> {
     }
 }
 
+/// The versions the popup shows, without the distribution's own packaging number (`2.1.355-1` is
+/// 2.1.355), unless only that number changes.
+fn shown_versions(installed: Option<&str>, candidate: &str) -> (Option<String>, String) {
+    let short = |version: &str| {
+        let version = version
+            .split_once(':')
+            .filter(|(epoch, _)| epoch.bytes().all(|byte| byte.is_ascii_digit()))
+            .map_or(version, |(_, rest)| rest);
+        version
+            .rsplit_once('-')
+            .filter(|(_, release)| release.starts_with(|c: char| c.is_ascii_digit()))
+            .map_or(version, |(upstream, _)| upstream)
+            .to_string()
+    };
+    let to = short(candidate);
+    match installed {
+        Some(installed) if short(installed) == to => {
+            (Some(installed.to_string()), candidate.to_string())
+        }
+        installed => (installed.map(short), to),
+    }
+}
+
 /// The popup's three calls; `None` for every other action of the endpoint.
 pub(crate) async fn dispatch(
     paths: &GxserverPaths,
@@ -117,8 +146,9 @@ fn run_id(params: &Map<String, Value>) -> Result<String, String> {
         .ok_or_else(|| "Missing update id.".to_string())
 }
 
-/// What the popup says before anything runs: the agents, why sudo is needed, whether sudo may let
-/// this through without a password (`tryWithout`), and how to stop needing it. `terminal: true`
+/// What the popup says before anything runs: the agents with their versions, the computer, and
+/// whether sudo may let this through without a password (`tryWithout`). `title`, `reason` and `skip`
+/// are read only by phones and desktops from before the update card. `terminal: true`
 /// means this computer can't take the password from the popup, so the client opens the terminal.
 async fn open(paths: &GxserverPaths, ids: &[String]) -> Result<Value, String> {
     if ids.is_empty() {
@@ -156,7 +186,15 @@ async fn open(paths: &GxserverPaths, ids: &[String]) -> Result<Value, String> {
                 links.push(json!({ "label": format!("Install guide for {shown}"), "url": url }));
             }
         }
-        agents.push(json!({ "id": id, "name": shown, "version": candidate }));
+        let (from, to) = shown_versions(plan.installed.as_deref(), &candidate);
+        let mut agent = json!({
+            "id": id, "name": shown, "version": candidate, "from": from, "to": to,
+        });
+        // "Set it up" on the finished popup: the switch Settings > Agents offers (switch_runs.rs).
+        if let Some(switch) = state["noPasswordSwitch"].as_object() {
+            agent["switch"] = json!({ "manager": switch["manager"], "folder": switch["folder"] });
+        }
+        agents.push(agent);
         names.push(shown);
     }
     if agents.is_empty() {
@@ -283,7 +321,7 @@ fn refusal_answer(outcome: system_package::SudoOutcome) -> (&'static str, String
     use system_package::SudoOutcome;
     match outcome {
         SudoOutcome::AsksForPassword => ("password", String::new()),
-        SudoOutcome::WrongPassword => ("wrongPassword", "Wrong password. Try again.".to_string()),
+        SudoOutcome::WrongPassword => ("wrongPassword", "That didn't work. Try again.".to_string()),
         SudoOutcome::NeedsTerminal => ("terminal", String::new()),
         SudoOutcome::Refused(message) => ("failed", message),
         SudoOutcome::Ran { output, .. } => ("failed", output),

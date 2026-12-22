@@ -686,7 +686,27 @@ pub(crate) fn modal_text_input(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
+    modal_text_input_marked(p, state, disabled, false, window, cx)
+}
+
+/// [`modal_text_input`] whose border turns to the error colour while `wrong`: what was typed was
+/// refused.
+pub(crate) fn modal_text_input_marked(
+    p: &ModalPalette,
+    state: &gpui::Entity<InputState>,
+    disabled: bool,
+    wrong: bool,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    let border = if wrong {
+        p.destructive
+    } else if focused {
+        p.muted
+    } else {
+        p.hairline
+    };
     div()
         .w_full()
         .min_w_0()
@@ -696,7 +716,7 @@ pub(crate) fn modal_text_input(
         .items_center()
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused { p.muted } else { p.hairline }))
+        .border_color(hsla(border))
         .bg(hsla(p.raised))
         .when(disabled, |this| this.opacity(0.5))
         .child(

@@ -80,9 +80,6 @@ pub struct CoreState {
     pub answers_wait_for_idle: bool,
     /// Ordinary sends use the queue during a running turn.
     pub queue_while_working: bool,
-    /// The Show all effort levels setting (`orchestratorAllEfforts`), from the chat settings or the
-    /// latest read; off by default, which narrows an orchestrator's effort pickers.
-    pub all_orchestrator_efforts_enabled: bool,
     /// The Varied thinking words setting (`chatVariedWorkingWords`), from the chat settings or the
     /// latest read; off by default, which makes the working strip say Thinking.
     pub varied_working_words: bool,

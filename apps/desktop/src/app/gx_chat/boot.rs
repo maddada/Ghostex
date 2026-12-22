@@ -262,9 +262,6 @@ pub(super) fn chat_settings() -> ChatSettings {
         answers_wait_for_idle: object
             .get("chatAnswersWaitForIdle")
             .and_then(Value::as_bool),
-        all_orchestrator_efforts: object
-            .get("orchestratorAllEfforts")
-            .and_then(Value::as_bool),
         varied_working_words: object
             .get("chatVariedWorkingWords")
             .and_then(Value::as_bool),
