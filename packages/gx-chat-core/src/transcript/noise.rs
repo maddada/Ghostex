@@ -934,18 +934,25 @@ fn setting_status_label(message: &ChatMessage, text: &str) -> Option<String> {
     if let Some(effort) = effort_set_by_command_output(text) {
         return Some(format!("Set effort level to {}", effort_label(&effort)));
     }
+    const HEAD: &str = "set model to ";
     let text = collapse_whitespace(text);
-    if !ascii_lower(&text).starts_with("set model to ") {
+    if !ascii_lower(&text).starts_with(HEAD) {
         return None;
     }
-    // "… with high effort" reads with the effort's display label, as every effort in chat does.
+    let rest = &text[HEAD.len()..];
+    // "… with high effort" reads with the effort's display label, as every effort in chat does,
+    // and the model as the chat box names it.
     Some(
-        match text
+        match rest
             .rsplit_once(" with ")
-            .and_then(|(head, tail)| Some((head, tail.strip_suffix(" effort")?)))
+            .and_then(|(model, tail)| Some((model, tail.strip_suffix(" effort")?)))
         {
-            Some((head, level)) => format!("{head} with {} effort", effort_label(level)),
-            None => text,
+            Some((model, level)) => format!(
+                "Set model to {} with {} effort",
+                shown_model_name(model),
+                effort_label(level)
+            ),
+            None => format!("Set model to {}", shown_model_name(rest)),
         },
     )
 }
@@ -1117,32 +1124,8 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
         if let Some(result) = hermes_compress_result(&text) {
             return Some(result);
         }
-        if let Some(model) = model_set_by_command_output(&text) {
-            let name = plain_note_label(&model.model).replace('`', "");
-            return Some(SuppressedTurn::Status {
-                label: match &model.effort {
-                    Some(effort) => format!("Set model to {name} with {effort} effort"),
-                    None => format!("Set model to {name}"),
-                },
-                tone: None,
-            });
-        }
-        if let Some(effort) = effort_set_by_command_output(&text) {
-            // CDXC:SessionChat 2026-10-01 DECISION: User: show a successful `/effort` or `/fast` as
-            // its own completed-action pill, with the effort in the same display capitalization
-            // used everywhere else in chat; an `/effort` right after a `/model` folds into the
-            // model's pill instead (`fold_model_effort_pairs`), superseding the 2026-09-09 pill
-            // beside the model change.
-            return Some(SuppressedTurn::Status {
-                label: format!("Set effort level to {}", effort_label(&effort)),
-                tone: None,
-            });
-        }
-        if let Some(fast_mode) = fast_mode_set_by_command_output(&text) {
-            return Some(SuppressedTurn::Status {
-                label: format!("Fast mode {fast_mode}"),
-                tone: None,
-            });
+        if let Some(label) = command_setting_label(&text) {
+            return Some(SuppressedTurn::Status { label, tone: None });
         }
     }
     if label == "Task notification" {
@@ -1154,6 +1137,58 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
         }
     }
     Some(SuppressedTurn::Collapsed { label })
+}
+
+/// The status row a `/model`, `/effort` or `/fast` output reads as, from the output's text.
+fn command_setting_label(text: &str) -> Option<String> {
+    if let Some(model) = model_set_by_command_output(text) {
+        let name = shown_model_name(&model.model);
+        return Some(match &model.effort {
+            Some(effort) => format!("Set model to {name} with {effort} effort"),
+            None => format!("Set model to {name}"),
+        });
+    }
+    if let Some(effort) = effort_set_by_command_output(text) {
+        // CDXC:SessionChat 2026-10-01 DECISION: User: show a successful `/effort` or `/fast` as
+        // its own completed-action pill, with the effort in the same display capitalization
+        // used everywhere else in chat; an `/effort` right after a `/model` folds into the
+        // model's pill instead (`fold_model_effort_pairs`), superseding the 2026-09-09 pill
+        // beside the model change.
+        return Some(format!("Set effort level to {}", effort_label(&effort)));
+    }
+    fast_mode_set_by_command_output(text).map(|fast_mode| format!("Fast mode {fast_mode}"))
+}
+
+/// The model a "Set model to …" line names, as the chat box's model pill names it
+/// (`chat_model_name`).
+///
+/// CDXC:SessionChat 2026-12-22 DECISION:
+/// The user, about "Set model to opus[1m] (claude-opus-5-6)" beside "Set model to Fable 5.2": "if we can show the name in the chat transcript exactly as it's shown here in the model picker or in the chat box that would be better please", pointing at the pill's "Opus 5.6". Claude Code 2.1.354 answers `/model <alias>` with `alias (full-id)`: the row names the full id, the model Claude confirmed, so an older Claude Code's `sonnet (claude-sonnet-5-5)` reads Sonnet 5.5. 1M context goes unnamed, as on the pill (1M is the normal window); "Default (Opus 5.6)" reads as the model; a name the chat cannot read keeps Claude's own text. Every agent's model row (Empryo's too) goes through here.
+pub fn shown_model_name(raw: &str) -> String {
+    use crate::menus::catalog::{chat_model_name, humanize_raw_model_slug};
+    let raw = collapse_whitespace(&raw.replace('`', ""));
+    let raw = js_trim(&raw);
+    let named = |id: &str| humanize_raw_model_slug(id).map(|_| chat_model_name(id));
+    if let Some((head, inner)) = raw
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .map(|(head, inner)| (js_trim(head), js_trim(inner)))
+        .filter(|(head, inner)| !head.is_empty() && !inner.is_empty())
+    {
+        if let Some(name) = named(inner) {
+            return name;
+        }
+        if matches!(
+            ascii_lower(inner).as_str(),
+            "1m" | "1m context" | "1m context window"
+        ) {
+            return shown_model_name(head);
+        }
+        if crate::menus::catalog::is_placeholder_model_label(head) {
+            return shown_model_name(inner);
+        }
+    }
+    named(raw).unwrap_or_else(|| raw.to_string())
 }
 
 /// A local or slash command's printed output (`<local-command-stdout>`, Codex's `bash-stdout`), which
@@ -1438,11 +1473,8 @@ fn command_output_note(raw_text: &str) -> Value {
 }
 
 /// A command note's label as plain words: the note draws no Markdown, so `` `code` `` loses its
-/// backticks, and a Claude model id reads as its name.
-///
-/// CDXC:SessionChat 2026-12-22 DECISION:
-/// The user, about Claude's "Set model to `claude-opus-5-6`" row after a typed `/model`: show it
-/// cleanly, with the model's name when there is one ("Set model to Opus 5.6"), on every client.
+/// backticks, and a Claude model id reads as its name (the model row itself is
+/// `shown_model_name`, which carries the user's decision).
 fn plain_note_label(line: &str) -> String {
     let named = |word: &str| {
         crate::menus::catalog::parse_claude_api_slug(word)

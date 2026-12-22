@@ -237,6 +237,100 @@ fn a_typed_model_id_reads_as_the_model_name() {
     }
 }
 
+/// Claude Code 2.1.354 answers `/model <alias>` with `alias (full-id)`: the row names the model
+/// Claude confirmed, as the chat box names it, so an older Claude Code's Sonnet 5.5 says 5.5.
+#[test]
+fn an_alias_reply_reads_as_the_model_claude_confirmed() {
+    for (output, label) in [
+        (
+            "Set model to `opus[1m] (claude-opus-5-6)`",
+            "Set model to Opus 5.6",
+        ),
+        (
+            "Set model to `opus (claude-opus-5-6)`",
+            "Set model to Opus 5.6",
+        ),
+        (
+            "Set model to `sonnet (claude-sonnet-5-5)`",
+            "Set model to Sonnet 5.5",
+        ),
+        (
+            "Set model to `opus[1m] (claude-opus-5-5)` for this session only",
+            "Set model to Opus 5.5",
+        ),
+        (
+            "Set model to `sonnet (claude-sonnet-5-6)` with low effort",
+            "Set model to Sonnet 5.6 with Low effort",
+        ),
+        (
+            "Set model to `Opus 5.6 (1M context)`",
+            "Set model to Opus 5.6",
+        ),
+        ("Set model to `Default (Opus 5.6)`", "Set model to Opus 5.6"),
+        // A model the chat cannot name keeps Claude's own words.
+        (
+            "Set model to `opus[1m] (some-new-model)`",
+            "Set model to opus[1m] (some-new-model)",
+        ),
+        (
+            "Set model to `Opus 5.5` and saved as your default for new sessions",
+            "Set model to Opus 5.5",
+        ),
+    ] {
+        let rows = surface_skill_invocation_user_turns(&shared(&[
+            user_row(
+                "c1",
+                "<command-name>/model</command-name>\n<command-args>opus[1m]</command-args>",
+            ),
+            user_row(
+                "c2",
+                &format!("<local-command-stdout>{output}</local-command-stdout>"),
+            ),
+        ]));
+        let projected: Vec<Value> = rows.iter().map(|row| projected(row)).collect();
+        assert_eq!(projected[1]["suppressed"]["label"], label, "{output}");
+        assert_eq!(projected[1]["suppressed"]["subject"], "setting");
+    }
+}
+
+/// Empryo's model row (gxserver writes it from the model id) names the model as its chat box does.
+#[test]
+fn an_empryo_model_row_reads_as_the_chat_box_names_the_model() {
+    for (text, label) in [
+        (
+            "Set model to gpt-6.1-sol with high effort",
+            "Set model to 6.1 Sol with High effort",
+        ),
+        ("Set model to claude-opus-5-6", "Set model to Opus 5.6"),
+        ("Set model to glm-5.3", "Set model to glm-5.3"),
+    ] {
+        let row: ChatMessage = serde_json::from_value(json!({
+            "id": "empryo:note:t:0",
+            "role": "system",
+            "blocks": [{ "type": "text", "text": text }],
+            "timestamp": 1_700_000_000_000_i64,
+            "source": "transcript",
+        }))
+        .unwrap();
+        assert_eq!(projected(&row)["suppressed"]["label"], label, "{text}");
+    }
+}
+
+/// The same name for the model the chat box's pill shows.
+#[test]
+fn the_row_and_the_chat_box_share_one_name() {
+    use ghostex_gx_chat_core::menus::catalog::chat_model_name;
+    use ghostex_gx_chat_core::transcript::noise::shown_model_name;
+    for id in [
+        "claude-opus-5-6",
+        "claude-fable-5-2",
+        "gpt-6.2-sol",
+        "Opus 5.6",
+    ] {
+        assert_eq!(shown_model_name(id), chat_model_name(id), "{id}");
+    }
+}
+
 /// A slash command opens its own turn, so it keeps its scroll mark; its output opens none.
 #[test]
 fn the_command_opens_a_turn_and_its_output_does_not() {
