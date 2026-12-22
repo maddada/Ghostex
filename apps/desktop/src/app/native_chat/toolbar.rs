@@ -332,20 +332,22 @@ impl NativeChatView {
         (controls, width * p.scale)
     }
 
+    /// What a control takes off the row when it folds: Copy Report goes with Terminal View.
+    fn composer_control_width(&self, id: &str) -> f32 {
+        if id == "terminal" && self.copy_report_pill_shown() {
+            BUTTON_SIZE + BUTTON_GAP + COPY_REPORT_PILL_WIDTH
+        } else {
+            BUTTON_SIZE
+        }
+    }
+
     /// The buttons' width as drawn, with what More actions took off the row.
     pub(super) fn composer_toolbar_width(&self, p: &ChatAppearance) -> f32 {
         let (controls, width) = self.composer_toolbar_parts(p);
         let folded: f32 = controls
             .iter()
             .filter(|id| self.composer_control_overflowed(id))
-            .map(|id| {
-                let report = if *id == "terminal" && self.copy_report_pill_shown() {
-                    COPY_REPORT_PILL_WIDTH + BUTTON_GAP
-                } else {
-                    0.0
-                };
-                BUTTON_SIZE + BUTTON_GAP + report
-            })
+            .map(|id| self.composer_control_width(id) + BUTTON_GAP)
             .sum();
         width - folded * p.scale
     }
@@ -368,7 +370,7 @@ impl NativeChatView {
         let (controls, actions_width) = self.composer_toolbar_parts(p);
         let controls: Vec<Value> = controls
             .iter()
-            .map(|id| json!({"id":id,"width":BUTTON_SIZE*scale}))
+            .map(|id| json!({"id":id,"width":self.composer_control_width(id)*scale}))
             .collect();
         let text_room = if self.collab_guest() || self.maximized_window.is_some() {
             0.0
