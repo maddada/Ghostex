@@ -231,7 +231,6 @@ impl NativeChatView {
     pub(super) fn reply_hold_sync(&self) -> AnyElement {
         let arrival = self.reply_arrival.clone();
         let list = self.list.clone();
-        let inset = self.transcript_inset;
         let margin = super::scroll_bottom::question_jump_margin()
             * super::appearance::ChatAppearance::current(&self.snapshot).scale;
         gpui::canvas(
@@ -271,7 +270,7 @@ impl NativeChatView {
                 };
                 let view = list.viewport_bounds();
                 let view_top = view.top().as_f32();
-                let view_bottom = view.bottom().as_f32() - inset;
+                let view_bottom = view.bottom().as_f32();
                 let at = match hold.at {
                     Some(at) => at,
                     None => match hold_line(view_top, view_bottom, top, bottom, margin) {

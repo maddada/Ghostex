@@ -2611,7 +2611,7 @@ the session's agent has installed: in the chat a skill goes into the chat box as
 that pill, and in the terminal it is typed into the agent's input; neither sends
 it. Its last row, Manage skills, opens the Agents Hub (on the phone, Settings >
 Agents Hub for that computer and project).
-Use the paperclip to attach images, files, or folders. On Linux, choose
+Choose ••• > **Attach a file or folder** in the chat box to attach images, files, or folders. On Linux, choose
 **Images or files…** or **Folders…** before selecting items in the system picker;
 the terminal's attachment action offers the same choices.
 Click a picture in the chat (a thumbnail, or a picture in a reply) to open it
@@ -3280,14 +3280,15 @@ open an Empryo panel (`/router`, `/models`, `/settings` and the like) show a car
 while the panel is open, with Close panel and Terminal View; a message sent from
 the chat closes the panel first. The Ghostex phone app opens Empryo sessions in
 chat too, with the same cards, and offers Fork and Make Coordinator on them.
-Scrolling up collapses the composer; returning to the bottom expands it.
-Settings > Chat Box > Power User Flags > While scrolling, the chat box: Stays full size leaves the desktop
-chat box at full size instead (`sessionChatKeepComposerExpanded`; Shrinks by default).
-In a short pane, such as one half of a stacked split, the chat box stays
-collapsed even at the bottom of the conversation until you click it, and
-collapses again when you click elsewhere.
-An empty collapsed composer shows only the first placeholder line, and scrolling
-keeps the same toolbar buttons visible.
+The chat box is one row while your message fits on a line: the model, your
+text, the round ••• (More actions) and microphone buttons, and Send. In a
+Terminal-based chat the Terminal View button sits between ••• and the
+microphone, unless your settings keep it in •••. A longer message moves the
+buttons to a row of their own under the text, and the box grows with it up to
+about a third of the chat, then scrolls. Scrolling the chat never changes the
+box's size. From four lines a Maximize button shows at the text's top right
+corner, unless your settings keep it in •••. While the message is longer than three lines, the Inbox above the box
+folds to its bar, which keeps its count, and opens again when you send.
 Right-to-left languages (Arabic, Hebrew, Persian and the like) work in the chat
 box and the transcript: a line that starts in one of them is right-aligned and
 reads right to left, like a web text box, and the arrow keys follow its reading
@@ -4312,14 +4313,15 @@ with their number sits in the pill strip along the chat box's top edge, after
 Resources, Workers and the other pills (before the Links pill); click or tap it
 to open the stashed prompts (Saved Prompts on the computer, Saved prompts on the
 phone). Alt+S (Option+S on macOS) is the Stash Prompt shortcut in a chat too.
-The Maximize chat box button's tooltip shows the Maximize Chat Box shortcut (Option+Ctrl+M
+The Maximize chat box button (beside a message of four lines or more, unless your
+settings keep it in •••; otherwise it is in the ••• menu) shows the Maximize Chat Box shortcut in its tooltip (Option+Ctrl+M
 on macOS, Ctrl+Alt+Shift+M on Windows and Linux), which maximizes the chat box of
 the chat you are in, or restores it. The Prompt Editor shortcut (Ctrl+G on macOS,
 Ctrl+Shift+G on Windows and Linux) does the same while you are in a chat: it
 maximizes the chat box with your text in it, and pressing it again restores it.
 As space gets tighter, toolbar buttons move into More actions one at a time:
-Note, Attach, Maximize chat box, then Terminal View. The microphone never moves:
-it always stays right next to Send.
+Note, then Terminal View. The microphone never moves: it always stays right
+next to Send. Attaching is the first row under •••.
 If the options still do not fit beside the model, they move into More
 actions > More; the model pill shortens instead of moving.
 Controls return as space opens up; More actions, Dictate and Send or Stop stay visible.
@@ -5106,7 +5108,7 @@ Related settings: `hideAccountEmails`, `preferredAgentInterface`, `sessionChatTh
 slider that reads Auto until dragged; a percentage is the widest the transcript gets, taken of
 the window, so a side panel you open takes the empty space beside it first), `sessionChatDetailedView`,
 `sessionChatFileEditPreviews`, `sessionChatMutedThinking`,
-`sessionChatKeepComposerExpanded`, `sessionChatConfirmEscapeInterrupt`, `chatEnterSends`,
+`sessionChatConfirmEscapeInterrupt`, `chatEnterSends`,
 `terminalViewWidthMode` (`match-chat` makes the terminal body the same width
 as the chat transcript), `terminalWidthApplyToCommandPaneTerminals`.
 
@@ -6169,9 +6171,11 @@ version of the Projects features in Cursor and Claude Code.
   pointer is over the open Inbox's list (a finger on it on the phone), its pings
   and statuses keep their places so a click never lands on the wrong one; ones
   that arrive meanwhile wait behind an **N new** pill over the list's top, and a
-  click on it (or moving the pointer away) shows them. The Inbox folds only
-  when you fold it: something new opens a folded Inbox, and it then stays open
-  after you handle it. Once nothing is left to answer or read, the open Inbox
+  click on it (or moving the pointer away) shows them. When you fold
+  the Inbox, something new opens it again, and it then stays open after you
+  handle it. It also folds to its bar while a message longer than three lines is
+  in the chat box; something new then waits in the bar's count, and once you
+  send, the Inbox goes back to how it was. Once nothing is left to answer or read, the open Inbox
   says **All caught up** above Recent. **Catch up**,
   the **▶** button with a count in the Inbox bar (there whether the Inbox is
   open or folded), goes through everything one at a time in one card of a
@@ -9722,8 +9726,10 @@ card's Keep menu sets how long that file is kept: No expiry (the default), 1
 week or 1 month. This works for every agent Ghostex runs
 (Claude, Codex, OpenCode and the rest), in the chat on the computer and on the
 phone, and covers a sudo password too. The card closes on its own when the
-agent stops waiting (10 minutes unless it asked for longer). Once saved, its
-lock turns green and Got it puts the card away on all your devices. While a
+agent stops waiting (10 minutes unless it asked for longer). Once you save or
+decline, the card goes away on all your devices and one line in the chat says
+what happened, such as "Secret saved: SSH password" or "Secret declined: SSH
+password"; the line never shows the value. While a
 card is open the chat box still works: typing goes to the card until you click
 into the chat box, and from then on to the chat. If something you send from the
 chat box looks like a key or password, Ghostex warns you inside the box and
@@ -9754,7 +9760,7 @@ voice agent's xAI and OpenAI key fields, where the key is then read from
 read. "Check a 1Password reference", under the 1Password accounts, tries a reference and says only
 whether it worked.
 
-Choose Attach > Secret or type /secret in an empty chat box and select Secret.
+Choose ••• > Attach a file or folder > Secret or type /secret in an empty chat box and select Secret.
 Enter a public name and a private value. Choose Save privately. The attachment appears
 above your draft and below your sent message. The agent gets the name and
 file path. Pasting a recognized key fills an open request or offers a new
@@ -11834,7 +11840,7 @@ offer Go back.
 
 Experience sets how much the chat box, chat, sidebar and Settings show, on the
 computer and on the phone, each device on its own. Chill is a minimal chat box
-in Auto mode (the field, the model, the effort, •••, attach, the mic and Send),
+in Auto mode (the field, the model, the effort, •••, the mic and Send),
 one-line status while agents work (in Quiet View the running turn stays one line
 that counts its time, "Working · 1m 12s", and each line names only its reports),
 and a clean sidebar with names only. Regular is the balanced default: it adds

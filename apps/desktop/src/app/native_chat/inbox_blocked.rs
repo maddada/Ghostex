@@ -32,8 +32,8 @@ impl NativeChatView {
         if self.effective_dock_hidden() {
             self.set_optimistic_dock_hidden(false, cx);
         }
-        if self.board.dock_error_active {
-            self.board.dock_peek_over_error = true;
+        if self.board.dock_folded_for_room {
+            self.board.dock_peeked = true;
         }
         let rows: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
         let limit = dock["limit"].as_u64().unwrap_or(4) as usize;

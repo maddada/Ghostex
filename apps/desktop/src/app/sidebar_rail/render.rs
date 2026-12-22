@@ -10,8 +10,6 @@ use gpui::{
     Window, div, px,
 };
 use gpui_component::ElementExt as _;
-use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::tooltip::ManagedTooltipPlacement;
 use gpui_component::v_flex;
 
 use ghostex_gx_core::sidebar_rail::{
@@ -20,6 +18,7 @@ use ghostex_gx_core::sidebar_rail::{
 };
 
 use super::model::*;
+use super::tooltip::RailTooltipExt as _;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
@@ -971,13 +970,16 @@ impl GhostexGpuiApp {
                         },
                     )
             })
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
-                crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
-                    tooltip.clone(),
-                    window,
-                    cx,
-                )
-            });
+            .rail_tooltip(
+                move |window, cx| {
+                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
+                        tooltip.clone(),
+                        window,
+                        cx,
+                    )
+                },
+                cx,
+            );
         let Some(target) = drop_target.filter(|_| !cfg!(ghostex_web)) else {
             return rail_drop_slot(button.into_any_element(), None, cx);
         };
@@ -1154,13 +1156,16 @@ impl GhostexGpuiApp {
                     }),
                 )
             })
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, |window, cx| {
-                crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
-                    "More: pin anything to the rail".to_string(),
-                    window,
-                    cx,
-                )
-            })
+            .rail_tooltip(
+                |window, cx| {
+                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
+                        "More: pin anything to the rail".to_string(),
+                        window,
+                        cx,
+                    )
+                },
+                cx,
+            )
             .into_any_element();
         rail_drop_slot(
             more,
@@ -1217,13 +1222,16 @@ impl GhostexGpuiApp {
                 cx.stop_propagation();
                 app.toggle_native_sidebar_usage_visible(cx);
             }))
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
-                crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
-                    tooltip.to_string(),
-                    window,
-                    cx,
-                )
-            });
+            .rail_tooltip(
+                move |window, cx| {
+                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
+                        tooltip.to_string(),
+                        window,
+                        cx,
+                    )
+                },
+                cx,
+            );
         div()
             .id("ghostex-gpui-sidebar-rail-usage-hover")
             .flex_shrink_0()
@@ -1278,13 +1286,16 @@ impl GhostexGpuiApp {
             .on_mouse_down(MouseButton::Right, |_, _, cx| {
                 cx.stop_propagation();
             })
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
-                crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
-                    tooltip.to_string(),
-                    window,
-                    cx,
-                )
-            })
+            .rail_tooltip(
+                move |window, cx| {
+                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
+                        tooltip.to_string(),
+                        window,
+                        cx,
+                    )
+                },
+                cx,
+            )
             .into_any_element()
     }
 }
