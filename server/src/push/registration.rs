@@ -402,8 +402,9 @@ fn read_machine_id(params: &Map<String, Value>) -> Result<String, PushTokenError
 /// User, approving PR #473's iPhone push: "yes. fix pairing also": a phone removed from Paired devices must stop getting pushes. A phone that calls with its own API token (`caller_device`, every phone paired since per-device tokens) registers and unregisters only as itself: its registration is bound to its own pairing whatever `deviceId` it sends (another phone's id is refused), so removing it deletes that registration, and it cannot unregister another phone's computer id. This supersedes the 2026-10-31 rule that took the device id from the request body.
 /// CDXC:Notifications 2026-10-31 WHY:
 /// A caller with the computer's main token proves no phone, so the computer id and device id it sends are names, not proof of which phone is asking. A registration therefore never takes over what another binding holds: a token or a paired device already registered under another computer id is refused, and a computer id keeps the paired device it was registered with until it is unregistered. The phone unregisters and registers again to change either.
+/// An entry registered without a paired device belongs to no phone: a registration that names one takes it over, and a phone calling with its own token may remove it, as with the Live Activity. Otherwise a phone that registered over SSH and paired later could neither change nor end its registration.
 /// A device id must name a phone paired with this computer, checked while the store lock is held; unpairing holds the same lock from deleting that phone's registration until its pairing row is gone, so a registration racing an unpair cannot leave a token behind.
-/// SEE-ALSO: server/src/remote_access/paired_devices.rs (unpair deletes the linked registration).
+/// SEE-ALSO: server/src/remote_access/paired_devices.rs (unpair deletes the linked registration), `owned_by_another` in server/src/live_activity/registration.rs.
 fn apply_push_token_request(
     paths: &GxserverPaths,
     request: PushTokenRequest,
@@ -421,7 +422,10 @@ fn apply_push_token_request(
             if let Some(caller) = caller_device {
                 if registrations.iter().any(|registration| {
                     registration.machine_id == machine_id
-                        && registration.device_id.as_deref() != Some(caller)
+                        && registration
+                            .device_id
+                            .as_deref()
+                            .is_some_and(|device_id| device_id != caller)
                 }) {
                     return Err(PushTokenError::forbidden(
                         "This computer id is registered by another phone.",
@@ -467,7 +471,10 @@ fn apply_push_token_request(
             let existing = registrations
                 .iter()
                 .position(|registration| registration.machine_id == machine_id);
-            if existing.is_some_and(|index| registrations[index].device_id != device_id) {
+            if existing.is_some_and(|index| {
+                let held = &registrations[index].device_id;
+                held.is_some() && *held != device_id
+            }) {
                 return Err(PushTokenError::conflict(
                     "This computer id is registered with a different pairing. Unregister it, then register again.",
                 ));
