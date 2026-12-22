@@ -85,7 +85,7 @@ impl GhostexGpuiApp {
         if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal {
             let remote_key = GpuiRemoteAttachSessionKey::from(&reference);
             // CDXC:Drafts 2026-12-22 WHY:
-            // GitHub #2073: a project switch drops every pending Chat intent, so one armed before the switch was gone when the chat opened, its first message was never claimed and a handoff to another computer opened an empty chat. The switch comes first, and an intent the caller armed for this session is carried across it. The tab check below also needs the session's own project on screen: tab numbers are per project.
+            // GitHub #2073: a project switch drops every pending Chat intent, so one armed before the switch was gone when the chat opened, its first message was never claimed and a handoff to another computer opened an empty chat. The switch comes first, and an intent the caller armed for this session is carried across it. The tab check below also needs the session's own project on screen: tab numbers are per project. The previous selection's follow-up is finished before the switch: left waiting, the open below runs it in the middle, and it publishes the old project, which switches back and drops the intent again (seen from one project of a connected computer to another).
             let workspace_key = GpuiWorkspaceTerminalSessionKey::Remote(remote_key.clone());
             let armed = self
                 .pending_agents_chat_launch_intents
@@ -93,6 +93,7 @@ impl GhostexGpuiApp {
             let follow_view = self
                 .pending_agents_chat_launch_follow_view
                 .contains(&workspace_key);
+            self.gx_store_flush_local_selection(cx);
             self.swap_agents_workspace_to_project_id(
                 Some(gpui_remote_scoped_project_id(
                     remote_key.remote_machine_id.as_str(),
