@@ -72,11 +72,16 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
                     names(more)
                 ),
             };
-            let (_, along) = removal_effects(mesh, &me.id, id);
+            let (stay, along) = removal_effects(mesh, &me.id, id);
             match along.as_slice() {
                 [] => {}
                 [one] => line += &format!(" {one} goes too."),
                 more => line += &format!(" {} go too.", names(more)),
+            }
+            match stay.as_slice() {
+                [] => {}
+                [one] => line += &format!(" {one}, which it added, stays."),
+                more => line += &format!(" {}, which it added, stay.", names(more)),
             }
             Words {
                 title: format!("Remove {}?", mesh.member(id)?.member.end.name),

@@ -1,9 +1,8 @@
 //! The ⋯ menus and the ⓘ note of the Devices page: one small button, its popover drawn inside the
 //! Settings window.
-use super::super::menus::press_position;
 use super::*;
 use crate::app::window::settings_modal::{fields::settings_menu_panel, palette::SettingsPalette};
-use gpui::{Anchor, Pixels, Point, anchored, deferred, point};
+use gpui::{Anchor, anchored, deferred, point};
 use std::rc::Rc;
 
 type Run = Rc<dyn Fn(&mut GhostexGpuiApp, &mut Window, &mut Context<GhostexGpuiApp>)>;
@@ -12,8 +11,6 @@ type Run = Rc<dyn Fn(&mut GhostexGpuiApp, &mut Window, &mut Context<GhostexGpuiA
 #[derive(Default)]
 pub(super) struct Popover {
     open: Option<String>,
-    /// The press that closed one, on which button: that press's click doesn't open it again.
-    closed_by: Option<(String, Point<Pixels>)>,
     focus: Option<gpui::FocusHandle>,
 }
 
@@ -186,7 +183,7 @@ impl GhostexGpuiApp {
         let open = state.open.as_ref() == Some(&key);
         let ink = titlebar_active_text_color();
         let hover = titlebar_popup_menu_hover_color();
-        let (pressed, closing) = (key.clone(), key.clone());
+        let pressed = key.clone();
         let panel = open.then(|| {
             // The panel's own backdrop is its first child, under the rows.
             settings_menu_panel(p, v_flex())
@@ -198,14 +195,12 @@ impl GhostexGpuiApp {
                 })
                 .text_size(px(13.))
                 .text_color(titlebar_popup_menu_foreground())
-                .on_mouse_down_out(
-                    cx.listener(move |app, event: &gpui::MouseDownEvent, _, cx| {
-                        let popover = &mut app.native_sidebar.checks.popover;
-                        popover.open = None;
-                        popover.closed_by = Some((closing.clone(), event.position));
-                        cx.notify();
-                    }),
-                )
+                .on_mouse_down_out(cx.listener(|app, _, _, cx| {
+                    // This press only closes the menu: the rows under it are Agent access switches.
+                    cx.stop_propagation();
+                    app.native_sidebar.checks.popover.open = None;
+                    cx.notify();
+                }))
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, window, cx| {
                     // Nothing typed here goes on to the Settings search.
@@ -244,25 +239,16 @@ impl GhostexGpuiApp {
                     .hover(move |s| s.bg(hover))
                     .focus_visible(move |s| s.bg(hover))
                     .child(titlebar_svg_icon(icon, ICON, ink.opacity(0.72)))
-                    .on_click(
-                        cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
-                            // It can sit in a row that is a switch.
-                            cx.stop_propagation();
-                            let press = press_position(event);
-                            let popover = &mut app.native_sidebar.checks.popover;
-                            let closed = popover.closed_by.take();
-                            if press.is_some()
-                                && closed.is_some_and(|(k, at)| k == pressed && Some(at) == press)
-                            {
-                                return;
-                            }
-                            popover.open =
-                                (popover.open.as_ref() != Some(&pressed)).then(|| pressed.clone());
-                            let focus = popover.focus.get_or_insert_with(|| cx.focus_handle());
-                            window.focus(focus, cx);
-                            cx.notify();
-                        }),
-                    ),
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        // It can sit in a row that is a switch.
+                        cx.stop_propagation();
+                        let popover = &mut app.native_sidebar.checks.popover;
+                        popover.open =
+                            (popover.open.as_ref() != Some(&pressed)).then(|| pressed.clone());
+                        let focus = popover.focus.get_or_insert_with(|| cx.focus_handle());
+                        window.focus(focus, cx);
+                        cx.notify();
+                    })),
             )
             .children(panel.map(|panel| {
                 div().absolute().bottom_0().right_0().size_0().child(
@@ -366,7 +352,7 @@ impl GhostexGpuiApp {
             );
         }
         #[cfg(not(ghostex_web))]
-        if c.pairs.any() {
+        if c.pairs.any() || c.pairs.open {
             rows.push(
                 item("Approved pairs", |app, _, cx| {
                     let c = &mut app.native_sidebar.checks;

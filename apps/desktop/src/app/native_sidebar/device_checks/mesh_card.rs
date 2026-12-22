@@ -43,9 +43,20 @@ const ABOUT: &[(&str, &str)] = &[
 
 /// How a member reads under its name.
 fn status_line(member: &Listed, about: &Value, my_name: &str, added_by: &[String]) -> String {
-    if about["online"] != true {
+    let online = about["online"] == true;
+    let is = if online { "Online" } else { "Offline" };
+    // Two that look the same are told apart by who added them, and a switch that can't be used
+    // here says where it can, online or not.
+    if member.doubled && !added_by.is_empty() {
+        return format!("{is} · added by {}", names(added_by));
+    }
+    if member.off_by_itself {
+        return format!("{is} · turned off on {}", member.member.end.name);
+    }
+    if !online {
         return match about["lastHeardMs"].as_i64() {
-            None => "Joining…".into(),
+            // Just added, or this computer hasn't reached it since Ghostex started here.
+            None => "Not connected yet".into(),
             Some(_) if about["upToDate"] != true => {
                 "Offline · gets your changes when it’s back".into()
             }
@@ -57,12 +68,6 @@ fn status_line(member: &Listed, about: &Value, my_name: &str, added_by: &[String
                 )
             ),
         };
-    }
-    if member.doubled && !added_by.is_empty() {
-        return format!("Online · added by {}", names(added_by));
-    }
-    if member.off_by_itself {
-        return format!("Online · turned off on {}", member.member.end.name);
     }
     if member.access != Access::On {
         return "Online".into();
@@ -89,8 +94,10 @@ fn removed_line(behind: &[String]) -> String {
     match behind {
         [] => "Removed".into(),
         [one] => format!("Removed · {one} doesn’t know yet"),
-        [a, b] => format!("Removed · {a} and {b} don’t know yet"),
-        more => format!("Removed · {} computers don’t know yet", more.len()),
+        [a, b, rest @ ..] if rest.len() > 1 => {
+            format!("Removed · {a}, {b} and {} more don’t know yet", rest.len())
+        }
+        few => format!("Removed · {} don’t know yet", names(few)),
     }
 }
 
@@ -190,6 +197,7 @@ impl GhostexGpuiApp {
         &self,
         shown: &Shown,
         members: &[&Listed],
+        others: bool,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::Div> {
         let status = &shown.status;
@@ -238,10 +246,17 @@ impl GhostexGpuiApp {
                 },
                 Some(self.mesh_press("Yes, use this mesh", 3, Look::Secondary, mine, cx)),
             ));
+        } else if let Some(problem) = shown
+            .key_problem()
+            .filter(|_| others || shown.mesh.is_some())
+        {
+            log::debug!("this computer can't change the mesh: {problem}");
+            out.push(warning(
+                "Ghostex can’t read its key here",
+                "Your mesh can’t be changed on this computer.",
+                None,
+            ));
         } else if shown.mesh.is_some() && !shown.may_change() {
-            if let Some(problem) = shown.key_problem() {
-                log::debug!("this computer can't change the mesh: {problem}");
-            }
             out.push(warning(
                 "You can’t change your mesh here",
                 "Use another computer in it.",
@@ -479,7 +494,7 @@ impl GhostexGpuiApp {
             card = card.child(warning(c.mesh.notice.clone(), "", None));
         }
         if let Some(shown) = shown {
-            card = card.children(self.mesh_warnings(shown, &members, cx));
+            card = card.children(self.mesh_warnings(shown, &members, pc.len() > 1, cx));
             for member in &members {
                 let server = member.member.end.server_id.as_str();
                 let machine = machines

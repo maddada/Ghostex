@@ -8688,12 +8688,12 @@ agents, a connection from either side is enough.
   or on a phone.
   Devices brings connection checks and controls together. Overview shows the
   graph, and the tabs beside it (Pairing & access, Saved computers, This
-  computer, Tailscale, Remote screen, Advanced) hold the settings. Connect
-  devices and Add computer are at the top. Devices checks your computers
-  quietly each time it opens: while everything works it shows no checks at
-  all, and when a connection fails it names it under the title and shows Check
-  now (Check all for several) and a Connection details button. Choose a computer to open its screen, edit it or
-  remove it. Remove asks first.
+  computer, Tailscale, Remote screen, Advanced) hold the settings. Your
+  computers under the graph lists each computer with its status and its ⋯
+  menu. Add computer and a ⋯ menu are at the top. Devices checks your
+  computers quietly each time it opens and shows Check now at the top only
+  while a connection fails (otherwise it is in the ⋯ menu). Choose a computer
+  on the graph to open its screen, edit it or remove it. Remove asks first.
   It forgets the outgoing connection here, even if the computer is offline.
   It leaves the other direction, files and sessions alone. To revoke incoming
   access separately, use Pairing & access on the receiving computer.

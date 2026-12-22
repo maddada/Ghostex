@@ -726,8 +726,14 @@ impl GhostexGpuiApp {
                     };
                     let wanted: Result<String, String> = async {
                         let shown = look(&executor, false).await?;
+                        // Nobody was shown its switch here, so one that was removed or shut off
+                        // comes back with it off. A computer that is still in keeps its switch.
+                        let shut = times_removed(shown.mesh.as_deref(), &server) > 0
+                            || shown.status["blocked"]
+                                .as_array()
+                                .is_some_and(|all| all.iter().any(|b| b["serverId"] == *server));
                         let change = Change::new(shown, &executor, false).await?;
-                        change.want(&new, NEW_MEMBER_ACCESS_ON).await
+                        change.want(&new, NEW_MEMBER_ACCESS_ON && !shut).await
                     }
                     .await;
                     let _ = this.update(cx, |app, cx| match wanted {
