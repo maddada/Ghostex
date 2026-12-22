@@ -300,6 +300,60 @@ pub struct UnavailableMode {
     pub restart: Option<ModeRestart>,
 }
 
+/// How a secret request (`ghostex secret request`) ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SecretLineOutcome {
+    /// The user saved it.
+    Saved,
+    /// The user declined.
+    Declined,
+    /// The agent stopped waiting before the user answered.
+    Withdrawn,
+    /// Nobody answered in time.
+    Expired,
+    /// The answer the user saved earlier for this label was handed over again.
+    Reused,
+    /// An outcome a newer gxserver added; the chat draws no line for it.
+    #[serde(other)]
+    Unknown,
+}
+
+impl SecretLineOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Saved => "saved",
+            Self::Declined => "declined",
+            Self::Withdrawn => "withdrawn",
+            Self::Expired => "expired",
+            Self::Reused => "reused",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "saved" => Self::Saved,
+            "declined" => Self::Declined,
+            "withdrawn" => Self::Withdrawn,
+            "expired" => Self::Expired,
+            "reused" => Self::Reused,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// The transcript line of a secret request that ended (server/src/secret_requests/lines.rs): its
+/// label, the outcome and when, never the value, its file or the request's id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretLine {
+    pub id: String,
+    pub label: String,
+    pub outcome: SecretLineOutcome,
+    pub at_ms: i64,
+}
+
 /// The Mode menu's "Claude in Chrome" switch of a Claude Code chat
 /// (retired: a current gxserver always sends it not offered;
 /// server/src/acp/claude_chrome.rs).
@@ -376,6 +430,7 @@ pub struct TurnLifecycle {
 /// | `remindedQuestionIds` | UNCHANGED (a daemon before 2026-12-07 never writes it) |
 /// | `resourceIndex` | UNCHANGED (a daemon before 2026-10-30 never writes it) |
 /// | `agentRestartedAt` | UNCHANGED (a daemon before 2026-11-24 never writes it) |
+/// | `secretLines` | UNCHANGED (a daemon before 2026-12-22 never writes it, so its chats keep the closed secret cards) |
 /// | `quotePills` | UNCHANGED (a daemon before 2026-11-28 never writes it, so its chats start without) |
 ///
 /// Payload shapes are kept loose (`Value`) until the native chat needs each one typed; every one
@@ -521,6 +576,11 @@ pub struct ChatSideState {
     /// marks the turn each one cut off. Absent means unchanged (an older gxserver never sends it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_restarted_at: Option<Vec<i64>>,
+    /// How this chat's secret requests ended, oldest first, each drawn as one transcript line.
+    /// Absent means unchanged; an older gxserver never sends it, and its chats keep the closed
+    /// secret cards (`secretRequests`) instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_lines: Option<Vec<SecretLine>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired_async_question_ids: Option<Vec<String>>,
     /// The question forms and pages the user put off "For later" (form or page ids,

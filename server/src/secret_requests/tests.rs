@@ -5,6 +5,7 @@ use super::store::{
     SecretRequestError, SecretRequestStatus, SecretReuse,
 };
 use crate::paths::get_gxserver_paths;
+use ghostex_gx_protocol::SecretLineOutcome;
 
 /// The registry is process-wide and tests run in parallel, so each test uses its own session.
 fn request(session: &str) -> String {
@@ -407,4 +408,169 @@ fn a_thread_gets_its_coordinators_recent_answer_in_the_same_project_only() {
     let unrelated = ask("Pcoord", "unrelated", "Shared admin login", None, false);
     assert_eq!(unrelated.reused, None);
     store::cancel(&unrelated.id);
+}
+
+fn outcomes(project: &str, session: &str) -> Vec<(String, SecretLineOutcome)> {
+    store::waiting_lines_for_tests(project, session)
+        .into_iter()
+        .map(|line| (line.label, line.outcome))
+        .collect()
+}
+
+#[test]
+fn every_way_a_request_ends_leaves_one_line() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let label = || "Example API token".to_string();
+
+    let saved = request("line-saved");
+    assert_eq!(outcomes("Ptest", "line-saved"), vec![]);
+    save(&paths, "Ptest", "line-saved", &saved);
+    // Collecting the file, listing and a refused second answer add nothing.
+    collect(&saved);
+    store::list_for_session("Ptest", "line-saved");
+    assert!(store::answer(&paths, "Ptest", "line-saved", &saved, SecretAnswer::Decline).is_err());
+    store::answer(&paths, "Ptest", "line-saved", &saved, SecretAnswer::Dismiss).unwrap();
+    assert_eq!(
+        outcomes("Ptest", "line-saved"),
+        vec![(label(), SecretLineOutcome::Saved)]
+    );
+
+    let declined = request("line-declined");
+    store::answer(
+        &paths,
+        "Ptest",
+        "line-declined",
+        &declined,
+        SecretAnswer::Decline,
+    )
+    .unwrap();
+    assert_eq!(
+        outcomes("Ptest", "line-declined"),
+        vec![(label(), SecretLineOutcome::Declined)]
+    );
+
+    let cancelled = request("line-cancelled");
+    store::cancel(&cancelled);
+    store::cancel(&cancelled);
+    assert_eq!(
+        outcomes("Ptest", "line-cancelled"),
+        vec![(label(), SecretLineOutcome::Withdrawn)]
+    );
+
+    let gone = request("line-gone");
+    store::backdate_for_tests(&gone, store::HEARTBEAT_GRACE + Duration::from_secs(1));
+    store::list_for_session("Ptest", "line-gone");
+    store::list_for_session("Ptest", "line-gone");
+    assert_eq!(
+        outcomes("Ptest", "line-gone"),
+        vec![(label(), SecretLineOutcome::Withdrawn)]
+    );
+
+    let expired = request("line-expired");
+    store::expire_for_tests(&expired);
+    assert_eq!(collect(&expired).status, SecretRequestStatus::TimedOut);
+    assert_eq!(
+        outcomes("Ptest", "line-expired"),
+        vec![(label(), SecretLineOutcome::Expired)]
+    );
+}
+
+#[test]
+fn a_reused_answer_says_so_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let id = request("line-reused");
+    save(&paths, "Ptest", "line-reused", &id);
+    request("line-reused");
+    request("line-reused");
+    let label = || "Example API token".to_string();
+    assert_eq!(
+        outcomes("Ptest", "line-reused"),
+        vec![
+            (label(), SecretLineOutcome::Saved),
+            (label(), SecretLineOutcome::Reused)
+        ]
+    );
+}
+
+#[test]
+fn a_forwarded_card_leaves_its_line_in_both_chats() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let coordinator = Some(("Ptest", "line-coordinator"));
+    let id = ask("Ptest", "line-worker", "Deploy\n key", coordinator, false).id;
+    save(&paths, "Ptest", "line-worker", &id);
+    let line = vec![("Deploy key".to_string(), SecretLineOutcome::Saved)];
+    assert_eq!(outcomes("Ptest", "line-worker"), line);
+    assert_eq!(outcomes("Ptest", "line-coordinator"), line);
+    // A reused answer showed no card in the coordinator's chat, so it leaves no line there.
+    ask("Ptest", "line-worker", "Deploy key", coordinator, false);
+    assert_eq!(outcomes("Ptest", "line-worker").len(), 2);
+    assert_eq!(outcomes("Ptest", "line-coordinator"), line);
+}
+
+#[test]
+fn stored_lines_hold_only_the_label_and_outcome_and_survive() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let marker = "not-a-real-token-line-marker";
+    let id = request("line-stored");
+    store::answer(
+        &paths,
+        "Ptest",
+        "line-stored",
+        &id,
+        SecretAnswer::Save(marker.to_string(), SecretKeep::Always),
+    )
+    .unwrap();
+    let waiting = store::waiting_lines_for_tests("Ptest", "line-stored");
+    let queued = |line: &ghostex_gx_protocol::SecretLine| super::lines::ChatSecretLine {
+        project_id: "Ptest".to_string(),
+        session_id: "line-stored".to_string(),
+        line: line.clone(),
+    };
+    crate::storage::initialize_gxserver_storage(&paths).unwrap();
+    let db = crate::storage::open_gxserver_database(&paths).unwrap();
+    super::lines::write(&db, &[queued(&waiting[0])]).unwrap();
+    // Written twice, it is still one line.
+    super::lines::write(&db, &[queued(&waiting[0])]).unwrap();
+    drop(db);
+    let db = crate::storage::open_gxserver_database(&paths).unwrap();
+    let read = super::read_secret_lines(&db, "Ptest", "line-stored");
+    assert_eq!(read, waiting);
+    let sent = serde_json::to_value(&read).unwrap();
+    let mut keys: Vec<&String> = sent[0].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["atMs", "id", "label", "outcome"]);
+    // Neither the value nor the request's id, which names the private file.
+    assert!(!sent.to_string().contains(marker));
+    assert!(!sent.to_string().contains(&id));
+    drop(db);
+    for entry in std::fs::read_dir(paths.state_db_file.parent().unwrap()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let bytes = std::fs::read(&path).unwrap();
+            let holds = |needle: &str| {
+                bytes
+                    .windows(needle.len())
+                    .any(|window| window == needle.as_bytes())
+            };
+            assert!(!holds(marker), "{}", path.display());
+            assert!(!holds(&id), "{}", path.display());
+        }
+    }
+
+    let db = crate::storage::open_gxserver_database(&paths).unwrap();
+    super::carry_lines_to_restored_session(
+        &db,
+        &("Ptest".to_string(), "line-stored".to_string()),
+        &("Ptest".to_string(), "line-restored".to_string()),
+    )
+    .unwrap();
+    assert!(super::read_secret_lines(&db, "Ptest", "line-stored").is_empty());
+    assert_eq!(
+        super::read_secret_lines(&db, "Ptest", "line-restored"),
+        waiting
+    );
 }
