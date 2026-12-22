@@ -906,40 +906,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reorder_from_another_computer_is_not_written_back() {
-        let collections = json!({ "collections": {}, "order": [] });
-        let synced = spaces(&["work", "play"]);
-        let local = |document| LocalSpaces {
-            spaces: document,
-            collections: &collections,
-            repos: &[],
-        };
-        // The laptop moved Play first: its edit puts Work after Play.
-        let mut entries: BTreeMap<String, SyncEntry> = [
-            entry("spaces/space/exists/work", json!(true)),
-            entry("spaces/space/exists/play", json!(true)),
-            entry("spaces/space/pos/work", json!(0.0)),
-            entry("spaces/space/pos/play", json!(1.0)),
-        ]
-        .into_iter()
-        .collect();
-        let reordered = spaces(&["play", "work"]);
-        let laptop = derive_spaces_edits(local(&reordered), Some(local(&synced)), &entries);
-        assert_eq!(
-            laptop,
-            vec![("spaces/space/pos/work".to_string(), Some(json!(2.0)))]
-        );
-        entries.extend([entry("spaces/space/pos/work", json!(2.0))]);
-
-        // The studio still lists Work first until it applies the entries: that is no edit of its
-        // own, and applying gives it the laptop's order.
-        let studio = derive_spaces_edits(local(&synced), Some(local(&synced)), &entries);
-        assert!(studio.is_empty(), "{studio:?}");
-        let applied = apply_spaces_entries(&entries, local(&synced), &BTreeSet::new());
-        assert_eq!(applied.spaces["order"], json!(["play", "work"]));
-    }
-
-    #[test]
     fn a_kept_place_is_written_back_only_over_a_null_no_one_meant_and_into_a_live_space() {
         let place = "spaces/repo/place/github.com/acme/films";
         let mut documents = spaces(&["work"]);
@@ -979,5 +945,39 @@ mod tests {
         assert!(kept(&removal, false).is_empty());
         assert!(kept(&holding(json!(false), None, edit), false).is_empty());
         assert!(kept(&BTreeMap::new(), false).is_empty());
+    }
+
+    #[test]
+    fn a_reorder_from_another_computer_is_not_written_back() {
+        let collections = json!({ "collections": {}, "order": [] });
+        let synced = spaces(&["work", "play"]);
+        let local = |document| LocalSpaces {
+            spaces: document,
+            collections: &collections,
+            repos: &[],
+        };
+        // The laptop moved Play first: its edit puts Work after Play.
+        let mut entries: BTreeMap<String, SyncEntry> = [
+            entry("spaces/space/exists/work", json!(true)),
+            entry("spaces/space/exists/play", json!(true)),
+            entry("spaces/space/pos/work", json!(0.0)),
+            entry("spaces/space/pos/play", json!(1.0)),
+        ]
+        .into_iter()
+        .collect();
+        let reordered = spaces(&["play", "work"]);
+        let laptop = derive_spaces_edits(local(&reordered), Some(local(&synced)), &entries);
+        assert_eq!(
+            laptop,
+            vec![("spaces/space/pos/work".to_string(), Some(json!(2.0)))]
+        );
+        entries.extend([entry("spaces/space/pos/work", json!(2.0))]);
+
+        // The studio still lists Work first until it applies the entries: that is no edit of its
+        // own, and applying gives it the laptop's order.
+        let studio = derive_spaces_edits(local(&synced), Some(local(&synced)), &entries);
+        assert!(studio.is_empty(), "{studio:?}");
+        let applied = apply_spaces_entries(&entries, local(&synced), &BTreeSet::new());
+        assert_eq!(applied.spaces["order"], json!(["play", "work"]));
     }
 }
