@@ -37,11 +37,18 @@ pub(super) struct Panel {
     polling: Option<u64>,
     pub(super) shown: Option<Shown>,
     pub(super) notice: String,
-    /// The computer whose approval card is open, and its Agent access switch there.
-    pub(super) adding: Option<(Candidate, bool)>,
-    /// The member whose Remove was clicked once.
-    pub(super) removing: Option<MemberId>,
-    pub(super) advanced: bool,
+    /// The question on the screen (mesh_dialog.rs).
+    pub(super) ask: Option<Ask>,
+    pub(super) focus: Option<gpui::FocusHandle>,
+}
+
+/// What the page's dialog asks before anything is signed.
+#[derive(Clone)]
+pub(super) enum Ask {
+    /// Add it to the mesh, with its Agent access switch.
+    Add(Candidate, bool),
+    Remove(MemberId),
+    StartAgain,
 }
 
 /// A saved computer that isn't in the mesh.
@@ -50,7 +57,6 @@ pub(super) struct Candidate {
     pub(super) server: String,
     pub(super) name: String,
     pub(super) target: Target,
-    pub(super) old_ghostex: bool,
 }
 
 #[derive(Clone)]
@@ -160,8 +166,8 @@ impl Shown {
     }
 }
 
-const CHANGED: &str = "The mesh changed while you were deciding. Check it and try again.";
-const UNCONFIRMED: &str = "Check the computers in your mesh in Settings › Devices, then choose Use this mesh to add the new one.";
+const CHANGED: &str = "Your mesh just changed. Try again.";
+const UNCONFIRMED: &str = "Answer “Are these all your computers?” in Settings › Devices first.";
 /// How gxserver's refusal starts (server/src/connected_computers/mesh/manage.rs).
 const NOT_OWNER: &str = "Only a signed-in owner";
 /// `owner_security::owner_refusal`, whose next sentence speaks of pairing codes.
@@ -234,12 +240,10 @@ async fn call(target: Target, name: &str, mut params: Value) -> Result<Value, St
             } else if let Some(approve) = crate::app::link_computers::approval_first(&e.message) {
                 approve
             } else if e.message.starts_with(ASK_EXPIRED) {
-                format!("Nobody answered on {name} in time. Try again to ask once more.")
+                format!("No answer on {name}. Try again.")
             } else if elsewhere && e.message.starts_with(NOT_OWNER) {
                 // Nobody owns that computer yet, or this app's ask is only now on its way there.
-                format!(
-                    "{name} doesn’t let this computer manage it yet. Open Ghostex on {name}, answer it if it asks, then try again."
-                )
+                format!("Open Ghostex on {name} and allow this computer.")
             } else {
                 e.message
             }
@@ -412,7 +416,7 @@ impl Change {
             }
             if !known.is_empty() {
                 settled().await?;
-                return Ok(format!("{} is in your mesh.", new.name));
+                return Ok(String::new());
             }
         }
         // One that lost its place (a reset) gets a new one and keeps its switch.
@@ -443,13 +447,11 @@ impl Change {
         there(json!({"action":"join","bundle":after.bundle(),"nonce":ready["nonce"]}))
             .await
             .map_err(|error| {
-                format!("{} is on the list but hasn’t joined yet. Remove it and add it again. ({error})", new.name)
+                log::warn!("a computer added to the mesh didn't join: {error}");
+                format!("{} didn’t join. Remove it, then add it again.", new.name)
             })?;
         settled().await?;
-        Ok(format!(
-            "{} is in your mesh. It reaches the others as soon as they are online.",
-            new.name
-        ))
+        Ok(String::new())
     }
 
     /// Remembers to add `new` when it connects, and once the user says the mesh is theirs.
@@ -473,7 +475,7 @@ impl Change {
         if unconfirmed {
             return Err(UNCONFIRMED.into());
         }
-        Ok(format!("{} joins your mesh when it connects.", new.name))
+        Ok(String::new())
     }
 
     async fn run(&self, op: Operation) -> Result<String, String> {
@@ -617,11 +619,10 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |app, cx| {
                 let panel = &mut app.native_sidebar.checks.mesh;
                 panel.busy = false;
-                panel.removing = None;
                 match result {
                     Ok(done) => {
                         panel.notice = done;
-                        panel.adding = None;
+                        panel.ask = None;
                     }
                     Err(error) => panel.notice = error,
                 }
@@ -659,7 +660,6 @@ impl GhostexGpuiApp {
                     server,
                     name: want.name.clone(),
                     target: Some(target),
-                    old_ghostex: false,
                 };
                 touched = true;
                 let done: Result<(), String> = async {
@@ -723,7 +723,6 @@ impl GhostexGpuiApp {
                         server: server.clone(),
                         name,
                         target: None,
-                        old_ghostex: false,
                     };
                     let wanted: Result<String, String> = async {
                         let shown = look(&executor, false).await?;

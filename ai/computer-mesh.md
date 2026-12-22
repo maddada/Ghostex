@@ -28,7 +28,7 @@ One switch per computer. Agents pass between two computers only while both are o
 
 - An off counts until an on that names it by its id, so an on signed without knowing about it can't undo it. The id hangs on a random number, so nobody can name an off before it was made.
 - A computer that turned itself off can only be turned on there.
-- `NEW_MEMBER_ACCESS_ON` in `mesh.rs` is what a new computer starts with.
+- `NEW_MEMBER_ACCESS_ON` in `mesh.rs` is what a new computer starts with (on; the dialog that adds it shows the switch).
 
 The calls that may cross an approved or mesh link are a short list (`pairs::allowed`): listing (`readPresentationSnapshot` is what `ghostex sessions --computer` reads), reading, messaging and starting chats. Terminals, stopping a chat and answering its prompts are not on it, and the relay answers those with `notOverMesh`. Adding one is a security change. The session list goes out without the user's notes on chats and without a token in a git address (`link_reply.rs`).
 
@@ -42,8 +42,8 @@ Each computer asks every other one each minute, and at once after a change (`mes
 
 - Computers that connect directly carry on while the hub, or any other computer, is off.
 - After a start, after more than 15 seconds of sleep and after joining, a computer asks the others for the newest records before it lets agents through (`State::checked_lately`; a missed beat in `mesh/sync.rs` is how it notices sleep). Agents coming in over older links from computers whose Agent access is on wait for that too. Held messages and coordinator calls going out over a saved connection don't. One that reaches nobody goes by its own copy once it has asked.
-- A computer that is away when another is removed cuts it off when it next hears from any computer that knows. Until then it still trusts the removed one. The card names the computers that haven't heard.
-- When the hub is off, Ghostex offers "Make this computer the hub". It never moves by itself.
+- A computer that is away when another is removed cuts it off when it next hears from any computer that knows. Until then it still trusts the removed one. The removed computer's row names who hasn't heard.
+- When the hub is off, the list offers "Use this one". It never moves by itself.
 
 ## What one bad computer can do
 

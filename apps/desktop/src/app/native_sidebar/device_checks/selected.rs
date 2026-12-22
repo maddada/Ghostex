@@ -1,5 +1,6 @@
-//! Below the graph: the selected computer card with inline connection switches (W593, Q1833–Q1835),
-//! or the clean pair card when the user drags one computer onto another or clicks an arrow.
+//! Under the list: the connections of the computer chosen in the map, each with its switch (W593,
+//! Q1833–Q1835), or the pair after one computer is dropped onto another or an arrow is clicked.
+use super::menu::{MenuRow, item};
 use super::*;
 #[cfg(not(ghostex_web))]
 use crate::app::window::native_modal_kit::stopping_press;
@@ -9,318 +10,178 @@ use crate::app::window::native_modal_kit::{
 };
 
 impl GhostexGpuiApp {
-    /// Quiet one-line hint right under the graph (replaces "Review missing connections" and
-    /// "Display options", W593 Q1833 / Q1835).
-    pub(super) fn graph_tools(&self, c: &Checks, _cx: &mut Context<Self>) -> AnyElement {
-        let pc = computers(c);
-        if pc.len() < 2 {
-            return div().into_any_element();
-        }
-        muted("Drag any computer onto another to connect, or click one to manage its links.")
-            .into_any_element()
-    }
-
-    /// Below the graph: either a focused pair card (from drag-and-drop or arrow click) or the
-    /// selected computer card with inline connections to every other computer.
-    pub(super) fn mesh_panel(
+    /// The card under the list, while a computer or a pair is chosen.
+    pub(super) fn connections_card(
         &self,
         c: &Checks,
-        caption: Option<String>,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
+        if c.expanded.is_none() && c.pair.is_none() {
+            return None;
+        }
         let pc = computers(c);
-        let ink = titlebar_active_text_color();
-        let quiet = ink.opacity(0.72);
-        let border = titlebar_popup_menu_border_color();
-        let mut panel = v_flex()
+        let panel = v_flex()
+            .id("device-connections")
             .w_full()
             .flex_none()
-            .gap(px(12.))
             .rounded(px(12.))
             .border_1()
-            .border_color(border)
+            .border_color(titlebar_popup_menu_border_color())
             .bg(card_fill())
-            .p(px(16.));
-
+            .px(px(20.));
         if let Some((a, b)) = &c.pair
             && let (Some(first), Some(second)) = (
                 pc.iter().find(|m| &m.id == a),
                 pc.iter().find(|m| &m.id == b),
             )
         {
-            return self.render_pair_card(panel, c, first, second, cx);
+            return Some(self.render_pair_card(panel, c, first, second, cx));
         }
-
         let Some(selected) = selected_computer(c, &pc) else {
-            return panel
-                .child(muted(
-                    "This device isn't saved on this computer. Manage incoming devices in Pairing & access.",
-                ))
-                .into_any_element();
+            return Some(
+                panel
+                    .child(self.card_title("Not saved on this computer".into(), None, cx))
+                    .child(card_line(muted("Its connections are in Pairing & access.")))
+                    .into_any_element(),
+            );
         };
 
-        let id = selected.id.clone();
-        let name = selected.name.clone();
-        let row = direct_row(c, &id);
-        let paused = is_local_machine_paused(&id);
-        let (status, color) = if local_id(&id) {
-            ("This computer", quiet)
-        } else if paused {
-            ("Paused", quiet)
-        } else if let Some(row) = row {
-            state_label(row, c.stale)
-        } else {
-            ("Not checked yet", quiet)
-        };
-        let icon = self
-            .sidebar_machine_icon_asset(&id)
-            .or_else(|| {
-                if local_id(&id) {
-                    crate::app::gx_chat::session_directory::this_computer_icon()
-                } else {
-                    None
-                }
-            })
-            .unwrap_or("titlebar/device-desktop.svg");
-
-        // Header row: icon + name + plain status pill
-        panel = panel.child(
+        let (id, name) = (selected.id.as_str(), selected.name.as_str());
+        let this = self.is_this_computer(id);
+        let edit = (!this).then(|| {
+            let id = id.to_owned();
             h_flex()
-                .gap(px(12.))
-                .items_center()
-                .child(titlebar_svg_icon(icon, 22., ink))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.))
-                        .child(
-                            h_flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(10.))
-                                .child(
-                                    div()
-                                        .text_size(px(16.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(name.clone()),
-                                )
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .text_size(px(13.))
-                                        .text_color(color)
-                                        .child(div().size(px(7.)).rounded_full().bg(color))
-                                        .child(crate::app::screenshot_mode::masked_string(status)),
-                                ),
-                        )
-                        .when_some(caption, |col, caption| col.child(muted(caption))),
-                ),
-        );
-
-        if local_id(&id) {
-            panel = panel
-                .child(muted(if pc.len() >= 2 {
-                    "Choose which computers can connect with this one below, or add a phone or computer."
-                } else {
-                    "Connect a phone or add another computer to work across devices."
-                }))
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .child(button("Connect a phone", 0, Look::Primary, None).on_click(
-                            cx.listener(|app, _, _, cx| {
-                                app.open_app_modal_from_bridge(
-                                    json!({"type":"open","modal":"remoteSetup","device":"phone"}),
-                                    cx,
-                                );
-                            }),
-                        ))
-                        .child(button("Connect a computer", 0, Look::Secondary, None).on_click(
-                            cx.listener(|app, _, _, cx| {
-                                app.open_app_modal_from_bridge(
-                                    json!({"type":"open","modal":"remoteSetup","device":"computer"}),
-                                    cx,
-                                );
-                            }),
-                        ))
-                        .child(button("Pairing & access", 0, Look::Quiet, None).on_click(
-                            cx.listener(|app, _, _, cx| app.show_controls("easyConnect", cx)),
-                        )),
-                );
-            if pc.len() >= 2 {
-                panel = panel.child(self.connections_list(c, selected, &pc, cx));
-            }
-            return panel.into_any_element();
-        }
-
-        if self.is_this_computer(&id) {
-            return panel
-                .child(muted(
-                    "This saved entry points to this computer. It can't be removed here.",
-                ))
-                .into_any_element();
-        }
-
-        // Plain-English state summary — zero "Return direction unverified" or check jargon.
-        let hint = if c.busy {
-            "Checking connection status…"
-        } else if paused {
-            "This computer is paused. Turn its connection back on below to reconnect."
-        } else if c.stale {
-            "Status needs a quick refresh to confirm the latest state."
-        } else {
-            match row.and_then(|r| r["state"].as_str()) {
-                Some("live") => "Connected and ready for chats and terminals.",
-                Some("failed") => {
-                    "Couldn't reach this computer. Check that it's awake and online, then try again."
-                }
-                Some("off") => "This computer is paused in Saved computers.",
-                Some("waiting") => "Waiting for approval to finish connecting.",
-                _ => "Connection status hasn't been checked yet.",
-            }
-        };
-        panel = panel.child(muted(hint));
-
-        if c.screen_help.as_deref() == Some(&id) {
-            let mut steps = v_flex()
-                .gap(px(6.))
-                .p(px(12.))
-                .rounded(px(9.))
-                .bg(titlebar_active_segment_color());
-            #[cfg(ghostex_web)]
-            {
-                steps = steps.child(muted(
-                    "This browser cannot control the screen. Use the desktop app or a paired phone.",
-                ));
-            }
-            steps = steps
-                .child(muted(format!(
-                    "1   On {name}, open Settings → Devices → Remote screen and turn on Allow remote screen."
-                )))
-                .child(muted(format!(
-                    "2   Here, select {name} → Open screen (or on your phone, open Settings → Connection → {name} → Open screen)."
-                )))
-                .child(muted(format!(
-                    "3   On {name}, approve screen sharing if asked. Stop sharing there when done."
-                )));
-            panel = panel.child(steps);
-        }
-
-        let screen = id.clone();
-        let edit = id.clone();
-        let forget = id.clone();
-        let screen_ready = self.remote_screen_open_available(&id);
-        let can_turn_on = self.remote_screen_can_turn_on(&id);
-        if let Some(hint) =
-            crate::app::remote_screen_state::remote_screen_permission_hint(&id, &name)
-        {
-            panel = panel.child(muted(hint));
-        }
-        if can_turn_on {
-            panel = panel.child(muted(format!(
-                "Remote screen is off on {name}. Turn it on from here; agent screen control stays off."
-            )));
-        }
-        #[cfg(not(ghostex_web))]
-        let turning_on = self.remote_screen_turning_on(&id);
-        #[cfg(ghostex_web)]
-        let turning_on = false;
-        let turn_on = id.clone();
-
-        panel = panel.child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .items_center()
                 .gap(px(8.))
-                .when(can_turn_on, |row| {
-                    row.child(
-                        button(
-                            if turning_on {
-                                "Turning on…"
-                            } else {
-                                "Turn on Remote screen"
-                            },
-                            0,
-                            Look::Primary,
-                            None,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            #[cfg(not(ghostex_web))]
-                            app.remote_screen_turn_on(turn_on.clone(), cx);
-                            #[cfg(ghostex_web)]
-                            let _ = (app, &turn_on, cx);
-                        })),
-                    )
-                })
-                .when(!can_turn_on, |row| {
-                    row.child(
-                        button("Open screen", 0, Look::Primary, None)
-                            .aria_description(if screen_ready {
-                                "Remote screen is on. The owner may need to approve."
-                            } else {
-                                "Shows the setup and approval steps."
-                            })
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                #[cfg(not(ghostex_web))]
-                                if app.remote_screen_open_available(&screen) {
-                                    app.remote_screen_open(screen.clone(), cx);
-                                    return;
-                                }
-                                app.native_sidebar.checks.screen_help = Some(screen.clone());
-                                cx.notify();
-                            })),
-                    )
-                })
+                .items_center()
+                .child(self.saved_computer_menu(c, &id, name, cx))
                 .child(
                     action("Edit", 0)
                         .aria_label(format!("Edit {name}"))
                         .on_click(
-                            cx.listener(move |app, _, _, cx| app.edit_remote_computer(&edit, cx)),
+                            cx.listener(move |app, _, _, cx| app.edit_remote_computer(&id, cx)),
                         ),
                 )
-                .child(
-                    button(
-                        if c.busy { "Checking…" } else { "Check now" },
-                        0,
-                        Look::Quiet,
-                        Some("titlebar/refresh.svg"),
-                    )
-                    .when(!c.busy && c.running.is_none(), |btn| {
-                        btn.on_click(
-                            cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)),
-                        )
-                    })
-                    .when(c.busy || c.running.is_some(), |btn| {
-                        btn.opacity(0.6).cursor_default()
-                    }),
-                )
-                .child(div().flex_1())
-                .child(
-                    button("Remove…", 0, Look::Danger, Some("titlebar/trash.svg"))
-                        .aria_label(format!("Remove {name}"))
-                        .on_click(
-                            cx.listener(move |app, _, _, cx| {
-                                app.review_remote_removal(&forget, cx)
-                            }),
-                        ),
-                ),
-        );
-
-        if pc.len() >= 2 {
-            panel = panel.child(self.connections_list(c, selected, &pc, cx));
+                .into_any_element()
+        });
+        let mut panel = panel.child(self.card_title(format!("{name}’s connections"), edit, cx));
+        if !local_id(id) && this {
+            return Some(
+                panel
+                    .child(card_line(muted("This saved entry is this computer.")))
+                    .into_any_element(),
+            );
         }
+        if !this {
+            let line = if is_local_machine_paused(id) {
+                Some("Paused")
+            } else if c.busy || c.stale {
+                None
+            } else {
+                match direct_row(c, id).and_then(|r| r["state"].as_str()) {
+                    Some("failed") => Some("Can’t reach it. Check that it’s awake and online."),
+                    Some("waiting") => Some("Waiting for approval"),
+                    _ => None,
+                }
+            };
+            panel = panel
+                .children(line.map(|line| card_line(muted(line))))
+                .children(
+                    crate::app::remote_screen_state::remote_screen_permission_hint(id, name)
+                        .map(|hint| card_line(muted(hint))),
+                );
+            if c.screen_help.as_deref() == Some(id) {
+                #[cfg(ghostex_web)]
+                let steps =
+                    "A browser can’t show the screen. Use the desktop app or a paired phone.";
+                #[cfg(not(ghostex_web))]
+                let steps = format!(
+                    "On {name}, open Settings › Devices › Remote screen and turn on Allow remote screen. Then choose Open screen here again."
+                );
+                panel = panel.child(card_line(muted(steps)));
+            }
+        }
+        if pc.len() < 2 {
+            panel = panel.child(card_line(muted("Add a computer to connect it.")));
+        }
+        Some(
+            panel
+                .child(self.connections_list(c, selected, &pc, cx))
+                .into_any_element(),
+        )
+    }
 
-        panel.into_any_element()
+    /// A card's title with its buttons and Done on the right edge.
+    fn card_title(
+        &self,
+        title: String,
+        actions: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        h_flex()
+            .min_h(px(56.))
+            .gap(px(16.))
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(crate::app::screenshot_mode::masked_string(title)),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap(px(8.))
+                    .items_center()
+                    .children(actions)
+                    .child(button("Done", 0, Look::Primary, None).on_click(cx.listener(
+                        |app, _, _, cx| {
+                            let c = &mut app.native_sidebar.checks;
+                            c.expanded = None;
+                            c.pair = None;
+                            c.screen_help = None;
+                            cx.notify();
+                        },
+                    ))),
+            )
+    }
+
+    /// The ⋯ of a saved computer's connections. The list on the desktop has the same rows; the
+    /// browser has no list.
+    fn saved_computer_menu(
+        &self,
+        c: &Checks,
+        id: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut rows = self.computer_menu(id);
+        if !c.busy && c.running.is_none() {
+            rows.push(item("Check now", |app, _, cx| {
+                app.request_device_checks(true, cx)
+            }));
+        }
+        rows.push(MenuRow::Line);
+        let forget = id.to_owned();
+        rows.push(
+            item("Remove saved computer…", move |app, _, cx| {
+                app.review_remote_removal(&forget, cx)
+            })
+            .danger(),
+        );
+        // Beside a button it doesn't end on the card's edge.
+        div()
+            .mr(px(super::menu::ICON_INSET))
+            .child(self.dots_menu("connections", format!("More for {name}"), rows, cx))
+            .into_any_element()
     }
 
     /// Clean focused card when the user drags one computer onto another or clicks an arrow.
     fn render_pair_card(
         &self,
-        mut panel: gpui::Div,
+        mut panel: gpui::Stateful<gpui::Div>,
         c: &Checks,
         first: &Computer,
         second: &Computer,
@@ -368,85 +229,39 @@ impl GhostexGpuiApp {
         };
 
         panel = panel
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{} ↔ {}", first.name, second.name)),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_size(px(13.))
-                            .text_color(pill_color)
-                            .child(div().size(px(7.)).rounded_full().bg(pill_color))
-                            .child(pill),
-                    ),
-            )
-            .child(muted(direction_label(c, first, second)))
-            .child(muted(direction_label(c, second, first)));
+            .child(self.card_title(format!("{} ↔ {}", first.name, second.name), None, cx))
+            .child(card_line(
+                muted(pill).text_color(pill_color).text_size(px(13.)),
+            ));
+        // The two ways only when they differ.
+        if ab != ba {
+            panel = panel
+                .child(card_line(muted(direction_label(c, first, second))))
+                .child(card_line(muted(direction_label(c, second, first))));
+        }
 
         if let Some(job) = job {
-            panel = panel.child(if job.failed {
-                div()
-                    .text_size(px(13.))
-                    .text_color(channel_color(false))
-                    .child(crate::app::screenshot_mode::masked_string(job.line.clone()))
-            } else if job.done {
-                div()
-                    .text_size(px(13.))
-                    .text_color(channel_color(true))
-                    .child(crate::app::screenshot_mode::masked_string(job.line.clone()))
+            panel = panel.child(card_line(if job.failed || job.done {
+                muted(job.line.clone()).text_color(channel_color(job.done))
             } else {
                 muted(job.line.clone())
-            });
+            }));
         } else if let Some(other) = other_job {
-            panel = panel.child(muted(format!(
-                "Still connecting {}. Connect these two once that is done.",
+            panel = panel.child(card_line(muted(format!(
+                "Still connecting {}.",
                 other.names
-            )));
-        } else if both_connected {
-            panel = panel.child(muted(
-                "Both computers can open each other's chats and terminals. Remote screen is separate.",
-            ));
-        } else if !add_ab && !add_ba {
-            panel = panel.child(muted(
-                if ab == DirectionState::Paused || ba == DirectionState::Paused {
-                    "One direction is paused. Turn it back on in that computer's card to reconnect."
-                } else if needs_check {
-                    "Run Check now to confirm both directions before making changes."
-                } else {
-                    "Waiting for approval to finish connecting."
-                },
-            ));
-        } else if !can_link {
+            ))));
+        } else if (add_ab || add_ba) && !can_link {
             let offline: Vec<&str> = [first, second]
                 .into_iter()
                 .filter(|m| self.link_pair_target(&m.id).is_none())
                 .map(|m| m.name.as_str())
                 .collect();
-            let line = match offline.as_slice() {
-                [one] => format!(
-                    "Reconnect {one} first, then you can connect {} and {} from here.",
-                    first.name, second.name
-                ),
-                _ => format!(
-                    "Reconnect {} and {} first, then you can connect them from here.",
-                    first.name, second.name
-                ),
+            let first_do = match offline.as_slice() {
+                [one] => format!("Reconnect {one} first."),
+                _ => format!("Reconnect {} and {} first.", first.name, second.name),
             };
-            panel = panel.child(muted(line));
-        } else {
-            panel = panel.child(muted(format!(
-                "Connect {} and {} headlessly from here with no approval popups when this computer manages both.",
-                first.name, second.name
-            )));
+            panel = panel.child(card_line(muted(first_do)));
         }
 
         let mut actions = h_flex().flex_wrap().items_center().gap(px(8.));
@@ -492,17 +307,12 @@ impl GhostexGpuiApp {
                 }),
             );
         }
-        actions = actions.child(button("Back", 0, Look::Quiet, None).on_click(cx.listener(
-            |app, _, _, cx| {
-                app.native_sidebar.checks.pair = None;
-                cx.notify();
-            },
-        )));
-
-        panel.child(actions).into_any_element()
+        panel
+            .child(actions.pt(px(8.)).pb(px(20.)))
+            .into_any_element()
     }
 
-    /// Inline "Connections with other computers" rows inside the Selected Device Card (W593, Q1833–Q1835).
+    /// One row for every other computer, with what the two can do.
     fn connections_list(
         &self,
         c: &Checks,
@@ -520,19 +330,7 @@ impl GhostexGpuiApp {
             thumb: gpui::Rgba::from(card_fill()),
         };
 
-        let mut list = v_flex()
-            .w_full()
-            .pt(px(12.))
-            .border_t_1()
-            .border_color(border)
-            .gap(px(6.))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(ink.opacity(0.65))
-                    .child("Connections with other computers"),
-            );
+        let mut list = v_flex().w_full();
 
         for (idx, other) in pc.iter().enumerate() {
             if other.id == selected.id {
@@ -634,42 +432,7 @@ impl GhostexGpuiApp {
                 ("Not checked yet".to_string(), ink.opacity(0.68))
             };
 
-            let icon = self
-                .sidebar_machine_icon_asset(&other.id)
-                .or_else(|| {
-                    if local_id(&other.id) {
-                        crate::app::gx_chat::session_directory::this_computer_icon()
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or("titlebar/device-desktop.svg");
-
-            let label_block = h_flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .gap(px(10.))
-                .child(titlebar_svg_icon(icon, 16., ink.opacity(0.85)))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(1.))
-                        .child(
-                            div()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .truncate()
-                                .child(other.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(sub_color)
-                                .child(crate::app::screenshot_mode::masked_string(subtitle)),
-                        ),
-                );
+            let label_block = name_and_status(&other.name, subtitle, sub_color, false);
 
             let sel_clone = selected.clone();
             let other_clone = other.clone();
@@ -682,15 +445,7 @@ impl GhostexGpuiApp {
             // 2. Confirmed unlinked pair (`NotConnected` both ways) when both are reachable: row-wide switch.
             // 3. One-way / unchecked / failed / remote-to-remote connected: direct crisp buttons!
             let row_el: AnyElement = if running {
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(border.opacity(0.7))
+                row_body(("device-conn", idx))
                     .child(label_block)
                     .child(muted("Connecting…"))
                     .into_any_element()
@@ -702,16 +457,7 @@ impl GhostexGpuiApp {
                 {
                     let is_on = !local_paused;
                     let a11y_label = format!("Connection with {}", other.name);
-                    h_flex()
-                        .id(("device-conn-switch", idx))
-                        .w_full()
-                        .items_center()
-                        .gap(px(10.))
-                        .px(px(10.))
-                        .py(px(8.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(border.opacity(0.7))
+                    row_body(("device-conn-switch", idx))
                         .switch_row_press(
                             wash,
                             false,
@@ -738,15 +484,7 @@ impl GhostexGpuiApp {
                 }
                 #[cfg(ghostex_web)]
                 {
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .gap(px(10.))
-                        .px(px(10.))
-                        .py(px(8.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(border.opacity(0.7))
+                    row_body(("device-conn", idx))
                         .child(label_block)
                         .child(action("Edit", 500 + idx).on_click(cx.listener(
                             move |app, _, _, cx| app.edit_remote_computer(&remote_id, cx),
@@ -761,16 +499,7 @@ impl GhostexGpuiApp {
                 && !job.is_some_and(|j| j.failed)
             {
                 let a11y_label = format!("Connect {} and {}", selected.name, other.name);
-                h_flex()
-                    .id(("device-conn-link-switch", idx))
-                    .w_full()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(border.opacity(0.7))
+                row_body(("device-conn-link-switch", idx))
                     .switch_row_press(
                         wash,
                         false,
@@ -803,25 +532,7 @@ impl GhostexGpuiApp {
                     .into_any_element()
             } else {
                 let mut right = h_flex().flex_none().items_center().gap(px(6.));
-                if both_live {
-                    right = right.child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .px(px(8.))
-                            .py(px(3.))
-                            .rounded_full()
-                            .bg(channel_color(true).opacity(0.14))
-                            .text_size(px(12.))
-                            .text_color(channel_color(true))
-                            .child(titlebar_svg_icon(
-                                "titlebar/check.svg",
-                                13.,
-                                channel_color(true),
-                            ))
-                            .child("Both ways"),
-                    );
-                } else if either_failed {
+                if either_failed {
                     right = right.child(button("Retry", 200 + idx, Look::Secondary, None).when(
                         !c.busy && c.running.is_none(),
                         |btn| {
@@ -831,7 +542,7 @@ impl GhostexGpuiApp {
                             }))
                         },
                     ));
-                } else {
+                } else if !both_live {
                     if needs_check && !c.busy && c.running.is_none() {
                         right = right.child(
                             button("Check now", 300 + idx, Look::Quiet, None).on_click(
@@ -928,23 +639,20 @@ impl GhostexGpuiApp {
                         )));
                     }
                 }
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(border.opacity(0.7))
+                row_body(("device-conn", idx))
                     .child(label_block)
                     .child(right)
                     .into_any_element()
             };
 
-            list = list.child(row_el);
+            list = list.child(row_frame().child(row_el));
         }
 
         list.into_any_element()
     }
+}
+
+/// A line under a card's title.
+fn card_line(line: gpui::Div) -> gpui::Div {
+    line.pb(px(12.))
 }

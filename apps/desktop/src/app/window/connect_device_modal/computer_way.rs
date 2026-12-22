@@ -732,32 +732,32 @@ impl GpuiConnectDeviceWindow {
         let p = self.palette;
         let on = self.add_to_mesh;
         v_flex()
-                .w_full()
-                .gap(px(4.))
-                .child(
-                    h_flex()
-                        .id("pair-add-to-mesh")
-                        .role(gpui::Role::Switch)
-                        .aria_toggled(a11y_toggled(on))
-                        .aria_label("Add it to your mesh")
-                        .w_full()
-                        .items_center()
-                        .switch_row_press(
-                            switch_row_wash(p.foreground),
-                            false,
-                            bind_press(cx, move |this: &mut Self, _window, cx| {
-                                this.add_to_mesh = !on;
-                                cx.notify();
-                            }),
-                        )
-                        .child(self.label("Add it to your mesh"))
-                        .child(div().flex_1())
-                        .child(modal_switch(&p, on, false)),
-                )
-                .child(self.muted(
-                    "It reaches every computer in your mesh, with no approval on each. Agent access is a switch in Settings › Devices.",
-                ))
-                .into_any_element()
+            .w_full()
+            .gap(px(4.))
+            .child(
+                h_flex()
+                    .id("pair-add-to-mesh")
+                    .role(gpui::Role::Switch)
+                    .aria_toggled(a11y_toggled(on))
+                    .aria_label("Add it to your mesh")
+                    .w_full()
+                    .items_center()
+                    .switch_row_press(
+                        switch_row_wash(p.foreground),
+                        false,
+                        bind_press(cx, move |this: &mut Self, _window, cx| {
+                            this.add_to_mesh = !on;
+                            cx.notify();
+                        }),
+                    )
+                    .child(self.label("Add it to your mesh"))
+                    .child(div().flex_1())
+                    .child(modal_switch(&p, on, false)),
+            )
+            .child(self.muted(
+                "It reaches your other computers, and they reach it. Agent access starts on.",
+            ))
+            .into_any_element()
     }
 
     fn both_ways_control(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1458,7 +1458,7 @@ impl GpuiConnectDeviceWindow {
                 ]))
                 .child(self.muted(format!("Connect both ways lets {name} open this computer’s chats and terminals. Approvals still apply. It won’t change existing Agent access settings.")).text_size(px(12.5)))
                 .when(self.code.is_none() && !self.own_code_needs_ssh(), |v| v.child(self.muted("This computer needs its own pairing code to connect back. Check owner permissions if it doesn’t appear.")))
-                .when(self.start_mesh, |v| v.child(self.muted(format!("{name} isn’t in your mesh yet. Once this computer manages it, add it in Settings › Devices."))))
+                .when(self.start_mesh, |v| v.child(self.muted(format!("{name} isn’t in your mesh yet. Add it in Settings › Devices once it’s connected."))))
                 // The one ask to manage that computer, where its terminal let this one in
                 // (CDXC:Security 2026-11-17 DECISION at `terminal_may_approve`).
                 .children(manage_words.as_deref().map(|words| match words {

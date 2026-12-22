@@ -2,7 +2,7 @@
 //! endpoints can approve one named pair. The agents' switch is a separate click.
 //! No pairing, grant or SSH change on discovery. Older computers keep Link computers.
 //! Since 2026-12-22 the mesh (mesh.rs) takes the place of approving pairs one by one: this panel
-//! only manages pairs approved before it, and is gone when there are none.
+//! only manages pairs approved before it, from the ⋯ menu, which has no row for it without them.
 use super::*;
 use crate::app::{gx_store::gx_rpc_with_timeout, model::GpuiRemoteGxserverRequestTarget};
 use std::time::Duration;
@@ -12,11 +12,19 @@ pub(super) struct Panel {
     busy: bool,
     refreshing: bool,
     rows: Vec<Value>,
+    /// Shown from the page's ⋯ menu.
+    pub(super) open: bool,
     pending_removals: bool,
     local_server_id: Option<String>,
     endpoint_states: std::collections::BTreeMap<Vec<u8>, Vec<(String, Option<bool>)>>,
     notice: String,
     loaded: bool,
+}
+
+impl Panel {
+    pub(super) fn any(&self) -> bool {
+        !self.rows.is_empty()
+    }
 }
 type Target = Option<GpuiRemoteGxserverRequestTarget>;
 const UPDATE: &str =
@@ -504,16 +512,26 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    pub(super) fn approved_pair_panel(&self, c: &Checks, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn approved_pair_panel(
+        &self,
+        c: &Checks,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let panel = &c.pairs;
-        let mut body = v_flex().w_full().gap(px(8.));
-        if panel.rows.is_empty() && !panel.pending_removals && panel.notice.is_empty() {
-            return body.into_any_element();
+        if !panel.open && !panel.pending_removals && panel.notice.is_empty() {
+            return None;
         }
+        let mut body = detail_card().px(px(20.)).child(
+            div()
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Approved pairs"),
+        );
         if panel.busy {
-            return body
-                .child(muted("Checking computer permissions…"))
-                .into_any_element();
+            return Some(
+                body.child(muted("Checking computer permissions…"))
+                    .into_any_element(),
+            );
         }
         let local = ghostex_gx_core::LOCAL_MACHINE_ID;
         let local_fallback = crate::app::helpers::gpui_local_gxserver_server_id();
@@ -534,22 +552,16 @@ impl GhostexGpuiApp {
             button(label, index, look, None)
                 .on_click(cx.listener(move |app, _, _, cx| app.pair_action(op.clone(), cx)))
         };
-        body = body.child(h_flex().child(press(
-            if panel.loaded {
-                "Refresh approved pairs"
-            } else {
-                "Approved pairs"
-            },
-            Look::Secondary,
-            Operation::List,
-        )));
+        if panel.open {
+            body = body.child(h_flex().child(press("Refresh", Look::Secondary, Operation::List)));
+        }
         if !panel.notice.is_empty() {
             body = body.child(muted(panel.notice.clone()))
         }
         if panel.pending_removals {
             body = body.child(muted("Pair removal pending. A direct link may still work until a computer reconnects. Ghostex will retry automatically."));
         }
-        for row in &panel.rows {
+        for row in panel.rows.iter().filter(|_| panel.open) {
             let server = if row["other"].is_string() {
                 hub
             } else {
@@ -655,7 +667,7 @@ impl GhostexGpuiApp {
             }
             body = body.child(actions);
         }
-        body.into_any_element()
+        Some(body.into_any_element())
     }
 }
 

@@ -40,9 +40,10 @@ use std::{
 /// Whether Agent access starts on for a computer that is added.
 ///
 /// CDXC:RemotePairing 2026-12-22 DECISION:
-/// W731's brief asks for Agent access off by default; the user's earlier answer (Q2200, 21 Dec)
-/// was on. Off until the user settles it on the W731 page; this is the one place to change.
-pub const NEW_MEMBER_ACCESS_ON: bool = false;
+/// The user's answer on the W731 page: "on", as in Q2200 the day before. It takes the place of
+/// "Agent access off by default" from that work's brief. The dialog that adds a computer shows the
+/// switch, so it can be turned off before the computer is in.
+pub const NEW_MEMBER_ACCESS_ON: bool = true;
 /// How many computers the app lets a mesh grow to. Every two of them check in with each other.
 pub const MAX_MEMBERS: usize = 16;
 /// Above this no agent passes, so a computer that adds many others gains nothing by it.

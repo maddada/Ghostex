@@ -101,3 +101,50 @@ pub(super) fn fact(label: &'static str, value: impl Into<gpui::SharedString>) ->
         .child(muted(label).w(px(150.)).flex_none())
         .child(div().child(crate::app::screenshot_mode::masked_string(value.into())))
 }
+
+/// The line above every row of the list.
+pub(super) fn row_frame() -> gpui::Div {
+    div()
+        .py(px(4.))
+        .border_t_1()
+        .border_color(titlebar_popup_menu_border_color())
+}
+
+/// The part of a row the pointer lights up. It reaches past the text, which stays on the edge.
+pub(super) fn row_body(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
+    h_flex()
+        .id(id)
+        .mx(px(-8.))
+        .px(px(8.))
+        .h(px(56.))
+        .gap(px(12.))
+        .items_center()
+        .rounded(px(8.))
+}
+
+/// A computer's name with its status under it, the name `quiet` when it is no longer in use.
+pub(super) fn name_and_status(
+    name: &str,
+    line: impl Into<gpui::SharedString>,
+    color: gpui::Hsla,
+    quiet: bool,
+) -> gpui::Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(1.))
+        .child(
+            div()
+                .truncate()
+                .when(!quiet, |name| name.font_weight(FontWeight::SEMIBOLD))
+                .when(quiet, |name| {
+                    name.text_color(titlebar_active_text_color().opacity(0.72))
+                })
+                .child(crate::app::screenshot_mode::masked_string(name.to_owned())),
+        )
+        .child(muted(line).text_color(color).truncate())
+}
+
+pub(super) fn quiet_ink() -> gpui::Hsla {
+    titlebar_active_text_color().opacity(0.72)
+}
