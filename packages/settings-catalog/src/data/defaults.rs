@@ -719,8 +719,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatEnterSends", J::Bool(true)),
     // CDXC:CatchMeUp 2026-10-11 DECISION: User: "disable this feature by default. add a toggle to enable it under chat". The composer's Catch me up button shows only while this is on.
     ("chatCatchMeUp", J::Bool(false)),
-    // CDXC:AgentProviders 2026-12-17 SEE-ALSO: Background compaction, off by default (packages/settings-catalog/src/data/official_extensions.rs, where the user's decision is).
-    ("backgroundCompactionEnabled", J::Bool(false)),
+    // CDXC:AgentProviders 2026-12-22 SEE-ALSO: Quick Compact, on by default (packages/settings-catalog/src/data/official_extensions.rs, where the user's decision is).
+    ("backgroundCompactionEnabled", J::Bool(true)),
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the tips card under a new chat's headline (packages/gx-chat-core/src/extras/new_chat_tips.rs, where the user's decision is); on by default, off from the card's Hide tips.
     ("newChatTips", J::Bool(true)),
     ("sessionDetailsClaudeTaskTools", J::Bool(true)),
@@ -741,10 +741,12 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("antigravityIdleCompactAbove", J::Str("inherit")),
     ("opencodeIdleCompactAbove", J::Str("inherit")),
     ("grokIdleCompactAbove", J::Str("inherit")),
-    // CDXC:SessionChat 2026-11-22 DECISION: User (Q4396, ask on enter): when pressing Enter on a long chat (>= Compact chats above) whose prompt cache has expired, offer to compact first to save usage, with Don't ask again for This chat or Always (which turns this off). On by default.
+    // CDXC:SessionChat 2026-11-22 DECISION: User (Q4396, ask on enter): when pressing Enter on a long chat whose prompt cache has expired, offer to compact first to save usage, with Don't ask again for This chat or Always (which turns this off). On by default.
     ("offerCompactBeforeSending", J::Bool(true)),
-    // CDXC:SessionChat 2026-12-07 SEE-ALSO: the compact card's last pick ("compact" or "send"), which its 10-second countdown runs (packages/gx-chat-core/src/composer/compact_prompt.rs, where the user's decision is).
-    ("compactBeforeSendingChoice", J::Str("compact")),
+    // CDXC:SessionChat 2026-12-22 SEE-ALSO: the size at which that offer starts: "auto" (the size Claude compacts at by itself, 80% of it for the other agents) or tokens (packages/gx-chat-core/src/composer/compact_prompt.rs, where the user's decision is).
+    ("compactBeforeSendingAbove", J::Str("auto")),
+    // CDXC:SessionChat 2026-12-22 SEE-ALSO: the compact card's last pick ("compact-picked" or "send"), which its 5-second countdown runs; "send" before any (packages/gx-chat-core/src/composer/compact_prompt.rs, where the user's decision is).
+    ("compactBeforeSendingChoice", J::Str("send")),
     ("compactWorkersBeforeReturn", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-20 SEE-ALSO: a message sent to a busy OMP or Pi steers it, as Enter does in its own terminal (server/src/session_chat_queue_runtime/pi_channel_send.rs, where the user's decision is).
     ("piMessagesWhileWorking", J::Str("steer")),

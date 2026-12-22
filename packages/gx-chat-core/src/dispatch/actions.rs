@@ -149,6 +149,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::CompactPromptClose
         | ActionKind::CompactPromptDismiss
         | ActionKind::CompactPromptHold
+        | ActionKind::CompactPromptHover
         | ActionKind::ClearKeep
         | ActionKind::SendKey
         | ActionKind::Interrupt
