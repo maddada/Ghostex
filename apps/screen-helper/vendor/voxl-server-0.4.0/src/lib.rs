@@ -122,9 +122,12 @@ pub fn allow_audio(on: bool) {
 
 /// The most frames a second while big areas of the screen change (scrolling, a moved window), for
 /// a program that embeds the server; 0 (or the stream's own `--framerate` or more) means no
-/// limit. It may change while viewers watch (`--motion-framerate` sets it at start).
-pub fn set_motion_framerate(fps: u32) {
+/// limit. `roomy` is the same limit while the viewer's connection has room to spare. They may
+/// change while viewers watch (`--motion-framerate` and `--roomy-motion-framerate` set them at
+/// start).
+pub fn set_motion_framerate(fps: u32, roomy: u32) {
     video::MOTION_FPS.store(fps, std::sync::atomic::Ordering::Relaxed);
+    video::ROOMY_MOTION_FPS.store(roomy, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Runs the server with these command-line flags (without the program name) until it's
@@ -202,12 +205,13 @@ async fn serve(a: HashMap<String, String>) {
             .get("preset")
             .cloned()
             .unwrap_or_else(|| "ultrafast".into()),
-        // Four sliced threads: lower latency than one, and x264's slicing overhead grows
-        // with thread count, so more threads only add CPU (measured on 2560x1600).
+        // Sliced threads: lower latency than one, and x264's slicing overhead grows with thread
+        // count, so more than four only add CPU at 2560x1600. Ghostex: at 4K eight take about 14 ms
+        // a frame where four take 18 with the `screen` preset, and 60 frames leave 16.7.
         threads: a
             .get("encoder-threads")
             .and_then(|v| v.parse().ok())
-            .unwrap_or((ncpu / 4).clamp(1, 4)),
+            .unwrap_or((ncpu / 4).clamp(1, 8)),
         convert_threads: a
             .get("convert-threads")
             .and_then(|v| v.parse().ok())
@@ -227,7 +231,9 @@ async fn serve(a: HashMap<String, String>) {
         coalesce: std::time::Duration::from_micros(range_max(a.get("coalesce-us"), 0.0) as u64),
     };
     if let Some(fps) = a.get("motion-framerate") {
-        set_motion_framerate(range_max(Some(fps), 0.0) as u32);
+        let fps = range_max(Some(fps), 0.0);
+        let roomy = range_max(a.get("roomy-motion-framerate"), fps);
+        set_motion_framerate(fps as u32, roomy as u32);
     }
     let clip = a
         .get("enable-clipboard")

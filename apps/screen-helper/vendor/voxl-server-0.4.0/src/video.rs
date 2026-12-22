@@ -34,6 +34,9 @@ pub struct VideoConfig {
 /// The most frames a second while big areas change (`crate::set_motion_framerate`); 0 = no limit.
 pub(crate) static MOTION_FPS: AtomicU32 = AtomicU32::new(0);
 
+/// Ghostex: the same limit while the connection has room to spare (`RateCtl::roomy`).
+pub(crate) static ROOMY_MOTION_FPS: AtomicU32 = AtomicU32::new(0);
+
 /// A capture is big motion when at least 1/`BIG_MOTION_SHARE` of its macroblocks changed: a
 /// scrolled page or a moved window, not typing, a cursor or a small video.
 const BIG_MOTION_SHARE: usize = 4;
@@ -342,10 +345,15 @@ struct RateCtl {
     /// Delivery rate observed at the last congestion: the path's likely capacity.
     ceiling: f64,
     ceiling_at: Instant,
+    /// See `RateCtl::roomy`.
+    roomy: bool,
 }
 
 /// Starting point for a new session's bitrate cap (kbit/s).
 const START_KBPS: f64 = 8000.0;
+
+/// Ghostex: the target (kbit/s) from which a connection counts as roomy.
+const ROOMY_KBPS: f64 = 10_000.0;
 
 impl RateCtl {
     fn new(max: f64, min: f64) -> Self {
@@ -360,7 +368,19 @@ impl RateCtl {
             slow_start: true,
             ceiling: f64::MAX,
             ceiling_at: past,
+            roomy: false,
         }
+    }
+
+    /// Ghostex: whether the connection has shown it carries enough for 60 moving frames a second
+    /// to look as good as 30. Measured on fast scrolled 4K text with the `screen` preset: 60
+    /// frames match what `superfast` gave at 30 from a target of about 8 Mbit/s and beat it
+    /// above. A session starts at `START_KBPS`, so it has to climb once first, and any
+    /// congestion ends it for two seconds.
+    fn roomy(&mut self) -> bool {
+        let enough = if self.roomy { START_KBPS } else { ROOMY_KBPS };
+        self.roomy = self.target >= enough && self.last_dec.elapsed() >= Duration::from_secs(2);
+        self.roomy
     }
 
     fn update(&mut self, hub: &Hub, clients: &[Arc<crate::hub::Client>]) {
@@ -673,7 +693,12 @@ fn capture_loop(
         let since = last_capture.elapsed();
         // Ghostex: while big areas keep changing, fewer frames with more bits each: text stays
         // readable as it scrolls, where 60 starved frames a second turned it into blocks.
-        let motion_fps = MOTION_FPS.load(Ordering::Relaxed);
+        // With room to spare those bits are there anyway, so the higher limit applies.
+        let motion_fps = if rc.roomy() {
+            ROOMY_MOTION_FPS.load(Ordering::Relaxed)
+        } else {
+            MOTION_FPS.load(Ordering::Relaxed)
+        };
         let slowed = last_big && !want_key && motion_fps > 0 && motion_fps < cfg.fps;
         let min_wait = if slowed {
             Duration::from_secs_f64(1.0 / motion_fps as f64).mul_f64(0.85)

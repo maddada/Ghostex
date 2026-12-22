@@ -291,8 +291,12 @@ pub(crate) fn sync_quality(paths: &GxserverPaths) {
         .as_mut()
         .and_then(|helper| helper.capture.as_mut()?.child.stdin.as_mut())
     {
-        let fps = super::gate::remote_screen_quality(paths).motion_framerate();
-        let line = format!("motion-framerate {fps}\n");
+        let quality = super::gate::remote_screen_quality(paths);
+        let line = format!(
+            "motion-framerate {} {}\n",
+            quality.motion_framerate(),
+            quality.roomy_motion_framerate()
+        );
         let _ = stdin
             .write_all(line.as_bytes())
             .and_then(|()| stdin.flush());
@@ -490,15 +494,17 @@ async fn launch(
     } else {
         "upload,download"
     };
+    let quality = super::gate::remote_screen_quality(paths);
     let mut command = crate::platform::process::background_command(&binary);
     command
         .arg(format!("--port={port}"))
         .arg("--framerate=60")
-        // CDXC:RemoteScreen 2026-12-18 in gate.rs (`Quality`): sharper motion than `ultrafast`.
-        .arg("--preset=superfast")
+        // CDXC:RemoteScreen 2026-12-22 in gate.rs (`Quality`): sharper motion than `ultrafast`.
+        .arg("--preset=screen")
+        .arg(format!("--motion-framerate={}", quality.motion_framerate()))
         .arg(format!(
-            "--motion-framerate={}",
-            super::gate::remote_screen_quality(paths).motion_framerate()
+            "--roomy-motion-framerate={}",
+            quality.roomy_motion_framerate()
         ))
         .arg("--enable-resize=false")
         .arg(format!("--file-transfers={file_transfers_arg}"))

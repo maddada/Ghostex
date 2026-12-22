@@ -25,8 +25,9 @@ const FIXED_FLAGS: &[&str] = &[
 /// must not be able to turn the sound back on.
 const SOUND_FLAG: &str = "--ghostex-sound=";
 
-/// `motion-framerate <n>` on stdin: the most frames a second while big areas of the screen change,
-/// as the computer's Remote screen quality says (server/src/remote_screen/gate.rs); gxserver starts
+/// `motion-framerate <n> <roomy>` on stdin: the most frames a second while big areas of the screen
+/// change, and the same while the connection has room to spare, as the computer's Remote screen
+/// quality says (server/src/remote_screen/gate.rs); gxserver starts
 /// the helper with `--motion-framerate` and sends this line when the quality changes while it runs.
 const MOTION_FRAMERATE_LINE: &str = "motion-framerate ";
 
@@ -59,8 +60,11 @@ fn main() {
                     Ok("sound on") => voxl::allow_audio(true),
                     Ok("sound off") => voxl::allow_audio(false),
                     Ok(line) if line.starts_with(MOTION_FRAMERATE_LINE) => {
-                        if let Ok(fps) = line[MOTION_FRAMERATE_LINE.len()..].trim().parse() {
-                            voxl::set_motion_framerate(fps);
+                        let mut rates = line[MOTION_FRAMERATE_LINE.len()..]
+                            .split_whitespace()
+                            .map_while(|rate| rate.parse().ok());
+                        if let Some(fps) = rates.next() {
+                            voxl::set_motion_framerate(fps, rates.next().unwrap_or(fps));
                         }
                     }
                     Ok(_) => {}

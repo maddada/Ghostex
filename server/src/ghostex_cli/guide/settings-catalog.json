@@ -16364,7 +16364,7 @@
     {
       "key": "remoteScreenQuality",
       "title": "Picture while things move",
-      "subtitle": "How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 30, Smooth up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once.",
+      "subtitle": "How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 60 on a fast connection and 30 on a slower one, Smooth always up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
