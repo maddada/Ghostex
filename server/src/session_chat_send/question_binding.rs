@@ -165,6 +165,47 @@ fn check_bind(
     Ok(card_id.to_string())
 }
 
+fn stored_card(session: &Value) -> Option<SessionChatInteractivePrompt> {
+    crate::agents::session_chat_prompt_setting(session)
+        .as_deref()
+        .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+}
+
+/// Whether the answer may settle a card gxserver answers itself (a connector's or Media Gen's),
+/// which is the session's stored card. Such a card replaces the agent's question on the session
+/// and its first button can be Approve, so a bound answer settles it only when it was given for
+/// it; any other bound answer goes on to the checks of the agent's own question.
+pub(crate) fn may_settle_stored_card(
+    params: &serde_json::Map<String, Value>,
+    session: &Value,
+) -> bool {
+    match read_question_bind(params) {
+        Ok(None) => true,
+        Ok(Some(bind)) => check_bind(&bind, session, stored_card(session).as_ref(), false).is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// BLOCKING. Answers what an OpenCode conversation waits on. A bound answer is checked against the
+/// question OpenCode holds now and goes with that question's id, which
+/// `session_chat_opencode::answer` compares again with the one it replies to.
+pub(crate) fn answer_opencode_prompt(
+    id: &str,
+    session: &Value,
+    params: &serde_json::Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    let Some(bind) = read_question_bind(params)? else {
+        return crate::session_chat_opencode::answer(id, params);
+    };
+    crate::session_chat_opencode::invalidate(id);
+    let waiting = crate::session_chat_opencode::snapshot(id)?;
+    let card = crate::session_chat_opencode::interactive_prompt(&waiting);
+    let card_id = check_bind(&bind, session, card.as_ref(), false)?;
+    let mut params = params.clone();
+    params.insert("toolUseId".to_string(), Value::String(card_id));
+    crate::session_chat_opencode::answer(id, &params)
+}
+
 /// The question card an answer to this session is applied to: the card its hooks stored, else
 /// the one its transcript shows, else `screen_card` (an agent whose questions are only on its
 /// screen). A bound answer is refused unless this card is the one it was given for.
@@ -173,9 +214,7 @@ pub(crate) fn bound_card(
     session: &Value,
     screen_card: Option<SessionChatInteractivePrompt>,
 ) -> Result<Option<SessionChatInteractivePrompt>, DomainStateError> {
-    let card = crate::agents::session_chat_prompt_setting(session)
-        .as_deref()
-        .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+    let card = stored_card(session)
         // A card the transcript produced (hooks that never forwarded toolInput) must be
         // answerable too, or the user gets a card that rejects every answer.
         .or_else(|| transcript_pending_question_prompt(session));

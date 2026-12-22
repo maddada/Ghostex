@@ -915,10 +915,14 @@ async fn answer_session_chat_prompt(
             ),
         };
     }
+    let settles_card = may_settle_stored_card(&params, &target.session);
     // A Connectors approval card is answered in gxserver: the agent waits inside a tool call, so
     // nothing is typed (crate::connectors::agent). Only a question answer can be meant for one.
-    if let Some(answered) =
-        crate::connectors::answer_connector_card_from_chat(state, &target.session, &params)
+    if let Some(answered) = settles_card
+        .then(|| {
+            crate::connectors::answer_connector_card_from_chat(state, &target.session, &params)
+        })
+        .flatten()
     {
         return match answered {
             Ok(result) => routed_json(
@@ -930,8 +934,9 @@ async fn answer_session_chat_prompt(
         };
     }
     // A Media Gen model-picker or spend-approval card is answered in gxserver (crate::media::cards).
-    if let Some(answered) =
-        crate::media::answer_media_card_from_chat(state, &target.session, &params)
+    if let Some(answered) = settles_card
+        .then(|| crate::media::answer_media_card_from_chat(state, &target.session, &params))
+        .flatten()
     {
         return match answered {
             Ok(result) => routed_json(
@@ -953,9 +958,9 @@ async fn answer_session_chat_prompt(
             Ok(id) => id,
             Err(error) => return domain_error_response(endpoint_path, request_id, error),
         };
-        let answer_params = params.clone();
+        let (session, answer_params) = (target.session.clone(), params.clone());
         let result = tokio::task::spawn_blocking(move || {
-            crate::session_chat_opencode::answer(&id, &answer_params)
+            answer_opencode_prompt(&id, &session, &answer_params)
         })
         .await;
         match result {
