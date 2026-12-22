@@ -3,8 +3,8 @@
 
 use super::{FeedbackScrubContext, scrub_personal_data};
 
-use super::record::{CrashKind, CrashRecord};
-use super::system::{SystemFacts, build_number};
+use super::record::{CrashKind, CrashRecord, UNKNOWN_VERSION};
+use super::system::{APP_VERSION, SystemFacts, build_number};
 
 /// The feedback service's limit on the body, in UTF-16 units (`FEEDBACK_BODY_MAX_UNITS` in
 /// server/src/feedback/draft.rs), less room for its footer.
@@ -52,10 +52,14 @@ pub(crate) fn build_report(
     context: &FeedbackScrubContext,
 ) -> CrashReport {
     let fingerprint = record.fingerprint();
-    let mut title: String = format!("Crash in {}: {}", record.version, short_location(record))
-        .chars()
-        .take(TITLE_MAX_CHARS)
-        .collect();
+    let location = short_location(record);
+    let title = if record.version == UNKNOWN_VERSION {
+        let day = date_text(record.at_ms, "%Y-%m-%d");
+        format!("Crash on {day}, sent from {APP_VERSION}: {location}")
+    } else {
+        format!("Crash in {}: {location}", record.version)
+    };
+    let mut title: String = title.chars().take(TITLE_MAX_CHARS).collect();
     title = scrub_personal_data(&title, context);
     let note: String = note.trim().chars().take(NOTE_MAX_CHARS).collect();
 
@@ -122,15 +126,26 @@ fn body_text(
         }
         CrashKind::Native => "Ghostex was stopped by the system (a native crash).",
     };
-    let mut ghostex = format!("Ghostex {}", record.version);
-    if let Some(build) = build_number(&record.version) {
-        ghostex.push_str(&format!(" ({build})"));
-    }
+    let mut ghostex = if record.version == UNKNOWN_VERSION {
+        "Ghostex version that crashed: unknown".to_string()
+    } else {
+        ghostex_version_text(&record.version)
+    };
     match &record.commit {
         Some(commit) if !commit.is_empty() => ghostex.push_str(&format!(" · commit {commit}")),
         _ => ghostex.push_str(" · commit unknown"),
     }
-    ghostex.push_str(&format!(" · {}", facts.installed_as));
+    // How Ghostex is installed is read now, so it belongs to the version sending the report.
+    let sent_from = (record.version != APP_VERSION).then(|| {
+        format!(
+            "{} · {}",
+            ghostex_version_text(APP_VERSION),
+            facts.installed_as
+        )
+    });
+    if sent_from.is_none() {
+        ghostex.push_str(&format!(" · {}", facts.installed_as));
+    }
     if let Some(build_id) = &record.build_id {
         ghostex.push_str(&format!(" · build id {build_id}"));
     }
@@ -158,6 +173,11 @@ fn body_text(
     lines.extend([
         format!("- Error: {}", one_line(&record.message)),
         format!("- {ghostex}"),
+    ]);
+    if let Some(sent_from) = sent_from {
+        lines.push(format!("- Sent from: {sent_from}"));
+    }
+    lines.extend([
         format!("- System: {system}"),
         format!("- When: {when}"),
         format!("- Crash id: {fingerprint}"),
@@ -232,9 +252,22 @@ fn fenced(line: &str) -> String {
     line.replace("```", "'''")
 }
 
+/// `Ghostex 14.0.0 (140000)`.
+fn ghostex_version_text(version: &str) -> String {
+    match build_number(version) {
+        Some(build) => format!("Ghostex {version} ({build})"),
+        None => format!("Ghostex {version}"),
+    }
+}
+
 fn when_text(at_ms: u64) -> String {
+    date_text(at_ms, "%Y-%m-%d %H:%M UTC")
+}
+
+/// `at_ms` in UTC.
+fn date_text(at_ms: u64, format: &str) -> String {
     chrono::DateTime::from_timestamp_millis(at_ms as i64)
-        .map(|time| time.format("%Y-%m-%d %H:%M UTC").to_string())
+        .map(|time| time.format(format).to_string())
         .unwrap_or_else(|| "unknown".to_string())
 }
 
@@ -293,14 +326,20 @@ fn removed_summary(raw: &str, cleaned: &str) -> Option<String> {
 }
 
 /// What happened, in one line, for the crash window:
-/// `Ghostex 11.8.2 crashed in list.rs:488: RefCell already mutably borrowed`.
+/// `Ghostex 11.8.2 crashed on 17 Nov 2026 in list.rs:488: RefCell already mutably borrowed`. The
+/// day is this computer's.
 pub(crate) fn summary_line(record: &CrashRecord, context: &FeedbackScrubContext) -> String {
     const MAX_CHARS: usize = 150;
-    let mut line = format!(
-        "Ghostex {} crashed in {}",
-        record.version,
-        short_location(record)
-    );
+    let mut line = "Ghostex".to_string();
+    if record.version != UNKNOWN_VERSION {
+        line.push_str(&format!(" {}", record.version));
+    }
+    line.push_str(" crashed");
+    if let Some(at) = chrono::DateTime::from_timestamp_millis(record.at_ms as i64) {
+        let day = at.with_timezone(&chrono::Local).format("%-d %b %Y");
+        line.push_str(&format!(" on {day}"));
+    }
+    line.push_str(&format!(" in {}", short_location(record)));
     let message = one_line(&record.message);
     if !message.is_empty() {
         line.push_str(": ");
