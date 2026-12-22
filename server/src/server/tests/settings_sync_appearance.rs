@@ -6,6 +6,7 @@
 use std::fs;
 
 use super::*;
+use ghostex_gx_core::settings_sync::SYNC_CATEGORIES;
 use tokio::time::{timeout, Duration};
 
 const DARK_DEPTH: &str = "customSidebarTitlebarBackgroundDarknessPercent";
@@ -84,7 +85,12 @@ async fn a_presets_custom_colour_depths_go_out_with_appearance() {
 async fn a_preset_picked_on_one_computer_saves_its_depths_on_the_other() {
     let studio_home = tempfile::tempdir().expect("tempdir");
     let laptop_home = tempfile::tempdir().expect("tempdir");
-    let synced = json!({ "syncSpaces": false, "syncAppearance": true });
+    // Two computers whose Sync switches are all chosen: one never set starts on (the 2026-12-19
+    // decision in settings_sync/follow_main.rs) and would travel in the patch beside the depths.
+    let mut synced = json!({});
+    for category in SYNC_CATEGORIES {
+        synced[category.setting_key] = json!(category.setting_key == "syncAppearance");
+    }
     let studio = computer(&studio_home, "S7a", synced.clone());
     // The first exchange takes the studio's values in; picking the preset afterwards is an edit.
     exchange(&studio, "S8b", json!([])).await;

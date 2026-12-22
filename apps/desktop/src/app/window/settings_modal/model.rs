@@ -928,7 +928,7 @@ mod tests {
 
     /// CDXC:Settings 2026-12-05 and 2026-12-12: the icon rail's entries in order, each one unbroken run in
     /// `RAIL_ORDER`: Updates and Experience alone on top, Accounts alone below Agents, About alone at the bottom, and Extensions
-    /// holding the catalog page first followed by the eight extension-owned pages.
+    /// holding the catalog page first followed by the extension-owned pages.
     #[test]
     fn rail_lists_the_top_pages_then_five_groups_then_extensions() {
         let grouped: Vec<(&str, &str, Vec<&str>)> = {
@@ -1020,6 +1020,7 @@ mod tests {
                         "Beads",
                         "Storage",
                         "Grok Bot Embed",
+                        "Freefall",
                         "Default Apps",
                         "Debugging"
                     ]

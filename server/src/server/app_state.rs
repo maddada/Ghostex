@@ -77,6 +77,8 @@ pub(crate) struct AppState {
     /// Per-session model/effort detection cache (observer key → last detect).
     /// Detection spawns `zmx history`, so every trigger reads through this.
     pub(crate) session_chat_option_cache: Arc<Mutex<HashMap<String, SessionChatOptionCacheEntry>>>,
+    /// Hands the settings values sync brought to the desktop app, in order (`crate::settings_sync`).
+    pub(crate) settings_patch_queue: crate::settings_sync::AppPatchQueue,
     /// Built-in tunnel sharing for Live pages and localhost ports (`crate::sharing`).
     pub(crate) share_manager: Arc<crate::sharing::ShareManager>,
     pub(crate) shutdown_tx: broadcast::Sender<()>,
