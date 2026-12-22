@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 
 use super::store::{
     self, ForwardedSecretTarget, NewSecretRequest, SecretAnswer, SecretKeep, SecretRequestError,
-    SecretRequestStatus,
+    SecretRequestStatus, SecretReuse,
 };
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::{rpc_error, rpc_success};
@@ -270,7 +270,7 @@ async fn create(
             target.coordinator_session_id.clone(),
         )
     });
-    let id = store::create(NewSecretRequest {
+    let created = store::create(NewSecretRequest {
         project_id: project_id.clone(),
         session_id: session_id.clone(),
         forwarded_to,
@@ -279,19 +279,38 @@ async fn create(
         placeholder: text(params, "placeholder"),
         accepts_reference,
         timeout,
+        ask_again: params
+            .get("askAgain")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
     .map_err(request_error)?;
-    sweep_saved_files(&state.paths);
-    republish(state, &project_id, &session_id, forwarded_key.as_ref());
-    watch(
-        state.clone(),
-        id.clone(),
-        project_id,
-        session_id,
-        forwarded_key,
-    );
+    let id = created.id;
     // `id` too: the `ghostex` CLI's reply carries the RPC call's own `requestId` in place of ours.
-    Ok(json!({ "requestId": id, "id": id, "status": "pending" }))
+    let mut reply = json!({ "requestId": id, "id": id, "status": "pending" });
+    match created.reused {
+        // The card that is already open keeps its watcher; nothing on screen changed.
+        Some(reuse @ SecretReuse::Pending) => {
+            reply["reused"] = json!(reuse.as_str());
+        }
+        // Already saved and showing no card: the CLI's first wait collects the file.
+        Some(reuse @ SecretReuse::Saved { saved_at_ms }) => {
+            reply["reused"] = json!(reuse.as_str());
+            reply["savedAtMs"] = json!(saved_at_ms);
+        }
+        None => {
+            sweep_saved_files(&state.paths);
+            republish(state, &project_id, &session_id, forwarded_key.as_ref());
+            watch(
+                state.clone(),
+                id.clone(),
+                project_id,
+                session_id,
+                forwarded_key,
+            );
+        }
+    }
+    Ok(reply)
 }
 
 async fn wait(

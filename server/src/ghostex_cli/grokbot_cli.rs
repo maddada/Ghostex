@@ -250,6 +250,8 @@ fn key_from_card(
         &reason,
         Some("The routine's key".to_string()),
         10.0,
+        // A reconnect usually means the key changed, so never hand back an earlier answer.
+        true,
         &rpc_flags,
     )?
     else {

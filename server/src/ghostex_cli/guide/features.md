@@ -9677,7 +9677,11 @@ chat box looks like a key or password, Ghostex warns you inside the box and
 sends it only when you press Send again. Agents ask with
 `ghostex secret request`; the note every session gets at launch and `ghostex
 secret guide` teach them when and how, so tell an agent "ask me for the token
-privately" if it asks in the chat instead.
+privately" if it asks in the chat instead. You get one card per secret: an
+agent asking again for the same thing while its card is open waits on that
+card, and within an hour of your answer it gets the same file back without a
+new card (also a coordinator's threads, for what the coordinator was given).
+If what you typed was wrong, tell the agent to ask again with `--ask-again`.
 
 Settings > Secrets lists the 1Password accounts Ghostex reads from. With
 another computer connected, its "Editing settings for" picker shows that

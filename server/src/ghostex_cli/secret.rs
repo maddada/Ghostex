@@ -120,6 +120,7 @@ fn request_command(args: &[String]) -> CliResult<()> {
         &reason,
         flag_text(&parsed, "placeholder"),
         minutes,
+        parsed.flags.truthy("askAgain"),
         &rpc_flags,
     )?;
     let Some(outcome) = outcome else {
@@ -134,8 +135,11 @@ fn request_command(args: &[String]) -> CliResult<()> {
 }
 
 /// Shows the private secret card in session `project_id`/`session_id` and waits for the user's
-/// answer: `{status, file?}` (the file is owner-only), or `None` when gxserver refused the card
-/// (its answer is printed).
+/// answer: `{status, file?, reused?}` (the file is owner-only), or `None` when gxserver refused the
+/// card (its answer is printed). `ask_again` shows a new card even when the user answered this
+/// label recently; without it gxserver hands back that answer (`reused: "saved"`), and a card
+/// already open for this label is waited on instead of a second one (`reused: "pending"`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_for_secret(
     project_id: &str,
     session_id: &str,
@@ -143,6 +147,7 @@ pub(crate) fn ask_for_secret(
     reason: &str,
     placeholder: Option<String>,
     minutes: f64,
+    ask_again: bool,
     rpc_flags: &Flags,
 ) -> CliResult<Option<Value>> {
     let mut payload = Map::new();
@@ -157,6 +162,9 @@ pub(crate) fn ask_for_secret(
         "timeoutMs".to_string(),
         json!((minutes * 60_000.0).round() as u64),
     );
+    if ask_again {
+        payload.insert("askAgain".to_string(), json!(true));
+    }
     let created = call_gxserver_rpc(
         "/api/createSecretRequest",
         &Value::Object(payload),
@@ -171,7 +179,20 @@ pub(crate) fn ask_for_secret(
         print_json(&created);
         return Ok(None);
     };
-    eprintln!("Waiting for the user to answer the secret request in the chat…");
+    // An older gxserver sends no `reused`.
+    let reused = created
+        .get("reused")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    match reused.as_deref() {
+        Some("saved") => {
+            eprintln!("The user already answered this recently; using that answer (no new card).")
+        }
+        Some("pending") => eprintln!(
+            "A card for this is already open in the chat; waiting for the user to answer that one…"
+        ),
+        _ => eprintln!("Waiting for the user to answer the secret request in the chat…"),
+    }
     let deadline = Instant::now() + Duration::from_secs_f64(minutes * 60.0 + 30.0);
     let flags = wait_flags(rpc_flags);
     let outcome = loop {
@@ -208,6 +229,10 @@ pub(crate) fn ask_for_secret(
             break json!({ "ok": true, "status": "timedOut" });
         }
     };
+    let mut outcome = outcome;
+    if let Some(reused) = reused {
+        outcome["reused"] = json!(reused);
+    }
     Ok(Some(outcome))
 }
 
@@ -232,9 +257,17 @@ fn describe(outcome: &Value) -> Value {
         _ => "The request ended without an answer.",
     };
     let mut result = json!({ "status": status, "next": next });
+    let reused_answer = outcome.get("reused").and_then(Value::as_str) == Some("saved");
+    if reused_answer {
+        result["reused"] = json!(true);
+    }
     if let Some(file) = outcome.get("file").and_then(Value::as_str) {
         result["file"] = json!(file);
-        result["next"] = json!(next.replace("<file>", file).replace("<kept>", kept));
+        let mut next = next.replace("<file>", file).replace("<kept>", kept);
+        if reused_answer {
+            next.push_str(" This is the answer the user already gave for this label a little earlier, so no new card was shown. If it turns out wrong, ask again with --ask-again.");
+        }
+        result["next"] = json!(next);
         if let Some(keep) = outcome.get("keep").and_then(Value::as_str) {
             result["keep"] = json!(keep);
         }

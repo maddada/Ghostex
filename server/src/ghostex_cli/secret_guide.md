@@ -29,8 +29,17 @@ The command waits for the answer and prints JSON:
   chose not to, did not answer in time, or the request ended. After
   `declined`, do not ask again unless the user says so.
 
-Ask once per secret and reuse the file for the rest of the task; ask again only
-after the file is gone or the secret was wrong.
+Ask once per secret and reuse the file for the rest of the task. Run the
+request in the foreground, or keep the background job running until it
+answers; never stop it to run it again. If you do run it again with the same
+`--label`, Ghostex waits on the card that is already open instead of showing a
+second one, and within an hour of a saved answer (yours, or your
+coordinator's in the same project) it returns that file with `"reused":true`
+and shows no card. If the saved secret turns out wrong, ask again with
+`--ask-again`.
+
+In a coordinator's thread, the coordinator asks once and hands the thread the
+file path in its brief; the thread asks only when it was given no file.
 
 ## Use the file, never the value
 
