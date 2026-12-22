@@ -4345,10 +4345,12 @@ new models show up without a Ghostex update. Ghostex reads them again every ten
 minutes, except Antigravity's: Ghostex asks `agy models` only once for each new
 Antigravity CLI version (and never on a timer, since each read asks Google on
 your account). To see a model the agent just added (after the agent updated itself,
-for example) right away, click the refresh button at the right end of the
-search field (Fetch latest models). The list updates in place and keeps your
-search text; on the tab of an agent whose list Ghostex keeps itself, the button
-is dimmed. The OpenCode tab is there in every
+for example) right away, click the refresh button (Fetch latest models): it
+sits at the right end of the search field, or, on a short list with no search
+field (Claude's, also through a CLIProxyAPI hub), at the right end of the row of
+agent tabs. Settings' model pickers have it in the same place. The list updates
+in place and keeps your search text; on the tab of an agent whose list Ghostex
+keeps itself, the button is dimmed. The OpenCode tab is there in every
 thread and lists the models of the providers you set up in OpenCode; an OpenCode
 thread lists the ones its own folder can use. Click a row's star to keep that
 model on the Favorites tab; hover the info icon that appears on a row to read

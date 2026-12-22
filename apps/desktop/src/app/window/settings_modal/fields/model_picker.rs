@@ -511,6 +511,7 @@ impl ModelPickerField {
         &self,
         menu: &Value,
         tones: &Tones,
+        in_search_row: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let refresh = menu["refresh"].as_object()?;
@@ -557,9 +558,12 @@ impl ModelPickerField {
                 .role(gpui::Role::Button)
                 .aria_label(tooltip.clone())
                 .flex_shrink_0()
-                .h(px(SEARCH_HEIGHT - 8.0))
-                .w(px(SEARCH_HEIGHT - 8.0))
-                .mr(px(-4.0))
+                .size(px(if in_search_row {
+                    SEARCH_HEIGHT - 8.0
+                } else {
+                    32.0
+                }))
+                .when(in_search_row, |button| button.mr(px(-4.0)))
                 .rounded(px(ITEM_RADIUS))
                 .flex()
                 .items_center()
@@ -666,7 +670,7 @@ impl ModelPickerField {
                                         .text_color(tones.text),
                                 ),
                             )
-                            .children(self.render_refresh(&menu, &tones, cx)),
+                            .children(self.render_refresh(&menu, &tones, true, cx)),
                     )
                 })
                 .child(self.render_rows(&menu, &tones, light, cx))
@@ -864,9 +868,19 @@ impl ModelPickerField {
                     }),
             );
         }
+        // On a tab too short for the search row, Fetch latest models sits at the tab row's right
+        // end, before the "+" (CDXC:AgentProviders 2026-12-22 in native_chat's model_menu/render.rs
+        // `refresh_in_tab_row`).
+        let refresh = (menu["searchEnabled"] != true)
+            .then(|| self.render_refresh(menu, tones, false, cx))
+            .flatten();
+        if refresh.is_some() || menu["addAgent"] == true {
+            bar = bar.child(div().flex_1());
+        }
+        bar = bar.children(refresh);
         if menu["addAgent"] == true {
             let hover = tones.ink(0.06);
-            bar = bar.child(div().flex_1()).child(
+            bar = bar.child(
                 div()
                     .id("model-picker-add-agent")
                     .role(gpui::Role::Button)

@@ -69,6 +69,7 @@ impl ChatOptionMenuPanel {
         // Every tab is 32px with a 2px gap, so the offset that shows the open tab is worked out
         // here, on the first frame too: `ScrollHandle::scroll_to_item` waits for a frame that has
         // laid the tabs out, which a re-placed card does not draw again by itself.
+        let refresh_in_bar = refresh_in_tab_row(view);
         let strip_width = (CARD_WIDTH
             - 2.0
             - 8.0
@@ -76,7 +77,8 @@ impl ChatOptionMenuPanel {
                 32.0 + ROW_GAP
             } else {
                 0.0
-            })
+            }
+            - if refresh_in_bar { 32.0 + ROW_GAP } else { 0.0 })
             * scale;
         let tab_scroll = match self.model_menu.as_mut() {
             Some(state) => {
@@ -193,6 +195,11 @@ impl ChatOptionMenuPanel {
         // The "+" at the row's right end: Settings > Agents, where more agents are installed or
         // turned on (CDXC:AgentLauncher 2026-11-21 in gx-chat-core menus/picker/projection.rs).
         let mut bar = bar.child(strip);
+        if refresh_in_bar {
+            if let Some(button) = self.render_model_refresh(view, scale, false, palette, cx) {
+                bar = bar.child(button);
+            }
+        }
         if view["addAgent"] == true {
             let hover = palette.ink(0.06);
             bar = bar.child(
@@ -917,14 +924,16 @@ impl ChatOptionMenuPanel {
             .into_any_element()
     }
 
-    /// Fetch latest models, at the right end of the search row: the core's `refresh` says whether
-    /// the open tab's agent can be read again, whether it is being read, and the tooltip
-    /// (packages/gx-chat-core/src/menus/picker/refresh.rs). The search text, the open tab and the
-    /// highlighted row stay as they are while the new list arrives.
+    /// Fetch latest models, at the right end of the search row, or of the tab row when the tab lists
+    /// too few models for a search row (`refresh_in_tab_row`), as big as its "+": the core's
+    /// `refresh` says whether the open tab's agent can be read again, whether it is being read, and
+    /// the tooltip (packages/gx-chat-core/src/menus/picker/refresh.rs). The search text, the open
+    /// tab and the highlighted row stay as they are while the new list arrives.
     fn render_model_refresh(
         &self,
         view: &Value,
         scale: f32,
+        in_search_row: bool,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -965,9 +974,12 @@ impl ChatOptionMenuPanel {
                 .role(gpui::Role::Button)
                 .aria_label(label)
                 .flex_shrink_0()
-                .h(px((SEARCH_HEIGHT - 8.0) * scale))
-                .w(px((SEARCH_HEIGHT - 8.0) * scale))
-                .mr(px(-4.0 * scale))
+                .size(px(if in_search_row {
+                    SEARCH_HEIGHT - 8.0
+                } else {
+                    32.0
+                } * scale))
+                .when(in_search_row, |button| button.mr(px(-4.0 * scale)))
                 .rounded(px(ITEM_RADIUS * scale))
                 .flex()
                 .items_center()
@@ -1152,7 +1164,7 @@ impl ChatOptionMenuPanel {
                             ),
                         )
                         .when_some(
-                            self.render_model_refresh(&view, scale, &palette, cx),
+                            self.render_model_refresh(&view, scale, true, &palette, cx),
                             |row, button| row.child(button),
                         ),
                 )
@@ -1351,4 +1363,13 @@ fn shake_offset(seconds: f32) -> f32 {
     };
     // Zero is "not shaking", so the last frames settle at a hair off it instead.
     if offset == 0.0 { 0.01 } else { offset }
+}
+
+/// Whether Fetch latest models sits in the tab row: a tab that lists too few models for the search
+/// row (CDXC:SessionChat 2026-11-02 in gx-chat-core menus/picker/model_menu.rs) still gets it.
+///
+/// CDXC:AgentProviders 2026-12-22 DECISION:
+/// User, about the model picker of a chat on a CLIProxyAPI hub: "for the model selector that we have for cliproxy shouldn't we add refresh button?" The button lived only in the search row, which a list of six models or fewer never shows, so Claude's tab (four models, hub or not) had none. Such a tab now shows the same button at the right end of its tab row, before the "+"; the search row's own rule is unchanged. SEE-ALSO: apps/mobile/app/src/chat/native/composer/ModelMenuSheet.tsx (the phone's sheet does the same).
+fn refresh_in_tab_row(view: &Value) -> bool {
+    view["searchEnabled"] != true && view["refresh"].is_object()
 }
