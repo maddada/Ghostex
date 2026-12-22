@@ -164,6 +164,24 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "settings",
 ];
 
+/// The settings key holding the keys that stay in view while the rail's other icons are tucked away.
+///
+/// CDXC:Sidebar 2026-12-22 DECISION:
+/// User: "i wanna live page with lots of options on how to show much less icons in the rail until i hit a button then like the rail shows more for a bit then automatically it closes that space"; then picked on that page (Q2309 to Q2318): 6 icons stay (Toggle sidebar, Search, Ask Ghostex AI, Agents Hub, an arrow and Settings), and a click on the arrow opens the other pinned icons in place, with ⋯ and a pin that keeps them open. They close after a pick or 8 seconds after the pointer leaves the rail. The user chooses what stays by dragging across the arrow or with Keep in rail and Tuck away in an icon's right-click menu. A tucked icon that needs the user puts its dot on the arrow. The rest slides open in the panels' motion. This tucks away Docs, Usage, the Account usage switch and GBots, which earlier decisions keep on the rail by default: they are still pinned, one click further.
+/// WHY: what stays is a list of its own beside `sidebarRailPins`, so the pins and their one-time steps mean what they always did, an older version shows every pin, and an icon that a new feature pins starts out tucked away.
+pub const RAIL_KEPT_SETTINGS_KEY: &str = "sidebarRailKept";
+
+/// What stays in view until the user chooses (`RAIL_KEPT_SETTINGS_KEY`). The same list is the
+/// setting's default in packages/settings-catalog/src/data/defaults.rs.
+pub const RAIL_DEFAULT_KEPT: &[&str] = &["search", "mainHub", "agentsHub", "settings"];
+
+/// How many top icons stay in view until the user chooses.
+const RAIL_DEFAULT_KEPT_TOP: usize = 3;
+
+/// The Account usage switch's key in `sidebarRailKept`. It is no pin: it shows while there are
+/// usage meters.
+pub const RAIL_ACCOUNT_USAGE_ITEM: &str = "accountUsage";
+
 /// The item with `key`.
 pub fn rail_item(key: &str) -> Option<RailItem> {
     RAIL_ITEMS.iter().copied().find(|item| item.key == key)
@@ -456,6 +474,92 @@ pub fn rail_layout(settings: &Map<String, Value>) -> RailLayout {
         }
     }
     layout
+}
+
+/// Which icons stay in view; every other pinned one is tucked away behind the rail's arrow.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RailKept(Vec<String>);
+
+impl RailKept {
+    pub fn contains(&self, key: &str) -> bool {
+        self.0.iter().any(|kept| kept == key)
+    }
+
+    /// This list with `key` kept in view or tucked away.
+    pub fn with(&self, key: &str, kept: bool) -> Self {
+        let mut keys: Vec<String> = self.0.iter().filter(|k| *k != key).cloned().collect();
+        if kept {
+            keys.push(key.to_string());
+        }
+        Self(keys)
+    }
+
+    /// Serializes this list for `sidebarRailKept`.
+    pub fn to_value(&self) -> Value {
+        rail_pins_value(&self.0)
+    }
+}
+
+/// The icons that stay in view. Until the user chooses, that is `RAIL_DEFAULT_KEPT`, and a rail
+/// without some of its top icons keeps its first other ones instead, so it never shrinks to the
+/// arrow alone.
+pub fn rail_kept(settings: &Map<String, Value>, layout: &RailLayout) -> RailKept {
+    if let Some(saved) = settings
+        .get(RAIL_KEPT_SETTINGS_KEY)
+        .and_then(Value::as_array)
+    {
+        return RailKept(
+            saved
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+        );
+    }
+    let mut kept: Vec<String> = RAIL_DEFAULT_KEPT
+        .iter()
+        .map(|key| key.to_string())
+        .collect();
+    let of_top = |kept: &[String]| layout.top.iter().filter(|key| kept.contains(key)).count();
+    for key in &layout.top {
+        if of_top(&kept) >= RAIL_DEFAULT_KEPT_TOP {
+            break;
+        }
+        if !kept.contains(key) && !is_rail_separator_key(key) && !is_rail_foot_item(key) {
+            kept.push(key.clone());
+        }
+    }
+    RailKept(kept)
+}
+
+impl RailLayout {
+    /// Where a drop at the end of `section`'s kept (or tucked away) icons lands: right after the
+    /// last of them. Without any, the kept ones start the section and the tucked ones end it.
+    pub fn end_index(&self, section: RailSection, kept: &RailKept, in_view: bool) -> usize {
+        let keys = self.section(section);
+        keys.iter()
+            .rposition(|key| kept.contains(key) == in_view)
+            .map_or(if in_view { 0 } else { keys.len() }, |index| index + 1)
+    }
+
+    /// This layout with the pinned `key` last among its section's kept icons (`in_view`), or first
+    /// among its tucked away ones: right beside the arrow either way. An item at the rail's foot
+    /// has its place there and stays.
+    pub fn moved_beside_arrow(&self, key: &str, kept: &RailKept, in_view: bool) -> Self {
+        let Some((section, _)) = self.position(key).filter(|_| !is_rail_foot_item(key)) else {
+            return self.clone();
+        };
+        let without = self.without(key);
+        let index = if in_view {
+            without.end_index(section, kept, true)
+        } else {
+            let keys = without.section(section);
+            keys.iter()
+                .position(|key| !kept.contains(key))
+                .unwrap_or(keys.len())
+        };
+        without.moved_in_section(key, section, index)
+    }
 }
 
 /// The pinned items' keys, top to bottom across both groups: known items, saved links, and

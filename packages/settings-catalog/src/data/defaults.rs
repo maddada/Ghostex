@@ -621,6 +621,16 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("settings"),
         ]),
     ),
+    // CDXC:Sidebar 2026-12-22 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_DEFAULT_KEPT`, the same list): the rail's icons that stay in view while the others are tucked away.
+    (
+        "sidebarRailKept",
+        J::Arr(&[
+            J::Str("search"),
+            J::Str("mainHub"),
+            J::Str("agentsHub"),
+            J::Str("settings"),
+        ]),
+    ),
     // One-time desktop first-launch modal announcing Native mode (`""` | `"pending"` | `"done"`).
     ("nativeModeIntro", J::Str("")),
     ("unifiedWorkingSection", J::Bool(true)),

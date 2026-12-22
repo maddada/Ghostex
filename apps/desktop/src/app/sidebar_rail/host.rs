@@ -377,7 +377,7 @@ impl GhostexGpuiApp {
         };
         if !self.sidebar_layout_collapsed()
             || self.floating_reveal.panel.is_some()
-            || self.sidebar_rail_menu_open()
+            || self.sidebar_rail_holds_reveal()
         {
             return;
         }
@@ -389,7 +389,7 @@ impl GhostexGpuiApp {
                     || app.sidebar_rail.reveal_half != Some(half)
                     || !app.sidebar_layout_collapsed()
                     || app.floating_reveal.panel.is_some()
-                    || app.sidebar_rail_menu_open()
+                    || app.sidebar_rail_holds_reveal()
                 {
                     return;
                 }
@@ -405,14 +405,8 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// A menu of the rail's (⋯, a pinned icon's right-click) is open.
-    pub(crate) fn sidebar_rail_menu_open(&self) -> bool {
-        self.native_sidebar
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.rail)
-    }
-
+    /// Also for the rail's opened icons (`open_sidebar_rail_fold` in fold.rs).
+    ///
     /// CDXC:Sidebar 2026-12-08 WHY:
     /// User: "the rail's context menu is being hidden behind the sidebar when it's collapsed by default, then I hover and click for the menu". The hover sidebar floats in a pop-up window of its own (floating_reveal/window.rs), and a rail menu is drawn inside the main window, so no paint order there can put the menu above it. Opening a rail menu therefore slides the floating panel away (none of the rail menus' rows need the sidebar, and the menu hangs from the rail, so nothing moves under the pointer), and the rail's hover reveal waits while the menu is open so it cannot float the panel back over it. When the floating panel is drawn inside the main window instead, the menu's `deferred` priority puts it on top and this can go.
     pub(crate) fn hold_sidebar_rail_reveal_for_menu(&mut self, cx: &mut gpui::Context<Self>) {

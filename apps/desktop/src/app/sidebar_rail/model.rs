@@ -64,6 +64,14 @@ pub(crate) fn sidebar_rail_layout() -> ghostex_gx_core::sidebar_rail::RailLayout
     ghostex_gx_core::sidebar_rail::rail_layout(settings.object())
 }
 
+/// Which of `layout`'s icons stay in view.
+pub(crate) fn sidebar_rail_kept(
+    layout: &ghostex_gx_core::sidebar_rail::RailLayout,
+) -> ghostex_gx_core::sidebar_rail::RailKept {
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    ghostex_gx_core::sidebar_rail::rail_kept(settings.object(), layout)
+}
+
 /// The pinned items' keys, top to bottom across both sections: rail items' keys, links'
 /// `link:<id>`, and separators' `sep:<id>`.
 #[allow(dead_code)]
@@ -197,6 +205,40 @@ pub(crate) enum RailDragArtwork {
 pub(crate) struct RailDropTarget {
     pub(crate) section: ghostex_gx_core::sidebar_rail::RailSection,
     pub(crate) index: usize,
+    /// Among the icons that stay in view, or among the tucked away ones (fold.rs).
+    pub(crate) in_view: bool,
+}
+
+/// Where a pinned entry is drawn (fold.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RailPlace {
+    /// Always in view.
+    Kept,
+    /// Behind the arrow.
+    Tucked,
+    /// Tucked away, but its page is on screen: under the dashed line until that closes.
+    Showing,
+}
+
+impl RailPlace {
+    pub(super) fn of(kept: bool, showing: bool) -> Self {
+        match (kept, showing) {
+            (true, _) => Self::Kept,
+            (false, true) => Self::Showing,
+            (false, false) => Self::Tucked,
+        }
+    }
+}
+
+/// One pinned entry, ready to draw.
+pub(super) struct RailEntry {
+    pub(super) button: gpui::AnyElement,
+    /// Its slot's height, the gap to its neighbours included.
+    pub(super) height: f32,
+    pub(super) place: RailPlace,
+    pub(super) separator: bool,
+    /// Something it shows needs the user.
+    pub(super) dot: bool,
 }
 
 /// A pinned icon or separator being dragged along the rail.
@@ -229,6 +271,8 @@ pub(crate) struct SidebarRailState {
     /// (native_app_modal_lifecycle.rs). None opens it at its usual place.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) theme_editor_anchor: Cell<Option<Bounds<Pixels>>>,
+    /// The icons tucked away behind the arrow, open or closed (fold.rs).
+    pub(super) fold: super::fold::RailFold,
     items: RefCell<HashMap<String, RailBounds>>,
     /// Which half of the rail has the pointer (`Some(true)`: the top), for the hidden sidebar's
     /// reveal (`sidebar_rail_reveal_hover` in host.rs). None off the rail.

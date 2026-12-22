@@ -463,6 +463,7 @@ How to use this file:
 - **appIconSourceId** `appIconSourceId` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **screenshotModeAuto** `screenshotModeAuto` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **sidebarRailPins** `sidebarRailPins` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
+- **sidebarRailKept** `sidebarRailKept` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **nativeModeIntro** `nativeModeIntro` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **unifiedProjectOrder** `unifiedProjectOrder` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **experienceLevel** `experienceLevel` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
