@@ -715,7 +715,6 @@ impl NativeChatView {
             self.failed_uploads.insert(at, removed.failed);
             self.failed_upload_undo.push_redo(key);
             Self::break_composer_undo_coalescing(&input, window, cx);
-            self.expand_composer(true, cx);
             self.notify_composer(cx);
             cx.notify();
             return;

@@ -767,6 +767,14 @@ fn button(path: &'static str, ink: &Ink) -> gpui::Div {
         .child(icon(path, 17.0, ink.muted))
 }
 
+/// ••• and Dictate, on the chat box's grey circles.
+fn round_button(path: &'static str, ink: &Ink) -> gpui::Div {
+    button(path, ink)
+        .ml(z(4.0))
+        .rounded_full()
+        .bg(hsla(css_fade(ink.fg, 0.08)))
+}
+
 fn chat_box(ink: &Ink, state: &PreviewState, short: bool) -> gpui::Div {
     let row = h_flex()
         .h(z(if short { 32.0 } else { 40.0 }))
@@ -789,15 +797,7 @@ fn chat_box(ink: &Ink, state: &PreviewState, short: bool) -> gpui::Div {
             icon("titlebar/mode-advance.svg", 16.0, ink.mode),
         ))
         .child(div().flex_1())
-        .child(button("titlebar/dots.svg", ink))
-        .child(button("titlebar/paperclip.svg", ink).ml(z(4.0)))
-        .child(inline_part(
-            state.look(Part::Maximize),
-            28.0,
-            4.0,
-            ink,
-            icon("titlebar/maximize.svg", 17.0, ink.muted),
-        ))
+        .child(round_button("titlebar/dots.svg", ink))
         .child(inline_part(
             state.look(Part::TerminalButton),
             28.0,
@@ -805,12 +805,12 @@ fn chat_box(ink: &Ink, state: &PreviewState, short: bool) -> gpui::Div {
             ink,
             icon("titlebar/terminal-2.svg", 17.0, ink.muted),
         ))
-        .child(button("titlebar/microphone.svg", ink).ml(z(4.0)))
+        .child(round_button("titlebar/microphone.svg", ink))
         .child(
             div()
                 .ml(z(6.0))
                 .size(z(28.0))
-                .rounded(z(7.0))
+                .rounded_full()
                 .bg(hsla(ink.send))
                 .flex()
                 .items_center()
@@ -823,7 +823,7 @@ fn chat_box(ink: &Ink, state: &PreviewState, short: bool) -> gpui::Div {
         .pb(z(if short { 5.0 } else { 16.0 }))
         .child(
             v_flex()
-                .rounded(z(16.0))
+                .rounded(z(12.0))
                 .border_1()
                 .border_color(hsla(css_mix(ink.fg, 0.14, ink.window)))
                 .bg(hsla(ink.card))
@@ -840,11 +840,19 @@ fn chat_box(ink: &Ink, state: &PreviewState, short: bool) -> gpui::Div {
                         .child(chip("titlebar/sparkles.svg", "Boost", ink.gold, ink)),
                 )
                 .child(
-                    div()
+                    h_flex()
                         .px(z(14.0))
                         .pt(z(if short { 4.0 } else { 12.0 }))
-                        .pb(z(if short { 4.0 } else { 18.0 }))
-                        .child(label("try Chill on the chat box", 14.0, ink.fg)),
+                        .pb(z(if short { 4.0 } else { 8.0 }))
+                        .child(label("try Chill on the chat box", 14.0, ink.fg))
+                        .child(div().flex_1())
+                        .child(inline_part(
+                            state.look(Part::Maximize),
+                            20.0,
+                            4.0,
+                            ink,
+                            icon("titlebar/maximize.svg", 15.0, ink.muted),
+                        )),
                 )
                 .child(row),
         )

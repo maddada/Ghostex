@@ -119,7 +119,6 @@ pub const PAGES: &[PageFlags] = &[
             "chatBranchChangedCard",
             "chatComposerMatchesTranscriptWidth",
             "chatStatusLineFontSize",
-            "sessionChatKeepComposerExpanded",
             "sessionChatConfirmEscapeInterrupt",
             "chatTabQueues",
             "chatAutoList",
