@@ -105,7 +105,7 @@ pub(crate) fn gpui_open_remote_reverse_tunnel(
     if let Some(environment) = gpui_remote_ssh_askpass_environment(askpass.as_ref()) {
         command.envs(environment);
     }
-    let mut child = command.spawn().ok()?;
+    let mut child = gpui_spawn_remote_process(&mut command).ok()?;
     gpui_record_remote_tunnel(child.id(), forward.as_str());
     let stderr = child.stderr.take()?;
     let (sender, receiver) = mpsc::channel();

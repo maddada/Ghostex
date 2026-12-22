@@ -258,6 +258,8 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-sys = { version = "0.61", features = [
+    # Which programs hold the install folder (windows_installer_processes.rs).
+    "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
