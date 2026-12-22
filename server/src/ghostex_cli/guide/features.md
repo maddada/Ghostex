@@ -2788,7 +2788,9 @@ the chat box, which stays there even when other buttons move into More actions; 
 uses the engine (and key) of the computer the chat lives on, keeps the recording on the phone
 until that computer has it, shows the recording time with a live waveform, then
 Transcribing, above the chat box (with the words so far while you talk, when that computer
-uses Hex or Dictate on this phone is on), and when something goes wrong a card that says
+uses Hex or Dictate on this phone is on; in phone apps newer than 14.0.0, an Android phone
+on Android 13 or newer shows them itself with every engine, and the computer still
+writes the final text), and when something goes wrong a card that says
 your recording is safe with Try again (or Open settings); the microphone is
 greyed while that computer's engine can't transcribe, and a long press on it
 offers Transcribe previous.
@@ -5082,7 +5084,10 @@ copies the real text, and files and logs are unchanged. It can't catch
 everything: pictures, other apps and passwords that look like words still show.
 A red Broadcasting pill shows in the header while it is on; click it and pick
 "Turn off for now", or "Turn off and stop turning on automatically". It is off
-by default and syncs to your other computers and your phone. It turns on by
+by default and syncs to your other computers and your phone. In phone apps newer
+than 14.0.0 the phone hides the same things in its own screens, terminals (on an
+iPhone the whole terminal is covered) and chat box while it is on, and has the switch
+in its Settings > Privacy & Analytics. It turns on by
 itself while Ghostex shares this computer's screen (Remote screen) and while
 your phone records or mirrors its screen, and then off again when that stops,
 unless you changed it in between; "Turn off for now" lets it turn on again the
