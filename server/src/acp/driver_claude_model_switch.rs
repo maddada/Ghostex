@@ -78,6 +78,33 @@ fn switch_in(text: &str) -> Option<TypedSwitch> {
     Some(TypedSwitch { model, effort })
 }
 
+/// The model a picker switch (`set_model`) left Claude on, from Claude's answer to it.
+///
+/// CDXC:AgentProviders 2026-12-22 WHY:
+/// A picked alias row (`sonnet`) runs whatever version this Claude Code means by it: Sonnet 5.5 on
+/// 2.1.353, Sonnet 5.6 on 2.1.354. The driver kept the alias as the chat's model, so the chat
+/// showed the model list's label for it (Sonnet 5.6) until the next turn's `system/init` named the
+/// real one. Claude Code answers `set_model` with the id it chose (`{"model":
+/// "claude-sonnet-5-5"}`, checked on 2.1.353 and 2.1.354), without the `[1m]` a 1M row asked for,
+/// which is kept as the next `init` keeps it. An answer that names no model (an older Claude
+/// Code) leaves what was asked.
+pub(super) fn picked_model(requested: &str, answer: &Value) -> String {
+    let Some(answered) = answer
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+    else {
+        return requested.to_string();
+    };
+    let long = |model: &str| model.to_ascii_lowercase().ends_with("[1m]");
+    if long(requested) && !long(answered) {
+        format!("{answered}[1m]")
+    } else {
+        answered.to_string()
+    }
+}
+
 /// Claude's model id for a name in its reply: an id as it is (`claude-opus-5-6`, `opus[1m]`), a
 /// label as the id it names ("Opus 5.5" is `claude-opus-5-5`, "Opus 5.6 (1M context)" is
 /// `claude-opus-5-6[1m]`, a bare "Opus" is the `opus` alias). `None` for a name that is no Claude

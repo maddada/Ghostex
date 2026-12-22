@@ -113,3 +113,32 @@ fn only_claudes_own_switch_reply_counts() {
     );
     assert_eq!(typed_switch(&reply("Set model to `gpt-6.2-sol`")), None);
 }
+
+#[test]
+fn a_picked_alias_row_reads_as_the_model_claude_chose() {
+    // Claude Code's answers to `set_model`, recorded on 2.1.353 and 2.1.354.
+    let older = |model: &str| json!({ "model": model });
+    assert_eq!(
+        picked_model("sonnet", &older("claude-sonnet-5-5")),
+        "claude-sonnet-5-5"
+    );
+    assert_eq!(
+        label(&picked_model("sonnet", &older("claude-sonnet-5-5"))),
+        "Sonnet 5.5"
+    );
+    assert_eq!(
+        picked_model("sonnet", &older("claude-sonnet-5-6")),
+        "claude-sonnet-5-6"
+    );
+    // The answer drops `[1m]`; the 1M row keeps it, as the next `init` would.
+    let long = picked_model("opus[1m]", &older("claude-opus-5-5"));
+    assert_eq!(long, "claude-opus-5-5[1m]");
+    assert_eq!(after_init(Some(&long), "claude-opus-5-5"), long);
+    assert_eq!(
+        picked_model("claude-opus-5-5", &older("claude-opus-5-5")),
+        "claude-opus-5-5"
+    );
+    // An answer without a model keeps what was asked.
+    assert_eq!(picked_model("sonnet", &Value::Null), "sonnet");
+    assert_eq!(picked_model("sonnet", &json!({ "model": "" })), "sonnet");
+}

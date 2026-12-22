@@ -3335,17 +3335,21 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .unwrap_or_default()
                         .to_string();
                     if !model.is_empty() {
-                        if let Err(err) = proc.transport.control_request(
+                        let answer = match proc.transport.control_request(
                             json!({ "subtype": "set_model", "model": model }),
                             CLAUDE_CTRL_TIMEOUT,
                         ) {
-                            ep.ack(id, false, Value::Null, Some(&err));
-                            continue;
-                        }
+                            Ok(answer) => answer,
+                            Err(err) => {
+                                ep.ack(id, false, Value::Null, Some(&err));
+                                continue;
+                            }
+                        };
                         state
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
-                            .current_model = Some(model);
+                            .current_model = Some(model_switch::picked_model(&model, &answer));
+                        super::options_changed::notify();
                     }
                     if !effort.is_empty() {
                         // Claude Code 2.1.284+ keeps Ultracode as a switch beside the effort

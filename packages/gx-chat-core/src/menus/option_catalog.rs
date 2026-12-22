@@ -488,6 +488,11 @@ impl SessionOptionCatalog {
         matches!(self.options, CatalogOptions::Codex { .. })
     }
 
+    /// Claude Code's catalog (Claude and OpenClaude).
+    pub fn is_claude(&self) -> bool {
+        matches!(self.options, CatalogOptions::Claude { .. })
+    }
+
     /// Whether a model pick may leave the effort out and let the agent keep its own level.
     ///
     /// CDXC:SessionChat 2026-09-25 WHY:
