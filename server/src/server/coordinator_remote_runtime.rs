@@ -278,6 +278,15 @@ async fn forward_remote_pages(
                     json!({ "pageId": id }),
                 )
                 .and_then(|answer| crate::visual_pages::ForwardPage::from_answer(&answer))
+                .map(|page| {
+                    page.with_videos(|params| {
+                        remote_rpc(
+                            &computer,
+                            crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT,
+                            params,
+                        )
+                    })
+                })
             },
             |id| {
                 remote_rpc(
@@ -286,6 +295,15 @@ async fn forward_remote_pages(
                     json!({ "pageId": id }),
                 )
                 .and_then(|answer| crate::visual_pages::ForwardPage::from_unpasted_answer(&answer))
+                .map(|page| {
+                    page.with_videos(|params| {
+                        remote_rpc(
+                            &computer,
+                            crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT,
+                            params,
+                        )
+                    })
+                })
             },
         );
         if !handled.is_empty() {

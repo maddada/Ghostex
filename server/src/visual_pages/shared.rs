@@ -82,20 +82,49 @@ pub(crate) fn shared_page(gxserver_state_dir: &Path, id: &str) -> Option<SharedP
 /// recipient share-local addresses only. The original bearer grant must never escape.
 /// Older published posters have the address in href instead of a video src.
 fn shared_videos(page: Vec<u8>) -> Option<(Vec<u8>, std::collections::HashMap<String, String>)> {
+    use super::videos::files;
+    let mut videos = std::collections::HashMap::new();
+    let mut html = String::from_utf8(page).ok()?;
+    for link in page_video_links(&html) {
+        let address = format!("/__gx_share/video/{}", uuid::Uuid::new_v4().simple());
+        html = html.replace(&link, &address);
+        // Don't expose a stale owner URL or make the rest of an old page unshareable.
+        if files::resolve(&link).is_some() {
+            videos.insert(address, link);
+        }
+    }
+    Some((html.into_bytes(), videos))
+}
+
+/// The page with `prefix` before the address of each of its recordings.
+pub(super) fn with_video_prefix(page: Vec<u8>, prefix: &str) -> Vec<u8> {
+    match String::from_utf8(page) {
+        Ok(mut html) => {
+            for link in page_video_links(&html) {
+                html = html.replace(&link, &format!("{prefix}{link}"));
+            }
+            html.into_bytes()
+        }
+        Err(error) => error.into_bytes(),
+    }
+}
+
+/// Every address of a recording kept beside the page (videos/files.rs) that `html` plays or links.
+pub(super) fn page_video_links(html: &str) -> Vec<String> {
     use super::{
         prepare::parse_start_tag,
         videos::{files, scan::media_elements},
     };
-    let mut videos = std::collections::HashMap::new();
-    let mut html = String::from_utf8(page).ok()?;
     let mut links = Vec::new();
-    for element in media_elements(&html).into_iter().filter(|m| m.is_video) {
+    for element in media_elements(html).into_iter().filter(|m| m.is_video) {
         links.extend(element.sources.iter().map(|s| s.src.clone()));
-        if let Some(webm) = element.attribute("data-gx-webm") {
-            links.push(webm.to_string())
+        for copy in ["data-gx-webm", "data-gx-h264"] {
+            if let Some(link) = element.attribute(copy) {
+                links.push(link.to_string())
+            }
         }
     }
-    for token in super::markup::tokens(&html) {
+    for token in super::markup::tokens(html) {
         let super::markup::Token::Start(anchor) = token else {
             continue;
         };
@@ -103,7 +132,7 @@ fn shared_videos(page: Vec<u8>) -> Option<(Vec<u8>, std::collections::HashMap<St
             continue;
         }
         let at = anchor.start;
-        if let Some(tag) = parse_start_tag(&html, at) {
+        if let Some(tag) = parse_start_tag(html, at) {
             if tag.attribute("data-gx-video-tile").is_some() {
                 if let Some(href) = tag.attribute("href") {
                     links.push(href.to_owned())
@@ -113,13 +142,6 @@ fn shared_videos(page: Vec<u8>) -> Option<(Vec<u8>, std::collections::HashMap<St
     }
     links.sort_unstable();
     links.dedup();
-    for link in links.into_iter().filter(|s| files::is_video_route(s)) {
-        let address = format!("/__gx_share/video/{}", uuid::Uuid::new_v4().simple());
-        html = html.replace(&link, &address);
-        // Don't expose a stale owner URL or make the rest of an old page unshareable.
-        if files::resolve(&link).is_some() {
-            videos.insert(address, link);
-        }
-    }
-    Some((html.into_bytes(), videos))
+    links.retain(|link| files::is_video_route(link));
+    links
 }

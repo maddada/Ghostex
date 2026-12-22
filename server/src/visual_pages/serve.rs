@@ -152,6 +152,12 @@ pub(crate) async fn serve(
             Ok(html) => html.into_bytes(),
             Err(error) => error.into_bytes(),
         };
+        // A page shown through the computer it is linked from asks that way for its recordings too.
+        let page = if prefix.is_empty() {
+            page
+        } else {
+            super::shared::with_video_prefix(page, &prefix)
+        };
         let body = Bytes::from(render(page, record.as_ref(), page_script, &policy, note));
         serve_lane::keep(key, body.clone());
         Some(body)

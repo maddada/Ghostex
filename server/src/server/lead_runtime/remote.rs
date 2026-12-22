@@ -460,13 +460,24 @@ async fn deliver_remote(
                             crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT,
                             json!({ "pageId": page_id }),
                         )?;
-                        crate::visual_pages::ForwardPage::from_answer(&answer)
+                        crate::visual_pages::ForwardPage::from_answer(&answer).map(|page| {
+                            page.with_videos(|params| {
+                                remote_rpc(
+                                    &computer,
+                                    crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT,
+                                    params,
+                                )
+                            })
+                        })
                     },
                 )
             })
             .await
             {
                 *message = forwarded.message;
+                for missing in &forwarded.missing_videos {
+                    message.push_str(&format!("\n\n({missing})"));
+                }
                 // A page that could not be copied keeps its block for the other computer: say so,
                 // so the Lead can publish it from there instead of the report hiding the miss.
                 if !forwarded.failures.is_empty() {
