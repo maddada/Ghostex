@@ -292,6 +292,97 @@ fn a_removed_computer_is_cut_off_and_only_told_goodbye() {
         .contains("\"do\":\"remove\""));
 }
 
+/// S2 anew, let in by S3's copy as it was in `known`.
+fn anew(f: &Fixture, known: &Mesh) -> Bundle {
+    let member = Member {
+        end: identity(2).public,
+        owner_key: Some(f.owner.public()),
+    };
+    f.owner.sign(known.add(&f.ids[2], member, true, 0).unwrap())
+}
+
+#[test]
+fn a_late_sync_does_not_let_a_removed_computer_back() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let mut f = fixture([ON, ON, ON]);
+    let before = f.mesh().clone();
+    let _ = f.remove("S2");
+    let late = anew(&f, &before);
+    let (s3, path) = (f.ids[2].clone(), f.state.paths.clone());
+    *mesh() = Some(f.state);
+    let usable = || mesh().as_ref().unwrap().usable("S2").err();
+    // S3 was away for the removal, and had let S2 in anew before it heard.
+    let _ = sync::take_in(&s3, &late);
+    assert_eq!(usable(), Some(Closed::OffThere));
+    assert!(off("S2"), "older links stay shut too");
+    *mesh() = Some(State::load(&path, "S1").unwrap());
+    assert!(off("S2"));
+    reset_for_tests();
+
+    // The same click made by somebody who knew.
+    let mut f = fixture([ON, ON, ON]);
+    let _ = f.remove("S2");
+    let on_purpose = anew(&f, f.mesh());
+    let s3 = f.ids[2].clone();
+    *mesh() = Some(f.state);
+    assert!(off("S2"));
+    let _ = sync::take_in(&s3, &on_purpose);
+    assert_eq!(usable(), None);
+    assert!(!off("S2"));
+}
+
+#[test]
+fn a_computer_let_in_again_by_one_that_is_behind_still_knows_who_is_out() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    for by_itself in [false, true] {
+        let mut f = fixture([ON, ON, ON]);
+        let behind = f.mesh().clone();
+        let _ = f.remove("S2");
+        if by_itself {
+            let _ = sync::leave(&mut f.state);
+        } else {
+            let _ = f.remove("S1");
+        }
+        assert!(f.state.saved.joined.is_none());
+        let paths = f.state.paths.clone();
+        f.state = State::load(&paths, "S1").unwrap();
+        // S3 heard of neither, and lets S1 in again.
+        let me = identity(1);
+        let member = Member {
+            end: me.public.clone(),
+            owner_key: Some(f.owner.public()),
+        };
+        let mut theirs = behind;
+        let records = theirs.add(&f.ids[2], member, true, 0).unwrap();
+        theirs.merge(&f.owner.sign(records));
+        assert!(theirs
+            .members()
+            .iter()
+            .any(|m| m.member.end.server_id == "S2"));
+        f.state.pending = Some(Pending {
+            me,
+            owner_key: Some(f.owner.public()),
+            nonce: [7; 32],
+            until: Instant::now() + std::time::Duration::from_secs(60),
+        });
+        *mesh() = Some(f.state);
+        let params = serde_json::json!({
+            "action": "join", "bundle": theirs.bundle(), "nonce": vec![7; 32],
+        });
+        manage::join(&params).unwrap();
+        let guard = mesh();
+        let state = guard.as_ref().unwrap();
+        assert!(state.saved.left.is_empty());
+        assert!(state.is_off("S2") && state.called("S2").next().is_none());
+        // It was removed itself, and S3 hadn't heard: that also takes an on by somebody who knows.
+        assert_eq!(state.is_off("S3"), !by_itself);
+        drop(guard);
+        reset_for_tests();
+    }
+}
+
 #[test]
 fn an_answer_that_a_removed_computer_held_back_is_not_read() {
     let _serial = crate::connected_computers::tests::serial();

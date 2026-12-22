@@ -8750,7 +8750,8 @@ agents, a connection from either side is enough.
   computer's ⋯ menu picks the hub at any time.
   Each computer has one Agent access switch there, on for a new one. To add
   one with it off, leave Add it to your mesh off while you connect it, then
-  click Add to mesh in the list and turn the switch off there. Agents
+  click Add to mesh in the list and turn the switch off there. A computer you
+  removed before and connect again comes back with it off. Agents
   work between two computers only while it is on for both, and they can read,
   message and start chats, with no files, terminal or screen access. Remove
   from mesh… (or Leave mesh…) in its ⋯ menu cuts a computer off from all the others, also on

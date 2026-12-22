@@ -30,6 +30,10 @@ use std::{
 
 type Target = Option<GpuiRemoteGxserverRequestTarget>;
 
+/// Held from the last look at whether a computer is still wanted until it is in, and while one is
+/// taken off that list: "Don’t add" either comes first, or says that it came too late.
+static ADDING: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
+
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) busy: bool,
@@ -428,25 +432,22 @@ impl Change {
         } else {
             known.iter().all(|m| m.access == Access::On)
         };
+        let adding = ADDING.lock().await;
         // Cancelled, or chosen anew, while the other computer was being asked.
-        let still_wanted = async || match wish {
-            Some(wish) => Ok(self.note(|_| {}).await?.wanted.contains(wish)),
-            None => Ok::<_, String>(true),
-        };
-        if !still_wanted().await? {
+        if let Some(wish) = wish
+            && !self.note(|_| {}).await?.wanted.contains(wish)
+        {
             return Ok(String::new());
         }
         let (mesh, me) = match self.shown.mesh {
             Some(_) => self.mine().await?,
             None => self.start(on).await?,
         };
-        if !still_wanted().await? {
-            return Ok(String::new());
-        }
         let records = mesh
             .add(&me, member, on, now_ms())
             .map_err(|error| error.to_string())?;
         let after = self.apply(&mesh, &records).await?;
+        drop(adding);
         there(json!({"action":"join","bundle":after.bundle(),"nonce":ready["nonce"]}))
             .await
             .map_err(|error| {
@@ -487,9 +488,20 @@ impl Change {
             Operation::Add(new, on) if new.target.is_none() => return self.want(new, *on).await,
             Operation::Add(new, on) => return self.add(new, *on, None).await,
             Operation::Forget(server) => {
-                let server = server.clone();
-                self.note(move |note| note.wanted.retain(|w| w.server != server))
+                let _adding = ADDING.lock().await;
+                let gone = server.clone();
+                self.note(move |note| note.wanted.retain(|w| w.server != gone))
                     .await?;
+                // It is off the list either way. When this can't be read, the page says so itself.
+                let now = look(&self.executor, self.background).await.ok();
+                let mesh = now.and_then(|now| now.mesh);
+                let mut members = mesh.iter().flat_map(|mesh| mesh.members());
+                if let Some(m) = members.find(|m| m.member.end.server_id == *server) {
+                    return Ok(format!(
+                        "{} was already added. To take it out, choose Remove from mesh… in its ⋯ menu.",
+                        m.member.end.name
+                    ));
+                }
             }
             // The one whose computers were on the screen, whatever gxserver shows since.
             Operation::UseThisMesh(id) => {

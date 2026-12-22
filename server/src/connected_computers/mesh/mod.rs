@@ -27,7 +27,7 @@ use super::pairs;
 use crate::paths::GxserverPaths;
 use anyhow::{ensure, Context, Result};
 use ghostex_pair_route::{
-    mesh::{Access, Listed, MemberId, Mesh},
+    mesh::{Access, Bundle, Listed, MemberId, Mesh},
     Identity, Pair,
 };
 use serde::{Deserialize, Serialize};
@@ -100,6 +100,10 @@ struct Joined {
 #[serde(rename_all = "camelCase")]
 struct Saved {
     joined: Option<Joined>,
+    /// The records of each mesh this computer left, by its id. Let in again there by a computer
+    /// that is behind, it still knows who was removed and what was off.
+    #[serde(default)]
+    left: BTreeMap<String, Bundle>,
     #[serde(default)]
     blocked: BTreeMap<String, Blocked>,
     /// Another computer removed this one, until the owner has seen it.
@@ -161,6 +165,16 @@ fn now_ms() -> i64 {
 
 fn file(paths: &GxserverPaths) -> PathBuf {
     paths.root_dir.join("pairing").join("computer-mesh.json")
+}
+
+impl Saved {
+    /// Drops the membership and its key, and keeps what the records said.
+    fn leave(&mut self) {
+        if let Some(joined) = self.joined.take() {
+            let id = joined.mesh.id().to_owned();
+            self.left.insert(id, joined.mesh.bundle());
+        }
+    }
 }
 
 impl Joined {
