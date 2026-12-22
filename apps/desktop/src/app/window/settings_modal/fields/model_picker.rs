@@ -99,6 +99,9 @@ struct OpenPicker {
     /// The Fetch latest models read in flight, by its number ([`NEXT_REFRESH`]), so a read started
     /// on an earlier card that answers late leaves this card's spinner alone.
     refreshing: Option<u64>,
+    /// Why the last Fetch latest models read brought no list, shown above the rows until the next
+    /// read or another tab.
+    fetch_error: Option<String>,
     _search_subscription: Subscription,
 }
 
@@ -196,6 +199,19 @@ fn offers_effort(row: &Value, effort: &str) -> bool {
         .is_some_and(|efforts| efforts.iter().any(|entry| entry["value"] == effort))
 }
 
+/// Why a Fetch latest models read of `agent` brought no list: the call's own error, or its CLI not
+/// answering (`answered: false`).
+fn fetch_failure(result: &Result<Value, String>, agent: &str) -> Option<String> {
+    match result {
+        Err(error) => Some(error.clone()),
+        Ok(answer) if answer["answered"] == false => Some(ghostex_i18n::tr_args(
+            "{agent} didn't send its model list. Check that it is installed and signed in, then try again.",
+            &[("agent", agent)],
+        )),
+        Ok(_) => None,
+    }
+}
+
 impl ModelPickerField {
     pub(crate) fn new(store: Entity<SettingsStore>, config: ModelPickerConfig) -> Self {
         Self {
@@ -274,6 +290,7 @@ impl ModelPickerField {
             scroll: ScrollHandle::new(),
             flyout_frame: Rc::new(Cell::new(None)),
             refreshing: None,
+            fetch_error: None,
             _search_subscription: subscription,
         });
         self.refresh(cx);
@@ -362,7 +379,9 @@ impl ModelPickerField {
 
     /// Fetch latest models: reads `agent`'s list from its CLI again (`/api/refreshAgentModelLineup`,
     /// the chat picker's `modelMenuRefresh`), then asks for the menu again; the open tab, the search
-    /// text and the highlighted row stay as they are.
+    /// text and the highlighted row stay as they are. A read that failed says why in the card and
+    /// keeps the list it had: asking for the menu again would close the card on a computer that is
+    /// not connected.
     fn fetch_latest(&mut self, agent: String, cx: &mut Context<Self>) {
         let Some(picker) = self.open.as_mut() else {
             return;
@@ -372,6 +391,15 @@ impl ModelPickerField {
         }
         let request = NEXT_REFRESH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         picker.refreshing = Some(request);
+        picker.fetch_error = None;
+        let name = picker.menu["tabs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|tab| tab["id"] == agent.as_str())
+            .and_then(|tab| tab["name"].as_str())
+            .unwrap_or(&agent)
+            .to_owned();
         cx.notify();
         let this = cx.weak_entity();
         store_machine_gxserver_rpc(
@@ -380,7 +408,7 @@ impl ModelPickerField {
             "/api/refreshAgentModelLineup",
             json!({ "agent": agent }),
             FETCH_TIMEOUT,
-            move |_, cx| {
+            move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     let Some(picker) = page.open.as_mut() else {
                         return;
@@ -389,7 +417,10 @@ impl ModelPickerField {
                         return;
                     }
                     picker.refreshing = None;
-                    page.refresh(cx);
+                    picker.fetch_error = fetch_failure(&result, &name);
+                    if picker.fetch_error.is_none() {
+                        page.refresh(cx);
+                    }
                     cx.notify();
                 });
             },
@@ -680,6 +711,23 @@ impl ModelPickerField {
                             .children(self.render_refresh(&menu, &tones, true, cx)),
                     )
                 })
+                .children(picker.fetch_error.clone().map(|error| {
+                    div()
+                        .id(SharedString::from(format!(
+                            "{}-fetch-error",
+                            self.config.id
+                        )))
+                        .role(gpui::Role::Alert)
+                        .aria_label(error.clone())
+                        .flex_shrink_0()
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .border_b_1()
+                        .border_color(tones.ink(0.08))
+                        .text_size(px(12.0))
+                        .text_color(hsla(p.destructive))
+                        .child(error)
+                }))
                 .child(self.render_rows(&menu, &tones, light, cx))
                 .child(self.render_traits(&menu, place, &tones, cx))
                 .child(self.render_hints(&menu, &tones));
@@ -857,6 +905,7 @@ impl ModelPickerField {
                             picker.tab = Some(id.clone());
                             picker.legacy_open = false;
                             picker.flyout = None;
+                            picker.fetch_error = None;
                         }
                         page.refresh(cx);
                     }))

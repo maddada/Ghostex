@@ -42,6 +42,9 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
         "/api/readAgentHookStatus" | "/api/installAgentHooks" | "/api/uninstallAgentHooks" => {
             &["agentIds"]
         }
+        // Fetch latest models in a model picker with that machine picked (fields/model_picker.rs):
+        // that computer reads the agent's list from its own CLI (server/src/agent_model_catalog.rs).
+        "/api/refreshAgentModelLineup" => &["agent"],
         // Settings › Secrets with another computer picked: its 1Password accounts' names and
         // whether each is signed in, never a value (server/src/secret_providers/api.rs). Adding,
         // removing and checking stay on that computer.
@@ -525,6 +528,13 @@ mod tests {
                 &json!({ "action": "read", "tool": "node", "fresh": true })
             ),
             Some(json!({ "action": "read", "tool": "node", "fresh": true }))
+        );
+        assert_eq!(
+            settings_remote_params(
+                "/api/refreshAgentModelLineup",
+                &json!({ "agent": "claude", "path": "/tmp" })
+            ),
+            Some(json!({ "agent": "claude" }))
         );
         assert_eq!(
             settings_remote_params("/api/killSession", &json!({ "action": "x" })),
