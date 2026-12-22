@@ -3689,7 +3689,10 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     .map(PathBuf::from)
             });
         argv.extend(
-            crate::agents::codex_lean::codex_background_compaction_flags(codex_home.as_deref()),
+            crate::agents::codex_lean::codex_background_compaction_flags(
+                codex_home.as_deref(),
+                super::driver_claude::background_compaction_saved_on(),
+            ),
         );
     }
     argv.extend(crate::connectors::native_connector_tool_args("codex"));

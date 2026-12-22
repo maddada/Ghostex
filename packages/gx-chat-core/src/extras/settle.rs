@@ -262,6 +262,11 @@ fn settle_with_ids(
         {
             crate::extras::coordinator_quality::collapsed_loaded(state, key, value.as_deref());
         }
+        Event::StorageLoaded { key, value }
+            if crate::composer::compact_prompt::is_dismissed_key(key) =>
+        {
+            crate::composer::compact_prompt::dismissed_loaded(state, key, value.as_deref());
+        }
         Event::StorageLoaded { key, value } if *key == panels::tasks_collapsed_key() => {
             state.extras.panels.tasks_collapsed = panels::read_tasks_collapsed(value.as_deref());
         }
@@ -283,6 +288,7 @@ fn settle_with_ids(
         &mut next_request_id,
     ));
     effects.extend(crate::extras::coordinator_quality::read_hidden(state));
+    effects.extend(crate::composer::compact_prompt::read_dismissed(state));
     // The open "N more" list follows the threads: a new revision on a frame reads it again.
     effects.extend(coordinator_threads::read_all_threads(
         &mut state.extras.panels,

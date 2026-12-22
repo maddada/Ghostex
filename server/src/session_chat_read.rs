@@ -816,8 +816,8 @@ pub(crate) async fn handle_read_session_chat_http(
     if let Some(pins) = crate::session_chat_status_line::status_line_pins(&state.paths) {
         result.insert("statusLinePins".to_string(), json!(pins));
     }
-    // Offer to compact long chats before sending (Q4396) and its size threshold ride every read
-    // so web and phone follow this computer's settings; older clients ignore both optional fields.
+    // Offer to compact before sending (Q4396) and the size it starts at ride every read so web and
+    // phone follow this computer's settings; older clients ignore the optional fields.
     result.insert(
         "offerCompactBeforeSending".to_string(),
         json!(settings
@@ -825,17 +825,27 @@ pub(crate) async fn handle_read_session_chat_http(
             .and_then(Value::as_bool)
             .unwrap_or(true)),
     );
+    result.insert(
+        "compactBeforeSendingAbove".to_string(),
+        json!(
+            crate::agents::claude_idle_compaction::compact_before_sending_above(Some(
+                settings.as_ref()
+            ))
+        ),
+    );
+    // What a phone from before Automatic (2026-12-22) asks at.
     let compact_above = crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(
         Some(settings.as_ref()),
     )
     .min_tokens;
     result.insert("compactChatsAbove".to_string(), json!(compact_above));
-    // The compact card's last pick, which its countdown runs (CDXC:SessionChat 2026-12-07 in
-    // packages/gx-chat-core/src/composer/compact_prompt.rs); absent before the first pick.
+    // The compact card's last pick, which its countdown runs (CDXC:SessionChat 2026-12-22 at
+    // `PICKED_COMPACT` in packages/gx-chat-core/src/composer/compact_prompt.rs, where "compact" is an
+    // older Ghostex's value); absent before the first pick.
     if let Some(choice) = settings
         .get("compactBeforeSendingChoice")
         .and_then(Value::as_str)
-        .filter(|choice| matches!(*choice, "compact" | "send"))
+        .filter(|choice| matches!(*choice, "compact-picked" | "compact" | "send"))
     {
         result.insert("compactBeforeSendingChoice".to_string(), json!(choice));
     }

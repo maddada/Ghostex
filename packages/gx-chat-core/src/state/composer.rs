@@ -150,13 +150,17 @@ pub struct ComposerState {
     /// The Ask-on-Enter compact-before-sending prompt is open above the chat box
     /// (`composer/compact_prompt.rs`).
     pub compact_prompt_open: bool,
-    /// The user chose "Don't ask again -> This chat" for compact-before-sending in this session
-    /// (`composer/compact_prompt.rs`).
+    /// The user chose "Don't ask again -> This chat" for compact-before-sending in this session,
+    /// now or before a restart (`composer/compact_prompt.rs`).
     pub compact_prompt_dismissed_session: bool,
+    /// The session key that stored answer was asked for.
+    pub compact_prompt_dismissed_read_for: Option<String>,
     /// When the open card runs the saved choice on its own (epoch ms), while its countdown runs;
     /// `None` once the user typed, pressed the card, or the chat was hidden
     /// (`composer/compact_prompt.rs`).
     pub compact_prompt_countdown_until: Option<f64>,
+    /// What is left of the countdown (ms) while the pointer is over the card, which pauses it.
+    pub compact_prompt_countdown_left: Option<f64>,
     /// How many times the card has opened in this chat, so each opening's auto pick runs once.
     pub compact_prompt_opens: u64,
     /// The opening whose countdown ran out: the renderer runs the saved choice once for it.

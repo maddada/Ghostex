@@ -3839,17 +3839,35 @@ On a Codex chat whose last turn is more than 30 minutes old (its prompt cache is
 shows an "Option + Enter to compact then send" hint ("Alt + Enter" on Windows and Linux) until the next turn.
 Compact context in Session details (the context ring) sends `/compact` the same way a typed
 `/compact` goes, and says why in the chat box when it can't run.
-Background compaction (Settings > Extensions, on Staff picks and the Beta tab, off by default) makes compacting
-take seconds in Native Claude and Codex chats. Once a reply ends with a Claude chat about two
-thirds of the way to the point where Claude compacts by itself, Ghostex has Claude write the
-summary on a copy of the chat while you keep working; when your next message would fill the chat
-(or you send `/compact`), the chat moves onto that summary in a few seconds, with everything
-since the copy kept word for word. If anything changed in between (another model, a rewind, a
-compaction already done) the copy is dropped and the chat compacts the usual way. Codex chats turn
-on Codex's own background compaction instead. Each background summary counts toward your plan's
-usage, even one that is never needed; setting `"precomputeCompactionEnabled": false` in your own
-Claude settings turns it off for Claude. Terminal-based Claude chats already get Claude Code's own
-background summary. Setting: `backgroundCompactionEnabled`.
+When you send to a big chat after a long break, a card above the chat box asks **Compact before
+sending?** and says how full the chat is and why it asks: after a break (an hour for Claude, 30
+minutes for the others) the agent reads the whole chat again. Pick Compact, then send or Send
+now; without a pick it runs your last one after 5 seconds, and sends without compacting if you
+never picked. Moving the pointer over the card pauses the countdown, and typing or pressing the
+card stops it. Settings > Agents > Defaults > Offer to compact before sending sets when it asks.
+Automatic, the default, goes by the size the agent compacts at by itself. For Claude it is that
+size: 367K tokens with a 1M window and 167K with 200K, so the card seldom shows there. For the
+others it is 80% of it: 196K for Codex with 272K, 174K for Grok Build with 256K, never under
+100K or over 500K. Or pick 200K to 500K, or Never. On the card,
+Don't ask again: This chat stops it in that chat for good, and Always sets Never. Your last pick is
+kept for every project and chat on that computer (`compactBeforeSendingChoice`). On the phone
+the row is under Settings > Chat > Every agent. Settings: `compactBeforeSendingAbove`,
+`offerCompactBeforeSending`.
+Quick Compact (Settings > Extensions, on Staff picks and the Beta tab, on by default) makes
+compacting take seconds in Native Claude and Codex chats. For Claude, once a reply ends with the chat about two thirds
+of the way to the point where Claude compacts by itself, Ghostex has Claude write the summary on
+a copy of the chat while you keep working; when your next message would fill the chat (or you
+send `/compact`), the chat moves onto that summary in a few seconds, with everything since the
+copy kept word for word. If anything changed in between (another model, a rewind, a compaction
+already done, the session slept) the chat compacts the usual way. Each background summary counts
+toward your plan's usage, even one that is never needed; setting
+`"precomputeCompactionEnabled": false` in your own Claude settings turns it off. Codex chats use
+Codex's own version, which Codex still marks as in development: Codex writes the summary once the
+chat fills 85% of its window and moves onto it at its next step, also in the middle of a job. A
+Codex older than 0.163, or one where you set your own compaction size
+(`model_auto_compact_token_limit`), keeps compacting the usual way unless you turn the Quick
+Compact switch off and on again yourself. Terminal-based Claude chats already get
+Claude Code's own background summary. Setting: `backgroundCompactionEnabled`.
 Approval and dialog cards (Claude Code, Codex and the other agents) list the
 agent's choices as numbered rows: press a row's number or click it. Cmd+Enter
 (Ctrl+Enter on Windows and Linux) picks the row highlighted in the terminal and
@@ -4206,17 +4224,9 @@ reports and notes that arrive while it compacts (urgent reports that need you or
 through right away) and delivers them in arrival order once compaction finishes and the
 coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats before the prompt cache expires (on by
-default), its own Compact chats above (Inherit by default), Offer to compact long
-chats before sending (on by default), Compact workers before a coordinator returns to them (on by
+default), its own Compact chats above (Inherit by default), Compact workers before a coordinator returns to them (on by
 default; waits for Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
-prompt cache (off by default). When Offer to compact long chats before sending is on and you press
-Enter on a chat at or above Compact chats above whose prompt cache has expired (for any agent with a
-compact command), Ghostex shows a card above the chat box explaining that compacting first saves
-usage, with Compact, then send (Option + Enter), Send now (Enter again) and Don't ask again for This
-chat or Always. If you pick nothing for 10 seconds, the card does what you picked on it last time
-(Compact, then send until you have picked once), counting down on that button ("Compacting in 7s");
-typing, pressing anywhere on the card or switching chats stops the countdown. Your last pick is
-kept for every project and chat on that computer (`compactBeforeSendingChoice`). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
+prompt cache (off by default). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
 API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags) is on, and
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one
@@ -4233,7 +4243,8 @@ unread as it was. Each of the three has Compact idle chats (on by default) in it
 Settings > Agents; a custom agent that works like one of them follows that agent's settings.
 Compact chats above, under Defaults on Settings > Agents, is the size at and above which a chat
 counts as long for every agent (100K to 500K, 200K by default): idle chats are compacted, and
-Ghostex offers to compact before sending or compacts before carrying a session on. Claude Code,
+Ghostex compacts before carrying a session on. The card before sending has a size of its own, Offer
+to compact before sending. Claude Code,
 Antigravity, OpenCode and Grok Build each also have their own Compact chats above in their row,
 shown while their Compact idle chats is on: Inherit (the default, shown with the shared size, as
 in Inherit (200K)) follows the shared size, and a size chosen there sets when that agent's idle
@@ -5774,7 +5785,7 @@ with nothing to install. For "make Claude Code control Codex":
    job between them and report back without you relaying every step.
 
 Related settings: Settings > Agents (agent switches, Add custom agent, Default
-view per agent, Compact chats above, Default agent (`defaultAgentId`); its Power User Flags, shown with Advanced
+view per agent, Compact chats above, Offer to compact before sending, Default agent (`defaultAgentId`); its Power User Flags, shown with Advanced
 picked in Settings > Experience: Agent for Ghostex's own prompts, Remember the agent you
 pick, Lean Codex workers, Session resume hooks), Settings > Background model,
 `agentAcceptAllEnabled`,

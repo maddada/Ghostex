@@ -1,7 +1,7 @@
 //! The Context group of Claude Code's row panel in Settings > Agents: Compact idle chats before the
 //! prompt cache expires, Claude Code's own Compact chats above (Inherit follows the shared size
-//! under Defaults), Offer to compact long chats before sending, Compact workers before a
-//! coordinator returns to them and Use a 1-hour prompt cache.
+//! under Defaults), Compact workers before a coordinator returns to them and Use a 1-hour prompt
+//! cache.
 //! gxserver hands them to each Claude launch and resume (server/src/agents/claude_idle_compaction.rs,
 //! where the user's decision is).
 //!
@@ -17,8 +17,6 @@ const IDLE_COMPACTION: &str = "claudeIdleCompaction";
 /// Claude Code's own Compact chats above (idle_compaction.rs `agent_compact_above_row`).
 const OWN_MIN_TOKENS: &str = "claudeCodeIdleCompactAbove";
 const ONE_HOUR_CACHE: &str = "claudeOneHourPromptCache";
-/// CDXC:SessionChat 2026-11-22 DECISION in packages/gx-chat-core/src/composer/compact_prompt.rs: on by default (Q4396).
-const OFFER_COMPACT_BEFORE_SENDING: &str = "offerCompactBeforeSending";
 /// CDXC:Coordinators 2026-11-15 DECISION in server/src/carry_on_compaction.rs: on by default.
 const COMPACT_WORKERS: &str = "compactWorkersBeforeReturn";
 /// The Chat group's switch. CDXC:SessionChat 2026-12-03 DECISION in
@@ -46,7 +44,6 @@ pub(super) fn search_opens_claude(search: &TabSearch) -> bool {
         && [
             IDLE_COMPACTION,
             OWN_MIN_TOKENS,
-            OFFER_COMPACT_BEFORE_SENDING,
             ONE_HOUR_CACHE,
             COMPACT_WORKERS,
             PROMPT_SUGGESTIONS,
@@ -89,8 +86,8 @@ impl AgentsTab {
         };
         let mut rows = Vec::new();
         // Power User Flags since CDXC:Settings 2026-12-10 (packages/settings-catalog/src/power_user_flags.rs):
-        // Suggested prompts, Offer to compact and Compact workers stay in this panel and show only
-        // with the page's flags, as the 1-hour cache does.
+        // Suggested prompts and Compact workers stay in this panel and show only with the page's
+        // flags, as the 1-hour cache does.
         if !self.panel_flag_hidden(PROMPT_SUGGESTIONS, cx) {
             rows.push(toggle_field(
             self,
@@ -187,20 +184,6 @@ impl AgentsTab {
                 window,
                 cx,
             ));
-        }
-        if !self.panel_flag_hidden(OFFER_COMPACT_BEFORE_SENDING, cx) {
-            rows.push(toggle_field(
-            self,
-            p,
-            OFFER_COMPACT_BEFORE_SENDING,
-            RowSpec::new("Offer to compact long chats before sending")
-                .description(
-                    "When a chat is at or above Compact chats above and its prompt cache has expired, pressing Enter offers to compact it first to save usage (Option + Enter). For every agent with a compact command.",
-                )
-                .keyed(&values, OFFER_COMPACT_BEFORE_SENDING),
-            values.bool(OFFER_COMPACT_BEFORE_SENDING),
-            cx,
-        ));
         }
         if !self.panel_flag_hidden(COMPACT_WORKERS, cx) {
             rows.push(toggle_field(
