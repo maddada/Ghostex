@@ -129,3 +129,21 @@ fn a_later_removal_ends_an_old_wish() {
     mesh.merge(&a.sign(&out));
     assert!(times_removed(Some(&mesh), "S2") > wished);
 }
+
+#[test]
+fn a_wish_counts_only_for_the_mesh_it_was_made_in() {
+    let (a, b) = (Computer::new(1), Computer::new(2));
+    let (mine, other) = (a.mesh(), b.mesh());
+    let wish = |mesh: Option<&Mesh>| Wanted {
+        server: "S3".into(),
+        name: "C3".into(),
+        on: false,
+        removed: 0,
+        mesh: mesh.map(|mesh| mesh.id().to_owned()),
+    };
+    let mut shown = a.sees(&mine, Some(&mine));
+    let own = shown.own.as_mut().unwrap();
+    own.note.wanted = vec![wish(Some(&mine)), wish(Some(&other)), wish(None)];
+    assert_eq!(shown.wanted(), [&wish(Some(&mine)), &wish(None)]);
+    assert!(!wish(Some(&mine)).is_for(None));
+}

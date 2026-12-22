@@ -141,8 +141,13 @@ impl Shown {
         self.own.as_ref().err().map(String::as_str)
     }
 
-    pub(super) fn wanted(&self) -> &[Wanted] {
-        self.own.as_ref().map_or(&[], |own| &own.note.wanted)
+    pub(super) fn wanted(&self) -> Vec<&Wanted> {
+        let now = self.mesh.as_ref().map(|mesh| mesh.id());
+        self.own
+            .iter()
+            .flat_map(|own| &own.note.wanted)
+            .filter(|want| want.is_for(now))
+            .collect()
     }
 
     /// What gxserver knows about how a computer is doing.
@@ -628,9 +633,7 @@ impl GhostexGpuiApp {
                 let done: Result<(), String> = async {
                     let shown = look(&executor, true).await?;
                     let change = Change::new(shown, &executor, true).await?;
-                    // Wished for another mesh. It waits there, with Cancel.
-                    let now = change.shown.mesh.as_ref().map(|mesh| mesh.id());
-                    if want.mesh.is_some() && want.mesh.as_deref() != now {
+                    if !want.is_for(change.shown.mesh.as_ref().map(|mesh| mesh.id())) {
                         return Ok(());
                     }
                     // Removed since: the later click counts.

@@ -28,6 +28,13 @@ pub(crate) struct Wanted {
     pub(crate) mesh: Option<String>,
 }
 
+impl Wanted {
+    /// Whether it was a click for the mesh shown now. One without a mesh was for the first one.
+    pub(crate) fn is_for(&self, mesh: Option<&str>) -> bool {
+        self.mesh.is_none() || self.mesh.as_deref() == mesh
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MeshNote {
     /// The mesh this app started, or the one the user said is theirs.

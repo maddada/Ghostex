@@ -28,7 +28,7 @@ fn clean(value: &mut Value) {
             for (key, value) in map.iter_mut() {
                 match value {
                     Value::String(url) if key == "gitRemoteOriginUrl" => {
-                        *url = crate::cloud_boxes::without_credentials(url);
+                        *value = origin(url).map_or(Value::Null, Value::String);
                     }
                     _ => clean(value),
                 }
@@ -38,6 +38,23 @@ fn clean(value: &mut Value) {
     }
 }
 
+/// The git origin without credentials, or nothing when it has a shape that could still hide one.
+fn origin(url: &str) -> Option<String> {
+    let url = crate::cloud_boxes::without_credentials(url);
+    let Some((scheme, rest)) = url.split_once("://") else {
+        // `git@github.com:o/r` or a folder. `ext::` and the like run a command.
+        return (!url.contains("::")).then_some(url);
+    };
+    let web = matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https");
+    let known = web || matches!(scheme.to_ascii_lowercase().as_str(), "ssh" | "git");
+    // An `@` left in a web address is a password with a `/` in it.
+    if !known || (web && rest.contains('@')) {
+        return None;
+    }
+    let end = url.find(['?', '#']).unwrap_or(url.len());
+    Some(url[..end].to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -45,7 +62,7 @@ mod tests {
 
     #[test]
     fn a_session_list_carries_no_git_token_and_no_private_note() {
-        let list = |origin: &str, note: Option<&str>| {
+        let list = |origin: Option<&str>, note: Option<&str>| {
             let mut session = json!({"sessionId":"G1","title":"Fix login"});
             if let Some(note) = note {
                 session["sessionNote"] = json!(note);
@@ -63,17 +80,31 @@ mod tests {
         for (origin, clean) in [
             (
                 "https://x-access-token:FAKE@github.com/o/r.git",
-                "https://github.com/o/r.git",
+                Some("https://github.com/o/r.git"),
             ),
-            ("https://FAKE@github.com/o/r", "https://github.com/o/r"),
-            ("ssh://git:FAKE@host/o/r", "ssh://git@host/o/r"),
-            ("git@github.com:o/r.git", "git@github.com:o/r.git"),
+            (
+                "https://FAKE@github.com/o/r",
+                Some("https://github.com/o/r"),
+            ),
+            (
+                "https://host/o/r?private_token=FAKE",
+                Some("https://host/o/r"),
+            ),
+            ("https://host/o/r#FAKE", Some("https://host/o/r")),
+            ("https://user:FA/KE@host/o/r", None),
+            ("https::https://FAKE@host/o/r", None),
+            ("ext::tool --token FAKE", None),
+            ("ssh://git:FAKE@host/o/r", Some("ssh://git@host/o/r")),
+            ("git@github.com:o/r.git", Some("git@github.com:o/r.git")),
         ] {
-            let got = sent(snapshot, &list(origin, Some("ask Sam first")));
+            let got = sent(snapshot, &list(Some(origin), Some("ask Sam first")));
             assert_eq!(got, list(clean, None));
         }
         // Nothing else is rewritten, and a list that can't be read isn't passed on.
-        let other = list("https://github.com/o/r", Some("a word in a chat"));
+        let other = list(
+            Some("https://FAKE@github.com/o/r"),
+            Some("a word in a chat"),
+        );
         assert_eq!(sent("/api/readSessionChat", &other), other);
         let broken = (200, None, b"{\"projects\":[".to_vec());
         assert!(for_the_other_computer(snapshot, broken).is_err());

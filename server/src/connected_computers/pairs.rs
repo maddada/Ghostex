@@ -1438,7 +1438,7 @@ pub(super) fn allowed(path: &str) -> bool {
                 | "/api/listSessions"
                 | "/api/findSessions"
                 // `ghostex sessions --computer` and `agents list` read each session's title and
-                // state here. `link_reply` takes out what the other lists don't carry.
+                // state here. `link_reply` takes out git tokens and private notes.
                 | "/api/readPresentationSnapshot"
                 | "/api/readSessionChat"
                 | "/api/readSessionChatQueue"

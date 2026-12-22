@@ -442,7 +442,7 @@ impl GhostexGpuiApp {
         }
 
         let wanted = shown.wanted();
-        for item in wanted {
+        for item in &wanted {
             let old = candidates
                 .iter()
                 .any(|c| c.old_ghostex && item.server == c.server);
