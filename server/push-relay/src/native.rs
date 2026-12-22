@@ -42,6 +42,11 @@ pub const ALERT_WORDS: &[(&str, &str)] = &[
         "approvalWaiting",
         "Waiting for your approval: tap to open Approvals",
     ),
+    (
+        "lowDisk",
+        "Under 20 GB free. Storage on your computer shows what fills it.",
+    ),
+    ("computerLoad", "Tap to have an agent free up room"),
 ];
 /// The kind of a background push: no alert, only `content-available`.
 pub const BACKGROUND_KIND: &str = "background";

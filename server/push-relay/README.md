@@ -52,6 +52,7 @@ relay's:
 | `question` | Has a question | `threadReport` | Reported to its coordinator |
 | `failed` | Ended with an error | `outOfMemory` | Stopped to free memory |
 | `usageLow` | Running low: sign in to another account on your computer | `approvalWaiting` | Waiting for your approval: tap to open Approvals |
+| `lowDisk` | Under 20 GB free. Storage on your computer shows what fills it. | `computerLoad` | Tap to have an agent free up room |
 
 Answers of the push routes (JSON with `ok`):
 
