@@ -153,6 +153,8 @@ impl Shown {
 
 const CHANGED: &str = "The mesh changed while you were deciding. Check it and try again.";
 const UNCONFIRMED: &str = "Check the computers in your mesh in Settings › Devices, then choose Use this mesh to add the new one.";
+/// How gxserver's refusal starts (server/src/connected_computers/mesh/manage.rs).
+const NOT_OWNER: &str = "Only a signed-in owner";
 const NOT_FROM_HERE: &str =
     "This computer can’t change the mesh. Use Settings › Devices on another computer in it.";
 
@@ -212,11 +214,18 @@ fn too_old(code: Option<&str>, message: &str) -> bool {
 
 async fn call(target: Target, name: &str, mut params: Value) -> Result<Value, String> {
     params["version"] = json!(1);
+    let elsewhere = target.is_some();
     gx_rpc_with_timeout(target, "/api/computerMesh", params, Duration::from_secs(20))
         .await
         .map_err(|e| {
             if too_old(e.code.as_deref(), &e.message) {
                 format!("Update Ghostex on {name} to add it to your mesh.")
+            } else if elsewhere && e.message.starts_with(NOT_OWNER) {
+                // Its owner hasn't let this app act there yet; that card is already waiting.
+                format!(
+                    "Approve “Let {} manage this computer?” in Ghostex on {name}, then add it again here.",
+                    crate::app::owner_security::this_computer_name()
+                )
             } else {
                 e.message
             }
@@ -418,6 +427,7 @@ impl Change {
             name: new.name.chars().take(80).collect(),
             on,
             removed: times_removed(self.shown.mesh.as_deref(), &new.server),
+            mesh: self.shown.mesh.as_ref().map(|mesh| mesh.id().to_owned()),
         };
         self.note(move |note| {
             note.wanted.retain(|w| w.server != want.server);
@@ -445,9 +455,9 @@ impl Change {
                 let id = id.clone();
                 self.note(move |note| {
                     // What was wished for another mesh isn't wished for this one.
-                    if note.mesh.replace(id).is_some() {
-                        note.wanted.clear();
-                    }
+                    note.wanted
+                        .retain(|w| w.mesh.as_ref().is_none_or(|mesh| *mesh == id));
+                    note.mesh = Some(id);
                 })
                 .await?;
             }

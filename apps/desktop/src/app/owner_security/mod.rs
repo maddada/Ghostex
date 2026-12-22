@@ -806,7 +806,7 @@ fn text(value: &Value, key: &str) -> Option<String> {
 }
 
 /// The name this computer goes by everywhere (host_name.rs), the one other computers know it by.
-fn this_computer_name() -> String {
+pub(crate) fn this_computer_name() -> String {
     crate::host_name::local_computer_name()
 }
 

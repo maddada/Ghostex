@@ -451,7 +451,11 @@ fn everything_a_copy_can_hold_fits_in_one_message() {
         .unwrap();
     let mut on = off.clone();
     for (record, names) in [(&mut off, 0), (&mut on, MAX_SWITCHERS + 1)] {
-        if let Record::Switch { after, nonce, .. } = record {
+        if let Record::Switch {
+            on, after, nonce, ..
+        } = record
+        {
+            *on = names > 0;
             *after = ids(names).into_iter().collect();
             *nonce = u64::MAX;
         }

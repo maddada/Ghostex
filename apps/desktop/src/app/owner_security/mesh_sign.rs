@@ -23,6 +23,9 @@ pub(crate) struct Wanted {
     /// How often it had been removed at the click. A later removal wins over an old wish.
     #[serde(default)]
     pub(crate) removed: usize,
+    /// The mesh on the screen at the click, if there was one.
+    #[serde(default)]
+    pub(crate) mesh: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

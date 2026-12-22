@@ -49,7 +49,7 @@ A computer in the mesh can add others, remove others (everything fails shut) and
 
 It can fill the history (`MAX_ADDS`, `MAX_REMOVALS`). The mesh is then `full`: every computer is off on every copy, on older links too, and the user starts again on each. That is as much harm as removing everyone, which it could do anyway. A mesh in normal use gets there after 128 additions.
 
-A record has to be written exactly as `Record::body` writes it and holds a limited number of ids, so everything a copy can hold fits in one message and a removal always gets through (`everything_a_copy_can_hold_fits_in_one_message`). Keep that test true when you add a field.
+A record has to be written exactly as `Record::body` writes it and holds a limited number of ids, so everything a copy can hold fits in one message and a removal always gets through (`everything_a_copy_can_hold_fits_in_one_message`). That also means a kind of record can never gain a field: older copies would refuse it and never hear of a removal. New data needs a new kind of record, and removals stay as they are.
 
 When it had many made-up computers turn a real one off, those offs stay after it is removed: that computer is then removed and added again to turn it on.
 

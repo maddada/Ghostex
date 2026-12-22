@@ -205,8 +205,14 @@ impl Record {
             Self::Remove { by, gone, keep, .. } => {
                 id(by) && id(gone) && keep.len() <= MAX_ADDS && keep.iter().all(id)
             }
-            Self::Switch { by, who, after, .. } => {
-                id(by) && id(who) && after.len() <= MAX_SWITCHERS + 1 && after.iter().all(id)
+            Self::Switch {
+                by, who, on, after, ..
+            } => {
+                id(by)
+                    && id(who)
+                    && (*on || after.is_empty())
+                    && after.len() <= MAX_SWITCHERS + 1
+                    && after.iter().all(id)
             }
             Self::Hub { by, who, .. } => id(by) && id(who),
         }
@@ -273,6 +279,8 @@ impl Held {
     fn parse(signed: &Signed) -> Option<Self> {
         (signed.body.len() <= MAX_REMOVE_BODY && signed.signature.len() <= 128).then_some(())?;
         let record: Record = serde_json::from_str(&signed.body).ok()?;
+        // A new field would make older copies refuse the record, and never hear of a removal: new
+        // data needs a new kind of record.
         // Written in the one way this code writes it, so nobody can pad a record or say the same
         // thing in many: the sizes above are what a full copy can really take.
         (record.tidy() && record.body().is_ok_and(|body| body == signed.body)).then_some(())?;
