@@ -407,12 +407,8 @@ pub(crate) struct NativeChatView {
     /// Attachment references whose file is on another computer than the session's, copied over
     /// (carry_attachments.rs).
     pub(super) carry: super::carry_attachments::CarryState,
-    /// The chat box's height tween and the arrival fade of the controls an expansion brings back.
-    pub(super) composer_animation: super::composer_animation::ComposerAnimation,
-    /// This frame's computed composer tween, shared between `NativeChatView::render` (which reads
-    /// `transcript_inset`) and `ComposerHost::render` (which paints the box) so both halves of a
-    /// frame use the exact same timestamp and collapse state.
-    pub(super) pending_composer_frame: Option<super::composer_animation::ComposerFrame>,
+    /// The chat box's shape this frame (composer_rows.rs).
+    pub(super) composer_rows: super::composer_rows::ComposerRows,
     /// Whether this session's status line holds its row of space, remembered across view
     /// re-creations so a chat that is going to show one never paints a frame without it.
     pub(super) status_line_reserved: bool,
@@ -711,23 +707,11 @@ pub(crate) struct NativeChatView {
     pub(super) session_details_dock_host: Entity<super::session_details::SessionDetailsDockHost>,
     /// The loading hold and the fade that ends it (transcript_reveal.rs).
     pub(super) transcript_reveal: super::transcript_reveal::TranscriptReveal,
-    /// The composer tween's bottom inset for the row list, computed once per chat render.
-    pub(super) transcript_inset: f32,
-    /// Latest composer tween inset shared with cached transcript closures (e.g. `composer_band_sync`)
-    /// so `TranscriptHost` does not need to re-render during collapse/expand animations.
-    pub(super) current_transcript_inset: std::rc::Rc<std::cell::Cell<f32>>,
     /// Painted bounds of the composer overlay band (`ComposerHost`) so pointer/wheel handlers in
     /// the overlaid full-height transcript ignore events over the composer.
     pub(super) composer_outer_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
-    /// Expanded outer height of `ComposerHost` (constant across collapse/expand animations), used
-    /// together with `composer_collapsed_outer_height` so `TranscriptHost` keeps constant bounds and `pb`.
-    pub(super) composer_expanded_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
-    /// Collapsed outer height of `ComposerHost`, measured when collapsed at rest so `TranscriptHost`
-    /// ends right at the collapsed composer's top edge (zero clip work during steady scroll) and
-    /// never jitters `composer_expanded_outer_height` on collapse landing.
-    pub(super) composer_collapsed_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
-    /// Fallback collapse travel estimate used only before the first collapse height is measured.
-    pub(super) composer_overlay_travel: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Outer height of `ComposerHost`, where the overlaid `TranscriptHost` ends.
+    pub(super) composer_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
     /// Whether this frame overlays `ComposerHost` on top of a fixed-height `TranscriptHost`.
     pub(super) composer_overlay_active: bool,
     /// The transcript minimap's dashes, hover and measured column (minimap.rs).
@@ -753,12 +737,6 @@ pub(crate) struct NativeChatView {
     /// `PlatformInputHandler` is installed on the window). Cleared on input creation, blur, or
     /// programmatic focus changes until the composer actually paints focused.
     pub(super) composer_painted_focused: std::rc::Rc<std::cell::Cell<bool>>,
-    /// Whether the user opened the chat box of a short pane (composer_scroll.rs).
-    pub(crate) short_pane_composer_open: bool,
-    /// Whether a scroll collapsed the chat box, and the wheel gesture deciding it: the chat
-    /// core's rule, run in this view so the box moves with the wheel (composer_scroll.rs).
-    pub(super) composer_collapse:
-        std::cell::RefCell<ghostex_gx_chat_core::composer::layout::ComposerCollapse>,
     pub(crate) focus_requested: bool,
     pub(crate) subscriptions: Vec<Subscription>,
     /// When this view last rendered; a parked chat keeps applying frames without redrawing the window.
@@ -906,9 +884,6 @@ impl NativeChatView {
             let chat = chat.clone();
             cx.defer(move |cx| {
                 let _ = chat.update(cx, |chat, cx| {
-                    if chat.list.is_following_tail() && chat.composer_collapse.borrow().collapsed {
-                        chat.expand_composer(false, cx);
-                    }
                     chat.load_earlier_if_near_top(cx);
                     chat.sync_scroll_edge_flags(cx);
                 });
@@ -1074,8 +1049,7 @@ impl NativeChatView {
             held_send: None,
             held_send_recheck: None,
             carry: Default::default(),
-            composer_animation: Default::default(),
-            pending_composer_frame: None,
+            composer_rows: Default::default(),
             context_status_scroll: Default::default(),
             bounds: Default::default(),
             settled_text_width: None,
@@ -1209,12 +1183,8 @@ impl NativeChatView {
             board_dock_host,
             session_details_dock_host,
             transcript_reveal: Default::default(),
-            transcript_inset: 0.0,
-            current_transcript_inset: Default::default(),
             composer_outer_bounds: Default::default(),
-            composer_expanded_outer_height: Default::default(),
-            composer_collapsed_outer_height: Default::default(),
-            composer_overlay_travel: Default::default(),
+            composer_outer_height: Default::default(),
             composer_overlay_active: false,
             minimap: Default::default(),
             subagent_list,
@@ -1226,8 +1196,6 @@ impl NativeChatView {
             active_announcement: None,
             composer_focused: false,
             composer_painted_focused: Default::default(),
-            short_pane_composer_open: false,
-            composer_collapse: Default::default(),
             focus_requested: false,
             subscriptions: Vec::new(),
             last_render: None,
@@ -1284,10 +1252,12 @@ impl NativeChatView {
         if input_created {
             self.composer_painted_focused.set(false);
             let draft = self.draft.clone();
+            // Kept at the box's cap from here on by `sync_composer_rows` (composer_rows.rs).
+            let max_lines = self.composer_rows.max_lines;
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(enter_sends)
-                    .auto_grow(3, 7)
+                    .auto_grow(1, max_lines)
                     .auto_text_direction(true)
                     .default_value(draft)
             });
@@ -1353,10 +1323,6 @@ impl NativeChatView {
                         this.send_after_suggestion_pick = None;
                         let caret =
                             super::byte_offset_to_utf16_clamped(&draft, input.read(cx).cursor());
-                        this.expand_composer(true, cx);
-                        if this.composer_focused {
-                            this.short_pane_composer_open = true;
-                        }
                         let before = std::mem::replace(&mut this.draft, draft);
                         this.failed_upload_undo
                             .note_input_change(&before, &this.draft);
@@ -1545,8 +1511,6 @@ impl NativeChatView {
         let Some(input) = self.input.clone() else {
             return;
         };
-        self.short_pane_composer_open = true;
-        self.expand_composer(true, cx);
         input.update(cx, |input, cx| {
             for key in keys {
                 match key {
@@ -1610,7 +1574,6 @@ impl NativeChatView {
         }
         self.composer_focused = true;
         self.sync_suggestion_window(cx);
-        self.expand_composer(true, cx);
         cx.emit(NativeChatEvent::ComposerFocused);
         cx.notify();
     }
@@ -1623,10 +1586,8 @@ impl NativeChatView {
         }
         self.composer_focused = false;
         self.composer_focus_released();
-        self.short_pane_composer_open = false;
         self.sync_suggestion_window(cx);
         self.save_draft(cx);
-        // A short pane's box collapses again once it loses focus (composer_scroll.rs).
         cx.notify();
     }
 

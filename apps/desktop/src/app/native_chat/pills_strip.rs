@@ -895,7 +895,7 @@ impl NativeChatView {
             .flex_shrink_0()
             .overflow_hidden()
             // The box's own top corners, inside its 1px border.
-            .rounded_t(px(21.0 * s))
+            .rounded_t(px((super::composer_rows::COMPOSER_RADIUS - 1.0) * s))
             .bg(tint)
             .flex()
             .flex_col()

@@ -1,3 +1,4 @@
+use super::composer_rows::{BUTTON_SIZE, COMPOSER_RADIUS, PAD, PAD_TOP, ROW_GAP, TEXT_INSET};
 use super::{
     appearance::{ChatAppearance, ChatFilledButton as _},
     state::NativeChatView,
@@ -383,6 +384,35 @@ impl NativeChatView {
             .into_any_element()
     }
 
+    /// The button at a long text's top right that fills the chat with the box.
+    fn expand_button(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+        const LABEL: &str = "Maximize chat box";
+        div()
+            .id("maximizeComposer")
+            .role(gpui::Role::Button)
+            .aria_label(LABEL)
+            .chat_cursor_pointer()
+            .size(px(24.0 * p.scale))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0 * p.scale))
+            .hover(|style| style.bg(p.border))
+            .tooltip(|window, cx| {
+                crate::app::screenshot_mode::tooltip(LABEL)
+                    .keys(hotkey_chord(Some("toggleChatComposerMaximized")))
+                    .build(window, cx)
+            })
+            .child(
+                gpui::svg()
+                    .path("titlebar/maximize.svg")
+                    .size(px(14.0 * p.scale))
+                    .text_color(p.muted),
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_maximized(window, cx)))
+            .into_any_element()
+    }
+
     pub(crate) fn host_button(
         &self,
         action: &'static str,
@@ -396,7 +426,6 @@ impl NativeChatView {
             "maximizeComposer" => "Maximize chat box",
             "sessionNote" => "Note",
             "filesLinks" => "Files & Links",
-            "attachPath" => "Attach a file or folder",
             "terminalView" => "Terminal View",
             "dictate" if self.dictating(cx) => "Stop dictating",
             "dictate" if super::dictation::dictation_unready(cx) => "Dictate isn't ready",
@@ -434,13 +463,18 @@ impl NativeChatView {
             .role(gpui::Role::Button)
             .aria_label(label)
             .chat_cursor_pointer()
-            .size(px(28.0 * p.scale))
+            .size(px(BUTTON_SIZE * p.scale))
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
-            .when(pressed, |this| this.bg(p.border))
-            .hover(|style| style.bg(p.border))
+            .map(|this| {
+                let mut fills = p.neutral_button_fills();
+                if pressed {
+                    fills.rest = fills.pressed;
+                }
+                this.chat_filled(fills, true)
+            })
             .child(gpui::svg().path(icon).size(px(16.0 * p.scale)).text_color(
                 if let Some(tint) = issue_tint {
                     tint
@@ -491,7 +525,6 @@ impl NativeChatView {
                 }
                 let hotkey_id = match action {
                     "sessionNote" => Some("sessionNote"),
-                    "attachPath" => Some("attachFileOrFolder"),
                     "maximizeComposer" => Some("toggleChatComposerMaximized"),
                     "dictate" => Some("toggleDictation"),
                     _ => None,
@@ -505,7 +538,7 @@ impl NativeChatView {
                     this.perform_composer_action(action, event.position(), window, cx)
                 }),
             )
-            // More actions and Attach open menus lined up with this button's right edge.
+            // More actions and Dictate open menus lined up with this button's right edge.
             .when_some(
                 self.composer_button_bounds.cell(action),
                 |this, measured| {
@@ -574,32 +607,13 @@ impl NativeChatView {
         self.sync_composer_code(p, cx);
         let code_outset = self.composer_code_outset(s);
         let maximized = self.maximized_window.is_some();
-        // CDXC:SessionChat 2026-09-19 SEE-ALSO:
-        // The chat box's tween, React's `use-session-chat-composer-transition.ts`. Timing, easing and
-        // the collapsed and expanded metrics are shared through
-        // `packages/gx-chat-core/visual/composer-animation.json`; `composer_animation.rs`
-        // holds the interpolation.
+        self.sync_composer_rows(p, window, cx);
+        let rows = self.composer_rows;
         let metrics = &*super::composer_animation::METRICS;
-        let frame = self
-            .pending_composer_frame
-            .take()
-            .unwrap_or_else(|| self.composer_frame(cx));
-        let collapsed = frame.collapsed;
-        if frame.running && !maximized {
-            window.request_animation_frame();
-        }
         let input = self.input.as_ref().unwrap().clone();
-        let attachment_previews = if collapsed {
-            None
-        } else {
-            self.render_attachment_previews(p, cx)
-        };
+        let attachment_previews = self.render_attachment_previews(p, cx);
         // A new coordinator's first message, waiting for Start (first_message_card.rs).
-        let first_message_card = if collapsed {
-            None
-        } else {
-            self.render_first_message_card(p, cx)
-        };
+        let first_message_card = self.render_first_message_card(p, cx);
         let stack_top = super::suggestions::StackTop::default();
         let mut footer = div()
             .relative()
@@ -818,7 +832,7 @@ impl NativeChatView {
         }
         let model = text(&self.snapshot["optionLabels"], "model");
         let effort = text(&self.snapshot["optionLabels"], "options");
-        let measurement = (!collapsed).then(|| self.composer_measurement(p, window, cx));
+        let measurement = self.composer_measurement(p, window, cx);
         let composer_bounds = self.composer_bounds.clone();
         let chat = cx.weak_entity();
         let watch_suggestions =
@@ -834,10 +848,20 @@ impl NativeChatView {
                     ),
                     _ => bounds,
                 };
-                if composer_bounds.replace(bounds) != bounds && watch_suggestions {
+                let before = composer_bounds.replace(bounds);
+                // The box's shape is fitted to this width before it is drawn (composer_rows.rs).
+                let resized = (before.size.width - bounds.size.width).abs() >= px(0.5);
+                if resized || (before != bounds && watch_suggestions) {
                     let chat = chat.clone();
                     cx.defer(move |cx| {
-                        let _ = chat.update(cx, |chat, cx| chat.sync_suggestion_window(cx));
+                        let _ = chat.update(cx, |chat, cx| {
+                            if watch_suggestions {
+                                chat.sync_suggestion_window(cx);
+                            }
+                            if resized {
+                                chat.notify_composer(cx);
+                            }
+                        });
                     });
                 }
             },
@@ -848,60 +872,7 @@ impl NativeChatView {
         // painted edges, which sit one border width outside that box.
         .absolute()
         .inset(px(-1.0));
-        let resting_padding_block = if collapsed {
-            metrics.collapsed_padding_block_px
-        } else {
-            metrics.expanded_padding_block_px
-        } * s;
-        // While transitioning between expanded and collapsed shapes, ease vertical padding from
-        // `expanded_padding_block` (10px) to half the leftover around one line in the collapsed
-        // box (`(48 - 24) / 2 = 12px`). Combined with the inner clip viewport below, line 1 lands
-        // at the exact pixel position and caret height of the collapsed row and line 2 is clipped
-        // to 0px before the row hands off.
-        let collapsed_total = self.composer_animation.collapsed_estimate(s);
-        let collapsed_text_pad = ((collapsed_total - metrics.collapsed_height_px * s) * 0.5)
-            .max(metrics.collapsed_padding_block_px * s);
-        let padding_block = if !collapsed && !maximized && frame.height.is_some() {
-            resting_padding_block
-                + (collapsed_text_pad - resting_padding_block) * frame.collapse_progress
-        } else {
-            resting_padding_block
-        };
-        // The box paints at its natural height whenever nothing is moving, so the tween needs the
-        // height the content wants. The content column keeps that height even while the box is
-        // pinned shorter (it never shrinks, and the box clips it), which is what lets a growing
-        // editor or an arriving strip reveal itself over the tween instead of appearing whole.
-        // The animated container is inside the outer bordered card (below `pills_strip`), so its
-        // natural height is content + resting vertical padding with no border added.
-        let measured = cx.weak_entity();
-        let reported = self.composer_animation.reported();
-        let min_delta = metrics.min_delta_px;
-        let content_measure = gpui::canvas(
-            move |bounds, window, cx| {
-                let natural = bounds.size.height.as_f32() + resting_padding_block * 2.0;
-                if (reported.get() - natural).abs() < min_delta {
-                    return;
-                }
-                reported.set(natural);
-                let measured = measured.clone();
-                window.defer(cx, move |_, cx| {
-                    let reduce_motion = cx.reduce_motion();
-                    let _ = measured.update(cx, |chat, cx| {
-                        if chat.composer_animation.measured(natural, reduce_motion) {
-                            chat.notify_composer(cx);
-                        }
-                    });
-                });
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
-        let editor_line_height = if collapsed {
-            metrics.collapsed_line_height_px
-        } else {
-            metrics.expanded_line_height_px
-        } * s;
+        let editor_line_height = metrics.line_height_px * s;
         // The suggested next message stands in the hint's place, with the Tab key that takes it
         // (CDXC:SessionChat 2026-12-03 in gx-chat-core composer/next_message.rs).
         let next_message = self.snapshot["composerNextMessage"]
@@ -923,199 +894,233 @@ impl NativeChatView {
                 })
             })
             .filter(|line| !line.is_empty());
+        // Everything in the box but its row of controls: the text's left edge is theirs.
+        let inset = |item: AnyElement| {
+            div()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .px(px(TEXT_INSET * s))
+                .child(item)
+        };
+        let above: Vec<AnyElement> = [
+            first_message_card,
+            attachment_previews,
+            self.secret_tiles(None, p, cx),
+            self.render_queue(p, cx),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|item| inset(item).into_any_element())
+        .collect();
+        let bare_row = rows.one_row && above.is_empty();
+        let editor = self.with_composer_top_right(
+            div()
+                .id("composer-editor")
+                .relative()
+                .role(gpui::Role::Group)
+                .aria_label("Message composer")
+                .min_w_0()
+                .w_full()
+                // React's floating input thumb stops 2px short of the viewport's right edge
+                // (app-scrollbars.ts places the 5px bar at `right - 7px`). gpui-component pins a
+                // custom-thickness thumb to the track edge, so the field gives back those 2px.
+                .pr(px(2.0 * s))
+                .when(maximized, |this| this.flex_1().h_full().min_h_0())
+                // A click into the box is the user choosing it over an open secret card
+                // (CDXC:Secrets 2026-11-19 in secret_request.rs); seen before the field's
+                // own press focuses it.
+                .capture_any_mouse_down(cx.listener(
+                    |this, event: &gpui::MouseDownEvent, window, cx| {
+                        if event.button == gpui::MouseButton::Left {
+                            this.note_composer_press();
+                            // A quote pill's press is the pill's: a drag moves it, a
+                            // double click expands it (quote_pill_drag.rs).
+                            if this.quote_pill_press(event, window, cx) {
+                                cx.stop_propagation();
+                            }
+                        }
+                    },
+                ))
+                .children(self.quote_drag_listeners(cx))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                        this.click_composer_reference(event, cx);
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                    this.hover_composer_reference(Some(event.position), cx);
+                }))
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if !hovered {
+                        this.hover_composer_reference(None, cx);
+                    }
+                }))
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                        if this.show_composer_reference_menu(event, window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }),
+                )
+                // Draw the placeholder as a single-line truncated overlay because
+                // gpui-component's TextElement shapes placeholder lines without ellipsis;
+                // TextareaState keeps the placeholder string for accessibility with transparent ink.
+                .when_some(placeholder_line, |this, line| {
+                    let suggested = next_message.is_some();
+                    this.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right(px(2.0 * s))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0 * s))
+                            .text_size(px(14.0 * s))
+                            .line_height(px(editor_line_height))
+                            .text_color(p.muted.opacity(0.6))
+                            .child(div().min_w_0().flex_1().truncate().child(line))
+                            .when(suggested, |row| {
+                                row.child(super::ask_card::keycap(
+                                    "Tab".to_owned(),
+                                    false,
+                                    false,
+                                    p,
+                                ))
+                            }),
+                    )
+                })
+                .child(
+                    Textarea::new(&input)
+                        .on_paste(Self::paste_handler(cx.entity().downgrade(), None))
+                        // Cut, Copy, Paste, Select All and Save as Boost (boosts.rs).
+                        .context_menu(Self::composer_context_menu(cx.entity().downgrade()))
+                        .placeholder_color(gpui::transparent_black())
+                        // CDXC:SessionChat 2026-09-27 WHY: The chat draws in its own palette (sessionChatTheme can differ from the app theme, and the web page never switches GPUI Kit off its light default), so the kit theme's caret vanished against the composer. Every chat field takes its caret from the chat palette.
+                        .caret_color(p.foreground)
+                        .appearance(false)
+                        .bordered(false)
+                        .focus_bordered(false)
+                        // The chat box's own scrollbar: React's 5px floating thumb that appears
+                        // while the draft scrolls and fades out afterwards
+                        // (packages/components/ui/app-scrollbars.ts, session-chat-lexical/input.css).
+                        .scrollbar_thickness(px(5.0 * s))
+                        .scrollbar_show(gpui_component::scroll::ScrollbarMode::Scrolling)
+                        .w_full()
+                        .p_0()
+                        // A draft with a code panel gives the panel room on both sides
+                        // (`composer_code_outset` in composer_code.rs); the text stays put.
+                        .when(code_outset > px(0.0), |this| {
+                            this.px(code_outset).mx(-code_outset)
+                        })
+                        .text_size(px(14.0 * s))
+                        .text_color(p.primary)
+                        .line_height(px(editor_line_height))
+                        .when(!maximized, |this| {
+                            this.max_h(px(rows.max_lines as f32 * editor_line_height))
+                        })
+                        .when(maximized, |this| this.h_full().flex_1().min_h_0()),
+                )
+                .child({
+                    let painted_focused = self.composer_painted_focused.clone();
+                    let composer_focus = gpui::Focusable::focus_handle(input.read(cx), cx);
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            painted_focused.set(composer_focus.is_focused(window));
+                        },
+                    )
+                    .absolute()
+                    .size_0()
+                }),
+            !maximized,
+            p,
+            window,
+            cx,
+        );
+        // The button that fills the chat with the box sits by the first line of a long text.
+        let expand = self.composer_expand_shown().then(|| {
+            div()
+                .flex_shrink_0()
+                .mt(px(-2.0 * s))
+                .mr(px(-2.0 * s))
+                .child(self.expand_button(p, cx))
+        });
+        let options =
+            (!self.collab_guest()).then(|| self.render_option_pills(&model, &effort, p, cx));
+        let toolbar = self.render_toolbar(p, cx);
+        // Quiet lines about the box itself (box_notes.rs), under its text.
+        let notes = self
+            .render_box_notes(p, cx)
+            .map(|notes| inset(notes).into_any_element());
         let content = div()
+            .relative()
             .flex()
             .flex_col()
             .w_full()
             .min_w_0()
-            .gap(px(metrics.expanded_row_gap_px * s))
+            .gap(px(metrics.row_gap_px * s))
             .when(maximized, |this| this.flex_1().min_h_0())
             .when(!maximized, |this| this.flex_shrink_0())
-            .when(collapsed, |this| {
-                this.flex_row()
-                    .items_center()
-                    .min_h(px(
-                        super::composer_animation::COLLAPSED_ROW_MIN_HEIGHT_PX * s
-                    ))
-                    .gap(px(metrics.collapsed_row_gap_px * s))
-            })
-            .children(first_message_card)
-            .children(attachment_previews)
-            .children(if collapsed {
-                None
-            } else {
-                self.secret_tiles(None, p, cx)
-            })
-            .children(self.render_queue(p, cx))
-            .child(
-                self.with_composer_top_right(
-                    div()
-                        .id("composer-editor")
-                        .relative()
-                        .role(gpui::Role::Group)
-                        .aria_label("Message composer")
-                        .min_w_0()
-                        .w_full()
-                        // React's floating input thumb stops 2px short of the viewport's right edge
-                        // (app-scrollbars.ts places the 5px bar at `right - 7px`). gpui-component pins a
-                        // custom-thickness thumb to the track edge, so the field gives back those 2px.
-                        .pr(px(2.0 * s))
-                        .when(collapsed, |this| {
-                            this.flex_1()
-                                .h(px(metrics.collapsed_height_px * s))
-                                .overflow_hidden()
-                        })
-                        .when(maximized, |this| this.flex_1().h_full().min_h_0())
-                        // A click into the box is the user choosing it over an open secret card
-                        // (CDXC:Secrets 2026-11-19 in secret_request.rs); seen before the field's
-                        // own press focuses it.
-                        .capture_any_mouse_down(cx.listener(
-                            |this, event: &gpui::MouseDownEvent, window, cx| {
-                                if event.button == gpui::MouseButton::Left {
-                                    this.note_composer_press();
-                                    // A quote pill's press is the pill's: a drag moves it, a
-                                    // double click expands it (quote_pill_drag.rs).
-                                    if this.quote_pill_press(event, window, cx) {
-                                        this.expand_composer(true, cx);
-                                        cx.stop_propagation();
-                                    }
-                                }
-                            },
-                        ))
-                        .children(self.quote_drag_listeners(cx))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                                this.expand_composer(true, cx);
-                                this.click_composer_reference(event, cx);
-                            }),
-                        )
-                        .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                            this.hover_composer_reference(Some(event.position), cx);
-                        }))
-                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                            if !hovered {
-                                this.hover_composer_reference(None, cx);
-                            }
-                        }))
-                        .on_mouse_down(
-                            gpui::MouseButton::Right,
-                            cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                                if this.show_composer_reference_menu(event, window, cx) {
-                                    cx.stop_propagation();
-                                }
-                            }),
-                        )
-                        // Draw the placeholder as a single-line truncated overlay because
-                        // gpui-component's TextElement shapes placeholder lines without ellipsis;
-                        // TextareaState keeps the placeholder string for accessibility with transparent ink.
-                        .when_some(placeholder_line, |this, line| {
-                            let suggested = next_message.is_some();
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .right(px(2.0 * s))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0 * s))
-                                    .text_size(px(14.0 * s))
-                                    .line_height(px(editor_line_height))
-                                    .text_color(p.muted.opacity(0.6))
-                                    .child(div().min_w_0().flex_1().truncate().child(line))
-                                    .when(suggested, |row| {
-                                        row.child(super::ask_card::keycap(
-                                            "Tab".to_owned(),
-                                            false,
-                                            false,
-                                            p,
-                                        ))
-                                    }),
-                            )
-                        })
+            .children(above)
+            .map(|this| {
+                if rows.one_row {
+                    return this
                         .child(
-                            Textarea::new(&input)
-                                .on_paste(Self::paste_handler(cx.entity().downgrade(), None))
-                                // Cut, Copy, Paste, Select All and Save as Boost (boosts.rs).
-                                .context_menu(Self::composer_context_menu(cx.entity().downgrade()))
-                                .placeholder_color(gpui::transparent_black())
-                                // CDXC:SessionChat 2026-09-27 WHY: The chat draws in its own palette (sessionChatTheme can differ from the app theme, and the web page never switches GPUI Kit off its light default), so the kit theme's caret vanished against the composer. Every chat field takes its caret from the chat palette.
-                                .caret_color(p.foreground)
-                                .appearance(false)
-                                .bordered(false)
-                                .focus_bordered(false)
-                                // The chat box's own scrollbar: React's 5px floating thumb that appears
-                                // while the draft scrolls and fades out afterwards
-                                // (packages/components/ui/app-scrollbars.ts, session-chat-lexical/input.css).
-                                .scrollbar_thickness(px(5.0 * s))
-                                .scrollbar_show(gpui_component::scroll::ScrollbarMode::Scrolling)
+                            div()
+                                .flex()
+                                .items_center()
                                 .w_full()
-                                .p_0()
-                                // A draft with a code panel gives the panel room on both sides
-                                // (`composer_code_outset` in composer_code.rs); the text stays put.
-                                .when(code_outset > px(0.0), |this| {
-                                    this.px(code_outset).mx(-code_outset)
-                                })
-                                .text_size(px(14.0 * s))
-                                .text_color(p.primary)
-                                .line_height(px(editor_line_height))
-                                .when(collapsed, |this| {
-                                    this.h(px(metrics.collapsed_height_px * s))
-                                        .max_h(px(metrics.collapsed_height_px * s))
-                                })
-                                .when(!collapsed && !maximized, |this| {
-                                    this.max_h(px(metrics.expanded_max_height_px * s))
-                                })
-                                .when(maximized, |this| this.h_full().flex_1().min_h_0()),
+                                .min_w_0()
+                                .gap(px(ROW_GAP * s))
+                                .children(options.map(|pills| div().flex_shrink_0().child(pills)))
+                                .child(div().flex_1().min_w_0().child(editor))
+                                .child(toolbar),
                         )
-                        .child({
-                            let painted_focused = self.composer_painted_focused.clone();
-                            let composer_focus = gpui::Focusable::focus_handle(input.read(cx), cx);
-                            gpui::canvas(
-                                |_, _, _| {},
-                                move |_, _, window, _| {
-                                    painted_focused.set(composer_focus.is_focused(window));
-                                },
+                        .children(notes);
+                }
+                this.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .w_full()
+                        .min_w_0()
+                        .px(px(TEXT_INSET * s))
+                        .gap(px(ROW_GAP * s))
+                        .when(maximized, |this| this.flex_1().min_h_0())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .when(maximized, |this| this.h_full().min_h_0().flex().flex_col())
+                                .child(editor),
+                        )
+                        .children(expand),
+                )
+                .children(notes)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(ROW_GAP * s))
+                        .children(options)
+                        // The maximized editor has no top strip.
+                        .when(maximized, |row| {
+                            row.children(
+                                self.control_panel_pill()
+                                    .map(|pill| self.chat_pill(&pill, true, p, cx)),
                             )
-                            .absolute()
-                            .size_0()
-                        }),
-                    !collapsed && !maximized,
-                    p,
-                    window,
-                    cx,
-                ),
-            )
-            // Quiet lines about the box itself (box_notes.rs), under its text.
-            .children((!collapsed).then(|| self.render_box_notes(p, cx)).flatten())
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0 * s))
-                    // React faded its option pills and toolbar back in over the second half of an
-                    // expansion rather than having them appear the moment the box starts growing.
-                    .when(frame.controls_opacity < 1.0, |this| {
-                        this.opacity(frame.controls_opacity)
-                            .top(px(frame.controls_offset * s))
-                    })
-                    .when(!collapsed && !self.collab_guest(), |this| {
-                        this.child(self.render_option_pills(&model, &effort, p, cx))
-                    })
-                    // The maximized editor has no top strip.
-                    .when(maximized, |row| {
-                        row.children(
-                            self.control_panel_pill()
-                                .map(|pill| self.chat_pill(&pill, true, p, cx)),
-                        )
-                    })
-                    .child(self.render_toolbar(p, cx))
-                    .children(measurement),
-            )
-            .when(!maximized, |this| this.child(content_measure));
+                        })
+                        .child(toolbar),
+                )
+            })
+            .child(measurement);
         // The saved copy's "Updating" line (saved_copy_line.rs).
         if !maximized && let Some(line) = self.render_saved_copy_line(p, cx) {
             waiting.push(line);
@@ -1181,9 +1186,13 @@ impl NativeChatView {
                 .min_w_0()
                 .when(!maximized, |this| this.mt(px(lead_in * s)))
                 .child(suggestion_anchor)
-                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_CHAT * s))
+                .rounded(px(COMPOSER_RADIUS * s))
                 .border_1()
-                .border_color(p.composer_border)
+                .border_color(if self.composer_focused {
+                    p.foreground.opacity(0.17)
+                } else {
+                    p.composer_border
+                })
                 // A sidebar session row held over the box shows where its link goes: the box
                 // takes the focus ring (composer_drop.rs), with no split zones over the pane.
                 .when(self.composer_drop_hover, |this| {
@@ -1202,35 +1211,11 @@ impl NativeChatView {
                         .flex_col()
                         .w_full()
                         .min_w_0()
-                        .px(px(16.0 * s))
-                        .py(px(padding_block))
+                        .px(px(PAD * s))
+                        .pt(px(if bare_row { PAD } else { PAD_TOP } * s))
+                        .pb(px(PAD * s))
                         .when(maximized, |this| this.flex_1().min_h_0())
-                        .when_some(frame.height.filter(|_| !maximized), |this, height| {
-                            this.h(px(height)).overflow_hidden()
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .w_full()
-                                .min_w_0()
-                                .when(maximized, |this| this.flex_1().min_h_0())
-                                .when(frame.height.is_some() && !maximized, |this| {
-                                    this.flex_1().min_h_0().overflow_hidden()
-                                })
-                                .child(content),
-                        )
-                        // Cross-fade the compact `...` and Send controls in their exact collapsed
-                        // slot during collapse/expand so they glide in/out instead of popping.
-                        .when(
-                            !collapsed && !maximized && frame.compact_controls_opacity > 0.01,
-                            |this| {
-                                this.child(self.render_compact_toolbar_overlay(
-                                    frame.compact_controls_opacity,
-                                    p,
-                                ))
-                            },
-                        )
+                        .child(content)
                         // Dictate's pill floats just above the microphone, over the text field
                         // (dictation.rs), drawn last so it is on top.
                         .children(self.render_dictation_pill(p, cx)),

@@ -1,17 +1,6 @@
 {
   "durationMs": 240,
   "easing": [0.22, 0.61, 0.36, 1],
-  "minDeltaPx": 0.5,
-  "arrivalDelayFraction": 0.5,
-  "arrivalDurationFraction": 0.5,
-  "arrivalTranslateYPx": 4,
-  "collapsedHeightPx": 24,
-  "collapsedLineHeightPx": 24,
-  "collapsedPaddingBlockPx": 10,
-  "collapsedRowGapPx": 12,
-  "expandedLineHeightPx": 24,
-  "expandedPaddingBlockPx": 10,
-  "expandedMaxHeightPx": 160,
-  "expandedRowGapPx": 6,
-  "constrainedPaneHeightPx": 480
+  "lineHeightPx": 22,
+  "rowGapPx": 8
 }
