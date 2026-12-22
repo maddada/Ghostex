@@ -13,21 +13,32 @@ pub(crate) const FAST_CONVERT: &str = "ffmpeg -i {in} -c:v libvpx-vp9 -deadline 
 /// The most of a `moov` box read to find the codecs.
 const MAX_MOOV_BYTES: u64 = 64 * 1024 * 1024;
 
-/// One warning per media element whose file Ghostex's viewer can't play.
+/// One warning per media element whose file some viewers can't play. An element that also offers a
+/// `<source>` they can play gets none: the player picks the copy that works.
 pub(crate) fn media_warnings(html: &str) -> Vec<String> {
     let mut warnings = Vec::new();
     let mut parent: Option<String> = None;
+    // Where the current element's own warnings start, and whether it has a copy that plays anywhere.
+    let (mut start, mut covered) = (0, false);
     for tag in media_tags(html) {
         if tag.name != "source" {
             parent = Some(tag.label());
+            (start, covered) = (warnings.len(), false);
         }
         let Some(src) = tag.attr("src") else {
             continue;
         };
         let declared = tag.attr("type").unwrap_or_default().to_ascii_lowercase();
         let Some(verdict) = verdict(src, &declared) else {
+            if tag.name == "source" && !declared.starts_with("image/") {
+                covered = true;
+                warnings.truncate(start);
+            }
             continue;
         };
+        if covered {
+            continue;
+        }
         let name = match (&tag.name[..], &parent) {
             ("source", Some(parent)) => format!("{} in {parent}", tag.label()),
             _ => tag.label(),

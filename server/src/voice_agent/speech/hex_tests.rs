@@ -23,6 +23,13 @@ fn discovery_json(port: u16, api: &str) -> Vec<u8> {
         .expect("json")
 }
 
+/// The same from a Hex that runs: a file that names a process that is gone counts as no file.
+fn live_discovery_json(port: u16, api: &str) -> Vec<u8> {
+    let pid = std::process::id();
+    serde_json::to_vec(&json!({"port": port, "token": TOKEN, "apiVersion": api, "pid": pid}))
+        .expect("json")
+}
+
 fn model(id: &str, verified: bool, languages: &[&str], detects: bool) -> HexModel {
     HexModel {
         id: id.to_string(),
@@ -599,7 +606,7 @@ fn local_api_json_in_hex_data_folder_leads_to_the_running_hex() {
     std::fs::create_dir_all(&support).unwrap();
     std::fs::write(
         support.join("local-api.json"),
-        discovery_json(hex.port, "2"),
+        live_discovery_json(hex.port, "2"),
     )
     .unwrap();
     assert!(matches!(hex::state(home.path()), State::Ready { .. }));
@@ -610,7 +617,7 @@ fn local_api_json_in_hex_data_folder_leads_to_the_running_hex() {
 
     std::fs::write(
         support.join("local-api.json"),
-        discovery_json(hex.port, "9"),
+        live_discovery_json(hex.port, "9"),
     )
     .unwrap();
     let failure = hex::transcribe(home.path(), None, &audio, None, Duration::from_secs(10))

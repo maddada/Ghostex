@@ -3,6 +3,9 @@
 //! upload of a finished file to this computer's gxserver, which keeps it (`/api/saveDictationRecording`,
 //! server/src/voice_agent/recordings.rs). This app's copy is deleted only once gxserver answers
 //! that the whole file arrived; a recording it never confirmed is sent again on the next Dictate.
+//! While it records, what was written since also goes on to gxserver ([`send_while_recording`]), as
+//! on the phone: Hex hears it at once, so its words so far show in the pill and a long recording's
+//! text is there a moment after Stop. The upload after Stop sends only what gxserver is missing.
 //!
 //! Files: `<Ghostex state>/dictation-recordings/<id>.wav` (24 kHz mono PCM16, about 2.9 MB a
 //! minute) and `<id>.json` (when it started, whether it was dismissed).
@@ -10,7 +13,7 @@
 //! CDXC:VoiceMode 2026-10-20 SEE-ALSO: the user's decision on recording first and transcribing second is in `server/src/voice_agent/recordings.rs`; the phone's twin is `GhostexVoiceRecorder.kt` in the phone app.
 
 use std::fs;
-use std::io::{BufWriter, Seek as _, SeekFrom, Write as _};
+use std::io::{BufWriter, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,6 +32,10 @@ const PIECE_BYTES: usize = 512 * 1024;
 /// How often the file's header is brought up to date while recording.
 const HEADER_EVERY: Duration = Duration::from_secs(2);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
+/// While it records, a piece starts at most this often (the phone's `SEND_WHILE_RECORDING_MS`).
+const SEND_WHILE_RECORDING: Duration = Duration::from_millis(750);
+/// Stop waits for the piece on its way, so one that hangs must not hold it for long.
+const LIVE_PIECE_TIMEOUT: Duration = Duration::from_secs(5);
 /// gxserver restarting (an update, `start-server`) closes its port for about two seconds.
 const RESTART_WAIT: Duration = Duration::from_secs(8);
 
@@ -64,6 +71,8 @@ pub(crate) struct LocalRecording {
     pub(crate) created_at: i64,
     pub(crate) duration_ms: u64,
     pub(crate) dismissed: bool,
+    /// How much of the file gxserver took while it was being recorded.
+    sent: usize,
 }
 
 impl LocalRecording {
@@ -107,6 +116,10 @@ pub(crate) struct ActiveRecording {
     silent: Arc<AtomicBool>,
     /// How loud the microphone is now, for the pill's waveform (`level_meter.rs`).
     level: SharedLevel,
+    /// Sends the recording on while it is made; answers how much of it gxserver took.
+    sender: Option<std::thread::JoinHandle<usize>>,
+    /// The words so far, when gxserver's engine hears the recording while it is made (Hex).
+    heard: Arc<Mutex<String>>,
 }
 
 impl ActiveRecording {
@@ -135,6 +148,7 @@ impl ActiveRecording {
             created_at,
             duration_ms: 0,
             dismissed: false,
+            sent: 0,
         };
         recording.write_sidecar();
         active_ids().insert(recording.id.clone());
@@ -230,7 +244,7 @@ impl ActiveRecording {
                     }
                 });
         }
-        let active = Self {
+        let mut active = Self {
             recording,
             started: Instant::now(),
             stopped,
@@ -239,9 +253,22 @@ impl ActiveRecording {
             failure,
             silent,
             level,
+            sender: None,
+            heard: Arc::default(),
         };
         match first_result.recv() {
-            Ok(Ok(())) => Ok(active),
+            Ok(Ok(())) => {
+                active.sender = std::thread::Builder::new()
+                    .name("ghostex-dictation-sender".into())
+                    .spawn({
+                        let recording = active.recording.clone();
+                        let stopped = active.stopped.clone();
+                        let heard = active.heard.clone();
+                        move || send_while_recording(&recording, &stopped, &heard)
+                    })
+                    .ok();
+                Ok(active)
+            }
             Ok(Err(error)) => {
                 // Nothing was recorded: leave no empty file behind.
                 let recording = active.recording.clone();
@@ -262,6 +289,14 @@ impl ActiveRecording {
     /// How loud the microphone is now, 0 to 1.
     pub(crate) fn level(&self) -> f32 {
         self.level.get()
+    }
+
+    /// The words so far; empty when gxserver's engine transcribes only finished recordings.
+    pub(crate) fn heard(&self) -> String {
+        self.heard
+            .lock()
+            .map(|heard| heard.clone())
+            .unwrap_or_default()
     }
 
     /// Whether the microphone gives only silence, once (the recording goes on).
@@ -289,6 +324,10 @@ impl ActiveRecording {
             .and_then(|writer| writer.join().ok())
             .unwrap_or(0);
         self.recording.duration_ms = data_bytes / 48;
+        if let Some(sender) = self.sender.take() {
+            sender.thread().unpark();
+            self.recording.sent = sender.join().unwrap_or(0);
+        }
         active_ids().remove(&self.recording.id);
         report_microphone();
         self.recording.clone()
@@ -382,6 +421,64 @@ fn rewrite_header(out: &mut BufWriter<fs::File>, written: u64) -> std::io::Resul
     file.sync_data()
 }
 
+/// The sender thread: every [`SEND_WHILE_RECORDING`] hands gxserver what the writer wrote since, as
+/// an unfinished piece, and keeps `heard` at the words it answers with. A piece that fails ends this
+/// and nothing else: the upload after Stop goes on from what gxserver took, which this answers.
+fn send_while_recording(
+    recording: &LocalRecording,
+    stopped: &AtomicBool,
+    heard: &Mutex<String>,
+) -> usize {
+    let mut sent = 0;
+    let mut began = Instant::now();
+    loop {
+        while !stopped.load(Ordering::SeqCst) {
+            match SEND_WHILE_RECORDING.checked_sub(began.elapsed()) {
+                Some(wait) if !wait.is_zero() => std::thread::park_timeout(wait),
+                _ => break,
+            }
+        }
+        if stopped.load(Ordering::SeqCst) {
+            return sent;
+        }
+        began = Instant::now();
+        let Ok(chunk) = read_from(&recording.path, sent) else {
+            return sent;
+        };
+        if chunk.is_empty() {
+            continue;
+        }
+        let answer = rpc_waiting(
+            "saveDictationRecording",
+            json!({
+                "id": recording.id,
+                "offset": sent,
+                "chunk": base64::engine::general_purpose::STANDARD.encode(&chunk),
+                "done": false,
+            }),
+            LIVE_PIECE_TIMEOUT,
+            Duration::ZERO,
+        );
+        let Ok(answer) = answer else { return sent };
+        let Some(received) = answer["received"].as_u64() else {
+            return sent;
+        };
+        sent = received as usize;
+        if let (Some(words), Ok(mut heard)) = (answer["partialText"].as_str(), heard.lock()) {
+            *heard = words.to_string();
+        }
+    }
+}
+
+/// Up to one piece of `path` from byte `offset` on.
+fn read_from(path: &Path, offset: usize) -> std::io::Result<Vec<u8>> {
+    let mut file = fs::File::open(path)?;
+    file.seek(SeekFrom::Start(offset as u64))?;
+    let mut chunk = Vec::new();
+    file.take(PIECE_BYTES as u64).read_to_end(&mut chunk)?;
+    Ok(chunk)
+}
+
 /// What gxserver answered for a recording it took.
 pub(crate) type Dictation = Value;
 
@@ -423,7 +520,7 @@ pub(crate) fn upload(
 ) -> Result<Dictation, String> {
     let bytes = fs::read(&recording.path)
         .map_err(|error| format!("Couldn't read the recording: {error}"))?;
-    let mut offset = 0usize;
+    let mut offset = recording.sent.min(bytes.len());
     loop {
         let end = (offset + PIECE_BYTES).min(bytes.len());
         let done = end == bytes.len();
@@ -499,6 +596,7 @@ fn local_recording(path: &Path) -> Option<LocalRecording> {
         duration_ms: (length - 44) / 48,
         // A recording that was never stopped (the app quit) has nobody waiting for its text.
         dismissed: sidecar["dismissed"].as_bool().unwrap_or(true),
+        sent: 0,
     })
 }
 

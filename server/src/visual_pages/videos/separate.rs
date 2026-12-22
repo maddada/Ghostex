@@ -20,7 +20,7 @@ use super::{
 
 /// A content-addressed, immutable copy. A temporary recording can disappear as soon as
 /// show returns. Never keep a symlink, or use a public URL based on a guessable filename.
-fn snapshot(mut reader: impl Read) -> Result<PathBuf, String> {
+pub(super) fn snapshot(mut reader: impl Read) -> Result<PathBuf, String> {
     let dir = files::records_dir().join("clips");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
@@ -108,24 +108,36 @@ pub(super) fn video(
         extra.push_str(" controls");
     }
     let mut variant = None;
+    // The first H.264 copy among the sources, which phones decode in hardware (player.js).
+    let mut h264 = None;
     let mut total = 0;
     for source in &element.sources {
         let Some(file) = recording(&source.src, dir)? else {
             continue;
         };
         let url = files::stream_link(&file).ok_or("Could not save this recording.")?;
-        edits.push((source.span.clone(), url));
+        edits.push((source.span.clone(), url.clone()));
+        let mp4 = matches!(
+            file.extension().and_then(|s| s.to_str()),
+            Some("mp4" | "mov")
+        );
+        if total != 0 && h264.is_none() && mp4 {
+            h264 = Converter::find()
+                .and_then(|c| c.probe(&file.to_string_lossy()))
+                .filter(|probe| probe.video_codec.as_deref() == Some("h264"))
+                .map(|_| url.clone());
+        }
         if total == 0 {
             total = fs::metadata(&file).map_err(|e| e.to_string())?.len();
-            if matches!(
-                file.extension().and_then(|s| s.to_str()),
-                Some("mp4" | "mov")
-            ) {
+            if mp4 {
                 extra.push_str(" data-gx-native=\"1\"");
             }
             extra.push_str(&format!(" data-gx-bytes=\"{total}\""));
             if let Some(c) = Converter::find() {
                 if let Some(probe) = c.probe(&file.to_string_lossy()) {
+                    if mp4 && probe.video_codec.as_deref() == Some("h264") {
+                        h264 = Some(url.clone());
+                    }
                     if matches!(probe.video_codec.as_deref(), Some("h264" | "hevc"))
                         || probe.audio_codec.as_deref() == Some("aac")
                     {
@@ -185,6 +197,9 @@ pub(super) fn video(
     }
     if let Some(url) = variant {
         extra.push_str(&format!(" data-gx-webm=\"{url}\""))
+    }
+    if let Some(url) = h264 {
+        extra.push_str(&format!(" data-gx-h264=\"{url}\""))
     }
     // First attribute wins in HTML, even if the author set preload=auto.
     let at = element.range.start + 6;

@@ -86,11 +86,14 @@ pub(crate) fn read_discovery(path: &Path) -> Result<Discovery, DiscoveryError> {
 ///
 /// CDXC:Dictate 2026-12-18 WHY: Windows takes about 2 s to refuse a connection to a port nothing listens on, the time the app waits for this answer when the microphone is pressed. A leftover file therefore hid that Hex was closed: the recording ran and failed after Stop.
 fn running_discovery(home: &Path) -> Result<Discovery, DiscoveryError> {
-    let path = discovery_file(home);
-    if names_a_gone_process(&path) {
+    running_discovery_at(&discovery_file(home))
+}
+
+pub(super) fn running_discovery_at(path: &Path) -> Result<Discovery, DiscoveryError> {
+    if names_a_gone_process(path) {
         return Err(DiscoveryError::Missing);
     }
-    read_discovery(&path)
+    read_discovery(path)
 }
 
 fn names_a_gone_process(path: &Path) -> bool {
@@ -365,6 +368,49 @@ impl Client {
             }
             Err(error) => Err(transport_failure(&error, QUICK_TIMEOUT)),
         }
+    }
+
+    /// A `POST` to Hex's live transcription (`hex_live.rs`): its status and body, or `None` when Hex
+    /// didn't answer.
+    pub(super) fn post(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        timeout: Duration,
+    ) -> Option<(u16, String)> {
+        let mut request = crate::http_agent::answering_agent()
+            .post(format!("{}{path}", self.base))
+            .header("authorization", bearer(&self.token));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let mut response = request
+            .config()
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_global(Some(timeout))
+            .build()
+            .send(body)
+            .ok()?;
+        let status = response.status().as_u16();
+        Some((
+            status,
+            response.body_mut().read_to_string().unwrap_or_default(),
+        ))
+    }
+
+    /// A live transcription's events (`hex_live.rs`), read until Hex ends them.
+    pub(super) fn events(&self, path: &str, owner: &str) -> Option<impl std::io::Read + Send> {
+        let response = crate::http_agent::answering_agent()
+            .get(format!("{}{path}", self.base))
+            .header("authorization", bearer(&self.token))
+            .header("x-hex-stream-token", owner)
+            .config()
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .build()
+            .call()
+            .ok()?;
+        (response.status().as_u16() == 200).then(|| response.into_body().into_reader())
     }
 
     /// `GET /health`: Hex's version, after checking it speaks [`API_VERSION`].

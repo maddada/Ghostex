@@ -83,7 +83,7 @@ async fn route_http_unboxed(
 
     use crate::visual_pages::computer;
     if path.starts_with(computer::PREFIX) {
-        return computer::relay(&state, method, &parts.uri, body).await;
+        return computer::relay(&state, method, &parts.uri, &parts.headers, body).await;
     }
 
     let (path, linked_port) = if let Some(rest) = path.strip_prefix(computer::PEER) {
