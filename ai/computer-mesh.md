@@ -62,7 +62,7 @@ When it had many made-up computers turn a real one off, those offs stay after it
 
 ## Limits to keep in mind
 
-- On Windows and Linux a program of the same user can read the app's key (GitHub #495). A gxserver that is taken over on a computer while it is being added can give its own key as that computer's; removing the computer undoes what that key signed.
+- On Windows and Linux a program of the same user can read the app's key (GitHub #495). A gxserver that is taken over on a computer while it is being added can give its own key as that computer's; removing the computer takes away its place and the ons that key signed. Computers it added that the user could see stay unless they are removed too, and its removals and offs still count, so look through the list after such a removal.
 - "Start again" on a damaged mesh file, or deleting the file, also forgets the blocks it held.
 - Going back to a Ghostex without the mesh drops its vetoes on older links.
 - A changed Tailscale address needs the computer to be added again.

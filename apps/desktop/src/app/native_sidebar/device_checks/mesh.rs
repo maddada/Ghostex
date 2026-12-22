@@ -88,6 +88,8 @@ pub(super) struct Shown {
     pub(super) mesh: Option<Arc<Mesh>>,
     /// gxserver has a mesh whose records don't check out.
     pub(super) unreadable: bool,
+    /// gxserver didn't answer the last look, so how each computer is doing is old.
+    pub(super) stale: bool,
     own: Result<Own, String>,
 }
 
@@ -101,6 +103,7 @@ impl Shown {
         Self {
             unreadable: matches!(mesh, Some(None)),
             mesh: mesh.flatten(),
+            stale: false,
             status,
             own,
         }
@@ -550,18 +553,33 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             // The app's own side changes only with its actions, which read it again themselves.
             let mut own = executor.spawn(async { read_own() }).await;
+            let mut opened = true;
             loop {
                 let answer = status(true).await;
                 let known = this.update(cx, |app, _| app.native_sidebar.checks.mesh.shown.clone());
                 let known = known.ok().flatten();
-                if let Some(known) = &known {
+                // A key that couldn't be read is tried again each time the page opens, not on
+                // every look: the key store may ask the user.
+                let readable = std::mem::take(&mut opened)
+                    && own.is_ok()
+                    && known.as_ref().is_some_and(|known| known.own.is_err());
+                if let Some(known) = known.as_ref().filter(|_| !readable) {
                     own = known.own.clone();
                 }
                 let fresh = match answer {
-                    Ok(answer) if known.is_none_or(|known| known.status != answer) => {
+                    Ok(answer)
+                        if readable
+                            || known
+                                .as_ref()
+                                .is_none_or(|known| known.stale || known.status != answer) =>
+                    {
                         let own = own.clone();
                         Some(executor.spawn(async move { Shown::new(answer, own) }).await)
                     }
+                    Err(_) => known.map(|known| Shown {
+                        stale: true,
+                        ..known
+                    }),
                     _ => None,
                 };
                 let open = this.update(cx, |app, cx| {

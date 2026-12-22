@@ -755,7 +755,7 @@ impl GpuiConnectDeviceWindow {
                     .child(modal_switch(&p, on, false)),
             )
             .child(self.muted(
-                "It reaches your other computers, and they reach it. Agent access starts on.",
+                "It reaches your other computers, and they reach it. Agent access starts on for a new computer.",
             ))
             .into_any_element()
     }

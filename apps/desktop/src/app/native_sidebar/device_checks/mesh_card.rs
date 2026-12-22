@@ -328,6 +328,8 @@ impl GhostexGpuiApp {
             "This computer".to_owned()
         } else if off_here {
             "Off on this computer".to_owned()
+        } else if shown.stale {
+            "Can’t check right now".to_owned()
         } else {
             let by: Vec<String> = members
                 .iter()

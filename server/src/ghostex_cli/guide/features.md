@@ -8747,8 +8747,9 @@ agents, a connection from either side is enough.
   Pick a computer that is usually on. When the hub is off, computers that
   connect directly carry on, and Ghostex offers Use this one. Use as hub in a
   computer's ⋯ menu picks the hub at any time.
-  Each computer has one Agent access switch there, on for a new one unless you
-  turn it off in the dialog that adds it: agents
+  Each computer has one Agent access switch there, on for a new one. To add
+  one with it off, leave Add it to your mesh off while you connect it, then
+  click Add to mesh in the list and turn the switch off there. Agents
   work between two computers only while it is on for both, and they can read,
   message and start chats, with no files, terminal or screen access. Remove
   from mesh… (or Leave mesh…) in its ⋯ menu cuts a computer off from all the others, also on
