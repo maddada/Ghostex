@@ -52,6 +52,15 @@ struct ChromeFlags {
     setting_sources: bool,
     /// `--strict-mcp-config`, used to skip unrelated global MCPs on Coordinator v2 sessions.
     strict_mcp_config: bool,
+    /// `--disable-slash-commands`, used to skip skills on Ghostex's own text jobs.
+    disable_slash_commands: bool,
+}
+
+/// Which flags of a text job that needs no tools (agents/lean_text_job.rs) a `claude` accepts.
+pub(crate) struct LeanTextJobSupport {
+    pub(crate) strict_mcp_config: bool,
+    pub(crate) tools: bool,
+    pub(crate) disable_slash_commands: bool,
 }
 
 type HelpCacheKey = PathBuf;
@@ -319,6 +328,16 @@ pub(crate) fn claude_cli_supports_strict_mcp_config(prog_hint: Option<&str>) -> 
     claude_cli_chrome_flags(prog_hint).strict_mcp_config
 }
 
+/// What the `claude` a text job runs (`prog_hint`) accepts, from one reading of its help.
+pub(crate) fn claude_cli_lean_text_job_support(prog_hint: Option<&str>) -> LeanTextJobSupport {
+    let flags = claude_cli_chrome_flags(prog_hint);
+    LeanTextJobSupport {
+        strict_mcp_config: flags.strict_mcp_config,
+        tools: flags.tools,
+        disable_slash_commands: flags.disable_slash_commands,
+    }
+}
+
 /// The Chrome flags `claude --help` lists (cached per binary path, mtime, and size). None when
 /// Claude is not found or does not answer.
 fn claude_cli_chrome_flags(prog_hint: Option<&str>) -> ChromeFlags {
@@ -427,6 +446,7 @@ fn probe_help_chrome_flags(executable: &Path) -> ChromeFlags {
         tools: lists("--tools"),
         setting_sources: lists("--setting-sources"),
         strict_mcp_config: lists("--strict-mcp-config"),
+        disable_slash_commands: lists("--disable-slash-commands"),
     }
 }
 
@@ -446,6 +466,7 @@ mod tests {
         tools: false,
         setting_sources: false,
         strict_mcp_config: false,
+        disable_slash_commands: false,
     };
 
     #[test]

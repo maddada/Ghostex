@@ -1143,16 +1143,17 @@ fn update(command: &str, parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
-/// `ghostex coordinator answer "<headline>" --detail "<markdown>" [--link <url|label=url>]
+/// `ghostex coordinator answer "<subject>: <short answer>" --detail "<markdown>" [--link <url|label=url>]
 /// [--details "<markdown>"] [--availability "<pill>"] [--coordinator <ref>] [--json]`:
 /// posts an unread direct answer card in Inbox > Finished without needing a work item
-/// (CDXC:Coordinators 2026-12-18, Q1125 `direct-answer-card`).
+/// (CDXC:Coordinators 2026-12-18, Q1125 `direct-answer-card`; CDXC:Coordinators 2026-12-22, R480
+/// subject-first title and one-topic standing rule).
 fn answer(parsed: &ParsedArgs) -> CliResult<()> {
     let raw_title = parsed.rest.join(" ").trim().to_string();
     let title = if raw_title.is_empty() {
         flag_text(&parsed.flags, "title").ok_or_else(|| {
             CliError::Other(
-                "Usage: ghostex coordinator answer \"<short headline>\" --detail \"<markdown>\" [--link <url|label=url>] [--details \"<more>\"] [--json]"
+                "Usage: ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\" [--link <url|label=url>] [--details \"<more>\"] [--json]\nStart the title with the subject you are replying to (e.g. \"Fewer rail icons: keep fixed icons still\"), cover one topic, and make it stand on its own without chat."
                     .into(),
             )
         })?

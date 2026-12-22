@@ -16,7 +16,7 @@ USAGE
   ghostex coordinator list [--project-id <id>] [--json]
   ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
-  ghostex coordinator answer "<short headline>" --detail "<markdown>" [--link <url|label=url>]
+  ghostex coordinator answer "<subject>: <short answer>" --detail "<markdown>" [--link <url|label=url>]
                               [--details "<markdown>"] [--availability "<pill>"] [--coordinator <ref>] [--json]
   ghostex coordinator suggest "<short idea>" [--detail "<why>"] [--coordinator <ref>] [--json]
   ghostex coordinator thread <ref>      Brief state and latest report headline
