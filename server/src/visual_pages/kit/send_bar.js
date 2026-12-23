@@ -13,7 +13,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   var phoneApp=!!window.ReactNativeWebView;
   /* A phone app whose own ⋯ menu has Ask for changes says so on <html>, and the page leaves it there; phones that never say keep it in the page. */
   function askInMenu(){return html.hasAttribute("data-gx-ask-menu");}
-  var fold=0,place="",closed=false,told="",LAST=5;
+  var fold=0,place="",closed=false,told="",LAST=5,view=window.visualViewport,lift=0;
   bar.setAttribute("role","group");bar.setAttribute("aria-label","Send your answers");
   var more=el("button","gx-bar-more");more.type="button";more.setAttribute("aria-label","More");more.setAttribute("aria-haspopup","menu");more.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
   var menu=el("div","gx-bar-menu"),noteCard=el("div","gx-bar-note"),line=el("div","gx-bar-line"),end=el("div","gx-end"),endButton=el("button","gx-end-button");
@@ -119,7 +119,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   var watch=new MutationObserver(render);
   function render(){
     watch.disconnect();
-    var p=placeNow(),moved=p!==place;place=p;set("data-gx-bar",p);
+    var p=placeNow(),moved=p!==place;place=p;set("data-gx-bar",p);liftBar();
     if(!host){var from=p==="bottom"?2:0;for(var n=from;n<=LAST;n++){setFold(n);if(fits())break;}
       if(!menu.hidden&&!bar.classList.contains("gx-has-more"))menu.hidden=true;}
     else shorten();
@@ -130,22 +130,55 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   }
   if(window.IntersectionObserver)new IntersectionObserver(function(all){bar.classList.toggle("gx-end-on",all[all.length-1].isIntersecting&&!end.hidden);},{rootMargin:"0px 0px -10px 0px"}).observe(end);
   function scrolled(){set("data-gx-scrolled",(document.scrollingElement||html).scrollTop>2?"":null);}
-  addEventListener("scroll",scrolled,{passive:true});addEventListener("resize",render);addEventListener("load",function(){clearEdge();render();});
+  addEventListener("scroll",scrolled,{passive:true});addEventListener("load",function(){clearEdge();render();});
   if(window.ResizeObserver)new ResizeObserver(syncEnd).observe(document.body);
   if(document.fonts&&document.fonts.ready)document.fonts.ready.then(render);
   new MutationObserver(paint).observe(html,{attributes:true,attributeFilter:["data-gx-theme","data-gx-glass","style"]});
   new MutationObserver(render).observe(html,{attributes:true,attributeFilter:["data-gx-ask-menu"]});
   bar.addEventListener("focusin",tell);bar.addEventListener("focusout",function(){setTimeout(tell,0);});
-  /* On a phone the bar steps aside while the reader types, and the panels stay above the keyboard. */
-  function typing(e){return !!(e&&e.matches&&e.matches("textarea,select,[contenteditable]:not([contenteditable=false]),input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=range],[type=color],[type=file])"));}
-  document.addEventListener("focusin",function(e){set("data-gx-typing",place==="bottom"&&typing(e.target)?"":null);});
-  document.addEventListener("focusout",function(){setTimeout(function(){if(!typing(document.activeElement))set("data-gx-typing",null);},0);});
-  var view=window.visualViewport;
-  if(view){var keyboard=function(){if(place==="bottom")html.style.setProperty("--gx-keyboard",Math.max(0,Math.round(innerHeight-view.height-view.offsetTop))+"px");};view.addEventListener("resize",keyboard);view.addEventListener("scroll",keyboard);}
+  /* CDXC:SessionChat 2026-12-24 DECISION: User, of a phone: "When I type in that thing, then it hides the bottom bar for the submit. So I need to click outside that text box in order to get it back so I can click submit. So please fix this." The phone's bar never steps aside for typing: it sits right above the keyboard, and the box being typed in scrolls clear of it. Supersedes hiding it while a box has the focus (#2150).
+     A web view that shrinks for its keyboard needs nothing here. One that only shows less of the page (iPhone, a phone's browser) leaves a bar on the bottom edge behind the keyboard, so it is lifted by what the visual viewport lost. The focus is never asked: a press on Submit takes it from the box, and a bar that moved then would lose the press. An iPhone also zooms into a small box, so there the bar takes the width that shows. */
+  function typing(e){return !!(e&&e.matches&&e.matches("textarea,[contenteditable]:not([contenteditable=false]),input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=range],[type=color],[type=file])"));}
+  function liftBar(){
+    var up=0,room=0,zoomed=false;
+    if(view&&place==="bottom"&&bar.offsetHeight){
+      var rest=bar.getBoundingClientRect().bottom+lift;room=Math.round(rest-view.height*view.scale);
+      /* Less than any keyboard: rounding. */
+      if(room<20)room=0;else{up=Math.max(0,Math.round(rest-view.offsetTop-view.height));zoomed=view.scale>1.01;}
+    }
+    lift=up;set("data-gx-keyboard",room?"":null);
+    /* A phone on its side: the keyboard leaves a line or two, so the bar gets slim and leaves one to the text. */
+    set("data-gx-tight",view&&place==="bottom"&&view.height*view.scale<180?"":null);
+    [["--gx-keyboard",up],["--gx-keyboard-room",room],["--gx-view-left",zoomed&&view.offsetLeft],["--gx-view-width",zoomed&&view.width]].forEach(function(v){if(v[1]===false||!room)html.style.removeProperty(v[0]);else if(html.style.getPropertyValue(v[0])!==v[1]+"px")html.style.setProperty(v[0],v[1]+"px");});
+  }
+  /* Where the caret is in a box too tall to show whole; null when the browser does not say. */
+  function caretRect(box){
+    var sel=box.isContentEditable&&getSelection(),r=sel&&sel.rangeCount?sel.getRangeAt(0):null;if(!r||!box.contains(r.endContainer))return null;
+    r=r.cloneRange();r.collapse(false);var c=r.getClientRects()[0];if(c&&c.height)return c;
+    r.selectNodeContents(box);r.setStart(sel.getRangeAt(0).endContainer,sel.getRangeAt(0).endOffset);
+    if(r.toString().replace(/[\u200b\n]/g,""))return null;
+    var b=box.getBoundingClientRect();return box.textContent?{top:b.bottom-28,bottom:b.bottom}:{top:b.top,bottom:b.top+28};
+  }
+  function clearOfBar(){
+    var box=document.activeElement;if(place!=="bottom"||!typing(box)||panels.contains(box)||!bar.offsetHeight)return;
+    var gap=html.hasAttribute("data-gx-tight")?3:8,top=(view?view.offsetTop:0)+gap,floor=bar.getBoundingClientRect().top-gap,r=box.getBoundingClientRect();
+    if(r.height>floor-top)r=caretRect(box);if(!r)return;
+    var by=r.bottom>floor?r.bottom-floor:r.top<top?r.top-top:0;
+    if(Math.abs(by)>1)scrollBy({left:0,top:by,behavior:"instant"});
+  }
+  /* Only a keyboard or a turned phone moves the page to its box: a browser's own bars come and go while the reader scrolls away from it. */
+  var roomWas=0;
+  function resized(){
+    render();var now=view?view.height*view.scale:innerHeight,less=now<roomWas-80;if(less||now>roomWas)roomWas=now;if(less)clearOfBar();
+  }
+  if(view){view.addEventListener("resize",resized);view.addEventListener("scroll",liftBar);}
+  addEventListener("resize",resized);
+  document.addEventListener("focusin",function(){requestAnimationFrame(clearOfBar);});
+  document.addEventListener("input",function(){requestAnimationFrame(clearOfBar);});
   window.__ghostexKit.barPress=function(id){var b=Array.prototype.filter.call(bar.children,function(c){return c.getAttribute("data-gx-item")===id;})[0];if(!b||b.disabled)return false;b.click();return true;};
   /* The window says how much it folded, so Tab skips what it does not show. */
   window.__ghostexKit.barFold=function(n){n=Math.max(0,Math.min(LAST,n|0));if(host&&n!==fold){watch.disconnect();setFold(n);watch.observe(bar,WATCH);}};
   if(windowKeys)document.body.append(windowKeys);
-  setFold(0);render();scrolled();
+  setFold(0);resized();scrolled();
   return{say:say,close:function(){closed=true;menu.hidden=true;render();},open:function(){closed=false;render();},render:render,main:function(){return end.hidden?send:endButton;}};
 }

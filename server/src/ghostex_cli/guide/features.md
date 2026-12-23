@@ -3471,7 +3471,8 @@ in every chat that shows it, so it no longer keeps that chat's Needs you or
 holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar: at the top on a computer, across
 from the window's round buttons (at the end of a long page, Submit is also right there
-under the last answer), and flat on the bottom edge on a phone (it
+under the last answer), and flat on the bottom edge on a phone, right above the
+keyboard while you type, so one tap on Submit sends (it
 reads "N suggested" until you change something, then "1 answered · 21 suggested",
 counting only the cards you touched yourself, and turns green once you have
 answered every question), along with **Ask for changes** beside Skip all and Submit.

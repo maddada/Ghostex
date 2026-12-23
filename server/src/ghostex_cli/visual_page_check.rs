@@ -2459,4 +2459,49 @@ mod tests {
             "See this [Image #1](/Users/me/pasted shot.png)"
         );
     }
+
+    /// A phone's bar was hidden while a box had the focus. With a stand-in for the part of the page a
+    /// keyboard leaves showing (an iPhone's web view keeps the page's own height), the bar sits on the keyboard, the box
+    /// ends above it, nothing moves when Submit takes the focus, and the bar goes back down with the keyboard.
+    #[test]
+    fn a_phones_bar_stays_above_the_keyboard_while_typing() {
+        let body = format!(
+            r#"<script>window.ReactNativeWebView={{postMessage:function(){{}}}};
+              var fake=new EventTarget();fake.scale=1;fake.offsetTop=fake.offsetLeft=0;fake.width=innerWidth;fake.height=innerHeight;
+              Object.defineProperty(window,"visualViewport",{{value:fake}});
+              window.shows=function(v){{Object.assign(fake,v);fake.dispatchEvent(new Event("resize"));}};</script>
+              <gx-questions>{}</gx-questions>"#,
+            question("Q1", "Which layout?", &["Tabs", "One long page"])
+        );
+        let expression = r#"new Promise(function(done){
+              var out={},bar=document.querySelector("body>.gx-send"),box=document.querySelector(".gx-notes .gx-box"),full=innerHeight,wide=innerWidth;
+              function at(name){var b=bar.getBoundingClientRect(),x=box.getBoundingClientRect();
+                out[name]={shown:getComputedStyle(bar).visibility==="visible",bottom:Math.round(b.bottom),left:Math.round(b.left),width:Math.round(b.width),clear:x.bottom<=b.top,inView:x.bottom>0};}
+              function frame(){return new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(r);});});}
+              box.focus();shows({height:300});
+              frame().then(function(){at("typing");bar.querySelector(".gx-send-button").focus();return frame();})
+              .then(function(){at("pressed");box.focus();shows({scale:1.25,height:240,width:wide/1.25,offsetLeft:20,offsetTop:10});return frame();})
+              .then(function(){at("zoomed");shows({scale:1,height:full,width:wide,offsetLeft:0,offsetTop:0});return frame();})
+              .then(function(){at("closed");out.full=full;out.wide=wide;done(JSON.stringify(out));});})"#;
+        let Some(seen) = eval_in_page(&body, expression) else {
+            return;
+        };
+        for state in ["typing", "pressed", "zoomed", "closed"] {
+            assert_eq!(seen[state]["shown"], true, "{state}: {seen}");
+        }
+        for state in ["typing", "pressed", "zoomed"] {
+            assert_eq!(seen[state]["clear"], true, "{state}: {seen}");
+            assert_eq!(seen[state]["inView"], true, "{state}: {seen}");
+        }
+        assert_eq!(seen["typing"]["bottom"], 300, "{seen}");
+        assert_eq!(seen["pressed"]["bottom"], 300, "{seen}");
+        assert_eq!(seen["zoomed"]["bottom"], 250, "{seen}");
+        assert_eq!(seen["zoomed"]["left"], 20, "{seen}");
+        assert_eq!(
+            seen["zoomed"]["width"],
+            (seen["wide"].as_f64().unwrap() / 1.25).round() as i64,
+            "{seen}"
+        );
+        assert_eq!(seen["closed"]["bottom"], seen["full"], "{seen}");
+    }
 }
