@@ -144,19 +144,28 @@ fn item_of<'a>(state: &ChatState, work: &'a Value, row: &Value) -> Option<&'a Va
     if named.is_some() {
         return named;
     }
+    let runs = |item: &Value, field: &str, value: &str| {
+        !value.is_empty()
+            && item["threads"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|thread| text(thread, field).trim() == value)
+    };
     let page = page_id(row);
     let session = if page.is_empty() {
-        row["open"]["sessionId"].as_str()?.to_string()
+        text(&row["open"], "sessionId").to_string()
     } else {
-        page_thread(state, page)?.1
+        page_thread(state, page)
+            .map(|thread| thread.1)
+            .unwrap_or_default()
     };
-    items().find(|item| {
-        item["threads"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|thread| !session.is_empty() && text(thread, "sessionId") == session)
-    })
+    if let Some(item) = items().find(|item| runs(item, "sessionId", &session)) {
+        return Some(item);
+    }
+    // A to-do style status names its thread by title alone: only a title one line of work has.
+    let mut titled = items().filter(|item| runs(item, "title", text(row, "thread").trim()));
+    titled.next().filter(|_| titled.next().is_none())
 }
 
 /// The request behind a line of work when the row came: its newest one from before, else its first.
