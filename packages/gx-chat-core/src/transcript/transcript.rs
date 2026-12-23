@@ -7,7 +7,7 @@ use ghostex_gx_protocol::ChatMessage;
 
 use crate::transcript::foreign::{merge_messages_with, order_messages};
 use crate::transcript::image_markers::normalize_image_transcript_messages;
-use crate::transcript::late_results::join_late_results;
+use crate::transcript::late_results::{join_late_results, late_results, without_answers_of};
 use crate::transcript::local_command::{fold_shell_commands, normalize_local_command_messages};
 use crate::transcript::noise::{
     classify_suppressed_turn, drop_hidden_messages, fold_compaction_pairs, fold_model_effort_pairs,
@@ -66,7 +66,13 @@ pub fn passes_over_tool_burst(message: &ChatMessage, wakes: bool) -> bool {
 /// A completed turn's work, with the rows a deferred read brought back merged in. `deferred` is the
 /// whole section the turn's `section` names; the turn takes its own part of it.
 pub fn completed_chat_work(turn: &CompletedWorkTurn, deferred: Option<&[ChatRow]>) -> Vec<ChatRow> {
-    let rows = match deferred.map(|section| section_part(turn, section)) {
+    // A result may sit in the section after the wake-up that ends this turn's part of it, and the
+    // rows kept in view already hold theirs, so the section's late results join before it is cut.
+    let joined = deferred
+        .filter(|section| !late_results(section).is_empty())
+        .map(|section| join_late_results(normalize_chat_transcript(section)));
+    let section = joined.as_deref().or(deferred);
+    let rows = match section.map(|section| section_part(turn, section)) {
         Some(deferred) => {
             let final_id = turn
                 .final_message
@@ -92,7 +98,12 @@ pub fn completed_chat_work(turn: &CompletedWorkTurn, deferred: Option<&[ChatRow]
                 filtered,
                 turn.answer_id.as_deref(),
             );
-            merge_messages_with(&filtered, &turn.work)
+            match &joined {
+                Some(section) => {
+                    merge_messages_with(&filtered, &without_answers_of(&turn.work, section))
+                }
+                None => merge_messages_with(&filtered, &turn.work),
+            }
         }
         None => turn.work.clone(),
     };

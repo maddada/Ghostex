@@ -8,7 +8,7 @@
 //! CDXC:SessionChat 2026-12-23 DECISION:
 //! User, of two bare "Result" rows and a command drawn inside "From Free computers for agents (build):", a thread's Live page that arrived while three commands ran: "We are grouping those results, tool calls, and the terminal command there under "from free computers for agents build," which doesn't make sense. These are not related to that message that we got, right?" A message holds only what it brought; the chat's own calls stay rows of its own work, and a result joins its call by id wherever it arrives, so no bare "Result" row is left for a call the chat has. The call's row stays where the call was made; what the agent starts after the message is drawn after it (`tool_fold::takes_tool_burst_row`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::state::ChatRow;
@@ -146,6 +146,43 @@ pub(crate) fn join_late_results(rows: Vec<ChatRow>) -> Vec<ChatRow> {
             (!message.blocks.is_empty() || message.deferred_work.is_some()).then_some(row)
         })
         .collect()
+}
+
+/// `kept`, the rows of a turn a collapsed chat holds in view, without the calls and results that
+/// `loaded`, the joined rows of its opened fold, holds together: those are drawn from there, so
+/// neither half shows a second time.
+pub(crate) fn without_answers_of(kept: &[ChatRow], loaded: &[ChatRow]) -> Vec<ChatRow> {
+    let answered: HashSet<&str> = loaded
+        .iter()
+        .flat_map(|row| {
+            row.blocks.iter().filter_map(|block| match block {
+                ChatBlock::ToolResult { .. } => {
+                    call_id(block).filter(|id| row.blocks.iter().any(|call| is_call_of(call, id)))
+                }
+                _ => None,
+            })
+        })
+        .collect();
+    let here: HashSet<&str> = loaded.iter().map(|row| row.id.as_str()).collect();
+    kept.iter()
+        .filter_map(|row| {
+            let twice = |block: &ChatBlock| call_id(block).is_some_and(|id| answered.contains(id));
+            if row.role == ChatRole::User || !row.blocks.iter().any(twice) {
+                return Some(row.clone());
+            }
+            // The loaded copy of the same row has all of it.
+            if here.contains(row.id.as_str()) {
+                return None;
+            }
+            let mut row = row.clone();
+            Arc::make_mut(&mut row).blocks.retain(|block| !twice(block));
+            (!row.blocks.is_empty()).then_some(row)
+        })
+        .collect()
+}
+
+fn is_call_of(block: &ChatBlock, id: &str) -> bool {
+    matches!(block, ChatBlock::ToolCall { .. }) && call_id(block) == Some(id)
 }
 
 fn call_id(block: &ChatBlock) -> Option<&str> {

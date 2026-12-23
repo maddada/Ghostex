@@ -844,6 +844,7 @@ fn a_late_result_reads_the_same_in_a_reopened_turn() {
     ];
     let mut seed = 7_u64;
     let mut late = 0;
+    let mut wrong = Vec::new();
     for _ in 0..400 {
         let mut rows: Vec<(String, &str)> = vec![("u1".into(), "user")];
         let mut open: Vec<usize> = Vec::new();
@@ -876,17 +877,33 @@ fn a_late_result_reads_the_same_in_a_reopened_turn() {
         {
             let full = call_status(&shut.full, id);
             let kept = call_status(&shut.expanded, id);
-            assert!(
-                kept.is_none() || kept == full,
-                "{id} shut: {kept:?} {full:?} {rows:?}"
-            );
-            assert_eq!(
-                call_status(&opened.expanded, id),
-                full,
-                "{id} loaded: {rows:?}"
-            );
+            let loaded = call_status(&opened.expanded, id);
+            if (kept.is_some() && kept != full) || loaded != full {
+                wrong.push(format!(
+                    "{id}: full {full:?}, shut {kept:?}, loaded {loaded:?} in {rows:?}"
+                ));
+            }
+        }
+        for (name, items) in [
+            ("full", &shut.full),
+            ("shut", &shut.expanded),
+            ("loaded", &opened.expanded),
+        ] {
+            let bare = serde_json::to_string(items)
+                .unwrap()
+                .matches("\"hasCall\":false")
+                .count();
+            if bare > 0 {
+                wrong.push(format!("{name}: {bare} results without a call in {rows:?}"));
+            }
         }
     }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong[..wrong.len().min(12)].join("\n")
+    );
     assert!(late > 100, "{late} results came late");
 }
 

@@ -422,8 +422,9 @@ struct Turn {
     run_number: usize,
     /// The results whose call has not been read yet, by call id, with the run each is in.
     unanswered: HashMap<String, (usize, SessionChatMessage)>,
-    /// The result rows whose call turned out to be in an older run (`keep_late_results`).
-    late: Vec<SessionChatMessage>,
+    /// The results whose call turned out to be in an older run (`place_late_results`): the call's
+    /// id and the row.
+    late: Vec<(String, SessionChatMessage)>,
 }
 
 impl Turn {
@@ -841,7 +842,7 @@ impl Turn {
                 } => {
                     if let Some((run, result)) = self.unanswered.remove(id) {
                         if run != self.run_number && result.id != message.id {
-                            self.late.push(result);
+                            self.late.push((id.clone(), result));
                         }
                     }
                 }
@@ -850,8 +851,8 @@ impl Turn {
         }
     }
 
-    /// CDXC:SessionChat 2026-12-23 WHY: the chat joins a result to its call by id wherever the result arrives (gx-chat-core `transcript/late_results.rs`), so a call kept in view brings a result other rows came before, or it would read as stopped until its fold loads. Only the results of calls in view come, so none shows without its call.
-    fn keep_late_results(&mut self) {
+    /// CDXC:SessionChat 2026-12-23 WHY: the chat joins a result to its call by id wherever the result arrives (gx-chat-core `transcript/late_results.rs`), so a call kept in view brings a result other rows came before, or it would read as stopped until its fold loads. A late result in view whose call is not goes with its call instead, so none shows without it.
+    fn place_late_results(&mut self) {
         if self.late.is_empty() {
             return;
         }
@@ -864,7 +865,25 @@ impl Turn {
                 _ => None,
             })
             .collect();
-        for mut row in std::mem::take(&mut self.late) {
+        let late = std::mem::take(&mut self.late);
+        let away: HashSet<&str> = late
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .filter(|id| !calls.contains(*id))
+            .collect();
+        if !away.is_empty() {
+            let before = self.kept.len();
+            self.kept.retain_mut(|row| {
+                let blocks = row.blocks.len();
+                row.blocks.retain(|block| {
+                    !matches!(block, SessionChatBlock::ToolResult { call_id: Some(id), .. }
+                        if away.contains(id.as_str()))
+                });
+                blocks == row.blocks.len() || !row.blocks.is_empty()
+            });
+            self.deferred += before - self.kept.len();
+        }
+        for (_, mut row) in late {
             let Some(offset) = row.byte_offset else {
                 continue;
             };
@@ -892,7 +911,7 @@ impl Turn {
     }
 
     fn finish(mut self, user: Option<SessionChatMessage>, before: u64) -> Vec<Value> {
-        self.keep_late_results();
+        self.place_late_results();
         let mut result: Vec<Value> = self.kept.iter().map(|message| json!(message)).collect();
         if let Some(user) = user {
             let mut value = json!(user);
