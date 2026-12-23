@@ -134,9 +134,12 @@ impl NativeChatOptions {
     }
 }
 
-/// True in an orchestrator's chat.
+/// True in an orchestrator's chat, and in a new chat whose Coordinator switch is on.
 pub(crate) fn is_orchestrator(state: &ChatState) -> bool {
-    crate::extras::coordinator_threads::is_coordinator(state.session.coordinator_threads.as_deref())
+    state.menus.draft_coordinator.on
+        || crate::extras::coordinator_threads::is_coordinator(
+            state.session.coordinator_threads.as_deref(),
+        )
 }
 
 /// `computeNativeChatOptions`.

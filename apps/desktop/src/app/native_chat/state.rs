@@ -605,6 +605,9 @@ pub(crate) struct NativeChatView {
     pub(crate) draft_setup_changed: bool,
     /// True while the draft's setup bar "Coordinator" toggle is turned on.
     pub(crate) draft_coordinator_mode: bool,
+    /// `draft_coordinator_mode` as this session's chat core last heard it, `None` when this view has
+    /// not told it yet: the core can outlive a view (worktree_tray.rs, `sync_draft_coordinator`).
+    pub(super) draft_coordinator_sent: Option<bool>,
     pub(crate) coordinator_control: Option<Value>,
     /// Destination picked via "No project" or the setup bar's project/computer picker before Send.
     /// `None` means the draft stays in `self.config.machine_id` / `self.config.project_id`.
@@ -946,6 +949,7 @@ impl NativeChatView {
             option_menu: None,
             draft_setup_changed: false,
             draft_coordinator_mode: false,
+            draft_coordinator_sent: None,
             coordinator_control: None,
             pending_draft_target: None,
             no_project_return: None,
@@ -1647,6 +1651,7 @@ impl NativeChatView {
         self.runtime = Some(runtime);
         self.reset_announcements();
         self.search_folds_sent = None;
+        self.draft_coordinator_sent = None;
         cx.notify();
     }
 
