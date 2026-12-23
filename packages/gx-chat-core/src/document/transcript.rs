@@ -205,6 +205,9 @@ pub struct GroupedTurn {
     /// (`quiet_view::QuietTurnMark`). Never on the wire.
     #[serde(skip)]
     pub work_start: usize,
+    /// Its rows are still on the server (`WorkTally::unread`). Never on the wire.
+    #[serde(skip)]
+    pub unread: bool,
     /// The turn's own "Worked for 22s", as its `completed-work` row had it. Never on the wire.
     #[serde(skip)]
     pub label: String,
@@ -221,6 +224,8 @@ pub struct WorkTally {
     /// How far the turn carries a line it does not open: an OMP wake-up's reply only, the way a
     /// prompt's own label runs on through them (`presentation::turn_worked_label`), else its end.
     pub extends_to_ms: Option<i64>,
+    /// Its rows are still on the server, so what opening it shows is not known yet.
+    pub unread: bool,
     /// Its tool calls, as `work_summary::work_stats` counts them.
     pub tool_calls: usize,
     /// How many of `tool_calls` sent another agent a message, which a Quiet View line counts as
