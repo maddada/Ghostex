@@ -149,9 +149,9 @@ pub(crate) struct Candidates {
     pub(crate) read_at: HashMap<String, i64>,
     /// The computers with an agent on the banner (a working, waiting or recently finished candidate).
     pub(crate) shown_computers: HashSet<String>,
-    /// Agents an older phone does not count although they wait for the user: at rest with an open question, or finished
-    /// with something the user must do (`finish_needs_user`). Each has only a `more` row and is in `statusCounts`,
-    /// `moreAgents` and `hiddenCount` only.
+    /// Agents an older phone does not count although they wait for the user: at rest with an open question or an error,
+    /// or finished with something the user must do (`finish_needs_user`). Each has only a `more` row and is in
+    /// `statusCounts`, `moreAgents` and `hiddenCount` only.
     pub(crate) extra: Vec<Candidate>,
     /// Every agent per board status, indexed as `BoardStatus::ALL` (`statusCounts`): `list`, `extra` and the errors
     /// that are in neither; idle stays 0.
@@ -541,14 +541,17 @@ fn shown_of(
 /// The row in `moreAgents` of an agent that waits for the user in `status` and has no other row. `row` is the one
 /// `status` comes from.
 ///
-/// Its time is that of its attention. Without it, the row has no time, except a wait after a finish, which then has no
-/// row.
-fn waiting_row(row: &Value, agent_name: &str, status: BoardStatus) -> Option<Shown> {
+/// Its time is that of its attention; an error's is `blockedSince` once 2 minutes have passed since the finish. Without
+/// any, the row has no time, except a wait after a finish, which then has no row.
+fn waiting_row(row: &Value, agent_name: &str, status: BoardStatus, now: i64) -> Option<Shown> {
     let entered = row
         .get("attention")
         .and_then(|attention| host_time(text(attention, "enteredAt")));
     let since = match status {
         BoardStatus::Waiting => Some(entered?),
+        BoardStatus::Error if entered.is_none_or(|at| now - at >= FINISHED_ROW_MS) => {
+            host_time(text(row, "blockedSince")).or(entered)
+        }
         _ => entered,
     };
     shown_of(row, agent_name, status, RowState::Waiting, since, None)
@@ -649,7 +652,7 @@ pub(crate) fn collect_candidates(
                 computer: source.computer.to_string(),
                 ..shown
             };
-            let waiting = || waiting_row(board_row, &agent_name, status).map(here);
+            let waiting = || waiting_row(board_row, &agent_name, status, now).map(here);
             let candidate = candidate_for(row, &agent_name, status, now).map(|candidate| {
                 let shown = candidate.shown.map(here);
                 let asks = matches!(status, BoardStatus::Approval | BoardStatus::Question);
@@ -676,10 +679,12 @@ pub(crate) fn collect_candidates(
                 memory.remove(&key);
             }
             let Some(candidate) = candidate else {
-                // An error is only counted, without a row. With its finish still on the banner it is handled below.
+                // For the 2 minutes after its finish, an error that no one has read is only counted, without a row.
+                let finished_at = host_time(text(&row["attention"], "enteredAt"))
+                    .filter(|_| text(row, "activity") == "attention");
                 if status == BoardStatus::Error
                     && !agent_name.is_empty()
-                    && !memory.contains_key(&key)
+                    && finished_at.is_some_and(|at| now - at < FINISHED_ROW_MS)
                 {
                     count_status(&mut candidates.status_counts, status);
                     continue;
