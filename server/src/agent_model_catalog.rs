@@ -59,7 +59,8 @@ const POLL_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_CATALOG_BYTES: u64 = 2 * 1024 * 1024;
 const USER_AGENT: &str = "ghostex-gxserver";
-/// A lineup read from a CLI is read again after this long, and sooner when the CLI did not answer.
+/// A lineup read from a CLI is read again after this long, and sooner when the CLI did not answer:
+/// after [`LINEUP_RETRY`], doubled with every further miss.
 const LINEUP_TTL: Duration = Duration::from_secs(10 * 60);
 const LINEUP_RETRY: Duration = Duration::from_secs(2 * 60);
 const LINEUP_TICK: Duration = Duration::from_secs(15);
@@ -68,6 +69,50 @@ const LINEUP_TICK: Duration = Duration::from_secs(15);
 struct Lineup {
     entry: Value,
     changed_at: String,
+    /// The Claude Code version the lineup was read on (`2.1.354`). `None` for the other agents,
+    /// and for a lineup an older Ghostex cached.
+    read_on: Option<String>,
+    /// The Claude Code version last seen installed, which may be newer than `read_on` while its
+    /// picker has not been read.
+    installed: Option<String>,
+    /// When `installed` or a read last switched between serving this lineup and the published one.
+    switched_at: Option<String>,
+}
+
+/// Whether `agent`'s lineup takes its place in the served document.
+///
+/// CDXC:AgentModelCatalog 2026-12-22 WHY: Claude Code's `/model` picker can fail to read after an
+/// update (GitHub #2054), and the lineup read on the old version then hid every newer published
+/// catalog, also after a restart: the menu said "Opus 5.5" for `opus[1m]` while 2.1.354 ran Opus
+/// 5.6. So a lineup read on an older Claude Code than the published one steps aside once the
+/// installed one has caught up with it. The catalog is not simply preferred: on a Claude Code older
+/// than the catalog the aliases still run the previous models, which the old lineup names right.
+fn lineup_served(agent: &str, lineup: &Lineup, catalog: &Value) -> bool {
+    use crate::agent_cli::latest::{is_newer, version_in};
+    if agent != "claude" {
+        return true;
+    }
+    let (Some(installed), Some(published)) = (
+        lineup.installed.as_deref(),
+        catalog
+            .pointer("/agents/claude/cliVersion")
+            .and_then(Value::as_str)
+            .and_then(version_in),
+    ) else {
+        return true;
+    };
+    if is_newer(&published, installed) {
+        return true;
+    }
+    match lineup.read_on.as_deref() {
+        Some(read_on) => read_on == installed || !is_newer(&published, read_on),
+        // Cached by a Ghostex that kept no version: the later of the two.
+        None => lineup.changed_at.as_str() >= updated_at(catalog),
+    }
+}
+
+fn now_text() -> String {
+    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 struct CatalogState {
@@ -132,14 +177,22 @@ fn rebuild_effective(state: &mut CatalogState) {
     // sorted by family like the file's (Q2982: the Fable-first sort stays).
     if let Some(agents) = effective.get_mut("agents").and_then(Value::as_object_mut) {
         for (agent, lineup) in &state.lineups {
-            agents.insert(agent.clone(), lineup.entry.clone());
+            if lineup_served(agent, lineup, &state.catalog) {
+                agents.insert(agent.clone(), lineup.entry.clone());
+            }
         }
     }
     order_claude_models(&mut effective);
     if let Some(newest) = state
         .lineups
         .values()
-        .map(|lineup| lineup.changed_at.as_str())
+        .flat_map(|lineup| {
+            [
+                Some(lineup.changed_at.as_str()),
+                lineup.switched_at.as_deref(),
+            ]
+        })
+        .flatten()
         .max()
         .filter(|newest| *newest > updated_at(&state.catalog))
     {
@@ -221,11 +274,15 @@ fn read_cached_lineups(paths: &GxserverPaths) -> BTreeMap<String, Lineup> {
         .filter_map(|agent| {
             let saved = cached.get(*agent)?;
             let entry = saved.get("entry").filter(|entry| is_valid_agent(entry))?;
+            let text = |key: &str| saved.get(key).and_then(Value::as_str).map(str::to_string);
             Some((
                 agent.to_string(),
                 Lineup {
                     entry: entry.clone(),
-                    changed_at: saved.get("changedAt")?.as_str()?.to_string(),
+                    changed_at: text("changedAt")?,
+                    read_on: text("cliVersion"),
+                    installed: text("installedVersion"),
+                    switched_at: text("switchedAt"),
                 },
             ))
         })
@@ -238,10 +295,17 @@ fn write_cached_lineups(paths: &GxserverPaths) {
             .lineups
             .iter()
             .map(|(agent, lineup)| {
-                (
-                    agent.clone(),
-                    json!({ "changedAt": lineup.changed_at, "entry": lineup.entry }),
-                )
+                let mut saved = json!({ "changedAt": lineup.changed_at, "entry": lineup.entry });
+                for (key, value) in [
+                    ("cliVersion", &lineup.read_on),
+                    ("installedVersion", &lineup.installed),
+                    ("switchedAt", &lineup.switched_at),
+                ] {
+                    if let Some(value) = value {
+                        saved[key] = json!(value);
+                    }
+                }
+                (agent.clone(), saved)
             })
             .collect();
         serde_json::to_string_pretty(&Value::Object(saved)).ok()
@@ -258,27 +322,84 @@ fn write_cached_lineups(paths: &GxserverPaths) {
     }
 }
 
-/// Puts a lineup a CLI printed in its agent's place. Returns whether the served document changed.
-fn adopt_lineup(agent: &str, entry: Value) -> bool {
-    let Ok(mut state) = state().write() else {
-        return false;
-    };
-    if state
-        .lineups
-        .get(agent)
-        .is_some_and(|lineup| lineup.entry == entry)
-    {
-        return false;
+/// What changing a lineup did: whether the served document changed, and whether the cache file is
+/// behind.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct LineupChange {
+    served: bool,
+    kept: bool,
+}
+
+/// Puts a lineup a CLI printed in its agent's place. `version` is the Claude Code it was read on.
+fn adopt_lineup(
+    state: &mut CatalogState,
+    agent: &str,
+    entry: Value,
+    version: Option<&str>,
+) -> LineupChange {
+    let known = state.lineups.get(agent);
+    let same_entry = known.is_some_and(|lineup| lineup.entry == entry);
+    let version = version.map(str::to_string);
+    if same_entry && known.is_some_and(|lineup| lineup.read_on == version) {
+        return LineupChange::default();
     }
-    state.lineups.insert(
-        agent.to_string(),
-        Lineup {
-            entry,
-            changed_at: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-        },
-    );
-    rebuild_effective(&mut state);
-    true
+    let was_served = known.is_some_and(|lineup| lineup_served(agent, lineup, &state.catalog));
+    let mut lineup = Lineup {
+        changed_at: known
+            .filter(|_| same_entry)
+            .map_or_else(now_text, |lineup| lineup.changed_at.clone()),
+        switched_at: known.and_then(|lineup| lineup.switched_at.clone()),
+        installed: version.clone(),
+        read_on: version,
+        entry,
+    };
+    let served = !same_entry || !was_served;
+    if served && same_entry {
+        lineup.switched_at = Some(now_text());
+    }
+    state.lineups.insert(agent.to_string(), lineup);
+    rebuild_effective(state);
+    LineupChange { served, kept: true }
+}
+
+/// Notes the Claude Code version installed here, before its picker is read: a lineup read on an
+/// older one may step aside for the published catalog ([`lineup_served`]).
+fn note_installed(state: &mut CatalogState, agent: &str, version: &str) -> LineupChange {
+    let catalog = state.catalog.clone();
+    let Some(lineup) = state.lineups.get_mut(agent) else {
+        return LineupChange::default();
+    };
+    if lineup.installed.as_deref() == Some(version) {
+        return LineupChange::default();
+    }
+    let before = lineup_served(agent, lineup, &catalog);
+    lineup.installed = Some(version.to_string());
+    let served = before != lineup_served(agent, lineup, &catalog);
+    if served {
+        lineup.switched_at = Some(now_text());
+        rebuild_effective(state);
+    }
+    LineupChange { served, kept: true }
+}
+
+/// Applies `change` to the state, then caches and announces what it did.
+fn change_lineup(
+    paths: &GxserverPaths,
+    event_hub: &GxserverEventHub,
+    server_id: &str,
+    change: impl FnOnce(&mut CatalogState) -> LineupChange,
+) -> bool {
+    let change = match state().write() {
+        Ok(mut state) => change(&mut state),
+        Err(_) => return false,
+    };
+    if change.kept {
+        write_cached_lineups(paths);
+    }
+    if change.served {
+        event_hub.broadcast(changed_event(server_id, &current()));
+    }
+    change.served
 }
 
 /// One lineup read at a time per agent, so the model picker's Fetch latest models and the
@@ -292,25 +413,95 @@ fn lineup_read_gate(agent: &str) -> Option<&'static std::sync::Mutex<()>> {
         .get(index)
 }
 
+/// Why a lineup is read now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineupAsk {
+    /// The background pass: Claude Code's picker is read once per version.
+    Pass,
+    /// A model picker opened: read again, unless the CLI was asked within
+    /// [`crate::agent_model_reads::PICKER_OPEN_GAP`].
+    PickerOpened,
+    /// Fetch latest models: always read again.
+    Fetch,
+}
+
+/// What a lineup read came to.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LineupOutcome {
+    /// The CLI answered (its last lineup stays when it did not).
+    pub(crate) answered: bool,
+    pub(crate) changed: bool,
+    pub(crate) failure: Option<crate::agent_model_pickers::PickerFailure>,
+}
+
 /// Reads one agent's lineup and, when it changed, serves it, caches it and tells every client.
-/// `Some(changed)` when the CLI answered, `None` when it did not (its last lineup stays).
-fn read_and_adopt_lineup(
+pub(crate) fn read_and_adopt_lineup(
     agent: &str,
-    fresh: bool,
+    ask: LineupAsk,
     paths: &GxserverPaths,
     event_hub: &GxserverEventHub,
     server_id: &str,
-) -> Option<bool> {
-    let gate = lineup_read_gate(agent)?;
+) -> LineupOutcome {
+    use crate::agent_model_reads as reads;
+    let Some(gate) = lineup_read_gate(agent) else {
+        return LineupOutcome::default();
+    };
     let _reading = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let entry = crate::agent_model_lineups::read_lineup(agent, &paths.app_cache_dir, fresh)
-        .filter(is_valid_agent)?;
-    let changed = adopt_lineup(agent, entry);
-    if changed {
-        write_cached_lineups(paths);
-        event_hub.broadcast(changed_event(server_id, &current()));
+    // Checked with the gate held, so pickers that opened during a read share it.
+    if ask == LineupAsk::PickerOpened && reads::asked_recently(agent) {
+        return LineupOutcome::default();
     }
-    Some(changed)
+    // Before the read, so a CLI replaced while it runs is read again.
+    reads::remember_program(agent);
+    let started = Instant::now();
+    let mut version = None;
+    let read = if agent == "claude" {
+        let home = crate::resume_lookup::home_dir();
+        match crate::agent_model_pickers::installed_cli(agent, &home) {
+            Ok(cli) => {
+                version = crate::agent_cli::latest::version_in(&cli.version);
+                if let Some(version) = version.as_deref() {
+                    change_lineup(paths, event_hub, server_id, |state| {
+                        note_installed(state, agent, version)
+                    });
+                }
+                crate::agent_model_lineups::read_claude_lineup(
+                    &cli,
+                    &paths.app_cache_dir,
+                    ask != LineupAsk::Pass,
+                )
+            }
+            Err(failure) => crate::agent_model_lineups::LineupRead {
+                entry: None,
+                asked: false,
+                failure: Some(failure),
+            },
+        }
+    } else {
+        crate::agent_model_lineups::read_lineup(agent)
+    };
+    if read.asked {
+        reads::note_asked(agent);
+    }
+    if let Some(failure) = read.failure {
+        reads::log_failure(agent, version.as_deref(), failure, started.elapsed());
+    }
+    let entry = read.entry.filter(is_valid_agent);
+    LineupOutcome {
+        answered: entry.is_some(),
+        changed: entry.is_some_and(|entry| {
+            change_lineup(paths, event_hub, server_id, |state| {
+                adopt_lineup(state, agent, entry, version.as_deref())
+            })
+        }),
+        failure: read.failure,
+    }
+}
+
+/// Whether a read of `agent`'s lineup is running now.
+pub(crate) fn lineup_read_running(agent: &str) -> bool {
+    lineup_read_gate(agent)
+        .is_some_and(|gate| matches!(gate.try_lock(), Err(std::sync::TryLockError::WouldBlock)))
 }
 
 /// CDXC:AgentProviders 2026-11-20 WHY:
@@ -324,12 +515,16 @@ pub(crate) fn refresh_lineup_now(
     if !crate::agent_model_lineups::RUNTIME_AGENTS.contains(&agent) {
         return Err(format!("{agent}'s model list is not read from its CLI."));
     }
-    let outcome = read_and_adopt_lineup(agent, true, paths, event_hub, server_id);
-    Ok(json!({
+    let outcome = read_and_adopt_lineup(agent, LineupAsk::Fetch, paths, event_hub, server_id);
+    let mut answer = json!({
         "agent": agent,
-        "answered": outcome.is_some(),
-        "changed": outcome == Some(true),
-    }))
+        "answered": outcome.answered,
+        "changed": outcome.changed,
+    });
+    if let Some(failure) = outcome.failure {
+        answer["failure"] = json!(failure.reason());
+    }
+    Ok(answer)
 }
 
 /// Makes sure `agent`'s lineup was read from its CLI (this boot's read, or the cached copy adopted
@@ -381,7 +576,13 @@ pub(crate) fn ensure_lineup(
             let _ = std::thread::Builder::new()
                 .name("lineup-ensure".to_string())
                 .spawn(move || {
-                    let _ = read_and_adopt_lineup(&agent, false, &paths, &event_hub, &server_id);
+                    let _ = read_and_adopt_lineup(
+                        &agent,
+                        LineupAsk::Pass,
+                        &paths,
+                        &event_hub,
+                        &server_id,
+                    );
                 });
         }
     }
@@ -460,7 +661,7 @@ pub(crate) fn read_antigravity_lineup_once_per_version(
         return;
     }
     if lineup_marker_claimed(version_text, &antigravity_lineup_version_path(paths)) {
-        let _ = read_and_adopt_lineup("antigravity", false, paths, event_hub, server_id);
+        let _ = read_and_adopt_lineup("antigravity", LineupAsk::Pass, paths, event_hub, server_id);
     }
 }
 
@@ -503,7 +704,8 @@ pub(crate) fn note_agy_version(version_text: &str) {
 
 /// Reads each timed CLI's lineup ([`crate::agent_model_lineups::TIMED_AGENTS`]) now and again
 /// every [`LINEUP_TTL`] for as long as the server runs, telling every client when one changed. A
-/// CLI that cannot answer keeps its last lineup. Antigravity's is read once at boot, only when
+/// CLI that cannot answer keeps its last lineup. A CLI whose version changed is read again within
+/// [`LINEUP_TICK`] (`agent_model_reads::cli_changed`). Antigravity's is read once at boot, only when
 /// agy's version is new.
 fn refresh_lineups(paths: GxserverPaths, event_hub: GxserverEventHub, server_id: String) {
     let _ = LINEUP_CONTEXT.set((paths.clone(), event_hub.clone(), server_id.clone()));
@@ -518,14 +720,24 @@ fn refresh_lineups(paths: GxserverPaths, event_hub: GxserverEventHub, server_id:
     }
     let agents = crate::agent_model_lineups::TIMED_AGENTS;
     let mut due = vec![Instant::now(); agents.len()];
+    let mut misses = vec![0u32; agents.len()];
     loop {
         for (index, agent) in agents.iter().enumerate() {
-            if Instant::now() < due[index] {
+            if Instant::now() < due[index] && !crate::agent_model_reads::cli_changed(agent) {
                 continue;
             }
             let answered =
-                read_and_adopt_lineup(agent, false, &paths, &event_hub, &server_id).is_some();
-            due[index] = Instant::now() + if answered { LINEUP_TTL } else { LINEUP_RETRY };
+                read_and_adopt_lineup(agent, LineupAsk::Pass, &paths, &event_hub, &server_id)
+                    .answered;
+            due[index] = Instant::now()
+                + if answered {
+                    misses[index] = 0;
+                    LINEUP_TTL
+                } else {
+                    let wait = LINEUP_RETRY * 2u32.pow(misses[index].min(4));
+                    misses[index] += 1;
+                    wait.min(LINEUP_TTL)
+                };
         }
         std::thread::sleep(LINEUP_TICK);
     }
@@ -1309,6 +1521,7 @@ pub fn start(
     logger: Arc<GxserverLogger>,
 ) {
     adopt_cached_copy(&paths);
+    crate::agent_model_reads::set_logger(logger.clone());
     if !cfg!(test) {
         let (paths, event_hub, server_id) = (paths.clone(), event_hub.clone(), server_id.clone());
         let _ = std::thread::Builder::new()

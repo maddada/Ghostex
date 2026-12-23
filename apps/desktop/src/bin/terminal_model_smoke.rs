@@ -174,7 +174,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut model = TerminalModel::spawn(
             TerminalSpawnConfig {
-                program: "/bin/zsh".into(),
+                program: "/bin/sh".into(),
                 args: vec![
                     "-c".into(),
                     r"stty -echo; printf '\033[?1003h\033[?1006hready'; IFS= read -r line; printf 'done'".into(),

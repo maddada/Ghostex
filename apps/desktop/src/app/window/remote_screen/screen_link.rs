@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::app::helpers::download_names::{safe_file_name, take_free_name};
+
 const QUICK: Duration = Duration::from_secs(5);
 const SCREENSHOT: Duration = Duration::from_secs(30);
 /// A screenshot is one PNG of a screen; anything larger is not one.
@@ -280,44 +282,4 @@ fn refusal(answer: &mut ureq::http::Response<ureq::Body>) -> String {
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value["error"].as_str().map(str::to_string))
         .unwrap_or_else(|| status.to_string())
-}
-
-/// The other computer names the file, so nothing in the name may lead out of the folder.
-fn safe_file_name(name: &str) -> String {
-    let name: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || "/\\:*?\"<>|".contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let name = name.trim().trim_matches('.').to_string();
-    if name.is_empty() {
-        "download".to_string()
-    } else {
-        name
-    }
-}
-
-/// Makes an empty file called `name` in `folder`, or `name (1).ext` and on when that is taken.
-fn take_free_name(folder: &Path, name: String) -> std::io::Result<PathBuf> {
-    let (stem, extension) = match name.rfind('.') {
-        Some(at) if at > 0 => (&name[..at], &name[at..]),
-        _ => (name.as_str(), ""),
-    };
-    let mut number = 0;
-    loop {
-        let path = folder.join(match number {
-            0 => name.clone(),
-            number => format!("{stem} ({number}){extension}"),
-        });
-        match std::fs::File::create_new(&path) {
-            Ok(_) => return Ok(path),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
-            Err(error) => return Err(error),
-        }
-    }
 }

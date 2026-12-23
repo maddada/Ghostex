@@ -60,6 +60,8 @@ pub struct SpaceEditorResult {
     /// The logo the dialog leaves the Space with: `None` leaves it as it is (an older dialog sends
     /// no `logo`), `Some(None)` removes it (`logo` empty or null), `Some(Some(url))` sets it.
     pub logo: Option<Option<String>>,
+    /// The icon choice (gx-protocol `SpaceIconChoice`), read like `logo`: `None` leaves it.
+    pub icon_source: Option<Option<String>>,
 }
 
 impl SpaceEditorResult {
@@ -67,6 +69,14 @@ impl SpaceEditorResult {
     /// what the dialog's own forwarder already refuses.
     pub fn from_json(message: &Value) -> Option<Self> {
         let text = |key: &str| message.get(key).and_then(Value::as_str).map(str::to_string);
+        let clearable = |key: &str| {
+            message.get(key).map(|value| {
+                value
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            })
+        };
         let mode = match message.get("mode").and_then(Value::as_str)? {
             "create" => SpaceEditorMode::Create,
             "delete" => SpaceEditorMode::Delete,
@@ -83,11 +93,8 @@ impl SpaceEditorResult {
             member_project_id: text("memberProjectId"),
             remote_machine_id: text("remoteMachineId"),
             workspace_id: text("workspaceId"),
-            logo: message.get("logo").map(|logo| {
-                logo.as_str()
-                    .filter(|logo| !logo.is_empty())
-                    .map(str::to_string)
-            }),
+            logo: clearable("logo"),
+            icon_source: clearable("iconSource"),
         })
     }
 }
@@ -165,7 +172,7 @@ fn delete_space(document: &SpacesDocument, space_id: &str) -> Option<SpacesDocum
     })
 }
 
-/// `updateSidebarSpace`: the three fields the dialog can change, each left alone when the result
+/// `updateSidebarSpace`: the fields the dialog can change, each left alone when the result
 /// does not carry it, then the whole state sanitized.
 fn update_space(
     document: &SpacesDocument,
@@ -186,6 +193,10 @@ fn update_space(
             workspace_id: space.workspace_id.clone(),
             hidden: space.hidden,
             logo: result.logo.clone().unwrap_or_else(|| space.logo.clone()),
+            icon_source: result
+                .icon_source
+                .clone()
+                .unwrap_or_else(|| space.icon_source.clone()),
         },
     );
     Some(SpacesDocument {
@@ -248,6 +259,7 @@ fn create_space(
                     workspace_id: space.workspace_id.as_deref(),
                     hidden: space.hidden,
                     logo: space.logo.as_deref(),
+                    icon_source: space.icon_source.as_deref(),
                 },
             )
         })
@@ -264,8 +276,69 @@ fn create_space(
             workspace_id: result.workspace_id.as_deref(),
             hidden: false,
             logo: result.logo.as_ref().and_then(|logo| logo.as_deref()),
+            icon_source: result
+                .icon_source
+                .as_ref()
+                .and_then(|source| source.as_deref()),
         },
     ));
     let state = SpacesState::sanitize(&order, raw);
     (space_id, SpacesDocument { state })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const LOGO: &str = "data:image/png;base64,iVBORw0KGgo";
+
+    fn edit(document: &SpacesDocument, fields: Value) -> SpacesDocument {
+        let mut message = json!({ "mode": "edit", "spaceId": "work" });
+        for (key, value) in fields.as_object().expect("fields") {
+            message[key] = value.clone();
+        }
+        let result = SpaceEditorResult::from_json(&message).expect("a result");
+        plan_space_editor_result(document, &result, 0).expect("a document")
+    }
+
+    #[test]
+    fn following_the_first_project_and_back_keeps_the_icon_and_the_logo() {
+        let held = SpacesDocument::from_echo_json(&json!({
+            "order": ["work"],
+            "spaces": { "work": { "spaceId": "work", "name": "Work", "icon": "rocket",
+                "color": "#3f8fc7", "logo": LOGO, "memberCollectionIds": [], "memberProjectIds": [] } },
+        }))
+        .expect("the document");
+        let same = json!({ "icon": "rocket", "logo": LOGO });
+        let with = |source: Value| {
+            let mut fields = same.clone();
+            fields["iconSource"] = source;
+            fields
+        };
+        let following = edit(&held, with(json!("firstProject")));
+        let wire = following.to_wire_json();
+        let space = &wire["spaces"]["work"];
+        assert_eq!(space["iconSource"], json!("firstProject"));
+        assert_eq!(
+            (&space["icon"], &space["logo"]),
+            (&json!("rocket"), &json!(LOGO))
+        );
+        // Through the server and back, then a dialog older than the choice renames the Space.
+        let echoed = SpacesDocument::from_echo_json(&wire).expect("the echo");
+        assert_eq!(echoed, following);
+        let renamed = edit(&echoed, json!({ "name": "Client" }));
+        let space = &renamed.state.spaces["work"];
+        assert_eq!(space.icon_source.as_deref(), Some("firstProject"));
+
+        let back = edit(&renamed, with(Value::Null));
+        let space = &back.state.spaces["work"];
+        assert_eq!(space.icon_source, None);
+        assert_eq!(space.own_look(), ("rocket", Some(LOGO)));
+        // Icon, with the logo kept for later.
+        let icon = edit(&back, with(json!("icon")));
+        let space = &icon.state.spaces["work"];
+        assert_eq!(space.own_look(), ("rocket", None));
+        assert_eq!(space.logo.as_deref(), Some(LOGO));
+    }
 }

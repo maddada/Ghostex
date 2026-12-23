@@ -199,8 +199,8 @@ impl NativeChatView {
         if self.effective_dock_hidden() {
             self.set_optimistic_dock_hidden(false, cx);
         }
-        if self.board.dock_error_active {
-            self.board.dock_peek_over_error = true;
+        if self.board.dock_folded_for_room {
+            self.board.dock_peeked = true;
         }
         let handle = self
             .board
@@ -223,7 +223,7 @@ impl NativeChatView {
         true
     }
 
-    /// The Attach File or Folder hotkey: what the chat box's Attach button does. Answers false
+    /// The Attach File or Folder hotkey: what More actions > Attach does. Answers false
     /// where the chat box offers no attaching, so the chord keeps its ordinary meaning.
     pub(crate) fn attach_from_hotkey(
         &mut self,
@@ -233,7 +233,7 @@ impl NativeChatView {
         if !self.composer_control_available("attach") {
             return false;
         }
-        let position = self.composer_button_bounds.attach.get().origin;
+        let position = self.composer_button_bounds.more_actions.get().origin;
         self.perform_composer_action("attachPath", position, window, cx);
         true
     }

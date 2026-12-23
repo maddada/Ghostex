@@ -8,7 +8,9 @@ use ghostex_gx_protocol::{coordinator_effort_may_degrade, COORDINATOR_DEGRADED_T
 use serde_json::{json, Value};
 
 use crate::menus::catalog::AgentModelCatalog;
+use crate::menus::effort_guide::{effort_guide, effort_intro};
 use crate::menus::option_catalog::{session_option_catalog, SessionOptionCatalog};
+use crate::menus::orchestrator_effort::{default_orchestrator_effort, orchestrator_may_use};
 use crate::menus::picker::agent_tabs::{self, ModelMenuAgentTab, OpenTab};
 use crate::menus::picker::model_menu::{
     model_menu_empty_text, model_menu_entries, model_menu_legacy_count, model_menu_pick_value,
@@ -51,9 +53,6 @@ pub struct ModelMenuContext {
     /// A draft has no conversation yet, so another agent's model switches the draft instead of
     /// handing off.
     pub draft: bool,
-    /// An orchestrator's chat while Show all effort levels is off: every row offers only the
-    /// orchestrator effort levels (`orchestrator_efforts`), plus the level the session is on.
-    pub orchestrator: bool,
     /// A coordinator's chat, whose picker notes a pick that may give a degraded experience.
     pub coordinator: bool,
     /// The Picking a model setting (`chatModelPickScope` set to `session`): a plain pick applies
@@ -214,26 +213,13 @@ fn model_menu_row_efforts(
                 .unwrap_or_default()
         }
     };
-    let choices: Vec<(String, String)> = if context.orchestrator {
-        let values: Vec<&str> = choices.iter().map(|(value, _)| value.as_str()).collect();
-        let offered = crate::menus::orchestrator_effort::orchestrator_efforts(
-            &values,
-            false,
-            context.effort_value.as_deref(),
-        );
-        choices
-            .into_iter()
-            .filter(|(value, _)| offered.contains(value))
-            .collect()
-    } else {
-        choices
-    };
     let efforts: Vec<ModelMenuEffort> = choices
         .into_iter()
         .map(|(value, label)| {
             let named = catalog.effort_label(&value);
             ModelMenuEffort {
                 label: if named.is_empty() { label } else { named },
+                guide: effort_guide(row.entry.provider.as_str(), &value),
                 value,
                 degraded: false,
             }
@@ -264,6 +250,22 @@ fn model_menu_row_efforts(
     (efforts, effort)
 }
 
+/// Dims, in a coordinator's chat, the levels a coordinator can't run on (`orchestrator_effort.rs`).
+/// A model the chat isn't on never starts on one; the model in use keeps showing its real level.
+fn limit_to_coordinator(row: &mut ModelMenuRow) {
+    for effort in &mut row.efforts {
+        effort.guide.for_coordinator(&effort.value);
+    }
+    if !row.selected && !orchestrator_may_use(&row.effort) {
+        let levels: Vec<&str> = row
+            .efforts
+            .iter()
+            .map(|level| level.value.as_str())
+            .collect();
+        row.effort = default_orchestrator_effort(&levels).unwrap_or_default();
+    }
+}
+
 /// Marks, in a coordinator's chat, the row and each of its levels that may give a degraded
 /// experience: Low effort or below (CDXC:Coordinators 2026-12-07 in gx-protocol
 /// `coordinator_effort_may_degrade`). A row without levels is never marked.
@@ -288,6 +290,36 @@ fn search_query<'a>(
         &view.query
     } else {
         ""
+    }
+}
+
+/// The agent whose models the open tab lists: none on the favorites tab and on a "Start with" tab.
+pub fn open_provider(state: &crate::state::ChatState) -> Option<ModelPickerProvider> {
+    let context = state.pickers.model_menu_context.as_ref()?;
+    let entries = model_menu_entries(&state.pickers.catalogs);
+    let requested = state
+        .pickers
+        .model_menu_view
+        .tab
+        .clone()
+        .unwrap_or_else(|| {
+            agent_tabs::opening_tab(
+                &context.agent_tabs,
+                context.draft_agent_id.as_deref(),
+                &entries,
+                context.provider,
+                &context.order(),
+            )
+        });
+    let open = agent_tabs::resolve(
+        &requested,
+        &context.agent_tabs,
+        context.draft_agent_id.as_deref(),
+        &entries,
+    );
+    match open.models_tab() {
+        Some(ModelMenuTabId::Provider(provider)) => Some(provider),
+        _ => None,
     }
 }
 
@@ -362,6 +394,13 @@ pub fn model_menu_projection(
         model: context.model_value.clone(),
     };
     let mut provider_catalogs = std::collections::BTreeMap::new();
+    if context.coordinator {
+        for reasoning in traits.iter_mut().filter(|entry| entry.id == "effort") {
+            for choice in &mut reasoning.choices {
+                choice.guide.for_coordinator(&choice.value);
+            }
+        }
+    }
     let rows: Vec<ModelMenuRow> = match &open {
         OpenTab::Models { tab, agent } => {
             // Another agent of the same family lists the same models, but none of them is what
@@ -386,7 +425,11 @@ pub fn model_menu_projection(
                     row.efforts.clear();
                     row.effort.clear();
                 }
+                if !row.efforts.is_empty() {
+                    row.effort_intro = effort_intro(row.entry.provider.as_str());
+                }
                 if context.coordinator {
+                    limit_to_coordinator(&mut row);
                     mark_degraded(&mut row);
                 }
                 if let Some(side) = &mut row.side_list {

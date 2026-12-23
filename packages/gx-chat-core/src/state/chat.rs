@@ -80,9 +80,6 @@ pub struct CoreState {
     pub answers_wait_for_idle: bool,
     /// Ordinary sends use the queue during a running turn.
     pub queue_while_working: bool,
-    /// The Show all effort levels setting (`orchestratorAllEfforts`), from the chat settings or the
-    /// latest read; off by default, which narrows an orchestrator's effort pickers.
-    pub all_orchestrator_efforts_enabled: bool,
     /// The Varied thinking words setting (`chatVariedWorkingWords`), from the chat settings or the
     /// latest read; off by default, which makes the working strip say Thinking.
     pub varied_working_words: bool,
@@ -106,17 +103,17 @@ pub struct CoreState {
     /// picked "Don't ask again: Always", so a remote or stale `readSessionChat` cannot overwrite it.
     pub offer_compact_before_sending_from_host: bool,
     /// The user's last pick on the compact-before-sending card (`compactBeforeSendingChoice`:
-    /// `"compact"` or `"send"`), app-wide; `None` has never picked, which runs Compact, then send.
+    /// `"compact-picked"` or `"send"`), app-wide; `None` has never picked, which runs Send now.
     pub compact_before_sending_choice: Option<String>,
     /// True once the host supplied `compactBeforeSendingChoice` or the user picked on this chat's
     /// card, so a remote or stale `readSessionChat` cannot overwrite it.
     pub compact_before_sending_choice_from_host: bool,
-    /// The "Compact chats above" threshold (`claudeIdleCompactAbove`), from the chat settings or
-    /// the latest read; `None` is the default, 200K.
-    pub compact_chats_above: Option<u64>,
-    /// True once the host has supplied `compactChatsAbove` via `ChatSettings`, so a remote or
-    /// stale `readSessionChat` cannot overwrite the local computer's threshold.
-    pub compact_chats_above_from_host: bool,
+    /// The size at which that offer starts (`compactBeforeSendingAbove`: `"auto"` or tokens), from
+    /// the chat settings or the latest read; `None` is the default, Automatic.
+    pub compact_before_sending_above: Option<String>,
+    /// True once the host has supplied `compactBeforeSendingAbove` via `ChatSettings`, so a remote
+    /// or stale `readSessionChat` cannot overwrite the local computer's size.
+    pub compact_before_sending_above_from_host: bool,
     /// Local host's `preferredAgentInterface` (`"chat"` | `"terminal"`), from `ChatSettings`.
     pub preferred_agent_interface: Option<String>,
     /// Local host's `preferredAgentInterfaceOverrides`, from `ChatSettings`.
@@ -279,6 +276,12 @@ impl CoreState {
         let mut awaited = false;
         for effect in effects {
             let await_on = match effect {
+                // Only a hint to read the list again: nothing waits for its answer, and a computer
+                // on 14.0.0 or older refuses it (`menus/picker/refresh.rs` `opened`).
+                Effect::SendRpc {
+                    method: crate::wire::ChatRpcMethod::AgentModelPickerOpened,
+                    ..
+                } => continue,
                 Effect::SendRpc { request_id, .. } => PublishAwait::Rpc(*request_id),
                 Effect::ReadStorage { key } | Effect::WriteStorage { key, .. } => {
                     PublishAwait::Storage(key.clone())

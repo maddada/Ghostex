@@ -31,6 +31,7 @@ use super::{
 
 /// `/api/readVisualPage` `{pageId}` or `{file}`: a page stored here, or an HTML file on this
 /// computer prepared as `ghostex show` would, for another computer to publish in its own chat.
+/// `{video, offset}` reads part of a recording such a page names (videos/carry.rs).
 pub(crate) const READ_VISUAL_PAGE_ENDPOINT: &str = "/api/readVisualPage";
 
 /// A page read to be published again in another chat.
@@ -39,9 +40,17 @@ pub(crate) struct ForwardPage {
     pub(crate) html: String,
     /// It asks nothing and waits only to be marked seen.
     pub(crate) awaits_seen: bool,
+    /// Recordings that stayed on the page's computer, one line each.
+    pub(crate) missing_videos: Vec<String>,
 }
 
 impl ForwardPage {
+    /// Copies the page's recordings here too, asking the page's computer through `ask`.
+    pub(crate) fn with_videos(mut self, ask: impl FnMut(Value) -> Option<Value>) -> Self {
+        (self.html, self.missing_videos) = super::videos::carry_videos(self.html, ask);
+        self
+    }
+
     pub(crate) fn from_answer(answer: &Value) -> Option<Self> {
         let html = answer.get("html").and_then(Value::as_str)?;
         if html.trim().is_empty() {
@@ -57,6 +66,7 @@ impl ForwardPage {
                 .to_string(),
             html: html.to_string(),
             awaits_seen: answer.get("awaitsSeen").and_then(Value::as_bool) == Some(true),
+            missing_videos: Vec::new(),
         })
     }
     /// From a `/api/readVisualPage` answer for an unpasted thread page: skips pages already
@@ -83,6 +93,7 @@ pub(crate) fn stored_page(gxserver_state_dir: &Path, id: &str) -> Option<Forward
             .to_string(),
         html,
         awaits_seen: record.get("awaitsSeen").and_then(Value::as_bool) == Some(true),
+        missing_videos: Vec::new(),
     })
 }
 
@@ -136,9 +147,13 @@ pub(crate) fn handle_read_http(
         }
     } else if let Some(file) = params.get("file").and_then(Value::as_str) {
         read_file(&local_file_path(file.trim())).map_err(DomainStateError::bad_request)
+    } else if let Some(link) = params.get("video").and_then(Value::as_str) {
+        let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0);
+        super::videos::read_chunk(link, offset)
+            .ok_or_else(|| DomainStateError::not_found("No such recording."))
     } else {
         Err(DomainStateError::bad_request(
-            "This call requires pageId or file.",
+            "This call requires pageId, file or video.",
         ))
     };
     match answer {
@@ -412,6 +427,8 @@ pub(crate) struct ForwardedPages {
     pub(crate) moved: usize,
     /// Why a page could not be moved, one line each.
     pub(crate) failures: Vec<String>,
+    /// Recordings of moved pages that stayed on their computer, one line each.
+    pub(crate) missing_videos: Vec<String>,
 }
 
 /// Every page block in a thread's `message` that is not already its coordinator's, published again
@@ -428,6 +445,7 @@ pub(crate) fn forward_thread_pages(
     let mut at = 0;
     let mut moved = 0;
     let mut failures = Vec::new();
+    let mut missing_videos = Vec::new();
     for block in blocks {
         out.push_str(&message[at..block.range.start]);
         at = block.range.end;
@@ -452,6 +470,7 @@ pub(crate) fn forward_thread_pages(
         match publish_for_coordinator(state, coordinator_ref, &page, &block.page) {
             Ok(local) => {
                 moved += 1;
+                missing_videos.extend(page.missing_videos);
                 out.push_str(&local);
             }
             Err(reason) => {
@@ -465,6 +484,7 @@ pub(crate) fn forward_thread_pages(
         message: out,
         moved,
         failures,
+        missing_videos,
     }
 }
 
@@ -596,6 +616,7 @@ pub(crate) fn forward_unpasted_thread_pages(
         match publish_for_coordinator(state, coordinator_ref, &page, &original) {
             Ok(block) => {
                 forwarded.moved += 1;
+                forwarded.missing_videos.extend(page.missing_videos);
                 if !forwarded.message.trim().is_empty() {
                     forwarded.message.push_str("\n\n");
                 }
@@ -631,6 +652,12 @@ pub(crate) fn forwarded_note(forwarded: &ForwardedPages) -> Option<String> {
         note.push_str("Ghostex could not publish a page of it here: ");
         note.push_str(&forwarded.failures.join(" "));
         note.push_str(" Ask the thread for the page's file path and run `ghostex show --computer <its computer> <path>` (leave out --computer for this computer).");
+    }
+    for missing in &forwarded.missing_videos {
+        if !note.is_empty() {
+            note.push(' ');
+        }
+        note.push_str(missing);
     }
     (!note.is_empty()).then_some(note)
 }

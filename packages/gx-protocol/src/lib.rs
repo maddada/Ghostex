@@ -56,6 +56,7 @@ pub mod shared;
 pub mod side_state;
 /// The Snooze menu's lengths and how a snooze's end is sent and stored; used module-qualified.
 pub mod snooze;
+pub mod space_icon;
 pub mod starting;
 pub mod storage_component;
 pub mod tri;
@@ -74,6 +75,7 @@ pub use rpc::*;
 pub use session_chat_agents::*;
 pub use session_ref::*;
 pub use side_state::*;
+pub use space_icon::*;
 pub use starting::*;
 pub use tri::Tri;
 

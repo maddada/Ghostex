@@ -58,7 +58,7 @@ pub(crate) fn space_membership_menu(
             let space = spaces.spaces.get(space_id)?;
             Some(MenuItem {
                 label: Some(space.name.clone()),
-                icon: Some(space.icon.clone()),
+                icon: Some(space.own_look().0.to_string()),
                 checked: member.is_member_of(spaces, space_id),
                 command: Some(member.command(Some(space_id))),
                 ..MenuItem::default()

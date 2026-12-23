@@ -242,10 +242,16 @@ fn plan_edit_space(view: &SidebarView, space_id: Option<&str>) -> SidebarActionP
     if let Some(space) = space {
         open.insert("spaceId".to_string(), Value::String(space.id.clone()));
         open.insert("spaceName".to_string(), Value::String(space.name.clone()));
-        open.insert("spaceIcon".to_string(), Value::String(space.icon.clone()));
+        open.insert(
+            "spaceIcon".to_string(),
+            Value::String(space.saved_icon.icon.clone()),
+        );
         open.insert("spaceColor".to_string(), Value::String(space.color.clone()));
-        if let Some(logo) = &space.logo {
+        if let Some(logo) = &space.saved_icon.logo {
             open.insert("spaceLogo".to_string(), Value::String(logo.clone()));
+        }
+        if let Some(source) = &space.saved_icon.icon_source {
+            open.insert("spaceIconSource".to_string(), Value::String(source.clone()));
         }
     }
     SidebarActionPlan::one(ActionEffect::OpenAppModal {

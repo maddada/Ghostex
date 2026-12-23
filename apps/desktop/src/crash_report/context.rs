@@ -75,6 +75,7 @@ fn cef_phase_rank(phase: &str) -> u8 {
 #[cfg(target_os = "macos")]
 fn apply_tags(state: &mut State) {
     for (key, value) in [
+        (VERSION_TAG, super::system::APP_VERSION),
         (VIEW_TAG, state.view),
         (FOCUS_TAG, state.focus),
         (CEF_PHASE_TAG, state.cef_phase),
@@ -329,6 +330,7 @@ mod handler {
 }
 
 /// The tag names native.rs reads back from a crash file.
+pub(crate) const VERSION_TAG: &str = "ghostex.version";
 pub(crate) const VIEW_TAG: &str = "ghostex.view";
 pub(crate) const FOCUS_TAG: &str = "ghostex.focus";
 pub(crate) const CEF_PHASE_TAG: &str = "ghostex.cef_phase";

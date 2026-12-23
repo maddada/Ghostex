@@ -435,6 +435,17 @@ impl GpuiConnectDeviceWindow {
                 let continue_pairing = std::mem::take(&mut self.start_return)
                     && !flow.tunnel_only
                     && !flow.looks_after;
+                // Same rule: only the pairing the user just started here, never a retry.
+                // Otherwise the choice stands, and the window says that it isn't in yet.
+                if self.start_mesh && !flow.tunnel_only && !flow.looks_after {
+                    self.start_mesh = false;
+                    (self.host)(
+                        ConnectDeviceCommand::AddToMesh {
+                            remote_machine_id: remote_machine_id.clone(),
+                        },
+                        cx,
+                    );
+                }
                 flow.step = JoinStep::Connected { remote_machine_id };
                 if continue_pairing && !self.own_code_needs_ssh() && self.code.is_some() {
                     self.connect_back(cx);
@@ -563,6 +574,7 @@ impl GpuiConnectDeviceWindow {
             return;
         };
         self.start_return = self.both_ways;
+        self.start_mesh = self.add_to_mesh;
         self.join = Some(JoinFlow {
             computer_name: target.name.clone(),
             target: Some(target),
@@ -692,12 +704,14 @@ impl GpuiConnectDeviceWindow {
 
     pub(crate) fn keep_saved_direction(&mut self) {
         self.start_return = false;
+        self.start_mesh = false;
     }
 
     /// A saved machine goes straight to the explicit return action, never the
     /// original pairing call. Merely opening this window cannot sign a request.
     pub(crate) fn show_return_action(&mut self, id: String, name: String) {
         self.start_return = false;
+        self.start_mesh = false;
         self.join = Some(JoinFlow {
             computer_name: name,
             target: None,
@@ -710,6 +724,40 @@ impl GpuiConnectDeviceWindow {
             handover: None,
             tunnel_only: false,
         });
+    }
+
+    /// The one approval for the whole mesh, given with the pairing (CDXC:RemotePairing 2026-12-22
+    /// DECISION in native_sidebar/device_checks/mesh.rs). Agents still wait for their switch.
+    fn mesh_control(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let on = self.add_to_mesh;
+        v_flex()
+            .w_full()
+            .gap(px(4.))
+            .child(
+                h_flex()
+                    .id("pair-add-to-mesh")
+                    .role(gpui::Role::Switch)
+                    .aria_toggled(a11y_toggled(on))
+                    .aria_label("Add it to your mesh")
+                    .w_full()
+                    .items_center()
+                    .switch_row_press(
+                        switch_row_wash(p.foreground),
+                        false,
+                        bind_press(cx, move |this: &mut Self, _window, cx| {
+                            this.add_to_mesh = !on;
+                            cx.notify();
+                        }),
+                    )
+                    .child(self.label("Add it to your mesh"))
+                    .child(div().flex_1())
+                    .child(modal_switch(&p, on, false)),
+            )
+            .child(self.muted(
+                "It reaches your other computers, and they reach it. Agent access starts on for a new computer.",
+            ))
+            .into_any_element()
     }
 
     fn both_ways_control(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1111,6 +1159,7 @@ impl GpuiConnectDeviceWindow {
             .child(own_code)
             .child(self.or_divider())
             .child(paste)
+            .child(self.mesh_control(cx))
             .child(self.both_ways_control(cx))
             .child(
                 self.muted(
@@ -1221,6 +1270,7 @@ impl GpuiConnectDeviceWindow {
             )
             .child(self.numbered_step(3, "Paste the code it prints:"))
             .child(paste)
+            .child(self.mesh_control(cx))
             .child(self.both_ways_control(cx))
             .child(self.numbered_step(
                 4,
@@ -1408,6 +1458,7 @@ impl GpuiConnectDeviceWindow {
                 ]))
                 .child(self.muted(format!("Connect both ways lets {name} open this computer’s chats and terminals. Approvals still apply. It won’t change existing Agent access settings.")).text_size(px(12.5)))
                 .when(self.code.is_none() && !self.own_code_needs_ssh(), |v| v.child(self.muted("This computer needs its own pairing code to connect back. Check owner permissions if it doesn’t appear.")))
+                .when(self.start_mesh, |v| v.child(self.muted(format!("{name} isn’t in your mesh yet. Add it in Settings › Devices once it’s connected."))))
                 // The one ask to manage that computer, where its terminal let this one in
                 // (CDXC:Security 2026-11-17 DECISION at `terminal_may_approve`).
                 .children(manage_words.as_deref().map(|words| match words {

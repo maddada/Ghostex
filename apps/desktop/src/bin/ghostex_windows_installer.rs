@@ -2,6 +2,8 @@
 
 #[path = "../windows_installer_payload.rs"]
 mod windows_installer_payload;
+#[path = "../windows_installer_processes.rs"]
+mod windows_installer_processes;
 
 use std::{
     env,
@@ -185,6 +187,10 @@ fn update_existing_install(
         ))
     })?;
 
+    // Update.exe stops what runs from the install folder, but not an ssh tunnel that works in `current`.
+    let app_folder = install_root.join("current");
+    stop_programs_using(install_root, &app_folder, log);
+
     let mut update_args: Vec<OsString> = vec![
         "apply".into(),
         "--silent".into(),
@@ -206,7 +212,7 @@ fn update_existing_install(
         Command::new(install_root.join("Update.exe")).args(&update_args),
         log,
     )
-    .map_err(|error| error.into_failure(UPDATE_FAILED_TITLE, install_root, log))?;
+    .map_err(|error| error.into_failure(UPDATE_FAILED_TITLE, &app_folder, log))?;
 
     // Velopack's own install keeps one full package, the one `current` came from; older ones only take space.
     if let Ok(entries) = fs::read_dir(&packages) {
@@ -229,7 +235,7 @@ fn install_over_other_files(
     explicitly_silent: bool,
     log: &SetupLog,
 ) -> Result<(), SetupFailure> {
-    stop_programs_running_from(install_root, log);
+    stop_programs_using(install_root, install_root, log);
     let aside = aside_path(install_root);
     rename_with_retries(install_root, &aside).map_err(|error| {
         log.line(&format!(
@@ -311,12 +317,8 @@ enum ChildFailure {
 }
 
 impl ChildFailure {
-    fn into_failure(
-        self,
-        title: &'static str,
-        install_root: &Path,
-        log: &SetupLog,
-    ) -> SetupFailure {
+    /// `replaced` is the folder the child was replacing.
+    fn into_failure(self, title: &'static str, replaced: &Path, log: &SetupLog) -> SetupFailure {
         let error_line = match self {
             Self::NotStarted(error) => {
                 return SetupFailure {
@@ -329,7 +331,7 @@ impl ChildFailure {
             Self::Exited { error_line } => error_line.unwrap_or_default(),
         };
         if is_files_in_use_error(&error_line) {
-            return files_in_use_failure(title, install_root, log);
+            return files_in_use_failure(title, replaced, log);
         }
         if error_line.contains("disk space") {
             return SetupFailure {
@@ -361,12 +363,26 @@ fn is_files_in_use_error(error_line: &str) -> bool {
     .any(|message| error_line.contains(message))
 }
 
-fn files_in_use_failure(title: &'static str, install_root: &Path, log: &SetupLog) -> SetupFailure {
+fn files_in_use_failure(title: &'static str, folder: &Path, log: &SetupLog) -> SetupFailure {
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+    let mut names = Vec::new();
+    #[cfg(target_os = "windows")]
+    for program in windows_installer_processes::programs_holding(folder) {
+        log.line(&format!(
+            "{} ({}) is using files in {}",
+            program.executable.as_deref().unwrap_or(&program.name),
+            program.pid,
+            folder.display()
+        ));
+        if !names.contains(&program.name) {
+            names.push(program.name);
+        }
+    }
     SetupFailure {
         title,
         body: format!(
-            "Another program is using files in {}. Close it or restart Windows, then run Setup again (details in {}).",
-            install_root.display(),
+            "{} (details in {}).",
+            windows_installer_processes::in_use_text(&names, folder),
             log.path.display()
         ),
     }
@@ -559,48 +575,14 @@ fn remove_dir_all_with_retries(directory: &Path) -> io::Result<()> {
     }
 }
 
-/// Stops every program started from the install folder (the app, gxserver, wmx and their helpers), as Velopack's Setup and Update.exe do before they replace it.
-#[cfg(target_os = "windows")]
-fn stop_programs_running_from(install_root: &Path, log: &SetupLog) {
-    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-
-    let Ok(mut system) = System::new() else {
-        return;
-    };
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
-    );
-    let root = comparable_path(install_root);
-    let own_pid = std::process::id();
-    for (pid, process) in system.processes() {
-        if pid.as_u32() == own_pid {
-            continue;
-        }
-        let Some(executable) = process.exe() else {
-            continue;
-        };
-        let executable = comparable_path(executable);
-        if executable.starts_with(&root) && executable[root.len()..].starts_with('\\') {
-            let stopped = process.kill();
-            log.line(&format!(
-                "Stopping {executable} ({pid}): {}",
-                if stopped { "stopped" } else { "failed" }
-            ));
-        }
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn stop_programs_running_from(_install_root: &Path, _log: &SetupLog) {}
-
-/// A lowercase path without the `\\?\` prefix or a trailing separator, for prefix checks.
-#[cfg(target_os = "windows")]
-fn comparable_path(path: &Path) -> String {
-    let path = path.to_string_lossy().replace('/', "\\");
-    let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
-    path.trim_end_matches('\\').to_lowercase()
+/// Ends the programs that keep Setup from replacing `replaced` (windows_installer_processes.rs).
+fn stop_programs_using(install_root: &Path, replaced: &Path, log: &SetupLog) {
+    #[cfg(target_os = "windows")]
+    windows_installer_processes::stop_programs_using(install_root, replaced, &|line| {
+        log.line(line);
+    });
+    #[cfg(not(target_os = "windows"))]
+    let _ = (install_root, replaced, log);
 }
 
 fn requested_install_root(arguments: &[OsString]) -> Result<PathBuf, String> {

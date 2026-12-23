@@ -1,0 +1,74 @@
+# The mesh: add a computer once and it reaches all the others
+
+Read this before changing `packages/pair-route/src/mesh.rs`, `server/src/connected_computers/mesh/` or the "Your computers" list on the Devices page (`apps/desktop/src/app/native_sidebar/device_checks/mesh*.rs`). It builds on the approved pairs of PR #1949: same listener, same TLS 1.3 link, same allowlist of agent calls.
+
+## What it is
+
+A set of small signed records, one per click: start a mesh, add a computer, remove one, turn a switch on or off, choose the hub. Records have no order. Every copy keeps every addition and removal and works out the same answer from them: who is in, whose Agent access is on, which one is the hub.
+
+A computer's place in the mesh (`MemberId`) is a hash of everything about it: server id, name, Tailscale address, the link certificate it made for this approval, and the public key of its own Ghostex app. So no record can change another computer's key or certificate, and a computer that is let in again gets a new place. Every two computers have a link of their own, which both work out from the records (`Mesh::link`). Nothing is approved or sent per pair.
+
+## Who decides
+
+- **A record counts** when the app key of a computer in the mesh signed it. gxserver holds no such key, so a program that takes over one gxserver can't add a computer.
+- **The app trusts gxserver with nothing** (`device_checks/mesh.rs`, `owner_security/mesh_sign.rs`). It opens and checks the records itself, draws only those, writes the record for the user's click and signs it. gxserver adds how each computer is doing (online, direct or through the hub). The app keeps with its keys which mesh is the user's, so one it didn't start is not changed until the user has looked at its computers and chosen **Yes, use this mesh**, and which computers they added while those were away.
+- **Joining** also needs the owner session on the computer that joins, and the nonce of that approval.
+
+## Taking a computer out
+
+- Additions and removals are never dropped, and a removal counts for good, from anyone who was ever let in, whatever happens to its signer later. Don't "tidy" either: dropping what a removed computer's additions had signed brought other removed computers back (second review, 2026-12-22).
+- What the removed computer added goes with it, except the computers the removal names. An on it signed stops counting; an off stays. The app names the ones the user could see, and the question before the click says which computers stay. Anything it added unseen goes with it.
+- The switches it had turned on stay as the user saw them: the remover signs them again. A computer that leaves by itself can't do that, since its own signature stops counting, so those switches go off.
+- The removed computer gets the signed removals, nothing else, and drops its key. One that never knew the remover can't check that signature: it then shows the others as offline until it is added again or leaves.
+- Its older approved links are taken away too (`pairs::forget_pairs`), and its agents stay refused on every link until the owner of a computer allows them again there. Adding it to the mesh again, on any computer in it, is also the owner's word: once its Agent access is switched on, that lifts the refusal on every computer.
+- **Only a click made knowing of the removal lifts it.** Records have no order, so an addition that arrives late, from a computer that hadn't heard of the removal, looks like one made to take it back. So a computer that was removed is off in its new place until an on that stands for every removal of it so far (`Mesh::removals_before`); `Mesh::add` with access on signs that on as well. The late addition puts it back in the list, switched off. Two removals by different computers need an on that knew both. The one case that needs no such on is when whoever added it signed all of its removals.
+- A computer that leaves, or is removed, keeps the records without its key (`Saved::left`). When a computer that is behind lets it in again, it still knows who was removed and what was off.
+- Joining a **different** mesh is a decision of its own: the switches there speak for the computers in it, whatever happened in the earlier mesh.
+
+## Agent access
+
+One switch per computer. Agents pass between two computers only while both are on, and every older veto still counts: Saved computers, server links, an approved pair that is off, a damaged settings or mesh file. Off covers older links to that computer too, in both directions, and stays when one of the two leaves the mesh. A switch nobody touched leaves older links as they were.
+
+- An off counts until an on that names it by its id, so an on signed without knowing about it can't undo it. The id hangs on a random number, so nobody can name an off before it was made.
+- A computer that turned itself off can only be turned on there.
+- `NEW_MEMBER_ACCESS_ON` in `mesh.rs` is what a new computer starts with (on; the dialog that adds it shows the switch). Connecting a computer with "Add it to your mesh" shows no switch, so one that was removed or shut off before comes back with it off.
+
+The calls that may cross an approved or mesh link are a short list (`pairs::allowed`): listing (`readPresentationSnapshot` is what `ghostex sessions --computer` reads), reading, messaging and starting chats. Terminals, stopping a chat and answering its prompts are not on it, and the relay answers those with `notOverMesh`. Adding one is a security change. The session list goes out without the user's notes on chats and without a token in a git address (`link_reply.rs`).
+
+A call goes over one link, once. The hub is only tried when the direct connection never opened; a call that may have arrived is never sent again.
+
+## How it spreads
+
+Each computer asks every other one each minute, and at once after a change (`mesh/sync.rs`). They compare versions first and send the records only when they differ. This runs while Agent access is off, so removals and off switches always get through. When two can't connect directly, the hub passes the encrypted bytes on; it can't read them.
+
+## Offline
+
+- Computers that connect directly carry on while the hub, or any other computer, is off.
+- After a start, after more than 15 seconds of sleep and after joining, a computer asks the others for the newest records before it lets agents through (`State::checked_lately`; a missed beat in `mesh/sync.rs` is how it notices sleep). Agents coming in over older links from computers whose Agent access is on wait for that too. Held messages and coordinator calls going out over a saved connection don't. One that reaches nobody goes by its own copy once it has asked.
+- A computer that is away when another is removed cuts it off when it next hears from any computer that knows. Until then it still trusts the removed one. The removed computer's row names who hasn't heard.
+- When the hub is off, the list offers "Use this one". It never moves by itself.
+
+## What one bad computer can do
+
+A computer in the mesh can add others, remove others (everything fails shut) and turn access on for one that didn't turn itself off. Adding a computer again with access on also lifts what was off on its older links. It can't change another computer's key, keep itself from being removed, take a removal back, or keep anything it added unseen once it is out. With more than 32 computers no agent passes until some are removed, and two computers that claim to be the same one are both refused.
+
+It can fill the history (`MAX_ADDS`, `MAX_REMOVALS`). The mesh is then `full`: every computer is off on every copy, on older links too, and the user starts again on each. That is as much harm as removing everyone, which it could do anyway. Normal use never gets there: after 128 additions Ghostex adds no more computers to that mesh, and what is in it keeps working.
+
+A record has to be written exactly as `Record::body` writes it and holds a limited number of ids, so everything a copy can hold fits in one message and a removal always gets through (`everything_a_copy_can_hold_fits_in_one_message`). That also means a kind of record can never gain a field: older copies would refuse it and never hear of a removal. New data needs a new kind of record, and removals stay as they are.
+
+When it had many made-up computers turn a real one off, those offs stay after it is removed: that computer is then removed and added again to turn it on.
+
+## Checking it
+
+- `cargo test --lib` in `packages/pair-route` (the rules, with an attack for each one above), `cargo test --lib mesh` in `server/`, `cargo test --bin ghostex-gpui device_checks::mesh` in `apps/desktop/`.
+- `python3 server/tests/private_mesh.py <lib test executable>` runs four private gxservers over real links on this computer's Tailscale address: joining, the hub, sleep, removal, rejoining.
+
+## Limits to keep in mind
+
+- On Windows and Linux a program of the same user can read the app's key (GitHub #495). A gxserver that is taken over on a computer while it is being added can give its own key as that computer's; removing the computer takes away its place and the ons that key signed. Computers it added that the user could see stay unless they are removed too, and its removals and offs still count, so look through the list after such a removal.
+- "Start again" on a damaged mesh file, or deleting the file, also forgets the blocks it held.
+- Going back to a Ghostex without the mesh drops its vetoes on older links.
+- A computer that was removed keeps the names and Tailscale addresses it knew (`Saved::left`), with no key that opens anything.
+- A late addition from a computer that was behind puts a removed computer back in the list, switched off, and it is a member again: whoever holds its app can sign changes from it, also an on for itself. That takes a real add of it on the computer that was behind. Removing it again ends it. Records have no order, so the copies can't tell its place from a wanted one without shutting out computers it rightly added.
+- A computer whose switch nobody touched turns off when it is added again after somebody else removed an earlier place of it, or when another entry of it is removed. Its older links then stay shut until it is turned on.
+- A changed Tailscale address needs the computer to be added again.

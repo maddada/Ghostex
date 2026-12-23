@@ -235,7 +235,32 @@ pub(super) fn measure_rows(
                 );
             }
             if row["modelMenuFlyout"].is_object() {
-                return Ok(super::model_menu::flyout_height(&row["modelMenuFlyout"]));
+                let size = px(crate::app::window::native_modal_kit::SIDE_LIST_NOTE_TEXT * scale);
+                let lines = |text: &str, room: f32| {
+                    let run = TextRun {
+                        len: text.len(),
+                        font: font.clone(),
+                        ..Default::default()
+                    };
+                    text_system
+                        .shape_text(
+                            text.to_owned().into(),
+                            size,
+                            &[run],
+                            Some(px(room * scale)),
+                            None,
+                        )
+                        .map_or(1, |lines| {
+                            lines
+                                .iter()
+                                .map(|line| line.wrap_boundaries().len() + 1)
+                                .sum()
+                        })
+                };
+                return Ok(super::model_menu::flyout_height(
+                    &row["modelMenuFlyout"],
+                    &lines,
+                ));
             }
             if row["separator"] == true {
                 return Ok(m.separator);

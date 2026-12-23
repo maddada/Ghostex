@@ -17,7 +17,8 @@ use super::icon;
 use super::row::{CONTROL_HEIGHT, settings_icon};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::window::native_modal_kit::{
-    MODAL_RADIUS_CONTROL, SideListPlace, capture_child_bounds, hsla, side_list_place,
+    MODAL_RADIUS_CONTROL, SideListPlace, capture_child_bounds, hsla, side_list_choice_spoken,
+    side_list_choice_words, side_list_divider, side_list_intro, side_list_place,
 };
 use ghostex_gx_chat_core::menus::picker::model_menu::MODEL_MENU_FAVORITES_TAB;
 use gpui::prelude::FluentBuilder as _;
@@ -99,6 +100,11 @@ struct OpenPicker {
     /// The Fetch latest models read in flight, by its number ([`NEXT_REFRESH`]), so a read started
     /// on an earlier card that answers late leaves this card's spinner alone.
     refreshing: Option<u64>,
+    /// Why the last Fetch latest models read brought no list, shown above the rows until the next
+    /// read or another tab.
+    fetch_error: Option<String>,
+    /// The tab gxserver was last told is open ([`ModelPickerField::tell_opened`]).
+    told_tab: Option<String>,
     _search_subscription: Subscription,
 }
 
@@ -196,6 +202,19 @@ fn offers_effort(row: &Value, effort: &str) -> bool {
         .is_some_and(|efforts| efforts.iter().any(|entry| entry["value"] == effort))
 }
 
+/// Why a Fetch latest models read of `agent` brought no list: the call's own error, or its CLI not
+/// answering (`answered: false`).
+fn fetch_failure(result: &Result<Value, String>, agent: &str) -> Option<String> {
+    match result {
+        Err(error) => Some(error.clone()),
+        Ok(answer) if answer["answered"] == false => Some(ghostex_i18n::tr_args(
+            "{agent} didn't send its model list. Check that it is installed and signed in, then try again.",
+            &[("agent", agent)],
+        )),
+        Ok(_) => None,
+    }
+}
+
 impl ModelPickerField {
     pub(crate) fn new(store: Entity<SettingsStore>, config: ModelPickerConfig) -> Self {
         Self {
@@ -274,6 +293,8 @@ impl ModelPickerField {
             scroll: ScrollHandle::new(),
             flyout_frame: Rc::new(Cell::new(None)),
             refreshing: None,
+            fetch_error: None,
+            told_tab: None,
             _search_subscription: subscription,
         });
         self.refresh(cx);
@@ -341,7 +362,10 @@ impl ModelPickerField {
                         return;
                     }
                     match result {
-                        Ok(answer) if answer["menu"].is_object() => page.apply_menu(&answer),
+                        Ok(answer) if answer["menu"].is_object() => {
+                            page.apply_menu(&answer);
+                            page.tell_opened(cx);
+                        }
                         Ok(_) => {
                             page.open = None;
                             cx.emit(ModelPickerEvent::Failed(
@@ -362,7 +386,9 @@ impl ModelPickerField {
 
     /// Fetch latest models: reads `agent`'s list from its CLI again (`/api/refreshAgentModelLineup`,
     /// the chat picker's `modelMenuRefresh`), then asks for the menu again; the open tab, the search
-    /// text and the highlighted row stay as they are.
+    /// text and the highlighted row stay as they are. A read that failed says why in the card and
+    /// keeps the list it had: asking for the menu again would close the card on a computer that is
+    /// not connected.
     fn fetch_latest(&mut self, agent: String, cx: &mut Context<Self>) {
         let Some(picker) = self.open.as_mut() else {
             return;
@@ -372,6 +398,15 @@ impl ModelPickerField {
         }
         let request = NEXT_REFRESH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         picker.refreshing = Some(request);
+        picker.fetch_error = None;
+        let name = picker.menu["tabs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|tab| tab["id"] == agent.as_str())
+            .and_then(|tab| tab["name"].as_str())
+            .unwrap_or(&agent)
+            .to_owned();
         cx.notify();
         let this = cx.weak_entity();
         store_machine_gxserver_rpc(
@@ -380,7 +415,7 @@ impl ModelPickerField {
             "/api/refreshAgentModelLineup",
             json!({ "agent": agent }),
             FETCH_TIMEOUT,
-            move |_, cx| {
+            move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     let Some(picker) = page.open.as_mut() else {
                         return;
@@ -389,8 +424,56 @@ impl ModelPickerField {
                         return;
                     }
                     picker.refreshing = None;
-                    page.refresh(cx);
+                    picker.fetch_error = fetch_failure(&result, &name);
+                    if picker.fetch_error.is_none() {
+                        page.refresh(cx);
+                    }
                     cx.notify();
+                });
+            },
+            cx,
+        );
+    }
+
+    /// The card opened on a tab, or moved to another: that agent's list is read again in the
+    /// background (`/api/agentModelPickerOpened`, which keeps a minimum gap; the decision is in
+    /// server/src/agent_model_reads.rs), then the menu is asked for again. The card shows the list
+    /// it has meanwhile, with no spinner. An older gxserver without the endpoint changes nothing.
+    fn tell_opened(&mut self, cx: &mut Context<Self>) {
+        let Some(picker) = self.open.as_mut() else {
+            return;
+        };
+        let Some(tab) = picker.menu["tab"].as_str().map(str::to_owned) else {
+            return;
+        };
+        if picker.told_tab.as_ref() == Some(&tab) {
+            return;
+        }
+        picker.told_tab = Some(tab.clone());
+        if picker.menu["refresh"]["available"] != true {
+            return;
+        }
+        let card = picker.search.entity_id();
+        let this = cx.weak_entity();
+        store_machine_gxserver_rpc(
+            &self.store.clone(),
+            self.machine.as_deref(),
+            "/api/agentModelPickerOpened",
+            json!({ "agent": tab, "wait": true }),
+            FETCH_TIMEOUT,
+            move |result, cx| {
+                // `reading` says a read ran or was shared; without one the rows are already right.
+                if !result.is_ok_and(|answer| answer["reading"] == true) {
+                    return;
+                }
+                let _ = this.update(cx, |page, cx| {
+                    let same = page
+                        .open
+                        .as_ref()
+                        .is_some_and(|picker| picker.search.entity_id() == card);
+                    if same {
+                        page.refresh(cx);
+                    }
                 });
             },
             cx,
@@ -680,6 +763,23 @@ impl ModelPickerField {
                             .children(self.render_refresh(&menu, &tones, true, cx)),
                     )
                 })
+                .children(picker.fetch_error.clone().map(|error| {
+                    div()
+                        .id(SharedString::from(format!(
+                            "{}-fetch-error",
+                            self.config.id
+                        )))
+                        .role(gpui::Role::Alert)
+                        .aria_label(error.clone())
+                        .flex_shrink_0()
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .border_b_1()
+                        .border_color(tones.ink(0.08))
+                        .text_size(px(12.0))
+                        .text_color(hsla(p.destructive))
+                        .child(error)
+                }))
                 .child(self.render_rows(&menu, &tones, light, cx))
                 .child(self.render_traits(&menu, place, &tones, cx))
                 .child(self.render_hints(&menu, &tones));
@@ -857,6 +957,7 @@ impl ModelPickerField {
                             picker.tab = Some(id.clone());
                             picker.legacy_open = false;
                             picker.flyout = None;
+                            picker.fetch_error = None;
                         }
                         page.refresh(cx);
                     }))
@@ -1385,7 +1486,8 @@ impl ModelPickerField {
             .bg(tones.surface)
             .shadow_lg()
             .text_size(px(12.5))
-            .text_color(tones.text);
+            .text_color(tones.text)
+            .children(side_list_intro(setting, tones.muted, 1.0).map(|intro| intro.pt(px(6.0))));
         for (index, choice) in setting["choices"]
             .as_array()
             .into_iter()
@@ -1394,36 +1496,45 @@ impl ModelPickerField {
         {
             let selected = choice["selected"] == true;
             let value = choice["value"].as_str().unwrap_or_default().to_owned();
-            let label = choice["label"].as_str().unwrap_or_default().to_owned();
             let hover = tones.ink(0.05);
             let id = id.clone();
-            list = list.child(
-                div()
-                    .id(("model-picker-choice", index))
-                    .role(gpui::Role::MenuItemRadio)
-                    .aria_label(label.clone())
-                    .h(px(28.0))
-                    .px(px(8.0))
-                    .rounded(px(ITEM_RADIUS))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .cursor_pointer()
-                    .when(selected, |row| row.bg(tones.ink(0.11)))
-                    .when(!selected, |row| row.hover(move |style| style.bg(hover)))
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        page.pick(json!({ "trait": { "id": id, "value": value } }), false, cx)
-                    }))
-                    .child(div().flex_1().min_w_0().truncate().child(label))
-                    .when(selected, |row| {
-                        row.child(
-                            svg()
-                                .path("titlebar/check.svg")
-                                .size(px(13.0))
-                                .text_color(tones.muted),
-                        )
-                    }),
-            );
+            list = list
+                .children(side_list_divider(choice, tones.ink(0.1), 1.0))
+                .child(
+                    div()
+                        .id(("model-picker-choice", index))
+                        .role(gpui::Role::MenuItemRadio)
+                        .aria_label(side_list_choice_spoken(choice))
+                        .min_h(px(28.0))
+                        .when(choice["description"].is_string(), |row| row.py(px(5.0)))
+                        .px(px(8.0))
+                        .rounded(px(ITEM_RADIUS))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .cursor_pointer()
+                        .when(selected, |row| row.bg(tones.ink(0.11)))
+                        .when(!selected, |row| row.hover(move |style| style.bg(hover)))
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            page.pick(json!({ "trait": { "id": id, "value": value } }), false, cx)
+                        }))
+                        .child(side_list_choice_words(
+                            index,
+                            choice,
+                            tones.muted,
+                            tones.ink(0.08),
+                            1.0,
+                        ))
+                        .when(selected, |row| {
+                            row.child(
+                                svg()
+                                    .path("titlebar/check.svg")
+                                    .flex_shrink_0()
+                                    .size(px(13.0))
+                                    .text_color(tones.muted),
+                            )
+                        }),
+                );
         }
         list.into_any_element()
     }

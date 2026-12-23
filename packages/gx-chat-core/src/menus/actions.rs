@@ -54,7 +54,13 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         }],
         ActionKind::OpenAgentSettings => vec![Effect::HostAction {
             action: "openSettingsPage".to_string(),
-            params: Box::new(serde_json::json!({ "page": "agents" })),
+            // `search` names one row to open the page on (the compact card's Settings).
+            params: Box::new(
+                match action.param("search").and_then(serde_json::Value::as_str) {
+                    Some(search) => serde_json::json!({ "page": "agents", "search": search }),
+                    None => serde_json::json!({ "page": "agents" }),
+                },
+            ),
         }],
         ActionKind::SwitchToTerminal => vec![Effect::HostAction {
             action: "switchToTerminal".to_string(),
@@ -253,6 +259,14 @@ fn select_option(state: &mut ChatState, action: &UserAction, context: &ChatConte
         .get("value")
         .and_then(Value::as_str)
         .map(str::to_string);
+    if descriptor_id == "effort"
+        && crate::menus::options::is_orchestrator(state)
+        && value
+            .as_deref()
+            .is_some_and(|level| !crate::menus::orchestrator_effort::orchestrator_may_use(level))
+    {
+        return Vec::new();
+    }
     let options = compute_native_chat_options(state, context);
     let Some(descriptor) = descriptor_for(
         options.catalog.as_ref(),

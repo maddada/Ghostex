@@ -33,6 +33,9 @@ pub struct SidebarView {
     /// out, `active_projects.rs`); `None` while nothing ends that way.
     pub active_projects_until_ms: Option<u64>,
     pub spaces: Vec<SpaceView>,
+    /// The list is a Space's whose tile shows its first project's icon, so its project headers
+    /// draw no icons (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
+    pub hide_project_icons: bool,
     /// The Bots extension is on, so the renderer draws the Hermes button.
     pub bots_enabled: bool,
     /// The list shows the Hermes bots rather than the projects.
@@ -1291,8 +1294,32 @@ pub struct SpaceView {
     /// Work's Spaces): that workspace's id and name. Its hover card names the workspace; `None`
     /// for the window's own Spaces.
     pub joined_workspace: Option<(String, String)>,
-    /// The uploaded logo the tile draws in place of `icon` (gx-protocol `is_space_logo`).
+    /// The picture the tile draws in place of `icon`: the uploaded logo (gx-protocol
+    /// `is_space_logo`), or the first project's icon as a data URL of any image type.
     pub logo: Option<String>,
+    /// The project the tile follows, while its icon is the first project's (`space_project_icon.rs`).
+    pub first_project: Option<SpaceFirstProject>,
+    /// The Space's saved icon fields, which the Space editor opens with.
+    pub saved_icon: SpaceSavedIcon,
+}
+
+/// The first project of a Space whose tile shows that project's icon.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpaceFirstProject {
+    pub group_id: String,
+    /// The group of projects it is in, if any.
+    pub collection_id: Option<String>,
+    pub machine_id: String,
+    /// `None` for a project without an icon: the tile draws the Space's own look.
+    pub icon_data_url: Option<String>,
+}
+
+/// A Space's `icon`, `logo` and `iconSource` as they are stored (gx-protocol `SpaceIconChoice`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpaceSavedIcon {
+    pub icon: String,
+    pub logo: Option<String>,
+    pub icon_source: Option<String>,
 }
 
 /// A collection (a colored folder of projects).

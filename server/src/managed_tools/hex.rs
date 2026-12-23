@@ -77,7 +77,14 @@ pub(crate) enum Found {
 /// Hex's own data folder (`dirs::data_dir()/hex` in Hex's `app_paths.rs`, or
 /// `HEX_APPLICATION_SUPPORT_DIR`), where it writes `local-api.json`.
 pub(crate) fn support_dir(home: &Path) -> PathBuf {
-    support_dir_from(home, |name| std::env::var_os(name))
+    // `XDG_DATA_HOME` and `APPDATA` name the account's own folders, so for another home (a test
+    // home, an isolated gxserver) they would lead to the account's real Hex ([`openable`]).
+    let own_home = home == ghostex_paths::user_home_dir();
+    support_dir_from(home, |name| {
+        (own_home || name == "HEX_APPLICATION_SUPPORT_DIR")
+            .then(|| std::env::var_os(name))
+            .flatten()
+    })
 }
 
 pub(crate) fn support_dir_from(

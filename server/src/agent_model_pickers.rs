@@ -92,19 +92,78 @@ fn program_name(agent: &str) -> Option<&'static str> {
     }
 }
 
+/// Why a CLI's picker could not be read, for the log (`agent_model_reads.rs`) and for a client that
+/// asked for the read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PickerFailure {
+    NotInstalled,
+    VersionUnreadable,
+    NoScratchFolder,
+    CouldNotStart,
+    /// The CLI ended before its picker opened.
+    Exited,
+    /// Still asking whether to trust the scratch folder when the time ran out.
+    TrustPrompt,
+    SignedOut,
+    /// No input box within [`READ_LIMIT`].
+    TimedOut,
+    /// `/model` was typed and "Select model" never showed.
+    NoSelectModel,
+    /// The picker opened and no row in it could be read.
+    NoRows,
+}
+
+impl PickerFailure {
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            Self::NotInstalled => "notInstalled",
+            Self::VersionUnreadable => "versionUnreadable",
+            Self::NoScratchFolder => "noScratchFolder",
+            Self::CouldNotStart => "couldNotStart",
+            Self::Exited => "exited",
+            Self::TrustPrompt => "trustPrompt",
+            Self::SignedOut => "signedOut",
+            Self::TimedOut => "timedOut",
+            Self::NoSelectModel => "noSelectModel",
+            Self::NoRows => "noRows",
+        }
+    }
+}
+
+/// An installed CLI and its `--version` line.
+pub(crate) struct InstalledCli {
+    program: String,
+    pub(crate) version: String,
+}
+
+pub(crate) fn installed_cli(agent: &str, home: &Path) -> Result<InstalledCli, PickerFailure> {
+    let program = program_name(agent)
+        .and_then(|name| crate::agent_hooks::probing::resolve_probe_command(name, home))
+        .ok_or(PickerFailure::NotInstalled)?;
+    let version = cli_version(&program, home).ok_or(PickerFailure::VersionUnreadable)?;
+    Ok(InstalledCli { program, version })
+}
+
+/// What [`picker_rows`] found.
+pub(crate) struct PickerRead {
+    /// The rows of the installed version, from this read or the cached one.
+    pub(crate) rows: Option<Vec<PickerRow>>,
+    /// Whether the CLI's picker was opened for them, rather than the cached read used.
+    pub(crate) opened: bool,
+    /// Why the picker could not be read; `rows` may still hold the cached read of this version.
+    pub(crate) failure: Option<PickerFailure>,
+}
+
 /// The agent's picker rows for the installed CLI version: the cached read when the version is the
 /// one it was read on, else a fresh read (cached on success). `fresh` reads the picker again even
-/// when the cached read is of this version (the model picker's Fetch latest models), keeping the
-/// cached read when the new one fails. `None` while the CLI is missing, signed out, or its picker
-/// could not be read.
+/// when the cached read is of this version (the model picker opening, or its Fetch latest models),
+/// keeping the cached read when the new one fails.
 pub(crate) fn picker_rows(
     agent: &str,
-    home: &Path,
+    cli: &InstalledCli,
     cache_dir: &Path,
     fresh: bool,
-) -> Option<Vec<PickerRow>> {
-    let program = crate::agent_hooks::probing::resolve_probe_command(program_name(agent)?, home)?;
-    let version = cli_version(&program, home)?;
+) -> PickerRead {
     let cache_path = cache_dir.join("agent-model-pickers.json");
     let mut cache: BTreeMap<String, Value> = std::fs::read_to_string(&cache_path)
         .ok()
@@ -112,7 +171,7 @@ pub(crate) fn picker_rows(
         .unwrap_or_default();
     let cached: Option<Vec<PickerRow>> = cache
         .get(agent)
-        .filter(|saved| saved.get("version").and_then(Value::as_str) == Some(version.as_str()))
+        .filter(|saved| saved.get("version").and_then(Value::as_str) == Some(cli.version.as_str()))
         .map(|saved| {
             saved
                 .get("rows")
@@ -124,18 +183,30 @@ pub(crate) fn picker_rows(
         })
         .filter(|rows| !rows.is_empty());
     if !fresh && cached.is_some() {
-        return cached;
+        return PickerRead {
+            rows: cached,
+            opened: false,
+            failure: None,
+        };
     }
     let scratch = cache_dir.join("model-picker-scratch");
-    std::fs::create_dir_all(&scratch).ok()?;
-    let read = read_picker(agent, &program, &scratch);
-    let Some(rows) = read.filter(|rows| !rows.is_empty()) else {
-        return cached;
+    let read = std::fs::create_dir_all(&scratch)
+        .map_err(|_| PickerFailure::NoScratchFolder)
+        .and_then(|()| read_picker(agent, &cli.program, &scratch));
+    let rows = match read {
+        Ok(rows) => rows,
+        Err(failure) => {
+            return PickerRead {
+                rows: cached,
+                opened: true,
+                failure: Some(failure),
+            }
+        }
     };
     cache.insert(
         agent.to_string(),
         json!({
-            "version": version,
+            "version": cli.version,
             "readAt": chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
             "rows": rows.iter().map(PickerRow::to_json).collect::<Vec<_>>(),
         }),
@@ -146,7 +217,11 @@ pub(crate) fn picker_rows(
             let _ = std::fs::rename(&staged, &cache_path);
         }
     }
-    Some(rows)
+    PickerRead {
+        rows: Some(rows),
+        opened: true,
+        failure: None,
+    }
 }
 
 /// The CLI's `--version` line, which keys the cached read.
@@ -180,10 +255,14 @@ fn cli_version(program: &str, home: &Path) -> Option<String> {
     Some(line.to_string())
 }
 
-fn read_picker(agent: &str, program: &str, scratch: &Path) -> Option<Vec<PickerRow>> {
+fn read_picker(
+    agent: &str,
+    program: &str,
+    scratch: &Path,
+) -> Result<Vec<PickerRow>, PickerFailure> {
     match agent {
         "claude" => read_claude(program, scratch),
-        _ => None,
+        _ => Err(PickerFailure::NotInstalled),
     }
 }
 
@@ -337,14 +416,21 @@ fn split_columns(rest: &str) -> (String, Option<String>) {
 // ones, and an effort line under the list for the focused row.
 // ---------------------------------------------------------------------------
 
-/// Waits until Claude Code in `cli` takes input, trusting its scratch folder on the way. `None`
-/// when it is signed out or does not get there in time.
-pub(crate) fn wait_for_claude_prompt(cli: &Hidden) -> Option<()> {
+/// Waits until Claude Code in `cli` takes input, trusting its scratch folder on the way. `Err`
+/// says what it was stuck on: signed out, ended, or not there in time.
+pub(crate) fn wait_for_claude_prompt(cli: &Hidden) -> Result<(), PickerFailure> {
     loop {
-        if cli.out_of_time() {
-            return None;
-        }
         let text = cli.text();
+        if cli.exited() {
+            return Err(PickerFailure::Exited);
+        }
+        if cli.out_of_time() {
+            return Err(if text.contains("trust this folder") {
+                PickerFailure::TrustPrompt
+            } else {
+                PickerFailure::TimedOut
+            });
+        }
         if text.contains("Yes, I trust this folder") {
             // "No, exit" is focused first, and a key sent before the prompt listens is lost, so
             // Enter waits until the focus is on "Yes".
@@ -363,30 +449,32 @@ pub(crate) fn wait_for_claude_prompt(cli: &Hidden) -> Option<()> {
         if text.contains("Select login method")
             || (text.contains("/login") && text.contains("Not logged in"))
         {
-            return None;
+            return Err(PickerFailure::SignedOut);
         }
         if text.contains("Claude Code v") && !text.contains("trust this folder") {
             break;
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    Some(())
+    Ok(())
 }
 
-fn read_claude(program: &str, scratch: &Path) -> Option<Vec<PickerRow>> {
+fn read_claude(program: &str, scratch: &Path) -> Result<Vec<PickerRow>, PickerFailure> {
     let cli = Hidden::spawn(
         program,
         &["--settings", r#"{"disableAllHooks":true}"#],
         scratch,
         &[],
-    )?;
+    )
+    .ok_or(PickerFailure::CouldNotStart)?;
     wait_for_claude_prompt(&cli)?;
     std::thread::sleep(Duration::from_millis(2000));
     cli.press(b"/model", 700);
     cli.press(ENTER, 300);
     cli.wait_for(Duration::from_secs(10), |text| {
         text.contains("Select model")
-    })?;
+    })
+    .ok_or(PickerFailure::NoSelectModel)?;
     let focused = |cli: &Hidden| -> String {
         after(&cli.text(), "Select model")
             .lines()
@@ -434,7 +522,10 @@ fn read_claude(program: &str, scratch: &Path) -> Option<Vec<PickerRow>> {
     cli.press(ESCAPE, 300);
     cli.press(ESCAPE, 300);
     let rows = parse_claude_picker(after(&text, "Select model"), &no_effort);
-    (!rows.is_empty()).then_some(rows)
+    if rows.is_empty() {
+        return Err(PickerFailure::NoRows);
+    }
+    Ok(rows)
 }
 
 /// `  6.  Fable 5.1   Most capable …` (focused rows start with `❯`): number, label, description.

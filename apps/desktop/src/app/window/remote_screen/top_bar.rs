@@ -181,7 +181,11 @@ struct MenuRow {
 /// words, apps/desktop/src/app/window/settings_modal/tabs/remote/remote_screen.rs).
 const QUALITIES: [(&str, &str, &str); 3] = [
     ("sharp", "Sharp", "Readable text, up to 15 frames a second"),
-    ("balanced", "Balanced", "Up to 30 frames a second"),
+    (
+        "balanced",
+        "Balanced",
+        "Up to 60 frames a second, 30 on a slow connection",
+    ),
     (
         "smooth",
         "Smooth",

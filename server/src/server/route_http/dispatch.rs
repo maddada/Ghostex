@@ -83,7 +83,7 @@ async fn route_http_unboxed(
 
     use crate::visual_pages::computer;
     if path.starts_with(computer::PREFIX) {
-        return computer::relay(&state, method, &parts.uri, body).await;
+        return computer::relay(&state, method, &parts.uri, &parts.headers, body).await;
     }
 
     let (path, linked_port) = if let Some(rest) = path.strip_prefix(computer::PEER) {
@@ -537,12 +537,14 @@ async fn route_http_unboxed(
     // Chief's own token is the head for this request (chief/head.rs).
     // A door session (the app's, for pairing codes and approvals) only on the door's routes
     // (review M2 in security/policy.rs); everywhere else it is no token at all.
-    // On `/api/approvedComputerPair`, a bare door session is rejected (401); the desktop app
+    // On `/api/approvedComputerPair` and `/api/computerMesh`, a bare door session is rejected (401); the desktop app
     // sends both the full server auth token and its enrolled owner session header
     // (`OWNER_SESSION_HEADER`), proving both full server access and owner key sign-in.
     let main_token_ok = is_authorized_headers(&parts.headers, &state.auth_token);
-    let pair_full_owner = (endpoint.path == crate::connected_computers::pairs::ENDPOINT
-        && main_token_ok)
+    let pair_full_owner = (matches!(
+        endpoint.path.as_str(),
+        crate::connected_computers::pairs::ENDPOINT | crate::connected_computers::mesh::ENDPOINT
+    ) && main_token_ok)
         .then(|| {
             let owner_header = parts
                 .headers

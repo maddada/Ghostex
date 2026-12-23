@@ -348,6 +348,19 @@ pub fn agent_session_default_title(agent_name: Option<&str>) -> String {
     }
 }
 
+/// The Custom background command from its saved `customSessionTitleGenerationCommand` value, whole;
+/// `None` when it is empty.
+///
+/// CDXC:SessionTitles 2026-12-22 WHY:
+/// GitHub #2066: each reader cut the command to 240 characters without saying so, so a longer one lost its closing quote (every background job failed with a shell syntax error) or its last flags. Every reader uses this one, which never shortens it: half a command must never run.
+pub fn custom_background_command(saved: Option<&Value>) -> Option<String> {
+    saved
+        .and_then(Value::as_str)
+        .map(js_trim)
+        .filter(|command| !command.is_empty())
+        .map(str::to_string)
+}
+
 /// The two settings the first-prompt title reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TitleGenerationSettings {
@@ -360,7 +373,7 @@ pub struct TitleGenerationSettings {
 impl TitleGenerationSettings {
     /// The two keys of the shared settings document, normalized as `normalizeSettings` does: an
     /// agent outside `SESSION_TITLE_GENERATION_AGENT_OPTIONS` reads as the default `claude`, and the
-    /// custom command is trimmed and cut to 240 characters.
+    /// custom command is read by [`custom_background_command`].
     pub fn from_settings(settings: &Value) -> Self {
         let agent = settings
             .get("sessionTitleGenerationAgent")
@@ -373,11 +386,9 @@ impl TitleGenerationSettings {
             })
             .unwrap_or("claude")
             .to_string();
-        let custom_command = settings
-            .get("customSessionTitleGenerationCommand")
-            .and_then(Value::as_str)
-            .map(|command| js_trim(command).chars().take(240).collect())
-            .unwrap_or_default();
+        let custom_command =
+            custom_background_command(settings.get("customSessionTitleGenerationCommand"))
+                .unwrap_or_default();
         Self {
             agent,
             custom_command,

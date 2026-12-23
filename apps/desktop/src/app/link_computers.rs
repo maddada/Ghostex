@@ -147,7 +147,7 @@ pub(crate) async fn code_of(
 /// The ask stopped here because that computer hasn't let this app manage it yet
 /// (`owner_security::owner_refusal`): only its sentence that says where to approve, since the
 /// next one speaks of showing pairing codes.
-fn approval_first(message: &str) -> Option<String> {
+pub(crate) fn approval_first(message: &str) -> Option<String> {
     let (ask, _) = message.split_once(" Then you can show ")?;
     message
         .contains("approve \"")

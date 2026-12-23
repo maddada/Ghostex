@@ -80,6 +80,10 @@ pub(super) fn compare_views(
     );
     top("spaces", incremental.spaces == scratch.spaces);
     top(
+        "hideProjectIcons",
+        incremental.hide_project_icons == scratch.hide_project_icons,
+    );
+    top(
         "botsMode",
         incremental.bots_enabled == scratch.bots_enabled
             && incremental.bots_mode == scratch.bots_mode

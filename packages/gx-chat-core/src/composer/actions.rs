@@ -7,7 +7,6 @@
 use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
-use crate::composer::layout::ComposerWheel;
 use crate::composer::links::{classify_link_href, file_position_from_href, LinkTarget};
 use crate::composer::queue::{is_queue_row_busy, move_queue_row};
 use crate::composer::reference_pills::{composer_references, ReferenceKind};
@@ -43,7 +42,6 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         return Vec::new();
     }
     match action.kind {
-        ActionKind::ComposerScroll | ActionKind::ComposerExpand => scroll(state, action, context),
         ActionKind::CompleteComposerCommand => complete_command(state),
         ActionKind::ComposerSelection => {
             let text = text_param(action);
@@ -338,6 +336,14 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             crate::composer::compact_prompt::hold(state);
             Vec::new()
         }
+        ActionKind::CompactPromptHover => {
+            crate::composer::compact_prompt::hover(
+                state,
+                context,
+                action.param("over").and_then(Value::as_bool) == Some(true),
+            );
+            Vec::new()
+        }
         ActionKind::ClearKeep => crate::composer::clear_arm::keep(state),
         ActionKind::Send | ActionKind::Queue | ActionKind::Compact => {
             // A Send or Compact while the card is open is the user's pick, kept app-wide for the
@@ -391,40 +397,6 @@ fn draft_version(action: &UserAction) -> Option<crate::composer::queue::DraftVer
     action
         .param("draftVersion")
         .and_then(|value| serde_json::from_value(value.clone()).ok())
-}
-
-/// The wheel and the editor's own expand, which are the only two actions handled before the error
-/// bar is cleared.
-///
-/// **To fold into family f.** The TypeScript refuses both while the subagent viewer is open,
-/// because a wheel over a modal transcript is not a composer gesture; `ExtrasState` does not carry
-/// that flag yet.
-fn scroll(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
-    // The subagent transcript is modal: a wheel over it is not a composer gesture
-    // (`native-host.ts`, the first thing `action` checked).
-    if crate::extras::subagent::is_open(&state.extras.subagent) {
-        return Vec::new();
-    }
-    let now = context.now_ms;
-    let collapse = &mut state.composer.collapse;
-    if action.kind == ActionKind::ComposerExpand {
-        collapse.expand(now, action.param("editor") == Some(&Value::Bool(true)));
-        return Vec::new();
-    }
-    collapse.wheel(&ComposerWheel {
-        now_ms: now,
-        delta_px: action
-            .param("delta")
-            .and_then(Value::as_f64)
-            .unwrap_or_default(),
-        distance_to_end_px: action
-            .param("distanceToEnd")
-            .and_then(Value::as_f64)
-            .unwrap_or_default(),
-        can_scroll: action.param("canScroll") == Some(&Value::Bool(true)),
-        eligible: action.param("eligible") == Some(&Value::Bool(true)),
-    });
-    Vec::new()
 }
 
 fn complete_command(state: &mut ChatState) -> Vec<Effect> {

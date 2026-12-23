@@ -1,5 +1,6 @@
 //! Separate, seekable recordings and inline audio on Live pages.
 
+mod carry;
 mod convert;
 mod embed;
 mod fetch;
@@ -11,6 +12,7 @@ pub(super) mod scan;
 mod separate;
 mod tile;
 
+pub(crate) use carry::{carry_videos, read_chunk};
 pub(crate) use embed::{embed_media, MediaReport};
 pub(crate) use files::{is_video_route, serve_video};
 

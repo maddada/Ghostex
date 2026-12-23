@@ -262,9 +262,6 @@ pub(super) fn chat_settings() -> ChatSettings {
         answers_wait_for_idle: object
             .get("chatAnswersWaitForIdle")
             .and_then(Value::as_bool),
-        all_orchestrator_efforts: object
-            .get("orchestratorAllEfforts")
-            .and_then(Value::as_bool),
         varied_working_words: object
             .get("chatVariedWorkingWords")
             .and_then(Value::as_bool),
@@ -371,21 +368,14 @@ pub(super) fn chat_settings() -> ChatSettings {
         compact_before_sending_choice: object
             .get(ghostex_gx_chat_core::composer::compact_prompt::CHOICE_SETTING)
             .and_then(Value::as_str)
-            .filter(|choice| matches!(*choice, "compact" | "send"))
+            .filter(|choice| ghostex_gx_chat_core::composer::compact_prompt::is_saved_pick(choice))
             .map(str::to_string),
-        compact_chats_above: (!object.is_empty()).then(|| {
+        compact_before_sending_above: (!object.is_empty()).then(|| {
             object
-                .get("claudeIdleCompactAbove")
-                .and_then(|value| {
-                    value.as_u64().or_else(|| {
-                        value
-                            .as_str()
-                            .and_then(|text| text.trim().parse::<u64>().ok())
-                    })
-                })
-                .unwrap_or(
-                    ghostex_gx_chat_core::composer::compact_prompt::DEFAULT_COMPACT_CHATS_ABOVE,
-                )
+                .get(ghostex_gx_chat_core::composer::compact_prompt::ABOVE_SETTING)
+                .and_then(Value::as_str)
+                .unwrap_or("auto")
+                .to_string()
         }),
         preferred_agent_interface: (!object.is_empty()).then(|| {
             object

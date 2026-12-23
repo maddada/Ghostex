@@ -150,9 +150,9 @@ fn request(
     Err((Some(status), message))
 }
 
-/// Has `machine_id`'s rows among `ids` (full `remote:` ids) say they wait for the password, and the
+/// Has `machine_id`'s rows among `ids` (full `remote:` ids) say they update, and the
 /// watch read that computer's list until they end (password.rs).
-pub(super) fn mark_waiting_for_password(machine_id: &str, ids: &[String]) {
+pub(super) fn mark_updating(machine_id: &str, ids: &[String]) {
     with_remote(|remote| {
         let entry = remote.entry(machine_id.to_string()).or_default();
         entry.running = true;
@@ -162,7 +162,7 @@ pub(super) fn mark_waiting_for_password(machine_id: &str, ids: &[String]) {
                 .is_some_and(|id| ids.iter().any(|wanted| wanted == id))
             {
                 item["state"] = json!("updating");
-                item["progress"] = json!("Waiting for password");
+                item["progress"] = json!("Updating…");
                 item["error"] = Value::Null;
             }
         }

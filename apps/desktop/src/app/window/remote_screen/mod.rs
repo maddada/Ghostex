@@ -1,9 +1,13 @@
 mod caption;
+#[cfg(target_os = "linux")]
+mod decoder;
 mod files_panel;
 #[cfg(target_os = "linux")]
 mod native_sound;
 #[cfg(target_os = "linux")]
 pub(crate) mod native_viewer;
+#[cfg(target_os = "linux")]
+mod picture;
 mod screen_keys;
 mod screen_link;
 pub(crate) mod shared_bar;

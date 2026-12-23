@@ -30,10 +30,10 @@ use std::time::Duration;
 use ghostex_gx_core::protocol::SessionKind;
 use ghostex_gx_core::{
     ProjectKey, SessionKey, TitleGenerationSettings, agent_session_default_title, created_session,
-    default_agent_id_for_icon, first_prompt_title_runtime_settings, is_agentbox_run_location,
-    local_agent_launch_params, open_remote_session_terminal, remote_agent_launch_params,
-    remote_launch_agent_id, replacing_empty_sessions, resolve_sidebar_agent, start_provider_params,
-    with_run_location,
+    created_session_is_native_chat, default_agent_id_for_icon, first_prompt_title_runtime_settings,
+    is_agentbox_run_location, local_agent_launch_params, open_created_remote_session_terminal,
+    remote_agent_launch_params, remote_launch_agent_id, replacing_empty_sessions,
+    resolve_sidebar_agent, start_provider_params, with_run_location,
 };
 use serde_json::{Value, json};
 
@@ -812,7 +812,11 @@ impl GhostexGpuiApp {
                         created_project_id,
                         &session_id,
                         true,
-                        Some(&preferred_interface),
+                        Some(if created_session_is_native_chat(&response) {
+                            "chat"
+                        } else {
+                            &preferred_interface
+                        }),
                         cx,
                     );
                     this.gx_store_finish_draft_move(draft_move, cx);
@@ -1047,10 +1051,10 @@ impl GhostexGpuiApp {
                 if track_untouched {
                     this.gx_store_track_untouched_draft(session.clone());
                 }
-                let payload = open_remote_session_terminal(
+                let payload = open_created_remote_session_terminal(
                     &session.to_sidebar_session_id(),
                     true,
-                    chat.then_some("chat"),
+                    (chat || created_session_is_native_chat(&response)).then_some("chat"),
                 );
                 this.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
                 this.gx_store_finish_draft_move(draft_move, cx);

@@ -128,7 +128,7 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
             command.envs(environment);
         }
         let started_at = Instant::now();
-        let mut child = match command.spawn() {
+        let mut child = match gpui_spawn_remote_process(&mut command) {
             Ok(child) => child,
             Err(_) => continue,
         };

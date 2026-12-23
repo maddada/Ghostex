@@ -43,8 +43,30 @@ pub(crate) fn gpui_remote_tar_executable() -> String {
     }
 }
 
+/// CDXC:PlatformSupport 2026-12-22 WHY:
+/// On Windows a process keeps its working folder open, and Windows renames no folder with something open inside it. Tunnels that inherited `Ghostex\current` from an app started there and then outlived it made Setup fail with "Access is denied" (13.8.0 to 14.0.0, 22 Dec). The launcher starts the app in the user's home (src/bin/ghostex_gpui_cef_bootstrap.rs), but the app can also be started without it, so these processes name that folder themselves.
+/// SEE-ALSO: src/windows_installer_processes.rs (Setup stopping the ones older versions leave).
 pub(crate) fn gpui_remote_background_command(executable: &str) -> Command {
-    gpui_background_command(executable)
+    #[allow(unused_mut)]
+    let mut command = gpui_background_command(executable);
+    #[cfg(windows)]
+    if let Some(folder) = ["USERPROFILE", "SystemRoot"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .map(std::path::PathBuf::from)
+        .find(|folder| folder.is_dir())
+    {
+        command.current_dir(folder);
+    }
+    command
+}
+
+/// Starts an ssh this app owns. Windows does not end a child with its parent, so there it joins the job that ends it with this app however the app ends (`end_with_this_process`); on macOS and Linux the next launch stops leftovers (tunnel_registry.rs).
+pub(crate) fn gpui_spawn_remote_process(command: &mut Command) -> std::io::Result<Child> {
+    let child = command.spawn()?;
+    #[cfg(windows)]
+    ghostex_paths::tailcat_forward::end_with_this_process(&child);
+    Ok(child)
 }
 
 pub(crate) fn gpui_remote_ssh_terminal_environment(
@@ -194,7 +216,7 @@ pub(crate) fn gpui_run_remote_process(
         command.env_clear();
         command.envs(environment);
     }
-    let mut child = match command.spawn() {
+    let mut child = match gpui_spawn_remote_process(&mut command) {
         Ok(child) => child,
         Err(error) => {
             return GpuiRemoteProcessResult {
@@ -317,7 +339,7 @@ fn gpui_run_remote_process_with_stdin_reader(
         command.env_clear();
         command.envs(environment);
     }
-    let mut child = match command.spawn() {
+    let mut child = match gpui_spawn_remote_process(&mut command) {
         Ok(child) => child,
         Err(error) => {
             return GpuiRemoteProcessResult {

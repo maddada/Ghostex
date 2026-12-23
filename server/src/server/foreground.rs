@@ -381,6 +381,7 @@ pub async fn run_gxserver_foreground(
         repository_clone_jobs: RepositoryCloneJobManager::default(),
         session_chat_followers: Arc::new(Mutex::new(HashMap::new())),
         session_chat_option_cache: Arc::new(Mutex::new(HashMap::new())),
+        settings_patch_queue: Default::default(),
         share_manager: Arc::new(crate::sharing::ShareManager::new(
             paths.root_dir.clone(),
             local_port,
@@ -457,6 +458,7 @@ pub async fn run_gxserver_foreground(
     };
     // Restore saved Agent access vetoes before accepting any requests.
     crate::connected_computers::pairs::restore(&state.paths, &state.metadata.server_id);
+    crate::connected_computers::mesh::restore(&state.paths, &state.metadata.server_id);
     let loopback_v6_listener = match bind_loopback_ipv6_twin(address).await {
         Some(Ok(listener)) => Some(listener),
         Some(Err(error)) => {
@@ -480,6 +482,7 @@ pub async fn run_gxserver_foreground(
     let (metadata_cleanup_tx, metadata_cleanup_rx) = tokio::sync::oneshot::channel();
     let http_drain_rx = shutdown_tx.subscribe();
     let loopback_v6_task = loopback_v6_listener.map(|listener| {
+        let listener = send_at_once(listener);
         let mut shutdown_rx = shutdown_tx.subscribe();
         let app = app.clone();
         tokio::spawn(async move {
@@ -494,6 +497,7 @@ pub async fn run_gxserver_foreground(
         })
     });
     let mut serve_task = {
+        let listener = send_at_once(listener);
         let mut shutdown_rx = shutdown_tx.subscribe();
         tokio::spawn(async move {
             axum::serve(
@@ -1018,6 +1022,23 @@ pub async fn run_gxserver_foreground(
         });
     }
     Ok(GxserverForegroundResult { reused: false })
+}
+
+/// Every connection this listener accepts sends each write at once (`TCP_NODELAY`).
+///
+/// CDXC:RemoteScreen 2026-12-22 WHY: without it the system holds the last small piece of a write
+/// back until the viewer confirms the one before, up to 40 ms on Linux. A remote screen carried
+/// through gxserver (`remote_screen/proxy.rs`) then arrived in bunches: measured at 4K and 30
+/// frames a second, 1 frame in 20 came 75 ms after the last one, and 39 ms with this on. Terminals
+/// and chat send small writes over the same listener. The peer listener and the share proxy use it
+/// too.
+pub(crate) fn send_at_once(
+    listener: TcpListener,
+) -> axum::serve::TapIo<TcpListener, fn(&mut tokio::net::TcpStream)> {
+    use axum::serve::ListenerExt;
+    listener.tap_io(|connection| {
+        let _ = connection.set_nodelay(true);
+    })
 }
 
 /// CDXC:ServerDaemon 2026-10-09 WHY:

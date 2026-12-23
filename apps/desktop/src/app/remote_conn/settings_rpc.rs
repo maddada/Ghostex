@@ -42,10 +42,16 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
         "/api/readAgentHookStatus" | "/api/installAgentHooks" | "/api/uninstallAgentHooks" => {
             &["agentIds"]
         }
+        // Fetch latest models in a model picker with that machine picked (fields/model_picker.rs):
+        // that computer reads the agent's list from its own CLI (server/src/agent_model_catalog.rs).
+        "/api/refreshAgentModelLineup" => &["agent"],
         // Settings › Secrets with another computer picked: its 1Password accounts' names and
         // whether each is signed in, never a value (server/src/secret_providers/api.rs). Adding,
         // removing and checking stay on that computer.
         "/api/readSecretProviders" => &[],
+        // A Settings model picker opened for another computer: that computer reads its own agent's
+        // list again (server/src/agent_model_reads.rs).
+        "/api/agentModelPickerOpened" => &["agent", "wait"],
         // Settings › Permissions with another computer picked (server/src/server/machine_settings.rs):
         // a patch of its Permissions keys, which that gxserver checks as every API write.
         "/api/machineSettings" => &["op", "patch"],
@@ -335,6 +341,7 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
                     || (matches!(path, "/api/machineExtensions" | "/api/agentMemory")
                         && key == "on")
                     || (path == "/api/cliproxyHubSetup" && key == "connectHere")
+                    || (path == "/api/agentModelPickerOpened" && key == "wait")
                     || (accounts && ACCOUNT_SWITCHES.contains(&key.as_str()))
                     || (path == "/api/setVoiceAgentKey" && key == "chatgptSignIn")
                     || (path == "/api/setVoiceAgentSettings" && key == "waitForReply")
@@ -525,6 +532,13 @@ mod tests {
                 &json!({ "action": "read", "tool": "node", "fresh": true })
             ),
             Some(json!({ "action": "read", "tool": "node", "fresh": true }))
+        );
+        assert_eq!(
+            settings_remote_params(
+                "/api/refreshAgentModelLineup",
+                &json!({ "agent": "claude", "path": "/tmp" })
+            ),
+            Some(json!({ "agent": "claude" }))
         );
         assert_eq!(
             settings_remote_params("/api/killSession", &json!({ "action": "x" })),

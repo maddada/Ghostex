@@ -67,6 +67,9 @@ const PILL_HEIGHT: f32 = 26.0;
 const PILL_GAP: f32 = 6.0;
 /// The failure card's width, unscaled (narrower when the chat box is).
 const FAILURE_CARD_WIDTH: f32 = 340.0;
+/// The words heard so far, over the pill's line: how many lines at most, and a line's height, unscaled.
+const HEARD_LINES: f32 = 4.0;
+const HEARD_LINE_HEIGHT: f32 = 17.0;
 /// The waveform's bars, unscaled: as tall as the pill's line, thin with a thin gap.
 const WAVE_HEIGHT: f32 = 16.0;
 const WAVE_BAR: f32 = 2.0;
@@ -263,6 +266,26 @@ fn waveform<'a>(levels: impl Iterator<Item = &'a f32>, p: &ChatAppearance) -> gp
                 .rounded_full()
                 .bg(p.foreground.opacity(0.3 + level * 0.55))
         }))
+}
+
+/// The words heard so far, over the pill's line: the last [`HEARD_LINES`] lines, so the newest words
+/// always show.
+///
+/// CDXC:Dictate 2026-12-22 DECISION: User, of another app's dictation: "it shows me the text coming in as I'm talking", asking for Ghostex's to be as good. With Hex the words show here while they are spoken (gxserver's `partialText`), on the phone above its recording pill (`DictationBar.tsx`); the finished text is typed in after Stop as before, because Hex still changes the last words while it listens. The other engines hear only finished recordings, so the pill looks as it did.
+fn heard_words(heard: String, p: &ChatAppearance) -> gpui::Div {
+    let s = p.scale;
+    div()
+        .mx(px(12.0 * s))
+        .mt(px(8.0 * s))
+        .max_h(px(HEARD_LINES * HEARD_LINE_HEIGHT * s))
+        .flex()
+        .flex_col()
+        .justify_end()
+        .overflow_hidden()
+        .text_size(px(12.5 * s))
+        .line_height(px(HEARD_LINE_HEIGHT * s))
+        .text_color(p.foreground)
+        .child(div().flex_shrink_0().w_full().child(heard))
 }
 
 /// Where the pill sits inside the chat box, from the box's and the microphone's last paint.
@@ -792,7 +815,7 @@ impl NativeChatView {
                     }
                     _ => "Transcribing".to_string(),
                 };
-                if recording {
+                let row = if recording {
                     // CDXC:Dictate 2026-11-13 DECISION: The recording pill: ✕ cancel on the left, the clock and the waveform, and "Can't hear you" after 3 seconds of near-silence (Q2919). User (Q2918 "pill"): no ✓ finish in it; the microphone's Stop finishes.
                     let (levels, quiet) = {
                         let dictate = control.dictate.read(cx);
@@ -852,6 +875,18 @@ impl NativeChatView {
                         .whitespace_nowrap()
                         .child(div().text_color(p.foreground).child(label))
                         .child(close(false, cx))
+                };
+                let heard = control.dictate.read(cx).heard().to_string();
+                if heard.is_empty() {
+                    row
+                } else {
+                    div()
+                        .w(card_width())
+                        .flex()
+                        .flex_col()
+                        .rounded(px(PILL_HEIGHT / 2.0 * s))
+                        .child(heard_words(heard, p))
+                        .child(row)
                 }
             }
         };
@@ -1175,7 +1210,7 @@ impl NativeChatView {
     /// Whether the toolbar draws the microphone this frame (`toolbar.rs` `render_toolbar`'s rule);
     /// otherwise its last painted bounds are stale.
     fn dictation_button_shown(&self) -> bool {
-        !self.composer_animation.shown_collapsed() && self.composer_control_available("dictate")
+        self.composer_control_available("dictate")
     }
 
     /// Hands a finished dictation to the chat core (`insertDictation`, `questions/dictation.rs`

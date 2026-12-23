@@ -74,8 +74,6 @@ macro_rules! action_kinds {
 action_kinds! {
     // View state the sub-controllers answer before the main switch.
     RowDetails => "rowDetails",
-    ComposerScroll => "composerScroll",
-    ComposerExpand => "composerExpand",
     ToggleAgentFleet => "toggleAgentFleet",
     ToggleAgentTasks => "toggleAgentTasks",
     ToggleAgentTasksCompleted => "toggleAgentTasksCompleted",
@@ -195,6 +193,7 @@ action_kinds! {
     CompactPromptClose => "compactPromptClose",
     CompactPromptDismiss => "compactPromptDismiss",
     CompactPromptHold => "compactPromptHold",
+    CompactPromptHover => "compactPromptHover",
     ClearKeep => "clearKeep",
     SendKey => "sendKey",
     Interrupt => "interrupt",

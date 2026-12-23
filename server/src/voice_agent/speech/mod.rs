@@ -1,17 +1,21 @@
-//! Dictate's engines: Hex 3 on this computer (`hex`), Superwhisper on Linux (`superwhisper`), the per-computer settings (`settings`,
+//! Dictate's engines: Hex 3 on this computer (`hex`, live in `hex_live`), Superwhisper on Linux (`superwhisper`), the per-computer settings (`settings`,
 //! `dictate`, `languages`), what is left of the retired local engine (`retired`) and their API
 //! (`http`).
 
 pub(super) mod dictate;
 pub(super) mod hex;
+pub(super) mod hex_live;
 mod http;
 pub(super) mod languages;
 pub(super) mod retired;
 pub(super) mod settings;
 pub(super) mod superwhisper;
+pub(crate) mod wav;
 
 #[cfg(test)]
 mod flow_tests;
+#[cfg(test)]
+mod hex_live_tests;
 #[cfg(test)]
 mod hex_tests;
 #[cfg(test)]

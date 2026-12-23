@@ -58,10 +58,14 @@ mod model_switch;
 #[path = "driver_claude_rewind.rs"]
 mod rewind;
 
-/// Whether Background compaction is on (Settings > Extensions > Experimental); Native Codex asks
-/// too, for its own background compaction.
+/// Whether Quick Compact is on (Settings > Extensions > Beta).
 pub(super) fn background_compaction_enabled() -> bool {
     background::enabled()
+}
+
+/// Whether the user turned Quick Compact on themselves, rather than having it by default.
+pub(super) fn background_compaction_saved_on() -> bool {
+    background::saved_on()
 }
 
 struct ClaudeTransport {

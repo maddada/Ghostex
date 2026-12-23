@@ -9,6 +9,11 @@
 //! User, after Gemini 4 Neon was missing from the Antigravity CLI tab: a refresh button at the right end of the picker's search row, "Fetch latest models", that re-fetches the current agent's model list, shows a short spinner and keeps the search text and the selection. Agents whose list is not read from their CLI keep the button, disabled, with a tooltip saying why.
 //! SEE-ALSO: server/src/agent_model_catalog.rs (`refresh_lineup_now`), server/src/agent_model_lineups.rs (`RUNTIME_AGENTS`, which [`FETCHED_PROVIDERS`] mirrors), apps/desktop/src/app/native_chat/option_menu/model_menu/render.rs (the button).
 
+//!
+//! Opening the picker, or another tab in it, asks for a read by itself ([`opened`]): quietly, with
+//! no spinner, since the list it has is already on screen (the decision and the minimum gap are in
+//! server/src/agent_model_reads.rs).
+
 use serde_json::{json, Value};
 
 use crate::action::UserAction;
@@ -68,6 +73,23 @@ pub fn refresh(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     vec![Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::RefreshAgentModelLineup,
+        params: Box::new(json!({ "agent": provider.as_str() })),
+    }]
+}
+
+/// The picker shows the tab `state` now has open: gxserver reads that agent's list again in the
+/// background, unless it just did. The answer is not waited for: a changed list arrives as a
+/// catalog push, and an older gxserver without the endpoint keeps its list.
+pub fn opened(state: &mut ChatState) -> Vec<Effect> {
+    let Some(provider) = crate::menus::picker::projection::open_provider(state) else {
+        return Vec::new();
+    };
+    if !fetched(provider) || state.pickers.model_menu_view.refreshing == Some(provider) {
+        return Vec::new();
+    }
+    vec![Effect::SendRpc {
+        request_id: state.core.allocate_request_id(),
+        method: ChatRpcMethod::AgentModelPickerOpened,
         params: Box::new(json!({ "agent": provider.as_str() })),
     }]
 }

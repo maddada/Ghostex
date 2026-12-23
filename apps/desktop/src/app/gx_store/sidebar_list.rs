@@ -699,6 +699,7 @@ impl GhostexGpuiApp {
             machines: Vec::new(),
             spaces: Vec::new(),
             spaces_enabled: false,
+            hide_project_icons: false,
             bots_enabled: false,
             bots_mode: false,
             autopilot_available: false,

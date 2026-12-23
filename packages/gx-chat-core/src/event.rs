@@ -360,9 +360,6 @@ pub struct ChatSettings {
     /// Global Send preference, independent of form answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_while_working: Option<bool>,
-    /// The Show all effort levels setting (`orchestratorAllEfforts`), the same way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub all_orchestrator_efforts: Option<bool>,
     /// The Varied thinking words setting (`chatVariedWorkingWords`), the same way: off, the
     /// working strip says Thinking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -417,10 +414,10 @@ pub struct ChatSettings {
     /// Whether pressing Enter on a long, cold chat offers to compact first (`offerCompactBeforeSending`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer_compact_before_sending: Option<bool>,
-    /// The "Compact chats above" threshold in tokens (`claudeIdleCompactAbove`).
+    /// The size at which that offer starts (`compactBeforeSendingAbove`): `"auto"` or tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compact_chats_above: Option<u64>,
-    /// The last pick on the compact-before-sending card (`compactBeforeSendingChoice`: `"compact"`
+    pub compact_before_sending_above: Option<String>,
+    /// The last pick on the compact-before-sending card (`compactBeforeSendingChoice`: `"compact-picked"`
     /// or `"send"`), which its countdown runs when nothing is picked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact_before_sending_choice: Option<String>,

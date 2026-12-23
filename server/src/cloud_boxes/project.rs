@@ -124,7 +124,7 @@ impl HomeProject {
 /// `.git/config` and so every snapshot of it. The request now gets the URL without credentials: all
 /// of an http(s) URL's user part (a token can stand there alone), and an ssh:// URL's password,
 /// keeping its user (`git@`). A box reaches a private repository through its own GitHub login.
-pub(super) fn without_credentials(url: &str) -> String {
+pub(crate) fn without_credentials(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         // scp-like `git@github.com:o/r` has no password.
         return url.to_string();

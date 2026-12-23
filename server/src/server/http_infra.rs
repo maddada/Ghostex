@@ -150,11 +150,13 @@ pub(crate) async fn read_json_body(
     }
     let idle = std::time::Duration::from_secs(crate::constants::GXSERVER_BODY_IDLE_TIMEOUT_SECS);
     let mut stream = body.into_data_stream();
-    let mut bytes = Vec::with_capacity(
+    // Wiped when dropped: a body can hold a password (agent_cli/password_prompt.rs), and freed
+    // memory would keep it.
+    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(
         declared
             .unwrap_or(0)
             .min(GXSERVER_JSON_BODY_LIMIT_BYTES as u64) as usize,
-    );
+    ));
     loop {
         match tokio::time::timeout(idle, stream.next()).await {
             Ok(None) => break,

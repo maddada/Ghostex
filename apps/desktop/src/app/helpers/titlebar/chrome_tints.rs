@@ -320,6 +320,19 @@ mod full_colour_tests {
         )
     }
 
+    /// Whether a drawn dark colour keeps the subtle tint limit, give or take the rounding to whole
+    /// channel values. Compared in channels, not in chroma: near black one channel step alone moves
+    /// chroma by more than the limit allows (Red at 3.5 is exactly at it and rounds to 010001).
+    fn within_a_step_of_the_subtle_limit(drawn: u32, max_chroma: f64) -> bool {
+        let channels = sidebar_titlebar_rgb_channels(drawn).map(f64::from);
+        let capped = ghostex_settings_catalog::dark_chrome::cap_subtle_dark_rgb(
+            channels,
+            max_chroma,
+            ghostex_settings_catalog::dark_chrome::SUBTLE_DARK_MAX_LIGHTNESS,
+        );
+        (0..3).all(|index| (channels[index] - capped[index]).abs() <= 1.0)
+    }
+
     /// Every Colourfulness position from Subtle (+4) to Vivid (-12), in half points.
     fn subtle_to_vivid() -> impl Iterator<Item = f64> {
         (0..=32).map(|step| 4.0 - f64::from(step) * 0.5)
@@ -331,30 +344,16 @@ mod full_colour_tests {
             for points in subtle_to_vivid() {
                 let object = settings(preset, "#808080", 96.0, points);
                 let (sidebar, work) = resolved(&object);
-                let (sidebar_l, sidebar_c, _) =
-                    ghostex_settings_catalog::dark_chrome::srgb_to_oklch(
-                        sidebar_titlebar_rgb_channels(sidebar).map(f64::from),
+                use ghostex_settings_catalog::dark_chrome;
+                for (area, drawn, max_chroma) in [
+                    ("sidebar", sidebar, dark_chrome::SUBTLE_SIDEBAR_MAX_CHROMA),
+                    ("work", work, dark_chrome::SUBTLE_WORK_AREA_MAX_CHROMA),
+                ] {
+                    assert!(
+                        within_a_step_of_the_subtle_limit(drawn, max_chroma),
+                        "{preset} at {points}: {area} {drawn:06x}"
                     );
-                let (work_l, work_c, _) = ghostex_settings_catalog::dark_chrome::srgb_to_oklch(
-                    sidebar_titlebar_rgb_channels(work).map(f64::from),
-                );
-                assert!(
-                    sidebar_c
-                        <= ghostex_settings_catalog::dark_chrome::SUBTLE_SIDEBAR_MAX_CHROMA + 0.004
-                        && sidebar_l
-                            <= ghostex_settings_catalog::dark_chrome::SUBTLE_DARK_MAX_LIGHTNESS
-                                + 0.008,
-                    "{preset} at {points}: sidebar {sidebar:06x} (L={sidebar_l:.3}, C={sidebar_c:.4})"
-                );
-                assert!(
-                    work_c
-                        <= ghostex_settings_catalog::dark_chrome::SUBTLE_WORK_AREA_MAX_CHROMA
-                            + 0.004
-                        && work_l
-                            <= ghostex_settings_catalog::dark_chrome::SUBTLE_DARK_MAX_LIGHTNESS
-                                + 0.008,
-                    "{preset} at {points}: work {work:06x} (L={work_l:.3}, C={work_c:.4})"
-                );
+                }
             }
         }
         for tint in ["#273136", "#808080", "#ffffff", "#884444", "#1f3a8a"] {
@@ -479,8 +478,8 @@ mod full_colour_tests {
             "customSidebarTitlebarLightBackgroundLightnessPercent".into(),
             json!(lightness),
         );
-        object.insert("themeSidebarContrast".into(), json!(points));
-        object.insert("themeWorkAreaContrast".into(), json!(points));
+        object.insert("themeSidebarContrastLight".into(), json!(points));
+        object.insert("themeWorkAreaContrastLight".into(), json!(points));
         object
     }
 
@@ -599,12 +598,17 @@ mod full_colour_tests {
         assert_eq!(work_area_background_for_variant(&object, false), both_soft);
         assert_eq!(
             resolved_custom_sidebar_titlebar_background_for_variant(&object, false),
-            sidebar_titlebar_background_for_darkness(85.0, 0x808080)
+            ghostex_settings_catalog::theme_colours::sidebar_titlebar_background_toward_full_subtle(
+                85.0,
+                0x808080,
+                0.0,
+                ghostex_settings_catalog::dark_chrome::SUBTLE_SIDEBAR_MAX_CHROMA,
+            )
         );
         // A custom light colour saved at 60 draws at 59, cut to 60; its work area 4 points less
         // colourful is 63.
         let mut light = light_settings("custom", "#336699", 60.0, -4.0);
-        light.insert("themeWorkAreaContrast".into(), json!(0.0));
+        light.insert("themeWorkAreaContrastLight".into(), json!(0.0));
         assert_eq!(
             resolved_light(&light),
             (

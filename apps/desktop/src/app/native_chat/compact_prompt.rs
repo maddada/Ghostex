@@ -7,15 +7,16 @@
 //! - Primary: "Compact, then send" (Option + Enter / Alt + Enter)
 //! - Secondary: "Send now" (pressing Enter again)
 //! - Two "Don't ask again" options: "This chat" (this session only) and "Always" (saves
-//!   `offerCompactBeforeSending: false` in Settings).
+//!   `offerCompactBeforeSending: false` in Settings), and Settings, which opens its row.
 //!
 //! Eligibility and card state live in `packages/gx-chat-core/src/composer/compact_prompt.rs` so
 //! desktop, web and phone share the exact rule.
 //!
-//! CDXC:SessionChat 2026-12-07 SEE-ALSO: the card counts down 10 seconds and then runs the user's
-//! last pick, shown as "Compacting in 7s" or "Sending in 7s" on the button that will run; any
-//! press on the card stops it (the rule and the user's words are in the core's compact_prompt.rs;
-//! the phone's card is apps/mobile/app/src/chat/native/composer/NativeComposer.tsx).
+//! CDXC:SessionChat 2026-12-22 SEE-ALSO: the card counts down 5 seconds and then runs the user's
+//! last pick, shown as "Compacting in 4s" or "Sending in 4s" on the button that will run; the
+//! pointer over the card pauses it and any press on the card stops it (the rule and the user's
+//! words are in the core's compact_prompt.rs; the phone's card is
+//! apps/mobile/app/src/chat/native/cards/CompactPromptCard.tsx).
 
 use std::time::Duration;
 
@@ -114,10 +115,10 @@ impl NativeChatView {
             return None;
         }
         // The countdown ended with no pick: run the saved one once, as if its button was pressed.
-        let choice = if offer["choice"] == "send" {
-            "send"
-        } else {
+        let choice = if offer["choice"] == "compact" {
             "compact"
+        } else {
+            "send"
         };
         if let Some(run) = offer["autoRun"].as_u64() {
             if self.compact_prompt.auto_ran != Some(run) {
@@ -136,30 +137,15 @@ impl NativeChatView {
             }
         };
         let s = p.scale;
-        let title = {
-            let value = text(offer, "title");
-            if value.is_empty() {
-                "Compact this chat first?".to_string()
-            } else {
-                value
-            }
-        };
-        let tokens = text(offer, "tokensLabel");
+        let title = text(offer, "title");
+        let size = text(offer, "sizeLabel");
         let idle = text(offer, "idleLabel");
-        let subtitle = match (!tokens.is_empty(), !idle.is_empty()) {
-            (true, true) => format!("{tokens} tokens · idle {idle}"),
-            (true, false) => format!("{tokens} tokens · cache expired"),
-            (false, true) => format!("Idle {idle} · cache expired"),
-            (false, false) => "Prompt cache expired".to_string(),
+        let subtitle = if idle.is_empty() {
+            size
+        } else {
+            format!("{size} · idle {idle}")
         };
-        let body_copy = {
-            let value = text(offer, "detail");
-            if value.is_empty() {
-                "This chat is long and its prompt cache has expired. Compacting first shrinks it before sending, which saves usage.".to_string()
-            } else {
-                value
-            }
-        };
+        let body_copy = text(offer, "detail");
         let compact_hint = if super::keyboard::chat_mac_keys() {
             "⌥↵"
         } else {
@@ -170,34 +156,57 @@ impl NativeChatView {
             icon: "titlebar/arrows-diagonal-minimize.svg".to_string(),
             icon_on_title: false,
         };
+        let link = |id: &'static str, label: &'static str, aria: String, tip: &'static str| {
+            div()
+                .id(id)
+                .role(gpui::Role::Button)
+                .aria_label(aria)
+                .chat_cursor_pointer()
+                .px(px(6.0 * s))
+                .py(px(3.0 * s))
+                .rounded(px(6.0 * s))
+                .text_size(px(12.5 * s))
+                .line_height(px(16.0 * s))
+                .text_color(p.muted)
+                .hover(|style| {
+                    style
+                        .text_color(p.foreground)
+                        .bg(p.foreground.opacity(0.08))
+                })
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(tip).build(window, cx)
+                })
+                .child(label)
+        };
         let dismiss_option =
             |id: &'static str, label: &'static str, scope: &'static str, tip: &'static str| {
-                div()
-                    .id(id)
-                    .role(gpui::Role::Button)
-                    .aria_label(format!("Don't ask again: {label}"))
-                    .chat_cursor_pointer()
-                    .px(px(6.0 * s))
-                    .py(px(3.0 * s))
-                    .rounded(px(6.0 * s))
-                    .text_size(px(12.5 * s))
-                    .line_height(px(16.0 * s))
-                    .text_color(p.muted)
-                    .hover(|style| {
-                        style
-                            .text_color(p.foreground)
-                            .bg(p.foreground.opacity(0.08))
-                    })
-                    .tooltip(move |window, cx| {
-                        crate::app::screenshot_mode::tooltip(tip).build(window, cx)
-                    })
-                    .child(label)
+                link(id, label, format!("Don't ask again: {label}"), tip)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.compact_prompt.opened_at = None;
                         this.invoke(json!({"type": "compactPromptDismiss", "scope": scope}), cx);
                     }))
                     .into_any_element()
             };
+        let dot = || {
+            div()
+                .text_size(px(12.0 * s))
+                .text_color(p.muted.opacity(0.5))
+                .child("·")
+        };
+        let settings = link(
+            "compact-prompt-settings",
+            "Settings",
+            "Settings for this card".to_string(),
+            "Choose when this card asks",
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.dismiss_compact_prompt(cx);
+            this.invoke(
+                json!({"type": "openAgentSettings", "search": "Offer to compact before sending"}),
+                cx,
+            );
+        }))
+        .into_any_element();
         let dont_ask_controls = div()
             .id("compact-prompt-dont-ask")
             .flex()
@@ -218,18 +227,15 @@ impl NativeChatView {
                 "session",
                 "Stop asking in this chat",
             ))
-            .child(
-                div()
-                    .text_size(px(12.0 * s))
-                    .text_color(p.muted.opacity(0.5))
-                    .child("·"),
-            )
+            .child(dot())
             .child(dismiss_option(
                 "compact-prompt-dismiss-always",
                 "Always",
                 "always",
-                "Never ask again (re-enable in Settings > Agents > Claude Code)",
+                "Never ask in any chat (Settings > Agents > Defaults turns it back on)",
             ))
+            .child(dot())
+            .child(settings)
             .into_any_element();
 
         let send_now_label = label_for("send", "Send now");
@@ -298,10 +304,14 @@ impl NativeChatView {
             None,
             p,
         );
-        // Any press on the card stops the countdown, so it never runs under the user's hand.
+        // Any press on the card stops the countdown, so it never runs under the user's hand, and
+        // the pointer over the card pauses it (CDXC:SessionChat 2026-12-22 in the core's file).
         Some(
             div()
                 .id("compact-prompt-card")
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.invoke(json!({"type": "compactPromptHover", "over": *hovered}), cx);
+                }))
                 .when(counting, |card| {
                     card.on_mouse_down(
                         MouseButton::Left,

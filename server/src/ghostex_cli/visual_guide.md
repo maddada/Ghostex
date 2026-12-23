@@ -441,7 +441,9 @@ they exist before using them if the page may open there.
 
 A page that asks nothing is a status: it waits under Statuses in the reader's
 Inbox, and they read it in a few seconds. Build it from a status spec
-(`ghostex visual build --example status`), which has no `sections`:
+(`ghostex visual build --example status`), which has no `sections`. When the
+reader asked for a report or findings on a page, put the whole report there
+instead, with the report spec above. A status has:
 
 - `title`: the outcome, such as "Work items fixes are on main", never the
   first sentence of your reply.
@@ -458,12 +460,14 @@ Leave out commit hashes, file paths, function names, internal ids and the
 steps you took. When something is the reader's to
 decide, ask it as a question, and the page waits among their asks instead.
 
-A short status without pictures needs no page at all: send it with
+A short status without pictures needs no page at all. When the reader asked for
+a status card, or you are a coordinator, send it with
 `ghostex needs-you status "<outcome>" --detail "<markdown>"`. It shows under
 Statuses like a to-do (its row, and its card with the details when opened)
 with a Seen button, and never pings. The detail is Markdown (text, bullets,
-links, ``` blocks), up to 4000 characters, no pictures. Keep a Live page for a
-long report, a mockup, pictures or anything that asks.
+links, ``` blocks), up to 4000 characters, no pictures. Otherwise answer in the
+chat, however long; a Live page is for a reader who asked for one, or for a
+coordinator's long report, mockup, pictures or question.
 
 ### Writing the HTML yourself
 
@@ -773,6 +777,8 @@ works.
    Prefer WebM (VP9 and Opus) for older viewers. Keep the original file beside
    the HTML or use a direct HTTPS media URL. Ghostex stores local recordings
    separately and can make a WebM alternative for MP4 clips up to two minutes.
+   A video may offer several `<source>` files: the player uses one the reader's
+   device can play (H.264 first on phones) and tries the others if it fails.
    Web videos load from their host on Play. Avoid private URLs and filenames
    in labels. Share the Live page link so recipients can stream its recordings.
 2. The page runs in a sandbox with no origin of its own: `localStorage`,

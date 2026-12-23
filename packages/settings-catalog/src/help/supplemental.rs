@@ -51,6 +51,17 @@ pub(crate) struct Supplemental {
 
 pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
     Supplemental {
+        key: "offerCompactBeforeSending",
+        tab: AGENTS,
+        group: None,
+        section: "config",
+        section_title: "Defaults",
+        title: "Offer to compact before sending: on or off",
+        subtitle: "Whether sending to a big chat after a long break offers to compact it first. Off is Never in the Offer to compact before sending row, and what the card's Don't ask again: Always sets; compactBeforeSendingAbove is the size it asks at.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "agentAcceptAllEnabled",
         tab: AGENTS,
         group: None,
@@ -685,8 +696,8 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         group: None,
         section: "official",
         section_title: "Beta",
-        title: "Background compaction",
-        subtitle: "Turn background compaction on or off: Native Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. Beta, off by default.",
+        title: "Quick Compact",
+        subtitle: "Turn Quick Compact on or off: Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. On by default.",
         options: &[],
         user_only: false,
     },

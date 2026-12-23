@@ -1,1 +1,6 @@
-Share a chat through a link with Ghostex Collab. Autopilot can keep sessions moving while you are away. Dictate can use Hex on your computer, so the recording stays there. Theme presets, terminal palettes, a project file browser and an attention list are on the phone. Easy Connect shows whether a link is direct or relayed. A terminal fling during reconnect no longer crashes the app.
+Broadcast mode hides keys, passwords, emails and addresses while you stream or record. It turns on by itself on Android 15 and later.
+See your words while you dictate (Android 13 and later).
+A shorter chat box on one row that stays the same size when you scroll.
+Videos on Live pages play on the phone.
+A Space can show its first project's icon.
+Update an agent that needs your computer's password from a small card.

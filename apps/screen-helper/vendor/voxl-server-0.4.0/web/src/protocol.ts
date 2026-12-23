@@ -62,11 +62,16 @@ export type ServerMessage =
 	| { t: 'mic'; on: boolean }
 	/** The host turned its sound for viewers on or off (the hello's `audio`, later). */
 	| { t: 'audio'; on: boolean }
+	/** Ghostex, the direct route: open one; its answer; and whether the picture now comes over it. */
+	| { t: 'directAsk'; stun: string[] }
+	| { t: 'directAnswer'; sdp: string }
+	| { t: 'direct'; on: boolean; n: number }
 	| { t: 'close' };
 
 /** Text commands to the server. */
 export const cmd = {
-	ack: (frame: number) => `a,${frame}`,
+	/** `held`: ms the frame waited for lost packets (direct route only). */
+	ack: (frame: number, held = 0) => (held ? `a,${frame},${held}` : `a,${frame}`),
 	move: (x: number, y: number) => `m,${x},${y}`,
 	button: (button: number, down: boolean) => `b,${button},${down ? 1 : 0}`,
 	/** Scroll in desktop pixels; the server turns it into smooth scrolling or wheel clicks. */
@@ -126,6 +131,8 @@ export interface Stats {
 	stripes: number;
 	dropped: number;
 	queue: number;
+	/** Ghostex: the picture comes over the direct route. */
+	direct: boolean;
 }
 
 /** Worker -> page. Server messages other than ping and close are forwarded as is. */
@@ -135,6 +142,8 @@ export type FromWorker =
 	| { t: 'cursor'; buf: ArrayBuffer }
 	| { t: 'clipImage'; buf: ArrayBuffer }
 	| { t: 'log'; s: string }
+	/** Ghostex: a line for the direct route. */
+	| { t: 'directSend'; d: string }
 	| Stats
 	| Exclude<ServerMessage, { t: 'ping' } | { t: 'close' }>;
 
@@ -143,6 +152,7 @@ export type ToWorker =
 	| { t: 'init'; canvas: OffscreenCanvas; url: string; presentToMain: boolean }
 	| { t: 'send'; d: string }
 	| { t: 'sendBin'; d: ArrayBuffer }
+	| { t: 'directPacket'; d: ArrayBuffer }
 	| { t: 'video'; on: boolean }
 	| { t: 'audio'; mode: AudioMode }
 	| { t: 'audioPort'; port: MessagePort };

@@ -47,6 +47,8 @@ export const HOST_LIBC_LIBRARIES = new Set(['ld-linux-aarch64.so.1']);
  */
 export const DLOPEN_DECISIONS = {
   libEGL: 'host: the GPU driver (excludelist)',
+  libcuda: 'host: the NVIDIA driver, which has to match its kernel module; Remote screen decodes without it',
+  libnvcuvid: 'host: the NVIDIA driver, which has to match its kernel module; Remote screen decodes without it',
   'libwayland-client': 'host: excludelist; only used on a native Wayland session',
   'libwayland-egl':
     'host: only used on a native Wayland session (Ghostex runs as an X11 client whenever DISPLAY is set), where it ships with libwayland-client',
