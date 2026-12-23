@@ -526,11 +526,12 @@ function setup(root){
     if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){e.preventDefault();if(!e.repeat)pressSend();}
   });
   /* The app's question keys (issue #1069, CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs): the page's window catches them before the page and calls `step` with next, back, up, down, pick or note. Next walks the questions, then "Anything else?", then Send; Back walks back; Up and Down move between the focused question's answers; Pick picks (or ticks, on a pick-any question) the answer in focus, types in a text question, and on Send sends; Note puts the keyboard in the focused question's note box (or "Anything else?"). The focused question and answer wear an outline that moves, never a fill. `stepKeys` gets the keys' labels for the Send button's tooltip. */
-  var stepAt=-1,stepAnswer=-1;
+  var stepAt=-1,stepAnswer=-1,stepOn=null;
+  function stepName(slot){return slot.q||(slot.notes?"notes":"send");}
   function stepSlots(){var s=questions.filter(function(q){return !q.el.hidden&&!(one&&one.isSent(q));}).map(function(q){return{q:q,el:q.el};});if(notesCard&&notes&&!notes.hidden)s.push({notes:true,el:notesCard});s.push({send:true,el:row?row.main():button});return s;}
   function stepPaint(scroll){
     Array.prototype.forEach.call(document.querySelectorAll(".gx-step-on,.gx-step-answer"),function(n){n.classList.remove("gx-step-on","gx-step-answer");});
-    var slot=stepSlots()[stepAt];if(!slot)return;slot.el.classList.add("gx-step-on");
+    var slot=stepSlots()[stepAt];if(!slot)return;stepOn=stepName(slot);slot.el.classList.add("gx-step-on");
     var c=slot.q&&slot.q.choices[stepAnswer];if(c)c.button.classList.add("gx-step-answer");
     if(scroll)(c&&c.button.offsetParent?c.button:slot.el).scrollIntoView({block:"nearest",behavior:"smooth"});
   }
@@ -539,6 +540,11 @@ function setup(root){
   window.__ghostexKit.step=function(kind){
     if(button.disabled||previewState)return false;
     var slots=stepSlots(),a=document.activeElement;
+    /* A card sent since the last key (here or on another device) left the walk: stay on the question that wears the outline, or go to the one after it when that was the one sent. */
+    if(stepOn&&stepAt>=0&&(!slots[stepAt]||stepName(slots[stepAt])!==stepOn)){
+      var still=slots.map(stepName).indexOf(stepOn);
+      if(still>=0)stepAt=still;else{stepAt=Math.min(stepAt,slots.length-1);stepEnter();stepPaint(true);return true;}
+    }
     if(stepAt<0||stepAt>=slots.length){stepAt=0;stepEnter();if(kind==="next"||kind==="back"){stepPaint(true);return true;}}
     var slot=slots[stepAt],cs=slot.q?slot.q.choices:[];
     if(kind==="next"||kind==="back"){var to=Math.max(0,Math.min(slots.length-1,stepAt+(kind==="next"?1:-1)));if(to!==stepAt){stepAt=to;stepEnter();}if(a&&a!==document.body&&a.blur)a.blur();}
