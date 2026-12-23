@@ -9,6 +9,7 @@ mod autopilot_log;
 pub(crate) mod background_model;
 pub(crate) mod beads;
 mod boosts;
+pub(crate) mod broadcast_mode;
 pub(crate) mod browser_profiles;
 pub(crate) mod cloud_boxes;
 pub(crate) mod collab;
@@ -96,6 +97,7 @@ pub(crate) fn settings_tab_view(
         | SettingsTabId::TextFonts
         | SettingsTabId::SizeZoom
         | SettingsTabId::WindowLayout => theme::theme_tab_view(store, tab, window, cx),
+        SettingsTabId::BroadcastMode => broadcast_mode::broadcast_mode_tab_view(store, cx),
         SettingsTabId::OpenTargets => open_targets::open_targets_tab_view(store, window, cx),
         SettingsTabId::Beads => beads::beads_tab_view(store, cx),
         SettingsTabId::Storage => storage::storage_tab_view(store, cx),

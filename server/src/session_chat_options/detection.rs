@@ -397,6 +397,15 @@ fn acp_terminal_notice(
                     crate::acp::startup_error::signed_out_title(agent_label),
                     crate::acp::startup_error::signed_out_detail(agent_label),
                 )
+            } else if crate::accounts::api_errors::is_network_outage_error(message)
+                || crate::accounts::api_errors::is_network_outage_error(&lower_code)
+            {
+                (
+                    crate::session_chat_notice::SESSION_CHAT_NOTICE_STREAM_ERROR,
+                    format!("{agent_label} could not reach the API"),
+                    "Temporary network or DNS error. Ghostex will back off retries automatically."
+                        .to_string(),
+                )
             } else {
                 (
                     crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR,

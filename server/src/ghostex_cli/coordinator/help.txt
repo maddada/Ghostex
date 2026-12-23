@@ -97,7 +97,8 @@ USAGE
   ghostex coordinator board done <B7|thread-ref> [--keep-open] [--json]
   ghostex coordinator board drop <B7|thread-ref> [--json]
   ghostex coordinator board restore <B7|thread-ref> [--json]
-  ghostex coordinator remember [--replaces <n[,m]>] <note> [--coordinator <ref>]
+  ghostex coordinator remember [--replaces <n[,m]>] [--until <YYYY-MM-DD|RFC3339>]
+    [--for-release <ver>] <note> [--coordinator <ref>]
   ghostex coordinator forget <number> [--coordinator <ref>]
   ghostex coordinator rule list [--coordinator <ref>] [--json]
   ghostex coordinator rule add [--when always|after-merge|after-done|after-approval|before-done|when-unowned]
@@ -660,7 +661,10 @@ BOARD
 MEMORY AND INSTRUCTIONS
   remember saves a one-line note in the coordinator's memory for rules specific
   to this project or this user (local preferences, decisions, pitfalls); the
-  coordinator passes on the ones a thread needs in its brief. Do not use
+  coordinator passes on the ones a thread needs in its brief. Pass --until
+  <YYYY-MM-DD|RFC3339> for temporary notes (such as a timed debug flag) or
+  --for-release <ver> for one-off release pushes so they auto-expire once that
+  date passes or Ghostex runs that version or newer. Do not use
   remember for general rules that should apply to every v2 coordinator: those
   are product fixes that belong in the coordinator playbook (hand them to a
   thread to change the playbook so everyone gets them in an app update). forget

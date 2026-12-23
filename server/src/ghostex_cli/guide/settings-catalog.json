@@ -11571,6 +11571,42 @@
       "agentWritable": false
     },
     {
+      "key": "screenshotMode",
+      "title": "Broadcast mode",
+      "subtitle": "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.",
+      "tab": "broadcastMode",
+      "tabTitle": "Broadcast Mode",
+      "section": "broadcastMode",
+      "sectionTitle": "Broadcast Mode",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "broadcastAutoOn",
+      "title": "Turn on Broadcast mode automatically",
+      "subtitle": "Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone.",
+      "tab": "broadcastMode",
+      "tabTitle": "Broadcast Mode",
+      "section": "broadcastMode",
+      "sectionTitle": "Broadcast Mode",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": false
+    },
+    {
+      "key": "hideAccountEmails",
+      "title": "Hide emails",
+      "subtitle": "Mask your account email addresses in Ghostex, also while Broadcast mode is off. Account names stay.",
+      "tab": "broadcastMode",
+      "tabTitle": "Broadcast Mode",
+      "section": "broadcastMode",
+      "sectionTitle": "Broadcast Mode",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "accounts",
       "title": "Accounts, usage stats and automatic continuation",
       "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, CLIProxyAPI hubs, tools, rules, error recovery and retry settings.",
@@ -11674,42 +11710,6 @@
       "tabTitle": "Accounts",
       "section": "agentReads",
       "sectionTitle": "What Ghostex reads",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": false
-    },
-    {
-      "key": "hideAccountEmails",
-      "title": "Hide emails",
-      "subtitle": "Hide account email addresses in Accounts and account switchers. Find this in Accounts > Privacy.",
-      "tab": "accounts",
-      "tabTitle": "Accounts",
-      "section": "accounts-screen-sharing",
-      "sectionTitle": "Broadcast privacy",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": false
-    },
-    {
-      "key": "screenshotMode",
-      "title": "Broadcast mode",
-      "subtitle": "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy.",
-      "tab": "accounts",
-      "tabTitle": "Accounts",
-      "section": "accounts-screen-sharing",
-      "sectionTitle": "Broadcast privacy",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "broadcastAutoOn",
-      "title": "Turn on Broadcast mode automatically",
-      "subtitle": "Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone. Find it in Accounts > Privacy.",
-      "tab": "accounts",
-      "tabTitle": "Accounts",
-      "section": "accounts-screen-sharing",
-      "sectionTitle": "Broadcast privacy",
       "type": "boolean",
       "default": true,
       "agentWritable": false

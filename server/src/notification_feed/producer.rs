@@ -209,6 +209,18 @@ fn record_attention_row(
     {
         return Ok(false);
     }
+    // CDXC:Coordinators 2026-12-23 DECISION (Q1129 `one-place-no-auto-mirror`):
+    // Drop bare coordinator quiet-ack (`ok` / `okay` / `noted` / `got it`) turn-end rows from
+    // `notification_feed` even if the transcript flush raced `quiet_coordinator_turn_end`.
+    if kind == NOTIFICATION_FEED_KIND_FINISHED
+        && crate::coordinators::is_quiet_ack_text(&body)
+        && crate::coordinators::read_coordinator(&db, project_id, session_id)
+            .ok()
+            .flatten()
+            .is_some()
+    {
+        return Ok(false);
+    }
     // CDXC:Notifications 2026-11-14 (server/src/worker_alerts.rs): a coordinator's thread's own
     // news (its finished turn, Q3241; its question card, Q3244) is the coordinator's: no row while
     // Workers is Off, and its push follows the phone's Workers choice (with worker questions also
