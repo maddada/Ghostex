@@ -163,22 +163,32 @@ fn row_of(message: &ChatMessage, sender: &str) -> Option<Row> {
     })
 }
 
-/// Reads a chat back to `since`, newest page first, through `page(before)`, which answers a page's
-/// messages and where the next older one starts.
+/// One page of a chat, as [`read_back`] takes it.
+struct Page {
+    /// Its user messages, oldest first.
+    messages: Vec<ChatMessage>,
+    /// The time of its oldest row.
+    oldest: Option<i64>,
+    /// Where the next older page starts.
+    older: Option<u64>,
+}
+
+/// Reads a chat back to `since`, newest page first, through `page(before)`.
 fn read_back(
     sender: &str,
     since: i64,
     pages: usize,
-    mut page: impl FnMut(Option<u64>) -> Option<(Vec<ChatMessage>, Option<u64>)>,
+    mut page: impl FnMut(Option<u64>) -> Option<Page>,
 ) -> Option<Rows> {
     let mut read = Rows::default();
     let mut before = None;
     for _ in 0..pages {
-        let (messages, older) = page(before)?;
-        let reached = messages
-            .iter()
-            .find_map(|message| message.timestamp)
-            .is_some_and(|at| at < since);
+        let Page {
+            messages,
+            oldest,
+            older,
+        } = page(before)?;
+        let reached = oldest.is_some_and(|at| at < since);
         let mut rows: Vec<Row> = messages
             .iter()
             .filter_map(|message| row_of(message, sender))
@@ -215,17 +225,22 @@ fn local_rows(
             ..
         } = page.page
         else {
-            return Some((Vec::new(), None));
+            return Some(Page {
+                messages: Vec::new(),
+                oldest: None,
+                older: None,
+            });
         };
-        let rows = messages
-            .iter()
-            .filter(|row| {
-                row.role == crate::session_chat::SessionChatRole::User || row.timestamp.is_some()
-            })
-            .filter_map(|row| serde_json::to_value(row).ok())
-            .filter_map(|row| serde_json::from_value(row).ok())
-            .collect();
-        Some((rows, has_more.then_some(before_offset)))
+        Some(Page {
+            oldest: messages.iter().find_map(|row| row.timestamp),
+            messages: messages
+                .iter()
+                .filter(|row| row.role == crate::session_chat::SessionChatRole::User)
+                .filter_map(|row| serde_json::to_value(row).ok())
+                .filter_map(|row| serde_json::from_value(row).ok())
+                .collect(),
+            older: has_more.then_some(before_offset),
+        })
     })?;
     read.comparable = true;
     Some(read)
@@ -255,16 +270,19 @@ fn remote_rows(
         }
         let (result, clock) = remote_rpc_dated(&computer, "/api/readSessionChat", params)?;
         comparable &= clock.is_some_and(|clock| (clock - now_ms()).abs() <= REMOTE_CLOCK_MS);
-        let rows = result["messages"]
+        let messages: Vec<ChatMessage> = result["messages"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|row| serde_json::from_value(row.clone()).ok())
             .collect();
-        let older = (result["hasMore"] == true)
-            .then(|| result["beforeOffset"].as_u64())
-            .flatten();
-        Some((rows, older))
+        Some(Page {
+            oldest: messages.iter().find_map(|row| row.timestamp),
+            messages,
+            older: (result["hasMore"] == true)
+                .then(|| result["beforeOffset"].as_u64())
+                .flatten(),
+        })
     })?;
     read.remote = true;
     read.comparable = comparable;
