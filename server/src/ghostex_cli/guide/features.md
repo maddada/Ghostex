@@ -8975,6 +8975,13 @@ agents, a connection from either side is enough.
   also when the keyboard goes away or you switch sessions, until it is sent;
   drafts are not kept when the app restarts.
 
+  When you send a file from the iPhone, keep Ghostex open until it is done; the
+  screen stays on meanwhile. To a Mac or Linux computer, sending continues where
+  it stopped when you come back from another app or the connection returns. If
+  nothing moves for 60 seconds on the way there while Ghostex is open, it stops
+  and says so. When you send a file from a chat, stay in that chat or in another
+  open tab until it is done: going back to the sessions list stops it.
+
   On the iPhone Duo, half folding it like a laptop keeps terminal output above
   the fold, whether or not the keyboard is up. The keyboard, or the Keys or Agent
   layer in its place, sits below; the text editor sits above the fold. The pad
