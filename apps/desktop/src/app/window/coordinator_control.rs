@@ -201,11 +201,20 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
             out.push((label, fmt(a), fmt(b)));
             return;
         }
-        out.push((
-            trimmed.trim_start_matches("config  ").into(),
-            summary(a),
-            summary(b),
-        ))
+        let key = trimmed.trim_start_matches("config  ");
+        let label = if key == "freshChatRollover" {
+            "Fresh-chat rollover".to_string()
+        } else {
+            key.to_string()
+        };
+        let format_value = |value: &Value| {
+            if key == "freshChatRollover" && value.is_null() {
+                "Off (default)".to_string()
+            } else {
+                summary(value)
+            }
+        };
+        out.push((label, format_value(a), format_value(b)))
     }
 }
 
@@ -1211,6 +1220,47 @@ impl ControlPanel {
                     ));
                 }
                 body = body.children(fields::settings_section(&p, "", None, None, checks));
+                let default_rollover = d["freshChatRollover"].as_bool().unwrap_or(false);
+                let rollover_on = effective(&c, &d, "freshChatRollover")
+                    .as_bool()
+                    .unwrap_or(false);
+                let next_rollover = !rollover_on;
+                let rollover_switch = fields::SwitchControl::new(
+                    gpui::ElementId::Name("fresh-chat-rollover".into()),
+                    "Fresh-chat rollover".into(),
+                    rollover_on,
+                    None,
+                    fields::settings_switch(&p, rollover_on, false),
+                    Some(bind_press(cx, move |this: &mut Self, _, cx| {
+                        this.draft["config"]["freshChatRollover"] =
+                            if next_rollover == default_rollover {
+                                Value::Null
+                            } else {
+                                json!(next_rollover)
+                            };
+                        this.reset();
+                        cx.notify();
+                    })),
+                );
+                let rollover_row = fields::editor_switch_row(
+                    &p,
+                    "fresh-chat-rollover",
+                    RowSpec::new("Fresh-chat rollover")
+                        .experimental()
+                        .always_show_info()
+                        .description(
+                            "Experimental: when this Coordinator v2 reaches its compaction threshold, start a fresh backend conversation seeded with your last ~15 messages, open work items, and rules instead of running /compact in place. Your earlier chat stays stitched above a quiet divider. Off by default (keeps standard compaction); falls back safely to /compact if unavailable.",
+                        )
+                        .stacked(self.stacked),
+                    rollover_switch,
+                );
+                body = body.children(fields::settings_section(
+                    &p,
+                    "Experimental",
+                    None,
+                    None,
+                    vec![rollover_row],
+                ));
             }
             _ => {
                 body = body.child(self.menu(

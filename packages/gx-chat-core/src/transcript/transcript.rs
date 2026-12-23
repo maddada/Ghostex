@@ -7,6 +7,7 @@ use ghostex_gx_protocol::ChatMessage;
 
 use crate::transcript::foreign::{merge_messages_with, order_messages};
 use crate::transcript::image_markers::normalize_image_transcript_messages;
+use crate::transcript::late_results::{join_late_results, late_results, without_loaded_tools};
 use crate::transcript::local_command::{fold_shell_commands, normalize_local_command_messages};
 use crate::transcript::noise::{
     classify_suppressed_turn, drop_hidden_messages, fold_compaction_pairs, fold_model_effort_pairs,
@@ -35,12 +36,17 @@ pub fn normalize_chat_transcript(messages: &[ChatRow]) -> Vec<ChatRow> {
 /// A row that woke the agent after its reply opens a new turn, so it is not transparent: the tool
 /// calls the agent then makes belong to that turn, not to the reply before it.
 pub fn fold_chat_transcript(messages: &[ChatRow]) -> Vec<ChatRow> {
+    fold_messages(messages, &|_| false)
+}
+
+/// [`fold_chat_transcript`], which passes over the rows `leaves` names as well.
+fn fold_messages(messages: &[ChatRow], leaves: &dyn Fn(&ChatMessage) -> bool) -> Vec<ChatRow> {
     let wakes: Vec<&str> = (0..messages.len())
         .filter(|at| wakes_settled_agent(messages, *at))
         .map(|at| messages[at].id.as_str())
         .collect();
     fold_tool_messages(messages, &|message| {
-        passes_over_tool_burst(message, wakes.contains(&message.id.as_str()))
+        leaves(message) || passes_over_tool_burst(message, wakes.contains(&message.id.as_str()))
     })
 }
 
@@ -60,7 +66,14 @@ pub fn passes_over_tool_burst(message: &ChatMessage, wakes: bool) -> bool {
 /// A completed turn's work, with the rows a deferred read brought back merged in. `deferred` is the
 /// whole section the turn's `section` names; the turn takes its own part of it.
 pub fn completed_chat_work(turn: &CompletedWorkTurn, deferred: Option<&[ChatRow]>) -> Vec<ChatRow> {
-    let rows = match deferred.map(|section| section_part(turn, section)) {
+    // A result may sit in the section after the wake-up that ends this turn's part of it, and the
+    // rows kept in view already hold theirs, so the section's late results join before it is cut.
+    let joined = deferred
+        .filter(|section| !late_results(section).is_empty())
+        .map(|section| join_late_results(normalize_chat_transcript(section)));
+    let loaded = deferred;
+    let section = joined.as_deref().or(loaded);
+    let rows = match section.map(|section| section_part(turn, section)) {
         Some(deferred) => {
             let final_id = turn
                 .final_message
@@ -86,11 +99,22 @@ pub fn completed_chat_work(turn: &CompletedWorkTurn, deferred: Option<&[ChatRow]
                 filtered,
                 turn.answer_id.as_deref(),
             );
-            merge_messages_with(&filtered, &turn.work)
+            match (&joined, loaded) {
+                (Some(joined), Some(loaded)) => merge_messages_with(
+                    &filtered,
+                    &without_loaded_tools(&turn.work, loaded, joined),
+                ),
+                _ => merge_messages_with(&filtered, &turn.work),
+            }
         }
         None => turn.work.clone(),
     };
-    fold_chat_transcript(&normalize_chat_transcript(&rows))
+    // A thread's Live page leaves the fold (`partition_completed_work`), so the calls around it
+    // are one card there.
+    fold_messages(
+        &join_late_results(normalize_chat_transcript(&rows)),
+        &crate::transcript::published_pages::is_published_page_row,
+    )
 }
 
 /// The rows of a loaded section that belong to `turn`: after its opener (the prompt that owns the
@@ -136,6 +160,8 @@ pub struct TranscriptProjection {
     /// empty when the agent is not working. Agent work Quiet leaves them out
     /// (`grouped_work::hide_work`).
     pub live_ids: Vec<String>,
+    /// The user rows that reached the agent mid-response (`turns::mid_response_rows`).
+    pub mid_response: std::collections::HashSet<String>,
 }
 
 /// The one pass every renderer starts from.
@@ -218,14 +244,18 @@ fn project_normalized(
     grouped: bool,
     coordinator: bool,
 ) -> TranscriptProjection {
-    let rendered = fold_chat_transcript(&normalized);
+    // Read before the late results move: a message that landed mid-response has the time of the
+    // result right before it.
     let mid_response = crate::transcript::turns::mid_response_rows(&normalized);
+    let normalized = join_late_results(normalized);
+    let rendered = fold_chat_transcript(&normalized);
     let mut final_ids = final_assistant_message_ids(&rendered, working, &mid_response);
     let (items, demoted) = completed_work_render_items(
         &rendered,
         working,
         interacted_message_ids,
         &normalized,
+        &mid_response,
         grouped,
     );
     final_ids.retain(|id| !demoted.contains(id));
@@ -245,5 +275,6 @@ fn project_normalized(
         normalized,
         rendered,
         hidden_rows,
+        mid_response,
     }
 }

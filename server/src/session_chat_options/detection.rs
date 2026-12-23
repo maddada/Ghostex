@@ -397,6 +397,15 @@ fn acp_terminal_notice(
                     crate::acp::startup_error::signed_out_title(agent_label),
                     crate::acp::startup_error::signed_out_detail(agent_label),
                 )
+            } else if crate::accounts::api_errors::is_network_outage_error(message)
+                || crate::accounts::api_errors::is_network_outage_error(&lower_code)
+            {
+                (
+                    crate::session_chat_notice::SESSION_CHAT_NOTICE_STREAM_ERROR,
+                    format!("{agent_label} could not reach the API"),
+                    "Temporary network or DNS error. Ghostex will back off retries automatically."
+                        .to_string(),
+                )
             } else {
                 (
                     crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR,
@@ -1353,7 +1362,20 @@ pub fn detect_session_chat_terminal_state(
                 ),
                 _ => None,
             };
+            // The host reports the chat's size itself once its channel is up (acp/driver_claude.rs).
+            let context_usage = (family == "claude")
+                .then(|| {
+                    let runtime = |key: &str| session["runtimeSettings"][key].as_str();
+                    super::selection_sources::claude_last_context_usage(
+                        runtime("agentSessionId"),
+                        runtime("agentSessionPath"),
+                        launch_model.as_deref(),
+                        None,
+                    )
+                })
+                .flatten();
             let selection = SessionChatDetectedSelection {
+                context_usage,
                 model,
                 effort,
                 mode: stored_level.map(|level| SessionChatDetectedChoice {

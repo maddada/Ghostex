@@ -97,6 +97,7 @@ pub(super) fn rewind_claude(
             s.child_pid = 0;
             s.child_exited = false;
             s.usage_used_tokens = None;
+            s.resumed_size = None;
             s.clear_live_turn_output();
             (
                 s.native_session_id.clone(),

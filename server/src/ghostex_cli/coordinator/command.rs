@@ -876,7 +876,16 @@ pub(super) fn print_status(view: &Value, all: bool) {
     } else {
         println!("Memory:");
         for (index, note) in memory.iter().enumerate() {
-            println!("  {}. {}", index + 1, agents::text(note, "text"));
+            let mut suffix = String::new();
+            let until = agents::text(note, "until");
+            let for_release = agents::text(note, "forRelease");
+            if !until.is_empty() {
+                suffix.push_str(&format!(" [until {until}]"));
+            }
+            if !for_release.is_empty() {
+                suffix.push_str(&format!(" [for release {for_release}]"));
+            }
+            println!("  {}. {}{suffix}", index + 1, agents::text(note, "text"));
         }
     }
     let threads = view["threads"].as_array().cloned().unwrap_or_default();
@@ -1036,7 +1045,7 @@ fn update(command: &str, parsed: &ParsedArgs) -> CliResult<()> {
         "remember" => {
             if value.trim().is_empty() {
                 return Err(CliError::Other(
-                    "Usage: ghostex coordinator remember [--replaces <n[,m]>] \"<one line>\""
+                    "Usage: ghostex coordinator remember [--replaces <n[,m]>] [--until <YYYY-MM-DD|RFC3339>] [--for-release <ver>] \"<one line>\""
                         .into(),
                 ));
             }
@@ -1045,6 +1054,14 @@ fn update(command: &str, parsed: &ParsedArgs) -> CliResult<()> {
                 flag_text(&parsed.flags, "replaces").or_else(|| flag_text(&parsed.flags, "replace"))
             {
                 params["replaces"] = json!(replaces);
+            }
+            if let Some(until) = flag_text(&parsed.flags, "until") {
+                params["until"] = json!(until);
+            }
+            if let Some(for_release) = flag_text(&parsed.flags, "forRelease")
+                .or_else(|| flag_text(&parsed.flags, "for-release"))
+            {
+                params["forRelease"] = json!(for_release);
             }
         }
         "forget" => {
