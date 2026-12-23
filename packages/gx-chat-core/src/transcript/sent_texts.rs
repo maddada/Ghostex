@@ -13,9 +13,11 @@ use serde_json::{json, Value};
 
 use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
-use crate::transcript::line_breaks::{agent_line_breaks, AgentLineBreaks};
+use crate::transcript::line_breaks::agent_line_breaks;
 use crate::transcript::markdown_links::markdown_references;
 use crate::transcript::native_markdown::native_markdown;
+use crate::transcript::screen_mask::{mask_model, real_twin_key};
+use crate::transcript::sent_message::SentFacts;
 use crate::wire::RpcOutcome;
 
 /// Sends named in one read; the rest go in the next, newest first.
@@ -343,11 +345,8 @@ fn honest_line(recipient: &Value, found: Option<&SentText>, asking: bool) -> Str
 
 /// Writes the text a card shows from what gxserver said about its sends. `texts` is `None` where
 /// nothing is asked (a subagent's transcript).
-pub(crate) fn fill_card(
-    sent: &mut Value,
-    texts: Option<&FoundTexts>,
-    line_breaks: AgentLineBreaks,
-) {
+pub(crate) fn fill_card(sent: &mut Value, facts: SentFacts) {
+    let texts = facts.texts;
     let Some(recipients) = sent["recipients"].as_array() else {
         return;
     };
@@ -365,11 +364,11 @@ pub(crate) fn fill_card(
     };
     let read: Vec<Option<Arc<str>>> = asked.iter().map(|recipient| text(recipient)).collect();
     let known: Vec<&Arc<str>> = read.iter().flatten().collect();
-    // One card's sends read their text from the same place (`sent_message::group_by_body`), so one
-    // recipient's text is every recipient's unless gxserver says otherwise.
+    // One text for the whole card only when every recipient got it: a chat whose text could not be
+    // read may have been sent something else.
     let same = known
         .first()
-        .filter(|first| known.iter().all(|text| text == *first));
+        .filter(|first| known.len() == asked.len() && known.iter().all(|text| text == *first));
     let body = if let Some(text) = same {
         text.to_string()
     } else if asked
@@ -385,7 +384,7 @@ pub(crate) fn fill_card(
             .unwrap_or(&asked[0]);
         honest_line(first, found(first), texts.is_some())
     } else {
-        // One command that sent each chat something else.
+        // One command that sent each chat something else, or a text only some chats could give.
         asked
             .iter()
             .zip(&read)
@@ -403,12 +402,23 @@ pub(crate) fn fill_card(
             .collect::<Vec<_>>()
             .join("\n\n")
     };
-    let body = agent_line_breaks(&body, line_breaks);
-    if sent["body"] == *body {
+    let body = agent_line_breaks(&body, facts.line_breaks);
+    let (body_twin, markdown_twin) = (real_twin_key("body"), real_twin_key("markdown"));
+    if *sent.get(&body_twin).unwrap_or(&sent["body"]) == *body {
         return;
     }
     let markdown = native_markdown(&body, false);
-    sent["markdownReferences"] = json!(markdown_references(&markdown));
-    sent["markdown"] = json!(markdown);
-    sent["body"] = json!(body);
+    let mut written = json!({
+        "markdownReferences": markdown_references(&markdown),
+        "markdown": markdown,
+        "body": body,
+    });
+    if facts.masked {
+        mask_model(&mut written);
+    }
+    if let (Value::Object(card), Value::Object(written)) = (sent, written) {
+        card.remove(&body_twin);
+        card.remove(&markdown_twin);
+        card.extend(written);
+    }
 }

@@ -1093,6 +1093,7 @@ impl<'a> ProjectionScope<'a> {
             deliveries: self.agent_message_deliveries,
             texts: self.sent_texts,
             line_breaks: self.line_breaks,
+            masked: self.screen_mask.is_some(),
         }
     }
 

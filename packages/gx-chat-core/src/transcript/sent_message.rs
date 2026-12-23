@@ -74,6 +74,9 @@ pub struct SentFacts<'a> {
     /// The texts gxserver read back (`sent_texts.rs`); `None` where nothing is asked.
     pub texts: Option<&'a FoundTexts>,
     pub line_breaks: AgentLineBreaks,
+    /// Broadcast mode is on: the rows were masked when they were projected, so the words a card is
+    /// completed with after that are masked here.
+    pub masked: bool,
 }
 
 /// Every message one tool call sent, in the order it sent them. `written` is the files the same
@@ -1277,8 +1280,11 @@ fn complete(directory: &Names, hosts: &HostDirectory, facts: SentFacts, cards: &
                 sent["failed"] = failed.into();
             }
         }
-        fill_card(sent, facts.texts, facts.line_breaks);
+        fill_card(sent, facts);
         dress_sent(sent);
+        if facts.masked {
+            crate::transcript::screen_mask::mask_model(&mut sent["card"]);
+        }
     }
 }
 

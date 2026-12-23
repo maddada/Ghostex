@@ -431,7 +431,7 @@ fn pick(
             .flat_map(|row| &row.from_sender)
             .find_map(|body| {
                 let (task, _) = body.rsplit_once(THREAD_BRIEF_OPENING)?;
-                Some(task.trim().trim_end_matches("---").trim_end().to_string())
+                Some(task.trim().to_string())
             })
             .filter(|task| !task.is_empty())
             .map_or_else(|| absent(false), Answer::Text);
@@ -717,7 +717,7 @@ mod tests {
     fn a_started_threads_card_gets_its_task() {
         let custom = crate::coordinators::thread_brief(
             &crate::coordinators::BriefContext {
-                goal: "",
+                goal: "You are a thread started by a Ghostex coordinator.",
                 instructions: "",
                 worktree: false,
             },

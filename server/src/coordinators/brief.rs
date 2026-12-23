@@ -249,8 +249,9 @@ pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
     )
 }
 
-/// The line under the task that opens what Ghostex adds to a thread's brief.
-pub const THREAD_BRIEF_OPENING: &str = "You are a thread started by a Ghostex coordinator.";
+/// What opens the part Ghostex adds under the task in a thread's brief: the rule and its first line,
+/// so the same sentence inside a goal or a task is not read as the place where the task ends.
+pub const THREAD_BRIEF_OPENING: &str = "---\nYou are a thread started by a Ghostex coordinator.";
 
 pub fn thread_brief_with_custom(
     coordinator: &BriefContext<'_>,
@@ -258,7 +259,7 @@ pub fn thread_brief_with_custom(
     task: &str,
 ) -> String {
     let mut brief = task.trim().to_string();
-    brief.push_str("\n\n---\n");
+    brief.push_str("\n\n");
     brief.push_str(THREAD_BRIEF_OPENING);
     if !coordinator.goal.trim().is_empty() {
         brief.push_str(&format!("\nThe overall goal: {}", coordinator.goal.trim()));

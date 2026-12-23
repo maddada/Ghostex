@@ -405,18 +405,52 @@ fn a_queued_message_shows_its_text_once_it_arrived() {
 #[test]
 fn broadcast_mode_masks_a_text_that_was_read_back() {
     let mut state = chat(call("c1", T0 + 1_000, START, Some(STARTED)));
+    state.core.screenshot_mode = true;
+    rows::refresh(&mut state, &context(T0 + 90_000));
     let (request, _) = asked(&mut state, T0 + 90_000).expect("a read");
-    let text =
-        "Write to jane.roe@example.com with key sk-ant-api03-AbCdEf0123456789AbCdEf0123456789.";
+    // Long enough to fold, so the card has a preview too.
+    let text = format!(
+        "Write to jane.roe@example.com with key sk-ant-api03-AbCdEf0123456789AbCdEf0123456789.{}",
+        "\n\nAnd one more line of the brief.".repeat(40)
+    );
     answer(&mut state, request, json!({ "c1#0": { "text": text } }));
-    let mut card = cards(&state).remove(0);
-    ghostex_gx_chat_core::transcript::screen_mask::mask_model(&mut card);
-    for key in ["body", "markdown"] {
-        let shown = card[key].as_str().unwrap();
-        assert!(shown.starts_with("Write to"), "{shown}");
+    let card = cards(&state).remove(0);
+    for shown in [
+        card["body"].to_string(),
+        card["markdown"].to_string(),
+        card["card"]["preview"].to_string(),
+    ] {
+        assert!(shown.contains("Write to"), "{shown}");
         assert!(
             !shown.contains("jane.roe") && !shown.contains("AbCdEf0123"),
             "{shown}"
         );
     }
+    // Drawn again with nothing new, the card stays as it was; with the mode off it is the text.
+    rows::refresh(&mut state, &context(T0 + 91_000));
+    assert_eq!(cards(&state).remove(0), card);
+    state.core.screenshot_mode = false;
+    rows::refresh(&mut state, &context(T0 + 92_000));
+    assert_eq!(body(&state), text);
+}
+
+/// A text only one of the chats could give is not shown as the other one's.
+#[test]
+fn a_text_one_chat_could_not_give_is_not_borrowed_from_another() {
+    let command = "read -r msg < /tmp/first; ghostex agents send S1u:P2alb:G1a \"$msg\"; read -r msg < /tmp/second; ghostex agents send S2v:P3def:G2b \"$msg\"";
+    let output = "{\"ok\":true,\"status\":\"delivered\",\"to\":\"S1u:P2alb:G1a\",\"sendRequestId\":\"r1\"}\n{\"ok\":true,\"status\":\"delivered\",\"to\":\"S2v:P3def:G2b\",\"sendRequestId\":\"r2\"}";
+    let mut state = chat(call("c1", T0 + 1_000, command, Some(output)));
+    let (request, _) = asked(&mut state, T0 + 90_000).expect("a read");
+    answer(
+        &mut state,
+        request,
+        json!({ "c1#0": { "text": "For the first." }, "c1#1": { "state": "offline" } }),
+    );
+    let shown: Vec<String> = cards(&state)
+        .iter()
+        .map(|card| card["body"].as_str().unwrap().to_string())
+        .collect();
+    let shown = shown.join("\n");
+    assert_eq!(shown.matches("For the first.").count(), 1, "{shown}");
+    assert!(shown.contains("isn't connected"), "{shown}");
 }
