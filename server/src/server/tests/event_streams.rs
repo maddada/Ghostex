@@ -241,3 +241,59 @@ async fn a_closed_notification_socket_leaves_no_hub_subscriber() {
     }
     assert_eq!(state.event_hub.subscriber_count(), 0);
 }
+
+async fn wait_for_viewers(state: &AppState, expected: usize) {
+    let deadline = Instant::now() + EXPECTED;
+    while state.event_hub.viewer_count() != expected && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(state.event_hub.viewer_count(), expected);
+}
+
+/// Whether Auto Sleep would run now, at a time no client's report of what it shows still covers.
+fn auto_sleep_runs(state: &AppState) -> bool {
+    let long_after_any_report = chrono::Utc::now().timestamp_millis() + 60 * 60 * 1_000;
+    crate::session_auto_sleep::sweep_allowed(state.event_hub.viewer_count(), long_after_any_report)
+}
+
+/// With the app closed only gxserver's own listeners and a phone's notification socket are left:
+/// neither has a chat on screen, so Auto Sleep runs.
+#[tokio::test]
+async fn auto_sleep_runs_while_only_gxserver_and_notification_sockets_listen() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let _script_service = state.event_hub.subscribe();
+    let address = serve(state.clone()).await;
+    let mut phone = connect(address, &state.auth_token, Some("notifications")).await;
+    assert_eq!(
+        next_type(&mut phone).await.as_deref(),
+        Some("eventStreamReady")
+    );
+    assert_eq!(state.event_hub.subscriber_count(), 2);
+    assert_eq!(state.event_hub.viewer_count(), 0);
+    assert!(auto_sleep_runs(&state));
+}
+
+/// The app or the web build (the full stream), an open chat, and a phone's sessions list each hold
+/// Auto Sleep off until they close, however they close.
+#[tokio::test]
+async fn auto_sleep_waits_for_every_client_that_can_show_a_chat() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let address = serve(state.clone()).await;
+    for stream in [None, Some("sessionChat"), Some("sessionsList")] {
+        let mut client = connect(address, &state.auth_token, stream).await;
+        wait_for_viewers(&state, 1).await;
+        assert!(!auto_sleep_runs(&state), "{stream:?}");
+        client.close(None).await.expect("close");
+        drop(client);
+        wait_for_viewers(&state, 0).await;
+        assert!(auto_sleep_runs(&state), "{stream:?}");
+
+        // Gone without a goodbye, as a killed app leaves it.
+        let client = connect(address, &state.auth_token, stream).await;
+        wait_for_viewers(&state, 1).await;
+        drop(client);
+        wait_for_viewers(&state, 0).await;
+    }
+}

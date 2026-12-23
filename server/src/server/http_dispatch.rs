@@ -47,7 +47,7 @@ pub(super) async fn handle_http_request(
         .await
 }
 
-async fn handle_http_request_inner(
+pub(super) async fn handle_http_request_inner(
     state: Arc<AppState>,
     request: Request<Body>,
 ) -> std::result::Result<Response<Body>, Infallible> {

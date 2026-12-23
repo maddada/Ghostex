@@ -485,7 +485,7 @@ fn indexed_status(
     answered_pages: &std::collections::BTreeSet<String>,
 ) -> String {
     // A page that only waited to be seen (`asker_from_entry`): cleared or seen, it reads Seen.
-    let seen_only = entry.kind == "page" && (entry.awaits_seen || entry.tags.is_empty());
+    let seen_only = entry.seen_only();
     let server_answered =
         entry.kind == "page" && answered_pages.contains(&entry.id.to_ascii_lowercase());
     match entry.status.as_str() {
@@ -512,7 +512,7 @@ fn asker_from_entry(entry: &ResourceEntry) -> Asker {
         "form" => AskerKind::Form,
         _ => AskerKind::Page,
     };
-    let seen_only = kind == AskerKind::Page && (entry.awaits_seen || entry.tags.is_empty());
+    let seen_only = kind == AskerKind::Page && entry.seen_only();
     Asker {
         id: entry.id.clone(),
         kind,

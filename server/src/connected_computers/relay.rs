@@ -388,6 +388,22 @@ pub(crate) async fn relay(
     if let Some(message) = refused {
         return call.refuse(StatusCode::FORBIDDEN, "forbidden", message.to_string());
     }
+    if let Some(message) = crate::free_computers::relay_refusal(
+        &state,
+        caller,
+        server_id,
+        &computer.name,
+        forwarded,
+        &bytes,
+    )
+    .await
+    {
+        return call.refuse(
+            StatusCode::CONFLICT,
+            crate::free_computers::NOT_FREE_CODE,
+            message,
+        );
+    }
     call.long_poll = is_long_poll(forwarded, &bytes);
     // An agent's message to another computer says who sent it before it leaves; the other
     // computer passes it on as it came (session_chat_send/sender_mark.rs). One of the user's own

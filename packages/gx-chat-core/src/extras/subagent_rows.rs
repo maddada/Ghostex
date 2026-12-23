@@ -65,6 +65,8 @@ fn scope<'a>(
         askers: Vec::new(),
         question_tags: Vec::new(),
         agent_message_deliveries: None,
+        sent_texts: None,
+        sent_texts_revision: 0,
         backfilled: &view.backfilled,
         question_forms: std::cell::OnceCell::new(),
         tool_cards: view.effective_tool_cards(),
@@ -145,6 +147,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         approval_wait: None,
         session_directory_revision: 0,
         agent_message_deliveries: None,
+        sent_texts_revision: 0,
         // A subagent's transcript links no Q-tags.
         answers_on_the_way: Vec::new(),
         resource_index_digest: 0,

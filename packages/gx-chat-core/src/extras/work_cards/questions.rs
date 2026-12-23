@@ -602,12 +602,14 @@ pub fn settle_page_counts(
             result["questionsAnswered"].as_u64(),
             result["questionsTotal"].as_u64(),
         ) {
+            // An older gxserver sends no single cards.
+            let sent = result["questionsSent"].as_u64().unwrap_or(0);
             if state
                 .extras
                 .panels
                 .page_question_counts
-                .insert(page_id.clone(), (answered, total))
-                != Some((answered, total))
+                .insert(page_id.clone(), (answered, total, sent))
+                != Some((answered, total, sent))
             {
                 changed = true;
             }
@@ -625,7 +627,7 @@ pub fn settle_page_counts(
 }
 
 /// How much a page still asks, after its name in the quieter colour: answered of total ("0/14",
-/// "10/16"; a pick or words in the page's saved draft counts, sent or not), nothing for a page
+/// "10/16"; an answer the reader gave in the page's saved draft counts, sent or not), nothing for a page
 /// that asks nothing and waits to be marked seen. Before its gxserver has said, the questions its
 /// block lists, none answered.
 ///
@@ -638,6 +640,10 @@ pub fn settle_page_counts(
 /// how many questions answered". Page and form rows say answered/total ("0/1", "2/7") in place of
 /// "(N questions)" and "(N/M answered)", following the draft as answers arrive. Supersedes the
 /// 2026-11-11 wording above.
+///
+/// CDXC:LivePages 2026-12-23 DECISION:
+/// On the proposal page for "Send this one" (W874): a page some of whose cards were sent keeps its
+/// one Inbox row, which says how many went ("1 of 22 sent") in place of how many are answered.
 pub(crate) fn page_count(
     state: &ChatState,
     asker: &crate::transcript::open_questions::Asker,
@@ -648,13 +654,16 @@ pub(crate) fn page_count(
     if asker.seen_only {
         return String::new();
     }
-    let (answered, total) = state
+    let (answered, total, sent) = state
         .extras
         .panels
         .page_question_counts
         .get(&asker.id.to_ascii_lowercase())
         .copied()
-        .unwrap_or((0, asker.tags.len() as u64));
+        .unwrap_or((0, asker.tags.len() as u64, 0));
+    if sent > 0 {
+        return format!("{sent} of {total} sent");
+    }
     answered_of(answered, total)
 }
 

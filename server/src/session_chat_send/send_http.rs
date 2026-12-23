@@ -233,6 +233,31 @@ pub(super) async fn send_session_chat_message_attempt(
     body: &Value,
     is_user_device: bool,
 ) -> RoutedResponse {
+    // A `/compact` Ghostex sends names why (chat_compactions.rs).
+    let cause = body
+        .get("params")
+        .and_then(Value::as_object)
+        .and_then(crate::chat_compactions::cause_param);
+    crate::chat_compactions::with_cause(
+        cause,
+        Box::pin(send_message_attempt(
+            state,
+            endpoint_path,
+            request_id,
+            body,
+            is_user_device,
+        )),
+    )
+    .await
+}
+
+async fn send_message_attempt(
+    state: &AppState,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+    is_user_device: bool,
+) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
@@ -440,7 +465,7 @@ pub(super) async fn send_session_chat_message_attempt(
                 },
             );
         };
-        // CDXC:AgentScreenDetection 2026-10-17 WHY: the Mode pill cycles Cursor with Shift+Tab, which
+        // CDXC:AgentScreenDetection 2026-10-17 WHY: the Mode row cycles Cursor with Shift+Tab, which
         // on Cursor's command approval is "Run Everything" and would turn approvals off for the
         // whole session, so a mode step waits until the approval is answered.
         if key == "shift-tab"

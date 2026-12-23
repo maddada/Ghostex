@@ -1238,6 +1238,7 @@ impl ChatOptionMenuPanel {
                         ))
                     }),
             )
+            .children(self.render_model_mode_row(active, &appearance, &palette, cx))
             .children(self.render_model_traits(
                 &view,
                 &traits,

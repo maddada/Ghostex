@@ -98,7 +98,7 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
         if retired.contains(&lower_id) {
             continue;
         }
-        let awaits_seen = entry.awaits_seen || entry.tags.is_empty();
+        let awaits_seen = entry.seen_only();
         let mark = PublishedPageMark {
             id: entry.id.clone(),
             title: if entry.title.trim().is_empty() {
@@ -250,7 +250,7 @@ fn published_page_row(mark: &PublishedPageMark, effective_at: i64) -> ChatRow {
     if let Some(source) = &mark.source {
         page.insert("source".to_string(), json!(source));
     }
-    if mark.awaits_seen || mark.tags.is_empty() {
+    if mark.awaits_seen {
         // Keep `questions` absent so `open_questions.rs` keeps `seen_only = true` (Statuses, not Pings).
         page.insert("awaitsSeen".to_string(), json!(true));
     } else {

@@ -187,9 +187,12 @@ impl AccountsTab {
         } else {
             bar = bar.child(strip).child(title_row);
             if view == AccountsView::Privacy {
-                bar = bar.child(div().text_size(px(13.0)).text_color(hsla(p.muted)).child(
-                    "Control account access and what people see when you share your screen.",
-                ));
+                bar = bar.child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(hsla(p.muted))
+                        .child("Choose which sign-ins and chats Ghostex may read."),
+                );
             }
         }
         bar.into_any_element()

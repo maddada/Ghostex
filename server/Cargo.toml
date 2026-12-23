@@ -48,7 +48,7 @@ tiny-skia = "0.12"
 ghostex-agent-sync = { path = "../packages/agent-sync" }
 # The live subscription to a Work workspace's team Convex project (crate::team_sync). rustls, not the
 # default vendored OpenSSL, so it reuses the TLS stack the server already ships.
-convex = { version = "0.10.4", default-features = false, features = ["rustls-tls-webpki-roots"] }
+convex = { version = "0.11.1", default-features = false, features = ["rustls-tls-webpki-roots"] }
 # The voice agent's provider sockets use the same WebSocket stack as the Ghostex client crates.
 # Axum 0.8.9 and Convex 0.10.4 still bring their own versions (0.29 and 0.28).
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
@@ -124,6 +124,15 @@ rquickjs = "0.15.0"
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
 
+# Whether somebody is using this computer (src/free_computers/input_linux.rs): the compositor's
+# idle clock on Wayland, GNOME's over D-Bus, the X11 screensaver's elsewhere. Pure Rust, so the
+# static remote builds need no system library.
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+x11rb = { version = "0.14", features = ["screensaver"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
@@ -153,6 +162,11 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Authorization",
     "Win32_System_WindowsProgramming",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_System_Power",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
 ] }
 
 [patch.crates-io]

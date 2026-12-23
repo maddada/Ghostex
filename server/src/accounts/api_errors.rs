@@ -28,6 +28,9 @@ pub(crate) const CLAUDE_TRANSIENT_ERROR_CODE: &str = "server_error";
 pub(crate) const QUICK_TRIES: u64 = 5;
 /// The wait before each quick try, in seconds.
 const QUICK_DELAYS_SECS: [i64; QUICK_TRIES as usize] = [5, 15, 60, 120, 300];
+/// Exponential backoff schedule (`3m -> 10m -> 30m`, then pause) for network/DNS outage errors
+/// such as `EAI_AGAIN` / `getaddrinfo` (CDXC:Coordinators 2026-12-23 Q1132 `dedupe-plus-backoff`).
+pub(crate) const OUTAGE_BACKOFF_SECS: [i64; 3] = [180, 600, 1800];
 /// How often a session waiting for the network looks again.
 pub(crate) const NETWORK_RECHECK: Duration = Duration::from_secs(5);
 /// How often a quick try held back by the agent's screen looks again.
@@ -40,6 +43,33 @@ const PROBE_TTL: Duration = Duration::from_secs(3);
 /// Whether a recovery is about a connection or server error (the only trigger with quick tries).
 pub(crate) fn is_connection_trigger(recovery: &Value) -> bool {
     recovery["trigger"].as_str() == Some(SESSION_CHAT_NOTICE_STREAM_ERROR)
+}
+
+/// Returns `true` when an API/agent error text indicates a DNS or network outage (such as
+/// `EAI_AGAIN` / `getaddrinfo` / `ENOTFOUND` / `ENETUNREACH`) that should follow
+/// [`outage_backoff`] (`3m -> 10m -> 30m -> pause`) instead of tight flat retries.
+pub(crate) fn is_network_outage_error(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("eai_again")
+        || lower.contains("getaddrinfo")
+        || lower.contains("enotfound")
+        || lower.contains("enetunreach")
+        || lower.contains("ehostunreach")
+        || lower.contains("err_name_not_resolved")
+        || (lower.contains("dns")
+            && (lower.contains("lookup")
+                || lower.contains("resolve")
+                || lower.contains("failed")
+                || lower.contains("error")
+                || lower.contains("timeout")))
+}
+
+/// Exponential backoff (`3m -> 10m -> 30m`) for network/DNS outages; returns `None` after 3
+/// retries so recovery pauses instead of filling transcripts during an outage (Q1132).
+pub(crate) fn outage_backoff(attempt: u64) -> Option<chrono::Duration> {
+    OUTAGE_BACKOFF_SECS
+        .get(attempt as usize)
+        .map(|seconds| chrono::Duration::seconds(*seconds))
 }
 
 /// The wait before the next try after `attempt` tries, for a connection or server error.
@@ -91,6 +121,7 @@ fn conversation_row(record: &Value) -> bool {
         Some("assistant") => true,
         Some("user") => {
             record["isMeta"] != true
+                && !crate::acp::claude_in_place_compaction::is_compaction_row(record)
                 && match &record["message"]["content"] {
                     Value::String(text) => !text.trim().is_empty(),
                     Value::Array(blocks) => blocks.iter().any(|block| block["type"] == "text"),

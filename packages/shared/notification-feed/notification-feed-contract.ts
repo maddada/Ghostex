@@ -76,6 +76,8 @@ export type NotificationFeedItem = {
   securityEntry?: number;
   /** Set on computer-load rows (`sessionId` `computer:load`): this computer is low on disk or memory. */
   computerLoad?: boolean;
+  /** Set on coordinator-owned `needsInput` rows fired directly from a worker question in Inbox. */
+  coordinatorAsk?: boolean;
   /** ISO timestamp. */
   createdAt: string;
   read: boolean;
@@ -173,6 +175,7 @@ export function normalizeNotificationFeedItem(value: unknown): NotificationFeedI
     ...(typeof raw.seen === 'boolean' ? { seen: raw.seen } : {}),
     ...(typeof raw.securityEntry === 'number' ? { securityEntry: raw.securityEntry } : {}),
     ...(raw.computerLoad === true ? { computerLoad: true } : {}),
+    ...(raw.coordinatorAsk === true ? { coordinatorAsk: true } : {}),
     sessionId,
     subtitle: readString(raw.subtitle) ?? '',
     title: readString(raw.title) ?? '',

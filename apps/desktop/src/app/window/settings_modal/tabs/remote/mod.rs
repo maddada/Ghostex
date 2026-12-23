@@ -48,6 +48,7 @@ mod ssh_form;
 mod ssh_row;
 mod style;
 mod tailscale;
+mod your_computers;
 
 use super::super::super::native_modal_kit::capture_child_bounds;
 use super::super::fields::{FieldStates, QrGrid, SettingsPage};
@@ -127,6 +128,11 @@ pub(super) enum RemoteFold {
     Advanced,
 }
 
+/// The search section of the Overview's "Your computers" card, the mesh, which the app draws.
+pub(crate) const YOUR_COMPUTERS: &str = "yourComputers";
+/// The browser has no mesh card, also when the page's own name is searched.
+const DRAWS_YOUR_COMPUTERS: bool = !cfg!(ghostex_web);
+
 /// The Devices tabs (`device_checks/controls.rs` TABS keys) a Settings search matches, in tab
 /// order; `None` while nothing is searched. The Relay row is listed under Easy Connect but lives in
 /// Advanced, so it matches Advanced too, as the page draws it.
@@ -138,13 +144,17 @@ pub(crate) fn search_tab_keys(store: &SettingsStore) -> Option<Vec<&'static str>
     if !search.has_matches() {
         return Some(Vec::new());
     }
-    let shows = |anchor: &str| should_show_section(&search.section(anchor), None);
+    let shows = |anchor: &str| {
+        should_show_section(&search.section(anchor), None)
+            && (anchor != YOUR_COMPUTERS || DRAWS_YOUR_COMPUTERS)
+    };
     let relay = search
         .section("easyConnect")
         .visible_keys
         .contains("easyConnectRelay");
     Some(
         [
+            YOUR_COMPUTERS,
             "easyConnect",
             "remoteMachines",
             "currentMachine",
@@ -283,7 +293,11 @@ pub(crate) struct RemoteTab {
     /// Turn on is on its way (app/remote_screen_state.rs).
     pub(super) remote_screen_off_machines: HashSet<String>,
     pub(super) remote_screen_turning_on: HashSet<String>,
+    open_page: Option<OpenSettingsPage>,
 }
+
+/// Opens another page of the Settings window from this one.
+pub(crate) type OpenSettingsPage = Rc<dyn Fn(SettingsTabId, &mut Window, &mut gpui::App)>;
 
 impl super::HoldsUnsavedInput for RemoteTab {
     /// An open Add a machine / edit dialog, an unsaved Advanced edit or a device removal
@@ -316,6 +330,12 @@ impl SettingsPage for RemoteTab {
 }
 
 impl RemoteTab {
+    /// CDXC:Settings 2026-12-23 WHY: Devices' page has a store of its own (`make_remote_store`), so choosing a page there moved nothing in the Settings window and the "Matches on" buttons looked dead. The app that draws the page passes how to move the window.
+    pub(crate) fn opening_pages_with(mut self, open_page: OpenSettingsPage) -> Self {
+        self.open_page = Some(open_page);
+        self
+    }
+
     pub(crate) fn new(
         store: Entity<SettingsStore>,
         window: &mut Window,
@@ -430,6 +450,7 @@ impl RemoteTab {
             remote_screen_machines: HashSet::new(),
             remote_screen_off_machines: HashSet::new(),
             remote_screen_turning_on: HashSet::new(),
+            open_page: None,
             computer_icons: Default::default(),
             kept_machine_form: None,
             machines_bounds: Rc::new(Cell::new(None)),
@@ -1240,12 +1261,14 @@ impl Render for RemoteTab {
         let mut blocks: Vec<PageBlock> = Vec::new();
         if searching && !search.has_matches() {
             let store = self.store.clone();
+            let open_page = self.open_page.clone();
             blocks.push(PageBlock::plain(render_no_matches(
                 &t.p,
                 SettingsTabId::Remote,
                 &matching,
-                move |tab, _window, cx| {
-                    store.update(cx, |store, cx| store.set_active_tab(tab, cx));
+                move |tab, window, cx| match &open_page {
+                    Some(open_page) => open_page(tab, window, cx),
+                    None => store.update(cx, |store, cx| store.set_active_tab(tab, cx)),
                 },
             )));
         } else {
@@ -1268,6 +1291,12 @@ impl Render for RemoteTab {
                 if self.pair_again_waiting > 0 {
                     layout =
                         layout.child(pair_again::pair_again_line(&t, self.pair_again_waiting, cx));
+                }
+                if searching && DRAWS_YOUR_COMPUTERS && shows(YOUR_COMPUTERS) {
+                    if tab_names {
+                        layout = layout.child(search_tab_name("Overview"));
+                    }
+                    layout = layout.child(your_computers::your_computers_line(&t, cx));
                 }
                 if (full || selected == "easyConnect") && (!searching || shows("easyConnect")) {
                     if tab_names {

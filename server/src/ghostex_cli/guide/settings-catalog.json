@@ -63,7 +63,7 @@
     {
       "key": "experiencePreset",
       "title": "Experience",
-      "subtitle": "Pick how much the chat box, chat, sidebar and Settings show. Chill: minimal chat box in Auto mode, one-line status while agents work, and a clean sidebar with names only. Regular: mode picker and Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter. Advanced: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings. Click a card to preview before applying. Each area below follows it; change one and it says Custom.",
+      "subtitle": "Pick how much the chat box, chat, sidebar and Settings show. Chill: minimal chat box, one-line status while agents work, and a clean sidebar with names only. Regular: Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter. Advanced: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings. Click a card to preview before applying. Each area below follows it; change one and it says Custom.",
       "tab": "experience",
       "tabTitle": "Experience",
       "section": "experience",
@@ -92,7 +92,7 @@
     {
       "key": "experienceChatBox",
       "title": "Chat box",
-      "subtitle": "Chill: the field, the model, the effort, •••, the mic and Send. Regular adds the mode and Maximize chat box; the terminal is in •••. Advanced adds the terminal button and the context ring.",
+      "subtitle": "Chill: the field, the model, the effort, •••, the mic and Send. Regular adds Maximize chat box; the terminal is in •••. Advanced adds the terminal button and the context ring.",
       "tab": "experience",
       "tabTitle": "Experience",
       "section": "experience",
@@ -485,19 +485,6 @@
       "min": 0,
       "max": 100,
       "step": 10,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "chatComposerModePicker",
-      "title": "Mode in the chat box",
-      "subtitle": "Show the mode picker (Auto, Plan, Full permissions and the like) in the chat box. Off, new chats follow the permission level in Settings > Permissions. The phone has its own switch.",
-      "tab": "chatBox",
-      "tabTitle": "Chat Box",
-      "section": "chatBox",
-      "sectionTitle": "Chat Box",
-      "type": "boolean",
-      "default": true,
       "powerUserFlag": true,
       "agentWritable": true
     },
@@ -2949,7 +2936,7 @@
     {
       "key": "workerNotifications",
       "title": "Workers",
-      "subtitle": "How a coordinator's workers reach you. A worker shows only a yellow dot while it works, and its questions go to the coordinator that started it: one that still blocks the worker after a minute also shows in that coordinator's Inbox, where you can answer it. Off: when they finish, ask a question, can't take a message, stop moving or hit an error, only their coordinator is told, with no bell alerts. Silent: they also show in the bell, without the sound or system notification. Sound: they alert like any other agent. An approval, every account out of usage and a sign-in that stopped working always reach you.",
+      "subtitle": "How a coordinator's workers reach you. A worker shows only a yellow dot while it works, and its built-in questions go to the coordinator that started it first; one still waiting after a minute moves into that coordinator's Inbox. Off: when workers finish, can't take a message, stop moving or hit an error, only their coordinator is told, with no bell alerts. Silent: those also show in the bell, without the sound or system notification. Sound: they alert like any other agent. Any worker question sent to your coordinator's Inbox (Blocked, Pings, Live pages, or a built-in question still waiting after a minute), plus approvals, every account out of usage and a sign-in that stopped working, always reach you via the coordinator.",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -11584,6 +11571,42 @@
       "agentWritable": false
     },
     {
+      "key": "screenshotMode",
+      "title": "Broadcast mode",
+      "subtitle": "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.",
+      "tab": "broadcastMode",
+      "tabTitle": "Broadcast Mode",
+      "section": "broadcastMode",
+      "sectionTitle": "Broadcast Mode",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "broadcastAutoOn",
+      "title": "Turn on Broadcast mode automatically",
+      "subtitle": "Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone.",
+      "tab": "broadcastMode",
+      "tabTitle": "Broadcast Mode",
+      "section": "broadcastMode",
+      "sectionTitle": "Broadcast Mode",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": false
+    },
+    {
+      "key": "hideAccountEmails",
+      "title": "Hide emails",
+      "subtitle": "Mask your account email addresses in Ghostex, also while Broadcast mode is off. Account names stay.",
+      "tab": "broadcastMode",
+      "tabTitle": "Broadcast Mode",
+      "section": "broadcastMode",
+      "sectionTitle": "Broadcast Mode",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "accounts",
       "title": "Accounts, usage stats and automatic continuation",
       "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, CLIProxyAPI hubs, tools, rules, error recovery and retry settings.",
@@ -11692,42 +11715,6 @@
       "agentWritable": false
     },
     {
-      "key": "hideAccountEmails",
-      "title": "Hide emails",
-      "subtitle": "Hide account email addresses in Accounts and account switchers. Find this in Accounts > Privacy.",
-      "tab": "accounts",
-      "tabTitle": "Accounts",
-      "section": "accounts-screen-sharing",
-      "sectionTitle": "Broadcast privacy",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": false
-    },
-    {
-      "key": "screenshotMode",
-      "title": "Broadcast mode",
-      "subtitle": "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy.",
-      "tab": "accounts",
-      "tabTitle": "Accounts",
-      "section": "accounts-screen-sharing",
-      "sectionTitle": "Broadcast privacy",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "broadcastAutoOn",
-      "title": "Turn on Broadcast mode automatically",
-      "subtitle": "Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone. Find it in Accounts > Privacy.",
-      "tab": "accounts",
-      "tabTitle": "Accounts",
-      "section": "accounts-screen-sharing",
-      "sectionTitle": "Broadcast privacy",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": false
-    },
-    {
       "key": "coordinatorWork-large",
       "title": "Large and complex work",
       "subtitle": "The agent, model and effort a coordinator starts a thread on for large work. Also ghostex coordinator start-thread --work large.",
@@ -11795,8 +11782,41 @@
     },
     {
       "key": "coordinatorComputers",
-      "title": "Computers threads may run on",
-      "subtitle": "This computer and every connected computer whose agents are shared, each with a switch.",
+      "title": "When agents may start work on each computer",
+      "subtitle": "Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "computers",
+      "sectionTitle": "Where threads run",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorAwayAfter",
+      "title": "I'm away after",
+      "subtitle": "How long without mouse or keyboard input counts as away, 15 minutes unless you change it. A locked or sleeping screen counts at once.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "computers",
+      "sectionTitle": "Where threads run",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorKeepMemoryFree",
+      "title": "Keep memory free",
+      "subtitle": "No thread starts on a computer with less memory than this left.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "computers",
+      "sectionTitle": "Where threads run",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorKeepStorageFree",
+      "title": "Keep storage free",
+      "subtitle": "No thread starts on a computer with less storage than this left.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "computers",
@@ -12489,8 +12509,8 @@
     },
     {
       "key": "claudeIdleCompaction",
-      "title": "Compact idle chats before the prompt cache expires",
-      "subtitle": "Claude Code compacts a long chat that has been idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message doesn't re-read the whole chat uncached. Runs only on a 1-hour cache. Auto Sleep waits for it before sleeping a qualifying Claude chat. In Claude Code's row. Applies to Claude sessions started or resumed after you change it.",
+      "title": "Compact idle Claude chats automatically",
+      "subtitle": "A long Claude chat that has sat idle for almost an hour is compacted automatically, just before it drops out of Claude's cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. It needs a 1-hour cache, and Auto Sleep waits for it. Native chats follow a change at once, Terminal-based ones when you start or reopen them.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12639,8 +12659,8 @@
     },
     {
       "key": "antigravityIdleCompaction",
-      "title": "Compact idle Antigravity chats",
-      "subtitle": "Ghostex compacts a long Antigravity chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it. In Antigravity's row.",
+      "title": "Compact idle Antigravity chats automatically",
+      "subtitle": "A long Antigravity chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12691,8 +12711,8 @@
     },
     {
       "key": "opencodeIdleCompaction",
-      "title": "Compact idle OpenCode chats",
-      "subtitle": "Ghostex compacts a long OpenCode chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it. In OpenCode's row.",
+      "title": "Compact idle OpenCode chats automatically",
+      "subtitle": "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12743,8 +12763,8 @@
     },
     {
       "key": "grokIdleCompaction",
-      "title": "Compact idle Grok Build chats",
-      "subtitle": "Ghostex compacts a long Grok Build chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it. In Grok Build's row.",
+      "title": "Compact idle Grok Build chats automatically",
+      "subtitle": "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -16124,6 +16144,28 @@
       "agentWritable": false
     },
     {
+      "key": "computerMesh",
+      "title": "Your mesh",
+      "subtitle": "Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "yourComputers",
+      "sectionTitle": "Your computers",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "computerMeshAgentAccess",
+      "title": "Agent access",
+      "subtitle": "While it is on for two computers in your mesh, their agents can read, message and start chats on each other.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "yourComputers",
+      "sectionTitle": "Your computers",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "computerName",
       "title": "Name",
       "subtitle": "The computer's name, set by the system; Ghostex, your phone and other computers show it, and it titles this row.",
@@ -18341,6 +18383,14 @@
       "noTerminalBinding": true
     },
     {
+      "id": "openCatchUp",
+      "title": "Open Catch up",
+      "description": "Go through everything waiting in the focused chat's Session Inbox, one at a time.",
+      "defaultKey": "ctrl+alt+u",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+u",
+      "noTerminalBinding": true
+    },
+    {
       "id": "catchUpLater",
       "title": "Catch up: Later",
       "description": "While Catch up is open, keep the current item in your Inbox for later and go on.",
@@ -18378,8 +18428,36 @@
     {
       "id": "catchUpUndo",
       "title": "Catch up: Undo",
-      "description": "While Catch up is open, undo the last Read or Later.",
+      "description": "While Catch up is open, undo the last step.",
       "defaultKey": "z",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpAnswer1",
+      "title": "Catch up: Answer 1",
+      "description": "While Catch up is open, give the first answer of the current item.",
+      "defaultKey": "1",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpAnswer2",
+      "title": "Catch up: Answer 2",
+      "description": "While Catch up is open, give the second answer of the current item.",
+      "defaultKey": "2",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpAnswer3",
+      "title": "Catch up: Answer 3",
+      "description": "While Catch up is open, give the third answer of the current item.",
+      "defaultKey": "3",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpAnswer4",
+      "title": "Catch up: Answer 4",
+      "description": "While Catch up is open, give the fourth answer of the current item.",
+      "defaultKey": "4",
       "noTerminalBinding": true
     },
     {

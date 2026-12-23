@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 #[cfg(not(ghostex_web))]
 mod approved_pairs;
+#[cfg(not(ghostex_web))]
+mod computer_use;
 mod controls;
 mod evidence;
 mod link_pair;
@@ -33,10 +35,14 @@ pub(crate) struct Checks {
     pairs: approved_pairs::Panel,
     #[cfg(not(ghostex_web))]
     mesh: mesh::Panel,
+    #[cfg(not(ghostex_web))]
+    uses: computer_use::Panel,
     popover: menu::Popover,
     controls: controls::Controls,
     /// The tab a search last flashed, and how many flashes so far (each flash a new animation).
     search_flash: (Option<&'static str>, u64),
+    /// A search found the "Your computers" card: scroll to it once it is drawn.
+    show_card: bool,
     removal: Option<removal::Remove>,
     notice: Option<String>,
     pub(crate) open: bool,
@@ -346,6 +352,8 @@ impl GhostexGpuiApp {
         if let Some(panel) = self.remote_panel(window, cx) {
             return panel;
         }
+        let checks = &mut self.native_sidebar.checks;
+        let show_card = !checks.reports.is_empty() && std::mem::take(&mut checks.show_card);
         let checks = &self.native_sidebar.checks;
         let ink = titlebar_active_text_color();
         let compact = window.viewport_size().width < px(1150.);
@@ -448,6 +456,18 @@ impl GhostexGpuiApp {
         }
         if !locals.is_empty() {
             body = body.child(network(&edges, checks, self, cx));
+        }
+        if show_card {
+            // The card comes right after the graph and whatever stands above it.
+            let above = [
+                checks.notice.is_some(),
+                checks.legend,
+                checks.picker_open && computers(checks).len() >= 2,
+                !locals.is_empty(),
+            ];
+            checks
+                .scroll
+                .scroll_to_top_of_item(above.into_iter().filter(|shown| *shown).count());
         }
         #[cfg(not(ghostex_web))]
         {
@@ -1067,6 +1087,7 @@ impl GhostexGpuiApp {
             {
                 self.refresh_approved_pairs_quietly(cx);
                 self.poll_mesh(cx);
+                self.poll_computer_use(cx);
             }
         }
         self.notify_native_sidebar(cx);

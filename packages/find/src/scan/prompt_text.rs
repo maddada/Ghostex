@@ -97,7 +97,9 @@ pub(super) fn visible_user_prompt(text: &str) -> Option<String> {
     {
         return None;
     }
-    if let Some(clean) = unwrap_page_change_prompt(trimmed) {
+    if let Some(clean) =
+        unwrap_page_change_prompt(trimmed).or_else(|| unwrap_page_card_prompt(trimmed))
+    {
         return (!clean.is_empty()).then_some(clean);
     }
     if let Some(first_token) = trimmed.split_whitespace().next() {
@@ -119,23 +121,8 @@ fn unwrap_page_change_prompt(text: &str) -> Option<String> {
     const CLOSE: &str = "</ghostex-page-change>";
     let rest = text.strip_prefix(OPEN)?;
     let head_end = rest.find('>')?;
-    let head = &rest[..head_end];
     let body = rest[head_end + 1..].strip_suffix(CLOSE)?.trim();
-    let title = head
-        .find("title=\"")
-        .and_then(|start| {
-            let after = &head[start + 7..];
-            let end = after.find('"')?;
-            Some(
-                after[..end]
-                    .replace("&quot;", "\"")
-                    .replace("&lt;", "<")
-                    .replace("&gt;", ">")
-                    .replace("&amp;", "&"),
-            )
-        })
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let title = page_title(&rest[..head_end]);
     let note = if body.starts_with('{') {
         let mut stream = serde_json::Deserializer::from_str(body).into_iter::<serde_json::Value>();
         stream
@@ -169,6 +156,75 @@ fn unwrap_page_change_prompt(text: &str) -> Option<String> {
     } else {
         format!("{note} \u{b7} {label}")
     })
+}
+
+/// The `title` attribute of a Live page message's opening tag.
+fn page_title(head: &str) -> Option<String> {
+    let after = &head[head.find("title=\"")? + 7..];
+    let title = after[..after.find('"')?]
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    Some(title.trim().to_string()).filter(|title| !title.is_empty())
+}
+
+/// Cards of a Live page sent on their own (`<ghostex-page-card>`, written by
+/// server/src/visual_pages/cards.rs) as the words they sent: their picks and notes, then the page.
+/// New cards and changed ones that went together are an envelope each.
+fn unwrap_page_card_prompt(text: &str) -> Option<String> {
+    const CLOSE: &str = "</ghostex-page-card>";
+    let mut rest = text;
+    let mut sent: Vec<String> = Vec::new();
+    while rest.starts_with("<ghostex-page-card") {
+        let (words, after) = unwrap_one_page_card(rest)?;
+        sent.push(words);
+        rest = after[after.find(CLOSE)? + CLOSE.len()..].trim_start();
+    }
+    (!sent.is_empty()).then(|| sent.join("\n"))
+}
+
+/// The first envelope's words, and the text after its answers (which may hold the closing tag's own
+/// words, so it is looked for only behind them).
+fn unwrap_one_page_card(text: &str) -> Option<(String, &str)> {
+    let rest = text.strip_prefix("<ghostex-page-card")?;
+    let head_end = rest.find('>')?;
+    let head = &rest[..head_end];
+    let title = page_title(head);
+    let body = rest[head_end + 1..].trim_start();
+    let mut stream = serde_json::Deserializer::from_str(body).into_iter::<serde_json::Value>();
+    let sent = stream.next()?.ok()?;
+    let after = &body[stream.byte_offset()..];
+    // Only a changed card is wrapped in `was` and `now`; a question may be called "now".
+    let answers = if head.contains(" change=\"true\"") {
+        sent.get("now")?
+    } else {
+        &sent
+    }
+    .as_object()?;
+    let words = answers
+        .iter()
+        .filter_map(|(key, value)| {
+            let value = match value {
+                serde_json::Value::String(text) => text.trim().to_string(),
+                serde_json::Value::Array(items) => items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                other => other.to_string(),
+            };
+            (!value.is_empty() && value != "skipped").then(|| match key.strip_suffix(" (note)") {
+                Some(_) => value,
+                None => format!("{key}: {value}"),
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ");
+    let page = title.map_or("a Live page".to_string(), |title| {
+        format!("\u{201c}{title}\u{201d}")
+    });
+    Some((format!("{words} \u{b7} Sent on its own from {page}"), after))
 }
 
 #[cfg(test)]

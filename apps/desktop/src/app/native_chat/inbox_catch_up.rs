@@ -7,7 +7,8 @@
 //! (⋯ with Pop out, the Keep open pin, ×). A Live page (a status or a ping that is a page) shows
 //! as itself, to read, scroll and answer there (catch_up_page.rs, one copy per host); anything else
 //! (a to-do style status, an ask, a to-do, a decision, an approval) shows its floating card's content
-//! in the card and that card's buttons in the bar (dock_row_card.rs). ← (Later), → (Read), O (Open link), R (Reply), D (Details) and Z (Undo),
+//! in a middle column of the card, its answers numbered right above the bar (answers.rs) and that
+//! card's other buttons in the bar (dock_row_card.rs). 1 to 4 (the answers), ← (Later), → (Read), O (Open link), R (Reply), D (Details) and Z (Undo),
 //! each rebindable in Settings > Hotkeys, Enter (Pop out) and Escape (close) work while it shows, and a click on the backdrop closes it unless the pin is
 //! on (never the click that brings the window back from another app). Answering any
 //! ask moves on by itself. The end card closes itself after `closeAfterMs`. The GPUI web build
@@ -32,6 +33,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+mod answers;
 mod bar;
 mod list;
 
@@ -40,6 +42,8 @@ const PAGE_PANEL_MAX_WIDTH: f32 = 1180.0;
 const PAGE_PANEL_MAX_HEIGHT: f32 = 1040.0;
 /// How far the card stays from the window's edges.
 const WINDOW_MARGIN: f32 = 28.0;
+/// The widest a card's text and answers run.
+const COLUMN_WIDTH: f32 = 600.0;
 /// The narrowest panel that still shows the list.
 const LIST_SHOWN_FROM: f32 = 760.0;
 const ICON: &str = "titlebar/stack.svg";
@@ -227,18 +231,33 @@ impl NativeChatView {
             "catchUpDetails",
             "catchUpUndo",
             "inboxSnooze",
+            "catchUpAnswer1",
+            "catchUpAnswer2",
+            "catchUpAnswer3",
+            "catchUpAnswer4",
         ]
         .into_iter()
         .find(|id| bound(id, keys));
         let command = match (phase.as_str(), pressed) {
             ("status", Some("catchUpRead")) => card["read"].clone(),
             ("status", Some("catchUpLater")) => card["later"].clone(),
-            ("status", Some("catchUpUndo")) => value["undo"]["command"].clone(),
+            (_, Some("catchUpUndo")) => value["undo"]["command"].clone(),
             ("ask", Some("catchUpLater")) => ask["later"]["command"].clone(),
+            ("status", Some("inboxSnooze")) if card["snooze"].is_array() => {
+                self.board.catch_up_snooze = Some(text(card, "key"));
+                cx.notify();
+                return true;
+            }
             ("ask", Some("inboxSnooze")) if ask["snooze"].is_array() && ask["gone"].is_null() => {
                 self.board.catch_up_snooze = Some(text(ask, "key"));
                 cx.notify();
                 return true;
+            }
+            ("ask", Some(answer)) if answer.starts_with("catchUpAnswer") => {
+                let Some(answer) = answers::by_hotkey(&ask["answers"], answer) else {
+                    return false;
+                };
+                answer["command"].clone()
             }
             ("pause", Some("catchUpRead")) => value["pause"]["go"]["command"].clone(),
             ("status" | "ask", Some("catchUpOpenLink")) => {
@@ -253,7 +272,11 @@ impl NativeChatView {
                 }
             }
             ("status" | "ask", Some("catchUpReply")) => {
-                let row = row.cloned().unwrap_or_default();
+                // A Live page under Finished has no row here: its reply is the card's own.
+                let row = match phase.as_str() {
+                    "status" => json!({ "reply": card["reply"] }),
+                    _ => row.cloned().unwrap_or_default(),
+                };
                 if !Self::row_reply_key_open(&row) {
                     return false;
                 }
@@ -506,20 +529,19 @@ impl NativeChatView {
                 value["card"]["row"].clone(),
                 status_meta(&value["card"]),
                 false,
+                &value["card"],
             )),
             "ask" if page_url.is_empty() => {
-                let row = value["ask"]["row"].clone();
-                let meta = [text(&row, "thread"), text(&row, "age")]
-                    .into_iter()
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" \u{b7} ");
-                Some((row, meta, true))
+                let ask = &value["ask"];
+                let row = ask["row"].clone();
+                let meta = joined([text(ask, "from"), text(&row, "age")]);
+                // The numbered list above the bar is where its answers are, so not the bar too.
+                Some((row, meta, !ask["answers"].is_array(), ask))
             }
             _ => None,
         };
         let mut foot = None;
-        let body = if let Some((row, meta, answers)) = row_card {
+        let body = if let Some((row, meta, answers, item)) = row_card {
             let parts = self.dock_row_card_parts(
                 &row,
                 super::dock_row_card::RowCardLook {
@@ -530,7 +552,15 @@ impl NativeChatView {
                 p,
                 cx,
             );
-            let card_body = catch_up_row_card(&meta, parts.head, parts.column, parts.has_body, p);
+            let approval = self.catch_up_approval(&item["approval"], p, cx);
+            let why = catch_up_why(&item["why"], false, p);
+            let card_body = catch_up_row_card(
+                &meta,
+                answers::approval_head(&item["approval"], p).unwrap_or(parts.head),
+                parts.has_body.then_some(parts.column),
+                approval.into_iter().chain(why).collect(),
+                p,
+            );
             foot = Some((parts.lead, parts.buttons));
             card_body
         } else {
@@ -542,6 +572,9 @@ impl NativeChatView {
             }
         };
         let undo = &value["undo"];
+        let answers = (phase == "ask")
+            .then(|| self.catch_up_answers(&value["ask"], p, cx))
+            .flatten();
         let bar = self.catch_up_bar(&value, &phase, !page_url.is_empty(), foot, p, cx);
         let card = div()
             .flex_1()
@@ -561,6 +594,7 @@ impl NativeChatView {
             .when(undo.is_object(), |column| {
                 column.child(undo_bar(undo, p, cx))
             })
+            .children(answers)
             .child(bar);
         let panel = div()
             .id("inbox-catch-up")
@@ -759,7 +793,8 @@ impl NativeChatView {
         let meta = status_meta(&card);
         let page = self.catch_up_page_area(url, &page_id, &card, p, cx);
         let notice = self.catch_up_gone_notice(&card["gone"], p, cx);
-        page_column(&text(&card, "title"), &meta, notice, page, s, p)
+        let why = catch_up_why(&card["why"], true, p);
+        page_column(&text(&card, "title"), &meta, why, notice, page, s, p)
     }
 
     /// The line over a page its agent retired or replaced while the run was on it (gx-chat-core
@@ -841,7 +876,8 @@ impl NativeChatView {
         let notice = self.catch_up_gone_notice(&ask["gone"], p, cx);
         page_column(
             &text(&ask, "title"),
-            &text(&ask["row"], "thread"),
+            &joined([text(&ask, "from"), text(&ask["row"], "age")]),
+            catch_up_why(&ask["why"], true, p),
             notice,
             page,
             s,
@@ -985,7 +1021,7 @@ fn done_column(title: &str, chips: &Value, p: &ChatAppearance) -> gpui::Div {
         )
 }
 
-/// What the last Read or Later did, with Undo (Z).
+/// What the last step did, with Undo (Z).
 fn undo_bar(undo: &Value, p: &ChatAppearance, cx: &mut Context<NativeChatView>) -> AnyElement {
     let s = p.scale;
     let command = undo["command"].clone();
@@ -1040,6 +1076,7 @@ fn undo_bar(undo: &Value, p: &ChatAppearance, cx: &mut Context<NativeChatView>) 
 fn page_column(
     title: &str,
     meta: &str,
+    why: Option<AnyElement>,
     notice: Option<AnyElement>,
     page: AnyElement,
     s: f32,
@@ -1078,65 +1115,135 @@ fn page_column(
                         .child(meta.to_string()),
                 ),
         )
+        .children(why)
         .children(notice)
         .child(page)
         .into_any_element()
 }
 
-/// A status card's line under its title: the thread, its place among that thread's, when sent.
+/// A status card's line: who finished it, its place among that thread's, when sent.
 fn status_meta(card: &Value) -> String {
-    [
-        text(card, "thread"),
-        text(card, "place"),
-        text(card, "sent"),
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(" \u{b7} ")
+    joined([text(card, "from"), text(card, "place"), text(card, "sent")])
 }
 
-/// A card that is not a page: who sent it and when, then its floating card's title and text
-/// (dock_row_card.rs), scrolling when longer than the card.
+fn joined<const N: usize>(parts: [String; N]) -> String {
+    parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
+}
+
+/// A card that is not a page, in a middle column: who sent it and when, its title and text
+/// (dock_row_card.rs), what an approval asks, and what the user had asked for; it scrolls when
+/// longer than the card.
+///
+/// CDXC:Coordinators 2026-12-23 DECISION:
+/// User, on the Catch up page, picked "List and card": the text in a middle column of the card and
+/// the answers right above the bar, instead of the text along the top left edge and the answers in
+/// the bar's corner.
 fn catch_up_row_card(
     meta: &str,
     head: gpui::Div,
-    column: gpui::Div,
-    has_body: bool,
+    column: Option<gpui::Div>,
+    under: Vec<AnyElement>,
     p: &ChatAppearance,
 ) -> AnyElement {
     let s = p.scale;
-    let pad = super::dock_ask_modal::PANEL_PAD_X;
     div()
         .id("inbox-catch-up-row")
         .flex_1()
         .min_h_0()
         .w_full()
         .overflow_y_scroll()
-        .py(px(14.0 * s))
         .text_color(p.primary)
-        .flex()
-        .flex_col()
-        .gap(px(8.0 * s))
-        .when(!meta.is_empty(), |card| {
-            card.child(
-                div()
-                    .px(px(pad * s))
-                    .text_color(p.card_muted)
-                    .child(meta.to_string()),
-            )
-        })
-        .child(head)
-        .when(has_body, |card| {
-            card.child(
-                div()
-                    .pl(px((pad + super::dock_ask_modal::TEXT_LEAD) * s))
-                    .pr(px(pad * s))
-                    .pb(px(16.0 * s))
-                    .child(column),
-            )
-        })
+        .child(
+            middle_column(s)
+                .pt(px(18.0 * s))
+                .pb(px(20.0 * s))
+                .flex()
+                .flex_col()
+                .gap(px(8.0 * s))
+                .when(!meta.is_empty(), |card| {
+                    card.child(div().text_color(p.card_muted).child(meta.to_string()))
+                })
+                .child(head)
+                .children(column)
+                .children(under),
+        )
         .into_any_element()
+}
+
+/// The column a card's text and its answers share.
+fn middle_column(s: f32) -> gpui::Div {
+    div()
+        .w_full()
+        .max_w(px((COLUMN_WIDTH + 40.0) * s))
+        .mx_auto()
+        .px(px(20.0 * s))
+}
+
+/// "You asked for this" and the words: a quiet box under a card's text, one cut line over a page
+/// (`one_line`), whole in its tooltip.
+fn catch_up_why(why: &Value, one_line: bool, p: &ChatAppearance) -> Option<AnyElement> {
+    let s = p.scale;
+    let words = crate::app::screenshot_mode::masked_string(text(why, "text"));
+    if words.is_empty() {
+        return None;
+    }
+    let label = text(why, "label");
+    let icon = svg()
+        .path("titlebar/message.svg")
+        .flex_shrink_0()
+        .size(px(13.0 * s))
+        .text_color(p.card_muted);
+    Some(if one_line {
+        div()
+            .id("inbox-catch-up-why")
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.0 * s))
+            .with_tip(&words)
+            .child(icon)
+            .child(div().flex_shrink_0().text_color(p.card_muted).child(label))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(p.prose)
+                    .child(words),
+            )
+            .into_any_element()
+    } else {
+        div()
+            .id("inbox-catch-up-why")
+            .w_full()
+            .mt(px(8.0 * s))
+            .flex()
+            .items_start()
+            .gap(px(10.0 * s))
+            .px(px(12.0 * s))
+            .py(px(10.0 * s))
+            .rounded(px(8.0 * s))
+            .bg(p.foreground.opacity(0.04))
+            .child(div().pt(px(3.0 * s)).child(icon))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(11.5 * s))
+                            .line_height(px(17.0 * s))
+                            .text_color(p.card_muted)
+                            .child(label),
+                    )
+                    .child(div().text_color(p.prose).line_clamp(4).child(words)),
+            )
+            .into_any_element()
+    })
 }
 
 /// The pause and the end, in the middle of the card's room.

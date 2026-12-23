@@ -1145,6 +1145,38 @@ pub fn answer(
     })
 }
 
+/// Whether `answerRelayedApproval` ends its card (Catch up holds only those behind an Undo): a key
+/// for a thread's screen or an account turned on leaves it open, and Open terminal only opens it.
+pub(crate) fn is_final(
+    state: &ChatState,
+    action: &UserAction,
+    context: &crate::state::ChatContext,
+) -> bool {
+    let view = CardView::of(state, context);
+    let key = action.param("key").and_then(Value::as_str);
+    let choice = action.param("choice").and_then(Value::as_u64);
+    relayed_cards(state)
+        .into_iter()
+        .find(|card| Some(text(card, "key")) == key && text(card, "status") == "open")
+        .and_then(|card| choices_in(&card, view).into_iter().nth(choice? as usize))
+        .is_some_and(|picked| !non_final(&picked.answer) && picked.answer["kind"] != "openTerminal")
+}
+
+/// The open card of thread `session_id` in this chat, by key; empty when it has none.
+pub(crate) fn open_card_of(state: &ChatState, session_id: &str) -> String {
+    let sent = &state.extras.relayed_approvals.sent;
+    relayed_cards(state)
+        .iter()
+        .find(|card| {
+            !session_id.is_empty()
+                && text(card, "sessionId") == session_id
+                && text(card, "status") == "open"
+                && !sent.contains_key(text(card, "key"))
+        })
+        .map(|card| text(card, "key").to_string())
+        .unwrap_or_default()
+}
+
 /// Takes the answer to [`answer`]: applied, keeps "answered here" until gxserver's frame says the
 /// card ended; refused, rolls back the optimistic answer so the card returns open with its error.
 /// `false` when `request_id` is not one.
@@ -1183,11 +1215,8 @@ pub fn receive(state: &mut ChatState) {
         .collect();
     let has_inbox_version = state.session.server_inbox_version.is_some();
     let local = &mut state.extras.relayed_approvals;
-    let in_flight: std::collections::BTreeSet<String> = local
-        .calls
-        .values()
-        .map(|(key, _)| key.clone())
-        .collect();
+    let in_flight: std::collections::BTreeSet<String> =
+        local.calls.values().map(|(key, _)| key.clone()).collect();
     if has_inbox_version {
         local
             .sent

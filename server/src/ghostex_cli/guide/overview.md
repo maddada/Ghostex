@@ -86,7 +86,7 @@ hotkeys Every shortcut and its default binding
   selected group. **Updates** (with how many updates count) and **Experience** sit on the rail by
   themselves at the top, **Accounts** by itself right below Agents, and **About** by itself at the
   bottom; each opens its page with no list beside it. The groups are **Interface** (Themes, Text &
-  Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions), **Working** (Chat, Chat Box, Chat Transcript, Boosts, Terminal,
+  Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions, Broadcast Mode), **Working** (Chat, Chat Box, Chat Transcript, Boosts, Terminal,
   Files & Links, Browser, Browser Profiles, Projects), **Input** (Hotkeys, Dictation, Voice Agent), **Agents** (Agents,
   Background model, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use, Grok Bot), **Connect** / **Connections** (Devices, Sync,
   Shared Chats, Share Links), **System** (Notifications, Power & Sleep) and **Extensions** (the

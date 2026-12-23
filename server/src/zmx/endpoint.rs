@@ -738,6 +738,15 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                         presentation_session: None,
                     });
                 }
+                // Autopilot carries this chat on in a few minutes: CDXC:Autopilot 2026-12-23 in
+                // autopilot/mod.rs.
+                if crate::autopilot::nudge_due(&lifecycle.project_id, &lifecycle.session_id) {
+                    return Ok(ZmxEndpointOutput {
+                        created_workspace_terminal: None,
+                        result: json!({ "declined": "autopilotNudgeDue", "session": session }),
+                        presentation_session: None,
+                    });
+                }
                 /*
                 CDXC:SessionSleep 2026-11-22 DECISION:
                 User (Q4395, "sleep waits"): a Claude Code session that qualifies for built-in

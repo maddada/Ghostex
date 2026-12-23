@@ -279,6 +279,8 @@ pub(crate) struct GpuiSpaceEditorModalWindow {
     /// The picture being read, checked and shrunk; dropping it cancels that. Saving waits for it, or
     /// the Space would keep its old logo.
     logo_load: Option<gpui::Task<()>>,
+    /// The clipboard being read for Ctrl+V, which may turn out to hold no picture.
+    logo_paste: Option<gpui::Task<()>>,
     picker_open: bool,
     picker_search: gpui::Entity<InputState>,
     /// cmdk's `data-selected` row, as an index into the filtered results.
@@ -354,6 +356,7 @@ impl GpuiSpaceEditorModalWindow {
             logo_image: None,
             logo_error: None,
             logo_load: None,
+            logo_paste: None,
             picker_open: false,
             picker_search,
             picker_highlight: None,
@@ -381,7 +384,7 @@ impl GpuiSpaceEditorModalWindow {
 
     fn remove_logo(&mut self, cx: &mut Context<Self>) {
         self.logo_error = None;
-        self.logo_load = None;
+        self.cancel_logo_load();
         self.set_logo(None);
         cx.notify();
     }
@@ -392,7 +395,7 @@ impl GpuiSpaceEditorModalWindow {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.trimmed_name(cx);
-        if name.is_empty() || self.logo_load.is_some() {
+        if name.is_empty() || self.logo_pending() {
             return;
         }
         let icon = self
@@ -467,7 +470,7 @@ impl GpuiSpaceEditorModalWindow {
             first_project: IconSourceRow::ALL[index] == IconSourceRow::FirstProject,
         };
         self.logo_error = None;
-        self.logo_load = None;
+        self.cancel_logo_load();
         self.close_source_menu(cx);
     }
 
@@ -1248,7 +1251,7 @@ impl GpuiSpaceEditorModalWindow {
             },
             None,
             ModalButtonTone::Neutral,
-            self.trimmed_name(cx).is_empty() || self.logo_load.is_some(),
+            self.trimmed_name(cx).is_empty() || self.logo_pending(),
             |this, window, cx| this.submit(window, cx),
             cx,
         ));

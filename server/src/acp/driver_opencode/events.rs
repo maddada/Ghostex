@@ -225,6 +225,7 @@ pub(super) fn spawn_sse_loop(
                                         if let Ok(mut sp) = spool.lock() {
                                             sp.append(&event);
                                         }
+                                        crate::acp::screen_input::watch(&event);
                                         let res = std::panic::catch_unwind(
                                             std::panic::AssertUnwindSafe(|| {
                                                 handle_sse_event(&http, &state, &activity, &event);
