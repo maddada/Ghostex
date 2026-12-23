@@ -75,7 +75,7 @@ fn step(state: &str) -> HexSetupStep {
         },
         "failed" | "failed-details" => failed(
             "install",
-            "It was downloaded, but this computer didn't let it be installed. Try again.",
+            "Hex's installer stopped before it finished. Try again.",
             Some(
                 "cp: cannot create regular file '/home/me/.local/share/hex/versions/3.9.1/hex': Permission denied",
             ),
@@ -94,7 +94,7 @@ fn step(state: &str) -> HexSetupStep {
         "parts" => missing(&["libxkbcommon", "PipeWire", "wl-clipboard"], None),
         "part-command" => missing(
             &["libxkbcommon"],
-            Some("sudo pacman -S --needed libxkbcommon"),
+            Some("sudo sh -c 'pacman -Sy --noconfirm --needed libxkbcommon'"),
         ),
         "unsupported" => failed("unsupported", "Hex needs macOS 15 or newer.", None),
         "microphone" => HexSetupStep::Microphone,

@@ -19,6 +19,18 @@ const MANIFEST_PATH: &str = "/release/hex/desktop/stable.json";
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
 const REPORT_EVERY: Duration = Duration::from_millis(200);
 
+/// HTTPS only, redirects included.
+fn agent() -> ureq::Agent {
+    crate::http_agent::config()
+        .https_only(true)
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_per_read(Some(READ_TIMEOUT))
+        .max_redirects(8)
+        .user_agent("Ghostex")
+        .build()
+        .into()
+}
+
 /// Where unfinished downloads wait, apart from the scratch folders other installs clean up.
 pub(super) fn saved_dir() -> PathBuf {
     paths::tools_root().join("hex-setup")
@@ -38,10 +50,7 @@ pub(super) fn saved_bytes() -> u64 {
 
 pub(super) fn manifest() -> Result<Value, Stop> {
     let url = format!("{RELEASE_ORIGIN}{MANIFEST_PATH}");
-    let response = download::agent_with(8, READ_TIMEOUT)
-        .get(&url)
-        .call()
-        .map_err(stop)?;
+    let response = agent().get(&url).call().map_err(stop)?;
     crate::http_agent::read_json(response).map_err(|error| {
         Stop::failed(
             "download",
@@ -70,7 +79,23 @@ fn stop(error: ureq::Error) -> Stop {
             "Hex's download service isn't working right now. Try again in a few minutes.",
         )
         .detail(format!("anoma.ly answered HTTP {code}.")),
+        // Waiting doesn't help with these: a certificate that isn't the site's, or a redirect that
+        // left HTTPS.
+        error if untrusted(&error) => Stop::failed(
+            "download",
+            "This network doesn't let Ghostex reach anoma.ly safely. Try another network.",
+        )
+        .detail(error.to_string()),
         other => Stop::Offline(other.to_string()),
+    }
+}
+
+fn untrusted(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::RequireHttpsOnly(_) | ureq::Error::Rustls(_) | ureq::Error::Tls(_) => true,
+        // How rustls reports a failed handshake through the stream it reads.
+        ureq::Error::Io(error) => error.kind() == std::io::ErrorKind::InvalidData,
+        _ => false,
     }
 }
 
@@ -100,7 +125,7 @@ pub(super) fn fetch(target: &Target, dir: &Path, run: &Run) -> Result<PathBuf, S
     }
     run.app_bytes(have, target.size);
     if have < target.size {
-        let request = download::agent_with(8, READ_TIMEOUT).get(&target.url);
+        let request = agent().get(&target.url);
         let response = if have > 0 {
             request.header("range", format!("bytes={have}-"))
         } else {
@@ -160,7 +185,7 @@ pub(super) fn fetch(target: &Target, dir: &Path, run: &Run) -> Result<PathBuf, S
 /// A small file of the release (the Linux signature), checked the same way.
 pub(super) fn fetch_small(target: &Target) -> Result<Vec<u8>, Stop> {
     let mut bytes = Vec::new();
-    download::agent_with(8, READ_TIMEOUT)
+    agent()
         .get(&target.url)
         .call()
         .map_err(stop)?

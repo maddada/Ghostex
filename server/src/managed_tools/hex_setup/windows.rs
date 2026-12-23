@@ -13,8 +13,9 @@ use crate::managed_tools::{
     run as command,
 };
 
-/// Whom Windows must name as the signer.
-const SIGNER: &str = "Anomaly Innovations, Inc";
+/// Whom Windows must name as the signer: the same exact name Hex's own updater requires
+/// (`AUTHENTICODE_SIGNER` in its src/updater/windows.rs).
+const SIGNER: &str = "Anomaly Innovations, Inc https://anoma.ly/";
 const SETUP_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const SIGNATURE_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -88,8 +89,5 @@ fn signature_is_hex(answer: &str) -> bool {
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty());
-    let valid = lines.next() == Some("Valid");
-    let signer = lines.next().unwrap_or_default();
-    let named = signer == SIGNER || signer.starts_with(&format!("{SIGNER} "));
-    valid && named
+    lines.next() == Some("Valid") && lines.next() == Some(SIGNER)
 }

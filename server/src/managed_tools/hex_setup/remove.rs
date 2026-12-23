@@ -87,6 +87,9 @@ fn folder_bytes(dir: &Path) -> u64 {
 }
 
 pub(crate) fn remove(home: &Path, log: &Log) -> Result<(), String> {
+    if super::state().phase.running() {
+        return Err("Hex is still being set up. Press Cancel first.".to_string());
+    }
     let found = hex::find(home).ok_or("Hex isn't installed on this computer.")?;
     if owned_by_package_manager(&found) {
         return Err("Hex was installed by your package manager. Remove it there.".to_string());
@@ -146,6 +149,7 @@ pub(crate) fn remove(home: &Path, log: &Log) -> Result<(), String> {
             .map_err(|error| format!("Hex's speech models couldn't be deleted: {error}"))?;
     }
     let _ = std::fs::remove_file(marker());
+    super::start_over();
     log.line("Hex and its speech models are removed.");
     Ok(())
 }

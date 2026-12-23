@@ -20,6 +20,9 @@ use std::rc::Rc;
 pub(crate) const HEX_SETUP_MODAL_WIDTH: f32 = 440.0;
 /// First-frame height only; the window is resized to the measured layout on the first prepaint.
 pub(crate) const HEX_SETUP_MODAL_INITIAL_HEIGHT: f32 = 340.0;
+/// The try-it microphone, and the room its ring grows in at the loudest voice.
+const MICROPHONE_BUTTON: f32 = 56.0;
+const MICROPHONE_AREA: f32 = 88.0;
 
 const HEX_ICON: &str = "modals/hex-setup/hex.webp";
 const ICON_LOCK: &str = "titlebar/lock.svg";
@@ -474,7 +477,6 @@ impl GpuiHexSetupModalWindow {
         let p = &self.palette;
         let (title, text) = self.title_and_text();
         let words = v_flex()
-            .flex_1()
             .min_w_0()
             .gap(px(4.0))
             .child(
@@ -504,7 +506,7 @@ impl GpuiHexSetupModalWindow {
                     .rounded(px(11.0))
                     .flex_shrink_0(),
             )
-            .child(words)
+            .child(words.flex_1())
             .into_any_element()
     }
 
@@ -727,6 +729,7 @@ impl GpuiHexSetupModalWindow {
         } else {
             0.0
         };
+        let halo_inset = (MICROPHONE_AREA - MICROPHONE_BUTTON) / 2.0 - halo;
         let button = div()
             .id("hex-setup-microphone")
             .role(gpui::Role::Button)
@@ -735,19 +738,12 @@ impl GpuiHexSetupModalWindow {
             } else {
                 "Start dictating"
             })
-            .size(px(56.0))
+            .size(px(MICROPHONE_BUTTON))
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
             .bg(hsla(fills.rest))
-            .shadow(vec![gpui::BoxShadow {
-                color: hsla(p.foreground).opacity(0.14),
-                offset: gpui::point(px(0.0), px(0.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(halo),
-                inset: false,
-            }])
             .map(|this| {
                 if state == HexSetupTry::Transcribing {
                     this.child(modal_spinner(ink))
@@ -781,10 +777,26 @@ impl GpuiHexSetupModalWindow {
         let mut blocks = vec![
             div()
                 .w_full()
-                .py(px(10.0))
                 .flex()
                 .justify_center()
-                .child(button)
+                .child(
+                    div()
+                        .relative()
+                        .size(px(MICROPHONE_AREA))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(halo_inset))
+                                .left(px(halo_inset))
+                                .size(px(MICROPHONE_AREA - halo_inset * 2.0))
+                                .rounded_full()
+                                .bg(hsla(p.foreground).opacity(0.14)),
+                        )
+                        .child(button),
+                )
                 .into_any_element(),
             self.words_box(words),
         ];

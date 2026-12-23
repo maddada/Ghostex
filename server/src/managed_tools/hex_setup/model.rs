@@ -67,9 +67,9 @@ fn ask(home: &Path, args: &[&str]) -> Option<Value> {
     serde_json::from_str(output.stdout.trim()).ok()
 }
 
-/// Settings a Hex that Ghostex installed starts with: no Dock icon, the microphone released while
-/// nobody dictates in Hex, and no start with the computer (Ghostex opens it when it is needed). A
-/// Hex the user already had keeps its own.
+/// Settings a Hex that Ghostex installed starts with: no Dock icon, and the microphone released
+/// while nobody dictates in Hex. A Hex the user already had keeps its own. It doesn't start with
+/// the computer: that is off until asked for on macOS and Windows, and linux.rs keeps it off.
 pub(super) fn quiet_first_start(home: &Path) {
     let mut settings = json!({ "release_microphone_while_idle": true });
     if platform::os() == Os::Mac {
@@ -81,7 +81,6 @@ pub(super) fn quiet_first_start(home: &Path) {
             ask(home, &["settings", "apply", &file.to_string_lossy()]);
         }
     }
-    ask(home, &["launch-at-login", "off"]);
 }
 
 /// Whether Hex can transcribe. A closed Hex counts when its model files are there.
@@ -116,7 +115,8 @@ pub(super) fn prepare(home: &Path, language: Option<&str>, run: &Run) -> Result<
         return Ok(());
     }
     let (id, size) = model_for(language);
-    run.model_bytes(0, size);
+    // A stopped download goes on from what Hex kept, so the bar doesn't fall back first.
+    run.update(|state| state.model = (state.model.0.min(size), size));
     let mut asked = false;
     let mut grew = (0u64, Instant::now());
     loop {

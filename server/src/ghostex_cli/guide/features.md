@@ -2717,9 +2717,9 @@ computer asks for your password, or shows the command to run. An older Hex witho
 Hex 3's local API counts as not installed, and a Hex you installed yourself is left
 as it is. A link in the dialog opens Hex's website (anoma.ly/hex). Once it is ready,
 the Hex row in Settings > Dictation is a picker of the models Hex has; download
-others in Hex's settings (Whisper for languages outside Europe). Remove Hex, below
-it, deletes a Hex that Ghostex installed and its speech models and says how much
-space that frees. You don't need to keep Hex open: when you dictate and Hex isn't
+others in Hex's settings (Whisper for languages outside Europe). Remove Hex, at the
+end of those rows, deletes a Hex that Ghostex installed and its speech models and
+says how much space that frees. You don't need to keep Hex open: when you dictate and Hex isn't
 running, Ghostex opens it in the background, with no window, and waits for it, so the
 recording is transcribed anyway (from the phone too). If Hex isn't installed or
 has no model yet, the recording is kept and transcribed by itself once Hex is

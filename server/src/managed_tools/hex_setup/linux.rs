@@ -2,7 +2,7 @@
 //! own folders by a reviewed copy of Hex's install script (`install-linux.sh`). The system parts
 //! Hex needs come from the distribution, after the desktop's own password prompt.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -23,7 +23,7 @@ const SCRIPT_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 
 pub(super) fn install(
     manifest: &Value,
-    _home: &Path,
+    home: &Path,
     add_parts: bool,
     run: &Run,
 ) -> Result<(), Stop> {
@@ -56,6 +56,7 @@ pub(super) fn install(
         )
         .detail(error.to_string())
     })?;
+    let started_at_login = login_entries(home).iter().any(|entry| entry.exists());
     let (installed, said) = alone(|| {
         run_script(
             &script,
@@ -75,8 +76,23 @@ pub(super) fn install(
         )
         .detail(if reason.is_empty() { error } else { reason })
     })?;
+    if !started_at_login {
+        for entry in login_entries(home) {
+            let _ = std::fs::remove_file(entry);
+        }
+    }
     let _ = std::fs::remove_file(&part);
     Ok(())
+}
+
+/// The entries that start Hex with the computer: today's name, and an older Hex's.
+///
+/// CDXC:Dictate 2026-12-24 WHY: Hex's script writes this entry on every run, so an install turned "Launch at login" on, and an update turned it on again for whoever had it off. Ghostex opens Hex when it is needed, so the entry stays only where one was. `hex launch-at-login off` can't do this: it needs a running Hex.
+fn login_entries(home: &Path) -> [PathBuf; 2] {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(|| home.join(".config"), PathBuf::from);
+    ["anomaly.hex.desktop", "hex.desktop"].map(|name| config.join("autostart").join(name))
 }
 
 /// Runs the bundled script; answers how it ended and what it printed.

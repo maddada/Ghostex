@@ -242,6 +242,8 @@ pub(crate) fn start(paths: &GxserverPaths, language: Option<String>, add_parts: 
     let number = {
         let mut state = state();
         if state.phase.running() {
+            // Continue, pressed before a cancelled step had ended: that run carries on.
+            state.cancel = false;
             shared().changed.notify_all();
             return;
         }
@@ -249,6 +251,8 @@ pub(crate) fn start(paths: &GxserverPaths, language: Option<String>, add_parts: 
         state.phase = Phase::App;
         state.cancel = false;
         state.waiting = false;
+        // The view counts what is saved; a refused download left nothing.
+        state.app.0 = 0;
         state.failure = None;
         state.run
     };
@@ -400,13 +404,21 @@ pub(crate) fn forget(home: &Path) -> Result<(), String> {
     if unfinished {
         remove(home, &Log::new(|_| {}))?;
     }
+    start_over();
+    Ok(())
+}
+
+/// Nothing is installed or saved anymore: the next setup starts from its first step.
+fn start_over() {
     let mut state = state();
+    if state.phase.running() {
+        return;
+    }
     state.phase = Phase::Idle;
     state.app = (0, 0);
     state.app_done = false;
     state.model = (0, 0);
     state.failure = None;
-    Ok(())
 }
 
 /// About how large Hex's download is here, until the manifest says it exactly (3.9.1's sizes).
@@ -452,6 +464,10 @@ pub(crate) fn view(home: &Path, language: Option<&str>) -> Value {
     let installed = matches!(found, Some(Found::Current { .. }));
     let ready = installed && model::ready(home, None);
     let saved = fetch::saved_bytes();
+    // Hex was removed outside Ghostex after a setup had finished.
+    if !installed && state().phase == Phase::Ready {
+        start_over();
+    }
     let state = state();
     let running = state.phase.running();
     let app_total = if state.app.1 > 0 {

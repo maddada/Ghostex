@@ -28,7 +28,6 @@ use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
 use super::voice_agent::VoiceAgentTab;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
@@ -227,6 +226,9 @@ impl VoiceAgentTab {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut rows = Vec::new();
+        // Last on the card: right under Hex's row it split Language, which depends on the engine,
+        // from it.
+        let mut remove_hex = None;
         // The last change's failure, inside the Engine row (or the line that stands in for it).
         let mut action_card = self
             .dictate
@@ -255,7 +257,7 @@ impl VoiceAgentTab {
                 rows.push(with_row_card(row, action_card.take()));
                 if let Some(row) = self.hex_row(p, window, cx) {
                     rows.push(row);
-                    rows.extend(self.hex_remove_row(p, cx));
+                    remove_hex = self.hex_remove_row(p, cx);
                 }
             }
             if let Some(row) = self.engine_key_row(p, visible, window, cx) {
@@ -279,6 +281,7 @@ impl VoiceAgentTab {
         if visible(SPACING) {
             rows.push(self.spacing_row(p, cx));
         }
+        rows.extend(remove_hex);
         // A search that hides the Engine row still shows the failure, under the rows it found.
         if let Some(card) = action_card {
             rows.push(card_inset(card));

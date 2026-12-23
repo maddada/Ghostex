@@ -627,14 +627,18 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
                 .timer(std::time::Duration::from_millis(1000))
                 .await;
         }
-        // The window is off every screen, so macOS gives it no frames: draw the last one here.
-        let _ = cx.update_window(window.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        cx.background_executor()
-            .timer(std::time::Duration::from_millis(300))
-            .await;
+        // The window is off every screen, so macOS gives it no frames: draw the last one here. The
+        // headless window doesn't report a resize either, so a dialog that fitted itself reads its
+        // new size first, and once more for a fit that this draw asked for.
+        for _ in 0..2 {
+            let _ = cx.update_window(window.into(), |_, window, cx| {
+                window.bounds_changed(cx);
+                window.draw(cx).clear(cx);
+            });
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(300))
+                .await;
+        }
         let _ = window.update(cx, |_, window, _| match window.render_to_image() {
             Ok(image) => match image.save(&path) {
                 Ok(()) => eprintln!("wrote {path}"),

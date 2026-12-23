@@ -14,13 +14,9 @@ use super::jobs::Log;
 const MAX_ARCHIVE_BYTES: u64 = 400 * 1024 * 1024;
 
 fn agent(redirects: u32) -> ureq::Agent {
-    agent_with(redirects, Duration::from_secs(60))
-}
-
-pub(crate) fn agent_with(redirects: u32, per_read: Duration) -> ureq::Agent {
     crate::http_agent::config()
         .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_per_read(Some(per_read))
+        .timeout_per_read(Some(Duration::from_secs(60)))
         .max_redirects(redirects)
         .user_agent("Ghostex")
         .build()
