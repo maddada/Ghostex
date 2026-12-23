@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Large files from the iPhone arrive whole or not at all** on Mac and Linux computers. Sending continues where it stopped when you come back from another app or the connection returns, and your chats, the sessions list and terminals keep working meanwhile. The iPhone’s screen stays on until a file is sent, to any computer.
+
 ## 14.0.0 - 2026-12-22
 
 **Ghostex 14.0.0 is out.** Connect two computers with an encrypted backup route, queue follow-ups while an agent works and ask for changes to a Live page.
