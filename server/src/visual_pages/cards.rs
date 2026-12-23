@@ -452,7 +452,7 @@ const TOO_LATE: Refusal = Refusal(
 );
 
 /// Whether the page still takes single cards.
-fn check_page(record: &Value, questions: &[PageQuestion]) -> Result<(), Refusal> {
+fn check_page(record: &Value) -> Result<(), Refusal> {
     if answered_in(record) {
         return Err(ALL_SENT);
     }
@@ -480,12 +480,6 @@ fn check_page(record: &Value, questions: &[PageQuestion]) -> Result<(), Refusal>
             "This page isn't linked to an agent, so nothing can be sent from it.",
         ));
     }
-    if questions.len() < MIN_QUESTIONS {
-        return Err(Refusal(
-            StatusCode::BAD_REQUEST,
-            "Send the whole page: single cards go only from pages with 5 or more questions.",
-        ));
-    }
     Ok(())
 }
 
@@ -493,7 +487,15 @@ fn check_page(record: &Value, questions: &[PageQuestion]) -> Result<(), Refusal>
 fn read_cards(
     given: &Map<String, Value>,
     questions: &[PageQuestion],
+    change: bool,
 ) -> Result<Vec<(String, Map<String, Value>)>, Refusal> {
+    // A shorter page that replaced a long one still takes changes to the cards that came along.
+    if !change && questions.len() < MIN_QUESTIONS {
+        return Err(Refusal(
+            StatusCode::BAD_REQUEST,
+            "Send the whole page: single cards go only from pages with 5 or more questions.",
+        ));
+    }
     let mut cards = Vec::new();
     for question in questions {
         let Some(answers) = given.get(&question.key).and_then(Value::as_object) else {
@@ -511,7 +513,7 @@ fn read_cards(
             ));
         }
         let group = group_of(question, questions);
-        if group.len() == questions.len() {
+        if !change && group.len() == questions.len() {
             return Err(Refusal(
                 StatusCode::BAD_REQUEST,
                 "These questions all go together. Use Submit.",
@@ -741,15 +743,26 @@ pub(crate) async fn submit_http(
         let questions = stored_page_questions(root, id).unwrap_or_default();
         let mut refused = None;
         let changed = update_answers_record(root, id, |record| {
-            let outcome = check_page(record, &questions).and_then(|()| {
-                match body.get("op").and_then(Value::as_str) {
+            let outcome =
+                check_page(record).and_then(|()| match body.get("op").and_then(Value::as_str) {
                     Some(op @ ("send" | "change")) => {
                         let empty = Map::new();
                         let given = body
                             .get("cards")
                             .and_then(Value::as_object)
                             .unwrap_or(&empty);
-                        let cards = read_cards(given, &questions)?;
+                        let mut cards = read_cards(given, &questions, op == "change")?;
+                        if op == "change"
+                            && crate::session_chat_notice::screenshot_mode_on_at(&worker.paths)
+                        {
+                            let sent = cards_in(record);
+                            for (key, answers) in &mut cards {
+                                if let Some((_, card)) = sent.iter().find(|(known, _)| known == key)
+                                {
+                                    super::broadcast_mask::unmask_answers(answers, &card.answers);
+                                }
+                            }
+                        }
                         hold(record, id, &questions, cards, op == "change", server_id)
                     }
                     Some("unsend") => {
@@ -767,8 +780,7 @@ pub(crate) async fn submit_http(
                         StatusCode::BAD_REQUEST,
                         "The card could not be read.",
                     )),
-                }
-            });
+                });
             match outcome {
                 Ok(batch) => Some((batch, record.clone())),
                 Err(refusal) => {
@@ -887,6 +899,7 @@ pub(super) fn claim(state: &AppState, id: &str, batch: &str) -> Claim {
                 .iter()
                 .all(|question| is_sent(record, &question.key))
             && !cards.iter().any(|(_, card)| is_held(record, card))
+            && !has_unsent_change(record)
             && !has_words_beside_the_cards(record, &questions);
         if !last {
             return Some(None);

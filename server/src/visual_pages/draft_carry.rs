@@ -698,8 +698,9 @@ pub(super) fn carry_to_replacement(gxserver_state_dir: &Path, old: &[String], ne
             continue;
         }
         carry(gxserver_state_dir, id, newest, Mode::Replace);
-        carry_sent_cards(gxserver_state_dir, id, newest);
+        // From here on the old page takes no more cards, so the ones that go along are all of them.
         note_replaced(gxserver_state_dir, id, newest);
+        carry_sent_cards(gxserver_state_dir, id, newest);
         discard_draft(gxserver_state_dir, id);
     }
 }

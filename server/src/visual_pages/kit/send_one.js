@@ -82,8 +82,8 @@ function sendOne(questions,host){
     if(said)line.append(el("p",state==="failed"?"gx-one-error":null,said));
   }
   function drawFoot(fold){
-    var unit=fold.unit,change=fold.qs.some(function(q){return !!reopened[q.key];}),whole=unit.qs.length===questions.length;
-    var ready=unit.qs.every(has)&&(!change||unit.qs.some(edited)),show=!closed&&!previewing&&!whole;
+    var unit=fold.unit,change=fold.qs.some(function(q){return !!reopened[q.key];}),whole=unit.qs.length===questions.length||questions.length<ONE_MIN;
+    var ready=unit.qs.every(has)&&(!change||unit.qs.some(edited)),show=!closed&&!previewing&&(change||!whole);
     var foot=fold.foot;
     if(!foot){if(!show)return;foot=fold.foot=el("div","gx-one-foot");fold.qs[fold.qs.length-1].el.append(foot);}
     foot.hidden=!show;
@@ -199,7 +199,7 @@ function sendOne(questions,host){
   function reopen(fold){fold.unit.error="";fold.unit.qs.forEach(function(q){reopened[q.key]=true;});keepReopened();settle(false);inSight(fold);}
   function keep(fold){fold.unit.error="";fold.unit.qs.forEach(function(q){delete reopened[q.key];});keepReopened();settle(true);host.save();inSight(fold);}
   /* The page's own refresh may be older than the last press, so it only says that it is worth a look. */
-  function states(all){return flat(Object.keys(all||{}).sort().map(function(k){return[k,all[k].state,all[k].atMs];}));}
+  function states(all){return flat(Object.keys(all||{}).sort().map(function(k){var c=all[k];return[k,c.state,c.atMs,c.link,c.text,c.thread&&c.thread.url];}));}
   document.addEventListener("gx-page-meta",function(){if(api.sentCards!==undefined&&states(api.sentCards)!==states(cards))look();});
   document.addEventListener("visibilitychange",function(){if(document.visibilityState!=="hidden"&&Object.keys(cards).length){wait=0;look();}});
   return{

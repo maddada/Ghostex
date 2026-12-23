@@ -35,6 +35,23 @@ pub(super) fn mask_cards(cards: &mut serde_json::Value) {
     mask_each_card(cards, &known_values());
 }
 
+/// Puts back what [`mask_cards`] hid in the answers of a sent card that come back for a change:
+/// one the reader left as the page showed it is the one that was sent, never the dots.
+pub(super) fn unmask_answers(
+    answers: &mut serde_json::Map<String, serde_json::Value>,
+    sent: &serde_json::Map<String, serde_json::Value>,
+) {
+    let known = known_values();
+    for (key, answer) in answers.iter_mut() {
+        let Some(was) = sent.get(key) else { continue };
+        let mut shown = was.clone();
+        mask_json_strings(&mut shown, &known);
+        if shown == *answer {
+            *answer = was.clone();
+        }
+    }
+}
+
 fn mask_each_card(cards: &mut serde_json::Value, known: &[KnownValue]) {
     for card in cards
         .as_object_mut()

@@ -515,7 +515,8 @@ function setup(root){
   /* A declaration, not a function expression: the pick-rows bar above wires it before this line runs, and a handler name it can't find throws and stops setup with Send left unwired. */
   function pressSend(){
     if(button.disabled)return;
-    var first=one&&!pendingImages&&one.changes();if(!first){send(collect());return;}
+    /* Someone else's answers on show are never the reader's change; `submit` says why nothing goes. */
+    var first=one&&!pendingImages&&!previewState&&one.changes();if(!first){send(collect());return;}
     button.disabled=true;say("Sending\u2026");
     first().then(function(){button.disabled=false;send(collect());},function(error){button.disabled=false;say("Not sent yet",null,error.message,true);});
   }

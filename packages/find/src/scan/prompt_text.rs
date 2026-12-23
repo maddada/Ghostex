@@ -177,22 +177,24 @@ fn unwrap_page_card_prompt(text: &str) -> Option<String> {
     let mut rest = text;
     let mut sent: Vec<String> = Vec::new();
     while rest.starts_with("<ghostex-page-card") {
-        let end = rest.find(CLOSE)? + CLOSE.len();
-        sent.push(unwrap_one_page_card(&rest[..end])?);
-        rest = rest[end..].trim_start();
+        let (words, after) = unwrap_one_page_card(rest)?;
+        sent.push(words);
+        rest = after[after.find(CLOSE)? + CLOSE.len()..].trim_start();
     }
     (!sent.is_empty()).then(|| sent.join("\n"))
 }
 
-fn unwrap_one_page_card(text: &str) -> Option<String> {
+/// The first envelope's words, and the text after its answers (which may hold the closing tag's own
+/// words, so it is looked for only behind them).
+fn unwrap_one_page_card(text: &str) -> Option<(String, &str)> {
     let rest = text.strip_prefix("<ghostex-page-card")?;
     let head_end = rest.find('>')?;
     let head = &rest[..head_end];
     let title = page_title(head);
-    let sent = serde_json::Deserializer::from_str(rest[head_end + 1..].trim_start())
-        .into_iter::<serde_json::Value>()
-        .next()?
-        .ok()?;
+    let body = rest[head_end + 1..].trim_start();
+    let mut stream = serde_json::Deserializer::from_str(body).into_iter::<serde_json::Value>();
+    let sent = stream.next()?.ok()?;
+    let after = &body[stream.byte_offset()..];
     // Only a changed card is wrapped in `was` and `now`; a question may be called "now".
     let answers = if head.contains(" change=\"true\"") {
         sent.get("now")?
@@ -222,7 +224,7 @@ fn unwrap_one_page_card(text: &str) -> Option<String> {
     let page = title.map_or("a Live page".to_string(), |title| {
         format!("\u{201c}{title}\u{201d}")
     });
-    Some(format!("{words} \u{b7} Sent on its own from {page}"))
+    Some((format!("{words} \u{b7} Sent on its own from {page}"), after))
 }
 
 #[cfg(test)]

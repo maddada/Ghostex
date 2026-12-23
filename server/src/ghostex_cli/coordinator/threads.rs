@@ -752,6 +752,18 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             ))
         })?;
     }
+    // Just before it gets its task: a thread that fails to start is resolved, which would show the
+    // card as finished, and one that has its task may report before this would. The thread is there
+    // whether or not its card can be marked, so a failure is only told.
+    let card_note = card.as_ref().and_then(|(page, card)| {
+        call_gxserver_rpc(
+            crate::visual_pages::REPORT_VISUAL_PAGE_CARD_ENDPOINT,
+            &json!({"page": page, "card": card, "state": "working", "thread": reference}),
+            &local_flags,
+        )
+        .err()
+        .map(|error| format!("Its card {card} does not show it as working: {error}"))
+    });
     let queued = call_gxserver_rpc(
         "/api/queueSessionChatPrompt",
         &json!({
@@ -765,18 +777,6 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             "Started thread {reference}, but its task was not delivered: {error}. Send it with ghostex agents send {reference} --body-file <file>; do not start another."
         ))
     })?;
-    // Only once it has its task: a thread that never got one is resolved, which would show the card
-    // as finished.
-    // The thread is there whether or not its card can be marked, so a failure is only told.
-    let card_note = card.as_ref().and_then(|(page, card)| {
-        call_gxserver_rpc(
-            crate::visual_pages::REPORT_VISUAL_PAGE_CARD_ENDPOINT,
-            &json!({"page": page, "card": card, "state": "working", "thread": reference}),
-            &local_flags,
-        )
-        .err()
-        .map(|error| format!("Its card {card} does not show it as working: {error}"))
-    });
     let thread =
         json!({ "globalRef": reference, "projectId": project_id, "sessionId": session_id });
     let outcome = confirm_brief_started(
