@@ -166,6 +166,15 @@ fn edits_in(kit: &Map<String, Value>, questions: &[PageQuestion]) -> (Vec<Edit>,
     (edits, notes)
 }
 
+/// The questions a kit draft holds the reader's own answer to, not the page's suggestion.
+pub(super) fn own_answer_keys(kit: &Map<String, Value>, questions: &[PageQuestion]) -> Vec<String> {
+    edits_in(kit, questions)
+        .0
+        .into_iter()
+        .map(|edit| edit.key)
+        .collect()
+}
+
 /// The one issue number a title names (`#812 · Fix reconnect spinner`), if exactly one.
 fn issue_of(title: &str) -> Option<String> {
     let mut found: Vec<String> = Vec::new();
