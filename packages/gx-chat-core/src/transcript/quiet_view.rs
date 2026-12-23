@@ -329,6 +329,10 @@ pub struct QuietStretch {
     /// The line starts open (`chatQuietViewExpandLast`, the newest stretch).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open: bool,
+    /// Opening the line would show nothing (`quiet_contents.rs`, where the user's decision is): it
+    /// has no arrow and stays shut whatever was pressed before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub empty: bool,
     /// The parts of the last row that stay in view after the line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<QuietTail>,
@@ -380,10 +384,12 @@ pub struct QuietTurnLook {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub open_title: String,
     /// The row draws its calls straight on the rail, with no card or line of its own; opening the
-    /// Quiet View line reads back its rows still on the server.
+    /// Quiet View line reads back its rows still on the server. Every turn of a line that holds
+    /// several, and a line's only turn when no count can title its card (thoughts or notes alone),
+    /// whose card would say the line's time again (2026-12-23, `quiet_contents.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flat: bool,
-    /// The marks before each turn that is not the line's first.
+    /// The marks before each turn that shows something and is not the line's first to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<QuietTurnMark>,
 }
@@ -406,22 +412,27 @@ struct TurnRow {
     /// ([`one_call_title`]).
     open_title: String,
     turns: Vec<(usize, String)>,
+    /// The disclosure key of its card or line.
+    key: String,
     /// Its rows still on the server, as opening its card or line would read them.
     loads: Vec<QuietLoad>,
 }
 
 impl TurnRow {
-    fn of(row: usize, item: &TranscriptItem) -> Option<Self> {
+    fn of(row: usize, item: &TranscriptItem, worker: bool) -> Option<Self> {
         let section = |deferred: &Option<Value>| deferred.clone().filter(Value::is_object);
-        let (stats, work, turns, loads) = match item {
+        let (id, tally, stats, work, turns, loads) = match item {
             TranscriptItem::CompletedWork {
                 id,
                 label,
                 stats,
                 deferred,
                 work,
+                tally,
                 ..
             } => (
+                id,
+                tally,
                 stats,
                 work,
                 vec![(0, label.clone())],
@@ -434,8 +445,15 @@ impl TurnRow {
                     .collect(),
             ),
             TranscriptItem::GroupedWork {
-                stats, turns, work, ..
+                id,
+                stats,
+                turns,
+                work,
+                tally,
+                ..
             } => (
+                id,
+                tally,
                 stats,
                 work,
                 turns
@@ -454,14 +472,33 @@ impl TurnRow {
             _ => return None,
         };
         let kind = |stat: &Value| stat["kind"].as_str().unwrap_or_default().to_string();
-        // The tool calls name the turn; failing those, the first count that is not the files
-        // (a Reduced line says its files after the counts, with their line counts).
+        // The tool calls name the turn, with gxserver's count of those still on the server;
+        // failing those, the first count of what its card holds: not the files (a Reduced line says
+        // them after the counts, with their line counts), nor what stays in view after the line
+        // (the reader's answers and, in a worker thread, its messages).
+        let held: usize = tally.held.iter().map(|(_, calls)| calls).sum();
+        let outside = |stat: &Value| {
+            stat["kind"] == "files"
+                || stat["kind"] == "answers"
+                || (worker && stat["kind"] == "messages")
+        };
         let mut open_title = String::new();
         let title = stats
             .iter()
-            .find(|stat| stat["kind"] == "tools")
-            .or_else(|| stats.iter().find(|stat| stat["kind"] != "files"))
+            .find(|stat| held == 0 && stat["kind"] == "tools")
             .and_then(|stat| Some((stat["label"].as_str()?.to_string(), kind(stat))))
+            .or_else(|| {
+                (held > 0).then(|| {
+                    (
+                        crate::transcript::simple::tool_count_label(tally.tool_calls + held),
+                        "tools".to_string(),
+                    )
+                })
+            })
+            .or_else(|| {
+                let stat = stats.iter().find(|stat| !outside(stat))?;
+                Some((stat["label"].as_str()?.to_string(), kind(stat)))
+            })
             .map(|(title, kind)| match one_call_title(&title, &kind, work) {
                 Some((shut, open)) => {
                     open_title = open;
@@ -474,6 +511,7 @@ impl TurnRow {
             title,
             open_title,
             turns,
+            key: format!("work:{id}"),
             loads,
         })
     }
@@ -510,7 +548,12 @@ fn one_call_title(
 /// The looks of the finished turns `line` holds (see [`QuietTurnLook`]) and the reads opening it
 /// sends. `names_time`: the line's open header is the turn's own "Worked for 48s" or "Previous
 /// turn".
-fn turn_looks(line: &mut QuietStretch, rows: &[TurnRow], names_time: bool) {
+fn turn_looks(
+    line: &mut QuietStretch,
+    rows: &[TurnRow],
+    items: &[&TranscriptItem],
+    names_time: bool,
+) {
     let from = rows.partition_point(|turn| turn.row < line.start);
     let to = rows.partition_point(|turn| turn.row < line.end);
     let held = &rows[from..to];
@@ -522,7 +565,9 @@ fn turn_looks(line: &mut QuietStretch, rows: &[TurnRow], names_time: bool) {
                 line.loads.push(load.clone());
             }
         }
+        // A turn with nothing inside gets no mark, which would stand over nothing.
         let mut first = true;
+        let tail = line.tail.as_ref();
         line.turns = held
             .iter()
             .map(|turn| QuietTurnLook {
@@ -531,8 +576,12 @@ fn turn_looks(line: &mut QuietStretch, rows: &[TurnRow], names_time: bool) {
                 marks: turn
                     .turns
                     .iter()
-                    .filter(|_| !std::mem::take(&mut first))
-                    .map(|(at, label)| QuietTurnMark {
+                    .zip(crate::transcript::quiet_contents::turns_drawn(
+                        items[turn.row],
+                        tail.filter(|tail| tail.row == turn.row),
+                    ))
+                    .filter(|(_, drawn)| *drawn && !std::mem::take(&mut first))
+                    .map(|((at, label), _)| QuietTurnMark {
                         at: *at,
                         text: match crate::transcript::grouped_work::short_time(label) {
                             Some(time) => format!("Then \u{b7} {time}"),
@@ -545,21 +594,35 @@ fn turn_looks(line: &mut QuietStretch, rows: &[TurnRow], names_time: bool) {
             .collect();
         return;
     }
-    line.turns = match held {
-        [turn] if names_time => turn
-            .title
-            .as_ref()
-            .map(|(title, kind)| QuietTurnLook {
-                row: turn.row,
-                title: title.clone(),
-                title_kind: kind.clone(),
-                open_title: turn.open_title.clone(),
-                ..QuietTurnLook::default()
-            })
-            .into_iter()
-            .collect(),
-        _ => Vec::new(),
+    let [turn] = held else {
+        return;
     };
+    if !names_time {
+        return;
+    }
+    let look = match &turn.title {
+        Some((title, kind)) => QuietTurnLook {
+            row: turn.row,
+            title: title.clone(),
+            title_kind: kind.clone(),
+            open_title: turn.open_title.clone(),
+            ..QuietTurnLook::default()
+        },
+        None => {
+            line.loads.extend(turn.loads.iter().cloned());
+            // Rows read back may hold calls an older gxserver did not count, which then title a
+            // card: it is already open.
+            if !turn.loads.is_empty() {
+                line.open_inner = Some(turn.key.clone());
+            }
+            QuietTurnLook {
+                row: turn.row,
+                flat: true,
+                ..QuietTurnLook::default()
+            }
+        }
+    };
+    line.turns = vec![look];
 }
 
 /// What of a stretch's last row stays in view: a finished turn's (or each merged turn's) reply,
@@ -1363,7 +1426,7 @@ fn stretches<'a>(
     for (at, item) in items.enumerate() {
         length = at + 1;
         all_items.push(item);
-        turn_rows.extend(TurnRow::of(at, item));
+        turn_rows.extend(TurnRow::of(at, item, inputs.worker));
         for id in reply_ids(item) {
             replies.push((id, at));
         }
@@ -1453,11 +1516,21 @@ fn stretches<'a>(
         .into_iter()
         .enumerate()
         .map(|(at, (mut line, counts))| {
+            if crate::transcript::quiet_contents::is_empty(&line, &all_items) {
+                line.empty = true;
+                words(&mut line, counts, inputs, context);
+                return line;
+            }
             // Calm Quiet View keeps the running turn shut, whatever Expand the last turn says.
             line.open = inputs.all_open
                 || (inputs.expand_last && Some(at) == newest && !(inputs.calm && line.running));
             let names_time = !line.running && counts.reports == 0 && counts.worked.is_some();
-            turn_looks(&mut line, &turn_rows, names_time);
+            turn_looks(&mut line, &turn_rows, &all_items, names_time);
+            // Rows are read back only on the click that opens a line, so one that opened by itself
+            // (Detailed view) onto turns still on the server would stand open over nothing.
+            line.open &= !line.turns.iter().any(|look| {
+                look.flat && crate::transcript::quiet_contents::unread(all_items[look.row])
+            });
             crate::transcript::quiet_inner::fill_stretch(
                 &mut line,
                 &all_items,
@@ -1532,6 +1605,10 @@ pub(crate) fn summary_work_lines(
     built
         .into_iter()
         .map(|(mut line, counts)| {
+            line.empty = !work[line.start..line.end]
+                .iter()
+                .any(|row| crate::transcript::quiet_contents::row_draws(row));
+            line.open &= !line.empty;
             crate::transcript::quiet_inner::fill_summary_stretch(&mut line, work, inner_ctx);
             count_words(&mut line, counts, &inputs);
             line
@@ -1722,7 +1799,7 @@ pub fn closed_rows(
     stretches(items.iter(), &inputs, context)
         .0
         .into_iter()
-        .filter(|line| !folds.open(&line.key, line.open))
+        .filter(|line| line.empty || !folds.open(&line.key, line.open))
         .map(|line| {
             let end = match &line.tail {
                 Some(tail) => tail.row,
