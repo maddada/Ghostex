@@ -47,6 +47,7 @@ enum MoreAction {
     CopyReference,
     ReferenceInChat,
     AskForChanges,
+    SkipAll,
     WithdrawPage,
     Theme(&'static str),
 }
@@ -58,6 +59,7 @@ fn actions(
     star: Option<bool>,
     reference: (bool, bool),
     ask_for_changes: bool,
+    skip_all: bool,
     withdraw: bool,
     theme: Option<&str>,
 ) -> Vec<MoreAction> {
@@ -76,6 +78,9 @@ fn actions(
     }
     if ask_for_changes {
         actions.push(MoreAction::AskForChanges);
+    }
+    if skip_all {
+        actions.push(MoreAction::SkipAll);
     }
     if withdraw {
         actions.push(MoreAction::WithdrawPage);
@@ -148,6 +153,7 @@ impl GpuiVisualPageModalWindow {
             self.star_state(),
             self.reference_rows(),
             self.can_ask_for_changes,
+            self.send_bar.skip_all_folded(),
             self.can_withdraw,
             self.page_theme,
         )
@@ -235,6 +241,7 @@ impl GpuiVisualPageModalWindow {
         let star = self.star_state();
         let reference = self.reference_rows();
         let ask_for_changes = self.can_ask_for_changes;
+        let skip_all = self.send_bar.skip_all_folded();
         let withdraw = self.can_withdraw;
         let theme = self.page_theme;
         let lines = self.more_menu_lines();
@@ -254,11 +261,17 @@ impl GpuiVisualPageModalWindow {
                     lines.clone(),
                     (menu.snooze && snooze).then_some(0),
                     Rc::new(move |index, cx| {
-                        let Some(action) =
-                            actions(snooze, star, reference, ask_for_changes, withdraw, theme)
-                                .get(index)
-                                .copied()
-                        else {
+                        let Some(action) = actions(
+                            snooze,
+                            star,
+                            reference,
+                            ask_for_changes,
+                            skip_all,
+                            withdraw,
+                            theme,
+                        )
+                        .get(index)
+                        .copied() else {
                             return;
                         };
                         view.update(cx, |this, cx| this.run_more_action(action, cx));
@@ -403,6 +416,7 @@ impl GpuiVisualPageModalWindow {
                     });
                 }
             }
+            MoreAction::SkipAll => self.press_send_bar("skip", cx),
             MoreAction::WithdrawPage => self.withdraw_page(cx),
             MoreAction::Star => self.star_page(cx),
             MoreAction::Snooze => {}
