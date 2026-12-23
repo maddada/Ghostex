@@ -215,6 +215,22 @@ fn a_turn_still_on_the_server_is_titled_by_its_counted_calls() {
             assert!(times_inside(&lines[0], &items).is_empty(), "{look}");
             assert_eq!(lines[0].loads.len(), 1, "{look}");
             assert_eq!(lines[0].open_inner.as_deref(), Some("work:u1"), "{look}");
+
+            // Detailed view opens it only once its rows are here.
+            let mut state = chat(rows(calls), look);
+            state.transcript_view.simple_override = Some(false);
+            assert!(!only(&mut state).open, "{look}: nothing read yet");
+            state.transcript_view.deferred.insert(
+                "u1".into(),
+                vec![std::sync::Arc::new(text(
+                    "t1",
+                    "reasoning",
+                    1_000,
+                    "Weighing it.",
+                ))],
+            );
+            state.transcript_view.invalidate();
+            assert!(only(&mut state).open, "{look}: read back");
         }
     }
 }

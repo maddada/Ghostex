@@ -140,6 +140,15 @@ pub(super) fn turns_drawn(item: &TranscriptItem, tail: Option<&QuietTail>) -> Ve
     }
 }
 
+/// Whether a finished turn's row holds rows still on the server.
+pub(super) fn unread(item: &TranscriptItem) -> bool {
+    match item {
+        TranscriptItem::CompletedWork { tally, .. } => tally.unread,
+        TranscriptItem::GroupedWork { turns, .. } => turns.iter().any(|turn| turn.unread),
+        _ => false,
+    }
+}
+
 fn grouped_parts<'a>(turn: &'a GroupedTurn, work: &'a [ProjectedMessage]) -> TurnParts<'a> {
     TurnParts {
         work,

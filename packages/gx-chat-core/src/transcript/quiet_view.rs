@@ -1526,6 +1526,11 @@ fn stretches<'a>(
                 || (inputs.expand_last && Some(at) == newest && !(inputs.calm && line.running));
             let names_time = !line.running && counts.reports == 0 && counts.worked.is_some();
             turn_looks(&mut line, &turn_rows, &all_items, names_time);
+            // Rows are read back only on the click that opens a line, so one that opened by itself
+            // (Detailed view) onto turns still on the server would stand open over nothing.
+            line.open &= !line.turns.iter().any(|look| {
+                look.flat && crate::transcript::quiet_contents::unread(all_items[look.row])
+            });
             crate::transcript::quiet_inner::fill_stretch(
                 &mut line,
                 &all_items,
