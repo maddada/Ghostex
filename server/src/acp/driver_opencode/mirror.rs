@@ -89,8 +89,8 @@ pub(crate) fn resolve_subagent_mirror(
     Some((path, name, agent_type))
 }
 
-/// Live streamed text/reasoning parts that OpenCode's `/message` endpoint still returns empty
-/// until the part ends.
+/// Text and reasoning parts as streamed. Until a part ends, OpenCode's `/message` endpoint returns
+/// text parts as they were when read, and reasoning parts empty.
 #[derive(Default, Clone)]
 pub(super) struct LiveParts {
     parts: HashMap<(String, bool, u64), String>,
@@ -143,10 +143,17 @@ impl LiveParts {
                     };
                     let ordinal = ordinals[reasoning as usize];
                     ordinals[reasoning as usize] += 1;
-                    if part["text"].as_str().is_some_and(str::is_empty) {
-                        if let Some(text) = self.parts.get(&(id.to_string(), reasoning, ordinal)) {
-                            part["text"] = Value::String(text.clone());
-                        }
+                    // A live part that does not continue the saved text missed deltas: keep the saved text.
+                    let live = self
+                        .parts
+                        .get(&(id.to_string(), reasoning, ordinal))
+                        .filter(|live| {
+                            part["text"].as_str().is_some_and(|saved| {
+                                live.len() > saved.len() && live.starts_with(saved)
+                            })
+                        });
+                    if let Some(live) = live {
+                        part["text"] = Value::String(live.clone());
                     }
                 }
                 row

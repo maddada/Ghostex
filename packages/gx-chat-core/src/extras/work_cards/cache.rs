@@ -301,7 +301,7 @@ pub struct DockInputs {
     board_answer_versions: BTreeMap<String, String>,
     status_note_reopening: std::collections::BTreeSet<String>,
     work_snoozed: BTreeMap<String, crate::state::WorkSnoozeEntry>,
-    page_question_counts: BTreeMap<String, (u64, u64)>,
+    page_question_counts: BTreeMap<String, (u64, u64, u64)>,
     answered_page_ids: std::collections::BTreeSet<String>,
     pending_page_submits: BTreeMap<String, crate::state::PendingPageSubmit>,
     pending_page_withdrawals: BTreeMap<String, crate::state::PendingPageWithdrawal>,

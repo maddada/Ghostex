@@ -463,7 +463,11 @@ fn page_id_from_rpc(body: &Value) -> Result<String, DomainStateError> {
         .ok_or_else(|| DomainStateError::bad_request("This call requires a valid pageId."))
 }
 
-fn chats_for_page(db: &rusqlite::Connection, id: &str, record: &Value) -> Vec<(String, String)> {
+pub(super) fn chats_for_page(
+    db: &rusqlite::Connection,
+    id: &str,
+    record: &Value,
+) -> Vec<(String, String)> {
     let publisher = record
         .get("sessionRef")
         .and_then(Value::as_str)
@@ -475,7 +479,7 @@ fn chats_for_page(db: &rusqlite::Connection, id: &str, record: &Value) -> Vec<(S
     retire::chats_showing(db, id, publisher)
 }
 
-fn bump_and_emit_chats(state: &AppState, chats: &[(String, String)]) {
+pub(super) fn bump_and_emit_chats(state: &AppState, chats: &[(String, String)]) {
     for (project_id, session_id) in chats {
         crate::session_chat_resources::invalidate_session(project_id, session_id);
         crate::session_chat_queue::bump_inbox_version(project_id, session_id);
@@ -1543,7 +1547,7 @@ pub(crate) fn clear_stale_change_requests_for_session(
 pub(crate) fn strip_page_action_envelopes(text: &str) -> String {
     let mut out = strip_tag_block(text, "<ghostex-page-change", "</ghostex-page-change>");
     out = strip_tag_block(&out, "<ghostex-page-withdrawn", "</ghostex-page-withdrawn>");
-    out
+    strip_tag_block(&out, "<ghostex-page-card", "</ghostex-page-card>")
 }
 
 fn strip_tag_block(text: &str, open: &str, close: &str) -> String {

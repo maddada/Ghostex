@@ -696,8 +696,8 @@ view from the strip.
   and on the page shown for a file Files can't open, such as a ZIP. Folders
   can't be downloaded, and hidden files only up to 12 MB.
   Right-click a text file and choose **Reference in Session** to put its text
-  into the message box (or the terminal input) of the session last clicked in
-  the sidebar; nothing is sent until you send it.
+  into the message box (or the terminal input) of the agent session you
+  last clicked, in the sidebar or in Agents; nothing is sent until you send it.
   Hover a table to open it in a window or copy it as Markdown or CSV; a table
   wider than the pane wraps its cells to fit, and scrolls sideways with its
   scrollbar when it still cannot. In the comment box, Add (or Cmd+Enter, Ctrl+Enter
@@ -3472,7 +3472,8 @@ holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar: at the top on a computer, across
 from the window's round buttons (at the end of a long page, Submit is also right there
 under the last answer), and flat on the bottom edge on a phone (it
-reads "N suggested" until you change something, and turns green once you have
+reads "N suggested" until you change something, then "1 answered · 21 suggested",
+counting only the cards you touched yourself, and turns green once you have
 answered every question), along with **Ask for changes** beside Skip all and Submit.
 In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
@@ -3527,7 +3528,15 @@ for anything else you want the agent to know, and every Live page with questions
 with an "Anything else?" box just above its **Submit** button (**Send to agent** once
 you have typed something), whatever the agent wrote.
 Recommended answers start picked, and one press of that button sends them as they are;
-they are never sent until you press it. You
+they are never sent until you press it.
+On a Live page with five or more questions every card also has **Send this one**: it sends
+only that card, so the agent can start on it while you go through the rest. For five
+seconds you can press **Unsend**; then the card folds to one line that says Sent, then
+Working with a link to the thread that does it, then Finished with a link to the result.
+Until it is finished, **Change** on that line opens the card again and tells the agent what
+is different. Cards
+whose answers belong together go together (**Send both**). Submit then sends only the
+cards you have not sent, and the page keeps its one row in the Inbox ("1 of 22 sent"). You
 can paste a picture (a screenshot or a copied image) into any note or text
 box, in a Ghostex form or page: it shows as an Image #1 pill (as a
 thumbnail you can remove in a page's "Anything else?" box) and goes to the
@@ -5785,7 +5794,9 @@ the other session's title: Message from <session title> for one another agent
 sent (thread reports included), Message to <session title> for one this
 session's agent sent with `agents send`, `agents create --task` or
 `coordinator start-thread`. Click the title to switch to that session; click the
-rest of the line to read the whole message. A mention of a session in a message
+rest of the line to read the whole message: the text that was really sent, also
+when the agent's command built it from files or variables. If Ghostex can't find
+it, the card says why and links to the other chat. A mention of a session in a message
 (from Copy > Ghostex Session ID or the `+` list) shows as the agent's logo and the session's
 current title with a faint dotted underline, which grows stronger under the
 pointer, and a dot while the session is busy (amber while it works, red when it
@@ -6490,11 +6501,11 @@ version of the Projects features in Cursor and Claude Code.
   Every real user message sent to a coordinator is recorded as a request (`R<n>`)
   and stays in `item list --check` (and automatic system notes) until linked to
   an item (`item add --from R<n>` or `item link W<m> --from R<n>`) or skipped
-  with a reason (`item skip R<n> "<why>"`). Linked requests sit as checklist rows
-  on the item (`item step --request R<n> --done`) and block `item done` until
+  with a reason (`item skip R<n> "<why>"`), or until it is 7 days old. Linked
+  requests sit as checklist rows on the item (`item step --request R<n> --done`) and block `item done` until
   every row is ticked; `item add` flags earlier matching live or archived items
   (`Asked before:`), supports repeatable `--link`, compacts finished items older
-  than 14 days into a searchable one-line archive (`item list --search`, `item
+  than 7 days into a searchable one-line archive (`item list --search`, `item
   restore`), moves real items on handover with `item transfer`, and blocks
   coordinator threads from writing invisible items via `coordinator board` too.
   The Work panel shows neutral pills for wait targets, due/overdue dates, repeat

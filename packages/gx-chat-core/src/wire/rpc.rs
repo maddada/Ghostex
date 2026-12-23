@@ -25,6 +25,8 @@ pub enum ChatRpcMethod {
     ReadSessionChatImage,
     /// The whole text of a tool output gxserver cut (`transcript::output_cut`).
     ReadSessionChatToolOutput,
+    /// The texts of messages this session's agent sent (`transcript::sent_texts`).
+    ReadSentAgentMessages,
     /// One form, page or chart of the session's resource index, read back by its offsets
     /// (`server/src/session_chat_resources.rs`).
     ReadSessionChatResource,
@@ -170,6 +172,7 @@ impl ChatRpcMethod {
             Self::ReadSessionChatPullRequests => "readSessionChatPullRequests",
             Self::ReadSessionChatImage => "readSessionChatImage",
             Self::ReadSessionChatToolOutput => "readSessionChatToolOutput",
+            Self::ReadSentAgentMessages => "readSentAgentMessages",
             Self::ReadSessionChatResource => "readSessionChatResource",
             Self::ReadVisualPageThumbnail => "readVisualPageThumbnail",
             Self::ReadVisualPageSource => "readVisualPageSource",
@@ -252,6 +255,7 @@ impl ChatRpcMethod {
             "readSessionChatPullRequests" => Self::ReadSessionChatPullRequests,
             "readSessionChatImage" => Self::ReadSessionChatImage,
             "readSessionChatToolOutput" => Self::ReadSessionChatToolOutput,
+            "readSentAgentMessages" => Self::ReadSentAgentMessages,
             "readSessionChatResource" => Self::ReadSessionChatResource,
             "readVisualPageThumbnail" => Self::ReadVisualPageThumbnail,
             "readVisualPageSource" => Self::ReadVisualPageSource,

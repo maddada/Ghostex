@@ -10,7 +10,8 @@
 //! `machines-windows` and `machines-windows-integrations` (Agents and Integrations, Kubuntu VM
 //! picked and answering as Windows: the Developer Mode notice; `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS=
 //! '{"settingsModalNavigation":{"windowsLinkNoticeHiddenMachines":["remote-1"]}}'` shows it hidden).
-//! `machines-accounts` (Accounts, Kubuntu VM picked, as a remote session's Reconnect opens it) and
+//! `machines-accounts` (Accounts, Kubuntu VM picked, as a remote session's Reconnect opens it),
+//! `machines-accounts-open` (Accounts on this computer, to switch to Kubuntu VM from there) and
 //! `machines-accounts-unreachable` (Accounts opened on M5, whose SSH failed: the can't-reach line)
 //! answer Accounts from two real test gxservers instead of a script: `/api/agentAccounts` on this
 //! computer goes to the one `GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV` names, and Kubuntu VM's to the one
@@ -61,6 +62,7 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
             json!({ "initialTab": "dictation", "initialMachineId": "remote-1" })
         }
         "machines-accounts" => json!({ "initialTab": "accounts", "initialMachineId": "remote-1" }),
+        "machines-accounts-open" => json!({ "initialTab": "accounts" }),
         "machines-extensions" => {
             json!({ "initialTab": "extensions", "initialMachineId": "remote-1" })
         }
