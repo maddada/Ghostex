@@ -90,7 +90,8 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     side_left: bool,
     /// The panel opening is one of the model picker's side lists (`open_side_list`).
     side_list: bool,
-    /// Where the open side list went from the picker, or where one will go while none is open.
+    /// Where the open side list (or a plain model menu's mode list) went from the picker, or where
+    /// one will go while none is open.
     pub(super) side_list_place: SideListPlace,
     /// Where each depth's panel was anchored, so a panel can reopen in place.
     /// Each open panel's anchor, width, whether it drops below its trigger, and whether a dropped
@@ -761,6 +762,15 @@ impl ChatOptionMenu {
         } else {
             anchor.left() - width - px(4.0 * scale)
         };
+        // A plain model menu's mode list is a submenu, not a side list; its arrow keys still need
+        // the side it opened on (`on_key_down` in render.rs).
+        if side_list.is_none() && depth > 0 && mode_section::is_mode_list(&rows) {
+            self.side_list_place = if x < anchor.left() {
+                SideListPlace::Left
+            } else {
+                SideListPlace::Right
+            };
+        }
         let y = if side_list == Some(SideListPlace::Over) {
             // Over the picker, next to the row it belongs to, so the row stays in view.
             let above = anchor.top() - px(4.0 * scale) - height;
