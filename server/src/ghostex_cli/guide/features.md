@@ -9942,8 +9942,8 @@ available. Notifications on Android are not available yet.
 
 The iPhone's **Settings > Live Activity > Show Live Activity** controls one
 card on the Lock Screen and the counts in the Dynamic Island. It starts with
-Ghostex open while agents work or wait, lists waiting agents first, then working
-agents and briefly those that just finished, with their agent, project, state
+Ghostex open while agents work or wait, lists waiting agents before working ones
+and, for 2 minutes, those that just finished, with their agent, project, state
 and time, not conversation text. **Show session names** on the same page is on
 by default, so each row leads with its session's name, as the Sessions list
 shows it, and the icon tells which agent it is, so several sessions of one
@@ -9963,19 +9963,36 @@ one of your computers keep the Live Activity up to date through Ghostex's push
 service while the phone is locked, for itself and the computers connected to
 it; it needs Ghostex 11.4.0 on that computer, and iOS can still delay or limit
 those updates. Off, it updates only while Ghostex is open, as before. Older content says
-**Updated** and its time in grey, with the rows dimmed and their times stopped,
-rather than claiming to be live.
+**Updated** and its time in grey, with the rows' times stopped and the counts in
+the closed Dynamic Island dimmed, rather than claiming to be live. The rows stay
+at full strength; an older iPhone app dims them too.
 
-Add the **Ghostex** Home Screen widget with the iPhone's widget picker: small
-shows working and waiting counts and **Needs you** when an agent waits; medium
-adds up to three agents; large adds up to eight and the selected computer's
-Claude and Codex usage bars when available. StandBy uses the small widget.
-The widget shows the app's last saved update, with **Updated** and its time,
-not a continuous connection; opening Ghostex refreshes it, and a background
-wake for a push can refresh it too. It contains agent, project, state and time,
-never prompt or reply text; with **Settings > Live Activity > Show session
-names** on, it lists each agent under its session's name instead. Tap the widget
-to open Ghostex.
+On the unlocked Lock Screen, in the expanded Dynamic Island and in the Home
+Screen widget, a newer iPhone app also lets you answer an approval without
+opening Ghostex: the card shows the command the agent asks to run, with **Deny**
+and **Approve**. This needs iOS 17 or later and Ghostex 12.6.0 or later on the
+computer the agent runs on. If the answer is not confirmed, the card says
+**Not sent** or **No reply**. With older data the buttons are gone and it says
+**Approvals paused**. An approval that can only be answered in the terminal shows
+**Terminal view** instead, which opens the session there. An approval without
+buttons, and every question, is answered in its session: tap its row. The arrows
+page through the agents without opening Ghostex. An older iPhone app, or an
+iPhone on iOS 16, has no buttons or arrows here.
+
+Add the **Ghostex** Home Screen widget with the iPhone's widget picker: every
+size shows how many agents wait and work; medium lists up to three agents at a
+time and large up to eight, or fewer beside the selected computer's Claude and
+Codex usage bars when available. StandBy uses the small widget. The widget shows
+the app's last saved update, with **Updated** and its time (in a newer iPhone app
+only once it is out of date), not a continuous connection; opening Ghostex
+refreshes it, and a background wake for a push can refresh it too. It contains
+agent, project, state and time, never prompt or reply text; with **Settings >
+Live Activity > Show session names** on, it lists each agent under its session's
+name instead. With a newer iPhone app the small widget lists agents too, a tap
+on an agent opens its session, the arrows show more agents, and an approval
+shows its command with **Deny** and **Approve** (previous paragraph). In an older
+iPhone app the small widget shows only the counts, with **Needs you** when an
+agent waits, and a tap anywhere on the widget opens Ghostex.
 
 Ghostex combines two sources to know whether a session is working, waiting for
 you, or done, and there is no setting for it. Its own detection reads each
