@@ -388,7 +388,10 @@ pub(crate) fn handle_needs_you_request(
                     &coordinator.0,
                     &coordinator.1,
                 );
+                let holds = new.holds;
+                let ask_title = new.title.clone();
                 let added = super::thread::add_for_thread(db, repository, &thread, new)?;
+                let tag = added["tag"].as_str().unwrap_or_default();
                 for (project_id, session_id) in
                     crate::coordinators::refresh_coordinator_panels(db, repository)
                 {
@@ -400,6 +403,16 @@ pub(crate) fn handle_needs_you_request(
                     repository,
                     &coordinator.0,
                     &coordinator.1,
+                );
+                crate::notification_feed::notify_coordinator_worker_ask(
+                    state,
+                    db,
+                    repository,
+                    &coordinator,
+                    &key,
+                    tag,
+                    &[ask_title],
+                    holds,
                 );
                 return Ok(added);
             }
@@ -782,11 +795,24 @@ pub(crate) fn handle_needs_you_request(
                         "{tag} is not an open to-do of this thread. `ghostex needs-you list` shows them."
                     )));
                 };
+                let coordinator = thread.coordinator_key();
                 for (project_id, session_id) in
                     crate::coordinators::refresh_coordinator_panels(db, repository)
                 {
                     crate::server::republish_session_chat(state, &project_id, &session_id);
                 }
+                let _ = crate::server::schedule_presentation_session_delta(
+                    state,
+                    db,
+                    repository,
+                    &coordinator.0,
+                    &coordinator.1,
+                );
+                crate::notification_feed::clear_coordinator_worker_ask_if_none_open(
+                    state,
+                    db,
+                    &coordinator,
+                );
                 return Ok(json!({ "tag": tag, "settled": true, "item": item }));
             }
             {

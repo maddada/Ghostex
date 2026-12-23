@@ -6120,8 +6120,13 @@ version of the Projects features in Cursor and Claude Code.
   ping takes the card's other pings with it and leaves the question to the
   coordinator, without asking you again. A question the thread or the
   coordinator already sent you as a ping or a Live page is not sent twice. Worker
-  rows keep only their yellow working dot. `workerNotifications` decides only whether worker news also
-  reaches the bell.
+  rows keep only their yellow working dot. Once a worker question enters the coordinator's Inbox
+  (a Blocked ask, a Ping, a Live page, or a built-in question still waiting after a minute),
+  Ghostex alerts you once from the coordinator (bell row, Needs You sound, system banner, and phone
+  push opening the coordinator), even while `workerNotifications` is Off and whether the coordinator
+  is running or sleeping; sleeping coordinators also keep their pink dot for open asks and Live
+  pages. `workerNotifications` decides whether other worker news (finished turns, stalls, errors,
+  and the first minute of built-in questions) reaches the bell or alerts.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has
   the ball (you, the coordinator or a thread) and one of six statuses: **Needs
@@ -10146,7 +10151,10 @@ Ghostex plays a sound and shows a notification (on the computer and, with push o
 on the phone) only when something needs you. A coordinator's thread (on this computer
 or a connected computer) finishing its work never alerts and leaves no Finished row in
 Notifications while Workers (`workerNotifications`, Off by default) is Off: it reports
-to its coordinator. A coordinator that finishes a turn
+to its coordinator. Any worker question sent to the coordinator's Inbox (Blocked asks, Pings, Live
+pages, or a built-in question still waiting after a minute) still alerts you once from the
+coordinator even while Workers is Off, and sleeping coordinators keep their pink dot until those
+questions are answered. A coordinator that finishes a turn
 while any of its threads is still working gets no blue dot and stays quiet; the turn
 that ends with no thread working gets the dot and one notification. While threads
 work, a coordinator still alerts when it needs you: it asks you something, opens an
