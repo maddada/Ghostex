@@ -918,6 +918,7 @@ fn charge_budget(
             return Admission::Drop;
         }
     };
+    note_relay_file(shared, &data);
     let Some(registration) = data
         .registration(machine_id)
         .filter(|registration| token_fingerprint(&registration.token) == token_hash)
