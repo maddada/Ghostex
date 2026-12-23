@@ -178,6 +178,8 @@ async fn paired_phone_can_drive_freefall_but_cannot_spoof_local_state_and_agents
         .event_hub
         .register_renderer_client("desktop-test-renderer", tx)
         .await;
+    // State goes out only while a phone watches.
+    let _watching = state.event_hub.freefall_opened();
     let mut events = state.event_hub.subscribe();
 
     // Local owner desktop posts a live state report with a pending confirmation.
