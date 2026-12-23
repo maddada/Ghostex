@@ -20,7 +20,7 @@
 
 **One coordinator runs the whole project.**
 
-Give it the goal once. It keeps every piece of work in the Work panel, sorted by what needs you, what is blocked and what is moving.
+Give it the goal once. It manages every piece of work that needs you in the Inbox, sorted by what needs you, what is blocked and what is moving.
 
 ![A coordinator starting a thread for each piece of work and reporting back](media/readme/gx-readme-delegate.png)
 
