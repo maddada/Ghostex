@@ -66,6 +66,8 @@ mod client_storage_init;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
+#[cfg(all(target_os = "windows", not(ghostex_web)))]
+pub(crate) mod computer_input_report;
 mod computer_presence;
 mod coordinator_actions;
 mod create;

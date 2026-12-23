@@ -23,16 +23,29 @@ pub(crate) fn add_sidebar_hud_launch_defaults(
 ) {
     let home_dir = paths.agent_config_home_dir();
     let merged_settings = merged_launch_settings(paths, db);
+    let signed_out = crate::accounts::store::signed_out_providers(db);
     let mut installed: Vec<String> = Vec::new();
     if let Some(rows) = hud.get_mut("agents").and_then(Value::as_array_mut) {
         for row in rows.iter_mut() {
             let missing = crate::agents::launcher_row_cli_missing(row, home_dir);
+            let mut marked_signed_out = false;
             if missing {
                 if let Some(row) = row.as_object_mut() {
                     row.insert("cliMissing".to_string(), Value::Bool(true));
                 }
             } else if let Some(agent_id) = row.get("agentId").and_then(Value::as_str) {
+                // For a coordinator picking a computer (ghostex_cli/free_computers.rs).
+                if row["usesOwnLogin"] != true
+                    && signed_out
+                        .iter()
+                        .any(|provider| row["icon"] == *provider || agent_id == *provider)
+                {
+                    marked_signed_out = true;
+                }
                 installed.push(agent_id.to_string());
+            }
+            if marked_signed_out {
+                row["signedOut"] = Value::Bool(true);
             }
             // The global launcher comes from one project. A different project's saved
             // command wins over that row's command in create_agent_session_params_for_project.

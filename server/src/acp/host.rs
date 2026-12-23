@@ -645,7 +645,7 @@ impl GxserverEndpoint {
                 .filter(|s| !s.is_empty())
         });
         let instance = format!("acp-{}-{}", std::process::id(), now_ms());
-        Some(Self {
+        let endpoint = Self {
             base_url,
             token,
             channel_secret,
@@ -655,7 +655,9 @@ impl GxserverEndpoint {
             instance,
             saw_working: Arc::new(AtomicBool::new(false)),
             no_model_turn: Arc::new(AtomicBool::new(false)),
-        })
+        };
+        super::screen_input::install(&endpoint);
+        Some(endpoint)
     }
 
     pub(super) fn post_json(
@@ -2932,6 +2934,7 @@ fn run_generic(
                         return;
                     };
                     t_out.spool_event(&msg);
+                    super::screen_input::watch(&msg);
                     quiet_out.on_agent_message(&msg, now_ms());
                     {
                         let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());

@@ -153,11 +153,18 @@ pub(crate) fn form_prompt(form: &Value) -> Option<SessionChatInteractivePrompt> 
 pub(crate) fn answer(id: &str, params: &Map<String, Value>) -> Result<(), DomainStateError> {
     invalidate(id);
     let current = snapshot(id)?;
+    // An answer bound to its question (`questionBind`) names one reason whenever that question no
+    // longer waits, also when it went away after question_binding.rs checked it.
+    let bound = crate::session_chat_send::is_bound(params);
+    let changed = |message: &str| match bound {
+        true => crate::session_chat_send::prompt_changed(),
+        false => error(message),
+    };
     let prompt = interactive_prompt(&current)
-        .ok_or_else(|| error("OpenCode has no supported pending prompt. Check its terminal."))?;
+        .ok_or_else(|| changed("OpenCode has no supported pending prompt. Check its terminal."))?;
     if let Some(expected) = params.get("toolUseId").and_then(Value::as_str) {
         if prompt.tool_use_id() != Some(expected) {
-            return Err(error(
+            return Err(changed(
                 "The OpenCode question has changed. Read it again before answering.",
             ));
         }
@@ -255,16 +262,34 @@ pub(crate) fn answer(id: &str, params: &Map<String, Value>) -> Result<(), Domain
                 };
                 answers.insert(key.into(), value);
             }
-            client.session(
-                id,
-                &format!("/form/{request_id}/reply"),
+            if let Err(failure) = client.try_request(
                 "POST",
+                &format!("/api/session/{id}/form/{request_id}/reply"),
                 Some(json!({"answer":answers})),
-            )?;
+            ) {
+                // Only a 4xx says the answer was not taken; after any other failure it may have been.
+                let refused = failure.status.is_some_and(|s| (400..500).contains(&s));
+                if bound && refused && !form_may_wait(&client, id, &request_id) {
+                    return Err(crate::session_chat_send::prompt_changed());
+                }
+                return Err(failure.error);
+            }
         }
     }
     invalidate(id);
     Ok(())
+}
+
+/// Whether OpenCode still lists form `form_id` as waiting; a read that fails counts as yes.
+fn form_may_wait(client: &Client, id: &str, form_id: &str) -> bool {
+    client
+        .session(id, "/form", "GET", None)
+        .ok()
+        .and_then(|waiting| {
+            let forms = waiting["data"].as_array()?;
+            Some(forms.iter().any(|form| form["id"] == form_id))
+        })
+        .unwrap_or(true)
 }
 
 pub(crate) fn interrupt(id: &str, prompt_id: Option<&str>) -> Result<(), DomainStateError> {

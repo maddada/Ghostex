@@ -26,21 +26,44 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     let local = super::rpc::resolve_local_gxserver_target()?;
     let computers = connected_computers(&local);
     let (this_name, this_server_id) = this_computer(&local);
+    // Each one's newest reading, asked now; `None` from a gxserver older than the readings.
+    let states = super::free_computers::states(&Flags::default());
+    let state_of = |id: &str| -> Option<&Value> {
+        states
+            .iter()
+            .flatten()
+            .find(|row| row["serverId"].as_str() == Some(id))
+    };
     if json {
+        let with_state = |mut row: Value, id: &str| {
+            if let Some(state) = state_of(id) {
+                for (to, from) in JSON_STATE {
+                    row[to] = state[from].clone();
+                }
+            }
+            row
+        };
         super::output::print_json(&json!({
             "ok": true,
-            "thisComputer": { "name": this_name, "serverId": this_server_id },
+            "thisComputer": with_state(
+                json!({ "name": this_name, "serverId": this_server_id }),
+                this_server_id.as_deref().unwrap_or_default(),
+            ),
             "computers": computers
                 .iter()
-                .map(|computer| json!({
+                .map(|computer| with_state(json!({
                     "name": computer.name,
                     "serverId": computer.server_id,
                     "agentAccess": computer.agent_access,
                     "waitingForApproval": computer.waiting,
-                }))
+                }), &computer.server_id))
                 .collect::<Vec<_>>(),
         }));
         return Ok(());
+    }
+    if let Some(states) = &states {
+        print_states(states);
+        println!();
     }
     println!(
         "This computer: {this_name} ({})\n",
@@ -75,6 +98,121 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     Ok(())
 }
 
+/// What `--json` adds to each computer, by its name in `/api/listComputerStates`.
+const JSON_STATE: [(&str, &str); 9] = [
+    ("newWork", "newWork"),
+    ("reason", "reason"),
+    ("free", "free"),
+    ("rule", "rule"),
+    ("use", "state"),
+    ("since", "since"),
+    ("status", "line"),
+    ("readingAgeMs", "ageMs"),
+    ("reading", "reading"),
+];
+
+/// The table of what each computer can take now, one row per computer.
+fn print_states(states: &[Value]) {
+    use crate::free_computers::view;
+    let mut rows = vec![[
+        "COMPUTER",
+        "NEW WORK",
+        "YOU",
+        "SINCE",
+        "CPU",
+        "MEMORY FREE",
+        "STORAGE FREE",
+        "GRAPHICS",
+        "POWER",
+        "RUNNING",
+        "READ",
+    ]
+    .map(str::to_string)];
+    for state in states {
+        let word = |key: &str| state[key].as_str().unwrap_or_default().to_string();
+        let reading = &state["reading"];
+        let size = |key: &str| reading[key].as_u64().map(view::size);
+        let of = |free: &str, total: &str| match (size(free), size(total)) {
+            (Some(free), Some(total)) => {
+                // "44 of 63 GB": the unit once when both have the same.
+                match (free.split_once(' '), total.split_once(' ')) {
+                    (Some((n, a)), Some((_, b))) if a == b => format!("{n} of {total}"),
+                    _ => format!("{free} of {total}"),
+                }
+            }
+            (Some(free), None) => free,
+            _ => "-".to_string(),
+        };
+        let new_work = match (word("newWork").as_str(), word("reason")) {
+            ("yes", _) => "yes".to_string(),
+            ("unknown", _) => "when named".to_string(),
+            ("light", reason) => format!("light only, {reason}"),
+            (_, reason) => format!("no, {reason}"),
+        };
+        let you = match word("state").as_str() {
+            "inUse" => "in use".to_string(),
+            "away" => "away".to_string(),
+            "notSure" => "can't tell".to_string(),
+            _ if state["olderGhostex"] == true => "update to see this".to_string(),
+            _ => word("line").to_lowercase(),
+        };
+        let graphics = view::graphics(reading)
+            .into_iter()
+            .map(|(name, free, _)| match free {
+                Some(free) => format!("{name}, {}", view::size(free)),
+                None => name,
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let or_dash = |text: String| {
+            if text.is_empty() {
+                "-".to_string()
+            } else {
+                text
+            }
+        };
+        rows.push([
+            word("name"),
+            new_work,
+            you,
+            or_dash(state["since"].as_i64().map(view::clock).unwrap_or_default()),
+            or_dash(
+                reading["cpuPercent"]
+                    .as_f64()
+                    .map(|cpu| format!("{cpu:.0}%"))
+                    .unwrap_or_default(),
+            ),
+            of("memoryFreeBytes", "memoryTotalBytes"),
+            of("storageFreeBytes", "storageTotalBytes"),
+            or_dash(graphics),
+            or_dash(view::power(reading).unwrap_or_default().to_lowercase()),
+            or_dash(
+                reading["running"]
+                    .as_u64()
+                    .map(|n| n.to_string())
+                    .unwrap_or_default(),
+            ),
+            or_dash(state["ageMs"].as_i64().map(view::age).unwrap_or_default()),
+        ]);
+    }
+    let widths: Vec<usize> = (0..rows[0].len())
+        .map(|column| {
+            rows.iter()
+                .map(|row| row[column].chars().count())
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    for row in &rows {
+        let line: Vec<String> = row
+            .iter()
+            .zip(&widths)
+            .map(|(cell, width)| format!("{cell:<width$}"))
+            .collect();
+        println!("{}", line.join("  ").trim_end());
+    }
+}
+
 const HELP: &str = "Usage: ghostex computers [--json]
        ghostex computers check [--json]
        ghostex computers add <code>
@@ -85,7 +223,17 @@ Check reads local services and paired devices and tests active agent links from 
 A live channel can read the session list and exchange a temporary diagnostic message.
 It never starts a model, writes to a chat or changes a connection.
 
-Names this computer and its server id (the start of its session refs), then lists the computers
+Shows which computers are free for new work: whether the user is using each one and since when,
+its processor, memory, storage, graphics card and power, how many sessions run there, and how old
+the reading is. NEW WORK follows the user's rules in Settings > Coordinators > Where threads run:
+  yes                 start any work there
+  light only, in use  only reading and writing, no builds or tests (pass --light)
+  no, your rule       set to Never: nothing starts there
+  when named          its Ghostex is too old to say; it starts work only when you name it
+Pass --computer auto to coordinator start-thread or agents create to use the free computer with
+the most room that has this project and the agent, and tell the user where the work ran.
+
+Then names this computer and its server id (the start of its session refs), and lists the computers
 this one is connected to (Settings > Devices > Saved computers on either
 computer, while the desktop app keeps the connection, or a server link). Agents on this computer
 can start, message and read sessions on each one, and its agents can do the same here, unless its

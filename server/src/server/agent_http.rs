@@ -73,6 +73,7 @@ pub(crate) fn dispatch_agent_http_blocking(
     // no Live page, coordinators/stop_guard.rs). Short-circuit before activity transition so the
     // session stays working and raises no premature notification or thread report.
     if endpoint_path == "/api/ingestAgentHookEvent" {
+        crate::free_computers::note_agent_tool(&params);
         if let Some(reason) = crate::coordinators::hook_stop_block(state, &db, &params) {
             return routed_json(
                 Some(endpoint_path),

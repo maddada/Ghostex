@@ -262,6 +262,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "99f0e8ee7e37790a",
         changes: "- **Name the subject in every answer card (one topic per card):** any direct answer or opinion (\"what do you think?\") that goes to Inbox via `ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` must start its title with what it is replying to (for example, `\"Fewer rail icons: keep fixed icons still\"`), stand on its own without reading chat, cover one topic only (never mix unrelated thread starts into the same answer), and not repeat the card's full text in chat. When Ghostex turns an uncarded chat answer into an Inbox card automatically, it now also carries the subject in the title, adds a short `You asked:` context line, trims cleanly without cutting mid-sentence, and avoids repeating the title in the body.",
     },
+    CoordinatorRelease {
+        version: "2.39",
+        instructions: "4f95d23838483b62",
+        changes: "- **Free computers:** `ghostex computers` now shows which computers are free for new work: whether the user is using each one and since when, its processor, memory, storage and running sessions. For work that can run anywhere (builds, tests, research), `--computer auto` starts the thread on the free one with the most room that has the project and the agent. Say in your report which computer it ran on.\n- **The user's rules always apply** (Settings > Coordinators > Where threads run: Always, Only when I'm away, Never). A computer that isn't free refuses the thread and lists the ones that are: use one of those or run it here, never work around it. `--light` is for reading and writing only (no builds or tests), which a computer the user is using still takes.\n- Only a thread that installs an official Ghostex release, when the user asked for all their computers, may start on a computer set to Never: add `--install-release` to that one.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

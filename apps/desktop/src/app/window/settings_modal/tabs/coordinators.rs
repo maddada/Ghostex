@@ -114,6 +114,19 @@ fn option(label: impl Into<String>, value: impl Into<String>) -> SettingOption {
     }
 }
 
+/// Choices of a number, with the saved one among them when it isn't one of the usual.
+fn number_options(usual: &[u64], saved: u64, label: impl Fn(u64) -> String) -> Vec<SettingOption> {
+    let mut numbers = usual.to_vec();
+    if !numbers.contains(&saved) {
+        numbers.push(saved);
+        numbers.sort_unstable();
+    }
+    numbers
+        .into_iter()
+        .map(|number| option(label(number), number.to_string()))
+        .collect()
+}
+
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
@@ -489,9 +502,15 @@ impl CoordinatorsTab {
             .map(|section| PageBlock::section("lowUsage", section))
     }
 
+    /// Where threads run: a rule per computer, when the user counts as away, and what stays free.
+    ///
+    /// CDXC:FreeComputers 2026-12-23 DECISION:
+    /// User, answering "Knowing which computers are free for agents": each computer is Always, Only when I'm away or Never ("When agents may start work on each computer"), with "I'm away after" and what to keep free of memory and storage. They replace the on/off switch a computer had here; a connected computer on an older Ghostex, whose setup this page can show, still gets its switches.
+    /// SEE-ALSO: server/src/free_computers/rules.rs
     fn computers_section(
         &mut self,
         p: &SettingsPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<PageBlock> {
         let view = self.view.clone()?;
@@ -511,6 +530,36 @@ impl CoordinatorsTab {
                 name.clone()
             };
             let id = SharedString::from(format!("coordinator-computer-{name}"));
+            if let Some(rule) = computer["rule"].as_str() {
+                let server = computer["serverId"].clone();
+                let mut spec = RowSpec::new(label);
+                if computer["offline"] == true {
+                    spec = spec.description("Not connected now.");
+                }
+                rows.push(select_field(
+                    self,
+                    p,
+                    id,
+                    spec,
+                    None,
+                    &[
+                        option("Always", "always"),
+                        option("Only when I'm away", "away"),
+                        option("Never", "never"),
+                    ],
+                    rule,
+                    Some(200.0),
+                    move |page: &mut Self, next, _window, cx| {
+                        page.set(
+                            json!({ "computer": { "serverId": server.clone(), "name": name.clone(), "rule": next } }),
+                            cx,
+                        );
+                    },
+                    window,
+                    cx,
+                ));
+                continue;
+            }
             let control = switch_control(
                 p,
                 SharedString::from(format!("{id}-switch")),
@@ -527,6 +576,88 @@ impl CoordinatorsTab {
                 cx,
             );
             rows.push(setting_row(p, id, RowSpec::new(label), None, control, cx));
+        }
+        let remote = self.machine.is_some();
+        let row_id = |local: &'static str, other: &'static str| if remote { other } else { local };
+        // "I'm away after" matters only while a computer waits for it (AGENTS.md, Q3107).
+        let waits = view["computers"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["rule"] == "away"));
+        if let Some(minutes) = view["awayAfterMinutes"]
+            .as_u64()
+            .filter(|_| waits && search.row_visible("computers", "coordinatorAwayAfter"))
+        {
+            let options = number_options(&[5, 10, 15, 30, 60], minutes, |n| format!("{n} minutes"));
+            rows.push(select_field(
+                self,
+                p,
+                row_id("coordinatorAwayAfter", "coordinatorAwayAfter-remote"),
+                RowSpec::new("I'm away after")
+                    .description("Without mouse or keyboard input. A locked or sleeping screen counts at once.")
+                    .dependent(),
+                None,
+                &options,
+                &minutes.to_string(),
+                Some(200.0),
+                |page: &mut Self, next, _window, cx| {
+                    if let Ok(minutes) = next.parse::<u64>() {
+                        page.set(json!({ "awayAfterMinutes": minutes }), cx);
+                    }
+                },
+                window,
+                cx,
+            ));
+        }
+        for (key, id, title, field, choices) in [
+            (
+                "coordinatorKeepMemoryFree",
+                row_id(
+                    "coordinatorKeepMemoryFree",
+                    "coordinatorKeepMemoryFree-remote",
+                ),
+                "Keep memory free",
+                "memoryGb",
+                [0, 2, 4, 8, 16],
+            ),
+            (
+                "coordinatorKeepStorageFree",
+                row_id(
+                    "coordinatorKeepStorageFree",
+                    "coordinatorKeepStorageFree-remote",
+                ),
+                "Keep storage free",
+                "storageGb",
+                [0, 10, 20, 50, 100],
+            ),
+        ] {
+            let Some(now) = view["keepFree"][field]
+                .as_u64()
+                .filter(|_| search.row_visible("computers", key))
+            else {
+                continue;
+            };
+            let options = number_options(&choices, now, |n| match n {
+                0 => "Nothing".to_string(),
+                n => format!("{n} GB"),
+            });
+            rows.push(select_field(
+                self,
+                p,
+                id,
+                RowSpec::new(title)
+                    .description("No thread starts on a computer with less than this left."),
+                None,
+                &options,
+                &now.to_string(),
+                Some(200.0),
+                move |page: &mut Self, next, _window, cx| {
+                    if let Ok(gb) = next.parse::<u64>() {
+                        page.set(json!({ "keepFree": { (field): gb } }), cx);
+                    }
+                },
+                window,
+                cx,
+            ));
         }
         if search.row_visible("computers", "coordinatorAccounts") {
             let accounts = settings_button(
@@ -557,7 +688,7 @@ impl CoordinatorsTab {
         settings_section(
             p,
             "Where threads run",
-            Some("Computers a coordinator may start threads on. Connected computers show here once their agents are shared.".into()),
+            Some("When agents may start work on each computer. Connected computers show here once their agents are shared.".into()),
             None,
             rows,
         )
@@ -800,7 +931,7 @@ impl Render for CoordinatorsTab {
                 blocks.extend(self.low_usage_section(&p, window, cx));
             }
             if shown("computers") {
-                blocks.extend(self.computers_section(&p, cx));
+                blocks.extend(self.computers_section(&p, window, cx));
             }
         }
         if let Some(name) = self.machine_name.clone().filter(|_| self.machine.is_some()) {

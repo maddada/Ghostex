@@ -21,7 +21,7 @@ USAGE
   ghostex coordinator suggest "<short idea>" [--detail "<why>"] [--coordinator <ref>] [--json]
   ghostex coordinator thread <ref>      Brief state and latest report headline
   ghostex coordinator panel show [--json] [--coordinator <ref>]
-  ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default>]
+  ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default|auto>]
                               [--agent <id> --model <id> --effort <level>] [--work <kind>] [--item Wn]
   ghostex coordinator panel propose --revision <version> --body-file <file|->
   ghostex coordinator start-thread --title <title> (--task <text> | --body-file <path|->)
@@ -29,8 +29,8 @@ USAGE
                               [--agent <agent-id> [--allow-hidden]] [--model <m>] [--effort <e>]
                               [--account <number|email|hub> [--user-named] | --max-weekly <percent|off>]
                               [--worktree [--base-branch <branch>]]
-                              [--project-id <id> | --path <folder>] [--computer <name>]
-                              [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
+                              [--project-id <id> | --path <folder>] [--computer <name|auto>]
+                              [--light] [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
                               [--coordinator <ref>] [--json]
   ghostex coordinator page add "<page title>" [--ask "<the user's words>"] [--json]
   ghostex coordinator page list [--json]
@@ -259,7 +259,12 @@ THREADS
   Switch agent moves new threads to the agent they named once every account of
   the usual one is low, Ask me tells the coordinator to ask, Wait for reset
   stays. The receipt says what was picked. --agent, --model and --effort still
-  win when passed. A computer the user turned off there is refused. Without
+  win when passed. The user's rule for each computer there (Always, Only when
+  I'm away, Never) decides whether it takes new work now; a refusal names the
+  computers that are free. --computer auto starts it on the free one with the
+  most room that has the project and the agent; the receipt says which and why,
+  and your report should too. --light says the work only reads and writes (no
+  builds or tests), which a computer the user is using still takes. Without
   --work, an --agent passed alone starts on that agent as before. The agent
   otherwise defaults to the coordinator's own agent; an --agent turned off
   in Settings > Agents is refused unless --allow-hidden is passed. --worktree gives the

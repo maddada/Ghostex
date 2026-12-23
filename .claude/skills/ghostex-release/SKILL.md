@@ -54,6 +54,12 @@ longer run their own coordinators. Three computers push to the same `main`:
 - **The MacBook** (macOS, `/Users/madda/dev/_active/Ghostex`).
 - **M7-DESKTOP** (Windows, `C:\dev\Ghostex`). It is often off for days.
 
+The user's rule for each computer (Settings > Coordinators > Where threads run)
+applies to every thread. A computer set to Never still takes one kind: a thread
+that installs a published Ghostex release there, when the user asked for all
+their computers. Start that one with `--install-release`, and give it no other
+work.
+
 Their uncommitted or unpushed work must be in the release (user, 2026-11-15:
 "I don't want you to push a release and miss including things from the other
 machines"), so step 2 checks them with `ghostex project status`.
