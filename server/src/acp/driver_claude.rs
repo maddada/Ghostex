@@ -363,6 +363,9 @@ struct ClaudeState {
     live_tool_detail: Option<String>,
     live_tool_started_at: Option<String>,
     usage_used_tokens: Option<u64>,
+    /// A resumed chat's size at its last reply, shown until Claude reports one (claude_last_size.rs).
+    /// It decides nothing in here: it is what the chat had, not a reading of this process.
+    resumed_size: Option<u64>,
     usage_window_size: Option<u64>,
     last_event_at_ms: i64,
     child_pid: u32,
@@ -444,6 +447,7 @@ impl ClaudeState {
             live_tool_detail: None,
             live_tool_started_at: None,
             usage_used_tokens: None,
+            resumed_size: None,
             usage_window_size: Some(initial_window),
             last_event_at_ms: now_ms(),
             child_pid: 0,
@@ -510,12 +514,17 @@ impl ClaudeState {
     }
 
     fn context_usage_json(&self) -> Value {
-        let Some(used) = self.usage_used_tokens.filter(|u| *u > 0) else {
-            return Value::Null;
+        let (used, window) = match (self.usage_used_tokens.filter(|u| *u > 0), self.resumed_size) {
+            (Some(used), _) => (used, self.usage_window_size),
+            (None, Some(used)) => (
+                used,
+                super::claude_last_size::window_for(used, self.current_model.as_deref()),
+            ),
+            (None, None) => return Value::Null,
         };
         let mut obj = Map::new();
         obj.insert("usedTokens".to_string(), json!(used));
-        if let Some(size) = self.usage_window_size.filter(|s| *s > 0) {
+        if let Some(size) = window.filter(|s| *s > 0) {
             obj.insert("windowSize".to_string(), json!(size));
             let pct = ((used as f64 / size as f64) * 100.0)
                 .round()
@@ -1856,6 +1865,7 @@ fn spawn_and_init_claude(
                                 s.compacting_started_at = None;
                                 // A subagent's own compaction names the call that started it.
                                 if msg.get("parent_tool_use_id").is_none_or(Value::is_null) {
+                                    s.resumed_size = None;
                                     let used = s.usage_used_tokens;
                                     background::report_compaction(
                                         s.background.compacted(used),
@@ -2788,10 +2798,11 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             .as_deref()
             .filter(|s| !s.is_empty())
         {
-            state
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .native_session_id = Some(resume_id.to_string());
+            let resumed_size = transcript_path_for_session("claude", resume_id)
+                .and_then(|transcript| super::claude_last_size::last_size(&transcript));
+            let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+            state.native_session_id = Some(resume_id.to_string());
+            state.resumed_size = resumed_size;
         }
     }
     let activity = ClaudeActivityReporter::start(endpoint.clone(), state.clone());

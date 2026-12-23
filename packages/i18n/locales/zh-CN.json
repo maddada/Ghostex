@@ -6236,5 +6236,19 @@
  "Previous month": "上个月",
  "Next month": "下个月",
  "Time": "时间",
- "Snooze for": "推迟时长"
+ "Snooze for": "推迟时长",
+ "Read your draft": "读取你的草稿",
+ "Change your draft": "更改你的草稿",
+ "Ask your Background model": "询问你的后台模型",
+ "Read your chats": "读取你的聊天",
+ "See the message you are writing when you use it in a chat.": "在聊天中使用它时，查看你正在编写的消息。",
+ "Change the message you are writing when you use it in a chat.": "在聊天中使用它时，更改你正在编写的消息。",
+ "Send a prompt to your Background model and read its answer.": "向你的后台模型发送提示词并读取其回答。",
+ "Read a chat's title and last reply, and know when a reply is done.": "读取聊天的标题和最后一条回复，并知道回复何时完成。",
+ "It needs the “Change your draft” permission to change your message.": "需要“更改你的草稿”权限才能更改你的消息。",
+ "It needs the “Ask your Background model” permission to use that model.": "需要“询问你的后台模型”权限才能使用该模型。",
+ "It needs the “Read your chats” permission to read this chat.": "需要“读取你的聊天”权限才能读取此聊天。",
+ "This extension stopped.": "此扩展已停止。",
+ "This extension took too long, so it was stopped.": "此扩展耗时过长，已被停止。",
+ "{extension} didn't finish": "{extension} 未完成"
 }
