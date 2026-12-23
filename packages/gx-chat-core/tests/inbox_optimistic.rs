@@ -1713,3 +1713,39 @@ fn a_page_that_asks_nothing_stays_out_of_pings() {
         assert_eq!(host.status_row_keys().len(), 1);
     }
 }
+
+/// Picks saved in a page but not sent say so on its row and its card, until the page is sent.
+#[test]
+fn picks_not_sent_say_so_on_the_row_and_the_card() {
+    let page = untagged_question_page("page-warnings", "waiting");
+    let mut host = TestHost::new("local");
+    host.send_snapshot_frame(
+        1,
+        Some("agent-sess-1"),
+        json!({ "inboxVersion": 1, "resourceIndex": [page.clone()] }),
+    );
+    let counted = |host: &mut TestHost, answered: u64| {
+        host.clear_rpcs();
+        host.action(json!({ "type": "loadPageQuestionCounts", "pageId": "page-warnings" }));
+        let request_id = host.pending_rpcs[0].0;
+        host.settle_rpc_ok(
+            request_id,
+            json!({ "questionsAnswered": answered, "questionsTotal": 8, "answered": false }),
+        );
+        (
+            host.work_dock()["rows"][0]["count"].clone(),
+            json!(host.core.document().page_unsent_picks.get("page-warnings")),
+        )
+    };
+    assert_eq!(counted(&mut host, 0), (json!("0/8"), Value::Null));
+    let words = json!("3/8 picked, not sent");
+    assert_eq!(counted(&mut host, 3), (words.clone(), words));
+
+    let mut sent = page;
+    sent["status"] = json!("answered");
+    host.send_state_frame(json!({ "inboxVersion": 2, "resourceIndex": [sent] }));
+    assert!(
+        host.core.document().page_unsent_picks.is_empty(),
+        "a sent page says nothing about picks"
+    );
+}

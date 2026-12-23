@@ -4363,7 +4363,7 @@ impl NativeChatView {
 
     /// Asks the page's gxserver how much of it is answered, at most every few seconds while its
     /// row is drawn, so a pick made in the page shows in the row's count.
-    pub(super) fn refresh_page_counts(&self, page_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn refresh_page_counts(&self, page_id: &str, cx: &Context<Self>) {
         let now = web_time::Instant::now();
         let due = self
             .board
@@ -4379,10 +4379,11 @@ impl NativeChatView {
             .borrow_mut()
             .insert(page_id.to_string(), now);
         let action = json!({ "type": "loadPageQuestionCounts", "pageId": page_id });
-        let chat = cx.weak_entity();
-        cx.defer(move |cx| {
-            let _ = chat.update(cx, |this, cx| this.invoke(action, cx));
-        });
+        // Asked on the next turn of the loop, because this runs while the row is rendering.
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |this, cx| this.invoke(action, cx));
+        })
+        .detach();
     }
 
     /// A column of cards, or `None` when there are none. `gap` spaces them when given (an opened

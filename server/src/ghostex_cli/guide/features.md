@@ -6161,7 +6161,10 @@ version of the Projects features in Cursor and Claude Code.
   only reminds you of something you were already asked shows a clock instead of
   its page or question icon: an ask back from a snooze, a question its
   coordinator has waited on for over 24 hours, or an older coordinator's open
-  ask moved to its successor. The asks sit under a **Pings** header: click it
+  ask moved to its successor. A Live page's row says how many of its questions
+  you answered ("0/8"), and "3/8 picked, not sent" while your picks wait in the
+  page; the page's card in the chat says so too. It stays in Pings until you
+  press Submit in the page, dismiss it or snooze it. The asks sit under a **Pings** header: click it
   (tap it on the phone) to fold them away. While they show, the header's **⋯**
   has **Snooze all** and **Mark all as read**. Snooze all offers the same times as a single Snooze (1 hour, 1
   day, Indefinite, Custom…) and moves every ping that can be snoozed to Snoozed,
