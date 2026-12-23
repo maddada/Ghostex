@@ -34,6 +34,8 @@ use super::{routed_json, AppState, RoutedResponse};
 const MAX_WAIT: Duration = Duration::from_secs(30);
 /// How many calls one command may lead to.
 const MAX_CALLS: usize = 8;
+/// When an answered row's chat is looked at again (about nine seconds in all).
+const SETTLES_MS: [u64; 5] = [300, 600, 1_200, 2_400, 4_800];
 const CHANGED: &str = "This changed since you saw it. Look at it again.";
 const FAILED: &str = "Your answer didn't go through. Try again.";
 
@@ -168,7 +170,7 @@ async fn answer(
     checked_chat(state, &answer).await?;
     if wait.is_zero() || answer_id.is_empty() {
         send(state, headers, body_json, &answer).await?;
-        drop(mark);
+        tokio::spawn(let_go(state.clone(), answer, mark));
         return inbox_list::refresh(state).await;
     }
     {
@@ -185,17 +187,37 @@ async fn answer(
         let Some(mark) = waiting().remove(&answer_id) else {
             return;
         };
-        if let Err(words) = send(&state, &headers, &body_json, &answer).await {
-            inbox_list::note_refusal(&mark, &words);
+        match send(&state, &headers, &body_json, &answer).await {
+            Ok(()) => let_go(state, answer, mark).await,
+            Err(words) => {
+                inbox_list::note_refusal(&mark, &words);
+                drop(mark);
+                let _ = inbox_list::refresh(&state).await;
+            }
         }
-        drop(mark);
-        let _ = inbox_list::refresh(&state).await;
     });
     inbox_list::refresh(state).await
 }
 
+/// Keeps an answered row out of the list until its chat no longer offers what was answered: an
+/// approval stays open there until its agent has taken the answer, and the row would come back for
+/// that moment.
+async fn let_go(state: Arc<AppState>, answer: Answer, mark: Answering) {
+    for wait in SETTLES_MS {
+        if checked_chat(&state, &answer).await.is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+    }
+    drop(mark);
+    let _ = inbox_list::refresh(&state).await;
+}
+
 /// The session's chat, when the row still offers this answer.
-async fn checked_chat(state: &AppState, answer: &Answer) -> Result<headless::HeadlessChat, String> {
+async fn checked_chat(
+    state: &AppState,
+    answer: &Answer,
+) -> Result<Box<headless::HeadlessChat>, String> {
     let chat = inbox_list::chat_of(state, &answer.project_id, &answer.session_id)
         .await
         .ok_or("This chat could not be read. Open it and answer there.")?;
@@ -213,9 +235,9 @@ async fn checked_chat(state: &AppState, answer: &Answer) -> Result<headless::Hea
 
 /// The chat's rules, run off the async workers: they work through the whole chat.
 async fn apart<T: Send + 'static>(
-    mut chat: headless::HeadlessChat,
+    mut chat: Box<headless::HeadlessChat>,
     run: impl FnOnce(&mut headless::HeadlessChat) -> T + Send + 'static,
-) -> Result<(headless::HeadlessChat, T), String> {
+) -> Result<(Box<headless::HeadlessChat>, T), String> {
     tokio::task::spawn_blocking(move || {
         let answer = run(&mut chat);
         (chat, answer)
@@ -282,10 +304,11 @@ async fn carry_out(
         return refused(None, FAILED.to_string());
     };
     let gate = super::http_dispatch::handle_http_request_inner(state.clone(), request);
-    // Boxed: this call is itself inside a request.
-    let response = match Box::pin(gate).await {
-        Ok(response) => response,
-        Err(never) => match never {},
+    // On a task of its own, as any request is: this one is already inside another.
+    let response = match tokio::spawn(gate).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(never)) => match never {},
+        Err(_) => return refused(None, FAILED.to_string()),
     };
     let ok = response.status().is_success();
     let body: Value = to_bytes(response.into_body(), 64 * 1024 * 1024)

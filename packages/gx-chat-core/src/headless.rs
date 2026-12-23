@@ -35,14 +35,15 @@ pub struct HeadlessChat {
 
 impl HeadlessChat {
     /// The chat of `session_id` as `result` (a `readSessionChat` answer) has it. `ids` is 32
-    /// random bytes for the ids its calls carry. `None` when the answer is no chat.
+    /// random bytes for the ids its calls carry. `None` when the answer is no chat. Boxed: a chat's
+    /// state is large, and gxserver hands it between tasks.
     pub fn read(
         project_id: &str,
         session_id: &str,
         result: &Value,
         now_ms: f64,
         ids: [u128; 2],
-    ) -> Option<Self> {
+    ) -> Option<Box<Self>> {
         crate::session::reads::parse_read(result)?;
         let mut core = ChatCore::new();
         let state = core.state_mut();
@@ -60,11 +61,11 @@ impl HeadlessChat {
         else {
             return None;
         };
-        let mut chat = Self {
+        let mut chat = Box::new(Self {
             core,
             context,
             refusal: None,
-        };
+        });
         // What a chat with a window asks for next (its catalog, its menus) nobody needs here.
         chat.drive(Event::RpcSettled {
             request_id,

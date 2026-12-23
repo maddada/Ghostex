@@ -66,11 +66,14 @@ pub(crate) struct Answering {
 
 impl Drop for Answering {
     fn drop(&mut self) {
-        let mut marks = marks();
-        if marks.answering.get(&self.key) == Some(&self.number) {
-            marks.answering.remove(&self.key);
+        {
+            let mut marks = marks();
+            if marks.answering.get(&self.key) == Some(&self.number) {
+                marks.answering.remove(&self.key);
+            }
         }
-        // Its chat is read again even when nothing else moved its print.
+        // The marks are let go by now: `grouped` holds the kept chats while it takes them. The chat
+        // is read again even when nothing else moved its print.
         if let Ok(mut kept) = kept().lock() {
             kept.remove(&(self.key.0.clone(), self.key.1.clone()));
         }
@@ -156,16 +159,17 @@ pub(crate) async fn chat_of(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-) -> Option<HeadlessChat> {
+) -> Option<Box<HeadlessChat>> {
     let body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
-    let routed = crate::session_chat_read::handle_read_session_chat_http(
+    // Boxed: this read's future is large enough to run a debug build out of stack.
+    let routed = Box::pin(crate::session_chat_read::handle_read_session_chat_http(
         state,
         "/api/readSessionChat".to_string(),
         uuid::Uuid::new_v4().to_string(),
         &body,
         false,
         false,
-    )
+    ))
     .await;
     if !routed.response.status().is_success() {
         return None;
@@ -213,7 +217,7 @@ pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
     for some in stale.chunks(READS_AT_ONCE) {
         let reads = some.iter().map(|seen| async {
             let chat = chat_of(state, &seen.key.0, &seen.key.1).await;
-            let items = chat.as_ref().and_then(HeadlessChat::items);
+            let items = chat.as_ref().and_then(|chat| chat.items());
             let recheck = chat.is_none()
                 || items.as_ref().is_some_and(|items| {
                     items["snoozed"]

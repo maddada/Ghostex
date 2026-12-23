@@ -80,9 +80,12 @@ async fn watch(state: AppState) {
             () = tokio::time::sleep(pause) => {}
             () = poke().notified() => { looked = Instant::now(); continue; }
         }
-        let read = WANTED.lock().ok().and_then(|wanted| *wanted);
-        if state.event_hub.viewer_count() == 0 && read.is_none_or(|at| at.elapsed() > IDLE) {
-            break;
+        if idle(&state) {
+            RUNNING.store(false, Ordering::SeqCst);
+            // Goes on for a reader who came just then, unless that reader started another.
+            if idle(&state) || RUNNING.swap(true, Ordering::SeqCst) {
+                return;
+            }
         }
         let changes = state.event_hub.presentation_change_count();
         if changes == seen && looked.elapsed() < LATEST {
@@ -94,5 +97,9 @@ async fn watch(state: AppState) {
         looked = Instant::now();
         pause = SOONEST.max(started.elapsed() * SHARE);
     }
-    RUNNING.store(false, Ordering::SeqCst);
+}
+
+fn idle(state: &AppState) -> bool {
+    let read = WANTED.lock().ok().and_then(|wanted| *wanted);
+    state.event_hub.viewer_count() == 0 && read.is_none_or(|at| at.elapsed() > IDLE)
 }
