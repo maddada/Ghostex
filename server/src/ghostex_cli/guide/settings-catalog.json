@@ -16426,6 +16426,41 @@
       "agentWritable": false
     },
     {
+      "key": "remoteScreenMic",
+      "title": "Phone microphone",
+      "subtitle": "Let a viewer with control talk into this computer. Apps here hear it as Ghostex Microphone.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenMicDriver",
+      "title": "Ghostex Microphone",
+      "subtitle": "Virtual microphone driver on this computer: install, update or remove on Mac, automatic via PipeWire on Linux, or set up a virtual microphone such as VB-CABLE on Windows.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenClipboard",
+      "title": "Clipboard",
+      "subtitle": "On between computers; off for phones until turned on. The phone shows the text and asks before each transfer.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "remoteScreenFileTransfer",
       "title": "File transfers",
       "subtitle": "Allow viewers to send and download files while connected.",
@@ -16450,9 +16485,43 @@
       "agentWritable": false
     },
     {
+      "key": "remoteScreenNotificationTarget",
+      "title": "Opened from a notification",
+      "subtitle": "What opening a window-linked to-do notification shows on your phone (Mac). That window shows only that window and keeps the rest of the screen hidden; Whole screen shows the whole screen, zoomed to it. If the window is gone, the phone says so and offers the chat instead of the whole screen. Approvals inside Ghostex still open the chat.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "enum",
+      "default": "windowOnly",
+      "options": [
+        {
+          "label": "That window",
+          "value": "windowOnly"
+        },
+        {
+          "label": "Whole screen",
+          "value": "fullDisplayZoom"
+        }
+      ],
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenLockOnEnd",
+      "title": "Lock this computer when sharing ends",
+      "subtitle": "Locks the screen once the last viewer leaves after control was used. A viewer with control can also choose it when ending.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "remoteScreenApprovedDevices",
       "title": "Always allowed devices",
-      "subtitle": "The devices you answered Always allow. Remove one and it asks again next time.",
+      "subtitle": "The devices you answered Always allow, each set to View and control or View only. Change a device's level or remove it so it asks again next time.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
