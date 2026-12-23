@@ -1466,7 +1466,7 @@ pub fn resend_unreachable(state: &mut ChatState) -> Vec<Effect> {
         else {
             continue;
         };
-        send.request_id = request_id;
+        let went_as = std::mem::replace(&mut send.request_id, request_id);
         send.retry.in_flight = true;
         effects.push(Effect::SendRpc {
             request_id,
@@ -1477,6 +1477,8 @@ pub fn resend_unreachable(state: &mut ChatState) -> Vec<Effect> {
             },
             params: Box::new(send.params.clone()),
         });
+        let run = &mut state.extras.panels.inbox_catch_up;
+        run.follow(went_as, request_id);
     }
     effects
 }

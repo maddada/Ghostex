@@ -17,6 +17,10 @@ use serde_json::Value;
 /// The panel's width, which the foot's item pills fit half of.
 const PANEL_WIDTH: f32 = super::dock_ask_modal::PANEL_WIDTH;
 
+/// The title's size in Catch up, whose card has the room of a page.
+pub(super) const CATCH_UP_TITLE_SIZE: f32 = 20.0;
+pub(super) const CATCH_UP_TITLE_LINE: f32 = 27.0;
+
 /// Where the parts are drawn: the floating panel, or Catch up's card.
 #[derive(Clone, Copy)]
 pub(super) struct RowCardLook {
@@ -95,8 +99,11 @@ impl NativeChatView {
         let busy = row["busy"] == true;
         let title = text(&row, "title");
         // The title under the band, whole.
-        let title_size = PROSE_SIZE + 2.0;
-        let title_line = PROSE_LINE_HEIGHT + 3.0;
+        let (title_size, title_line) = if look.in_catch_up {
+            (CATCH_UP_TITLE_SIZE, CATCH_UP_TITLE_LINE)
+        } else {
+            (PROSE_SIZE + 2.0, PROSE_LINE_HEIGHT + 3.0)
+        };
         // CDXC:Coordinators 2026-12-21 DECISION: Keep the status chip off the title
         // line so a long status cannot force individual words to wrap.
         let availability = text(&row, "availability");
@@ -105,14 +112,17 @@ impl NativeChatView {
             .items_center()
             .gap(px(10.0 * s))
             .flex_shrink_0()
-            .child(
-                div()
-                    .h(px(title_line * s))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .child(svg().path(icon).size(px(14.0 * s)).text_color(color)),
-            )
+            // Catch up's list beside the card already marks the row.
+            .when(!look.in_catch_up, |mark| {
+                mark.child(
+                    div()
+                        .h(px(title_line * s))
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .child(svg().path(icon).size(px(14.0 * s)).text_color(color)),
+                )
+            })
             .when(!availability.is_empty(), |line| {
                 line.child(Self::status_availability_badge(&availability, p))
             });
@@ -124,9 +134,11 @@ impl NativeChatView {
             .when(!availability.is_empty(), |head| {
                 head.flex_col().gap(px(4.0 * s))
             })
-            .px(px(PANEL_PAD_X * s))
+            .when(!look.in_catch_up, |head| head.px(px(PANEL_PAD_X * s)))
             .pb(px(10.0 * s))
-            .child(mark)
+            .when(!look.in_catch_up || !availability.is_empty(), |head| {
+                head.child(mark)
+            })
             .child(
                 div()
                     .id("dock-ask-title")
@@ -377,7 +389,13 @@ impl NativeChatView {
             // tooltip instead of the word Reply to save space". Its row's Reply icon (`dock_reply_icon`).
             buttons.push(self.dock_reply_icon(&format!("dock-ask:{key}"), answer, busy, p, cx));
         }
-        let pills: Vec<Value> = row["itemPills"].as_array().cloned().unwrap_or_default();
+        // CDXC:Coordinators 2026-12-23 DECISION: User, on the Catch up page, picked "Hide work
+        // number": no work item chip on Catch up's bar. The floating card keeps it.
+        let pills: Vec<Value> = row["itemPills"]
+            .as_array()
+            .filter(|_| !look.in_catch_up)
+            .cloned()
+            .unwrap_or_default();
         let mut lead: Vec<AnyElement> = self
             .item_pill_elements(
                 &format!("dock-ask:{key}"),

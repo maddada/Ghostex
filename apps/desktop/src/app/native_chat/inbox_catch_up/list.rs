@@ -55,6 +55,34 @@ impl NativeChatView {
                         ink,
                         s,
                     ))
+                    .when(section["readAll"].is_object(), |header| {
+                        let command = section["readAll"]["command"].clone();
+                        header.child(div().flex_1()).child(
+                            div()
+                                .id("inbox-catch-up-read-all")
+                                .role(gpui::Role::Button)
+                                .aria_label(text(&section["readAll"], "label"))
+                                .flex_shrink_0()
+                                .size(px(20.0 * s))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(5.0 * s))
+                                .chat_cursor_pointer()
+                                .hover(|style| style.bg(p.foreground.opacity(0.08)))
+                                .with_tip(&text(&section["readAll"], "hint"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.invoke(command.clone(), cx);
+                                }))
+                                .child(
+                                    svg()
+                                        .path("titlebar/checks.svg")
+                                        .size(px(14.0 * s))
+                                        .text_color(p.card_muted),
+                                ),
+                        )
+                    })
                     .into_any_element(),
             );
             for item in items {

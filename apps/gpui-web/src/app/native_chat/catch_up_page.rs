@@ -85,6 +85,11 @@ fn page_url(url: &str, light: bool) -> String {
     } else {
         format!("{query}&gx-surface=web_catch_up")
     };
+    let query = if query.split('&').any(|pair| pair == "gx-bar=1") {
+        query
+    } else {
+        format!("{query}&gx-bar=1")
+    };
     let theme = if light { "light" } else { "dark" };
     format!("{path}?{query}#gx-theme={theme}")
 }
@@ -184,10 +189,7 @@ impl NativeChatView {
             self.board.catch_up_page._submit_closure = Some(closure);
             self.board.catch_up_page._submit_task = Some(cx.spawn(async move |this, cx| {
                 while let Some(action) = rx.next().await {
-                    if this
-                        .update(cx, |chat, cx| chat.invoke(action, cx))
-                        .is_err()
-                    {
+                    if this.update(cx, |chat, cx| chat.invoke(action, cx)).is_err() {
                         break;
                     }
                 }

@@ -813,6 +813,9 @@ impl NativeChatView {
         {
             return self.focus_inbox_from_hotkey(window, cx);
         }
+        if cfg!(ghostex_web) && matches_configured_inbox_hotkey("openCatchUp", &event.keystroke) {
+            return self.open_catch_up_from_hotkey(window, cx);
+        }
         if self.board.inbox_focus.is_none() {
             return false;
         }
