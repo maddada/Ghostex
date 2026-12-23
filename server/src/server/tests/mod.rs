@@ -11,6 +11,7 @@ mod easy_connect_addresses_routes;
 mod event_streams;
 mod failure_episodes;
 mod file_link_routes;
+mod freefall_remote_routes;
 mod headless_settings_routes;
 pub(crate) mod helpers;
 mod notification_failures;
