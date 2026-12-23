@@ -32,7 +32,8 @@
 //! deletes them (`remove_unused`: at gxserver's start, when a new clone is made, and once a day).
 //! An app without a session host app (gxserver swapped into an older app by `cargo xtask
 //! start-server`, an ad hoc signed build) is cloned whole, as before: folder access after an update
-//! matters more than a second Ghostex in Open With. This supersedes the notes of 2026-11-14 and
+//! matters more than a second Ghostex in Open With. Do not edit the claims out of such a clone's
+//! Info.plist: that breaks its signature, and macOS checks the grants against it. This supersedes the notes of 2026-11-14 and
 //! 2026-12-01 about unregistering the clones.
 //! SEE-ALSO: `remove_leftover_releases` in server/src/setup.rs (the same rule for the release
 //! folders of a Ghostex server installed without the app), `macos_zmx_bundle_identifier` in

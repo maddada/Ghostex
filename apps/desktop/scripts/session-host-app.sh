@@ -18,7 +18,10 @@
 #   path, when Ghostex is installed in the home folder.
 # - The name, icon and usage strings are the app's: permission prompts show them.
 # Its program carries the app program's LC_UUID, because Local Network privacy finds an app's
-# program by that id (Apple TN3179) and both answer to one identifier.
+# program by that id (Apple TN3179) and both answer to one identifier. The shared id is on purpose,
+# although TN3179 asks for a unique one: Orca, which ships the same kind of app, saw two ids under
+# one identifier replace each other and block connections (stablyai/orca,
+# docs/agents-md-refs/macos-daemon-tcc-attribution.md).
 # An ad hoc signature names one exact program, so there this app could never share Ghostex's grants;
 # such a build ships without it and gxserver clones the whole app.
 # SEE-ALSO: the signing and the check of the shared signature in codesign-gpui-app.sh,
