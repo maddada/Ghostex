@@ -422,6 +422,10 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
+        // Dictation being set up: a ring shows how far, and a press opens its dialog.
+        let setup = (action == "dictate" && !self.dictating(cx))
+            .then(|| super::dictation::setting_up(cx))
+            .flatten();
         let label = match action {
             "moreActions" => "More actions",
             "maximizeComposer" if self.maximized_window.is_some() => "Exit maximize",
@@ -430,6 +434,7 @@ impl NativeChatView {
             "filesLinks" => "Files & Links",
             "terminalView" => "Terminal View",
             "dictate" if self.dictating(cx) => "Stop dictating",
+            "dictate" if setup.is_some() => "Setting up dictation",
             "dictate" if super::dictation::dictation_unready(cx) => "Dictate isn't ready",
             "dictate" => "Dictate",
             _ => action,
@@ -449,7 +454,10 @@ impl NativeChatView {
             _ => None,
         };
         // Greyed, still pressed: a press says why (the Unavailable card in `dictation.rs`).
-        let dimmed = action == "dictate" && !pressed && super::dictation::dictation_unready(cx);
+        let dimmed = action == "dictate"
+            && !pressed
+            && setup.is_none()
+            && super::dictation::dictation_unready(cx);
         // ••• turns red and says why while the terminal, off the row, reads not ready
         // (CDXC:Experience 2026-11-15 in gx-chat-core composer/row.rs).
         let issue = (action == "moreActions")
@@ -488,6 +496,19 @@ impl NativeChatView {
                     p.primary
                 },
             ))
+            .when_some(setup, |this, percent| {
+                let p = p.clone();
+                this.child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            super::dictation::paint_setup_ring(bounds, percent, &p, window)
+                        },
+                    )
+                    .absolute()
+                    .inset(px(0.0)),
+                )
+            })
             .when_some(badge, |this, badge| {
                 let dot = badge.is_empty();
                 this.child(
@@ -511,6 +532,14 @@ impl NativeChatView {
                 if let Some(issue) = issue.clone() {
                     return crate::app::native_sidebar::tooltips::compact_card_tooltip(
                         issue, 280.0, window, cx,
+                    );
+                }
+                if let Some(percent) = setup {
+                    return crate::app::native_sidebar::tooltips::compact_card_tooltip(
+                        format!("Setting up dictation\n{percent}% \u{b7} click to show"),
+                        240.0,
+                        window,
+                        cx,
                     );
                 }
                 // The microphone says what will transcribe (dictation.rs).

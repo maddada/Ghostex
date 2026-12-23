@@ -697,6 +697,8 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_agents_delayed_sends_snapshot: String,
     /// The sidebar page's last-used launcher agent id, published over the native host bridge for the native New Thread picker.
     pub(crate) sidebar_primary_agent_launcher_id: Option<String>,
+    /// The setup of dictation with Hex and its dialog; see app/hex_setup.rs.
+    pub(crate) hex_setup: crate::app::hex_setup::HexSetup,
     /// The open native GPUI app modal, if any; see app/native_app_modal_lifecycle.rs.
     pub(crate) native_app_modal: Option<NativeAppModal>,
     /// The Settings window, in a slot of its own: opening another modal never closes it

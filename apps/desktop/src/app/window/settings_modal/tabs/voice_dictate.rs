@@ -66,16 +66,11 @@ pub(crate) struct DictateState {
     /// The last change's failure, shown under the section.
     action_error: Option<String>,
     devices_requested: bool,
-    /// Install Hex is running on the shown computer (`hex.rs`).
-    hex_install: Option<Task<()>>,
-    /// The Install Hex confirm dialog is open (this computer's install).
-    hex_install_confirm: bool,
-    hex_confirm_focus: gpui::FocusHandle,
-    /// The system's prompt for this computer's install is up (`hexInstallState`).
-    hex_asking: bool,
-    /// Another computer's failed Install Hex: that machine and the Run in terminal id its gxserver
-    /// gave the failed job (server/src/shown_commands/installs.rs).
-    hex_failed_run_in_terminal: Option<(Option<String>, String)>,
+    /// What Remove Hex would free, when the shown computer's Hex is Ghostex's to remove (`hex.rs`).
+    hex_removable: Option<u64>,
+    hex_remove_confirm: bool,
+    hex_remove_focus: gpui::FocusHandle,
+    hex_removing: Option<Task<()>>,
     /// Open Hex was pressed and the row is checking again until Hex runs.
     hex_opening: Option<Task<()>>,
 }
@@ -88,11 +83,10 @@ impl DictateState {
             read_error: None,
             action_error: None,
             devices_requested: false,
-            hex_install: None,
-            hex_install_confirm: false,
-            hex_confirm_focus: cx.focus_handle(),
-            hex_asking: false,
-            hex_failed_run_in_terminal: None,
+            hex_removable: None,
+            hex_remove_confirm: false,
+            hex_remove_focus: cx.focus_handle(),
+            hex_removing: None,
             hex_opening: None,
         }
     }
@@ -137,6 +131,7 @@ impl VoiceAgentTab {
         );
         self.dictate.machine = machine;
         self.dictate.answer = None;
+        self.dictate.hex_removable = None;
         self.dictate.read_error = None;
         if !self.dictate.devices_requested {
             self.dictate.devices_requested = true;
@@ -152,9 +147,9 @@ impl VoiceAgentTab {
     }
 
     fn take_dictate_answer(&mut self, answer: Value, cx: &mut Context<Self>) {
-        let _ = cx;
         self.dictate.read_error = None;
         self.dictate.answer = Some(answer);
+        self.read_hex_removable(cx);
     }
 
     /// Saves part of the settings (`/api/setDictateSettings`), which answers the whole object.
@@ -260,6 +255,7 @@ impl VoiceAgentTab {
                 rows.push(with_row_card(row, action_card.take()));
                 if let Some(row) = self.hex_row(p, window, cx) {
                     rows.push(row);
+                    rows.extend(self.hex_remove_row(p, cx));
                 }
             }
             if let Some(row) = self.engine_key_row(p, visible, window, cx) {
@@ -596,19 +592,13 @@ impl VoiceAgentTab {
     }
 }
 
-/// The error card of the last change that failed (`DictateState::action_error`): a refused Install
-/// Hex or a failed one (hex.rs words them "Hex wasn't installed: …"), Hex that didn't open (the
-/// app's own sentence, voice_agent/hex_install.rs `open_hex`), or a save gxserver refused.
+/// The error card of the last change that failed (`DictateState::action_error`): Remove Hex, Hex
+/// that didn't open (the app's own sentence, voice_agent/hex_open.rs `open_hex`), or a save
+/// gxserver refused.
 fn dictate_action_card(error: &str) -> RowCard {
     let card = |title: &'static str| row_card("dictate-action-error", RowCardTone::Error, title);
-    if let Some(reason) = error.strip_prefix("Hex wasn't installed: ") {
-        if reason == "it wasn't approved." {
-            card("Hex wasn't installed").body("The install wasn't approved.")
-        } else {
-            card("Hex wasn't installed")
-                .body("Try installing it again.")
-                .detail(Some(reason.to_string()))
-        }
+    if let Some(reason) = error.strip_prefix(hex::REMOVE_FAILED) {
+        card("Hex wasn't removed").body(reason.to_string())
     } else if let Some(reason) = error.strip_prefix("Hex couldn't be opened: ") {
         card("Hex didn't open")
             .body("Open it from Applications.")

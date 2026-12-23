@@ -23,7 +23,8 @@
 //!   file first, then gxserver keeps and transcribes it with the engine picked in Settings ›
 //!   Dictation (Hex, OpenAI or xAI), `level_meter.rs` the level its pill's waveform draws;
 //!   `dictate_hotkey.rs` the hotkey's tap and hold;
-//!   `microphones.rs` the input devices the microphone picker offers.
+//!   `microphones.rs` the input devices the microphone picker offers and whether the system lets
+//!   Ghostex use one; `hex_open.rs` Settings' Open Hex.
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod aec;
@@ -40,7 +41,7 @@ pub(crate) mod endpoint;
 pub(crate) mod focus;
 pub(crate) mod gbot_call;
 pub(crate) mod header_button;
-pub(crate) mod hex_install;
+pub(crate) mod hex_open;
 pub(crate) mod hold_to_talk;
 mod level_meter;
 pub(crate) mod memory;
@@ -56,7 +57,8 @@ pub(crate) mod typing;
 
 pub(crate) use conversation::{VoiceAgent, voice_agent_on};
 pub(crate) use dictation::{
-    Dictate, DictateEvent, DictateFailure, DictatePhase, KeptAudio, clock as dictation_clock,
-    dictate_engine, hand_over_unsent, previous_recording, refresh_engine, refresh_previous,
+    Dictate, DictateEvent, DictateFailure, DictatePhase, KeptAudio, MICROPHONE_REFUSED,
+    clock as dictation_clock, dictate_engine, hand_over_unsent, hex_setup_percent,
+    previous_recording, refresh_engine, refresh_previous, set_hex_setup_percent,
 };
 pub(crate) use endpoint::set_local_voice_endpoint;
