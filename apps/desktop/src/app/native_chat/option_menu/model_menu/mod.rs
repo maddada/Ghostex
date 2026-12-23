@@ -4,6 +4,7 @@
 mod flyout;
 mod footer;
 mod keys;
+mod mode_row;
 mod render;
 mod state;
 mod style;

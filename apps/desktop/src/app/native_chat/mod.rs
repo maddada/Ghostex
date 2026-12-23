@@ -94,6 +94,7 @@ mod link_words;
 mod long_paste;
 mod menu_toggle;
 mod minimap;
+mod mode_section;
 mod native_switch_chip;
 mod nested_scroll;
 pub(crate) mod new_chat_tips;
