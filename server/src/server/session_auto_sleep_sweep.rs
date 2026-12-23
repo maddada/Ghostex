@@ -39,6 +39,7 @@ pub(crate) fn start_session_auto_sleep_sweep(state: Arc<AppState>) {
         let mut last_sweep: Option<Instant> = None;
         let mut last_settings: Option<AutoSleepSettings> = None;
         let mut first_pass = true;
+        let mut unread = HashSet::new();
         loop {
             if !first_pass {
                 let wait = last_sweep
@@ -63,15 +64,10 @@ pub(crate) fn start_session_auto_sleep_sweep(state: Arc<AppState>) {
                 continue;
             }
             last_sweep = Some(Instant::now());
-            if settings.idle_minutes == 0
-                || !sweep_allowed(
-                    state.event_hub.subscriber_count(),
-                    chrono::Utc::now().timestamp_millis(),
-                )
-            {
+            if settings.idle_minutes == 0 || !nobody_unreported_watches(&state) {
                 continue;
             }
-            run_sweep(&state, settings).await;
+            run_sweep(&state, settings, &mut unread).await;
         }
     });
 }
@@ -81,7 +77,21 @@ fn read_auto_sleep_settings(paths: &GxserverPaths) -> AutoSleepSettings {
     AutoSleepSettings::from_settings(settings.as_ref())
 }
 
-async fn run_sweep(state: &Arc<AppState>, settings: AutoSleepSettings) {
+fn nobody_unreported_watches(state: &AppState) -> bool {
+    sweep_allowed(
+        state.event_hub.viewer_count(),
+        chrono::Utc::now().timestamp_millis(),
+    )
+}
+
+/// `unread` holds the sessions whose screen the last sweep could not read: such a session waits one
+/// more sweep, and one still unreadable then sleeps, so a broken screen can't keep it awake for good.
+async fn run_sweep(
+    state: &Arc<AppState>,
+    settings: AutoSleepSettings,
+    unread: &mut HashSet<(String, String)>,
+) {
+    let unread_before = std::mem::take(unread);
     let reader = state.clone();
     let targets = tokio::task::spawn_blocking(move || select_targets(&reader, settings))
         .await
@@ -92,6 +102,25 @@ async fn run_sweep(state: &Arc<AppState>, settings: AutoSleepSettings) {
         }
         if crate::coordinators::task_wait::detail(&project_id, &session_id).is_some() {
             continue;
+        }
+        let reader = state.clone();
+        let key = (project_id.clone(), session_id.clone());
+        let read_key = key.clone();
+        let waits = tokio::task::spawn_blocking(move || {
+            screen_waits_for_approval(&reader, &read_key.0, &read_key.1)
+        })
+        .await
+        .unwrap_or_default();
+        if waits == Some(true) {
+            continue;
+        }
+        if waits.is_none() && !unread_before.contains(&key) {
+            unread.insert(key);
+            continue;
+        }
+        // The app may have been opened since this sweep began.
+        if !nobody_unreported_watches(state) {
+            return;
         }
         let sleeper = state.clone();
         let _ = tokio::task::spawn_blocking(move || {
@@ -153,6 +182,28 @@ fn select_targets(state: &AppState, settings: AutoSleepSettings) -> Vec<(String,
                     })
         })
         .collect()
+}
+
+/// BLOCKING (one screen capture). Whether the screen of a session about to sleep shows an approval;
+/// `None` when the screen could not be read.
+///
+/// CDXC:SessionSleep 2026-12-23 WHY:
+/// An approval no hook reported (one Codex's own reviewer hands to the user) is known only once something reads the screen, and with no chat open that may be nobody (the account-limit pass reads some Claude and Codex screens, other agents' none), so the sweep reads it before it stops the agent. The reading also sets the session's approval marker, which keeps it out of the next sweeps until a capture shows the prompt gone.
+pub(super) fn screen_waits_for_approval(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Option<bool> {
+    let db = open_gxserver_database(&state.paths).ok()?;
+    let session = DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(project_id, session_id)
+        .ok()??;
+    let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
+    let screen = crate::session_chat_options::SessionChatOptionDetector::new(state)
+        .detect_blocking(project_id, session_id, agent.as_deref(), true);
+    screen
+        .captured
+        .then(|| screen.notice.is_some_and(|notice| notice.shows_approval()))
 }
 
 /// BLOCKING (one screen capture). Drops the stored approval card of a session whose screen shows
