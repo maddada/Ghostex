@@ -415,6 +415,16 @@ impl NativeChatView {
             .as_deref()
             .and_then(|id| self.snapshot["pageOpenQuestions"][id].as_u64())
             .unwrap_or(0) as usize;
+        // Picks saved in the page but not sent: the card says so while it waits, folded or not,
+        // following the page's draft as its Inbox row does. The core lists only pages that wait.
+        let unsent = page_id
+            .as_deref()
+            .filter(|_| open_questions > 0 && !answered)
+            .and_then(|page_id| {
+                self.refresh_page_counts(page_id, cx);
+                self.snapshot["pageUnsentPicks"][page_id].as_str()
+            })
+            .map(str::to_string);
         // Its questions a later block withdrew, some or all (`withdrawnPages`, the core's
         // open_questions.rs): the card says so where an answered page says Answered.
         let mut fully_withdrawn = false;
@@ -547,20 +557,11 @@ impl NativeChatView {
                 page_id,
                 answered,
                 open_questions,
+                unsent,
                 p,
                 cx,
             );
         }
-        // Picks saved in the page but not sent: the card says so while it waits, following the page's
-        // draft as its Inbox row does.
-        let unsent = page_id
-            .as_deref()
-            .filter(|_| waiting.is_some())
-            .and_then(|page_id| {
-                self.refresh_page_counts(page_id, cx);
-                self.snapshot["pageUnsentPicks"][page_id].as_str()
-            })
-            .map(str::to_string);
         let picture = page_id
             .as_deref()
             .and_then(|page_id| self.page_thumbnail(page_id, &page.url, answered, p.light, cx));
@@ -1058,6 +1059,7 @@ impl NativeChatView {
         page_id: Option<String>,
         answered: bool,
         open_questions: usize,
+        unsent: Option<String>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -1110,11 +1112,13 @@ impl NativeChatView {
                     .child(title),
             );
         if open_questions > 0 {
-            let label = if open_questions == 1 {
-                "1 open question".to_string()
-            } else {
-                format!("{open_questions} open questions")
-            };
+            let label = unsent.unwrap_or_else(|| {
+                if open_questions == 1 {
+                    "1 open question".to_string()
+                } else {
+                    format!("{open_questions} open questions")
+                }
+            });
             head = head.child(shape.pill(None, Some(label), super::ask_card::ask_color(p), p));
         }
         head = head.child(
