@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A new session no longer gets the same short ID as a session in another project on that computer.** When two shared one, closing a session on your phone could end the wrong one.
+
 ## 14.0.0 - 2026-12-22
 
 **Ghostex 14.0.0 is out.** Connect two computers with an encrypted backup route, queue follow-ups while an agent works and ask for changes to a Live page.

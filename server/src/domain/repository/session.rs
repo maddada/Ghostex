@@ -1289,17 +1289,28 @@ impl<'a> DomainRepository<'a> {
         ))
     }
 
-    fn create_unique_session_id(&self, project_id: &str) -> DomainResult<String> {
+    /// CDXC:SessionIdentity 2026-12-23 WHY:
+    /// The phone finds a session by its id alone, so a new id must be free in every project here.
+    /// Each candidate is looked up, since an import would otherwise load every id for each session.
+    pub(crate) fn create_unique_session_id(&self, project_id: &str) -> DomainResult<String> {
         let existing = self.existing_session_ids(project_id)?;
         for _ in 0..MAX_ID_GENERATION_ATTEMPTS {
             let candidate = create_session_id();
-            if !existing.contains(&candidate) {
+            if !existing.contains(&candidate) && !self.session_id_in_use(&candidate)? {
                 return Ok(candidate);
             }
         }
         Err(DomainStateError::bad_request(
             "Unable to generate a unique gxserver session ID.",
         ))
+    }
+
+    /// Whether a session in any project has this id (`idx_sessions_session_id`).
+    fn session_id_in_use(&self, session_id: &str) -> DomainResult<bool> {
+        self.db
+            .prepare_cached("SELECT 1 FROM sessions WHERE sessionId = ?1")
+            .and_then(|mut statement| statement.exists([session_id]))
+            .map_err(sql_error)
     }
 
     fn existing_session_ids(&self, project_id: &str) -> DomainResult<HashSet<String>> {
