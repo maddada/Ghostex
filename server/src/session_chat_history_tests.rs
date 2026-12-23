@@ -828,6 +828,68 @@ fn a_kept_call_shows_how_it_ended_before_its_fold_loads() {
     }
 }
 
+/// Every short turn of calls, results and what can come between them reads the same reopened,
+/// with its folds shut or loaded, as in the full list (gx-chat-core `transcript/late_results.rs`):
+/// a call in view has the end it has there, and no result stands without its call.
+#[test]
+fn a_late_result_reads_the_same_in_a_reopened_turn() {
+    let kinds = [
+        "call",
+        "send",
+        "result",
+        "reasoning",
+        "reply",
+        "status",
+        "irc",
+    ];
+    let mut seed = 7_u64;
+    let mut late = 0;
+    for _ in 0..400 {
+        let mut rows: Vec<(String, &str)> = vec![("u1".into(), "user")];
+        let mut open: Vec<usize> = Vec::new();
+        for at in 2..11 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let kind = kinds[(seed >> 33) as usize % kinds.len()];
+            match kind {
+                "call" | "send" => {
+                    open.push(at);
+                    rows.push((format!("c{at}"), kind));
+                }
+                "result" if open.is_empty() => {}
+                "result" => {
+                    let call = open.remove((seed >> 40) as usize % open.len());
+                    late += usize::from(rows.last().unwrap().0 != format!("c{call}"));
+                    rows.push((format!("t{call}"), kind));
+                }
+                _ => rows.push((format!("x{at}"), kind)),
+            }
+        }
+        rows.push(("a90".into(), "reply"));
+        rows.push(("u2".into(), "user"));
+        rows.push(("a91".into(), "reply"));
+        let rows: Vec<(&str, &str)> = rows.iter().map(|(id, kind)| (id.as_str(), *kind)).collect();
+        let shut = reopen(&rows, |_| false);
+        let opened = reopen(&rows, |_| true);
+        for (id, _) in rows
+            .iter()
+            .filter(|(_, kind)| ["call", "send"].contains(kind))
+        {
+            let full = call_status(&shut.full, id);
+            let kept = call_status(&shut.expanded, id);
+            assert!(
+                kept.is_none() || kept == full,
+                "{id} shut: {kept:?} {full:?} {rows:?}"
+            );
+            assert_eq!(
+                call_status(&opened.expanded, id),
+                full,
+                "{id} loaded: {rows:?}"
+            );
+        }
+    }
+    assert!(late > 100, "{late} results came late");
+}
+
 #[test]
 fn a_wake_up_the_agent_answered_only_with_work_still_loads_that_work_into_its_own_fold() {
     let rows = [
