@@ -224,6 +224,7 @@ fn select_targets(state: &AppState) -> Vec<(String, String, bool, PickedState)> 
         let thread_activity = threads.get(&key);
         if thread_activity.is_some_and(|activity| activity.has_active_thread)
             || crate::coordinators::thread_owes_work(&project_id, &session_id)
+            || crate::autopilot::nudge_due(&project_id, &session_id)
             || crate::acp::channel::is_switching(&project_id, &session_id)
         {
             continue;

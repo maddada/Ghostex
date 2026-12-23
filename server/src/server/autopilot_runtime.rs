@@ -105,6 +105,9 @@ struct Pilot {
     capped: Option<Kind>,
     /// An action is running for this session.
     busy: bool,
+    /// It waits on a background job and is carried on once its idle round is over: no automatic
+    /// sleep takes it before that (`autopilot::nudge_due`).
+    nudge_due: bool,
     /// Its turn ended too recently to judge: look again after the settle.
     recheck: bool,
     /// Its questions and approval prompts.
@@ -350,6 +353,7 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
     let signalled = autopilot::take_signalled();
     if !config.enabled {
         memory.pilots.clear();
+        publish_nudges_due(&memory);
         *watching().lock().unwrap_or_else(|e| e.into_inner()) = Watching::default();
         return Vec::new();
     }
@@ -440,6 +444,7 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
             continue;
         }
         if autopilot::user_has_it(&key.0, &key.1, now) {
+            pilot.nudge_due = false;
             continue;
         }
         // Its agent's API stopped answering although the computer is online: nothing sent to it
@@ -503,6 +508,7 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
     }) else {
         return Vec::new();
     };
+    publish_nudges_due(&memory);
     // A session whose turn ended too recently to judge is looked at again after its settle.
     for (key, pilot) in memory.pilots.iter_mut() {
         if std::mem::take(&mut pilot.recheck) {
@@ -515,6 +521,18 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         covered: covered.len(),
     };
     plans
+}
+
+/// Tells the automatic sleeps which sessions Autopilot is about to carry on.
+fn publish_nudges_due(memory: &Memory) {
+    autopilot::set_nudges_due(
+        memory
+            .pilots
+            .iter()
+            .filter(|(_, pilot)| pilot.nudge_due)
+            .map(|(key, _)| key.clone())
+            .collect(),
+    );
 }
 
 /// BLOCKING. The supervisor check-up: hands the covered sessions that look stuck in ways the rules
@@ -757,6 +775,7 @@ fn decide(
     now: i64,
     now_iso: &str,
 ) -> Option<Plan> {
+    pilot.nudge_due = false;
     let plan = |rule: &'static str, saw: String, act: Act| {
         Some(Plan {
             key: key.clone(),
@@ -1033,6 +1052,7 @@ fn decide(
     // see (started detached), so it gets the coordinator's idle round before it counts as done.
     // Queued results prove it ended and go at once.
     if reason == IdleWaitReason::SaidWaiting && now - ended_at < coordinators::idle_round_ms() {
+        pilot.nudge_due = true;
         return None;
     }
     // A turn still open in the transcript is cut off only once nothing was written for a whole
@@ -1758,5 +1778,122 @@ mod network_gate_tests {
         );
         assert_eq!(memory.last_sweep_ms, 0);
         assert_eq!(network_gate(&mut memory, None), NetworkGate::Go);
+    }
+}
+
+#[cfg(test)]
+mod nudge_due_tests {
+    use super::*;
+    use crate::server::tests::helpers::test_app_state;
+
+    /// A running Terminal-based Claude chat whose last turn ended `minutes` ago with `words`.
+    fn idle_chat(state: &AppState, folder: &std::path::Path, words: &str, minutes: i64) -> Value {
+        let ended = coordinators::iso_from_ms(now_ms() - minutes * 60_000).expect("time");
+        let transcript = folder.join(format!("{minutes}-{}.jsonl", words.len()));
+        let lines = [
+            json!({ "type": "user", "uuid": "u1", "timestamp": ended, "message": { "role": "user", "content": "Build it" } }),
+            json!({ "type": "assistant", "uuid": "a1", "parentUuid": "u1", "timestamp": ended, "message": { "id": "m1", "role": "assistant", "stop_reason": "end_turn", "content": [{ "type": "text", "text": words }] } }),
+        ];
+        std::fs::write(&transcript, format!("{}\n{}\n", lines[0], lines[1])).expect("transcript");
+        let db = open_gxserver_database(&state.paths).expect("db");
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let project = repository
+            .create_project(
+                json!({ "name": "Nudges", "path": folder })
+                    .as_object()
+                    .expect("params"),
+            )
+            .expect("project");
+        repository
+            .create_session(
+                json!({
+                    "projectId": project["projectId"], "kind": "agent", "agentId": "claude",
+                    "title": "Build", "lifecycleState": "running", "lastActiveAt": ended,
+                    "runtimeSettings": {
+                        "agentName": "claude",
+                        "agentSessionPath": transcript,
+                        "agentActivity": { "activity": "idle", "lastChangedAt": ended },
+                    },
+                })
+                .as_object()
+                .expect("params"),
+                false,
+            )
+            .expect("session")
+    }
+
+    /// One look at the chat, published as `tick` publishes it; whether Autopilot acts now.
+    fn look(state: &AppState, session: &Value) -> bool {
+        let key = (
+            text_field(session, "projectId"),
+            text_field(session, "sessionId"),
+        );
+        // Left over from an earlier turn: every look decides it anew.
+        let mut pilot = Pilot {
+            nudge_due: true,
+            ..Pilot::default()
+        };
+        let plan = decide(
+            state,
+            session,
+            &key,
+            &mut pilot,
+            None,
+            &AutopilotConfig::default(),
+            None,
+            now_ms(),
+            &crate::presentation::now_iso(),
+        );
+        let mut memory = Memory::default();
+        memory.pilots.insert(key, pilot);
+        publish_nudges_due(&memory);
+        plan.is_some()
+    }
+
+    fn is_due(session: &Value) -> bool {
+        autopilot::nudge_due(
+            &text_field(session, "projectId"),
+            &text_field(session, "sessionId"),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_chat_waiting_on_a_background_job_is_not_slept_before_autopilot_carries_it_on() {
+        const WAITS: &str = "The build is still running in the background.";
+        let temp = tempfile::tempdir().expect("temp dir");
+        let state = test_app_state(crate::paths::get_gxserver_paths(Some(
+            temp.path().to_path_buf(),
+        )));
+        let waiting = idle_chat(&state, temp.path(), WAITS, 6);
+        assert!(!look(&state, &waiting));
+        assert!(is_due(&waiting));
+        for trigger in [
+            "automatic",
+            crate::session_keep_awake::NATIVE_IDLE_SLEEP_TRIGGER,
+        ] {
+            let params = json!({
+                "projectId": waiting["projectId"], "sessionId": waiting["sessionId"],
+                "sleepTrigger": trigger,
+            });
+            let answer = dispatch_zmx_lifecycle_http_blocking(
+                &state,
+                "/api/sleepSession".to_string(),
+                "test".to_string(),
+                params.as_object().expect("params").clone(),
+            );
+            let body = axum::body::to_bytes(answer.response.into_body(), usize::MAX)
+                .await
+                .expect("body");
+            let body = String::from_utf8_lossy(&body);
+            assert!(body.contains("\"autopilotNudgeDue\""), "{trigger}: {body}");
+        }
+        // Its round is over: Autopilot acts, and nothing holds the chat any more.
+        let due = idle_chat(&state, temp.path(), WAITS, 11);
+        assert!(look(&state, &due));
+        assert!(!is_due(&due));
+        // A chat that waits for nothing sleeps as before.
+        let finished = idle_chat(&state, temp.path(), "The build passed.", 6);
+        assert!(!look(&state, &finished));
+        assert!(!is_due(&finished));
     }
 }

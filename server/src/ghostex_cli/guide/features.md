@@ -2186,7 +2186,8 @@ names it and says to change its background model in Settings on that computer
   on the computer that hosts the sessions, so it keeps working while the app
   window is closed, and it never sleeps a session a Ghostex window or the phone
   app is showing, or one waiting for your approval or for your answer to a question
-  card, form or page.
+  card, form or page. While Autopilot covers a chat that said it waits on a background job, the chat
+  stays awake until Autopilot has told it to carry on.
   Web pages sleep the same way: a browser tab in
   any project, or a Files, website or extension view, that has been off screen
   for its Browser sleeps after or Project sleeps after time closes to free its memory and

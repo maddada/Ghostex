@@ -152,10 +152,11 @@ fn select_targets(state: &AppState, settings: AutoSleepSettings) -> Vec<(String,
     else {
         return Vec::new();
     };
-    // A coordinator's thread that still owes work stays awake, a Claude session waiting for its
+    // A coordinator's thread that still owes work stays awake, as does a chat Autopilot is about to
+    // carry on, a Claude session waiting for its
     // built-in idle compaction stays awake until compaction finishes or its 1-hour cache ends,
     // and so does a chat Ghostex is about to compact itself (agents/idle_compaction.rs);
-    // zmx/endpoint.rs declines all three too.
+    // zmx/endpoint.rs declines them all too.
     let now_ms = chrono::Utc::now().timestamp_millis();
     let held = |project_id: &str, session_id: &str| {
         session_keep_awake::is_held_awake(project_id, session_id)
@@ -167,6 +168,7 @@ fn select_targets(state: &AppState, settings: AutoSleepSettings) -> Vec<(String,
         .into_iter()
         .filter(|(project_id, session_id)| {
             !crate::coordinators::thread_owes_work(project_id, session_id)
+                && !crate::autopilot::nudge_due(project_id, session_id)
                 && !repository
                     .get_session(project_id, session_id)
                     .ok()
