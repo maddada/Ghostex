@@ -2936,7 +2936,7 @@
     {
       "key": "workerNotifications",
       "title": "Workers",
-      "subtitle": "How a coordinator's workers reach you. A worker shows only a yellow dot while it works, and its questions go to the coordinator that started it: one that still blocks the worker after a minute also shows in that coordinator's Inbox, where you can answer it. Off: when they finish, ask a question, can't take a message, stop moving or hit an error, only their coordinator is told, with no bell alerts. Silent: they also show in the bell, without the sound or system notification. Sound: they alert like any other agent. An approval, every account out of usage and a sign-in that stopped working always reach you.",
+      "subtitle": "How a coordinator's workers reach you. A worker shows only a yellow dot while it works, and its built-in questions go to the coordinator that started it first; one still waiting after a minute moves into that coordinator's Inbox. Off: when workers finish, can't take a message, stop moving or hit an error, only their coordinator is told, with no bell alerts. Silent: those also show in the bell, without the sound or system notification. Sound: they alert like any other agent. Any worker question sent to your coordinator's Inbox (Blocked, Pings, Live pages, or a built-in question still waiting after a minute), plus approvals, every account out of usage and a sign-in that stopped working, always reach you via the coordinator.",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -11571,6 +11571,42 @@
       "agentWritable": false
     },
     {
+      "key": "screenshotMode",
+      "title": "Broadcast mode",
+      "subtitle": "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.",
+      "tab": "broadcastMode",
+      "tabTitle": "Broadcast Mode",
+      "section": "broadcastMode",
+      "sectionTitle": "Broadcast Mode",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "broadcastAutoOn",
+      "title": "Turn on Broadcast mode automatically",
+      "subtitle": "Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone.",
+      "tab": "broadcastMode",
+      "tabTitle": "Broadcast Mode",
+      "section": "broadcastMode",
+      "sectionTitle": "Broadcast Mode",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": false
+    },
+    {
+      "key": "hideAccountEmails",
+      "title": "Hide emails",
+      "subtitle": "Mask your account email addresses in Ghostex, also while Broadcast mode is off. Account names stay.",
+      "tab": "broadcastMode",
+      "tabTitle": "Broadcast Mode",
+      "section": "broadcastMode",
+      "sectionTitle": "Broadcast Mode",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "accounts",
       "title": "Accounts, usage stats and automatic continuation",
       "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, CLIProxyAPI hubs, tools, rules, error recovery and retry settings.",
@@ -11679,42 +11715,6 @@
       "agentWritable": false
     },
     {
-      "key": "hideAccountEmails",
-      "title": "Hide emails",
-      "subtitle": "Hide account email addresses in Accounts and account switchers. Find this in Accounts > Privacy.",
-      "tab": "accounts",
-      "tabTitle": "Accounts",
-      "section": "accounts-screen-sharing",
-      "sectionTitle": "Broadcast privacy",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": false
-    },
-    {
-      "key": "screenshotMode",
-      "title": "Broadcast mode",
-      "subtitle": "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy.",
-      "tab": "accounts",
-      "tabTitle": "Accounts",
-      "section": "accounts-screen-sharing",
-      "sectionTitle": "Broadcast privacy",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "broadcastAutoOn",
-      "title": "Turn on Broadcast mode automatically",
-      "subtitle": "Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone. Find it in Accounts > Privacy.",
-      "tab": "accounts",
-      "tabTitle": "Accounts",
-      "section": "accounts-screen-sharing",
-      "sectionTitle": "Broadcast privacy",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": false
-    },
-    {
       "key": "coordinatorWork-large",
       "title": "Large and complex work",
       "subtitle": "The agent, model and effort a coordinator starts a thread on for large work. Also ghostex coordinator start-thread --work large.",
@@ -11782,8 +11782,41 @@
     },
     {
       "key": "coordinatorComputers",
-      "title": "Computers threads may run on",
-      "subtitle": "This computer and every connected computer whose agents are shared, each with a switch.",
+      "title": "When agents may start work on each computer",
+      "subtitle": "Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "computers",
+      "sectionTitle": "Where threads run",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorAwayAfter",
+      "title": "I'm away after",
+      "subtitle": "How long without mouse or keyboard input counts as away, 15 minutes unless you change it. A locked or sleeping screen counts at once.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "computers",
+      "sectionTitle": "Where threads run",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorKeepMemoryFree",
+      "title": "Keep memory free",
+      "subtitle": "No thread starts on a computer with less memory than this left.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "computers",
+      "sectionTitle": "Where threads run",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorKeepStorageFree",
+      "title": "Keep storage free",
+      "subtitle": "No thread starts on a computer with less storage than this left.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "computers",

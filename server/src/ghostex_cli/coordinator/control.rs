@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 const ENDPOINT: &str = "/api/coordinatorControlPanel";
 
 fn request(row: &Value, op: &str, parsed: &ParsedArgs) -> Value {
-    json!({"projectId":row["projectId"],"sessionId":row["sessionId"],"op":op,"item":flag_text(&parsed.flags,"item"),"newThread":parsed.flags.truthy("newThread"),"revision":flag_text(&parsed.flags,"revision"),"rule":flag_text(&parsed.flags,"rule"),"computer":flag_text(&parsed.flags,"computer")})
+    json!({"projectId":row["projectId"],"sessionId":row["sessionId"],"op":op,"item":flag_text(&parsed.flags,"item"),"newThread":parsed.flags.truthy("newThread"),"revision":flag_text(&parsed.flags,"revision"),"rule":flag_text(&parsed.flags,"rule"),"computer":flag_text(&parsed.flags,"computer"),"light":parsed.flags.truthy("light"),"releaseInstall":parsed.flags.truthy("installRelease")})
 }
 pub(super) fn panel(parsed: &ParsedArgs) -> CliResult<()> {
     let (row, flags) = target_coordinator(parsed)?;
@@ -22,8 +22,8 @@ pub(super) fn panel(parsed: &ParsedArgs) -> CliResult<()> {
         ));
     }
     if op == "resolve" {
-        let launch = Launch::resolve(&row, &flags, parsed)?;
         let view = super::command::read_view(&row, &flags)?;
+        let (launch, _) = super::threads::resolve_launch(&row, &view, &flags, parsed)?;
         let (target, remote) = super::threads::thread_computer_flags(&launch.parsed, &flags)?;
         let (pick, reason) = super::threads::thread_pick(&launch, &view, &flags)?;
         agents::require_launchable_agent(
@@ -230,6 +230,10 @@ impl Launch {
             parsed: out,
             request: body,
         })
+    }
+    /// The case (or `--computer`) names any free computer, which is still to be picked.
+    pub fn auto(&self) -> bool {
+        self.pick["auto"] == true
     }
     pub fn check(
         &self,

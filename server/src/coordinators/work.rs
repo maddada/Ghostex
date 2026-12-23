@@ -48,8 +48,8 @@ pub const WORK_STATUSES: [&str; 7] = [
 pub(super) const HISTORY_KEEP: usize = 40;
 /// How many of them the chat's copy carries.
 const PANEL_HISTORY: usize = 8;
-/// Finished items older than this are deleted.
-const PRUNE_FINISHED_DAYS: i64 = 14;
+/// Finished items older than this are archived and removed from the active table (Q1131).
+const PRUNE_FINISHED_DAYS: i64 = 7;
 /// Dropped items stay this long, so `item restore` can bring one back.
 const DROPPED_KEEP_DAYS: i64 = 7;
 /// Finished and dropped items stay in the chat's copy this long, so a card in a recent turn can
@@ -1076,9 +1076,9 @@ fn cutoff(days: i64) -> String {
 }
 
 /// Archives finished items past `PRUNE_FINISHED_DAYS` as searchable one-line summaries instead of
-/// deleting them forever (work-items review Card 1), and drops abandoned items past
-/// `DROPPED_KEEP_DAYS`.
-fn prune(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> {
+/// deleting them forever (work-items review Card 1), drops abandoned items past
+/// `DROPPED_KEEP_DAYS`, and prunes orphaned `coordinatorItemOutcome` entries (Q1131).
+pub fn prune(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> {
     let finished_cutoff = cutoff(PRUNE_FINISHED_DAYS);
     let dropped_cutoff = cutoff(DROPPED_KEEP_DAYS);
     if let Ok(mut stmt) = db.prepare_cached(
@@ -1102,6 +1102,15 @@ fn prune(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> {
         .map_err(sql_error)?;
     if deleted > 0 {
         note_work_items_written();
+    }
+    if let Ok(mut stmt) = db.prepare_cached(
+        "SELECT number FROM coordinator_work_items \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
+    ) {
+        if let Ok(rows) = stmt.query_map(params![key.0, key.1], |row| row.get::<_, i64>(0)) {
+            let live: std::collections::HashSet<i64> = rows.flatten().collect();
+            super::active_pipeline::prune_item_outcomes(db, key, &live);
+        }
     }
     Ok(())
 }
@@ -3197,10 +3206,36 @@ fn format_compact_problems(problems: &[WorkProblem], max_named: usize) -> String
     parts.join("; ")
 }
 
+/// Replaces volatile age numbers (`3d`, `14h`, `2 days`, `5m`) so elapsed time alone does not
+/// churn `problems_fingerprint` and defeat Work items check deduplication (Q1132).
+fn normalize_problem_detail_for_fingerprint(detail: &str) -> String {
+    let mut out = String::with_capacity(detail.len());
+    let mut in_digits = false;
+    for ch in detail.chars() {
+        if ch.is_ascii_digit() {
+            if !in_digits {
+                out.push('#');
+                in_digits = true;
+            }
+        } else {
+            in_digits = false;
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn problems_fingerprint(problems: &[WorkProblem]) -> String {
     let mut keys: Vec<String> = problems
         .iter()
-        .map(|problem| format!("{}:{}:{}", problem.kind, problem.reference, problem.detail))
+        .map(|problem| {
+            format!(
+                "{}:{}:{}",
+                problem.kind,
+                problem.reference,
+                normalize_problem_detail_for_fingerprint(&problem.detail)
+            )
+        })
         .collect();
     keys.sort();
     keys.join("|")
@@ -3820,13 +3855,9 @@ pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &Ses
     mark_items_with_open_live_pages(work, &root, db, key);
     // Coordinators v2: `ghostex show` pages surface straight into the Inbox (both direct worker
     // publishes and the coordinator's own pages on turn end), so nagging the coordinator to paste
-    // ```visual blocks bloats chat replies for nothing. Expose additive `unlinkedPages` and
-    // `recentPages` instead so `coordinator status` and compaction always have full URLs.
+    // ```visual blocks or re-list `unlinkedPages` bloats chat replies for nothing (Q1129).
+    // Expose `recentPages` only so `coordinator status` and compaction still carry full URLs.
     if super::v2_rollout::is_coordinator_v2(db, key) {
-        let unlinked = super::digest::list_unlinked_coordinator_pages(&root, db, key);
-        if !unlinked.is_empty() {
-            work["unlinkedPages"] = json!(unlinked);
-        }
         let recent = recent_live_pages_summary(&root, db, key, 8);
         if !recent.is_empty() {
             work["recentPages"] = json!(recent);

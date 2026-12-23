@@ -582,21 +582,26 @@ fn publish_page_detailed(
                     );
                 }
                 let source_key = source.map(|path| super::source_key_of(&path.to_string_lossy()));
-                crate::coordinators::record_unlinked_coordinator_page(
-                    &db,
-                    &origin.target_key,
-                    crate::coordinators::PendingPageLink {
-                        id: id.clone(),
-                        title: title.to_string(),
-                        thread_title: origin.thread_title.clone(),
-                        bucket,
-                        url,
-                        source: source_key,
-                        requested,
-                        recorded_at: chrono::Utc::now()
-                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                    },
-                );
+                // CDXC:Coordinators 2026-12-23 DECISION (Q1129 `one-place-no-auto-mirror`):
+                // v2 coordinators already get worker Live pages straight in Inbox and chat cards;
+                // never record legacy `coordinatorUnlinkedPages` entries that nag v2 to echo links.
+                if !crate::coordinators::is_coordinator_v2(&db, &origin.target_key) {
+                    crate::coordinators::record_unlinked_coordinator_page(
+                        &db,
+                        &origin.target_key,
+                        crate::coordinators::PendingPageLink {
+                            id: id.clone(),
+                            title: title.to_string(),
+                            thread_title: origin.thread_title.clone(),
+                            bucket,
+                            url,
+                            source: source_key,
+                            requested,
+                            recorded_at: chrono::Utc::now()
+                                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        },
+                    );
+                }
             }
         }
     }
@@ -693,7 +698,15 @@ fn rewrite_question_tags_if_needed(
         .unwrap_or(0);
     let mut floor = crate::session_chat_open_questions::highest_question_tag(&owner.0, &owner.1)
         .max(ask_max)
-        .max(crate::session_needs_you::highest_tag(&db, owner));
+        .max(crate::session_needs_you::highest_tag(&db, owner))
+        // The tags the author wrote on this page, so a question without one never gets the same.
+        .max(
+            existing
+                .iter()
+                .filter_map(|tag| tag.trim().strip_prefix(['Q', 'q'])?.parse::<u64>().ok())
+                .max()
+                .unwrap_or(0),
+        );
     let mut out = String::with_capacity(html.len() + 32);
     let mut cursor = 0;
     let mut remapped: Vec<(String, String)> = Vec::new();
@@ -1004,8 +1017,8 @@ fn read_published_page_summary_with_mode(
     // Only a page with no tags that is not marked as asking nothing needs its questions read.
     let untagged_questions =
         if tags.is_empty() && !awaits_seen && !matches!(tags_mode, TagsReadMode::Skip) {
-            match super::questions::stored_page_questions(gxserver_state_dir, id) {
-                Some(questions) => !questions.is_empty(),
+            match super::questions::stored_page_asks(gxserver_state_dir, id) {
+                Some(asks) => asks,
                 None if matches!(tags_mode, TagsReadMode::Checked) => {
                     return PublishedPageSummaryRead::ReadFailed
                 }

@@ -8,9 +8,19 @@ const PAGE: &str = "<!doctype html><title>Warnings</title><gx-questions>\
     <gx-question name=\"arch\" title=\"How should Update work?\"><gx-choice value=\"fix\">Fix</gx-choice><gx-choice value=\"leave\">Leave</gx-choice></gx-question>\
     </gx-questions>";
 
-/// What a page published without tags by a chat reads as after the user opened it: its question
+/// One question has a tag its author wrote, the other none.
+const PARTLY_TAGGED: &str = "<!doctype html><title>Warnings</title><gx-questions>\
+    <gx-question name=\"arch\" title=\"How should Update work?\"><gx-choice value=\"fix\">Fix</gx-choice></gx-question>\
+    <gx-question tag=\"Q1\" name=\"max\" title=\"Dim them right away?\"><gx-choice value=\"fix\">Fix</gx-choice></gx-question>\
+    </gx-questions>";
+
+/// A page that asks through a script of its own, with no question kit.
+const OWN_SCRIPT: &str = "<!doctype html><title>Pick</title><button \
+    onclick=\"ghostex.submit({ pick: 1 })\">One</button>";
+
+/// What a page published by a chat reads as after the user opened it: its question
 /// tags, its index entry, and how many questions the chat's pink dot counts.
-async fn opened_page(v2_coordinator: bool) -> (Vec<String>, Value, usize) {
+async fn opened_page(html: &str, v2_coordinator: bool) -> (Vec<String>, Value, usize) {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
     let db = open_gxserver_database(&state.paths).expect("db");
@@ -53,7 +63,7 @@ async fn opened_page(v2_coordinator: bool) -> (Vec<String>, Value, usize) {
     let published = call(
         "/api/publishVisualPage",
         json!({
-            "title": "What to do about each warning", "html": PAGE,
+            "title": "What to do about each warning", "html": html,
             "sessionRef": crate::ids::create_global_session_ref(&server_id, project_id, session_id),
         }),
     )
@@ -102,7 +112,7 @@ async fn opened_page(v2_coordinator: bool) -> (Vec<String>, Value, usize) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_v2_coordinators_own_page_gets_tags_and_waits_after_it_is_opened() {
-    let (tags, entry, count) = opened_page(true).await;
+    let (tags, entry, count) = opened_page(PAGE, true).await;
     assert_eq!(tags.len(), 2, "both questions got a Q tag: {tags:?}");
     assert!(tags.iter().all(|tag| tag.starts_with('Q')));
     assert_eq!(entry["status"], "waiting");
@@ -112,9 +122,25 @@ async fn a_v2_coordinators_own_page_gets_tags_and_waits_after_it_is_opened() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_without_tags_waits_after_it_is_opened() {
-    let (tags, entry, count) = opened_page(false).await;
+    let (tags, entry, count) = opened_page(PAGE, false).await;
     assert!(tags.is_empty());
     assert_eq!(entry["status"], "waiting");
     assert_eq!(entry["untaggedQuestions"], true);
     assert_eq!(count, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_tag_is_never_one_the_page_already_has() {
+    let (tags, _, count) = opened_page(PARTLY_TAGGED, true).await;
+    assert_eq!(tags, ["Q2", "Q1"]);
+    assert_eq!(count, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_sends_answers_of_its_own_waits_after_it_is_opened() {
+    let (tags, entry, count) = opened_page(OWN_SCRIPT, false).await;
+    assert!(tags.is_empty());
+    assert_eq!(entry["status"], "waiting");
+    assert_eq!(entry["untaggedQuestions"], true);
+    assert_eq!(count, 1);
 }

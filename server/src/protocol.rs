@@ -1141,6 +1141,12 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Whether this computer is short of memory or free disk, for the apps' warning
         // (computer_load.rs); it changes nothing.
         "/api/readComputerLoad" => remote_allowed(path),
+        // Whether this computer is in use and how much room it has, for the user's own connected
+        // computers, and every computer's with the user's rules for this one's clients and the
+        // phone (free_computers/). They change nothing.
+        "/api/readComputerState" | "/api/listComputerStates" => remote_allowed(path),
+        // The Ghostex app on this computer says how long it had no input (free_computers/).
+        "/api/reportComputerInput" => full_local(path),
         // Hides the warning until what is low clears (or snoozes memory alerts), from any of the user's devices.
         "/api/dismissComputerLoad" => remote_allowed(path),
         // Canonical per-session, build, app and `/tmp` memory snapshot and safe one-click relief

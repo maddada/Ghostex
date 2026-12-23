@@ -66,6 +66,8 @@ mod client_storage_init;
 mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
+#[cfg(all(target_os = "windows", not(ghostex_web)))]
+pub(crate) mod computer_input_report;
 mod computer_presence;
 mod coordinator_actions;
 mod create;
@@ -191,6 +193,7 @@ pub(crate) use added_project::{NewProjectChoice, NewProjectStart, read_new_proje
 pub(crate) use agentbox::{
     AGENTBOX_STATUS_ON_OPEN, cached_agentbox_locations, invalidate_agentbox_status,
 };
+pub(crate) use attention::attention_sound;
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};

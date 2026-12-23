@@ -122,3 +122,28 @@ pub(crate) fn error(error: impl std::fmt::Display) -> DomainStateError {
         message: format!("Account operation failed: {error}"),
     }
 }
+
+/// The agents (`claude`, `codex`) whose every saved account is signed out on this computer. One
+/// with no saved account may still have its own login, so it is not listed.
+pub(crate) fn signed_out_providers(db: &Connection) -> Vec<&'static str> {
+    let Ok(registry) = read(db) else {
+        return Vec::new();
+    };
+    [(Provider::Claude, "claude"), (Provider::Codex, "codex")]
+        .into_iter()
+        .filter(|(provider, _)| {
+            let mut saved = registry
+                .accounts
+                .iter()
+                .filter(|account| account.provider == *provider && !account.user_disabled)
+                .peekable();
+            saved.peek().is_some()
+                && saved.all(|account| {
+                    account.synced.is_some()
+                        || account.disabled.is_some()
+                        || account.login_expired_at.is_some()
+                })
+        })
+        .map(|(_, name)| name)
+        .collect()
+}

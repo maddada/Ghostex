@@ -27,15 +27,16 @@ impl AccountsTab {
         if let Some(section) = self.render_agent_reads_section(p, cx) {
             sections.push((super::agent_reads::SECTION.to_string(), section));
         }
-        if let Some(section) = self.render_screen_sharing_section(cx) {
-            sections.push(("accounts-screen-sharing".into(), section));
-        }
         sections.push((
             "accounts-privacy-note".to_string(),
             v_flex().w_full().rounded(px(MODAL_RADIUS_CONTROL)).border_1().border_color(hsla(p.hairline)).bg(hsla(p.raised)).p(px(16.0)).gap(px(7.))
                 .child(div().text_size(px(14.)).text_color(hsla(p.foreground)).child("Each computer keeps its logins"))
                 .child(div().text_size(px(12.5)).line_height(px(17.)).text_color(hsla(p.muted))
                     .child("Settings sync can carry names, numbers and preferences. A new computer still needs a sign-in.")).into_any_element(),
+        ));
+        sections.push((
+            "accounts-broadcast-mode".to_string(),
+            self.render_broadcast_mode_line(p, cx),
         ));
         sections
     }
