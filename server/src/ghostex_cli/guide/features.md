@@ -7363,7 +7363,7 @@ stays on one line: search is an icon until you press it (then the field takes th
   computer runs an older Ghostex, the view shows a card asking to update it
   and the Board still works.
 - On the phone, **Beads** sits beside **Changes** in a session's long-press
-  menu and the terminal's ⋯ menu, while the computer has Beads turned on. It shows the same tree with the filters
+  menu, the chat box's ⋯ menu (under **More**) and the terminal's ⋯ menu, while the computer has Beads turned on. It shows the same tree with the filters
   (scroll them sideways), search, **Show done** (finished epics and their
   beads) and the sync pill (tap it for Pull and Push). Tap a bead to open it full screen: close, defer, claim, answer a
   decision, change its priority, labels and links, and comment. Its **Send to
