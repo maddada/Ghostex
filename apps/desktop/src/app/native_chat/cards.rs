@@ -256,6 +256,12 @@ impl SingleLineCard {
             .when_some(label, |this, label| this.child(label))
     }
 
+    /// Where the title starts, from the card's edge (unscaled): for a line under the card that
+    /// lines up with it.
+    pub(super) fn text_inset(&self) -> f32 {
+        self.padding_x + self.tile.size + 10.0
+    }
+
     /// The tile leading the row: `glyph` in a neutral rounded square. A badge (`check_badge`,
     /// `error_badge`) goes in as its child.
     pub(super) fn tile(&self, glyph: &'static str, p: &ChatAppearance) -> Div {

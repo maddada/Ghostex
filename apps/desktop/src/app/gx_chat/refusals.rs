@@ -161,6 +161,7 @@ fn rpc_method_name(wire: &str) -> &'static str {
         ChatRpcMethod::ReloadSessionConnectors => "reloadSessionConnectors",
         ChatRpcMethod::RestartSessionInMode => "restartSessionInMode",
         ChatRpcMethod::SetSessionClaudeChrome => "setSessionClaudeChrome",
+        ChatRpcMethod::SetAutomaticCompaction => "setAutomaticCompaction",
         ChatRpcMethod::HoldSessionChatSend => "holdSessionChatSend",
         ChatRpcMethod::ListHeldSessionChatSends => "listHeldSessionChatSends",
         ChatRpcMethod::CancelHeldSessionChatSend => "cancelHeldSessionChatSend",

@@ -1923,13 +1923,16 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
     if trigger.as_deref() == Some("usageLimit") {
         let command = compaction_before_continue(&state, &plan);
         if let Some(command) = command {
-            let _ = send_session_chat_message_internal(
-                &state,
-                &plan.project,
-                &plan.session,
-                command,
-                &[],
-                SessionChatMessageSource::AutomaticRecovery,
+            let _ = crate::chat_compactions::with_cause(
+                Some(crate::chat_compactions::LIMIT),
+                send_session_chat_message_internal(
+                    &state,
+                    &plan.project,
+                    &plan.session,
+                    command,
+                    &[],
+                    SessionChatMessageSource::AutomaticRecovery,
+                ),
             )
             .await;
             if !wait_for_compaction(&state, &detector, &plan).await {

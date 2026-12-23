@@ -14,6 +14,7 @@ pub mod autopilot_runs;
 pub mod background_rows;
 pub mod chat_look;
 pub mod command_exits;
+pub mod compaction;
 pub mod deferred_work;
 pub mod delivery_notice;
 pub mod diff;

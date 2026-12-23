@@ -936,8 +936,8 @@ fn decode_claude_local_command_output(
     })
 }
 
-/// Token counts recorded on Claude Code's `compact_boundary` row (`compactMetadata.preTokens` and,
-/// when present, `postTokens`).
+/// What Claude Code's `compact_boundary` row records: `compactMetadata.preTokens`, `postTokens`
+/// when present, and whether a `/compact` started it (`trigger`).
 fn claude_compaction_info(record: &Map<String, Value>) -> Option<SessionChatCompaction> {
     let metadata = record
         .get("compactMetadata")
@@ -951,7 +951,21 @@ fn claude_compaction_info(record: &Map<String, Value>) -> Option<SessionChatComp
         .get("postTokens")
         .or_else(|| metadata.get("post_tokens"))
         .and_then(Value::as_u64);
-    SessionChatCompaction::from_counts(tokens_before, tokens_after)
+    let trigger = metadata
+        .get("trigger")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let counts = SessionChatCompaction::from_counts(tokens_before, tokens_after);
+    if counts.is_none() && trigger.is_none() {
+        return None;
+    }
+    let (tokens_before, tokens_after) =
+        counts.map_or((None, None), |info| (info.tokens_before, info.tokens_after));
+    Some(SessionChatCompaction {
+        tokens_before,
+        tokens_after,
+        trigger,
+    })
 }
 
 /// A Claude Code transcript line as a chat row; a continued import's first message shows without
