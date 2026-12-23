@@ -20,7 +20,7 @@ use crate::menus::option_menus::{
     native_option_menus, DraftAgent, NativeOptionMenus, OptionMenuParams,
 };
 use crate::menus::option_pills::{
-    account_indicator, account_sign_in_note, option_pill_values, options_title,
+    account_indicator, account_sign_in_note, is_account_mark, option_pill_values, options_title,
 };
 use crate::menus::option_values::{current_model_value, OptionState};
 use crate::state::{ChatContext, ChatState};
@@ -134,9 +134,12 @@ impl NativeChatOptions {
     }
 }
 
-/// True in an orchestrator's chat.
+/// True in an orchestrator's chat, and in a new chat whose Coordinator switch is on.
 pub(crate) fn is_orchestrator(state: &ChatState) -> bool {
-    crate::extras::coordinator_threads::is_coordinator(state.session.coordinator_threads.as_deref())
+    state.menus.draft_coordinator.on
+        || crate::extras::coordinator_threads::is_coordinator(
+            state.session.coordinator_threads.as_deref(),
+        )
 }
 
 /// `computeNativeChatOptions`.
@@ -251,10 +254,10 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         agent_chip: None,
         fast: pill_values.fast,
         plan: pill_values.plan,
-        // Screenshot mode names no account (CDXC:ScreenshotMode 2026-12-16 in
+        // Broadcast mode keeps the mark, and only a mark (CDXC:ScreenshotMode 2026-12-23 in
         // apps/desktop/src/app/screenshot_mode.rs).
         account_indicator: account_indicator(accounts.as_ref())
-            .filter(|_| !state.core.screenshot_mode),
+            .filter(|mark| !state.core.screenshot_mode || is_account_mark(mark)),
         account_sign_in_note: account_sign_in_note(
             accounts.as_ref(),
             state

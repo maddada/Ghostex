@@ -47,6 +47,7 @@ enum MoreAction {
     CopyReference,
     ReferenceInChat,
     AskForChanges,
+    SkipAll,
     WithdrawPage,
     Theme(&'static str),
 }
@@ -58,6 +59,7 @@ fn actions(
     star: Option<bool>,
     reference: (bool, bool),
     ask_for_changes: bool,
+    skip_all: bool,
     withdraw: bool,
     theme: Option<&str>,
 ) -> Vec<MoreAction> {
@@ -76,6 +78,9 @@ fn actions(
     }
     if ask_for_changes {
         actions.push(MoreAction::AskForChanges);
+    }
+    if skip_all {
+        actions.push(MoreAction::SkipAll);
     }
     if withdraw {
         actions.push(MoreAction::WithdrawPage);
@@ -101,6 +106,12 @@ pub(super) struct OpenMoreMenu {
 }
 
 impl GpuiVisualPageModalWindow {
+    /// Whether the menu offers Ask for changes: gxserver says the page can take one, or the page's
+    /// bar shows it and the window's row has no room for it.
+    fn offers_ask_for_changes(&self) -> bool {
+        self.can_ask_for_changes || self.send_bar.ask_folded()
+    }
+
     /// Whether the menu offers Snooze: the page still waits for answers and gxserver named the
     /// session that published it.
     fn can_snooze(&self) -> bool {
@@ -147,7 +158,8 @@ impl GpuiVisualPageModalWindow {
             self.can_snooze(),
             self.star_state(),
             self.reference_rows(),
-            self.can_ask_for_changes,
+            self.offers_ask_for_changes(),
+            self.send_bar.skip_all_folded(),
             self.can_withdraw,
             self.page_theme,
         )
@@ -234,7 +246,8 @@ impl GpuiVisualPageModalWindow {
         let snooze = self.can_snooze();
         let star = self.star_state();
         let reference = self.reference_rows();
-        let ask_for_changes = self.can_ask_for_changes;
+        let ask_for_changes = self.offers_ask_for_changes();
+        let skip_all = self.send_bar.skip_all_folded();
         let withdraw = self.can_withdraw;
         let theme = self.page_theme;
         let lines = self.more_menu_lines();
@@ -254,11 +267,17 @@ impl GpuiVisualPageModalWindow {
                     lines.clone(),
                     (menu.snooze && snooze).then_some(0),
                     Rc::new(move |index, cx| {
-                        let Some(action) =
-                            actions(snooze, star, reference, ask_for_changes, withdraw, theme)
-                                .get(index)
-                                .copied()
-                        else {
+                        let Some(action) = actions(
+                            snooze,
+                            star,
+                            reference,
+                            ask_for_changes,
+                            skip_all,
+                            withdraw,
+                            theme,
+                        )
+                        .get(index)
+                        .copied() else {
                             return;
                         };
                         view.update(cx, |this, cx| this.run_more_action(action, cx));
@@ -397,12 +416,15 @@ impl GpuiVisualPageModalWindow {
             MoreAction::AskForChanges => {
                 if let Some(surface) = &self.surface {
                     surface.update(cx, |surface, _| {
+                        // The box is typed in at once.
+                        surface.focus();
                         surface.execute_app_owned_script(
                             "window.__ghostexKit&&window.__ghostexKit.openChangeBox&&window.__ghostexKit.openChangeBox();",
                         )
                     });
                 }
             }
+            MoreAction::SkipAll => self.press_send_bar("skip", cx),
             MoreAction::WithdrawPage => self.withdraw_page(cx),
             MoreAction::Star => self.star_page(cx),
             MoreAction::Snooze => {}

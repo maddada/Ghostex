@@ -52,12 +52,37 @@ struct Settings {
     /// Most pixels a streamed frame may have (--max-capture-pixels); 0 streams the
     /// display at its own size.
     max_pixels: u64,
+    initial_max_pixels: u64,
 }
 
 static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     display: 0,
     max_pixels: 0,
+    initial_max_pixels: 0,
 });
+
+/// Lowers (or restores when `None`) the streamed capture pixel cap for slow-decoding viewers.
+pub fn set_max_pixels_cap(requested: Option<u64>) -> bool {
+    const MIN_CLIENT_MAX_PIXELS: u64 = 640 * 480;
+    let mut s = SETTINGS.lock();
+    let next = match requested {
+        Some(px) if px > 0 => {
+            let clamped = px.max(MIN_CLIENT_MAX_PIXELS);
+            if s.initial_max_pixels > 0 {
+                clamped.min(s.initial_max_pixels.max(MIN_CLIENT_MAX_PIXELS))
+            } else {
+                clamped
+            }
+        }
+        _ => s.initial_max_pixels,
+    };
+    if next == s.max_pixels {
+        return false;
+    }
+    s.max_pixels = next;
+    log::info!("capture pixel cap updated to {} px", s.max_pixels);
+    true
+}
 
 /// The size to stream a `width` x `height` display at: scaled down, keeping its
 /// shape, to fit --max-capture-pixels, and even, as x264 wants.
@@ -155,6 +180,9 @@ pub fn init(a: &HashMap<String, String>) {
     // that should not get the display's full size.
     if let Some(px) = a.get("max-capture-pixels").and_then(|v| v.parse().ok()) {
         s.max_pixels = px;
+        s.initial_max_pixels = px;
+    } else {
+        s.initial_max_pixels = s.max_pixels;
     }
     // --display: an index (0 is the primary display); ":1" style values work too.
     if let Some(n) = a

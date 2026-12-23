@@ -267,6 +267,16 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "4f95d23838483b62",
         changes: "- **Free computers:** `ghostex computers` now shows which computers are free for new work: whether the user is using each one and since when, its processor, memory, storage and running sessions. For work that can run anywhere (builds, tests, research), `--computer auto` starts the thread on the free one with the most room that has the project and the agent. Say in your report which computer it ran on.\n- **The user's rules always apply** (Settings > Coordinators > Where threads run: Always, Only when I'm away, Never). A computer that isn't free refuses the thread and lists the ones that are: use one of those or run it here, never work around it. `--light` is for reading and writing only (no builds or tests), which a computer the user is using still takes.\n- Only a thread that installs an official Ghostex release, when the user asked for all their computers, may start on a computer set to Never: add `--install-release` to that one.",
     },
+    CoordinatorRelease {
+        version: "2.40",
+        instructions: "0ce9a921cfe32011",
+        changes: "- **One answer in one place:** never repeat the same text in both chat and an Inbox card. Keep quick direct Q&A in chat (Ghostex no longer auto-mirrors direct chat answers into a second Inbox card), or post via `ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` with only a 1-line pointer in chat.\n- **Delegate PRs and HTML page builds to workers:** workers own PR polling, review checks, PR merges (`gh pr view`/`gh pr merge`), repo file reads/edits, and building HTML Live pages (`ghostex visual build`) so your own context stays slim.\n- **Auto-expiring memory notes:** pass `--until <YYYY-MM-DD|RFC3339>` on temporary notes (like timed debug flags) or `--for-release <ver>` on one-off release push rules when running `ghostex coordinator remember` so they auto-expire once that date passes or Ghostex ships that release.",
+    },
+    CoordinatorRelease {
+        version: "2.41",
+        instructions: "5e2232811f7a54d4",
+        changes: "- **One card of a Live page (`<ghostex-page-card>`):** on a page with 5 or more questions the user can now send one card before the rest. You get only that card, and the page's other questions are still open: act on that card alone, right away, and never act on, re-ask, withdraw or answer for the others, or retire or replace the page for it. When the card or its note needs work done, start the thread yourself with `start-thread ... --card <page-id>#<Q12>`: the card then shows Working with a link to the thread, and Finished when you mark the thread done (or with `ghostex page card <page-id> <Q12> finished --link <result url>`). Handled without a thread: report `working`, then `finished`, the same way; `left` when they asked to leave it. `change=\"true\"` means they changed a card they already sent: adjust the running work and say what can't be undone.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

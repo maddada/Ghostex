@@ -43,6 +43,7 @@ const REBUILT_RUNTIME_KEYS: &[&str] = &[
     "accountSwitch",
     "accountRecovery",
     "accountRecoverySuppressed",
+    crate::accounts::carry_on::RUNTIME_KEY,
     "accountPolicyDefault",
     "accountPolicyOverride",
     "agentActivity",

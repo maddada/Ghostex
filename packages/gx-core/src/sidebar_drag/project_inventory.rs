@@ -198,6 +198,23 @@ pub fn sidebar_project_group_order(core: &Core, inputs: &SidebarInputs) -> Optio
     project_section(core, inputs, &MachineId::Local).map(|section| section.group_ids())
 }
 
+/// The projects of one computer as the sidebar orders them.
+pub fn sidebar_project_order(
+    core: &Core,
+    inputs: &SidebarInputs,
+    machine: &MachineId,
+) -> Vec<String> {
+    project_section(core, inputs, machine)
+        .map(|section| {
+            section
+                .rows
+                .into_iter()
+                .filter_map(|row| row.project_id)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// `map.set(key, value)`: a later write REPLACES an earlier one, which is how a worktree's
 /// inherited collection overrides the one its own row named.
 fn set_entry(entries: &mut Vec<(String, String)>, key: String, value: String) {

@@ -7,9 +7,11 @@ use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text}
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::native_chat::cursor::ChatCursor as _;
 use ghostex_gx_chat_core::composer::unsend as rules;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder,
-    StatefulInteractiveElement as _, Styled as _, canvas, div, point, px, svg,
+    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    PathBuilder, RenderOnce, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    canvas, div, point, px, svg,
 };
 use serde_json::{Value, json};
 
@@ -18,15 +20,20 @@ use serde_json::{Value, json};
 pub(crate) const TURN_OFF_HOST_ACTION: &str = "turnOffUnsend";
 const MENU_TRIGGER: &str = "chat-unsend-menu";
 const HOTKEY: &str = "unsendMessage";
+const SEND_NOW_HOTKEY: &str = "sendWaitingNow";
+/// The hover group of each button here, for the glyph inside it.
+const GROUP: &str = "native-chat-unsend";
 
 /// How long a message sent from this chat box waits, in ms; 0 while Unsend is off.
 pub(super) fn wait_ms() -> u64 {
     rules::wait_from_settings(crate::shared_settings::shared_sidebar_settings_snapshot().object())
 }
 
-/// The countdown: a full circle that empties clockwise with the seconds left in it. It reads the
-/// clock where it paints, so a frame that comes late still draws the right time.
-fn countdown(due_ms: f64, wait_ms: f64, p: &ChatAppearance) -> AnyElement {
+/// The countdown: a full circle that empties clockwise with the seconds left in it. Under the
+/// pointer, or with the keyboard on it (`focused`), Send's up arrow takes the number's place while
+/// the circle goes on. It reads the clock where it paints, so a frame that comes late still draws
+/// the right time.
+fn countdown(due_ms: f64, wait_ms: f64, focused: bool, p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
     let (track, color) = (p.border, p.muted);
     let ring = move |left: f32| {
@@ -80,6 +87,16 @@ fn countdown(due_ms: f64, wait_ms: f64, p: &ChatAppearance) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
+        .child(
+            svg()
+                .path("titlebar/arrow-up.svg")
+                .absolute()
+                .inset(px(3.5 * s))
+                .size(px(13.0 * s))
+                .text_color(p.foreground)
+                .opacity(if focused { 1.0 } else { 0.0 })
+                .group_hover(GROUP, |style| style.opacity(1.0)),
+        )
         .text_size(px(11.0 * s))
         .line_height(px(12.0 * s))
         .with_throttled_animation(
@@ -95,10 +112,54 @@ fn countdown(due_ms: f64, wait_ms: f64, p: &ChatAppearance) -> AnyElement {
                 };
                 element
                     .child(ring(share.clamp(0.0, 1.0) as f32))
-                    .child(format!("{seconds:.0}"))
+                    .when(!focused, |element| {
+                        element.child(
+                            div()
+                                .group_hover(GROUP, |style| style.opacity(0.0))
+                                .child(format!("{seconds:.0}")),
+                        )
+                    })
             },
         )
         .into_any_element()
+}
+
+/// The countdown as a button that sends the message now. An element of its own, because its arrow
+/// shows for the keyboard too and only an element knows whether it has the focus.
+#[derive(IntoElement)]
+struct SendNowTimer {
+    button: Stateful<Div>,
+    id: String,
+    due_ms: f64,
+    wait_ms: f64,
+    p: ChatAppearance,
+}
+
+impl RenderOnce for SendNowTimer {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = window
+            .use_keyed_state(
+                format!("unsend-send-now-focus:{}", self.id),
+                cx,
+                |window, cx| {
+                    let focus = cx.focus_handle().tab_index(0).tab_stop(true);
+                    cx.on_focus_in(&focus, window, |_, _, cx| cx.notify())
+                        .detach();
+                    cx.on_focus_out(&focus, window, |_, _, _, cx| cx.notify())
+                        .detach();
+                    focus
+                },
+            )
+            .read(cx)
+            .clone();
+        let focused = focus.is_focused(window) && window.last_input_was_keyboard();
+        self.button.track_focus(&focus).child(countdown(
+            self.due_ms,
+            self.wait_ms,
+            focused,
+            &self.p,
+        ))
+    }
 }
 
 impl NativeChatView {
@@ -132,7 +193,7 @@ impl NativeChatView {
         let button = |name: &str, label: &'static str| {
             div()
                 .id(gpui::SharedString::from(format!("{name}:{id}")))
-                .group("native-chat-unsend")
+                .group(GROUP)
                 .role(gpui::Role::Button)
                 .aria_label(ghostex_i18n::tr(label))
                 .tab_index(0)
@@ -152,7 +213,7 @@ impl NativeChatView {
                 .path(path)
                 .size(px(size * s))
                 .text_color(color)
-                .group_hover("native-chat-unsend", |style| style.text_color(p.foreground))
+                .group_hover(GROUP, |style| style.text_color(p.foreground))
         };
         let taken = id.clone();
         let arrow = button("unsend", "Unsend")
@@ -168,20 +229,21 @@ impl NativeChatView {
             spinner()
         } else {
             Some(
-                button("unsend-send-now", "Send now")
-                    .tooltip(|window, cx| {
-                        crate::app::screenshot_mode::tooltip(ghostex_i18n::tr("Send now"))
-                            .build(window, cx)
-                    })
-                    .child(countdown(
-                        waiting["dueMs"].as_f64().unwrap_or(0.0),
-                        waiting["waitMs"].as_f64().unwrap_or(0.0),
-                        p,
-                    ))
-                    .on_click(cx.listener(move |chat, _, _, cx| {
-                        chat.invoke(json!({"type":"sendWaitingNow","messageId":sent}), cx);
-                    }))
-                    .into_any_element(),
+                SendNowTimer {
+                    button: button("unsend-send-now", "Send now")
+                        .tooltip(|window, cx| {
+                            crate::app::screenshot_mode::tooltip(send_now_tooltip())
+                                .build(window, cx)
+                        })
+                        .on_click(cx.listener(move |chat, _, _, cx| {
+                            chat.invoke(json!({"type":"sendWaitingNow","messageId":sent}), cx);
+                        })),
+                    id: id.clone(),
+                    due_ms: waiting["dueMs"].as_f64().unwrap_or(0.0),
+                    wait_ms: waiting["waitMs"].as_f64().unwrap_or(0.0),
+                    p: p.clone(),
+                }
+                .into_any_element(),
             )
         };
         let slots = 2 + usize::from(middle.is_some());
@@ -238,17 +300,49 @@ impl NativeChatView {
         if !self.has_unsending()
             || !self.draft.is_empty()
             || self.attachments_on_their_way()
-            || !hotkey(cx).is_some_and(|own| own.key == key.key && own.modifiers == key.modifiers)
+            || !is_hotkey(HOTKEY, key, cx)
         {
             return false;
         }
         self.unsend_on_escape(cx)
     }
+
+    /// The Send now hotkey (Cmd+Enter on a Mac, Ctrl+Enter elsewhere, unless changed in Settings >
+    /// Hotkeys): everything that waits goes, in order. Only from an empty chat box, where the key
+    /// sends nothing of its own. True when the press is used up.
+    ///
+    /// CDXC:SessionChat 2026-12-24 WHY: The key can be the one that just sent the message (Send
+    /// with: Cmd+Enter, or Interrupt & Send), so the repeats of a press still held (`held`) are
+    /// taken and do nothing; otherwise a slow finger would skip the wait. It comes before the
+    /// approval and notice cards' own Cmd+Enter: a card that opens inside the wait must not have a
+    /// press meant for the message allow a command.
+    pub(super) fn send_waiting_on_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        held: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.has_unsending()
+            || !self.draft.is_empty()
+            || self.attachments_on_their_way()
+            || !is_hotkey(SEND_NOW_HOTKEY, key, cx)
+        {
+            return false;
+        }
+        if !held {
+            self.invoke(json!({"type":"sendWaitingNow"}), cx);
+        }
+        true
+    }
 }
 
-fn hotkey(cx: &gpui::App) -> Option<gpui::Keystroke> {
+fn is_hotkey(id: &str, key: &gpui::Keystroke, cx: &App) -> bool {
+    hotkey(id, cx).is_some_and(|own| own.key == key.key && own.modifiers == key.modifiers)
+}
+
+fn hotkey(id: &str, cx: &App) -> Option<gpui::Keystroke> {
     let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
-    let chord = crate::app::hotkeys::gpui_configured_hotkey_key_in(&snapshot, HOTKEY)?;
+    let chord = crate::app::hotkeys::gpui_configured_hotkey_key_in(&snapshot, id)?;
     let platform = if super::keyboard::chat_mac_keys() {
         ghostex_settings_catalog::Platform::MacOs
     } else {
@@ -265,4 +359,14 @@ fn unsend_tooltip() -> String {
         ghostex_i18n::tr("Unsend"),
         super::keyboard::chat_chord_label("escape")
     )
+}
+
+/// The key alone, since the arrow under the pointer already says what a click does; the words only
+/// where the user took the key away.
+fn send_now_tooltip() -> String {
+    let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
+    crate::app::hotkeys::gpui_configured_hotkey_key_in(&snapshot, SEND_NOW_HOTKEY)
+        .filter(|chord| !chord.is_empty())
+        .map(|chord| super::keyboard::chat_chord_label(&chord))
+        .unwrap_or_else(|| ghostex_i18n::tr("Send now").to_string())
 }

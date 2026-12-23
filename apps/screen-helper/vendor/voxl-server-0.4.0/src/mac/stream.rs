@@ -1,5 +1,5 @@
-//! ScreenCaptureKit streams: one display, with a Rust callback for every sample buffer
-//! (video frames for capture, system audio for the audio module).
+//! ScreenCaptureKit streams: one display or one independent window, with a Rust callback
+//! for every sample buffer (video frames for capture, system audio for the audio module).
 
 use super::ffi::CMSampleBufferRef;
 use dispatch2::DispatchQueue;
@@ -12,7 +12,7 @@ use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCShareableContent, SCStream, SCStreamConfiguration,
     SCStreamDelegate, SCStreamOutput, SCStreamOutputType,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -23,6 +23,7 @@ type Handler = Box<dyn Fn(CMSampleBufferRef, SCStreamOutputType) + Send + Sync>;
 pub struct Ivars {
     handler: Handler,
     stopped: Arc<AtomicBool>,
+    stop_error_code: Arc<AtomicIsize>,
 }
 
 define_class!(
@@ -44,15 +45,29 @@ define_class!(
     unsafe impl SCStreamDelegate for Output {
         #[unsafe(method(stream:didStopWithError:))]
         fn did_stop(&self, _stream: &SCStream, error: &NSError) {
-            log::warn!("screen capture stopped: {}", error.localizedDescription());
+            let code = error.code();
+            log::warn!(
+                "screen capture stopped (code {code}): {}",
+                error.localizedDescription()
+            );
+            self.ivars().stop_error_code.store(code, Ordering::Relaxed);
             self.ivars().stopped.store(true, Ordering::Relaxed);
+            crate::wake_hub();
         }
     }
 );
 
 impl Output {
-    fn new(handler: Handler, stopped: Arc<AtomicBool>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(Ivars { handler, stopped });
+    fn new(
+        handler: Handler,
+        stopped: Arc<AtomicBool>,
+        stop_error_code: Arc<AtomicIsize>,
+    ) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(Ivars {
+            handler,
+            stopped,
+            stop_error_code,
+        });
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -67,8 +82,10 @@ pub struct Stream {
     stream: SendBox<Retained<SCStream>>,
     _output: SendBox<Retained<Output>>,
     _queue: SendBox<dispatch2::DispatchRetained<DispatchQueue>>,
-    /// Set when ScreenCaptureKit ends the stream (display gone, permission revoked).
+    /// Set when ScreenCaptureKit ends the stream (display/window gone, permission revoked).
     pub stopped: Arc<AtomicBool>,
+    /// `NSError.code` recorded when `didStopWithError:` fired (0 if not stopped by error).
+    pub stop_error_code: Arc<AtomicIsize>,
 }
 
 fn shareable_display(id: u32) -> Result<Retained<SCDisplay>, String> {
@@ -124,20 +141,35 @@ pub fn start(
     handler: impl Fn(CMSampleBufferRef, SCStreamOutputType) + Send + Sync + 'static,
 ) -> Result<Stream, String> {
     let d = shareable_display(display)?;
-    let stopped = Arc::new(AtomicBool::new(false));
-    let output = Output::new(Box::new(handler), stopped.clone());
-    let queue = DispatchQueue::new(&format!("voxl.{name}"), None);
-    let stream = unsafe {
-        let filter = SCContentFilter::initWithDisplay_excludingWindows(
+    let filter = unsafe {
+        SCContentFilter::initWithDisplay_excludingWindows(
             SCContentFilter::alloc(),
             &d,
             &NSArray::new(),
-        );
+        )
+    };
+    start_with_filter(&filter, name, types, configure, handler)
+}
+
+/// Starts capturing an already constructed `SCContentFilter` (display or desktop-independent
+/// single window).
+pub fn start_with_filter(
+    filter: &SCContentFilter,
+    name: &str,
+    types: &[SCStreamOutputType],
+    configure: impl FnOnce(&SCStreamConfiguration),
+    handler: impl Fn(CMSampleBufferRef, SCStreamOutputType) + Send + Sync + 'static,
+) -> Result<Stream, String> {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stop_error_code = Arc::new(AtomicIsize::new(0));
+    let output = Output::new(Box::new(handler), stopped.clone(), stop_error_code.clone());
+    let queue = DispatchQueue::new(&format!("voxl.{name}"), None);
+    let stream = unsafe {
         let cfg = SCStreamConfiguration::new();
         configure(&cfg);
         let stream = SCStream::initWithFilter_configuration_delegate(
             SCStream::alloc(),
-            &filter,
+            filter,
             &cfg,
             Some(ProtocolObject::from_ref(&*output)),
         );
@@ -167,6 +199,7 @@ pub fn start(
         _output: SendBox(output),
         _queue: SendBox(queue),
         stopped,
+        stop_error_code,
     })
 }
 

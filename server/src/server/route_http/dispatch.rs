@@ -204,6 +204,16 @@ async fn route_http_unboxed(
         .await;
     }
 
+    if method == Method::POST && crate::visual_pages::is_card_route(&path) {
+        return crate::visual_pages::submit_card_http(
+            state.clone(),
+            path,
+            parts.headers.clone(),
+            body,
+        )
+        .await;
+    }
+
     if method == Method::POST && crate::visual_pages::is_draft_route(&path) {
         return crate::visual_pages::save_draft(state.clone(), path, body).await;
     }
@@ -257,6 +267,13 @@ async fn route_http_unboxed(
     // an extension's token reaches these routes and, at the token gate below, only its three old
     // endpoints.
     if path.starts_with(crate::extensions::ext_api::EXT_API_ROUTE_PREFIX) {
+        // CDXC:Extensions 2026-12-23 WHY: The web build calls these routes from another origin, and a browser's check before such a call carries no token, so asking it for one refused every chat extension action there as "Couldn't reach Ghostex. It may be restarting." The call itself still needs its token, and `apply_cors_headers` decides which origins may make it.
+        if method == Method::OPTIONS {
+            return RoutedResponse {
+                endpoint_path: Some(crate::extensions::ext_api::EXT_API_ROUTE_PREFIX.to_string()),
+                response: StatusCode::NO_CONTENT.into_response(),
+            };
+        }
         let query = parts.uri.query().map(str::to_string);
         return crate::extensions::ext_api::serve_ext_api(
             state.clone(),
@@ -968,6 +985,21 @@ async fn route_http_unboxed(
     // Route capabilities and the owner's signed approval for sensitive actions (#495).
     if let Some(response) =
         super::super::security_gates::gate(&state, &caller, &endpoint.path, &request_id, &body_json)
+    {
+        return response;
+    }
+    // Before the areas: an answer given in the Inbox of every project goes out with the headers it
+    // came with (inbox_http.rs), which no area sees.
+    // Boxed, so every other request's future stays as small as it was.
+    if let Some(response) = Box::pin(super::super::inbox_http::route(
+        &state,
+        &caller,
+        &parts.headers,
+        &endpoint.path,
+        &request_id,
+        &body_json,
+    ))
+    .await
     {
         return response;
     }

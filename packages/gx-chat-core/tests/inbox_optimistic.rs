@@ -1625,3 +1625,91 @@ fn snooze_lengths_indefinite_custom_and_old_ones() {
     host.drive(Event::Tick);
     assert_eq!(host.dock_row_keys(), vec![key]);
 }
+
+/// A page whose questions carry no Q tags, as gxserver lists it (`untaggedQuestions`).
+fn untagged_question_page(id: &str, status: &str) -> Value {
+    let mut page = page_resource(id, "Ghostex 14.1.0 warnings", status, false);
+    page["tags"] = json!([]);
+    page["untaggedQuestions"] = json!(true);
+    page
+}
+
+/// A page that asks stays in Pings when it is opened, when picks are saved but not sent and when
+/// its work item is finished, also when its questions have no Q tags; only sending it takes it
+/// out. An opened mark from when it was filed as a page that asks nothing does not hold it back.
+#[test]
+fn an_opened_page_with_unsent_answers_stays_in_pings() {
+    for (page, tagged) in [
+        (untagged_question_page("page-warnings", "waiting"), false),
+        (
+            page_resource("page-warnings", "Ghostex 14.1.0 warnings", "waiting", false),
+            true,
+        ),
+    ] {
+        let key = "dock-questions:page-warnings".to_string();
+        let mut host = TestHost::new("local");
+        host.send_snapshot_frame(
+            1,
+            Some("agent-sess-1"),
+            json!({ "inboxVersion": 1, "resourceIndex": [page.clone()] }),
+        );
+        assert_eq!(host.dock_row_keys(), vec![key.clone()], "tagged: {tagged}");
+        assert_eq!(host.ping_count(), 1);
+        assert!(host.status_row_keys().is_empty());
+
+        // Opened from its row, its card or a link.
+        host.clear_rpcs();
+        host.action(json!({
+            "type": "pageOpened",
+            "pageId": "http://127.0.0.1:58931/visual/page-warnings",
+        }));
+        assert!(
+            host.all_rpcs
+                .iter()
+                .all(|rpc| rpc.2["kind"] != "pageOpened"),
+            "opening a page that asks is not reading a status"
+        );
+        // A client from before kept it as opened; the work item it came with is finished.
+        host.send_state_frame(json!({
+            "inboxVersion": 2,
+            "resourceIndex": [page.clone()],
+            "openedPageIds": ["page-warnings"],
+            "sessionWork": work_payload(vec![]),
+        }));
+        assert_eq!(host.dock_row_keys(), vec![key.clone()], "tagged: {tagged}");
+        assert_eq!(host.ping_count(), 1);
+        assert!(host.work_dock()["recent"]
+            .to_string()
+            .find("page-warnings")
+            .is_none());
+        assert_eq!(host.work_dock()["catchUpButton"]["count"].as_u64(), Some(1));
+
+        // Sent: it leaves.
+        let mut sent = page.clone();
+        sent["status"] = json!("answered");
+        host.send_state_frame(json!({ "inboxVersion": 3, "resourceIndex": [sent] }));
+        assert!(host.dock_row_keys().is_empty());
+        assert_eq!(host.ping_count(), 0);
+    }
+}
+
+/// A page that asks nothing is still a status, with or without its mark.
+#[test]
+fn a_page_that_asks_nothing_stays_out_of_pings() {
+    let mut unmarked = page_resource("page-report", "Report", "waiting", true);
+    unmarked["awaitsSeen"] = json!(false);
+    for page in [
+        page_resource("page-report", "Report", "waiting", true),
+        unmarked,
+    ] {
+        let mut host = TestHost::new("local");
+        host.send_snapshot_frame(
+            1,
+            Some("agent-sess-1"),
+            json!({ "inboxVersion": 1, "resourceIndex": [page] }),
+        );
+        assert!(host.dock_row_keys().is_empty());
+        assert_eq!(host.ping_count(), 0);
+        assert_eq!(host.status_row_keys().len(), 1);
+    }
+}

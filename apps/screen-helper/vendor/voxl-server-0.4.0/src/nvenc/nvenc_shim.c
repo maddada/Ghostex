@@ -238,7 +238,7 @@ static void copy_plane(uint8_t *to, uint32_t pitch, const uint8_t *from, int str
 
 static int encode(voxl_nvenc_t *e, const uint8_t *y, const uint8_t *u, const uint8_t *v,
                   int stride_y, int stride_uv, int64_t ts_ms, int force_idr,
-                  const uint8_t **payload, int *keyframe) {
+                  const uint8_t **payload, int *keyframe, int *average_qp) {
     unlock_output(e);
     NV_ENC_LOCK_INPUT_BUFFER in = {0};
     in.version = NV_ENC_LOCK_INPUT_BUFFER_VER;
@@ -274,16 +274,18 @@ static int encode(voxl_nvenc_t *e, const uint8_t *y, const uint8_t *u, const uin
     e->locked = 1;
     *payload = (const uint8_t *)out.bitstreamBufferPtr;
     *keyframe = out.pictureType == NV_ENC_PIC_TYPE_IDR;
+    *average_qp = (int)out.frameAvgQP;
     return (int)out.bitstreamSizeInBytes;
 }
 
-/* Bytes written, readable at `*payload` until the next call; negative when the card failed. */
+/* Bytes written, readable at `*payload` until the next call; negative when the card failed.
+ * `*average_qp` tells how sharp the picture came out (sharpen.rs). */
 int voxl_nvenc_encode(voxl_nvenc_t *e, const uint8_t *y, const uint8_t *u, const uint8_t *v,
                       int stride_y, int stride_uv, int64_t ts_ms, int force_idr,
-                      const uint8_t **payload, int *keyframe) {
+                      const uint8_t **payload, int *keyframe, int *average_qp) {
     void *old = NULL;
     e->ctx_push(e->ctx);
-    int r = encode(e, y, u, v, stride_y, stride_uv, ts_ms, force_idr, payload, keyframe);
+    int r = encode(e, y, u, v, stride_y, stride_uv, ts_ms, force_idr, payload, keyframe, average_qp);
     e->ctx_pop(&old);
     return r;
 }

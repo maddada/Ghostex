@@ -8,6 +8,7 @@ mod assets;
 mod autofix;
 mod broadcast_mask;
 mod builtin;
+mod cards;
 pub(crate) mod computer;
 mod delivery;
 mod draft_carry;
@@ -54,6 +55,10 @@ pub(crate) use answers::{
 pub(crate) use assets::{is_asset_route, serve_asset as serve_page_asset};
 pub(crate) use autofix::autofix_page;
 pub(crate) use builtin::with_app_block;
+pub(crate) use cards::{
+    handle_report_http as handle_report_visual_page_card_http, is_card_route,
+    submit_http as submit_card_http, REPORT_VISUAL_PAGE_CARD_ENDPOINT,
+};
 pub(crate) use delivery::{
     is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
     retry as retry_answer_delivery, shared_status as shared_answer_status,

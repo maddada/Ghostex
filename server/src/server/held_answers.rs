@@ -238,7 +238,7 @@ pub(super) fn handle(
 }
 
 /// The held call as the request the client would have sent, its credentials included.
-fn request_for(
+pub(super) fn request_for(
     headers: &HeaderMap,
     method: &str,
     body_json: &Value,

@@ -1,0 +1,146 @@
+//! A Live page that asks waits in the Inbox's Pings until it is answered, whoever published it and
+//! however often it is opened, also when its questions were written without Q tags.
+
+use super::*;
+
+const PAGE: &str = "<!doctype html><title>Warnings</title><gx-questions>\
+    <gx-question name=\"max\" title=\"Dim them right away?\"><gx-choice value=\"fix\">Fix</gx-choice><gx-choice value=\"leave\">Leave</gx-choice></gx-question>\
+    <gx-question name=\"arch\" title=\"How should Update work?\"><gx-choice value=\"fix\">Fix</gx-choice><gx-choice value=\"leave\">Leave</gx-choice></gx-question>\
+    </gx-questions>";
+
+/// One question has a tag its author wrote, the other none.
+const PARTLY_TAGGED: &str = "<!doctype html><title>Warnings</title><gx-questions>\
+    <gx-question name=\"arch\" title=\"How should Update work?\"><gx-choice value=\"fix\">Fix</gx-choice></gx-question>\
+    <gx-question tag=\"Q1\" name=\"max\" title=\"Dim them right away?\"><gx-choice value=\"fix\">Fix</gx-choice></gx-question>\
+    </gx-questions>";
+
+/// A page that asks through a script of its own, with no question kit.
+const OWN_SCRIPT: &str = "<!doctype html><title>Pick</title><button \
+    onclick=\"ghostex.submit({ pick: 1 })\">One</button>";
+
+/// What a page published by a chat reads as after the user opened it: its question
+/// tags, its index entry, and how many questions the chat's pink dot counts.
+async fn opened_page(html: &str, v2_coordinator: bool) -> (Vec<String>, Value, usize) {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let db = open_gxserver_database(&state.paths).expect("db");
+    let server_id = state.metadata.server_id.clone();
+    let repository = DomainRepository::new(&db, server_id.as_str());
+    let project = repository
+        .create_project(
+            json!({ "name": "Pages", "path": temp.path() })
+                .as_object()
+                .expect("project params"),
+        )
+        .expect("project");
+    let session = repository
+        .create_session(
+            json!({
+                "projectId": project["projectId"], "kind": "agent", "agentId": "claude",
+                "title": "Coordinator", "lifecycleState": "running",
+                "runtimeSettings": { "agentName": "claude" },
+            })
+            .as_object()
+            .expect("session params"),
+            false,
+        )
+        .expect("session");
+    let project_id = session["projectId"].as_str().expect("projectId");
+    let session_id = session["sessionId"].as_str().expect("sessionId");
+    if v2_coordinator {
+        let key = (project_id.to_string(), session_id.to_string());
+        crate::coordinators::insert_coordinator(&db, project_id, session_id, "", "")
+            .expect("coordinator");
+        crate::coordinators::mark_coordinator_v2(&db, &key).expect("v2");
+    }
+    let call = |endpoint: &'static str, params: Value| {
+        route_http(
+            state.clone(),
+            rpc_request(endpoint, &state.auth_token, json!({ "params": params })),
+            format!("request-{endpoint}"),
+        )
+    };
+    let published = call(
+        "/api/publishVisualPage",
+        json!({
+            "title": "What to do about each warning", "html": html,
+            "sessionRef": crate::ids::create_global_session_ref(&server_id, project_id, session_id),
+        }),
+    )
+    .await;
+    assert_eq!(published.response.status(), StatusCode::OK);
+    let page_id =
+        crate::session_chat_open_questions::read_published_page_ids(&db, project_id, session_id)
+            .pop()
+            .expect("the published page");
+    // Past the grace a page of an idle chat waits before it is listed without being pasted.
+    tokio::time::sleep(std::time::Duration::from_millis(2_300)).await;
+    // The user opens it (what an older phone still sends for a page without tags).
+    let opened = call(
+        "/api/answerSessionChatPrompt",
+        json!({
+            "projectId": project_id, "sessionId": session_id,
+            "kind": "pageOpened", "questionId": page_id,
+        }),
+    )
+    .await;
+    assert_eq!(opened.response.status(), StatusCode::OK);
+    crate::session_chat_open_questions::refresh(&state, project_id, session_id, None);
+    let tags = crate::visual_pages::published_page_summary(
+        &state.paths.root_dir,
+        &page_id,
+        project_id,
+        session_id,
+    )
+    .expect("summary")
+    .tags;
+    let entry = crate::session_chat_resources::read_entries(&db, project_id, session_id)
+        .into_iter()
+        .find(|entry| entry.id == page_id)
+        .expect("the page's index entry");
+    assert!(!entry.seen_only(), "a page that asks is no status");
+    let session = repository
+        .get_session(project_id, session_id)
+        .expect("session read")
+        .expect("session");
+    (
+        tags,
+        serde_json::to_value(&entry).expect("entry"),
+        crate::session_chat_open_questions::open_question_count(&session),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_v2_coordinators_own_page_gets_tags_and_waits_after_it_is_opened() {
+    let (tags, entry, count) = opened_page(PAGE, true).await;
+    assert_eq!(tags.len(), 2, "both questions got a Q tag: {tags:?}");
+    assert!(tags.iter().all(|tag| tag.starts_with('Q')));
+    assert_eq!(entry["status"], "waiting");
+    assert_eq!(entry.get("untaggedQuestions"), None);
+    assert_eq!(count, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_without_tags_waits_after_it_is_opened() {
+    let (tags, entry, count) = opened_page(PAGE, false).await;
+    assert!(tags.is_empty());
+    assert_eq!(entry["status"], "waiting");
+    assert_eq!(entry["untaggedQuestions"], true);
+    assert_eq!(count, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_tag_is_never_one_the_page_already_has() {
+    let (tags, _, count) = opened_page(PARTLY_TAGGED, true).await;
+    assert_eq!(tags, ["Q2", "Q1"]);
+    assert_eq!(count, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_sends_answers_of_its_own_waits_after_it_is_opened() {
+    let (tags, entry, count) = opened_page(OWN_SCRIPT, false).await;
+    assert!(tags.is_empty());
+    assert_eq!(entry["status"], "waiting");
+    assert_eq!(entry["untaggedQuestions"], true);
+    assert_eq!(count, 1);
+}

@@ -172,7 +172,8 @@ impl NativeChatView {
     ) {
         let is_held = self.composer_held_key.as_deref() == Some(key);
         self.composer_held_key = Some(key.to_owned());
-        self.composer_key_down(
+        let let_go = std::mem::take(&mut self.composer_chord_let_go);
+        self.composer_key_down_as(
             &gpui::KeyDownEvent {
                 keystroke: gpui::Keystroke {
                     key: key.to_owned(),
@@ -182,6 +183,7 @@ impl NativeChatView {
                 is_held,
                 prefer_character_input: false,
             },
+            is_held && !let_go,
             window,
             cx,
         );
@@ -189,6 +191,17 @@ impl NativeChatView {
     pub(crate) fn composer_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer_key_down_as(event, event.is_held, window, cx);
+    }
+
+    /// `chord_held` is `is_held` that also ends when a modifier is let go (`composer_chord_let_go`).
+    fn composer_key_down_as(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        chord_held: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -482,6 +495,12 @@ impl NativeChatView {
                 cx.stop_propagation();
                 window.prevent_default();
             }
+            return;
+        }
+        // A message still waits and the box is empty: the key sends it now (unsend.rs).
+        if this.send_waiting_on_key(key, chord_held, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         let terminal_chord = match key.key.as_str() {

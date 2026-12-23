@@ -41,6 +41,17 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("unsendMessage")), ("kind", J::Str("chatAction"))]),
     },
+    // CDXC:SessionChat 2026-12-24 SEE-ALSO: the user's words on this key are in packages/gx-chat-core/src/composer/unsend.rs. The chat box answers it itself, like Unsend above.
+    HotkeyDefinition {
+        id: "sendWaitingNow",
+        title: "Send now, skip the wait",
+        description: "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.",
+        default_key: "cmd+enter",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("sendWaitingNow")), ("kind", J::Str("chatAction"))]),
+    },
     // CDXC:SessionChat 2026-12-13 DECISION: Issue #1606. Add to prompt and Send reply are independent shortcuts only in the focused inline Reply box. Keep the existing keys by default.
     HotkeyDefinition {
         id: "replyAddToPrompt",

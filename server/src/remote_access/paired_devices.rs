@@ -196,6 +196,7 @@ pub(crate) fn remove_paired_device_using(
     }
     drop(push_registrations);
     device_tokens.revoke_device(&device.id);
+    crate::remote_screen::forget_device(paths, &device.id);
     reload_device_api_tokens(db, device_tokens)?;
     let link_key = repository.remove_device_link_key(&device.id)?;
     let purpose_keys = repository.remove_device_purpose_keys(&device.id)?;

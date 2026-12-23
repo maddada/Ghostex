@@ -142,16 +142,35 @@ pub fn lock_enabled_switch(path: &Path, key: &str) -> io::Result<Option<(fs::Fil
         .object
         .and_then(|settings| settings.get(key).and_then(Value::as_bool))
         == Some(true);
-    Ok(enabled.then(|| (guard, switch_offs(path, key))))
+    if !enabled {
+        return Ok(None);
+    }
+    let offs = switch_offs_checked(path, key)?;
+    Ok(Some((guard, offs)))
+}
+
+/// How many times `key` was turned off through [`save`]; returns `Ok(0)` when the turn-off
+/// file does not exist yet and `Err` when reading or parsing it fails, so callers can tell a
+/// refused read apart from epoch `0`.
+pub fn switch_offs_checked(path: &Path, key: &str) -> io::Result<u64> {
+    let offs_path = sibling(path, ".offs");
+    let bytes = match retry_while_busy(|| fs::read(&offs_path)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let counts = parse_object(&bytes).ok_or_else(|| {
+        io::Error::new(
+            ErrorKind::InvalidData,
+            format!("{} is not a JSON object", file_name(&offs_path)),
+        )
+    })?;
+    Ok(counts.get(key).and_then(Value::as_u64).unwrap_or(0))
 }
 
 /// How many times `key` was turned off through [`save`]; 0 when never or when unreadable.
 pub fn switch_offs(path: &Path, key: &str) -> u64 {
-    fs::read(sibling(path, ".offs"))
-        .ok()
-        .and_then(|bytes| parse_object(&bytes))
-        .and_then(|counts| counts.get(key).and_then(Value::as_u64))
-        .unwrap_or(0)
+    switch_offs_checked(path, key).unwrap_or(0)
 }
 
 fn count_switch_offs(
@@ -402,6 +421,38 @@ mod switch_off_tests {
         assert_eq!(switch_offs(&path, key), 2);
         save(&path, br#"{"theme": "light"}"#).unwrap();
         assert_eq!(switch_offs(&path, key), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn switch_offs_checked_distinguishes_missing_from_unreadable() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir =
+            std::env::temp_dir().join(format!("ghostex-paths-offs-checked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("native-sidebar-settings.json");
+        let key = "remoteScreenEnabled";
+
+        // Missing .offs file -> Ok(0).
+        assert_eq!(switch_offs_checked(&path, key).unwrap(), 0);
+
+        save(&path, br#"{"remoteScreenEnabled": true}"#).unwrap();
+        save(&path, br#"{"remoteScreenEnabled": false}"#).unwrap();
+        save(&path, br#"{"remoteScreenEnabled": true}"#).unwrap();
+        assert_eq!(switch_offs_checked(&path, key).unwrap(), 1);
+
+        // Temporarily unreadable .offs file -> Err, never Ok(0).
+        let offs = sibling(&path, ".offs");
+        fs::set_permissions(&offs, fs::Permissions::from_mode(0o000)).unwrap();
+        let res = switch_offs_checked(&path, key);
+        let guard_res = lock_enabled_switch(&path, key);
+        fs::set_permissions(&offs, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(res.is_err());
+        assert!(guard_res.is_err());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

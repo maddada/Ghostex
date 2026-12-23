@@ -6,13 +6,15 @@
 //! `dictation-xai` (xAI picked, no key), `dictation-hex-stopped` (Hex installed but not running),
 //! `dictation-hex-nomodel` (Hex running with no model ready), `dictation-install` (Hex
 //! missing; Install Hex plays a stubbed installer, then Open Hex works), `dictation-install-confirm`,
-//! `-asking`, `-running`, `-failed` and `-nobrew` (each step of it), `voice-agent` (the Voice Agent page on xAI with its saved key),
+//! `-asking`, `-running` and `-failed` (each step of it), `voice-agent` (the Voice Agent page on xAI with its saved key),
 //! `voice-agent-openai` (with `{"voiceAgentProvider":"openai"}`: no OpenAI key yet, Codex signed in with ChatGPT, so Use my ChatGPT sign-in is offered).
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// The stubbed installer finished: Hex is installed, and not running until Open Hex.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// How often the running install was asked about.
+static READS: AtomicU32 = AtomicU32::new(0);
 /// Open Hex was pressed: Hex runs.
 static OPENED: AtomicBool = AtomicBool::new(false);
 
@@ -111,14 +113,7 @@ pub(super) fn script(state: &str, message: &Value) -> Vec<(u64, Value)> {
     }
     let step = |phase: &str| json!({ "type": "hexInstallState", "phase": phase });
     match message.get("type").and_then(Value::as_str) {
-        Some("hexInstallRun") => {
-            INSTALLED.store(true, Ordering::SeqCst);
-            vec![
-                (0, step("asking")),
-                (1200, step("installing")),
-                (4200, step("done")),
-            ]
-        }
+        Some("hexInstallRun") => vec![(0, step("asking")), (1200, step("approved"))],
         Some("hexOpen") => {
             OPENED.store(true, Ordering::SeqCst);
             Vec::new()
@@ -127,9 +122,30 @@ pub(super) fn script(state: &str, message: &Value) -> Vec<(u64, Value)> {
     }
 }
 
+/// The stubbed gxserver's install job: it runs for a few reads, then Hex is there (or, for
+/// `dictation-install-failed`, the install failed; `dictation-install-running` never ends).
+fn install_job(state: &str, params: &Value) -> Value {
+    if params["action"] == "start" {
+        READS.store(0, Ordering::SeqCst);
+        return json!({ "job": { "status": "running", "operation": "install" } });
+    }
+    if state == "dictation-install-failed" {
+        return json!({ "job": {
+            "status": "failed", "operation": "install",
+            "error": "The Hex download didn't finish. Check this computer's internet connection and try again.",
+        } });
+    }
+    if state == "dictation-install-running" || READS.fetch_add(1, Ordering::SeqCst) < 2 {
+        return json!({ "job": { "status": "running", "operation": "install" } });
+    }
+    INSTALLED.store(true, Ordering::SeqCst);
+    json!({ "job": { "status": "succeeded", "operation": "install" } })
+}
+
 /// The scripted daemon for these states; `None` for paths it does not know.
-pub(super) fn rpc(state: &str, path: &str, _params: &Value) -> Option<Result<Value, String>> {
+pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Option<Result<Value, String>> {
     Some(Ok(match path {
+        "/api/managedTools" if state.starts_with("dictation-install") => install_job(state, params),
         "/api/readDictateSettings" | "/api/setDictateSettings" | "/api/deleteOldSpeechModels" => {
             dictate_settings(state)
         }

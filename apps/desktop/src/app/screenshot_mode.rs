@@ -9,7 +9,14 @@
 //! Seeing a hidden value: "Turn Broadcast mode off. No hover or click reveal."
 //! The other answers sit with the code that carries them out: Sync in gx-core settings_sync/settings_keys.rs (`ALWAYS_SYNCED_KEYS`), Names in app/broadcast_known_values.rs, Agents and the switch in packages/settings-catalog/src/help/mod.rs, Telling agents in server/src/agents/broadcast_note.rs, Web views and Code tab in app/broadcast_cover.rs.
 //! Auto-on: "When Ghostex shares this computer's screen, and when the phone records or mirrors its screen. Not on OBS guesses." It never turns itself off when the user turned it on; when it turned itself on, it turns off when that sharing stops (`screenshotModeAuto` below).
-//! Still from 2026-11-20: off by default, in Settings > Accounts and the command palette (and `ghostex settings`), and clearly shown as on so it is not left on by mistake.
+//! Still from 2026-11-20: off by default, in Settings and the command palette (and `ghostex settings`), and clearly shown as on so it is not left on by mistake.
+//!
+//! CDXC:ScreenshotMode 2026-12-23 DECISION:
+//! User: "We need to move broadcast mode from being in the accounts to being somewhere else that fits it better because right now it's hidden within accounts, which doesn't make sense. Broadcast is about more than just the account details. It's about hiding different parts of the UI. I want a settings page for it under Interface in settings." Its switches (Broadcast mode, Turn on Broadcast mode automatically, Hide emails) are on Settings > Interface > Broadcast Mode (window/settings_modal/tabs/broadcast_mode.rs), which also says what is hidden and what still shows; Accounts > Privacy keeps one line that opens it. Supersedes the switch's place on Accounts (2026-11-20 and CDXC:Settings 2026-12-12). Keys, sync and who may change them are the same. When a surface starts or stops being hidden, update that page's lists.
+//!
+//! CDXC:ScreenshotMode 2026-12-23 DECISION:
+//! User, of the agent logo in the chat box: "in broadcast mode we should still show the account being used on the claude logo here in the chat box and in other places (these few letters aren't private fam)". An account's short mark (up to two letters or digits the user picked, else its slot number) stays on the agent logo while Broadcast mode is on, wherever that mark is drawn; emails and account names stay hidden. Supersedes the 2026-12-16 rule that the chat drew no mark. gx-chat-core `is_account_mark` keeps anything longer off screen. The sidebar's account tiles stay hidden whole: they show usage.
+//!
 //! SEE-ALSO: packages/gx-chat-core/src/screen_mask/ (the detector and masks), packages/gx-chat-core/src/event.rs (`ChatSettings::screenshot_mode`), packages/gx-core/src/settings_sync/settings_keys.rs (`ALWAYS_SYNCED_KEYS`), server/src/ghostex_cli/broadcast.rs (`ghostex broadcast`), apps/desktop/src/app/broadcast_known_values.rs (the private values registered for the mask), the phone's contract in its own repository (src/settingsSync/).
 
 use std::borrow::Cow;

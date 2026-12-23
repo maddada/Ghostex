@@ -234,9 +234,11 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::SendWaitingNow if action.param("appLeft") == Some(&Value::Bool(true)) => {
             crate::composer::unsend::send_uncopied(state, context)
         }
-        ActionKind::SendWaitingNow => {
-            crate::composer::unsend::send_now(state, context, string_param(action, "messageId"))
-        }
+        ActionKind::SendWaitingNow => crate::composer::unsend::send_now(
+            state,
+            context,
+            action.param("messageId").and_then(Value::as_str),
+        ),
         // A row of the queue strip that has not left yet: Edit is its Unsend.
         ActionKind::RemoveQueue
             if crate::composer::unsend::is_waiting_row(string_param(action, "promptId")) =>
@@ -268,7 +270,11 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::SendQueue
             if crate::composer::unsend::is_waiting_row(string_param(action, "promptId")) =>
         {
-            crate::composer::unsend::send_now(state, context, string_param(action, "promptId"))
+            crate::composer::unsend::send_now(
+                state,
+                context,
+                Some(string_param(action, "promptId")),
+            )
         }
         ActionKind::SendQueue => queue_rpc(
             state,

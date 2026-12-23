@@ -70,6 +70,18 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// Settings would cover the terminal that opens. Docs, which has the same slot, stays: the update
+    /// wasn't started from it, and closing it loses the page and search the user had open.
+    fn close_settings_over_terminal(&mut self, cx: &mut gpui::Context<Self>) {
+        let docs = self
+            .settings_window
+            .as_ref()
+            .is_some_and(|modal| modal.kind == GpuiAppModalKind::Docs);
+        if !docs {
+            self.remove_settings_window(cx);
+        }
+    }
+
     fn agent_update_password_command(
         &mut self,
         command: AgentUpdatePasswordCommand,
@@ -91,15 +103,14 @@ impl GhostexGpuiApp {
             }
             AgentUpdatePasswordCommand::OpenTerminal => {
                 self.release_native_app_modal_window(GpuiAppModalKind::AgentUpdatePassword, cx);
-                // Settings would cover the terminal.
-                self.remove_settings_window(cx);
+                self.close_settings_over_terminal(cx);
                 let command_id = format!("agentSystemUpdate:{}", agent_ids.join(","));
                 self.gx_store_open_shown_command_terminal_now(machine_id, command_id, None, cx);
                 self.open_next_agent_update_password_popup(cx);
             }
             AgentUpdatePasswordCommand::OpenSwitch(agent_id) => {
                 self.release_native_app_modal_window(GpuiAppModalKind::AgentUpdatePassword, cx);
-                self.remove_settings_window(cx);
+                self.close_settings_over_terminal(cx);
                 let command_id = format!("agentSwitchInstall:{agent_id}");
                 self.gx_store_open_shown_command_terminal_now(machine_id, command_id, None, cx);
                 self.open_next_agent_update_password_popup(cx);

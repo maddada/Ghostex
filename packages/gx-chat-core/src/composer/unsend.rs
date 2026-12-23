@@ -10,6 +10,13 @@
 //! by default. with button like 3 dots next to it to "disable undo""; and "even interrupt and send
 //! should have this undo thing please", so the agent is stopped only when the wait is over.
 //!
+//! CDXC:SessionChat 2026-12-24 DECISION:
+//! User: "clicking on the timer itself, like hovering on it, should show an up arrow, and if you
+//! click on it, it just sends", and "make the hotkey for it: Command-Enter. While the chat box is
+//! empty, I'm in the chat box. If I Command-Enter, then it sends it." So the key (Ctrl+Enter on
+//! Windows and Linux) sends everything that waits only from an empty, focused chat box; anywhere
+//! else it stays what it was.
+//!
 //! How it works:
 //! - The Send action carries `unsendMs` from a host that draws the countdown. A host that does not
 //!   (an older phone) sends at once as before, so nothing ever waits unseen.
@@ -596,9 +603,19 @@ fn give_back(state: &mut ChatState, message_id: &str, text: String) -> Vec<Effec
     }
 }
 
-/// Send now on a waiting message: it goes, and the ones typed before it go first.
-pub fn send_now(state: &mut ChatState, context: &ChatContext, message: &str) -> Vec<Effect> {
-    let Some(at) = position(state, message) else {
+/// Send now on a waiting message: it goes, and the ones typed before it go first. Without a name
+/// (the key in the chat box) everything that waits goes, in order. A message that was unsent or
+/// has left in the meantime is not here any more, so nothing is sent twice.
+pub fn send_now(
+    state: &mut ChatState,
+    context: &ChatContext,
+    message: Option<&str>,
+) -> Vec<Effect> {
+    let at = match message {
+        Some(message) => position(state, message),
+        None => state.composer.unsend.waiting.len().checked_sub(1),
+    };
+    let Some(at) = at else {
         return Vec::new();
     };
     let now = context.now_millis();
@@ -623,7 +640,7 @@ pub fn send_uncopied(state: &mut ChatState, context: &ChatContext) -> Vec<Effect
         )
     });
     match last.map(|at| shown_id(&state.composer.unsend.waiting[at])) {
-        Some(message) => send_now(state, context, &message),
+        Some(message) => send_now(state, context, Some(&message)),
         None => Vec::new(),
     }
 }

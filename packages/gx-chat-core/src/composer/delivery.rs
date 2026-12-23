@@ -396,6 +396,7 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
         send_request_id,
         interrupt: unsent.interrupt,
         draft_unsaved: false,
+        auto_compact: false,
         typed: (unsent.typed != unsent.text).then(|| unsent.typed.clone()),
         attaching: None,
         retry: None,

@@ -40,6 +40,7 @@ pub(crate) mod bot_projects;
 pub(crate) mod browser_agent_limits;
 pub(crate) mod browser_tab_lends;
 pub(crate) mod carry_on_compaction;
+pub(crate) mod chat_compactions;
 pub(crate) mod chat_import;
 pub(crate) mod chat_item_quotes;
 pub(crate) mod chat_message_numbers;
@@ -101,6 +102,7 @@ pub(crate) mod http_agent;
 pub mod http_client;
 pub mod identity;
 pub mod ids;
+pub(crate) mod inbox_list;
 /// The language files gxserver downloads for the app (CDXC:Languages 2026-12-03).
 pub(crate) mod languages;
 pub(crate) mod live_activity;

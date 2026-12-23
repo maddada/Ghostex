@@ -220,6 +220,7 @@ fn agent_denied_key(key: &str) -> bool {
         || VOICE_READ_OUT_SETTINGS.contains(&key)
         || key == ANTIGRAVITY_PRIVATE_PROFILE_SETTING
         || key == CHAT_STATUS_LINE_COMMAND_SETTING
+        || BROADCAST_USER_ONLY_SETTINGS.contains(&key)
     {
         return true;
     }
@@ -232,11 +233,12 @@ fn agent_denied_key(key: &str) -> bool {
 /// Tabs whose rows are account or pairing state, never plain preferences.
 const AGENT_DENIED_TABS: &[&str] = &["accounts", "remote"];
 
-/// Keys on a denied tab that agents may still write.
+/// Hide emails and Turn on Broadcast mode automatically: the Broadcast Mode page's switches only the
+/// user changes.
 ///
-/// CDXC:ScreenshotMode 2026-11-20 WHY: Screenshot mode sits on the Accounts page beside Hide emails, but it only hides things and gives no account or access away, and the user asked for it in `ghostex settings` too, so it is writable there although the rest of the Accounts page is not.
-/// CDXC:ScreenshotMode 2026-12-16 DECISION: OrcDev, when it grew into Broadcast mode: "As today: agents may turn it on and off" (keeps CDXC:Security 2026-11-10), so agents keep both directions here and through `ghostex broadcast on|off`. Its auto-on marker (`screenshotModeAuto`) is written only by Ghostex itself and is not listed.
-const AGENT_ALLOWED_ON_DENIED_TABS: &[&str] = &["screenshotMode"];
+/// CDXC:ScreenshotMode 2026-12-23 WHY: they were user-only because they sat on the Accounts page (`AGENT_DENIED_TABS`). They moved to a page of their own, and who may change a setting must not change with where it is shown, so they are named here.
+/// CDXC:ScreenshotMode 2026-12-16 DECISION: OrcDev, when Screenshot mode grew into Broadcast mode: "As today: agents may turn it on and off" (keeps CDXC:Security 2026-11-10), so agents keep both directions of the switch itself (`screenshotMode`) here and through `ghostex broadcast on|off`. Its auto-on marker (`screenshotModeAuto`) is written only by Ghostex itself and is not listed.
+pub const BROADCAST_USER_ONLY_SETTINGS: [&str; 2] = ["hideAccountEmails", "broadcastAutoOn"];
 
 /*
 CDXC:Security 2026-11-10 DECISION:
@@ -365,10 +367,8 @@ fn catalog_entry(row: &SettingRow, location: &Location) -> CatalogEntry {
         value_type,
         ValueType::Boolean | ValueType::Number | ValueType::String | ValueType::Enum
     );
-    let agent_writable = primitive
-        && (!AGENT_DENIED_TABS.contains(&location.tab.0)
-            || AGENT_ALLOWED_ON_DENIED_TABS.contains(&row.key))
-        && !agent_denied_key(row.key);
+    let agent_writable =
+        primitive && !AGENT_DENIED_TABS.contains(&location.tab.0) && !agent_denied_key(row.key);
     CatalogEntry {
         key: row.key.to_string(),
         title: row.title.clone(),

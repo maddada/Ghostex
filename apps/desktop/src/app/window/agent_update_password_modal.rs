@@ -353,6 +353,13 @@ impl GpuiAgentUpdatePasswordModalWindow {
                 false
             }
             "succeeded" => {
+                // The update is planned again when it starts, so a newer version than the offered
+                // one can be installed. A gxserver that doesn't say keeps the offered one.
+                for agent in &mut self.offer.agents {
+                    if let Some(version) = answer["versions"][&agent.id].as_str() {
+                        agent.to = version.to_string();
+                    }
+                }
                 self.end(Step::Done(message), window, cx);
                 true
             }

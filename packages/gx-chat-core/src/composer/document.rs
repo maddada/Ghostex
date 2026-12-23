@@ -238,6 +238,7 @@ pub fn queue(state: &ChatState) -> Queue {
             // A startup send is drawn in the transcript with its own delivery status, not above the
             // composer, and a row an accepted send already echoes would be drawn twice.
             prompt.get("startupSend") != Some(&Value::Bool(true))
+                && prompt.get("compactReason").is_none_or(Value::is_null)
                 && crate::transcript::page_answers::answers_page_ids(
                     prompt
                         .get("text")
