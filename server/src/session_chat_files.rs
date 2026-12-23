@@ -887,6 +887,23 @@ pub(crate) fn handle_read_session_chat_image_http(
     }
     let metadata = match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => metadata,
+        // Only a file that is not there may be called missing: the chat then says it was moved or
+        // deleted. One this account may not look at is there, and says it could not be read.
+        Err(error)
+            if !matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "internalError",
+                    message: "Could not read the image file.".to_string(),
+                },
+            );
+        }
         _ => {
             return domain_error_response(
                 endpoint_path,
