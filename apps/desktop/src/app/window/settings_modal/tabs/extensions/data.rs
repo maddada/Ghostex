@@ -787,7 +787,7 @@ pub(crate) fn is_version_newer(candidate: &str, current: &str) -> bool {
 
 /// `permissionLabel`.
 pub(crate) fn permission_label(permission: &str) -> String {
-    match permission {
+    let label = match permission {
         "cli" => "Ghostex CLI",
         "clipboard" => "Clipboard",
         "exec" => "System commands",
@@ -802,14 +802,19 @@ pub(crate) fn permission_label(permission: &str) -> String {
         "coordinators.message" => "Send to a coordinator on click",
         "agents.note" => "Tell new agent sessions about it",
         "views.open" => "Open its view in the side panel",
+        // The refusals name these four (server/src/extensions/script/refusals.rs).
+        "composer.read" => "Read your draft",
+        "composer.write" => "Change your draft",
+        "ai.quick" => "Ask your Background model",
+        "chat.read" => "Read your chats",
         other => other,
-    }
-    .to_string()
+    };
+    ghostex_i18n::tr(label).to_string()
 }
 
 /// `PERMISSION_DESCRIPTIONS` of the install consent.
 pub(crate) fn permission_description(permission: &str) -> &'static str {
-    match permission {
+    let description = match permission {
         "cli" => "Control Ghostex through its command-line interface.",
         "clipboard" => "Read from or write to your clipboard.",
         "exec" => "Run system commands on this machine.",
@@ -832,8 +837,13 @@ pub(crate) fn permission_description(permission: &str) -> &'static str {
         "views.open" => {
             "Open its own view in a project's side panel. You get an Open button first unless you let agents open pages without asking."
         }
+        "composer.read" => "See the message you are writing when you use it in a chat.",
+        "composer.write" => "Change the message you are writing when you use it in a chat.",
+        "ai.quick" => "Send a prompt to your Background model and read its answer.",
+        "chat.read" => "Read a chat's title and last reply, and know when a reply is done.",
         _ => "",
-    }
+    };
+    ghostex_i18n::tr(description)
 }
 
 // ---- preferences ---------------------------------------------------------------------------

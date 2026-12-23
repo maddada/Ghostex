@@ -2,7 +2,7 @@
 //! spinner and card a page window shows while its page has not arrived after a few seconds, on the window's
 //! dark page colour under its band. Run it with `GHOSTEX_NATIVE_MODAL_DEMO=page-window-busy`
 //! (`GHOSTEX_NATIVE_MODAL_DEMO_STATE=remote` for a page on another computer).
-use super::page_band_geometry::TOP_BAND_HEIGHT;
+use super::page_band_geometry::PAGE_BAND_HEIGHT;
 use super::page_window_busy_card::{BusyInk, busy_card};
 use gpui::{
     App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window,
@@ -26,7 +26,7 @@ impl Render for PageWindowBusyDemo {
             .flex()
             .flex_col()
             .bg(rgb(0x1d1b1e))
-            .child(div().h(px(TOP_BAND_HEIGHT)).flex_shrink_0())
+            .child(div().h(px(PAGE_BAND_HEIGHT)).flex_shrink_0())
             .child(
                 div()
                     .flex_1()

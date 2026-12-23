@@ -176,6 +176,8 @@ pub(crate) fn handle_publish_visual_page_http(
     }
     if !outcome.assigned_tags.is_empty() {
         payload["assignedTags"] = json!(outcome.assigned_tags);
+        // Every tag the page asks now, the author's own included, for the block `show` prints.
+        payload["questionTags"] = json!(outcome.question_tags);
     }
     if !outcome.retired.is_empty() {
         payload["retired"] = Value::Array(outcome.retired);
@@ -210,6 +212,7 @@ pub(crate) struct PublishOutcome {
     pub(crate) coordinator_ref: Option<String>,
     pub(crate) lead_ref: Option<String>,
     pub(crate) assigned_tags: Vec<String>,
+    pub(crate) question_tags: Vec<String>,
     pub(crate) retired: Vec<Value>,
     pub(crate) retire_not_found: Vec<Value>,
     pub(crate) retire_forbidden: Vec<Value>,
@@ -645,6 +648,7 @@ fn publish_page_detailed(
         coordinator_ref,
         lead_ref,
         assigned_tags,
+        question_tags: tags,
         retired,
         retire_not_found,
         retire_forbidden,
@@ -653,7 +657,9 @@ fn publish_page_detailed(
 
 /// Replaces placeholder tags (`tag="auto"`, `tag="Q?"`, `tag=""`) on `<gx-question>` elements and,
 /// when `retag_collisions` is true (parallel worker threads), any tag already taken in `owner`,
-/// with atomically reserved `Q<n>` tags from `session_needs_you::reserve_tag`.
+/// with atomically reserved `Q<n>` tags from `session_needs_you::reserve_tag`. A question written
+/// without a tag gets one too on a worker's page and on a v2 coordinator's own, so both wait, are
+/// named and are answered alike.
 fn rewrite_question_tags_if_needed(
     state: &AppState,
     owner: &(String, String),
@@ -678,7 +684,8 @@ fn rewrite_question_tags_if_needed(
         || html.contains("tag=\"Q?\"")
         || html.contains("tag='Q?'")
         || html.contains("tag=\"\"");
-    let has_missing_tag = retag_collisions && has_question_without_tag(html);
+    let has_missing_tag = has_question_without_tag(html)
+        && (retag_collisions || crate::coordinators::is_coordinator_v2(&db, owner));
     if !has_placeholder && !has_collision && !has_missing_tag {
         return (html.to_string(), Vec::new());
     }
@@ -691,7 +698,15 @@ fn rewrite_question_tags_if_needed(
         .unwrap_or(0);
     let mut floor = crate::session_chat_open_questions::highest_question_tag(&owner.0, &owner.1)
         .max(ask_max)
-        .max(crate::session_needs_you::highest_tag(&db, owner));
+        .max(crate::session_needs_you::highest_tag(&db, owner))
+        // The tags the author wrote on this page, so a question without one never gets the same.
+        .max(
+            existing
+                .iter()
+                .filter_map(|tag| tag.trim().strip_prefix(['Q', 'q'])?.parse::<u64>().ok())
+                .max()
+                .unwrap_or(0),
+        );
     let mut out = String::with_capacity(html.len() + 32);
     let mut cursor = 0;
     let mut remapped: Vec<(String, String)> = Vec::new();
@@ -736,7 +751,7 @@ fn rewrite_question_tags_if_needed(
                     assigned.push(new_tag);
                 }
             }
-        } else if retag_collisions {
+        } else if has_missing_tag {
             if let Ok(num) = crate::session_needs_you::reserve_tag(&db, owner, floor) {
                 floor = floor.max(num);
                 let new_tag = format!("Q{num}");
@@ -923,6 +938,9 @@ pub(crate) struct PublishedPageSummary {
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) tags: Vec<String>,
+    /// The page asks, but none of its questions carries a tag (`tags` is empty). Never set by
+    /// [`published_page_metadata`], which does not read the page.
+    pub(crate) untagged_questions: bool,
     pub(crate) awaits_seen: bool,
     pub(crate) requested: bool,
     pub(crate) created_ms: Option<i64>,
@@ -995,6 +1013,20 @@ fn read_published_page_summary_with_mode(
         }
         TagsReadMode::Skip => Vec::new(),
     };
+    let awaits_seen = record.get("awaitsSeen") == Some(&Value::Bool(true));
+    // Only a page with no tags that is not marked as asking nothing needs its questions read.
+    let untagged_questions =
+        if tags.is_empty() && !awaits_seen && !matches!(tags_mode, TagsReadMode::Skip) {
+            match super::questions::stored_page_asks(gxserver_state_dir, id) {
+                Some(asks) => asks,
+                None if matches!(tags_mode, TagsReadMode::Checked) => {
+                    return PublishedPageSummaryRead::ReadFailed
+                }
+                None => false,
+            }
+        } else {
+            false
+        };
     let title = record
         .get("title")
         .and_then(Value::as_str)
@@ -1025,7 +1057,8 @@ fn read_published_page_summary_with_mode(
         id: id.to_string(),
         title,
         tags,
-        awaits_seen: record.get("awaitsSeen") == Some(&Value::Bool(true)),
+        untagged_questions,
+        awaits_seen,
         requested: record.get("requested") == Some(&Value::Bool(true)),
         created_ms,
         imported_ms,

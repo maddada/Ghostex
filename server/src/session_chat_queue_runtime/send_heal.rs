@@ -1250,6 +1250,11 @@ fn hold_as_startup_send(
         code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
         message: held_message.to_string(),
     };
+    // A carry-on is tried again by its own recovery. Left in the queue it would go out even after
+    // Stop ended that recovery.
+    if matches!(source, SessionChatMessageSource::AccountSwitch(_)) {
+        return Err(restarting());
+    }
     if source == SessionChatMessageSource::Composer
         || crate::session_chat_queue::hold_sending_prompt_for_restart(
             &state.paths,

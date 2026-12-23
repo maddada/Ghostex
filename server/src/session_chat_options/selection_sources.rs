@@ -936,6 +936,68 @@ pub(crate) fn claude_session_transcript_path(
     .3
 }
 
+/// Until Claude measures its context again (after a start or a resume), the size its transcript last
+/// had (acp/claude_last_size.rs), on the layer that names the window.
+fn with_claude_last_size(
+    transcript: Option<SessionChatDetectedSelection>,
+    statusline: Option<SessionChatDetectedSelection>,
+    session_id: Option<&str>,
+    session_path: Option<&str>,
+) -> (
+    Option<SessionChatDetectedSelection>,
+    Option<SessionChatDetectedSelection>,
+) {
+    let reported = statusline
+        .as_ref()
+        .and_then(|layer| layer.context_usage.as_ref());
+    if reported.is_some_and(|usage| usage.used_tokens.is_some()) {
+        return (transcript, statusline);
+    }
+    let window = reported.and_then(|usage| usage.window_size);
+    let model = [&statusline, &transcript]
+        .into_iter()
+        .flatten()
+        .find_map(|layer| layer.model.as_ref())
+        .map(|model| model.value.clone());
+    let Some(usage) = claude_last_context_usage(session_id, session_path, model.as_deref(), window)
+    else {
+        return (transcript, statusline);
+    };
+    let put = |layer: Option<SessionChatDetectedSelection>| {
+        let mut layer = layer.unwrap_or_default();
+        layer.context_usage = Some(usage);
+        Some(layer)
+    };
+    if statusline.is_some() {
+        (transcript, put(statusline))
+    } else {
+        (put(transcript), None)
+    }
+}
+
+/// The context a Claude chat had at its last reply, by its transcript's path or its own session id.
+pub(super) fn claude_last_context_usage(
+    session_id: Option<&str>,
+    session_path: Option<&str>,
+    model: Option<&str>,
+    window: Option<u64>,
+) -> Option<SessionChatContextUsage> {
+    let transcript = crate::session_chat_paths::resolve_session_chat_transcript_path(
+        crate::session_chat::SessionChatTranscriptAgent::Claude,
+        session_id,
+        session_path,
+    )?;
+    let used = crate::acp::claude_last_size::last_size(&transcript)?;
+    let window = window.or_else(|| crate::acp::claude_last_size::window_for(used, model));
+    Some(SessionChatContextUsage {
+        used_percentage: window
+            .filter(|window| *window > 0)
+            .map(|window| ((used as f64 / window as f64) * 100.0).round().min(100.0) as u32),
+        used_tokens: Some(used),
+        window_size: window,
+    })
+}
+
 #[allow(clippy::type_complexity)]
 pub(super) fn read_session_chat_stored_selections(
     repository: &DomainRepository<'_>,
@@ -1019,6 +1081,16 @@ pub(super) fn read_session_chat_stored_selections(
             )
         }
         _ => None,
+    };
+    let (transcript, statusline) = if agent == Some(SessionChatOptionAgent::Claude) {
+        with_claude_last_size(
+            transcript,
+            statusline,
+            claude_session_id.as_deref(),
+            claude_session_path.as_deref(),
+        )
+    } else {
+        (transcript, statusline)
     };
     (
         transcript,

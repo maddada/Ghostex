@@ -64,7 +64,8 @@ fn page_id_param(body: &Value) -> Result<String, DomainStateError> {
 /// has no answer yet (`questions_left_in`; added 2026-11-11, so an older gxserver leaves it out);
 /// `questionsAnswered` and `questionsTotal` how many of its questions the reader's draft answers
 /// and how many it asks (`page_question_counts`, null for a page with no questions; added
-/// 2026-11-11 for the dock's page rows); `projectId` and `sessionId` the session that published
+/// 2026-11-11 for the dock's page rows); `questionsSent` how many of them the reader sent on their
+/// own while the page stays open (cards.rs; added 2026-12-23); `projectId` and `sessionId` the session that published
 /// it, null for none (added 2026-11-13 for the page window's Snooze); `starred` whether the page
 /// or a version of its file is starred in that session's chat, null without one (added 2026-11-16);
 /// `createdAtMs` when it was published, in milliseconds since the epoch, null when its record has no
@@ -157,6 +158,7 @@ pub(crate) fn handle_read_http(
         "answered": answered,
         "questionsAnswered": counts.map(|(answered, _)| answered),
         "questionsTotal": counts.map(|(_, total)| total),
+        "questionsSent": record.as_deref().filter(|_| !answered).map_or(0, super::cards::sent_count),
         "projectId": project_id,
         "sessionId": session_id,
         "starred": starred,

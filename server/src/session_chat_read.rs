@@ -564,6 +564,7 @@ pub(crate) async fn handle_read_session_chat_http(
                         &project_id,
                         &session_id,
                     );
+                    crate::chat_compactions::annotate_result(page, &project_id, &session_id);
                     crate::chat_message_numbers::annotate_result_async(
                         page,
                         &project_id,
@@ -828,6 +829,12 @@ pub(crate) async fn handle_read_session_chat_http(
                 settings.as_ref()
             ))
         ),
+    );
+    // Which automatic compactions are on, so a compaction's row can turn its own off
+    // (chat_compactions.rs).
+    result.insert(
+        "automaticCompactions".to_string(),
+        json!(crate::chat_compactions::switches(Some(settings.as_ref()))),
     );
     // What a phone from before Automatic (2026-12-22) asks at.
     let compact_above = crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(
@@ -1495,6 +1502,7 @@ pub(crate) async fn handle_read_session_chat_http(
         }
     }
     crate::session_chat_mention_paths::annotate_result(&mut result, &project_id, &session_id);
+    crate::chat_compactions::annotate_result(&mut result, &project_id, &session_id);
     crate::chat_message_numbers::annotate_result_async(&mut result, &project_id, &session_id).await;
     routed_json(
         Some(endpoint_path),

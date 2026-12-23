@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use ghostex_gx_chat_core::protocol::{ChatMessage, ChatRole};
 use ghostex_gx_chat_core::transcript::noise::{is_hidden_message, may_suppress_turn};
@@ -421,10 +422,10 @@ struct Turn {
     /// Counts the runs of the chat's tool fold as they close, newest first.
     run_number: usize,
     /// The results whose call has not been read yet, by call id, with the run each is in.
-    unanswered: HashMap<String, (usize, SessionChatMessage)>,
+    unanswered: HashMap<String, (usize, Arc<SessionChatMessage>)>,
     /// The results whose call turned out to be in an older run (`place_late_results`): the call's
     /// id and the row.
-    late: Vec<(String, SessionChatMessage)>,
+    late: Vec<(String, Arc<SessionChatMessage>)>,
 }
 
 impl Turn {
@@ -829,13 +830,16 @@ impl Turn {
     /// Pairs the results read so far with the calls in `message`. A result in its call's own run
     /// is in view with it or not at all; one in a newer run is late.
     fn note_late_results(&mut self, message: &SessionChatMessage) {
+        // One copy of the row, whatever number of results it holds.
+        let mut shared: Option<Arc<SessionChatMessage>> = None;
         for block in message.blocks.iter().rev() {
             match block {
                 SessionChatBlock::ToolResult {
                     call_id: Some(id), ..
                 } => {
+                    let row = shared.get_or_insert_with(|| Arc::new(message.clone()));
                     self.unanswered
-                        .insert(id.clone(), (self.run_number, message.clone()));
+                        .insert(id.clone(), (self.run_number, Arc::clone(row)));
                 }
                 SessionChatBlock::ToolCall {
                     call_id: Some(id), ..
@@ -883,13 +887,14 @@ impl Turn {
             });
             self.deferred += before - self.kept.len();
         }
-        for (_, mut row) in late {
+        for (_, row) in late {
             let Some(offset) = row.byte_offset else {
                 continue;
             };
             if self.kept.iter().any(|kept| kept.id == row.id) {
                 continue;
             }
+            let mut row = Arc::unwrap_or_clone(row);
             let whole = row.blocks.len();
             row.blocks.retain(|block| {
                 matches!(block, SessionChatBlock::ToolResult { call_id: Some(id), .. }

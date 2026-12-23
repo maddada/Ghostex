@@ -178,6 +178,7 @@ type NamesRead = (
     u64,
     Option<serde_json::Value>,
     Option<serde_json::Value>,
+    u64,
     LearnedNames,
 );
 
@@ -1059,6 +1060,7 @@ impl SettledPrefix {
             scope.session_directory_revision,
             scope.agent_fleet.cloned(),
             scope.agent_message_deliveries.cloned(),
+            scope.sent_texts_revision,
             tail_learned.clone(),
         );
         if rebuilt_names || self.checked_names.as_ref() != Some(&read) {
@@ -1066,7 +1068,7 @@ impl SettledPrefix {
             let check = NameCheck::new(
                 scope.agent_fleet,
                 &layers,
-                scope.agent_message_deliveries,
+                scope.sent_facts(),
                 scope.session_directory,
             );
             let stale: Vec<usize> = self
@@ -1101,12 +1103,7 @@ impl SettledPrefix {
             .any(|built| built.chunk.used != self.chunks[built.index].used);
         let recipients = RecipientDirectory::new(scope.agent_fleet, scope.session_directory);
         for mut built in fresh {
-            built.chunk.lookups = recipients.resolve(
-                &mut built.items,
-                scope.agent_message_deliveries,
-                &layers,
-                true,
-            );
+            built.chunk.lookups = recipients.resolve(&mut built.items, scope.sent_facts(), &layers);
             built.chunk.items = Arc::new(built.items);
             self.chunks[built.index] = built.chunk;
         }
@@ -1337,6 +1334,8 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         question_tags,
         askers,
         agent_message_deliveries: state.session.agent_message_deliveries.as_ref(),
+        sent_texts: Some(&view.sent_texts.found),
+        sent_texts_revision: view.sent_texts.revision,
         backfilled: &view.backfilled,
         question_forms: std::cell::OnceCell::from(scans.marked_forms()),
         tool_cards: view.effective_tool_cards(),

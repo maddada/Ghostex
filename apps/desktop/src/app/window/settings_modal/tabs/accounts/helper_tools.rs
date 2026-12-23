@@ -40,9 +40,26 @@ pub(crate) struct HelperToolsState {
     pub(crate) confirm_uninstall: Option<String>,
     /// The provider whose ⋯ menu is open.
     pub(crate) menu: Option<String>,
+    /// Goes up each time the page shows another computer: an answer to a question asked before
+    /// that is the last computer's, and is dropped.
+    pub(super) computer_epoch: u64,
+    /// The shown computer stopped answering, so its helpers are read again once it is back.
+    pub(crate) missed: bool,
 }
 
 impl AccountsTab {
+    /// The page shows another computer: the last one's helpers, menus and running poll go, and an
+    /// open page reads the new computer's (a page just opening reads them in `sync_active`).
+    pub(super) fn reset_helper_tools(&mut self, cx: &mut Context<Self>) {
+        self.helpers = HelperToolsState {
+            computer_epoch: self.helpers.computer_epoch + 1,
+            ..Default::default()
+        };
+        if self.was_active {
+            self.load_helper_tools(false, false, cx);
+        }
+    }
+
     fn helper_toast(&self, level: &str, title: &str, description: &str, cx: &mut gpui::App) {
         self.store
             .update(cx, |store, cx| store.toast(level, title, description, cx));
@@ -161,7 +178,32 @@ impl AccountsTab {
         self.load_helper_tools_then(fresh, announce, None, cx);
     }
 
-    fn load_helper_tools_then(
+    /// Whether this computer's helpers were read before. Such a read's news (an install that ended)
+    /// happened while the page watched, so it is announced and Install & sign in goes on; a first
+    /// read's finished jobs are old.
+    pub(super) fn helpers_were_read(&self) -> bool {
+        !self.helpers.tools.is_empty()
+    }
+
+    /// The shown computer answers again: its helpers may have changed, or were never read. A read
+    /// that fails is tried again on the next answer.
+    pub(super) fn reload_missed_helpers(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.helpers.missed) {
+            return;
+        }
+        self.load_helper_tools_then(
+            false,
+            self.helpers_were_read(),
+            Some(Box::new(|page, tools, _cx| {
+                page.helpers.missed |= tools.is_err();
+            })),
+            cx,
+        );
+    }
+
+    /// [`Self::load_helper_tools`], then `then` with the answer. Neither happens when the page has
+    /// moved to another computer meanwhile.
+    pub(super) fn load_helper_tools_then(
         &mut self,
         fresh: bool,
         announce: bool,
@@ -171,11 +213,15 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) {
         let this = cx.weak_entity();
+        let epoch = self.helpers.computer_epoch;
         super::client::AccountsClient::call(
             &self.client.clone(),
             json!({ "operation": "helperStatus", "fresh": fresh }),
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    if page.helpers.computer_epoch != epoch {
+                        return;
+                    }
                     let tools = result.map(|state| parse_tools(&state));
                     if let Ok(tools) = &tools
                         && !tools.is_empty()
@@ -262,29 +308,35 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) {
         let this = cx.weak_entity();
+        let epoch = self.helpers.computer_epoch;
         super::client::AccountsClient::call(
             &self.client.clone(),
             json!({ "operation": "helperAction", "provider": provider, "action": action }),
             move |result, cx| {
-                let _ = this.update(cx, |page, cx| match result {
-                    Ok(state) => {
-                        let tools = parse_tools(&state);
-                        if !tools.is_empty() {
-                            page.apply_helper_tools(tools, true, cx);
-                        }
+                let _ = this.update(cx, |page, cx| {
+                    if page.helpers.computer_epoch != epoch {
+                        return;
                     }
-                    Err(error) => {
-                        let (_, _, failed) = action_words(action);
-                        page.helper_toast(
-                            "error",
-                            &format!("{} {failed}", helper_label(&provider)),
-                            if error.is_empty() {
-                                "The command could not start."
-                            } else {
-                                &error
-                            },
-                            cx,
-                        );
+                    match result {
+                        Ok(state) => {
+                            let tools = parse_tools(&state);
+                            if !tools.is_empty() {
+                                page.apply_helper_tools(tools, true, cx);
+                            }
+                        }
+                        Err(error) => {
+                            let (_, _, failed) = action_words(action);
+                            page.helper_toast(
+                                "error",
+                                &format!("{} {failed}", helper_label(&provider)),
+                                if error.is_empty() {
+                                    "The command could not start."
+                                } else {
+                                    &error
+                                },
+                                cx,
+                            );
+                        }
                     }
                 });
             },

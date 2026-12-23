@@ -115,6 +115,11 @@ pub(crate) enum FinishedTurnReply {
 /// system rows after it now says so (`AlreadyReported`), and no report is sent for it; a turn that
 /// did run since (a prompt, a tool row or any assistant row newer than the report) and left no
 /// reply is still reported as unreadable.
+///
+/// CDXC:Coordinators 2026-12-23 WHY:
+/// A compaction is not a turn either. Ghostex compacts an idle thread by sending it `/compact`, and
+/// Claude records the command and its "Compacted" output as user rows, so each idle compaction told
+/// the coordinator "finished its turn, but its final message could not be read".
 pub(crate) fn finished_turn_reply(session: &Value, reported_ms: Option<i64>) -> FinishedTurnReply {
     let Some(messages) = tail_messages(session) else {
         return FinishedTurnReply::Unreadable;
@@ -131,6 +136,7 @@ pub(crate) fn finished_turn_reply(session: &Value, reported_ms: Option<i64>) -> 
             let nothing_since = messages[position + 1..].iter().all(|message| {
                 message.role == SessionChatRole::System
                     || message.timestamp.is_some_and(|at| at <= reported)
+                    || is_compaction_row(message)
             });
             if nothing_since {
                 FinishedTurnReply::AlreadyReported
@@ -140,6 +146,14 @@ pub(crate) fn finished_turn_reply(session: &Value, reported_ms: Option<i64>) -> 
         }
         _ => FinishedTurnReply::New(reply_text(reply, " ")),
     }
+}
+
+/// The `/compact` that shortened the chat, or what it printed.
+fn is_compaction_row(message: &crate::session_chat::SessionChatMessage) -> bool {
+    message.role == SessionChatRole::User
+        && ghostex_gx_chat_core::transcript::noise::is_compaction_user_text(&reply_text(
+            message, " ",
+        ))
 }
 
 /// Transcript rows read back for turns that ended since the last report: a turn's tool rows count,

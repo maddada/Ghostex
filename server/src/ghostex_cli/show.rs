@@ -302,17 +302,21 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let assigned_tags: Option<Vec<String>> = result
-        .get("assignedTags")
-        .and_then(Value::as_array)
-        .filter(|arr| !arr.is_empty())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        });
-    let effective_tags = assigned_tags.as_deref().or(question_tags.as_deref());
+    let tag_list = |key: &str| -> Option<Vec<String>> {
+        result
+            .get(key)
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+    };
+    let assigned_tags = tag_list("assignedTags");
+    let page_tags = tag_list("questionTags").or_else(|| assigned_tags.clone());
+    let effective_tags = page_tags.as_deref().or(question_tags.as_deref());
     let block = visual_page_block(
         title,
         &url,
