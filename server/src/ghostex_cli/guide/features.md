@@ -3051,11 +3051,14 @@ half (or hold either half) for the details.
 Claude panels such as `/status` and `/usage` show as clickable tabs, tables and
 usage meters instead of terminal text.
 Claude Code's permission mode (Full permissions, Auto, Manual, Accept edits or
-Plan) is the Mode button beside the model pill. Full permissions means the agent
+Plan) is under Mode in the model list: click the model in the chat box and the Mode
+row under the models shows the current one; click it, or move down to it with the arrow keys and press Enter, to change it. On the
+phone, Mode is the first row of the same list. The chat box itself shows no mode, and the
+row follows a mode the agent changes on its own. Full permissions means the agent
 won't ask for permission before edits or commands (at your own risk). Claude can
 also put itself into Plan mode on its own, for example when a message asks it to
 plan something; Ghostex then switches the session straight back to the mode you
-had, so only you change it. Plan mode you pick yourself (the Mode button, `/plan`,
+had, so only you change it. Plan mode you pick yourself (the Mode list, `/plan`,
 or Shift+Tab in the terminal) stays on. When Claude proposes a plan, the plan stays in the
 chat as a one-line Plan card: click it to read the whole plan, or use its Copy
 and Save to Markdown buttons to keep it. While Claude waits for your answer, the
@@ -3066,17 +3069,17 @@ without it, the Mode menu greys Full permissions out and shows a Restart in Full
 permissions when idle switch under it: turn it on and Ghostex restarts Claude in
 Full permissions as soon as it has finished what it is doing (at once if it is
 idle), on the same conversation, and that chat keeps starting in Full permissions
-from then on. While it waits, the Mode button says "Full permissions when idle";
+from then on. While it waits, the Mode row says "Full permissions when idle";
 turn the switch off to cancel. Only that chat changes, and only you can turn it
 on (agents can't). From the CLI:
 `ghostex select-session-chat-model <session> --mode bypass|auto|manual|accept-edits|plan --defer`.
 The switch also works on a coordinator: its threads run on their own, so it
 restarts between turns. When Claude is idle but its own background tasks
-(shells or monitors) hold the restart, the Mode button says how many ("Full
+(shells or monitors) hold the restart, the Mode row says how many ("Full
 permissions when idle · 2 background tasks running") and a Restart now row under the switch
 restarts at once, ending those tasks. A restart that can't happen says why in the
 switch's line ("Didn't restart: …").
-Codex chats have a Mode button too, for what Codex is allowed to do: Ask for
+Codex chats have Mode in the model list too, for what Codex is allowed to do: Ask for
 approval (it asks before editing outside the project or using the
 internet), Approve for me (an automatic reviewer approves safe actions and only
 unsafe ones come to you), Full permissions (the agent won't ask for permission
@@ -3166,8 +3169,8 @@ its screen, and when its window is too small to show where the request
 starts or to show its choices clearly. Autopilot never answers an
 approval Antigravity shows on its own screen (a chat that is not Native): it
 leaves every one for you.
-The mode button next to the model pill switches Antigravity between Default, Accept edits, Auto (edits and safe
-commands run without asking) and Plan, and the button always shows the mode
+Mode in the model list switches Antigravity between Default, Accept edits, Auto (edits and safe
+commands run without asking) and Plan, and the row always shows the mode
 Antigravity is really in. The context meter shows how many tokens Antigravity's
 latest step filled; Antigravity does not report its window size, so the meter
 shows no percentage. When Antigravity hits a usage quota or rate limit, its chat
@@ -3244,7 +3247,7 @@ its hooks in Settings > Agents to fix both. The model pill shows the model and
 reasoning effort Command Code is running; its menu lists the models of your
 Command Code plan and the efforts the chosen model offers, and a pick types
 `/model` and `/effort` into the session (Command Code saves them as its defaults
-too). The mode button switches between Default, Accept edits, Plan and Bypass;
+too). Mode in the model list switches between Default, Accept edits, Plan and Bypass;
 Don't-ask can only be chosen when Command Code starts. Only you, from Ghostex on
 your computer or phone, can pick Accept edits or Bypass or send `/mode` in the
 chat; an agent can pick Default or Plan. Its questions, plan reviews, permission
@@ -3257,7 +3260,7 @@ from the card, and No stops the turn so you can tell Copilot what to do instead.
 Its `ask_user` questions appear as a question card: pick an option or write your
 own answer. While Copilot waits on either, the sidebar shows the session needs
 you, and a finished turn shows done. Stop really ends the turn, including a
-shell command it is running. The mode button switches Copilot between
+shell command it is running. Mode in the model list switches Copilot between
 Interactive, Plan and Autopilot; the model pill shows the model Copilot reports
 (Auto and the model it routed to), and the model is changed in the CLI with
 `/model`, since which models you can pick depends on your Copilot plan. The `/`
@@ -3270,7 +3273,7 @@ permissions), the request appears as a card naming the
 command, with Grok's own choices: Yes, proceed (Cmd+Enter), always approve, No
 (Esc) and never allow. Its questions appear as a question card: pick one or more
 options or write your own answer. Stop and Interrupt & Send really end the
-running turn, including a shell command. The mode button switches Grok between
+running turn, including a shell command. Mode in the model list switches Grok between
 Default, Plan, Auto review and Full permissions, the context meter shows how full
 Grok's context window is, and Fork starts a copy of the conversation in a new
 session. Picking a model in the chat also makes it Grok's default for new
@@ -3312,12 +3315,11 @@ open an Empryo panel (`/router`, `/models`, `/settings` and the like) show a car
 while the panel is open, with Close panel and Terminal View; a message sent from
 the chat closes the panel first. The Ghostex phone app opens Empryo sessions in
 chat too, with the same cards, and offers Fork and Make Coordinator on them.
-The chat box is one row while your message fits on a line: the model, your
-text, the round ••• (More actions) and microphone buttons, and Send. In a
-Terminal-based chat the Terminal View button sits between ••• and the
-microphone, unless your settings keep it in •••. A longer message moves the
-buttons to a row of their own under the text, and the box grows with it up to
-about a third of the chat, then scrolls. Scrolling the chat never changes the
+The chat box always has two rows: your text on top, and below it the model with
+its effort on the left and the round ••• (More actions) and microphone buttons
+and Send on the right. In a Terminal-based chat the Terminal View button sits
+between ••• and the microphone, unless your settings keep it in •••. The box
+grows with a longer message up to about a third of the chat, then scrolls. Scrolling the chat never changes the
 box's size. From four lines a Maximize button shows at the text's top right
 corner, unless your settings keep it in •••. While the message is longer than three lines, the Inbox above the box
 folds to its bar, which keeps its count, and opens again when you send.
@@ -4435,11 +4437,11 @@ as OpenCode is up. To change a
 session's Claude or Codex account, use More actions > More > Switch Account.
 
 The Model & Effort Picker shortcut (Option+P by default on macOS) opens the same
-picker from the keyboard, and pressing it again closes it. Up and Down move through the models and then the bottom buttons, stopping
-at the top and bottom; Left and
-Right change the highlighted model's reasoning level, which the reasoning button
+picker from the keyboard, and pressing it again closes it. Up and Down move
+through the models, Mode and then the bottom buttons, stopping at the top and
+bottom; Left and Right change the highlighted model's reasoning level, which the reasoning button
 shows; each bottom button has a letter key, named in its tooltip (R Reasoning, C Context,
-F Fast mode); Tab and Shift+Tab move through the Favorites and agent tabs. Enter applies the highlighted model and level the
+F Fast mode, and M opens Mode), except in a list with a search field, where letters search; Tab and Shift+Tab move through the Favorites and agent tabs. Enter applies the highlighted model and level the
 way a click does, Option+Enter the way a right-click does (either one closes the
 picker, as does clicking a model), and Option+1 to Option+9
 jump the highlight to one of the first nine rows without applying it. On a tab
@@ -5395,7 +5397,7 @@ A Native Codex chat's `/` list offers only `/compact`, `/btw`, `/side` and `/men
 Codex commands need Terminal-based mode.
 A Native Codex chat's Fast mode and Plan mode (the options menu) work as they do in
 the terminal: Ghostex sends both to Codex with every message. Plan mode starts off in
-a new chat and after the chat restarts, and turning it off leaves the Mode button's
+a new chat and after the chat restarts, and turning it off leaves the Mode list's
 approval level as it was. From the CLI:
 `ghostex select-session-chat-model <session> --mode plan|default` and `--fast-mode on|off`.
 On a Native Codex chat `--mode default` only turns Plan mode off; it does not change
@@ -5432,7 +5434,7 @@ When an MCP server fails to start, one of your hooks stops a reply, or Auto mode
 reviewer denies a command, a Native Codex chat shows a card that says so, with the
 server's error, the hook's reason or the reviewer's words under Details.
 When Codex cannot report its sandbox settings for one of these chats, the chat starts
-read-only and a card says so; the Mode button changes it. The same happens when a
+read-only and a card says so; Mode in the model list changes it. The same happens when a
 permission profile of your own has a writable folder that Ghostex cannot keep in place
 (one named through a link, or not there yet), or when the chat's folder is reached
 through a link kept where that profile lets commands write.
@@ -9025,9 +9027,8 @@ agents, a connection from either side is enough.
   layouts remembered for each arrangement. A session can show Chat in its pane,
   but only one pane shows Chat at a time; a chat in a pane has a compact chat
   box: the field, then one row with the model, **More actions**, Dictate and
-  Send. Note, Attach and Terminal View are under More actions; the
-  permission mode, Copy Report, the pill strip and the status line show only in
-  the full chat view. While a chat pane is active and the keyboard is up, the
+  Send. Note, Attach and Terminal View are under More actions; Copy Report,
+  the pill strip and the status line show only in the full chat view. While a chat pane is active and the keyboard is up, the
   terminal's keyboard button stands at its usual place and hides the keyboard.
   Closing a pane, or tapping Panes while two are open, goes
   back to one pane, not closing its session; **New pane** itself closes alone,
@@ -11883,11 +11884,11 @@ offer Go back.
 
 Experience sets how much the chat box, chat, sidebar and Settings show, on the
 computer and on the phone, each device on its own. Chill is a minimal chat box
-in Auto mode (the field, the model, the effort, •••, the mic and Send),
+(the field, the model, the effort, •••, the mic and Send),
 one-line status while agents work (in Quiet View the running turn stays one line
 that counts its time, "Working · 1m 12s", and each line names only its reports),
 and a clean sidebar with names only. Regular is the balanced default: it adds
-the mode picker (and Maximize chat box on the computer), live tool calls in the
+Maximize chat box on the computer, live tool calls in the
 newest turn, and full sidebar icons without extra clutter. Advanced gives full
 control: everything in Regular, plus last-active times on sessions, all Power
 User Flags in Settings on the computer, and the context ring in the chat box on
@@ -11915,11 +11916,8 @@ While the whole app is on Regular, a Native chat offers no **Switch to Terminal-
 (not in its `•••` menu, not on its cards, not by shortcut); a Terminal-based chat
 still offers **Switch to Native**. Chill, Advanced and Custom offer both.
 While the terminal button is off the chat box, the ••• button turns red when
-the terminal has a problem, and pointing at it says why. With the mode picker
-off, new chats on that computer follow the permission level in Settings >
-Permissions (Ask for risky things unless you changed it). A new phone asks once after pairing,
-with Regular picked. Settings keys: `chatComposerModePicker`,
-`chatComposerTerminalButton`, `chatComposerContextRing`, `chatComposerMaximize`,
+the terminal has a problem, and pointing at it says why. A new phone asks once after pairing,
+with Regular picked. Settings keys: `chatComposerTerminalButton`, `chatComposerContextRing`, `chatComposerMaximize`,
 `chatQuietViewCalm`, plus the Quiet View and Card details keys; open the page
 with `ghostex settings open --tab experience`.
 

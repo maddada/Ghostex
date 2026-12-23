@@ -15,6 +15,7 @@ use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
     switch_row_wash,
 };
+use crate::app::window::settings_modal::tabs::remote::YOUR_COMPUTERS;
 use ghostex_pair_route::mesh::{Access, Listed, NEW_MEMBER_ACCESS_ON};
 
 /// Everything about safety that the list itself doesn't say.
@@ -462,6 +463,7 @@ impl GhostexGpuiApp {
             .map(|_| self.info_note("about-mesh", "About Agent access and your mesh", ABOUT, cx));
         let mut card = v_flex()
             .id("your-computers")
+            .relative()
             .w_full()
             .flex_none()
             .rounded(px(12.))
@@ -629,7 +631,9 @@ impl GhostexGpuiApp {
                 card = card.child(gone(server, text(block, "name"), line, row, cx));
             }
         }
-        card.into_any_element()
+        let (flashed, count) = c.search_flash;
+        card.children((flashed == Some(YOUR_COMPUTERS)).then(|| controls::search_flash(count)))
+            .into_any_element()
     }
 }
 

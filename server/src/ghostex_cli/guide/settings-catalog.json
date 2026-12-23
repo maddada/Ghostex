@@ -63,7 +63,7 @@
     {
       "key": "experiencePreset",
       "title": "Experience",
-      "subtitle": "Pick how much the chat box, chat, sidebar and Settings show. Chill: minimal chat box in Auto mode, one-line status while agents work, and a clean sidebar with names only. Regular: mode picker and Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter. Advanced: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings. Click a card to preview before applying. Each area below follows it; change one and it says Custom.",
+      "subtitle": "Pick how much the chat box, chat, sidebar and Settings show. Chill: minimal chat box, one-line status while agents work, and a clean sidebar with names only. Regular: Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter. Advanced: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings. Click a card to preview before applying. Each area below follows it; change one and it says Custom.",
       "tab": "experience",
       "tabTitle": "Experience",
       "section": "experience",
@@ -92,7 +92,7 @@
     {
       "key": "experienceChatBox",
       "title": "Chat box",
-      "subtitle": "Chill: the field, the model, the effort, •••, the mic and Send. Regular adds the mode and Maximize chat box; the terminal is in •••. Advanced adds the terminal button and the context ring.",
+      "subtitle": "Chill: the field, the model, the effort, •••, the mic and Send. Regular adds Maximize chat box; the terminal is in •••. Advanced adds the terminal button and the context ring.",
       "tab": "experience",
       "tabTitle": "Experience",
       "section": "experience",
@@ -485,19 +485,6 @@
       "min": 0,
       "max": 100,
       "step": 10,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "chatComposerModePicker",
-      "title": "Mode in the chat box",
-      "subtitle": "Show the mode picker (Auto, Plan, Full permissions and the like) in the chat box. Off, new chats follow the permission level in Settings > Permissions. The phone has its own switch.",
-      "tab": "chatBox",
-      "tabTitle": "Chat Box",
-      "section": "chatBox",
-      "sectionTitle": "Chat Box",
-      "type": "boolean",
-      "default": true,
       "powerUserFlag": true,
       "agentWritable": true
     },
@@ -16120,6 +16107,28 @@
       "tabTitle": "Projects",
       "section": "projectCloudBox",
       "sectionTitle": "Cloud box",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "computerMesh",
+      "title": "Your mesh",
+      "subtitle": "Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "yourComputers",
+      "sectionTitle": "Your computers",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "computerMeshAgentAccess",
+      "title": "Agent access",
+      "subtitle": "While it is on for two computers in your mesh, their agents can read, message and start chats on each other.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "yourComputers",
+      "sectionTitle": "Your computers",
       "type": "ui",
       "agentWritable": false
     },

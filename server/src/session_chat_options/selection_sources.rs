@@ -131,7 +131,7 @@ fn transcript_effort_choice(effort: &str) -> Option<SessionChatDetectedChoice> {
 CDXC:AgentScreenDetection 2026-09-03 WHY:
 Claude's transcript records its permission mode too: a `permission-mode` row
 when the mode is set, and `permissionMode` on every user row. Reading them
-gives the mode pill a value before the first screen capture and without any
+gives the Mode row a value before the first screen capture and without any
 screen at all (a sleeping session, a capped capture). The footer scrape still
 wins when present because it is the live value.
 */

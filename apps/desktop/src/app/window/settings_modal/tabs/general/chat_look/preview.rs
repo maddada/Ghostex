@@ -342,22 +342,7 @@ fn composer(ink: &Ink, state: &PreviewState) -> AnyElement {
     };
     let tools = h_flex()
         .items_center()
-        .child(inline_part(
-            state.look(Part::ModePicker),
-            56.0,
-            0.0,
-            ink,
-            chip("Auto", "titlebar/sparkles.svg"),
-        ))
-        .child(
-            div()
-                .pl(z(if state.shows(Part::ModePicker) {
-                    6.0
-                } else {
-                    0.0
-                }))
-                .child(chip("main", "titlebar/git-branch.svg")),
-        )
+        .child(chip("main", "titlebar/git-branch.svg"))
         .child(div().flex_1())
         .child(inline_part(
             state.look(Part::TerminalButton),

@@ -2,7 +2,7 @@
 //! pill's words while it waits, and the action that turns it on or off.
 //!
 //! CDXC:SessionChat 2026-11-14 DECISION:
-//! User: "we need to have a toggle right there and the user can pick 'reload with bypass permissions when agent is idle' so we apply bypass permissions". Under the greyed Bypass row the Mode menu has a switch row; while it waits, its line and the mode pill both say so, and turning it off cancels. gxserver owns the restart and says whether the switch is offered (`UnavailableMode::restart`, server/src/session_chat_mode_restart.rs), so the renderers only draw the row.
+//! User: "we need to have a toggle right there and the user can pick 'reload with bypass permissions when agent is idle' so we apply bypass permissions". Under the greyed Bypass row the Mode menu has a switch row; while it waits, its line and the Mode row both say so, and turning it off cancels. gxserver owns the restart and says whether the switch is offered (`UnavailableMode::restart`, server/src/session_chat_mode_restart.rs), so the renderers only draw the row.
 //! CDXC:SessionChat 2026-12-07 DECISION:
 //! User, of a coordinator stuck on "Chrome on when idle": "this never finished even tho im on a coordinator and it already went idle many times / pls fix". A restart-when-idle switch never waits without saying why: while Claude is idle but its background shells or monitors hold the restart, the pill adds how many ("Chrome on when idle · 2 background tasks running") and a Restart now row under the switch restarts at once, ending them. The same words and row serve this switch and the Chrome switch (menus/chrome_switch.rs), on the desktop, the browser build and the phone, which draws the core's rows as they come.
 //! SEE-ALSO: menus/option_menus.rs (the row's place), apps/desktop/src/app/native_chat/option_menu/render.rs (the desktop draws `toggle` rows as the app's switch), apps/mobile/app/src/chat/native/composer/ModelMenuSheet.tsx (the phone's Mode page).
@@ -18,7 +18,7 @@ use crate::wire::ChatRpcMethod;
 
 /// The switch row's label.
 pub const RESTART_LABEL: &str = "Restart in Full permissions when idle";
-/// What the mode pill adds while the restart waits.
+/// What the Mode row adds while the restart waits.
 pub const PILL_SUFFIX: &str = "Full permissions when idle";
 /// The row under a waiting switch that restarts at once.
 pub const RESTART_NOW_LABEL: &str = "Restart now";
@@ -121,7 +121,7 @@ fn restart_line(restart: &ModeRestart) -> String {
     }
 }
 
-/// The waiting restart into another mode, for the mode pill.
+/// The waiting restart into another mode, for the Mode row.
 fn waiting_restart(state: &ChatState) -> Option<&ModeRestart> {
     state
         .session
@@ -131,7 +131,7 @@ fn waiting_restart(state: &ChatState) -> Option<&ModeRestart> {
         .find(|restart| restart.pending)
 }
 
-/// Whether a restart into another mode is waiting, for the mode pill.
+/// Whether a restart into another mode is waiting, for the Mode row.
 pub fn restart_pending(state: &ChatState) -> bool {
     waiting_restart(state).is_some()
 }
