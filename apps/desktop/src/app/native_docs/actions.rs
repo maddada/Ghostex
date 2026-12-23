@@ -190,6 +190,7 @@ impl GhostexGpuiApp {
             "openWithApp" => {
                 self.native_docs_open_with_app(&path, text("app").into(), cx);
             }
+            "download" => self.native_docs_download(&path, cx),
             "refresh" => self.native_docs_refresh(cx),
             "pageTheme" => self.native_docs_set_page_theme(&text("theme"), cx),
             "annotate" => self.native_docs_annotate_menu_action(
@@ -233,7 +234,7 @@ impl GhostexGpuiApp {
                 }
             });
         };
-        // Add to Session Context sends what is on disk, so a dirty open file is saved first.
+        // Reference in Session sends what is on disk, so a dirty open file is saved first.
         let dirty = self
             .native_docs
             .document(path)
@@ -399,8 +400,17 @@ impl GhostexGpuiApp {
                 "titlebar/copy-plus.svg",
                 busy,
                 command("copyFullPath"),
+            );
+        // A file on another computer has no location to open here: it is downloaded instead.
+        menu = if is_file && self.native_docs_can_download(path) {
+            menu.menu_with_icon(
+                self.native_docs_download_label(path),
+                "titlebar/download.svg",
+                false,
+                command("download"),
             )
-            .menu_with_icon(
+        } else {
+            menu.menu_with_icon(
                 if running("revealInFinder") {
                     "Opening"
                 } else {
@@ -409,13 +419,16 @@ impl GhostexGpuiApp {
                 "titlebar/folder-open.svg",
                 busy,
                 command("revealInFinder"),
-            );
+            )
+        };
+        // CDXC:Docs 2026-12-23 DECISION:
+        // User: "change add to session context to say "Reference in Session"". The label only; the action keeps its id and its behaviour.
         if is_file {
             menu = menu.menu_with_icon(
                 if running("addToSessionContext") {
-                    "Adding context"
+                    "Adding reference"
                 } else {
-                    "Add to Session Context"
+                    "Reference in Session"
                 },
                 "titlebar/message-plus.svg",
                 busy,

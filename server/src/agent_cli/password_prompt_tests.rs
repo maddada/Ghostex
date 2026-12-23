@@ -35,3 +35,24 @@ fn a_run_id_is_only_ever_an_id() {
     assert!(run_id(&params("6e873f4f368540c9a6be6f1fd1db84ad")).is_ok());
     assert!(run_id(&Map::new()).is_err());
 }
+
+#[test]
+fn the_versions_leave_out_the_packaging_number() {
+    let shown = |from: &str, to: &str| {
+        let (from, to) = shown_versions(Some(from), to);
+        (from.unwrap(), to)
+    };
+    let pair = |from: &str, to: &str| (from.to_string(), to.to_string());
+    assert_eq!(shown("2.1.354-1", "2.1.355-1"), pair("2.1.354", "2.1.355"));
+    assert_eq!(shown("1:2.0-1", "1:2.1-3.fc42"), pair("2.0", "2.1"));
+    assert_eq!(shown("1.0-beta", "1.0"), pair("1.0-beta", "1.0"));
+    // A rebuilt package: only the packaging number says what changes.
+    assert_eq!(
+        shown("2.1.355-1", "2.1.355-2"),
+        pair("2.1.355-1", "2.1.355-2")
+    );
+    assert_eq!(
+        shown_versions(None, "2.1.355-1"),
+        (None, "2.1.355".to_string())
+    );
+}

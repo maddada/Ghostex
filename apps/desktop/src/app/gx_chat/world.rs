@@ -735,9 +735,6 @@ fn settings_moved(
             .branch_changed_card
             .is_some_and(|enabled| enabled != state.core.branch_changed_card_enabled)
         || settings
-            .all_orchestrator_efforts
-            .is_some_and(|enabled| enabled != state.core.all_orchestrator_efforts_enabled)
-        || settings
             .inbox_reply_in_chat
             .is_some_and(|enabled| enabled != state.core.inbox_reply_in_chat)
         || settings

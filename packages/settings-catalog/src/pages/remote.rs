@@ -81,7 +81,7 @@ pub(crate) fn remote_screen() -> Section {
         vec![
             row("remoteScreenEnabled", "Allow remote screen", "Let your other computers and phone view and control this screen. Off by default; each new device asks first."),
             row("remoteScreenCapture", "Screen capture permission", "Whether this computer can share its screen, and the permission it needs."),
-            row("remoteScreenQuality", "Picture while things move", "How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 30, Smooth up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once.").options(&[opt("Sharp", "sharp"), opt("Balanced", "balanced"), opt("Smooth", "smooth")]),
+            row("remoteScreenQuality", "Picture while things move", "How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 60 on a fast connection and 30 on a slower one, Smooth always up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once.").options(&[opt("Sharp", "sharp"), opt("Balanced", "balanced"), opt("Smooth", "smooth")]),
             row("remoteScreenSound", "Sound", "Let viewers hear this computer. Nothing is captured until one turns sound on."),
             row("remoteScreenFileTransfer", "File transfers", "Allow viewers to send and download files while connected."),
             row("remoteScreenAgentAccess", "Allow agents to use this screen", "Off by default. Lets agents take screenshots and click when you ask."),

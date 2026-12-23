@@ -310,10 +310,20 @@ pub unsafe fn parse_video_format_pod(pod: *const spa_pod) -> Option<(u32, u32, u
     while off + 16 <= total {
         let key = *(base.add(off) as *const u32);
         let val_size = *(base.add(off + 8) as *const u32) as usize;
-        let val_type = *(base.add(off + 12) as *const u32);
-        let val_ptr = base.add(off + 16);
+        let mut val_type = *(base.add(off + 12) as *const u32);
+        let mut val_ptr = base.add(off + 16);
         if off + 16 + val_size > total {
             break;
+        }
+        let step = (16 + val_size + 7) & !7;
+        // A negotiated value keeps the Choice it was picked from (choice type, flags, then the
+        // value's own size and type), with the picked value first.
+        let mut val_size = val_size;
+        if val_type == SPA_TYPE_CHOICE && val_size >= 16 {
+            let picked_size = *(val_ptr.add(8) as *const u32) as usize;
+            val_type = *(val_ptr.add(12) as *const u32);
+            val_ptr = val_ptr.add(16);
+            val_size = picked_size.min(val_size - 16);
         }
         if key == SPA_FORMAT_VIDEO_FORMAT && val_type == SPA_TYPE_ID && val_size >= 4 {
             format = *(val_ptr as *const u32);
@@ -321,7 +331,6 @@ pub unsafe fn parse_video_format_pod(pod: *const spa_pod) -> Option<(u32, u32, u
             width = *(val_ptr as *const u32);
             height = *(val_ptr.add(4) as *const u32);
         }
-        let step = (16 + val_size + 7) & !7;
         off += step;
     }
     if width > 0 && height > 0 {

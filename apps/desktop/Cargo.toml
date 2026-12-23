@@ -66,6 +66,8 @@ ghostex-spaceo-heal = { path = "../../packages/spaceo-heal" }
 ghostex-gx-protocol = { path = "../../packages/gx-protocol" }
 # The owner and approver keys in the OS key store, and the presence prompt (GitHub #495, app/owner_security/).
 ghostex-owner-keys = { path = "../../packages/owner-keys" }
+# The mesh's signed records: the app checks and signs them itself (app/owner_security/mesh_sign.rs).
+ghostex-pair-route = { path = "../../packages/pair-route" }
 # Always keep this computer awake and Keep the screen from locking (app/os_integration/keep_awake_always.rs).
 ghostex-power-hold = { path = "../../packages/power-hold" }
 ghostex-client-storage = { path = "../../packages/client-storage-native" }
@@ -223,7 +225,7 @@ zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 cef-dll-sys = { path = "../../.dependencies/cef-rs/sys", default-features = false }
 # CDXC:RemoteScreen 2026-12-06 WHY: Linux native GPUI remote screen viewer (app/window/remote_screen/native_viewer.rs).
 # Ghostex's CEF omits H.264 and GPUI on Wayland cannot reparent a GTK/WebKitGTK child view, so the
-# Linux viewer decodes voxl's H.264 stream directly with OpenH264 (BSD-2-Clause, compiled from source,
+# Linux viewer decodes voxl's H.264 stream with OpenH264 where there is no NVIDIA card to do it (BSD-2-Clause, compiled from source,
 # zero external runtime libraries) over tungstenite (already in the lockfile via tokio-tungstenite).
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

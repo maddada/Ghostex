@@ -1,0 +1,274 @@
+"""Run private test gxservers in one mesh, over real links on this computer's Tailscale address.
+
+Build the lib test with `cargo test --lib --no-run` in server/ and pass the executable it prints.
+Each participant is its own process with a temporary profile and its own app key; this script plays
+the app: it reads the mesh, has the participant's key sign the records for a click and applies them. A participant that
+is asleep is a stopped process. Nothing touches the real gxserver.
+"""
+import argparse
+from contextlib import ExitStack
+import json
+import os
+import signal
+import subprocess
+import time
+
+class Participant:
+    def __init__(self, server, executable):
+        self.server = server
+        self.child = subprocess.Popen(
+            [executable, "private_mesh_participant", "--ignored", "--nocapture",
+             "--test-threads=1"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, env=dict(os.environ, GX_MESH_TEST_ID=server))
+
+    def ready(self):
+        for line in self.child.stdout:
+            if "PRIVATE READY" in line:
+                return
+        raise RuntimeError("Test participant did not start")
+
+    def close(self):
+        if self.child.poll() is None:
+            self.child.send_signal(signal.SIGCONT)
+            self.child.stdin.close()
+            try:
+                self.child.wait(5)
+            except subprocess.TimeoutExpired:
+                self.child.terminate()
+                self.child.wait(10)
+
+    def sleep(self):
+        self.child.send_signal(signal.SIGSTOP)
+
+    def wake(self):
+        self.child.send_signal(signal.SIGCONT)
+
+    def ask(self, do, **fields):
+        print(json.dumps(dict(do=do, **fields)), file=self.child.stdin, flush=True)
+        route = "-"
+        for line in self.child.stdout:
+            if "TRANSPORT " in line:
+                route = line.strip().split()[-1]
+            if "PRIVATE " in line:
+                return dict(json.loads(line.split("PRIVATE ", 1)[1]), route=route)
+        raise RuntimeError(f"{self.server} exited unexpectedly")
+
+    def mesh(self, action, **params):
+        reply = self.ask("mesh", params=dict(params, action=action))
+        if reply["status"] != 200:
+            raise Refused(reply["message"])
+        return reply["result"]
+
+    def status(self):
+        return self.mesh("status")
+
+    def members(self):
+        """What the app would show: the records say who is in, gxserver adds how each is doing."""
+        mesh = self.status()["mesh"]
+        if not mesh:
+            return {}
+        listed = self.ask("read", records=mesh["records"])["members"]
+        return {m["serverId"]: dict(m, me=m["id"] == mesh["me"],
+                                    **mesh["members"].get(m["id"], dict(upToDate=True)))
+                for m in listed}
+
+    def click(self, op, **params):
+        signed = self.ask("sign", status=self.status(), click=dict(params, op=op))
+        if "refused" in signed:
+            raise Refused(signed["refused"])
+        return signed
+
+    def change(self, op, **params):
+        self.mesh("apply", bundle=self.click(op, **params)["bundle"])
+
+    def start(self, on):
+        ready = self.mesh("prepare")
+        signed = self.click("start", ready=ready, on=on)
+        self.mesh("join", bundle=signed["full"], nonce=ready["nonce"])
+
+    def add(self, new, on):
+        """One approval: the app here also holds the owner session of the new computer."""
+        ready = new.mesh("prepare")
+        signed = self.click("add", ready=ready, on=on)
+        self.mesh("apply", bundle=signed["bundle"])
+        new.mesh("join", bundle=signed["full"], nonce=ready["nonce"])
+
+    def call(self, target):
+        return self.ask("call", target=target.server)
+
+
+class Refused(Exception):
+    pass
+
+
+def passed(what, detail=""):
+    print(f"PASS   {what:58} {detail}", flush=True)
+
+
+def until(what, check, seconds=20):
+    began = time.monotonic()
+    while time.monotonic() - began < seconds:
+        if check():
+            return passed(what, f"{time.monotonic() - began:.1f}s")
+        time.sleep(0.2)
+    raise RuntimeError(f"FAIL   {what}")
+
+
+def reaches(source, target, route=None):
+    reply = source.call(target)
+    return reply["status"] == 200 and reply["ok"] and route in (None, reply["route"])
+
+
+def refused(source, target, statuses=(403, 404)):
+    return source.call(target)["status"] in statuses
+
+
+def expect_refused(what, act):
+    try:
+        act()
+    except Refused as error:
+        return passed(what, str(error)[:60])
+    raise RuntimeError(f"FAIL   {what}: it was accepted")
+
+
+def exercise(a, b, c, d):
+    print("Private gxservers   /   one mesh   /   " + time.strftime("%Y-%m-%d %H:%M %Z"))
+    assert a.call(b)["status"] == 404
+    passed("Before the mesh, no computer reaches another")
+
+    a.start(on=False)
+    a.add(b, on=False)
+    a.add(c, on=False)
+    until("B heard of C, though nobody approved anything on B",
+          lambda: set(b.members()) == {"SMa", "SMb", "SMc"})
+    until("All three agree on who is in",
+          lambda: all(m["upToDate"] for p in (a, b, c) for m in p.members().values()))
+    assert all(refused(x, y) for x, y in [(a, b), (b, c), (c, a)])
+    passed("Agent access starts off everywhere")
+    assert b.ask("olderLink", target="SMc")["open"]
+    passed("A switch nobody touched leaves an older link alone")
+
+    for who in ("SMa", "SMb", "SMc"):
+        a.change("access", server=who, on=True)
+    until("Switched on from A, B reaches C directly", lambda: reaches(b, c, "Direct"))
+    until("and C reaches B", lambda: reaches(c, b, "Direct"))
+    b.ask("blockDirect", on=True)
+    assert reaches(b, c, "Backup")
+    passed("With the direct way blocked, the hub passes it on")
+    b.ask("blockDirect", on=False)
+
+    c.change("access", server="SMc", on=False)
+    until("C turned its own access off: B and A are refused",
+          lambda: refused(b, c) and refused(a, c) and refused(c, a))
+    # C refuses at its own door at once; B's own copy hears a moment later.
+    until("The off switch covers an older link too",
+          lambda: not b.ask("olderLink", target="SMc")["open"])
+    assert reaches(a, b)
+    passed("A and B carry on")
+    expect_refused("Nobody else can turn that on again",
+                   lambda: a.change("access", server="SMc", on=True))
+    c.change("access", server="SMc", on=True)
+    until("On again", lambda: reaches(b, c) and reaches(c, a))
+
+    a.sleep()
+    assert reaches(b, c, "Direct") and reaches(c, b, "Direct")
+    passed("Hub asleep: B and C carry on directly")
+    b.change("hub", server="SMb")
+    until("B made itself the hub, and C heard while A slept",
+          lambda: c.members()["SMb"]["hub"])
+    a.wake()
+    until("A heard when it woke", lambda: a.members()["SMb"]["hub"], 75)
+
+    def signed():
+        ready = d.mesh("prepare")
+        return ready["nonce"], c.click("add", ready=ready, on=True)
+
+    nonce, genuine = signed()
+    expect_refused("Joining with another approval's nonce is refused",
+                   lambda: d.mesh("join", bundle=genuine["full"], nonce=[0] * 32))
+    expect_refused("and that used the approval up: the right one is late",
+                   lambda: d.mesh("join", bundle=genuine["full"], nonce=nonce))
+    nonce, genuine = signed()
+    forged = json.loads(json.dumps(genuine["bundle"]))
+    record = forged["records"][0]
+    record["signature"] = d.ask("sign", status=c.status(), click=dict(
+        op="access", server="SMa", on=True))["bundle"]["records"][0]["signature"]
+    expect_refused("A record with a stranger's signature is refused",
+                   lambda: a.mesh("apply", bundle=forged))
+    record["signature"] = genuine["bundle"]["records"][0]["signature"]
+    record["body"] = record["body"].replace('"on"', '"off"')
+    expect_refused("A record changed after it was signed is refused",
+                   lambda: a.mesh("apply", bundle=forged))
+    expect_refused("Joining without having been added is refused",
+                   lambda: d.mesh("join", bundle=c.status()["mesh"]["records"], nonce=nonce))
+    # The refusals above are worth something only if the very same record, untouched, gets in.
+    nonce, genuine = signed()
+    c.mesh("apply", bundle=genuine["bundle"])
+    d.mesh("join", bundle=genuine["full"], nonce=nonce)
+    until("The same record with C's own signature and nonce: D reaches A and B",
+          lambda: reaches(d, a) and reaches(d, b) and reaches(a, d))
+
+    # C lets D in anew just before A removes it, and nobody hears of that until later.
+    late = c.click("add", ready=d.mesh("prepare"), on=True)
+    c.sleep()
+    a.change("remove", server="SMd")
+    until("A removed D while C slept: A and B refuse it",
+          lambda: refused(d, a, (403, 404, 502)) and refused(d, b, (403, 404, 502)))
+    until("D was told and dropped its membership", lambda: d.status()["mesh"] is None)
+    assert d.status()["wasRemoved"]
+    c.wake()
+    until("C heard of the removal when it woke", lambda: "SMd" not in c.members(), 75)
+    assert refused(c, d) and refused(d, c)
+    for p in (a, b, c):
+        assert not p.ask("olderLink", target="SMd")["open"]
+    passed("No computer lets D back in over an older link")
+    c.mesh("apply", bundle=late["bundle"])
+    until("C's addition from before the removal arrives late: D is listed, but off",
+          lambda: all(p.members().get("SMd", {}).get("access") == "off" for p in (a, b, c)))
+    for p in (a, b, c):
+        assert not p.ask("olderLink", target="SMd")["open"] and refused(p, d)
+    passed("and it opens nothing, on older links either")
+    a.change("remove", server="SMd")
+    until("D is out again", lambda: all("SMd" not in p.members() for p in (a, b, c)))
+    a.mesh("allowAgain", server="SMd")
+    assert a.ask("olderLink", target="SMd")["open"] and not b.ask("olderLink", target="SMd")["open"]
+    passed("Allowed again on A, and only there")
+    b.add(d, on=True)
+    until("Added again with a new identity, D works everywhere",
+          lambda: all(reaches(d, p) and reaches(p, d) for p in (a, b, c)))
+
+    c.ask("removeSaved", target="SMa")
+    until("Removed from C's saved computers: A and C are shut",
+          lambda: refused(c, a) and refused(a, c, (403,)))
+    assert reaches(b, a) and reaches(b, c)
+    passed("The others carry on")
+
+    b.change("access", server="SMd", on=False)
+    until("D is off in the mesh", lambda: a.members()["SMd"]["access"] == "off")
+    b.change("remove", server="SMa")
+    until("The computer that started the mesh can be removed",
+          lambda: a.status()["mesh"] is None and "SMa" not in c.members())
+    assert reaches(b, c)
+    passed("The rest still reach each other")
+    assert not a.ask("olderLink", target="SMd")["open"]
+    assert a.ask("olderLink", target="SMb")["open"]
+    passed("Out of the mesh, A still keeps D off on older links")
+    c.change("remove", server="SMc")
+    until("A computer can leave by itself",
+          lambda: c.status()["mesh"] is None and set(b.members()) == {"SMb", "SMd"})
+    print("ALL PASSED")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("executable")
+    executable = parser.parse_args().executable
+    with ExitStack() as stack:
+        everyone = []
+        for name in ("SMa", "SMb", "SMc", "SMd"):
+            everyone.append(Participant(name, executable))
+            stack.callback(everyone[-1].close)
+        for participant in everyone:
+            participant.ready()
+        exercise(*everyone)

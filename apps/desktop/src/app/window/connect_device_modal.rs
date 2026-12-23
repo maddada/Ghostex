@@ -204,6 +204,10 @@ pub(crate) enum ConnectDeviceCommand {
     },
     /// Ask once to manage the computer just joined (its terminal let this one in while only its
     /// own app owned it); the host answers `join_manage_answer`.
+    /// The new computer signed in and "Add it to your mesh" was on.
+    AddToMesh {
+        remote_machine_id: String,
+    },
     AskToManage {
         remote_machine_id: String,
         /// The one-time secret that computer gave this one with the join, proven through this
@@ -369,6 +373,10 @@ pub(crate) struct GpuiConnectDeviceWindow {
     pub(crate) pairing_more: bool,
     pub(crate) pairing_info: bool,
     start_return: bool,
+    /// "Add it to your mesh" for a computer paired by its code here, and whether the pairing that
+    /// is running still has to do it.
+    add_to_mesh: bool,
+    start_mesh: bool,
     join_polling: Option<Task<()>>,
     join_poll_in_flight: bool,
     /// Asks left in which a failure is the attempt before the new one (computer_way.rs).
@@ -423,6 +431,8 @@ impl GpuiConnectDeviceWindow {
             pairing_more: false,
             pairing_info: false,
             start_return: false,
+            add_to_mesh: true,
+            start_mesh: false,
             join_polling: None,
             join_poll_in_flight: false,
             stale_failure_polls: 0,

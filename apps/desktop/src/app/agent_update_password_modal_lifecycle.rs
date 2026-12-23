@@ -91,7 +91,16 @@ impl GhostexGpuiApp {
             }
             AgentUpdatePasswordCommand::OpenTerminal => {
                 self.release_native_app_modal_window(GpuiAppModalKind::AgentUpdatePassword, cx);
+                // Settings would cover the terminal.
+                self.remove_settings_window(cx);
                 let command_id = format!("agentSystemUpdate:{}", agent_ids.join(","));
+                self.gx_store_open_shown_command_terminal_now(machine_id, command_id, None, cx);
+                self.open_next_agent_update_password_popup(cx);
+            }
+            AgentUpdatePasswordCommand::OpenSwitch(agent_id) => {
+                self.release_native_app_modal_window(GpuiAppModalKind::AgentUpdatePassword, cx);
+                self.remove_settings_window(cx);
+                let command_id = format!("agentSwitchInstall:{agent_id}");
                 self.gx_store_open_shown_command_terminal_now(machine_id, command_id, None, cx);
                 self.open_next_agent_update_password_popup(cx);
             }

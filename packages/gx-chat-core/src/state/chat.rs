@@ -80,9 +80,6 @@ pub struct CoreState {
     pub answers_wait_for_idle: bool,
     /// Ordinary sends use the queue during a running turn.
     pub queue_while_working: bool,
-    /// The Show all effort levels setting (`orchestratorAllEfforts`), from the chat settings or the
-    /// latest read; off by default, which narrows an orchestrator's effort pickers.
-    pub all_orchestrator_efforts_enabled: bool,
     /// The Varied thinking words setting (`chatVariedWorkingWords`), from the chat settings or the
     /// latest read; off by default, which makes the working strip say Thinking.
     pub varied_working_words: bool,
@@ -279,6 +276,12 @@ impl CoreState {
         let mut awaited = false;
         for effect in effects {
             let await_on = match effect {
+                // Only a hint to read the list again: nothing waits for its answer, and a computer
+                // on 14.0.0 or older refuses it (`menus/picker/refresh.rs` `opened`).
+                Effect::SendRpc {
+                    method: crate::wire::ChatRpcMethod::AgentModelPickerOpened,
+                    ..
+                } => continue,
                 Effect::SendRpc { request_id, .. } => PublishAwait::Rpc(*request_id),
                 Effect::ReadStorage { key } | Effect::WriteStorage { key, .. } => {
                     PublishAwait::Storage(key.clone())

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::menus::catalog::{AgentModelCatalog, FAST_MODE_SCOPE_DEFAULT};
+use crate::menus::effort_guide::{effort_guide, effort_intro, EffortGuide};
 use crate::menus::picker::model_menu::{
     is_long_context_value, model_menu_entry_for, ModelMenuEntries,
 };
@@ -75,6 +76,9 @@ pub struct ModelMenuTraitChoice {
     /// through.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_plan: Option<bool>,
+    /// What the Reasoning list says beside a level.
+    #[serde(flatten)]
+    pub guide: EffortGuide,
 }
 
 /// One footer button.
@@ -92,6 +96,8 @@ pub struct ModelMenuTrait {
     pub toggle: Option<(String, bool)>,
     /// A note the button's ⓘ shows on hover or tap, kept out of the row itself.
     pub hint: Option<String>,
+    /// The line above the button's choices (`effort_guide.rs`).
+    pub intro: Option<String>,
 }
 
 impl ModelMenuTrait {
@@ -121,6 +127,9 @@ impl ModelMenuTrait {
         }
         if let Some(hint) = &self.hint {
             object.insert("hint".into(), json!(hint));
+        }
+        if let Some(intro) = &self.intro {
+            object.insert("intro".into(), json!(intro));
         }
         Value::Object(object)
     }
@@ -157,6 +166,7 @@ fn unavailable(id: &str, label: &str, value_label: &str) -> ModelMenuTrait {
         icon: None,
         toggle: None,
         hint: None,
+        intro: None,
     }
 }
 
@@ -220,6 +230,7 @@ fn option(
                         selected: *checked,
                         is_default: false,
                         exit_plan: None,
+                        guide: EffortGuide::default(),
                     },
                     ModelMenuTraitChoice {
                         value: off,
@@ -227,6 +238,7 @@ fn option(
                         selected: !*checked,
                         is_default: true,
                         exit_plan: Some(*exit_plan),
+                        guide: EffortGuide::default(),
                     },
                 ],
                 // The terminal and native Codex Plan toggles use different option ids.
@@ -238,6 +250,7 @@ fn option(
                 .then_some("plan"),
                 toggle: None,
                 hint: None,
+                intro: None,
             })
         }
         OptionRows::Choices { choices, current } => Some(ModelMenuTrait {
@@ -259,11 +272,13 @@ fn option(
                     is_default: descriptor.id != crate::menus::option_catalog::KIRO_AGENT_OPTION_ID
                         && Some(choice.value.as_str()) == descriptor.default_value.as_deref(),
                     exit_plan: None,
+                    guide: EffortGuide::default(),
                 })
                 .collect(),
             icon: None,
             toggle: None,
             hint: None,
+            intro: None,
         }),
         OptionRows::Action => None,
     }
@@ -272,6 +287,15 @@ fn option(
 impl ModelMenuTrait {
     fn with_hint(mut self, hint: Option<String>) -> Self {
         self.hint = hint;
+        self
+    }
+
+    /// The Reasoning button's list with what `agent`'s levels say (`effort_guide.rs`).
+    fn with_effort_guide(mut self, agent: &str) -> Self {
+        self.intro = effort_intro(agent);
+        for choice in &mut self.choices {
+            choice.guide = effort_guide(agent, &choice.value);
+        }
         self
     }
 }
@@ -310,6 +334,7 @@ pub fn model_menu_traits(
     traits.push(
         effort
             .and_then(|index| option(&others[index], catalog))
+            .map(|reasoning| reasoning.with_effort_guide(provider.unwrap_or_default()))
             .unwrap_or_else(|| unavailable("effort", "Reasoning", "Default")),
     );
     if let Some(entry) = entry.filter(|entry| entry.variants.len() > 1) {
@@ -331,11 +356,13 @@ pub fn model_menu_traits(
                     selected: Some(variant.value.as_str()) == model,
                     is_default: is_long_context_value(&variant.value),
                     exit_plan: None,
+                    guide: EffortGuide::default(),
                 })
                 .collect(),
             icon: None,
             toggle: None,
             hint: None,
+            intro: None,
         });
     }
     traits.push(

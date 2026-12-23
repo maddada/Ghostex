@@ -336,6 +336,12 @@ pub(crate) mod tests {
             retired_async_question_ids: Some(vec![format!("retired {tag}")]),
             later_question_ids: Some(vec![format!("later {tag}")]),
             agent_restarted_at: Some(vec![number]),
+            secret_lines: Some(vec![ghostex_gx_protocol::SecretLine {
+                id: format!("line {tag}"),
+                label: tag.into(),
+                outcome: ghostex_gx_protocol::SecretLineOutcome::Saved,
+                at_ms: number,
+            }]),
             unavailable_modes: Some(vec![UnavailableMode {
                 value: "plan".into(),
                 why: tag.into(),
@@ -382,7 +388,6 @@ pub(crate) mod tests {
             send_on_pick: Some(true),
             branch_changed_card: Some(true),
             answers_wait_for_idle: Some(false),
-            all_orchestrator_efforts: Some(true),
             varied_working_words: None,
             inbox_reply_in_chat: None,
             model_picks_session_only: None,

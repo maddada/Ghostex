@@ -259,6 +259,14 @@ fn select_option(state: &mut ChatState, action: &UserAction, context: &ChatConte
         .get("value")
         .and_then(Value::as_str)
         .map(str::to_string);
+    if descriptor_id == "effort"
+        && crate::menus::options::is_orchestrator(state)
+        && value
+            .as_deref()
+            .is_some_and(|level| !crate::menus::orchestrator_effort::orchestrator_may_use(level))
+    {
+        return Vec::new();
+    }
     let options = compute_native_chat_options(state, context);
     let Some(descriptor) = descriptor_for(
         options.catalog.as_ref(),

@@ -776,9 +776,9 @@ pub(crate) fn build_commit_message_generation_shell_command(
             CDXC:Git 2026-10-01 DECISION:
             Commit message generation runs Codex on gpt-6-luna with high reasoning effort, and Claude on Sonnet 5.5 (claude-sonnet-5-5) at medium effort.
             */
-            // Without the tools a commit message never needs (CDXC:AgentProviders 2026-11-20 in
-            // agents/codex_lean.rs).
-            let lean = crate::agents::lean_codex_flags();
+            // Without the tools a commit message never needs (agents/codex_lean.rs,
+            // agents/lean_text_job.rs).
+            let lean = crate::agents::lean_codex_text_job_flags(&command);
             let command = format!(
                 "{command} exec --sandbox read-only --ephemeral --skip-git-repo-check -m gpt-6-luna -c 'model_reasoning_effort=\"high\"'{lean}"
             );
@@ -786,9 +786,10 @@ pub(crate) fn build_commit_message_generation_shell_command(
         }
         "claude" => {
             let command = one_shot_text_job_command(&agent.command, "claude");
+            let lean = crate::agents::lean_claude_text_job_flags(&command);
             (
                 format!(
-                    "{command} --permission-mode dontAsk --model claude-sonnet-5-5 --effort medium --no-session-persistence -p"
+                    "{command} --permission-mode dontAsk --model claude-sonnet-5-5 --effort medium --no-session-persistence{lean} -p"
                 ),
                 stdin,
             )

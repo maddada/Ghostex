@@ -92,7 +92,7 @@
     {
       "key": "experienceChatBox",
       "title": "Chat box",
-      "subtitle": "Chill: the field, the model, the effort, •••, attach, the mic and Send. Regular adds the mode and Maximize chat box; the terminal is in •••. Advanced adds the terminal button and the context ring.",
+      "subtitle": "Chill: the field, the model, the effort, •••, the mic and Send. Regular adds the mode and Maximize chat box; the terminal is in •••. Advanced adds the terminal button and the context ring.",
       "tab": "experience",
       "tabTitle": "Experience",
       "section": "experience",
@@ -530,7 +530,7 @@
     {
       "key": "chatComposerMaximize",
       "title": "Maximize chat box button",
-      "subtitle": "Show the Maximize chat box button, which makes the chat box fill the chat.",
+      "subtitle": "Show the Maximize chat box button beside a message of four lines or more. It makes the chat box fill the chat. Off, Maximize chat box is in the ••• menu.",
       "tab": "chatBox",
       "tabTitle": "Chat Box",
       "section": "chatBox",
@@ -544,19 +544,6 @@
       "key": "chatComposerMatchesTranscriptWidth",
       "title": "Chat box matches transcript width",
       "subtitle": "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.",
-      "tab": "chatBox",
-      "tabTitle": "Chat Box",
-      "section": "chatBox",
-      "sectionTitle": "Chat Box",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "sessionChatKeepComposerExpanded",
-      "title": "While scrolling, the chat box",
-      "subtitle": "Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll.",
       "tab": "chatBox",
       "tabTitle": "Chat Box",
       "section": "chatBox",
@@ -11187,6 +11174,23 @@
       "agentWritable": false
     },
     {
+      "key": "sidebarRailKept",
+      "title": "sidebarRailKept",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "json",
+      "default": [
+        "search",
+        "mainHub",
+        "agentsHub",
+        "settings"
+      ],
+      "agentWritable": false
+    },
+    {
       "key": "nativeModeIntro",
       "title": "nativeModeIntro",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -11856,18 +11860,6 @@
       "sectionTitle": "Playbook",
       "type": "ui",
       "agentWritable": false
-    },
-    {
-      "key": "orchestratorAllEfforts",
-      "title": "Every effort level in coordinator pickers",
-      "subtitle": "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "playbook",
-      "sectionTitle": "Playbook",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
     },
     {
       "key": "coordinatorBoardView",
@@ -12934,7 +12926,7 @@
     {
       "key": "compactBeforeSendingAbove",
       "title": "Offer to compact before sending",
-      "subtitle": "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic uses the size each agent compacts at by itself: all of it for Claude (367K tokens with a 1M window), 80% of it for the others (196K for Codex with 272K). Or pick a size, or Never.",
+      "subtitle": "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat: Claude Code's own number, its 400K automatic size minus the 33K it keeps free. For the other agents it is 80% of theirs. Or pick a size, or Never.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -13187,7 +13179,7 @@
     {
       "key": "agentGhostexNote",
       "title": "Tell agents about Ghostex",
-      "subtitle": "Agent sessions Ghostex starts get a short note that they run in Ghostex: it can show Live pages, Ghostex forms and visuals in the chat, run other agents and coordinators, explain or change its own settings, and `ghostex agent-guide` explains the rest. Agents use it only when you ask for one of those things. It also asks them to link the files, PRs and issues they mention and to keep the images they show you in Ghostex's image folder. Applies to sessions started or resumed after you change it.",
+      "subtitle": "Agent sessions Ghostex starts get a short note that they run in Ghostex: it can show Live pages, Ghostex forms and visuals in the chat, run other agents and coordinators, explain or change its own settings, and `ghostex agent-guide` explains the rest. Agents use it only when you ask for one of those things. Except for coordinators, they answer in the chat, long reports included, and make a Live page only when you ask for one. It also asks them to link the files, PRs and issues they mention and to keep the images they show you in Ghostex's image folder. Applies to sessions started or resumed after you change it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentsAdvanced",
@@ -16389,7 +16381,7 @@
     {
       "key": "remoteScreenQuality",
       "title": "Picture while things move",
-      "subtitle": "How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 30, Smooth up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once.",
+      "subtitle": "How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 60 on a fast connection and 30 on a slower one, Smooth always up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",

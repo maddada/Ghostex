@@ -106,6 +106,9 @@ pub fn apply_state_frame(
     if let Some(times) = frame.state.agent_restarted_at.clone() {
         state.session.agent_restarted_at = times;
     }
+    if let Some(lines) = frame.state.secret_lines.clone() {
+        state.session.secret_lines = Some(lines);
+    }
     if let Some(modes) = frame.state.unavailable_modes.clone() {
         state.session.unavailable_modes = modes;
     }
@@ -280,6 +283,7 @@ pub fn apply_agent_identity(state: &mut ChatState, patch: &AgentIdentity) {
         session.forked_at = None;
         session.retired_async_question_ids = Vec::new();
         session.agent_restarted_at = Vec::new();
+        session.secret_lines = None;
         session.unavailable_modes = Vec::new();
         session.claude_chrome = Default::default();
         session.connectors_reload = Default::default();
@@ -578,9 +582,6 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
     if let Some(wait) = result.answers_wait_for_idle {
         state.core.answers_wait_for_idle = wait;
     }
-    if let Some(all_efforts) = result.all_orchestrator_efforts {
-        state.core.all_orchestrator_efforts_enabled = all_efforts;
-    }
     if let Some(varied) = result.varied_working_words {
         state.core.varied_working_words = varied;
     }
@@ -814,6 +815,9 @@ pub fn apply_authoritative(
     }
     if let Some(times) = result.state.agent_restarted_at.clone() {
         state.session.agent_restarted_at = times;
+    }
+    if let Some(lines) = result.state.secret_lines.clone() {
+        state.session.secret_lines = Some(lines);
     }
     if let Some(modes) = result.state.unavailable_modes.clone() {
         state.session.unavailable_modes = modes;

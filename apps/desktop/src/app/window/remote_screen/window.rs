@@ -961,6 +961,9 @@ fn open_window(
         #[cfg(target_os = "macos")]
         app_owns_titlebar_drag: true,
         window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
+        // GPUI holds a window that is not focused to 30 frames a second. This one is watched while
+        // the person works in another.
+        inactive_frame_interval: None,
         app_id: crate::gpui_platform_window_app_id(),
         icon: crate::gpui_platform_window_icon(),
         focus: true,

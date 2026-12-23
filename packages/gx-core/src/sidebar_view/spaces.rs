@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ghostex_gx_protocol::SidebarSpacesState as WireSpacesState;
+use ghostex_gx_protocol::{SidebarSpacesState as WireSpacesState, SpaceIconChoice};
 
 use super::text::js_trim;
 
@@ -47,6 +47,8 @@ pub struct Space {
     pub hidden: bool,
     /// The uploaded logo drawn in place of `icon` (gx-protocol `is_space_logo`).
     pub logo: Option<String>,
+    /// The stored icon choice (gx-protocol `SpaceIconChoice`), read through [`Space::icon_choice`].
+    pub icon_source: Option<String>,
 }
 
 /// One machine's Spaces after client normalization.
@@ -57,6 +59,21 @@ impl Space {
     /// User: "hide a space. Right-click (and the Spaces tile menu) offers Hide Space; hidden spaces disappear from the Spaces row, and show again (dimmed, with an Unhide action) when the sidebar's existing Show hidden option is on ... A hidden space that is selected switches to another space. Per workspace, synced like the other space settings." Hiding takes the Space off the row only: its projects stay its members, so they do not move to Other, and Active projects still lists them.
     pub fn shown(&self, show_hidden: bool) -> bool {
         show_hidden || !self.hidden
+    }
+
+    /// What the Space's tile draws.
+    pub fn icon_choice(&self) -> SpaceIconChoice {
+        SpaceIconChoice::read(
+            self.icon_source.as_deref(),
+            &self.icon,
+            self.logo.as_deref(),
+        )
+    }
+
+    /// The Space's own look as the `icon` and `logo` a tile draws, whatever its first project has.
+    pub fn own_look(&self) -> (&str, Option<&str>) {
+        self.icon_choice()
+            .own_look(&self.icon, self.logo.as_deref())
     }
 }
 
@@ -77,6 +94,7 @@ pub(crate) struct RawSpace<'a> {
     pub(crate) workspace_id: Option<&'a str>,
     pub(crate) hidden: bool,
     pub(crate) logo: Option<&'a str>,
+    pub(crate) icon_source: Option<&'a str>,
 }
 
 impl SpacesState {
@@ -100,6 +118,7 @@ impl SpacesState {
                             workspace_id: space.workspace_id.as_deref(),
                             hidden: space.hidden,
                             logo: space.logo.as_deref(),
+                            icon_source: space.icon_source.as_deref(),
                         },
                     )
                 })
@@ -130,6 +149,7 @@ impl SpacesState {
                             workspace_id: space.workspace_id.as_deref(),
                             hidden: space.hidden,
                             logo: space.logo.as_deref(),
+                            icon_source: space.icon_source.as_deref(),
                         },
                     )
                 })
@@ -199,6 +219,10 @@ impl SpacesState {
                 logo: candidate
                     .logo
                     .filter(|logo| ghostex_gx_protocol::is_space_logo(logo))
+                    .map(str::to_string),
+                icon_source: candidate
+                    .icon_source
+                    .and_then(ghostex_gx_protocol::space_icon_source)
                     .map(str::to_string),
             };
             sanitized.spaces.insert(space_id.clone(), space);

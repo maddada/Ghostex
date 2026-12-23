@@ -156,9 +156,6 @@ impl GhostexGpuiApp {
                 .get("chatModelPickScope")
                 .and_then(Value::as_str)
                 .map(|scope| scope == "session"),
-            "allOrchestratorEfforts": settings_obj
-                .get("orchestratorAllEfforts")
-                .and_then(Value::as_bool),
         });
         let favorites = crate::app::gx_chat::model_favorites();
 

@@ -21,6 +21,14 @@ stream (level 5.2), which many phones decode slowly or refuse. The same option n
 
 - `build.rs`: clears `OPUS_NO_PKG_CONFIG` before probing Opus. The Ghostex repository's `.cargo/config.toml` sets it for another crate (audiopus_sys), and cargo passes it to this build script too, where it made the pkg-config lookup of Opus abort.
 
+- `src/linux/portal.rs`, `src/linux/pipewire_ffi.rs`, `src/linux/mod.rs`, `src/lib.rs`: the GNOME and KDE portal path never got to a picture (Ghostex #2068). What was wrong and is fixed:
+  - zbus's blocking calls run a Tokio runtime of their own and panicked inside `serve`. `linux::connect()` now opens the session on a plain thread, which `serve` awaits before capture and input start.
+  - The D-Bus connection that opened the session was dropped, which closes the session; it is kept, and input goes through it (the portal refuses any other).
+  - `SelectSources` no longer gets `persist_mode` and `restore_token` (refused for a remote desktop session; `SelectDevices` takes them), and `ConnectToEIS` is not called (the portal refuses `Notify*` after it).
+  - The negotiated video format keeps its values inside a Choice, which the parser now reads.
+  - Another display or a new size opens a PipeWire connection of its own, and the old capture ends without waiting for a frame.
+  - The session's `Closed` signal (the desktop's Stop sharing) ends the program, and an answer that shares no monitor is not remembered.
+
 `.cargo-ok` was removed (a registry marker); nothing else differs from the crate.
 
 ## Sound a viewer asks for, and a sound button in the page
@@ -71,10 +79,60 @@ the paint-over settles it:
   after a frame where at least a quarter of the macroblocks changed (`BIG_MOTION_SHARE` in
   `src/video.rs`), the next frame waits for 1/N of a second, and such a frame may use the bits of the
   frames it stands for (its VBV cap times `fps / N`). Typing and small changes still go out at once.
-- Ghostex passes `--preset=superfast` (sharper motion than `ultrafast` for about a quarter more CPU,
-  measured on a scrolled page of text) and the computer's Picture while things move as
-  `--motion-framerate`, and changes it on a running helper with a `motion-framerate N` line on stdin
+- `--roomy-motion-framerate=N` (default: the same as `--motion-framerate`) is the limit while the
+  connection has room to spare: the bitrate target has climbed past 10 Mbit/s, or 60 frames of the
+  size the last big ones had fit under it, and nothing was congested for two seconds
+  (`RateCtl::roomy` in `src/video.rs`).
+- `--preset=screen` in `src/x264_shim.c`: `ultrafast` plus CABAC, one subpixel step, small intra
+  blocks and the 8x8 transform. Close to `superfast` on scrolled text in about half the time.
+- `--encoder-threads` defaults to at most eight threads instead of four.
+- Ghostex passes `--preset=screen` and the computer's Picture while things move as the two frame
+  rates, and changes them on a running helper with a `motion-framerate N ROOMY` line on stdin
   (`apps/screen-helper/src/main.rs`).
+
+## Linux: a 4K screen at 60 frames a second
+
+- `src/linux/wlroots.rs`: a captured frame's buffer is handed to the video thread instead of copied
+  twice, three buffers taking turns, and the capture thread holds for three quarters of a frame
+  instead of a whole one, which often missed the next change.
+- `src/convert.rs` `scale_bgrx_rows`: sums rows, then columns, on four threads; the same pixels in
+  about a fifth of the time.
+
+## Encoding on an NVIDIA card (Linux, and Windows when asked)
+
+- `src/nvenc/nvenc_shim.c`: H.264 through NVENC, with the calls `src/encoder.rs` makes to x264. The
+  driver's `libcuda.so.1` and `libnvidia-encode.so.1` are opened at run time, so the helper needs
+  neither to build nor to start. `nvEncodeAPI.h` is NVIDIA's MIT-licensed header from
+  FFmpeg/nv-codec-headers n11.1.5.3 (driver 470 or newer).
+- `--encoder=auto` (the default) uses the card and falls back to x264 when it can't open (no NVIDIA
+  card, its memory is full, a picture wider than 4096) or stops in the middle of a stream.
+  `--encoder=software` always uses x264, and so does a picture split into stripes.
+- Windows builds have the same encoder (`nvcuda.dll`, `nvEncodeAPI64.dll`), used only with
+  `--encoder=hardware`: nobody has run it on a Windows computer yet.
+- `leave()` in `src/lib.rs` ends the helper without the libraries' exit handlers: NVIDIA's never
+  returns while the encoder is open.
+- The card has no CRF, so `--crf` and the paint-over CRF are the lowest QP it may use.
+
+## A direct route for the picture to viewers far away
+
+One lost packet holds up everything behind it on a WebSocket. At a 50 ms round trip, 1% lost packets
+left 13 to 18 frames a second of a 60 fps stream; this route shows 54 to 61.
+
+- `src/direct/mod.rs`: with `--direct`, a viewer at least `--direct-min-rtt` milliseconds away is
+  offered a WebRTC data channel (str0m; UDP, unordered, nothing sent again by the channel itself). Only
+  the picture moves to it. Input, sound, the clipboard and all control stay on the WebSocket, and so
+  does the picture whenever the route can't open, goes quiet or crashes (`contain`: a panic on it
+  ends only the route, while any other still ends the helper). `--direct-stun` names a STUN server;
+  without one it opens only where one side can reach the other's own address.
+- `src/direct/repair.rs`: each picture travels with spare packets, as many as the measured loss calls
+  for, that rebuild lost ones without another round trip. What they don't cover is asked for again.
+- `web/src/direct.ts` (rebuilding, in the worker) and `web/src/client/direct.ts` (the connection, on
+  the page). A viewer that doesn't know the offer ignores it and keeps the WebSocket.
+- `src/video.rs`: on this route the bitrate stops growing above 5% lost packets and falls above 10%.
+  Fewer are only repaired.
+- `/stats` says who is on it (`direct`) and what is lost (`loss_permille`).
+- `../sctp-proto-0.10.9` and `../str0m-rust-crypto-0.7.0` are changed copies, each with its own
+  `GHOSTEX-CHANGES.md`.
 
 ## Mac permission guide
 

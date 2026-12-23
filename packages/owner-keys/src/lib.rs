@@ -196,6 +196,36 @@ pub fn local_salt() -> Result<Vec<u8>, KeyError> {
     }
 }
 
+/// A short text the app keeps where its keys are, so nothing that only writes Ghostex's files can
+/// change it. Up to [`MAX_NOTE`] bytes: Credential Manager takes 2560.
+pub const MAX_NOTE: usize = 2400;
+
+pub fn read_note(name: &str) -> Result<Option<String>, KeyError> {
+    Store::current()?
+        .read_secret(&note_account(name)?)?
+        .map(|bytes| String::from_utf8(bytes).map_err(|_| KeyError::BadKey))
+        .transpose()
+}
+
+pub fn write_note(name: &str, text: &str) -> Result<(), KeyError> {
+    if text.is_empty() || text.len() > MAX_NOTE {
+        return Err(KeyError::KeyStore("the note is too long".to_string()));
+    }
+    let (store, account) = (Store::current()?, note_account(name)?);
+    store.write_secret(&account, text.as_bytes())?;
+    if store.read_secret(&account)?.as_deref() != Some(text.as_bytes()) {
+        return Err(KeyError::KeyStore("the note wasn't saved".to_string()));
+    }
+    Ok(())
+}
+
+fn note_account(name: &str) -> Result<String, KeyError> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(KeyError::KeyStore("invalid note name".to_string()));
+    }
+    Ok(format!("note-{name}"))
+}
+
 /// The owner key for one connected computer (`scope`: a short name for it, letters, digits and
 /// `-` only), made and saved the first time.
 pub fn load_or_create_scoped_owner_key(scope: &str) -> Result<DeviceKey, KeyError> {

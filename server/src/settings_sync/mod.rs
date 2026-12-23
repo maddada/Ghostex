@@ -18,6 +18,7 @@ mod sidebar_tags;
 mod spaces_bridge;
 mod store;
 
+pub(crate) use engine::AppPatchQueue;
 pub(crate) use exchange::{handle_settings_sync_exchange, EXCHANGE_ENDPOINT};
 pub(crate) use group_view::{
     group_view, main_computer_pick, take_main_computer_pick, GroupComputer, GroupView,

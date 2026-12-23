@@ -26,6 +26,8 @@ pub struct AppState {
     pub resize: bool,
     /// Viewers only watch: input, clipboard writes and the microphone are refused (--read-only).
     pub read_only: bool,
+    /// Ghostex: the second way for the picture to far-away viewers; None: off (--direct).
+    pub direct: Option<Arc<crate::direct::Config>>,
     pub recorder: Arc<crate::record::Recorder>,
     /// The web client's page, with its title filled in (`index_html`).
     pub index: Bytes,
@@ -425,7 +427,8 @@ async fn stats(State(s): State<AppState>) -> Response {
         .map(|c| {
             let (n, age) = c.backlog();
             serde_json::json!({"id": c.id, "video": c.video.load(Ordering::Relaxed), "audio": c.audio.load(Ordering::Relaxed), "inflight": n, "oldest_ms": age,
-                "min_rtt_ms": c.min_rtt_ms.load(Ordering::Relaxed), "queue_ms": c.delay.lock().queue_ms as u64, "delivered_kbps": (c.delivered.lock().rate_bps / 1000.0) as u64})
+                "min_rtt_ms": c.min_rtt_ms.load(Ordering::Relaxed), "queue_ms": c.delay.lock().queue_ms as u64, "delivered_kbps": (c.delivered.lock().rate_bps / 1000.0) as u64,
+                "direct": c.direct_on.load(Ordering::Relaxed), "loss_permille": c.loss_permille.load(Ordering::Relaxed)})
         })
         .collect();
     let body = serde_json::json!({
@@ -479,11 +482,23 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
     let listener = client.clone();
     let writer = tokio::spawn(async move {
         let dbg = std::env::var("VOXL_DEBUG_MARKER").is_ok();
+        // Ghostex: the direct route in use, and its number, which changes whenever the picture
+        // starts over: what is still on the way there then belongs to an older one.
+        let mut route: Option<crate::direct::Handle> = None;
+        let mut number = 0u8;
         while let Some(m) = rx.recv().await {
             let t = Instant::now();
+            let mut tell = false;
             let big = matches!(&m, Out::Bin(b) if b.len() > 2000);
             let msg = match m {
-                Out::Bin(b) => Message::Binary(b),
+                Out::Bin(b) => match &route {
+                    Some(route) if b.first() == Some(&0x01) => {
+                        // An ended route says so with an `Out::Direct` of its own.
+                        let _ = route.send(crate::direct::In::Picture(number, b));
+                        continue;
+                    }
+                    _ => Message::Binary(b),
+                },
                 Out::Audio(b) => {
                     listener.audio_queued.fetch_sub(1, Ordering::Relaxed);
                     // Turned off since it was queued.
@@ -495,8 +510,26 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
                     Message::Binary(b)
                 }
                 Out::Text(t) => Message::Text(t.into()),
+                Out::Hello(t) => {
+                    tell = route.is_some();
+                    number = number.wrapping_add(tell as u8);
+                    Message::Text(t.into())
+                }
+                Out::Direct(to) => {
+                    route = to;
+                    number = number.wrapping_add(1);
+                    Message::Text(route_message(route.is_some(), number).into())
+                }
             };
             if sink.send(msg).await.is_err() {
+                break;
+            }
+            if tell
+                && sink
+                    .send(Message::Text(route_message(true, number).into()))
+                    .await
+                    .is_err()
+            {
                 break;
             }
             if dbg && big {
@@ -550,6 +583,7 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
             _ => {}
         }
     }
+    crate::direct::stop(&client);
     pinger.abort();
     writer.abort();
     send_input(&s.hub, &client, InputEvent::ReleaseAll);
@@ -558,6 +592,10 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
     }
     s.hub.remove_client(client.id);
     log::info!("client {} disconnected", client.id);
+}
+
+fn route_message(on: bool, number: u8) -> String {
+    format!("{{\"t\":\"direct\",\"on\":{on},\"n\":{number}}}")
 }
 
 fn num<T: std::str::FromStr>(it: &mut std::str::Split<'_, char>) -> Option<T> {
@@ -578,9 +616,9 @@ fn send_input(hub: &Hub, client: &Client, event: InputEvent) {
 }
 
 /// Commands a --read-only viewer may send: acks, video and audio on/off, keyframe
-/// requests and ping replies. Everything else acts on the desktop (input, clipboard,
+/// requests, ping replies and the direct route's setup. Everything else acts on the desktop (input, clipboard,
 /// microphone, resizing) and is dropped. The web client keeps the same list.
-const READ_ONLY_COMMANDS: &[&str] = &["a", "v", "au", "kf", "po"];
+const READ_ONLY_COMMANDS: &[&str] = &["a", "v", "au", "kf", "po", "do", "dc", "dx"];
 
 fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collections::VecDeque<u32>) {
     let (cmd, rest) = t.split_once(',').unwrap_or((t, ""));
@@ -615,7 +653,7 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
         }
         "a" => {
             if let Some(id) = num::<u32>(&mut it) {
-                c.on_ack(id);
+                c.on_ack(id, 0);
                 s.hub.wake();
             }
         }
@@ -724,10 +762,23 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
                 if rtts.len() > 20 {
                     rtts.pop_front();
                 }
-                c.min_rtt_ms
-                    .store(*rtts.iter().min().unwrap(), Ordering::Relaxed);
+                let min = *rtts.iter().min().unwrap();
+                c.min_rtt_ms.store(min, Ordering::Relaxed);
+                if let Some(direct) = &s.direct {
+                    if rtts.len() >= 4 {
+                        crate::direct::offer(c, direct, min);
+                    }
+                }
             }
         }
+        // Ghostex: the direct route. do,<offer>; dc,<one address of the viewer>; dx: it is closed.
+        "do" => {
+            if let Some(direct) = &s.direct {
+                crate::direct::start(&s.hub, c, direct, rest);
+            }
+        }
+        "dc" => crate::direct::candidate(c, rest),
+        "dx" => crate::direct::stop(c),
         _ => {}
     }
 }
@@ -781,6 +832,7 @@ mod tests {
             mic: Some(mic_tx),
             resize: true,
             read_only,
+            direct: None,
             recorder: crate::record::Recorder::new(hub.clone(), Duration::from_secs(1)),
             index: Bytes::new(),
             favicon: Bytes::new(),

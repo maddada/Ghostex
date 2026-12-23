@@ -56,11 +56,17 @@ pub(crate) fn remote_screen_sound_enabled(paths: &GxserverPaths) -> bool {
 /// screen or more changes (scrolling, a moved window), so each frame gets the bits of the ones it
 /// replaces: up to 15, 30 or 60 a second. Typing and small changes still go out at once.
 ///
-/// CDXC:RemoteScreen 2026-12-18 WHY: measured on a scrolled text page at 2516x1626 (the stream a
-/// 16-inch MacBook sends), x264's `ultrafast` (voxl's default) gave 16 dB at 4 Mbit/s and 26 dB at
-/// 16 Mbit/s for the moving frames: the blocks the user saw. `superfast` gives 23 and 32 dB at
-/// 60 frames, and at 30 frames 25 and 35 dB, with about a fifth less encoder time than before
-/// (fewer frames), so the helper always runs `superfast` and Balanced is the default.
+/// CDXC:RemoteScreen 2026-12-22 DECISION: asked "May Balanced go above 30 fps on a fast
+/// connection?" (Q2231), the user picked "Yes, up to 60 when there is room": it drops back to 30
+/// when the connection is slow, and Sharp and Smooth stay as they are. The helper decides what
+/// counts as room (`RateCtl::roomy` in its video.rs).
+///
+/// CDXC:RemoteScreen 2026-12-22 WHY: the helper runs its own `screen` preset. x264's `ultrafast`
+/// (voxl's default) turned scrolled text into blocks: 24 dB on fast scrolled 4K text at 8 Mbit/s
+/// and 30 frames, where `superfast` gave 29.6 dB, but `superfast` needs about 20 ms a 4K frame, too
+/// long for 60 frames. `screen` is `ultrafast` with the four choices that cost it the text (CABAC,
+/// one subpixel step, small intra blocks, the 8x8 transform): 28.9 dB there, and 1.5 to 2 dB above
+/// `superfast` at 30 Mbit/s, in about half the time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Quality {
     Sharp,
@@ -93,6 +99,15 @@ impl Quality {
             Self::Sharp => 15,
             Self::Balanced => 30,
             Self::Smooth => 0,
+        }
+    }
+
+    /// The helper's `--roomy-motion-framerate`: the same limit while the connection has room to
+    /// spare.
+    pub(crate) fn roomy_motion_framerate(self) -> u32 {
+        match self {
+            Self::Sharp => self.motion_framerate(),
+            Self::Balanced | Self::Smooth => 0,
         }
     }
 }

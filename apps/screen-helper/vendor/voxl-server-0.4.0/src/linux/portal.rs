@@ -3,9 +3,8 @@
 //! - Restore token: `persist_mode = 2` saved atomically to `--portal-token-file` (0600) so the
 //!   OS consent prompt only shows once per computer.
 //! - Video: PipeWire stream via dynamically loaded `libpipewire-0.3.so.0` (`pipewire_ffi.rs`).
-//! - Input: `RemoteDesktop.ConnectToEIS` (`reis` pure-Rust EI client) with automatic fallback to
-//!   D-Bus `NotifyPointerMotionAbsolute` / `NotifyPointerButton` / `NotifyPointerAxis` /
-//!   `NotifyKeyboardKeysym`.
+//! - Input: D-Bus `NotifyPointerMotionAbsolute` / `NotifyPointerButton` / `NotifyPointerAxis` /
+//!   `NotifyKeyboardKeysym`. Never `ConnectToEIS`: the portal refuses `Notify*` after it.
 
 use super::pipewire_ffi::*;
 use super::{compute_stream_size, DisplayInfo, SHARED_DISPLAY_GEOM};
@@ -34,13 +33,17 @@ const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const RD_IFACE: &str = "org.freedesktop.portal.RemoteDesktop";
 const SC_IFACE: &str = "org.freedesktop.portal.ScreenCast";
 const REQ_IFACE: &str = "org.freedesktop.portal.Request";
+const SESSION_IFACE: &str = "org.freedesktop.portal.Session";
 
 /// Active portal session shared between capture and input threads.
 pub struct PortalSession {
+    /// The connection that opened the session. The portal closes the session when it goes away and
+    /// takes input for the session from no other connection.
+    conn: Connection,
     pub session_handle: OwnedObjectPath,
     pub streams: Vec<PortalStream>,
-    pub pipewire_fd: Mutex<Option<OwnedFd>>,
-    pub eis_fd: Mutex<Option<OwnedFd>>,
+    /// Opened with the session for the first capture; see [`PortalSession::pipewire`].
+    first_pipewire: Mutex<Option<OwnedFd>>,
 }
 
 #[derive(Clone, Debug)]
@@ -48,6 +51,48 @@ pub struct PortalStream {
     pub node_id: u32,
     pub width: u32,
     pub height: u32,
+}
+
+impl PortalSession {
+    /// A PipeWire connection for one capture: a used one cannot carry a second. The first capture
+    /// starts on the server's runtime, where a zbus call panics, so its connection is ready made;
+    /// later ones (another display, a new size) start on the plain `capture` thread.
+    fn pipewire(&self) -> Result<OwnedFd, String> {
+        if let Some(fd) = self.first_pipewire.lock().take() {
+            return Ok(fd);
+        }
+        open_pipewire(&self.conn, &self.session_handle)
+    }
+}
+
+fn open_pipewire(conn: &Connection, session_handle: &OwnedObjectPath) -> Result<OwnedFd, String> {
+    let sc_proxy = Proxy::new(conn, PORTAL_BUS, PORTAL_PATH, SC_IFACE)
+        .map_err(|e| format!("ScreenCast proxy: {e}"))?;
+    let empty: HashMap<&str, Value<'_>> = HashMap::new();
+    let fd: ZOwnedFd = sc_proxy
+        .call("OpenPipeWireRemote", &(session_handle, empty))
+        .map_err(|e| format!("ScreenCast.OpenPipeWireRemote: {e}"))?;
+    Ok(fd.into())
+}
+
+/// Ends the helper when the desktop ends the session (its own Stop sharing button): the viewer
+/// would otherwise keep looking at the last frame.
+fn watch_closed(conn: Connection, session_handle: OwnedObjectPath) -> Result<(), String> {
+    let session = Proxy::new_owned(conn, PORTAL_BUS, session_handle, SESSION_IFACE)
+        .map_err(|e| format!("portal session proxy: {e}"))?;
+    let mut closed = session
+        .receive_signal("Closed")
+        .map_err(|e| format!("portal Closed signal: {e}"))?;
+    std::thread::Builder::new()
+        .name("portal-closed".into())
+        .spawn(move || {
+            if closed.next().is_some() {
+                log::error!("the desktop stopped sharing the screen");
+                crate::leave(1);
+            }
+        })
+        .map_err(|e| format!("spawn portal-closed: {e}"))?;
+    Ok(())
 }
 
 static ACTIVE_SESSION: Mutex<Option<Arc<PortalSession>>> = Mutex::new(None);
@@ -124,13 +169,37 @@ fn next_token(prefix: &str) -> String {
     format!("ghostex_{prefix}_{}_{n}", std::process::id())
 }
 
-/// Opens (or returns the active) RemoteDesktop + ScreenCast portal session, reusing and updating
-/// `restore_token` in `token_file` (`persist_mode = 2`).
-pub fn ensure_session(token_file: Option<&Path>) -> Result<Arc<PortalSession>, String> {
-    if let Some(existing) = ACTIVE_SESSION.lock().clone() {
-        return Ok(existing);
-    }
+/// Opens the portal session capture and input share. Call it once, before either starts.
+///
+/// CDXC:RemoteScreen 2026-12-22 WHY: zbus's blocking calls run a Tokio runtime of their own, and
+/// starting one on a thread of the server's runtime panics, which aborted the helper on every GNOME
+/// and KDE start (#2068). They all stay on plain threads: this one, which the server awaits because
+/// the desktop's dialog can wait on a person, and `portal-input`.
+pub async fn connect(token_file: Option<PathBuf>) -> Result<(), String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("portal-session".into())
+        .spawn(move || {
+            let _ = tx.send(open_session(token_file.as_deref()));
+        })
+        .map_err(|e| format!("spawn portal-session: {e}"))?;
+    let session = rx
+        .await
+        .map_err(|_| "the portal session thread ended early".to_string())??;
+    *ACTIVE_SESSION.lock() = Some(Arc::new(session));
+    Ok(())
+}
 
+fn active_session() -> Result<Arc<PortalSession>, String> {
+    ACTIVE_SESSION
+        .lock()
+        .clone()
+        .ok_or_else(|| "no portal session is open".to_string())
+}
+
+/// Opens a RemoteDesktop + ScreenCast portal session, reusing and updating `restore_token` in
+/// `token_file` (`persist_mode = 2`). Blocks until the desktop's dialog is answered.
+fn open_session(token_file: Option<&Path>) -> Result<PortalSession, String> {
     let conn = Connection::session().map_err(|e| format!("D-Bus session connect: {e}"))?;
     let saved_token = load_restore_token(token_file);
 
@@ -142,7 +211,9 @@ pub fn ensure_session(token_file: Option<&Path>) -> Result<Arc<PortalSession>, S
     opts.insert("session_handle_token", Value::from(sess_tok.as_str()));
     let (code, res) = portal_request_call(&conn, RD_IFACE, "CreateSession", (opts,), &req_tok)?;
     if code != 0 {
-        return Err(format!("RemoteDesktop.CreateSession cancelled or failed (code {code})"));
+        return Err(format!(
+            "RemoteDesktop.CreateSession cancelled or failed (code {code})"
+        ));
     }
     let session_str: String = res
         .get("session_handle")
@@ -171,17 +242,14 @@ pub fn ensure_session(token_file: Option<&Path>) -> Result<Arc<PortalSession>, S
         return Err(format!("RemoteDesktop.SelectDevices failed (code {code})"));
     }
 
-    // 3. ScreenCast.SelectSources on the same session (monitor = 1, multiple = true, cursor = 2)
+    // 3. ScreenCast.SelectSources on the same session (monitor = 1, multiple = true, cursor = 2).
+    // The restore token went to SelectDevices: the portal refuses one here for a remote desktop.
     let req_tok = next_token("sources");
     let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
     opts.insert("handle_token", Value::from(req_tok.as_str()));
     opts.insert("types", Value::from(1u32));
     opts.insert("multiple", Value::from(true));
     opts.insert("cursor_mode", Value::from(2u32));
-    opts.insert("persist_mode", Value::from(2u32));
-    if let Some(rt) = &saved_token {
-        opts.insert("restore_token", Value::from(rt.as_str()));
-    }
     let (code, _) = portal_request_call(
         &conn,
         SC_IFACE,
@@ -197,6 +265,8 @@ pub fn ensure_session(token_file: Option<&Path>) -> Result<Arc<PortalSession>, S
     let req_tok = next_token("start");
     let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
     opts.insert("handle_token", Value::from(req_tok.as_str()));
+    // gxserver reads this line and the one after the answer (server/src/remote_screen/diagnose.rs).
+    log::info!("asking the desktop to share the screen");
     let (code, res) = portal_request_call(
         &conn,
         RD_IFACE,
@@ -212,20 +282,12 @@ pub fn ensure_session(token_file: Option<&Path>) -> Result<Arc<PortalSession>, S
             "Desktop sharing permission was denied or cancelled (portal code {code})"
         ));
     }
-
-    if let Some(new_token) = res
-        .get("restore_token")
-        .and_then(|v| String::try_from(v.clone()).ok())
-    {
-        save_restore_token(token_file, &new_token);
-    }
+    log::info!("the desktop allowed screen sharing");
 
     // Parse streams: Vec<(u32, HashMap<String, OwnedValue>)>
     let mut streams = Vec::new();
     if let Some(val) = res.get("streams") {
-        if let Ok(raw_streams) =
-            Vec::<(u32, HashMap<String, OwnedValue>)>::try_from(val.clone())
-        {
+        if let Ok(raw_streams) = Vec::<(u32, HashMap<String, OwnedValue>)>::try_from(val.clone()) {
             for (node_id, props) in raw_streams {
                 let (w, h) = props
                     .get("size")
@@ -244,32 +306,24 @@ pub fn ensure_session(token_file: Option<&Path>) -> Result<Arc<PortalSession>, S
         return Err("ScreenCast portal returned no monitor streams".into());
     }
 
+    // Saved only now: an answer that shares no monitor would otherwise be repeated on every start.
+    if let Some(new_token) = res
+        .get("restore_token")
+        .and_then(|v| String::try_from(v.clone()).ok())
+    {
+        save_restore_token(token_file, &new_token);
+    }
+
     // 5. OpenPipeWireRemote
-    let sc_proxy = Proxy::new(&conn, PORTAL_BUS, PORTAL_PATH, SC_IFACE)
-        .map_err(|e| format!("ScreenCast proxy: {e}"))?;
-    let empty: HashMap<&str, Value<'_>> = HashMap::new();
-    let pw_fd: ZOwnedFd = sc_proxy
-        .call("OpenPipeWireRemote", &(&session_handle, empty))
-        .map_err(|e| format!("ScreenCast.OpenPipeWireRemote: {e}"))?;
-    let pipewire_fd: OwnedFd = pw_fd.into();
+    let first_pipewire = open_pipewire(&conn, &session_handle)?;
+    watch_closed(conn.clone(), session_handle.clone())?;
 
-    // 6. Optional ConnectToEIS (GNOME 45+ / KDE 6.1+); fallback to D-Bus Notify* if absent.
-    let rd_proxy = Proxy::new(&conn, PORTAL_BUS, PORTAL_PATH, RD_IFACE)
-        .map_err(|e| format!("RemoteDesktop proxy: {e}"))?;
-    let empty_eis: HashMap<&str, Value<'_>> = HashMap::new();
-    let eis_fd: Option<OwnedFd> = rd_proxy
-        .call::<_, _, ZOwnedFd>("ConnectToEIS", &(&session_handle, empty_eis))
-        .ok()
-        .map(OwnedFd::from);
-
-    let session = Arc::new(PortalSession {
+    Ok(PortalSession {
+        conn,
         session_handle,
         streams,
-        pipewire_fd: Mutex::new(Some(pipewire_fd)),
-        eis_fd: Mutex::new(eis_fd),
-    });
-    *ACTIVE_SESSION.lock() = Some(session.clone());
-    Ok(session)
+        first_pipewire: Mutex::new(Some(first_pipewire)),
+    })
 }
 
 pub fn list_displays() -> Vec<DisplayInfo> {
@@ -446,27 +500,30 @@ pub struct PortalCapturer {
     pub mb_cols: usize,
     pub changes: Vec<(u32, u32, u32, u32)>,
     stop: Arc<AtomicBool>,
+    running_loop: Arc<Mutex<Option<RunningLoop>>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+/// The capture thread's PipeWire loop while it runs, so `Drop` can end it from another thread
+/// (`pw_main_loop_quit` may be called from any). A still screen brings no frame to end it on.
+struct RunningLoop {
+    pw: Arc<PipeWireLib>,
+    main_loop: *mut pw_main_loop,
+}
+
+// SAFETY: the pointer is only used under the mutex, which the capture thread empties before it
+// destroys the loop.
+unsafe impl Send for RunningLoop {}
+
 impl PortalCapturer {
-    pub fn new(
-        token_file: Option<PathBuf>,
-        selected_node: Option<u32>,
-        max_pixels: Option<u64>,
-    ) -> Result<Self, String> {
-        let session = ensure_session(token_file.as_deref())?;
+    pub fn new(selected_node: Option<u32>, max_pixels: Option<u64>) -> Result<Self, String> {
+        let session = active_session()?;
         let stream_info = selected_node
             .and_then(|id| session.streams.iter().find(|s| s.node_id == id))
             .unwrap_or(&session.streams[0])
             .clone();
-        let pw_fd = session
-            .pipewire_fd
-            .lock()
-            .as_ref()
-            .and_then(|fd| fd.try_clone().ok())
-            .ok_or("Portal PipeWire fd is unavailable")?;
         let pw = Arc::new(PipeWireLib::load()?);
+        let pw_fd = session.pipewire()?;
         let (wake_r, wake_w) = wake_pipe().map_err(|e| format!("wake pipe: {e}"))?;
         let stop = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Mutex::new(PwShared {
@@ -481,6 +538,8 @@ impl PortalCapturer {
 
         let shared_t = shared.clone();
         let stop_t = stop.clone();
+        let running_loop = Arc::new(Mutex::new(None));
+        let running_loop_t = running_loop.clone();
         let node_id = stream_info.node_id;
 
         let thread = std::thread::Builder::new()
@@ -566,7 +625,12 @@ impl PortalCapturer {
                         let _ = tx.send(Err(format!("pw_stream_connect failed ({res})")));
                     }
                 } else {
+                    *running_loop_t.lock() = Some(RunningLoop {
+                        pw: pw.clone(),
+                        main_loop,
+                    });
                     (pw.pw_main_loop_run)(main_loop);
+                    running_loop_t.lock().take();
                 }
 
                 (pw.pw_stream_destroy)(stream);
@@ -613,6 +677,7 @@ impl PortalCapturer {
             mb_cols,
             changes: vec![(0, 0, width, height)],
             stop,
+            running_loop,
             thread: Some(thread),
         };
         cap.pump()?;
@@ -717,6 +782,10 @@ impl PortalCapturer {
 impl Drop for PortalCapturer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(running) = &*self.running_loop.lock() {
+            // SAFETY: the loop outlives its entry here (see `RunningLoop`).
+            unsafe { (running.pw.pw_main_loop_quit)(running.main_loop) };
+        }
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -724,34 +793,28 @@ impl Drop for PortalCapturer {
 }
 
 // ============================================================================
-// Portal Input (EIS via `reis` or D-Bus `RemoteDesktop.Notify*`)
+// Portal Input (D-Bus `RemoteDesktop.Notify*`)
 // ============================================================================
 
 pub fn spawn_input(
-    token_file: Option<PathBuf>,
     clipboard: Option<ClipboardHandle>,
     px_per_notch: f64,
 ) -> Result<mpsc::Sender<InputEvent>, String> {
-    let session = ensure_session(token_file.as_deref())?;
+    let session = active_session()?;
     let (tx, rx) = mpsc::channel::<InputEvent>();
 
     std::thread::Builder::new()
         .name("portal-input".into())
         .spawn(move || {
-            let Ok(conn) = Connection::session() else {
-                return;
-            };
-            let Ok(rd) = Proxy::new(&conn, PORTAL_BUS, PORTAL_PATH, RD_IFACE) else {
-                return;
+            let rd = match Proxy::new(&session.conn, PORTAL_BUS, PORTAL_PATH, RD_IFACE) {
+                Ok(rd) => rd,
+                Err(e) => {
+                    log::error!("input init failed: RemoteDesktop proxy: {e}");
+                    return;
+                }
             };
             let sess_handle = &session.session_handle;
             let empty: HashMap<&str, Value<'_>> = HashMap::new();
-
-            // Check if EIS socket is present (logged for diagnostics; D-Bus NotifyKeyboardKeysym
-            // accepts X11 keysyms directly across GNOME & KDE with zero layout drift).
-            if session.eis_fd.lock().is_some() {
-                log::info!("portal session supports EIS; using portal RemoteDesktop input");
-            }
 
             while let Ok(ev) = rx.recv() {
                 let geom = *SHARED_DISPLAY_GEOM.lock();

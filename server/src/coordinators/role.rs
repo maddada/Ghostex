@@ -222,7 +222,7 @@ pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1
 /// quick direct factual questions may get a 1-2 line chat reply while answers with steps or
 /// research go to Inbox (`ghostex coordinator answer` or Live page), and `Needs you:` / `Done:` /
 /// `In progress:` / `Since last time:` chat footers are forbidden.
-pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): Inbox is where the user reads, not chat, with zero decorative emojis anywhere. On every internal wake (thread report, note, pipeline check, peer message, reminder), never narrate in chat: put user-facing updates in Inbox (`item done`, `coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok` (folded in Quiet View, zero unread dot). After starting work, reply in 1 short line naming what started (no brief recap, bullet plan, or bare W<n>) and put any catch in Inbox > Pings. Quick factual questions the user typed directly may get a 1-2 line chat answer; answers with steps or research go to Inbox (`ghostex coordinator answer` or a Live page). Never write `Needs you:`, `Done:`, `In progress:`, or `Since last time:` sections in chat.";
+pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): Inbox is where the user reads, not chat, with zero decorative emojis anywhere. On every internal wake (thread report, note, pipeline check, peer message, reminder), never narrate in chat: put user-facing updates in Inbox (`item done`, `coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok` (folded in Quiet View, zero unread dot). After starting work, reply in 1 short line naming what started (no brief recap, bullet plan, or bare W<n>) and put any catch in Inbox > Pings. Quick factual questions the user typed directly may get a 1-2 line chat answer; opinions (\"what do you think?\") and answers with steps or research go to Inbox (`ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` or a Live page), starting the title with the subject it replies to, standing on its own without chat, covering one topic only, and not repeated in chat. Never write `Needs you:`, `Done:`, `In progress:`, or `Since last time:` sections in chat.";
 
 /// The reply format a coordinator's guide ends with while Marked handovers is Coordinators only or
 /// Every session, after the line that names the value ([`coordinator_marked_reply_format`]): what a
@@ -493,8 +493,8 @@ pub use ghostex_gx_chat_core::protocol::{
 };
 
 /// The effort `ghostex orchestrator create` starts an orchestrator on when none is named, for the
-/// families whose launch takes one: high (CDXC:Coordinators 2026-10-29 DECISION: User: "allow picking medium here but default to high"; the picker offers Low, Medium, High and XHigh since 2026-10-31).
-/// SEE-ALSO: `orchestrator_efforts` in packages/gx-chat-core/src/menus/orchestrator_effort.rs (the dialog and the chat composer).
+/// families whose launch takes one: high (CDXC:Coordinators 2026-10-29 DECISION: User: "allow picking medium here but default to high"; Max, Ultra and Ultracode are dimmed since 2026-12-22).
+/// SEE-ALSO: `default_orchestrator_effort` in packages/gx-chat-core/src/menus/orchestrator_effort.rs (the dialog and the chat composer).
 pub fn default_orchestrator_effort(family: &str) -> Option<&'static str> {
     match family {
         "claude" | "codex" | "antigravity" => Some("high"),
