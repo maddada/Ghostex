@@ -9,7 +9,7 @@ use crate::{
     storage::open_gxserver_database,
 };
 use chrono::{DateTime, Utc};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
@@ -198,7 +198,7 @@ fn continue_prompt(trigger: Option<&str>) -> String {
 /// CDXC:AgentProviders 2026-10-16 DECISION:
 /// User (2026-10-16) picked "Don't count blocked tries": when something on the agent's screen blocks a quick retry (a Claude popup, for example), that try must not use up one of the five quick tries; only a try that actually reached the agent counts. A blocked try waits and tries again once the screen is clear, the card's countdown and try number stay true, and a screen that stays blocked is shown on the card by what blocks it (`screen_block` in api_errors.rs, from what the chat already knows) instead of looping unseen. This extends the 2026-10-15 decision below.
 /// User (2026-10-15): "also i noticed you didn't retry when i got this error please fix! should've retried!", then chose "fast first then the existing schedule: wait for the network, retry after 5s, 15s, 1m, 2m, 5m; if all fail, fall back to the 5/10/20/40/60-minute schedule until it works or Stop; report to the orchestrator once the fast stage gives up", and "keep the one existing 'Retry after temporary errors' switch". This extends the 2026-09-05 decision ("automatic continuation after errors with increasingly slower retries so unattended work can recover. Temporary errors retry after 5, 10, 20, 40, then 60 minutes; the one-hour cap continues until recovery or Stop"): a connection or server error (`streamError`) now gets the five quick tries first, each one sent only once the provider's API host answers again, and other temporary errors keep the slow schedule alone. Schedule and detection: api_errors.rs.
-/// WHY: A durable claim precedes every send. An interrupted or ambiguous send requires attention rather than replaying a possibly accepted prompt. Authentication, approvals, refusals and uncertain delivery are not temporary errors.
+/// WHY: A durable claim precedes every send. An interrupted or ambiguous send requires attention rather than replaying a possibly accepted prompt; only the "." after an automatic account switch is sent once more (CDXC:AgentProviders 2026-12-23, Q2379, in carry_on.rs). Authentication, approvals, refusals and uncertain delivery are not temporary errors.
 pub(crate) fn start(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
@@ -492,6 +492,21 @@ pub(crate) fn collect(
             ),
         }
     }
+    // Chats that moved to another account and have not carried on yet (carry_on.rs).
+    for session in &targets {
+        if let Err(error) = super::carry_on::check(state, &db, &repo, &registry, session) {
+            log(
+                state,
+                LogLevel::Warn,
+                "carryOnCheckFailed",
+                Some(error.message),
+                json!({
+                    "projectId": session["projectId"],
+                    "sessionId": session["sessionId"],
+                }),
+            );
+        }
+    }
     // A provider with nothing saved follows `Policy::default`, which is on. Explicit "Do nothing"
     // (!policy.enabled) wins over Autopilot, though any active wait still settles first.
     if registry.accounts.is_empty()
@@ -603,7 +618,8 @@ fn restore_candidates(
                          THEN json_extract(runtimeSettingsJson, '$.accountRecovery.status') END,
                     CASE WHEN json_type(runtimeSettingsJson, '$.accountSwitch.phase') = 'text'
                          THEN json_extract(runtimeSettingsJson, '$.accountSwitch.phase') END,
-                    json_type(runtimeSettingsJson, '$.quotaLimit') = 'object'
+                    json_type(runtimeSettingsJson, '$.quotaLimit') = 'object',
+                    json_type(runtimeSettingsJson, '$.carryOn') = 'object'
              FROM sessions
              ORDER BY updatedAt DESC, projectId ASC, sessionId ASC",
         )
@@ -642,6 +658,9 @@ fn restore_candidates(
             if row.get::<_, Option<bool>>(10)? == Some(true) {
                 runtime.insert("quotaLimit".into(), json!({}));
             }
+            if row.get::<_, Option<bool>>(11)? == Some(true) {
+                runtime.insert(super::carry_on::RUNTIME_KEY.into(), json!({}));
+            }
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -675,6 +694,7 @@ fn restore_may_apply(registry: &Registry, session: &Value) -> bool {
     stale_slot
         || runtime["accountRecovery"]["accountWait"].is_object()
         || runtime["quotaLimit"].is_object()
+        || runtime[super::carry_on::RUNTIME_KEY].is_object()
         || runtime.get("accountSuppressedUsageNoticeAt").is_some()
         || runtime["accountRecovery"]["status"] == "retrying"
         || runtime["accountRecovery"]["status"] == "waiting"
@@ -684,7 +704,7 @@ fn restore_may_apply(registry: &Registry, session: &Value) -> bool {
         )
 }
 /// Startup repair for one session: slot migration, the suppressed usage notice, and a recovery interrupted by the restart.
-fn restore_session(
+pub(crate) fn restore_session(
     state: &AppState,
     repo: &DomainRepository<'_>,
     registry: &Registry,
@@ -715,6 +735,13 @@ fn restore_session(
     }
     super::limit_wait::restore(&session);
     super::quota_wait::restore(state, repo, &session);
+    if let Some(runtime) = super::carry_on::restore(
+        &session,
+        crate::computer_startup::ComputerStartupSettings::read(&state.paths).resume_sessions,
+    ) {
+        endpoint::update_session_changes(repo, &session, &runtime, Map::new())?;
+        session = repo.get_session(pid, sid)?.unwrap_or(session);
+    }
     if let Some(since) = time(session.pointer("/runtimeSettings/accountSuppressedUsageNoticeAt")) {
         crate::session_chat_notice::suppress_account_usage_notice(pid, sid, since);
     }
@@ -2251,7 +2278,18 @@ pub(crate) fn user_action(
         .as_object()
         .cloned()
         .unwrap_or_default();
+    if stop {
+        super::carry_on::forget(&mut runtime, &row);
+    } else {
+        super::carry_on::note_message(&mut runtime, &row);
+    }
     if !runtime.contains_key("accountRecovery")
+        && row
+            .pointer(&format!(
+                "/runtimeSettings/{}",
+                super::carry_on::RUNTIME_KEY
+            ))
+            .is_none()
         && !runtime.contains_key("accountRecoverySuppressed")
         && !runtime.contains_key("accountPolicyOverride")
         && !follows_enabled_defaults(&repo, &db, project, &row)?

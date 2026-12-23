@@ -411,3 +411,241 @@ fn retry_carries_on_exactly_when_the_failed_switch_would_have() {
         assert!(!owed(switch.clone()), "{switch}");
     }
 }
+
+impl Chat {
+    /// One turn of the 30-second pass for this chat.
+    fn pass(&self) {
+        tokio::task::block_in_place(|| {
+            let db = open_gxserver_database(&self.state.paths).unwrap();
+            let repo = DomainRepository::new(&db, self.state.metadata.server_id.as_str());
+            let registry = Default::default();
+            carry_on::check(&self.state, &db, &repo, &registry, &self.stored()).unwrap();
+        });
+    }
+
+    /// Lets the chat's last message be `seconds` old.
+    fn sent_ago(&self, seconds: i64) {
+        let db = open_gxserver_database(&self.state.paths).unwrap();
+        let repo = DomainRepository::new(&db, self.state.metadata.server_id.as_str());
+        let row = self.stored();
+        let mut runtime = row["runtimeSettings"].as_object().unwrap().clone();
+        let at = chrono::Utc::now() - chrono::Duration::seconds(seconds);
+        runtime["carryOn"]["sentAt"] = json!(at.to_rfc3339());
+        crate::accounts::endpoint::update_session_members(&repo, &row, &runtime, &["carryOn"])
+            .unwrap();
+    }
+
+    fn restart(&self, resume: bool) {
+        let db = open_gxserver_database(&self.state.paths).unwrap();
+        let repo = DomainRepository::new(&db, self.state.metadata.server_id.as_str());
+        let row = self.stored();
+        if let Some(runtime) = carry_on::restore(&row, resume) {
+            crate::accounts::endpoint::update_session_changes(
+                &repo,
+                &row,
+                &runtime,
+                Default::default(),
+            )
+            .unwrap();
+        }
+    }
+
+    async fn carried_on(&self, sends: u64) {
+        self.until("the message was sent", |chat| {
+            chat.runtime("/carryOn/sends") == sends
+                && chat.runtime("/accountRecovery/status") == "resumed"
+        })
+        .await;
+    }
+
+    fn blocked(&self) -> bool {
+        crate::presentation::attention_alerts::blocked_state(&self.stored()).is_some()
+    }
+
+    fn card(&self) -> Option<SessionChatTerminalNotice> {
+        carry_on::card(&self.project, &self.session)
+    }
+
+    fn bell_rows(&self) -> usize {
+        let db = open_gxserver_database(&self.state.paths).unwrap();
+        crate::notification_feed::store::read_notification_feed_state(&db).unwrap()["items"]
+            .as_array()
+            .map_or(0, Vec::len)
+    }
+
+    async fn press(&self, carry_on: bool) {
+        let params = json!({ "projectId": self.project, "sessionId": self.session });
+        carry_on::answer(&self.state, params.as_object().unwrap(), carry_on)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_chat_gets_one_more_message_and_then_the_card() {
+    let chat = Chat::moved();
+    let host = Host::open(&chat, None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    chat.carry_on();
+    chat.carried_on(1).await;
+    // It still has time to answer, however often the pass runs.
+    chat.pass();
+    chat.pass();
+    assert_eq!(host.taken().len(), 1);
+    chat.sent_ago(90);
+    chat.pass();
+    chat.carried_on(2).await;
+    assert_eq!(host.taken(), [".", "."]);
+    assert!(chat.card().is_none() && !chat.blocked());
+    chat.sent_ago(90);
+    chat.pass();
+    chat.pass();
+    assert_eq!(host.taken().len(), 2);
+    let card = chat.card().unwrap();
+    assert_eq!(card.title, "This chat didn't continue");
+    assert!(card.owns_dismiss && !card.blocks_input());
+    assert!(chat.blocked());
+    assert_eq!(chat.bell_rows(), 1);
+    // Continue sends once, even when it is pressed twice.
+    chat.press(true).await;
+    chat.press(true).await;
+    chat.carried_on(1).await;
+    assert_eq!(host.taken().len(), 3);
+    assert!(chat.card().is_none() && !chat.blocked());
+    chat.answers();
+    chat.pass();
+    assert!(chat.runtime("/carryOn").is_null());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_answers_is_left_alone() {
+    let chat = Chat::moved();
+    let host = Host::open(&chat, None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    chat.carry_on();
+    chat.carried_on(1).await;
+    chat.answers();
+    chat.pass();
+    assert!(chat.runtime("/carryOn").is_null());
+    assert_eq!(host.taken(), ["."]);
+    assert!(!chat.blocked());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_and_dismiss_end_it_for_good() {
+    for dismiss in [false, true] {
+        let chat = Chat::moved();
+        let host = Host::open(&chat, None);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        chat.carry_on();
+        chat.carried_on(1).await;
+        if dismiss {
+            chat.sent_ago(90);
+            chat.pass();
+            chat.carried_on(2).await;
+            chat.sent_ago(90);
+            chat.pass();
+            assert!(chat.blocked());
+            chat.press(false).await;
+        } else {
+            chat.sent_ago(90);
+            chat.user_action(true);
+        }
+        let sent = host.taken().len();
+        chat.pass();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(host.taken().len(), sent);
+        assert!(chat.runtime("/carryOn").is_null());
+        assert!(chat.card().is_none() && !chat.blocked());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_carries_on_or_asks_as_the_setting_says() {
+    for resume in [true, false] {
+        let chat = Chat::moved();
+        // Nobody listens yet, so the server stops before the message went out.
+        chat.carry_on();
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let _ = chat.state.shutdown_tx.send(());
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        chat.restart(resume);
+        let host = Host::open(&chat, None);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        chat.pass();
+        if resume {
+            chat.carried_on(1).await;
+            assert_eq!(host.taken(), ["."]);
+            assert!(!chat.blocked());
+        } else {
+            assert!(chat.blocked() && chat.card().is_some());
+            assert_eq!(chat.bell_rows(), 1);
+            assert!(host.taken().is_empty());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_after_the_message_went_out_never_makes_it_three() {
+    let chat = Chat::moved();
+    let host = Host::open(&chat, None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    chat.carry_on();
+    chat.carried_on(1).await;
+    chat.restart(true);
+    chat.sent_ago(90);
+    chat.pass();
+    chat.carried_on(2).await;
+    chat.restart(true);
+    chat.sent_ago(90);
+    chat.pass();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(host.taken().len(), 2);
+    assert!(chat.blocked());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_carry_on_nobody_owes_any_more_ends_by_itself() {
+    let chat = Chat::moved();
+    // Nobody listens, so it waits; meanwhile the chat went on by itself and the note went.
+    chat.carry_on();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(chat.runtime("/accountRecovery/status"), "retrying");
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+    let row = chat.stored();
+    let mut runtime = row["runtimeSettings"].as_object().unwrap().clone();
+    runtime.remove("carryOn");
+    crate::accounts::endpoint::update_session_members(&repo, &row, &runtime, &["carryOn"]).unwrap();
+    chat.until("it ended", |chat| {
+        chat.runtime("/accountRecovery/status") == "resumed"
+    })
+    .await;
+    let host = Host::open(&chat, None);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(host.taken().is_empty(), "{:?}", host.taken());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_switch_blocks_the_chat_without_a_second_card() {
+    let chat = Chat::moved();
+    let host = Host::open(&chat, None);
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+    let row = chat.stored();
+    let mut runtime = row["runtimeSettings"].as_object().unwrap().clone();
+    carry_on::owe(&mut runtime, &row, Some("Work"), Some("usageLimit"));
+    crate::accounts::switch_progress::set_phase(&mut runtime, "failed", Some("No answer."));
+    crate::accounts::endpoint::update_session_changes(&repo, &row, &runtime, Default::default())
+        .unwrap();
+    chat.pass();
+    chat.pass();
+    assert!(chat.blocked() && chat.card().is_none());
+    assert_eq!(chat.bell_rows(), 1);
+    // The same after a restart: its own card, with Retry, says what happened.
+    chat.restart(true);
+    chat.pass();
+    assert!(chat.blocked() && chat.card().is_none());
+    assert_eq!(chat.runtime("/accountSwitch/phase"), "failed");
+    assert!(host.taken().is_empty(), "{:?}", host.taken());
+}
