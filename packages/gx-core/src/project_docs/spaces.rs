@@ -80,6 +80,8 @@ impl SpacesDocument {
             // Always written, `null` too, for the same reason: gxserver keeps a stored logo for a
             // write without the field, so Remove logo has to say so.
             wire["logo"] = json!(space.logo);
+            // Likewise: `null` says the icon and logo speak for themselves again.
+            wire["iconSource"] = json!(space.icon_source);
             spaces.insert(space_id.clone(), wire);
         }
         json!({ "order": self.state.order, "spaces": Value::Object(spaces) })

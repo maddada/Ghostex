@@ -430,6 +430,7 @@ pub(super) fn snapshot_from_view(
             )
             .collect(),
         spaces_enabled: view.spaces_enabled,
+        hide_project_icons: view.hide_project_icons,
         bots_enabled: view.bots_enabled,
         bots_mode: view.bots_mode,
         autopilot_available: view.autopilot_available,

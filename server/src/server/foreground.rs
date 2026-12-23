@@ -381,6 +381,7 @@ pub async fn run_gxserver_foreground(
         repository_clone_jobs: RepositoryCloneJobManager::default(),
         session_chat_followers: Arc::new(Mutex::new(HashMap::new())),
         session_chat_option_cache: Arc::new(Mutex::new(HashMap::new())),
+        settings_patch_queue: Default::default(),
         share_manager: Arc::new(crate::sharing::ShareManager::new(
             paths.root_dir.clone(),
             local_port,

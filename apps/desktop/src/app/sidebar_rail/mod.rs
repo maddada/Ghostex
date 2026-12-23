@@ -7,11 +7,13 @@
 //! sits), native_sidebar/navigation.rs, native_sidebar/selectors.rs and native_sidebar/usage.rs (what
 //! the sidebar leaves to the rail), claude_web/place.rs (`TakeoverPage`).
 
+mod fold;
 #[cfg(not(ghostex_web))]
 mod host;
 mod menu;
 mod model;
 mod render;
+mod tooltip;
 
 pub(crate) use model::*;
 #[cfg(not(ghostex_web))]

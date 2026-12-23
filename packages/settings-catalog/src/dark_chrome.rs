@@ -122,15 +122,15 @@ pub fn dark_chrome_toward_full(vivid: [f64; 3], picked: [f64; 3], fade: f64) -> 
 /// it still reaches the limit once its channels are rounded to whole numbers, as the chrome is
 /// painted (rounding can otherwise take it one step below).
 pub fn light_full_colour_target(picked: [f64; 3]) -> [f64; 3] {
-    if relative_luminance(picked) >= LIGHT_FULL_COLOUR_MIN_LUMINANCE {
+    let painted = |rgb: [f64; 3]| rgb.map(|channel| (channel + 0.5).floor());
+    if relative_luminance(painted(picked)) >= LIGHT_FULL_COLOUR_MIN_LUMINANCE {
         return picked;
     }
     let toward_white = |amount: f64| picked.map(|channel| channel + (255.0 - channel) * amount);
-    let painted = |amount: f64| toward_white(amount).map(|channel| (channel + 0.5).floor());
     let (mut low, mut high) = (0.0_f64, 1.0_f64);
     for _ in 0..40 {
         let middle = (low + high) / 2.0;
-        if relative_luminance(painted(middle)) >= LIGHT_FULL_COLOUR_MIN_LUMINANCE {
+        if relative_luminance(painted(toward_white(middle))) >= LIGHT_FULL_COLOUR_MIN_LUMINANCE {
             high = middle;
         } else {
             low = middle;
@@ -180,11 +180,7 @@ pub fn cap_subtle_dark_rgb(rgb: [f64; 3], max_chroma: f64, max_lightness: f64) -
     if chroma <= max_chroma && lightness <= max_lightness {
         return rgb;
     }
-    oklch_to_srgb(
-        lightness.min(max_lightness),
-        chroma.min(max_chroma),
-        hue,
-    )
+    oklch_to_srgb(lightness.min(max_lightness), chroma.min(max_chroma), hue)
 }
 
 /// Caps a light built-in surface colour in OKLCH to at most `max_chroma`, keeping colours that are
@@ -228,7 +224,10 @@ pub fn light_chrome_toward_full_subtle(
     if fade <= 0.0 {
         return vivid;
     }
-    let target = cap_subtle_light_rgb(light_full_colour_target(picked), max_chroma);
+    // Capping keeps OKLCH lightness, not WCAG luminance, and takes a tint already lifted to the
+    // light limit a little below it, so it is lifted again, which only takes more chroma out.
+    let capped = cap_subtle_light_rgb(light_full_colour_target(picked), max_chroma);
+    let target = light_full_colour_target(capped);
     let fade = fade.min(1.0);
     let mixed = [0, 1, 2].map(|index| vivid[index] + (target[index] - vivid[index]) * fade);
     cap_subtle_light_rgb(mixed, max_chroma)

@@ -49,6 +49,14 @@ impl Default for Daemon {
     }
 }
 
+/// The daemon's capabilities plus the one every `ghostex` promises itself, whatever the Actions
+/// switch says: it reads `pin-session --sidebar-order`.
+fn cli_capabilities() -> Value {
+    let mut capabilities = presentation_capabilities(true);
+    capabilities["pinnedSidebarOrder"] = json!(true);
+    capabilities
+}
+
 struct Running {
     url: String,
     requests: Arc<Mutex<Vec<(String, Value)>>>,
@@ -350,7 +358,7 @@ fn mobile_summary_hides_actions_when_disabled() {
     let summary = mobile_summary(home.path(), &daemon);
     assert_eq!(summary["globalQuickActions"], json!([]));
     assert_eq!(summary["quickActionsByProject"], json!({}));
-    assert_eq!(summary["capabilities"], presentation_capabilities(true));
+    assert_eq!(summary["capabilities"], cli_capabilities());
 }
 
 #[test]
@@ -379,14 +387,14 @@ fn global_action_capability_matches_cli_support() {
 
     let on = computer(true);
     let daemon = start(Daemon::default());
-    let mut expected = presentation_capabilities(true);
+    let mut expected = cli_capabilities();
     expected["globalQuickActions"] = json!(true);
     assert_eq!(mobile_summary(on.path(), &daemon)["capabilities"], expected);
 
     let off = computer(false);
     assert_eq!(
         mobile_summary(off.path(), &daemon)["capabilities"],
-        presentation_capabilities(true)
+        cli_capabilities()
     );
 
     let old_daemon = start(Daemon {
@@ -395,11 +403,12 @@ fn global_action_capability_matches_cli_support() {
     });
     assert_eq!(
         mobile_summary(on.path(), &old_daemon)["capabilities"],
-        json!({ "globalQuickActions": true })
+        json!({ "globalQuickActions": true, "pinnedSidebarOrder": true })
     );
-    assert!(mobile_summary(off.path(), &old_daemon)
-        .get("capabilities")
-        .is_none());
+    assert_eq!(
+        mobile_summary(off.path(), &old_daemon)["capabilities"],
+        json!({ "pinnedSidebarOrder": true })
+    );
 }
 
 #[test]

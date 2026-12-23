@@ -23,6 +23,9 @@ pub(crate) struct NativeSidebarSnapshot {
     pub(crate) machines: Vec<NativeSidebarMachine>,
     pub(crate) spaces: Vec<NativeSidebarSpace>,
     pub(crate) spaces_enabled: bool,
+    /// The project headers draw no icons (gx-core `SidebarView::hide_project_icons`).
+    #[serde(default)]
+    pub(crate) hide_project_icons: bool,
     /// The Bots extension is on, so the Hermes button is drawn.
     pub(crate) bots_enabled: bool,
     /// The list shows the Hermes bots rather than the projects.

@@ -96,6 +96,10 @@ pub struct SidebarSpace {
     /// keeps a stored logo when a client writes the Space without the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+    /// What the tile draws when `icon` and `logo` alone do not say it (`SpaceIconChoice`); absent =
+    /// they do. gxserver keeps a stored one when a client writes the Space without the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_source: Option<String>,
 }
 
 /// The longest Space logo, in characters of its data URL: a 128px PNG is a few kilobytes, so this
@@ -122,7 +126,7 @@ pub fn is_space_logo(value: &str) -> bool {
 /// The icon id of a Space drawn as a plain tile of its colour, with no icon.
 ///
 /// CDXC:Spaces 2026-12-09 DECISION:
-/// User (issue #1351, "all now"): besides an uploaded logo, a Space can drop its icon and fill its tile with its colour ("Colour only: drop the icon and fill the Space's tile with its colour, so the Space row shows coloured tiles"). It is one more choice in the Space editor's icon list, stored in the existing `icon` field, so it syncs like any icon and gxserver needs nothing new. An older desktop draws no mark in such a tile and an older phone draws its default Space icon; neither breaks. A logo still wins over it.
+/// User (issue #1351, "all now"): besides an uploaded logo, a Space can drop its icon and fill its tile with its colour ("Colour only: drop the icon and fill the Space's tile with its colour, so the Space row shows coloured tiles"). It is a kind of its own in the Space editor's icon dropdown since 2026-12-22 (`SpaceIconChoice`); a Space given it before that stores this id as its `icon`, and every client still draws that.
 pub const SPACE_COLOR_TILE_ICON: &str = "colorTile";
 
 /// Spaces: saved sidebar filters. An empty Space is valid and kept.

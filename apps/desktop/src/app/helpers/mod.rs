@@ -13,6 +13,7 @@ pub(crate) mod clipboard_image;
 pub(crate) mod clipboard_read;
 pub(crate) mod copy_picture;
 pub(crate) mod dev_servers;
+pub(crate) mod download_names;
 pub(crate) mod drag_ghost;
 pub(crate) mod floating_glass;
 pub(crate) mod indicator_animation;

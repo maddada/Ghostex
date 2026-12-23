@@ -737,7 +737,7 @@ impl GhostexGpuiApp {
                             moved_project_id,
                             moved_session_id,
                         );
-                        let payload = ghostex_gx_core::open_remote_session_terminal(
+                        let payload = ghostex_gx_core::open_created_remote_session_terminal(
                             &session.to_sidebar_session_id(),
                             true,
                             (preferred_interface == "chat").then_some("chat"),

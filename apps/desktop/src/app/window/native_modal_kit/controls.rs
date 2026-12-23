@@ -686,7 +686,18 @@ pub(crate) fn modal_text_input(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    modal_text_input_marked(p, state, disabled, false, window, cx)
+    modal_text_input_with(p, state, disabled, false, None, window, cx)
+}
+
+/// [`modal_text_input`] whose pastes are offered to `paste` first (pasted images).
+pub(crate) fn modal_text_input_with_paste(
+    p: &ModalPalette,
+    state: &gpui::Entity<InputState>,
+    paste: ModalPasteHandler,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    modal_text_input_with(p, state, false, false, Some(paste), window, cx)
 }
 
 /// [`modal_text_input`] whose border turns to the error colour while `wrong`: what was typed was
@@ -696,6 +707,18 @@ pub(crate) fn modal_text_input_marked(
     state: &gpui::Entity<InputState>,
     disabled: bool,
     wrong: bool,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    modal_text_input_with(p, state, disabled, wrong, None, window, cx)
+}
+
+fn modal_text_input_with(
+    p: &ModalPalette,
+    state: &gpui::Entity<InputState>,
+    disabled: bool,
+    wrong: bool,
+    paste: Option<ModalPasteHandler>,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -727,6 +750,9 @@ pub(crate) fn modal_text_input_marked(
                     .bordered(false)
                     .focus_bordered(false)
                     .disabled(disabled)
+                    .when_some(paste, |this, paste| {
+                        this.on_paste(move |clipboard, window, cx| paste(clipboard, window, cx))
+                    })
                     .w_full()
                     .px(px(0.0))
                     .py(px(0.0))
@@ -751,7 +777,7 @@ pub(crate) fn modal_text_area(
     modal_text_area_with_paste(p, state, min_height, disabled, None, window, cx)
 }
 
-/// The field's paste hook (`Textarea::on_paste`): `true` takes the paste, `false` lets the field
+/// The field's paste hook (`Input::on_paste`, `Textarea::on_paste`): `true` takes the paste, `false` lets the field
 /// insert the clipboard's text.
 pub(crate) type ModalPasteHandler =
     Rc<dyn Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static>;

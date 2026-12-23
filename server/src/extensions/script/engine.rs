@@ -252,7 +252,6 @@ struct PendingCall {
 
 struct Engine {
     spec: EngineSpec,
-    runtime: Runtime,
     context: Context,
     deadline: Rc<Cell<Option<Instant>>>,
     interrupted: Rc<Cell<bool>>,
@@ -393,7 +392,6 @@ impl Engine {
         let mailbox: Rc<Mailbox> = Rc::default();
         let mut engine = Self {
             spec,
-            runtime,
             context,
             deadline,
             interrupted,
@@ -584,13 +582,16 @@ impl Engine {
         self.interrupted.set(false);
         self.deadline.set(Some(deadline));
         loop {
-            match self.runtime.execute_pending_job() {
-                Ok(true) => {}
-                Ok(false) => break,
-                Err(error) => {
-                    let message = error.0.with(|ctx| {
-                        CaughtError::from_error(&ctx, rquickjs::Error::Exception).to_string()
-                    });
+            // Stops at the first job that throws; the next round goes on with the rest.
+            let drained = self.context.with(|ctx| {
+                ctx.drain_jobs().map_err(|error| {
+                    let thrown = error.into_value(&ctx).map(|value| ctx.throw(value));
+                    caught(&ctx, thrown.unwrap_or_else(|error| error))
+                })
+            });
+            match drained {
+                Ok(()) => break,
+                Err(message) => {
                     if self.interrupted.get() {
                         self.log("error", "A promise callback took too long and was stopped.");
                         self.call_strikes += 1;

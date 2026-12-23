@@ -207,6 +207,7 @@ impl GhostexGpuiApp {
                                 preferred_interface: GpuiPreferredAgentInterface::Terminal,
                                 project_id: scoped_session_id,
                                 keep_view: false,
+                                created: false,
                                 target_id: None,
                             },
                             cx,

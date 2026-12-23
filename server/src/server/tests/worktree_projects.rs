@@ -530,66 +530,63 @@ async fn renaming_a_worktree_refuses_a_taken_folder_and_a_taken_branch() {
 // not exist off unix — without the gate the module stops compiling there.
 #[cfg(unix)]
 #[tokio::test]
-async fn renaming_explains_a_worktree_registered_through_a_different_path_form() {
+async fn renaming_works_when_the_project_is_registered_through_a_symlink() {
     /*
-    CDXC:Worktrees 2026-08-09-18:40:
-    Reproduces a real failure from manual testing on macOS: the project was
-    registered as `/tmp/rt` while its worktree resolved to
-    `/private/tmp/rt-old`, because `git worktree list` reports the symlink-
-    resolved path and the project kept the typed one. The typed operation
-    compares paths lexically by design, so it refused with a sentence about
-    `worktreePath` that meant nothing to the user. The rename must explain
-    which two things disagree instead of forwarding that.
+    CDXC:Worktrees 2026-12-14 WHY:
+    From manual testing on macOS: the project was registered as `/tmp/rt` while its worktree
+    resolved to `/private/tmp/rt-old`, because `git worktree list` reports the symlink-resolved
+    path and the project kept the typed one. Rename refused that pair until 13.5.0; since then a
+    worktree git lists for the project counts as its own under either spelling and is renamed in
+    the folder it is in.
     */
     if !git_available() {
         return;
     }
-
     let temp = tempfile::tempdir().expect("tempdir");
-    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
-    let state = test_app_state(paths.clone());
-    let token = state.auth_token.clone();
-    let real_root = paths.root_dir.join("symlink-family");
-    fs::create_dir_all(&real_root).expect("real root");
-    let parent = real_root.join("rt");
-    let worktree = real_root.join("rt-old");
-    create_git_repository_for_server_test(&parent);
-    run_git_for_server_test(&parent, &["branch", "feat/old"]);
-    run_git_for_server_test(
-        &parent,
-        &[
-            "worktree",
-            "add",
-            path_to_string(&worktree).as_str(),
-            "feat/old",
-        ],
+    let family = symlinked_family(&temp, "rt-old").await;
+    let response = family.rename("renamed").await;
+    assert_eq!(response.response.status(), StatusCode::OK);
+    let body = response_json(response.response).await;
+    let renamed = family.worktree.with_file_name("rt-renamed");
+    assert_eq!(body["result"]["movedFolder"], json!(true));
+    assert_eq!(
+        body["result"]["project"]["path"],
+        json!(path_to_string(&renamed))
     );
+    assert!(!family.worktree.exists(), "the old folder is gone");
+    // Git followed the move: the renamed checkout still answers as a worktree of the project.
+    run_git_for_server_test(&renamed, &["status"]);
+    let listed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&family.parent)
+        .args(["worktree", "list", "--porcelain"])
+        .output()
+        .expect("git worktree list");
+    let listed = String::from_utf8_lossy(&listed.stdout).to_string();
+    let canonical = fs::canonicalize(&renamed).expect("renamed folder");
+    assert!(
+        listed.contains(&format!("worktree {}\n", path_to_string(&canonical))),
+        "{listed}"
+    );
+}
 
-    // The parent is registered through a symlinked alias of the same folder,
-    // exactly as `/tmp/rt` aliases `/private/tmp/rt`.
-    let alias_root = paths.root_dir.join("symlink-alias");
-    std::os::unix::fs::symlink(&real_root, &alias_root).expect("symlink");
-    let aliased_parent = alias_root.join("rt");
-
-    add_project_path_for_server_test(state.clone(), &token, &aliased_parent, Some("Parent")).await;
-    let worktree_project =
-        add_project_path_for_server_test(state.clone(), &token, &worktree, None).await;
-
-    let response = route_http(
-        state,
-        rpc_request(
-            "/api/renameWorktreeProject",
-            &token,
-            json!({
-                "params": {
-                    "name": "renamed",
-                    "projectId": worktree_project["projectId"]
-                }
-            }),
-        ),
-        "request-rename-symlinked-family".to_string(),
-    )
-    .await;
+#[cfg(unix)]
+#[tokio::test]
+async fn renaming_explains_a_worktree_git_does_not_place_with_its_project() {
+    /*
+    CDXC:Worktrees 2026-08-09-18:40:
+    The typed operation compares paths lexically by design, so a worktree outside the project's
+    folder that git no longer lists is refused. The rename must explain which two things disagree
+    instead of forwarding the typed operation's sentence about `worktreePath`, which means nothing
+    to the user.
+    */
+    if !git_available() {
+        return;
+    }
+    let temp = tempfile::tempdir().expect("tempdir");
+    let family = symlinked_family(&temp, "elsewhere/rt-old").await;
+    fs::remove_dir_all(family.parent.join(".git/worktrees/rt-old")).expect("git forgets it");
+    let response = family.rename("renamed").await;
 
     assert_eq!(response.response.status(), StatusCode::BAD_REQUEST);
     let body = response_json(response.response).await;
@@ -602,7 +599,75 @@ async fn renaming_explains_a_worktree_registered_through_a_different_path_form()
         !message.contains("worktreePath"),
         "the internal typed-operation sentence must not reach the user: {message}"
     );
-    assert!(worktree.is_dir(), "nothing was touched");
+    assert!(family.worktree.is_dir(), "nothing was touched");
+}
+
+/// A project registered through a symlinked alias of its folder, exactly as `/tmp/rt` aliases
+/// `/private/tmp/rt`, and its worktree registered by its real path.
+#[cfg(unix)]
+struct SymlinkedFamily {
+    state: Arc<AppState>,
+    parent: PathBuf,
+    worktree: PathBuf,
+    worktree_project_id: Value,
+}
+
+#[cfg(unix)]
+impl SymlinkedFamily {
+    async fn rename(&self, name: &str) -> RoutedResponse {
+        route_http(
+            self.state.clone(),
+            rpc_request(
+                "/api/renameWorktreeProject",
+                &self.state.auth_token,
+                json!({
+                    "params": { "name": name, "projectId": self.worktree_project_id }
+                }),
+            ),
+            "request-rename-symlinked-family".to_string(),
+        )
+        .await
+    }
+}
+
+/// `worktree` is the worktree's place below the real folder that holds the project.
+#[cfg(unix)]
+async fn symlinked_family(temp: &tempfile::TempDir, worktree: &str) -> SymlinkedFamily {
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let state = test_app_state(paths.clone());
+    let token = state.auth_token.clone();
+    let real_root = paths.root_dir.join("symlink-family");
+    fs::create_dir_all(&real_root).expect("real root");
+    let parent = real_root.join("rt");
+    let worktree = real_root.join(worktree);
+    create_git_repository_for_server_test(&parent);
+    run_git_for_server_test(&parent, &["branch", "feat/old"]);
+    run_git_for_server_test(
+        &parent,
+        &[
+            "worktree",
+            "add",
+            path_to_string(&worktree).as_str(),
+            "feat/old",
+        ],
+    );
+    let alias_root = paths.root_dir.join("symlink-alias");
+    std::os::unix::fs::symlink(&real_root, &alias_root).expect("symlink");
+    add_project_path_for_server_test(
+        state.clone(),
+        &token,
+        &alias_root.join("rt"),
+        Some("Parent"),
+    )
+    .await;
+    let worktree_project =
+        add_project_path_for_server_test(state.clone(), &token, &worktree, None).await;
+    SymlinkedFamily {
+        state,
+        parent,
+        worktree,
+        worktree_project_id: worktree_project["projectId"].clone(),
+    }
 }
 
 #[tokio::test]

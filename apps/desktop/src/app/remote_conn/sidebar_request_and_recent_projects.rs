@@ -52,6 +52,7 @@ impl GhostexGpuiApp {
                     preferred_interface: GpuiPreferredAgentInterface::Terminal,
                     project_id,
                     keep_view: false,
+                    created: false,
                     target_id: None,
                 },
                 cx,
@@ -74,6 +75,7 @@ impl GhostexGpuiApp {
             preferred_interface: GpuiPreferredAgentInterface::Terminal,
             project_id,
             keep_view: false,
+            created: false,
             target_id: None,
         };
         let failure_title = message.action.failure_toast_title();

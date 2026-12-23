@@ -689,6 +689,12 @@ view from the strip.
   to open it in your computer's default app for that file instead. A link that opens another app
   (such as `vscode://` or `ghostex://`) shows where it goes and asks "Open a
   link in another app?" first, with Cancel as the default.
+  For a project on another computer, right-click a file and choose Download to
+  save it to this computer's Downloads folder (a file already there keeps its
+  copy; the new one gets a number). A small notice shows how far it is, with
+  Cancel, then Show in Folder. Download is also in the open file's header menu,
+  and on the page shown for a file Files can't open, such as a ZIP. Folders
+  can't be downloaded, and hidden files only up to 12 MB.
   Hover a table to open it in a window or copy it as Markdown or CSV; a table
   wider than the pane wraps its cells to fit, and scrolls sideways with its
   scrollbar when it still cannot. In the comment box, Add (or Cmd+Enter, Ctrl+Enter
@@ -867,11 +873,22 @@ Settings > Extensions.
 ### The rail (the column of icons at the window's left)
 
 The rail is a narrow column of icons at the window's left edge, left of the
-sidebar. It stays when you hide the sidebar. By default it holds Search,
-Ghostex AI, GBots, Agents Hub, All Automations, Remote screen (while another computer is
-saved), Hermes, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web and Freefall
+sidebar. It stays when you hide the sidebar. By default six icons are in view:
+Toggle sidebar, Search, Ghostex AI, Agents Hub, an arrow, and Settings at the
+bottom. **To see the rest, click the arrow**: the other pinned icons open below it,
+followed by ⋯ and a pin. They are GBots, All Automations, Remote screen (while another
+computer is saved), Hermes, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web and Freefall
 (GBots and these last seven each only while the feature is on), Storage (while Storage is
-installed), then ⋯. **Docs** (the book), **Usage** (the chart) and Settings sit at the bottom. **Autopilot** (the plane) shows
+installed) and Media Gen; **Docs** (the book), **Usage** (the line chart) and the account
+usage switch open at the bottom, above Settings. In a short window, icons that don't fit
+show in a second column beside the rail. The icons close again after you pick one, or
+8 seconds after the pointer leaves the rail; click the arrow to close them sooner, or the
+pin to keep them open until you click the arrow. A red dot on the arrow means one of the
+icons behind it needs you. **To choose which icons stay in view** (`sidebarRailKept`),
+right-click an icon and pick **Keep in rail** or **Tuck away**, or drag it above or below
+the arrow (hold it on the arrow for a moment to open the rest first). The arrow
+goes away when nothing is tucked away, and ⋯ is then always in view. An icon you pin
+from ⋯, or that a new feature adds, starts out behind the arrow. **Autopilot** (the plane) shows
 while any of your computers has an Autopilot chat: click it and the sidebar
 lists only Autopilot's chats, one per computer, named by the computer; click
 them to open them, and click Autopilot again (or a Space) to go back to your
@@ -891,8 +908,8 @@ Settings > Extensions) is in the sidebar's top bar. Views or a bell pinned by an
 pin shows at its right: click it to put the item on the rail. Drag any pinned
 icon, link or separator into any order in either the top group or the bottom
 group of the rail (a straight horizontal drop line shows where it will land).
-Right-click a pinned icon (its menu opens right beside it) to add a separator
-below it or unpin it (a link's menu also has Edit… and Change icon…).
+Right-click a pinned icon (its menu opens right beside it) to tuck it away or keep it
+in the rail, add a separator below it or unpin it (a link's menu also has Edit… and Change icon…).
 An unpinned item is back in ⋯. Right-click a separator to remove it.
 A separator in the bottom group also offers **Move to top**.
 Right-clicking empty space on the rail (or ⋯) lets you add a separator
@@ -900,7 +917,8 @@ to the top or bottom group or add a link. Clicking a
 row you have not pinned opens it at once. When that row opens a page (Hermes,
 Claude, Grok Bot, the Hubs or Voice Call), its icon shows on the rail under a
 dashed line, in an outline, while it is open, then leaves when you go
-elsewhere; Search and Commands just open. Agents Hub and All Automations open across the
+elsewhere; Search and Commands just open. A pinned icon behind the arrow shows
+under the dashed line in the same way while its page is open. Agents Hub and All Automations open across the
 whole window like Claude and Grok Bot: the sidebar, the side panel and the
 Commands pane step aside, and clicking the lit icon again (or showing the
 sidebar, or opening a session) brings them back as they were. Agents Hub opened
@@ -914,7 +932,7 @@ The pinned tiles have no hide chevron above them; use the
 rail's switch or right-click them for Hide account usage. The very last button
 on the rail, under the usage switch, is the Settings gear, which opens Settings
 like the ☰ menu's Settings row. It is on by default and always stays at the
-bottom; right-click it for Unpin from rail, and pin it again from Settings in
+bottom; right-click it for Tuck away or Unpin from rail, and pin it again from Settings in
 ⋯, where it shows only while unpinned.
 Toggle sidebar is the rail's top button, above Search, whether the sidebar is
 shown, hidden or sliding out (on Windows and Linux, and in full screen on
@@ -939,10 +957,10 @@ that icon. Search, Hermes, Claude and Grok Bot are on the rail, not in the
 sidebar's top row, the Spaces row or the work area header (the workspace tile
 stays at the start of the Spaces row). The rail is the only sidebar layout:
 the Classic layout without it is gone, and a Sidebar layout saved by an older
-version is ignored. The pinned icons are saved per computer
-(`sidebarRailPins`). The web app shows the rail with the items a browser can
+version is ignored. The pinned icons (`sidebarRailPins`) and which of them stay in view
+are saved per computer. The web app shows the rail with the items a browser can
 open (no Settings gear and no Theme row, since a browser page has neither
-window); pinning, dragging and moving icons are on the computer only.
+window); pinning, dragging and choosing which icons stay in view are on the computer only.
 
 ### Project and Unified sidebars
 
@@ -1184,15 +1202,17 @@ first time, Spaces with the same name on two computers become one and a message
 says so, so name a Space the same on each computer to keep them together.
 A computer that joins later takes the Spaces the others already share: its own
 arrangement only fills in projects no other computer has filed. Taking a project
-out of every Space applies on that computer only; the others keep it where they
-have it.
+out of every Space takes it out on the others too. Another checkout of a
+repository added to a computer joins the Space the repository is in, and taking
+one of several checkouts out takes out only that one, on that computer.
 Ghostex saves a copy of every computer's Spaces and groups first, in the
 `backups` folder of its state folder. If Ghostex 11.0.0's sync moved every
 folder of one repository into a single Space, the update puts them back once,
 from that copy, unless you have rearranged them since. When one sync moves
-three or more projects between Spaces at once (or puts them back like this),
-Settings > Sync lists it under Projects moved by sync, saying which projects
-went where and when. Set Computers to A tab each for a tab per
+three or more projects between Spaces at once (or puts them back like this), or
+takes even one project out of its Space or group, Settings > Sync lists it under
+Projects moved by sync, saying which projects went where, when, and for a
+project taken out which computer did it. Set Computers to A tab each for a tab per
 computer, each with its own list; the Spaces stay shared, each tab showing its
 computer's projects of them.
 Cards show the project's own icon when it has one, and right-clicking
@@ -1523,10 +1543,14 @@ Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
 Each Space has a name, an icon and a colour; change them with Edit Space in the
-Space's right-click menu. Pick Color only at the top of the icon list to drop the
-icon and fill the Space's tile with its colour, or use Upload logo to show a
-picture (a company logo, say) in the tile instead; Remove logo goes back to the
-icon. The selected Space's colour tints the sidebar, the top of the window and
+Space's right-click menu. The Icon dropdown there picks what its tile shows: Icon
+(one from the list), Color only (the tile filled with its colour), Uploaded logo
+(a picture, such as a company logo: press Upload logo, paste a picture or screenshot,
+or drop an image file on the dialog) or First project's icon. First project's icon
+follows whichever project is first in that Space (hidden projects don't count)
+and hides project icons in that Space's list, so the same icon isn't shown twice;
+when the first project has no icon, the Space shows its own icon, colour or logo. Switching back brings back your icon or
+logo. The phone follows the choice too. The selected Space's colour tints the sidebar, the top of the window and
 the selected rows (not for a grey Space); turn that off with Tint the app with
 the Space's colour in Settings > Sidebar (`sidebarSpaceTint`).
 To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9
@@ -2065,7 +2089,9 @@ matching a new chat: pick any supported agent (Claude, Codex, Grok Build, Pi, Em
 of its models and any effort, or turn on Custom background command under Power User Flags. Session & coordinator naming,
 Generate Name, Git commit messages, Catch Me Up, untitled board items, GBot memory
 reflection and script extensions (`ctx.ai.quick`) run on that model and effort; with no
-model picked each agent uses a fast default (Haiku 5.5 low, GPT 6 Luna low). Untitled
+model picked each agent uses a fast default (Haiku 5.5 low, GPT 6 Luna low). Claude and
+Codex run these jobs without your MCP servers, tools and skills, so they stay quick and
+small; your own API endpoint or provider still applies. Untitled
 board items get a task-style name ("Fix login timeout"), not a chat title. A saved Cursor
 pick uses Claude. Empryo always uses its own default model. Picking a big model (Opus,
 Fable, a Pro or Sol model) or a high effort shows a hint under the row, since Catch Me Up
@@ -3469,8 +3495,10 @@ on web open in the browser. Every page is fitted to a phone's width: side-by-sid
 columns stack, small pills stay on one line, and a mockup wider than the screen
 scrolls sideways inside its own box instead of shrinking the whole page.
 Agents do this when you ask for a Live page, a Ghostex form or Ghostex visuals
-in your prompt (or a Boost asks for one); they never use it on their own, and
-there is nothing to install. Pages open in a sandbox and can't reach your
+in your prompt or your instructions (or a Boost asks for one), and there is
+nothing to install. Otherwise they answer in the chat, long reports and findings
+included. Coordinators are the exception: they put reports in your Inbox or on
+a Live page without being asked. Pages open in a sandbox and can't reach your
 computer's files or Ghostex.
 When the agent needs your decisions, it asks them in a Ghostex form on desktop,
 web, and mobile. In the chat a waiting form is one line (its title, how many
@@ -4102,8 +4130,11 @@ session Ghostex starts a short note that it runs in Ghostex: Ghostex can show
 Live pages, Ghostex forms and Ghostex visuals in the chat, open pages the agent
 builds in its own browser, run other agents and coordinators, and explain or
 change its own settings. The agent uses it only when you ask for one of those
-things, and then reads the details from `ghostex agent-guide`. The note also
-asks every agent to link the files, PRs and issues it mentions so you can
+things, and then reads the details from `ghostex agent-guide`. Reports and
+findings come in the chat, however long, unless you ask for a Live page (say
+"live page" in your message, or put it in your own instructions to get one every
+time); a coordinator still uses your Inbox and Live pages for its reports. The
+note also asks every agent to link the files, PRs and issues it mentions so you can
 click them, and to keep the images it shows you in Ghostex's image folder, so
 they still open after a restart. It reaches
 Claude Code, Codex, ZCode, Antigravity, Grok Build, Copilot, Kiro,
@@ -8758,7 +8789,8 @@ agents, a connection from either side is enough.
   computer's ⋯ menu picks the hub at any time.
   Each computer has one Agent access switch there, on for a new one. To add
   one with it off, leave Add it to your mesh off while you connect it, then
-  click Add to mesh in the list and turn the switch off there. Agents
+  click Add to mesh in the list and turn the switch off there. A computer you
+  removed before and connect again comes back with it off. Agents
   work between two computers only while it is on for both, and they can read,
   message and start chats, with no files, terminal or screen access. Remove
   from mesh… (or Leave mesh…) in its ⋯ menu cuts a computer off from all the others, also on
@@ -12595,9 +12627,10 @@ long report has its diagnostics shortened to fit in the link, and the issue says
 so; a message too long even on its own is put on your clipboard for you to paste.
 
 If the desktop app closes unexpectedly, the next time you open it a window says
-"Ghostex closed unexpectedly" with one line on what happened. "What's sent"
-shows the whole report: where it crashed and the error, the Ghostex version,
-how it was installed, your system and computer model, when it happened, and the
+"Ghostex closed unexpectedly" with one line on what happened and the day it
+happened. On a Mac, a crash in native code from more than 14 days ago is not
+offered. "What's sent" shows the whole report: where it crashed and the error,
+the Ghostex version, how it was installed, your system and computer model, when it happened, and the
 last lines of Ghostex's own log. Your home folder, file paths, emails, tokens
 and keys are removed first, and your chats, files and terminal text are never in
 it. You can add what you were doing. Send report files it as a public issue on
