@@ -110,6 +110,7 @@ pub fn tool_burst_step_for(passes_over: bool, tool_only: bool, role: &ChatRole) 
 /// own, the interrupt marker after it is drawn under the turn ("Agent was interrupted"), and the
 /// calls that followed could not fold into a tool row, so they made a second card with nothing
 /// between the two. A tool row takes the run after it like a reply does, so they are one card.
+/// Since 2026-12-23 that late result joins its own call instead (`late_results.rs`).
 /// gxserver's history pages read the same rule (`session_chat_history.rs`).
 pub fn takes_tool_burst(role: &ChatRole) -> bool {
     matches!(
@@ -126,8 +127,13 @@ pub fn takes_tool_burst(role: &ChatRole) -> bool {
 /// row is a user row as written, so the agent's calls after it could not fold into it; it is drawn
 /// as the background command's call, and takes the run after it like a tool row does
 /// (`background_task_source` keeps those calls after the task's own).
+///
+/// A thread's Live page put into a coordinator's chat (`published_pages.rs`) is an assistant row,
+/// but not the agent's: the calls after it are a row of their own (the user's decision on
+/// `late_results.rs`).
 pub fn takes_tool_burst_row(message: &ChatMessage) -> bool {
-    takes_tool_burst(&message.role)
+    (takes_tool_burst(&message.role)
+        && !crate::transcript::published_pages::is_published_page_row(message))
         || crate::transcript::background_rows::is_background_task_row(message)
 }
 
@@ -218,7 +224,12 @@ pub fn pair_tool_blocks<'a>(blocks: impl IntoIterator<Item = &'a ChatBlock>) -> 
         match block {
             ChatBlock::ToolCall { call_id, .. } => {
                 if let Some(id) = call_id.as_deref() {
-                    slots_by_id.entry(id).or_insert(pairs.len());
+                    // An agent that uses an id again means its newer call, once the older one has
+                    // its result.
+                    let slot = slots_by_id.entry(id).or_insert(pairs.len());
+                    if pairs.get(*slot).is_some_and(|pair| pair.result.is_some()) {
+                        *slot = pairs.len();
+                    }
                 }
                 call_slots.push(pairs.len());
                 pairs.push(ToolPair {

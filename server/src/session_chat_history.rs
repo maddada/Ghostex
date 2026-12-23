@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use ghostex_gx_chat_core::protocol::{ChatMessage, ChatRole};
@@ -418,6 +418,13 @@ struct Turn {
     /// the newest flag still waiting: read backwards, that is the chat's own first-in first-out
     /// pairing (`tool_fold::pair_tool_blocks`), so of two parallel calls each keeps its own result.
     unlinked_result_failed: std::collections::VecDeque<bool>,
+    /// Counts the runs of the chat's tool fold as they close, newest first.
+    run_number: usize,
+    /// The results whose call has not been read yet, by call id, with the run each is in.
+    unanswered: HashMap<String, (usize, SessionChatMessage)>,
+    /// The results whose call turned out to be in an older run (`place_late_results`): the call's
+    /// id and the row.
+    late: Vec<(String, SessionChatMessage)>,
 }
 
 impl Turn {
@@ -436,6 +443,7 @@ impl Turn {
             self.end_id = Some(message.id.clone());
         }
         self.count += 1;
+        self.note_late_results(&message);
         for block in message.blocks.iter().rev() {
             if let SessionChatBlock::ToolResult {
                 is_error, call_id, ..
@@ -500,7 +508,9 @@ impl Turn {
             SessionChatRole::Assistant | SessionChatRole::Reasoning | SessionChatRole::Tool
         );
         if agent {
-            self.agent_after = true;
+            // A result alone is no work after a delivery: with its call after the delivery, the
+            // call says so, and otherwise the chat draws it with that earlier call.
+            self.agent_after |= !answers_calls_only(&message);
         } else if message.role == SessionChatRole::User
             && !read_once(&mut row, &message).is_some_and(is_hidden_message)
         {
@@ -672,6 +682,7 @@ impl Turn {
         if takes && (self.run_kept || (keep && message.blocks.iter().any(is_tool_block))) {
             self.keep_run();
             self.run_kept = false;
+            self.run_number += 1;
             return self.keep_row(message, agent);
         }
         // A run in view starts after the same row as in the chat.
@@ -729,6 +740,7 @@ impl Turn {
     /// holds the row before a guarded delivery goes to `held` instead.
     fn close_run(&mut self) -> Vec<SessionChatMessage> {
         self.run_kept = false;
+        self.run_number += 1;
         if std::mem::take(&mut self.guard_run) {
             self.held.append(&mut self.run);
             self.held_at.append(&mut self.run_at);
@@ -814,7 +826,92 @@ impl Turn {
         after_in_view
     }
 
-    fn finish(self, user: Option<SessionChatMessage>, before: u64) -> Vec<Value> {
+    /// Pairs the results read so far with the calls in `message`. A result in its call's own run
+    /// is in view with it or not at all; one in a newer run is late.
+    fn note_late_results(&mut self, message: &SessionChatMessage) {
+        for block in message.blocks.iter().rev() {
+            match block {
+                SessionChatBlock::ToolResult {
+                    call_id: Some(id), ..
+                } => {
+                    self.unanswered
+                        .insert(id.clone(), (self.run_number, message.clone()));
+                }
+                SessionChatBlock::ToolCall {
+                    call_id: Some(id), ..
+                } => {
+                    if let Some((run, result)) = self.unanswered.remove(id) {
+                        if run != self.run_number && result.id != message.id {
+                            self.late.push((id.clone(), result));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// CDXC:SessionChat 2026-12-23 WHY: the chat joins a result to its call by id wherever the result arrives (gx-chat-core `transcript/late_results.rs`), so a call kept in view brings a result other rows came before, or it would read as stopped until its fold loads. A late result in view whose call is not goes with its call instead, so none shows without it.
+    fn place_late_results(&mut self) {
+        if self.late.is_empty() {
+            return;
+        }
+        let calls: HashSet<String> = self
+            .kept
+            .iter()
+            .flat_map(|row| row.blocks.iter())
+            .filter_map(|block| match block {
+                SessionChatBlock::ToolCall { call_id, .. } => call_id.clone(),
+                _ => None,
+            })
+            .collect();
+        let late = std::mem::take(&mut self.late);
+        let away: HashSet<&str> = late
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .filter(|id| !calls.contains(*id))
+            .collect();
+        if !away.is_empty() {
+            let before = self.kept.len();
+            self.kept.retain_mut(|row| {
+                let blocks = row.blocks.len();
+                row.blocks.retain(|block| {
+                    !matches!(block, SessionChatBlock::ToolResult { call_id: Some(id), .. }
+                        if away.contains(id.as_str()))
+                });
+                blocks == row.blocks.len() || !row.blocks.is_empty()
+            });
+            self.deferred += before - self.kept.len();
+        }
+        for (_, mut row) in late {
+            let Some(offset) = row.byte_offset else {
+                continue;
+            };
+            if self.kept.iter().any(|kept| kept.id == row.id) {
+                continue;
+            }
+            let whole = row.blocks.len();
+            row.blocks.retain(|block| {
+                matches!(block, SessionChatBlock::ToolResult { call_id: Some(id), .. }
+                    if calls.contains(id))
+            });
+            if row.blocks.is_empty() {
+                continue;
+            }
+            if row.blocks.len() == whole {
+                self.deferred = self.deferred.saturating_sub(1);
+            }
+            let at = self
+                .kept
+                .iter()
+                .position(|kept| kept.byte_offset.is_some_and(|kept| kept < offset))
+                .unwrap_or(self.kept.len());
+            self.kept.insert(at, row);
+        }
+    }
+
+    fn finish(mut self, user: Option<SessionChatMessage>, before: u64) -> Vec<Value> {
+        self.place_late_results();
         let mut result: Vec<Value> = self.kept.iter().map(|message| json!(message)).collect();
         if let Some(user) = user {
             let mut value = json!(user);
@@ -863,6 +960,20 @@ fn is_tool_block(block: &SessionChatBlock) -> bool {
         block,
         SessionChatBlock::ToolCall { .. } | SessionChatBlock::ToolResult { .. }
     )
+}
+
+/// A row that holds nothing but results of calls it names.
+fn answers_calls_only(message: &SessionChatMessage) -> bool {
+    !message.blocks.is_empty()
+        && message.blocks.iter().all(|block| {
+            matches!(
+                block,
+                SessionChatBlock::ToolResult {
+                    call_id: Some(_),
+                    ..
+                }
+            )
+        })
 }
 
 /// The chat core's role for `role`.
