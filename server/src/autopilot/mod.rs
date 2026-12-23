@@ -256,16 +256,20 @@ pub fn left_for_user(project_id: &str, session_id: &str) -> bool {
 /// Whether Autopilot is healing this session's not-moving red dot, so it does not alert yet: the
 /// switch covers it, its rules have not left it for the user, and the user did not take it back.
 pub fn heals_stuck(project_id: &str, session_id: &str) -> bool {
+    looks_after(project_id, session_id) && !left_for_user(project_id, session_id)
+}
+
+/// Whether the switch covers this session and the user did not take it back.
+pub fn looks_after(project_id: &str, session_id: &str) -> bool {
     current().covers(
         project_id,
         remembered_main_project(project_id).as_deref(),
         session_id,
-    ) && !left_for_user(project_id, session_id)
-        && !user_has_it(
-            project_id,
-            session_id,
-            chrono::Utc::now().timestamp_millis(),
-        )
+    ) && !user_has_it(
+        project_id,
+        session_id,
+        chrono::Utc::now().timestamp_millis(),
+    )
 }
 
 /// Whether Autopilot answers this session's approval cards itself: it covers the session, may

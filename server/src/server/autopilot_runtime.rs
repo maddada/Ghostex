@@ -529,7 +529,7 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
 fn drop_ended_nudges(memory: &mut Memory) {
     let mut dropped = false;
     for (key, pilot) in memory.pilots.iter_mut() {
-        if pilot.nudge_due && !autopilot::heals_stuck(&key.0, &key.1) {
+        if pilot.nudge_due && !autopilot::looks_after(&key.0, &key.1) {
             pilot.nudge_due = false;
             dropped = true;
         }
