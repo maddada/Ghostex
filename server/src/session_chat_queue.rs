@@ -1009,6 +1009,9 @@ impl ClaimedDelivery {
                             || held_for_prompt
                             || held_for_busy
                             || held_for_draft
+                            // Refused before anything was typed: a recovery that was stopped, or is
+                            // not ready yet, never costs the message it was about to carry.
+                            || error.code == crate::accounts::continuation::NOT_READY
                             || error.code
                                 == crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING =>
                     {

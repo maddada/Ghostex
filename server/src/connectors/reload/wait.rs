@@ -2,7 +2,8 @@
 //! it waits, `RELOAD_KEY` says so on the chat's frames, which the chat shows as a card while it
 //! works. The reload restarts the agent on its own conversation (send_heal.rs `cycle_session`), so
 //! it never cuts into work: it waits while the agent works, compacts or asks something, while
-//! messages wait in the queue, and while background tasks run that a restart would end.
+//! messages wait in the queue, while background tasks run that a restart would end, and while a chat
+//! Ghostex moved or continued has not answered yet (accounts/carry_on.rs).
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
@@ -167,7 +168,8 @@ async fn reload_when_idle(
         if !crate::session_chat_queue_runtime::has_conversation_to_resume(&target.session).await {
             return Err("The agent has nothing to come back to yet, so its connectors load with its first message.".to_string());
         }
-        let busy = crate::session_chat_queue_runtime::agent_is_busy(&target.session).await
+        let busy = crate::accounts::carry_on::unanswered(&target.session).await
+            || crate::session_chat_queue_runtime::agent_is_busy(&target.session).await
             || open_gxserver_database(&state.paths).is_ok_and(|db| {
                 crate::session_chat_queue::session_has_pending_session_chat_queue(
                     &db, project_id, session_id,

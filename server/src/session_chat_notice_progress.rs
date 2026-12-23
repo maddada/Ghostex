@@ -239,6 +239,29 @@ fn lift_switch_suppression_after(
     let _ = crate::accounts::endpoint::update_session(repository, row, runtime);
 }
 
+/// BLOCKING (a bounded transcript tail read, kept while the file is unchanged). When the agent last
+/// wrote something of its own, an error record of its CLI's not counted; `None` when its
+/// conversation cannot be read or holds nothing of the agent's.
+pub(crate) fn last_answer_at(session: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    static MEMO: std::sync::LazyLock<crate::file_memo::FileMemo<Option<i64>>> =
+        std::sync::LazyLock::new(crate::file_memo::FileMemo::new);
+    let agent = crate::session_chat_follower::session_chat_agent_for_session(session);
+    let path = crate::session_chat::resolve_session_chat_transcript_path(
+        crate::session_chat::resolve_session_chat_transcript_agent(agent.as_deref())?,
+        session
+            .pointer("/runtimeSettings/agentSessionId")
+            .and_then(Value::as_str),
+        session
+            .pointer("/runtimeSettings/agentSessionPath")
+            .and_then(Value::as_str),
+    )?;
+    MEMO.get_or_read(&path, || {
+        let text = crate::session_chat_options::transcript_tail_text(&path).ok()?;
+        scan_transcript(&text, None).response_at
+    })
+    .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
+}
+
 /// What one transcript tail says about a notice: when the agent last answered, and when it last recorded this error, a usage limit, a disabled account or a sign-in error.
 #[derive(Clone, Copy)]
 struct TranscriptScan {

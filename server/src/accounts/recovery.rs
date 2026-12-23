@@ -1940,6 +1940,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             }
         }
     }
+    let sent_at = json!(Utc::now().to_rfc3339());
     let result = if let Some(prompt) = &plan.prompt {
         let owned = state.clone();
         let pid = plan.project.clone();
@@ -1979,6 +1980,12 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             // once the prompt is answered (session_chat_queue.rs).
             if d.sent || d.held_for_prompt {
                 Ok(())
+            } else if d.held {
+                // Back in the queue, never typed: this continuation is tried again.
+                Err(DomainStateError {
+                    code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
+                    message: "Waiting for the agent to be ready.".to_string(),
+                })
             } else {
                 Err(store::error(d.error_message.unwrap_or_default()))
             }
@@ -2029,6 +2036,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             recovery["status"] = json!("resumed");
             recovery["reason"] =
                 json!("Continuation sent. Ghostex is watching for further errors.");
+            recovery["sentAt"] = sent_at;
             if let Some(fields) = recovery.as_object_mut() {
                 fields.remove("accountWait");
             }
@@ -2040,12 +2048,12 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             }
         }
         Err(error) => {
-            if matches!(
-                error.code,
-                "composerNotReady" | "promptWaiting" | "accountRecoveryNotReady"
-            ) && plan.prompt.is_none()
-                && super::api_errors::is_connection_trigger(&recovery)
-            {
+            // A queued row that failed for good needs its own review; one that went back to the queue
+            // does not.
+            let not_ready = super::continuation::not_ready(&error)
+                && (plan.prompt.is_none()
+                    || error.code == crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING);
+            if not_ready && super::api_errors::is_connection_trigger(&recovery) {
                 // Nothing reached the agent: the try does not count.
                 super::api_errors::give_back_blocked_try(
                     &mut recovery,
@@ -2055,13 +2063,19 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
                 if let Some(next) = time(recovery.get("nextAttemptAt")) {
                     super::api_errors::wake_at(&state, &plan.project, &plan.session, next);
                 }
-            } else if matches!(
-                error.code,
-                "composerNotReady" | "promptWaiting" | "accountRecoveryNotReady"
-            ) && plan.prompt.is_none()
-            {
+            } else if not_ready {
                 let attempt = recovery["attempt"].as_u64().unwrap_or(1);
-                let next = Utc::now() + backoff(attempt);
+                // An agent that is starting or busy is asked again soon: the wait itself is over.
+                let next = Utc::now()
+                    + if matches!(
+                        error.code,
+                        crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING
+                            | crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY
+                    ) {
+                        chrono::Duration::minutes(1)
+                    } else {
+                        backoff(attempt)
+                    };
                 recovery["status"] = json!("waiting");
                 recovery["nextAttemptAt"] = json!(next.to_rfc3339());
                 super::api_errors::wake_at(&state, &plan.project, &plan.session, next);
@@ -2242,6 +2256,8 @@ pub(crate) fn user_action(
         && !runtime.contains_key("accountPolicyOverride")
         && !follows_enabled_defaults(&repo, &db, project, &row)?
     {
+        // A wait for a reset (quota_wait.rs), ended above, may have its message on the way.
+        crate::pi_chat_channel::withdraw_unwanted(project, session);
         return Ok(());
     }
     runtime.remove("accountRecovery");
@@ -2249,5 +2265,6 @@ pub(crate) fn user_action(
     super::switch_progress::set_phase(&mut runtime, "cancelled", None);
     runtime.insert("accountRecoverySuppressed".into(), json!(stop));
     endpoint::update_session(&repo, &row, runtime)?;
+    crate::pi_chat_channel::withdraw_unwanted(project, session);
     endpoint::publish(state, &repo, &row)
 }

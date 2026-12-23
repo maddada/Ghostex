@@ -14,6 +14,100 @@ pub(crate) enum SwitchSource {
     Forced,
 }
 
+/// Refused before anything reached the agent: Ghostex's own message has to wait, or is not wanted
+/// any more (`still_wanted`).
+pub(crate) const NOT_READY: &str = "accountRecoveryNotReady";
+
+/// Whether a refused send never reached the agent, so sending it again cannot repeat it: the input
+/// is busy or not there yet, the session is starting, or its Native host never picked it up
+/// (`ChannelError::Unavailable` withdraws the command). A send the agent took without confirming
+/// (`deliveryUnconfirmed`) is never one of these.
+pub(crate) fn not_ready(error: &DomainStateError) -> bool {
+    matches!(
+        error.code,
+        "composerNotReady"
+            | "promptWaiting"
+            | NOT_READY
+            | crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING
+            | crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY
+    )
+}
+
+/// Whether choosing `account` for the session retries a failed switch that was to carry the chat on.
+///
+/// CDXC:AgentProviders 2026-12-23 DECISION:
+/// User picked the repair of the card's Retry on the page "Why some chats stop for good at a usage limit": Retry switched the account but, being a choice by hand, never told the chat to carry on, so the chat sat there switched and silent. It now continues exactly when the switch that failed would have.
+pub(crate) fn retries_owed_carry_on(session: &Value, account: &str) -> bool {
+    let switch = &session["runtimeSettings"]["accountSwitch"];
+    switch["phase"] == "failed"
+        && switch["toAccountId"] == account
+        && switch["carriesOn"]
+            .as_bool()
+            // A switch an older version recorded.
+            .unwrap_or_else(|| matches!(switch["source"].as_str(), Some("automatic" | "autopilot")))
+}
+
+/// Whether the message Ghostex is about to send by itself is still wanted: its recovery (or its
+/// wait for a reset, quota_wait.rs) is still trying, and a carry-on still holds its claim. Stop, a
+/// message of the user's and a newer switch all end that.
+pub(crate) fn still_wanted(
+    session: &Value,
+    source: crate::session_chat_queue_runtime::SessionChatMessageSource,
+) -> bool {
+    use crate::session_chat_queue_runtime::SessionChatMessageSource;
+    let runtime = &session["runtimeSettings"];
+    let retrying = runtime["accountRecovery"]["status"] == "retrying";
+    match source {
+        SessionChatMessageSource::AccountSwitch(claim) => {
+            retrying && runtime["accountRecovery"]["claim"] == claim.to_string()
+        }
+        SessionChatMessageSource::AutomaticRecovery => {
+            retrying || runtime[super::quota_wait::RUNTIME_KEY]["status"] == "resuming"
+        }
+        _ => true,
+    }
+}
+
+/// [`still_wanted`] read from the stored session at the moment it is asked, for the sends that go
+/// straight to an agent; `None` for messages somebody wrote, which always go.
+///
+/// CDXC:AgentProviders 2026-12-23 WHY:
+/// A carry-on for a Native chat used to be checked only before the several seconds of screen and channel reads that come ahead of the send, so a Stop pressed in between was followed by the "." anyway. The check now runs under the lock that puts the message in the agent's queue, and Stop then takes back what the agent has not picked up (`pi_chat_channel::withdraw_unwanted`).
+pub(crate) fn still_wanted_check(
+    state: &AppState,
+    target: &crate::session_chat_send::SessionChatSendTarget,
+    source: crate::session_chat_queue_runtime::SessionChatMessageSource,
+) -> Option<crate::pi_chat_channel::StillWanted> {
+    use crate::session_chat_queue_runtime::SessionChatMessageSource;
+    if !matches!(
+        source,
+        SessionChatMessageSource::AccountSwitch(_) | SessionChatMessageSource::AutomaticRecovery
+    ) {
+        return None;
+    }
+    let paths = state.paths.clone();
+    let server_id = state.metadata.server_id.clone();
+    let (project, session) = (target.project_id.clone(), target.session_id.clone());
+    Some(Arc::new(move || {
+        crate::storage::open_gxserver_database(&paths)
+            .ok()
+            .and_then(|db| {
+                DomainRepository::new(&db, &server_id)
+                    .get_session(&project, &session)
+                    .ok()
+                    .flatten()
+            })
+            .is_some_and(|row| still_wanted(&row, source))
+    }))
+}
+
+pub(crate) fn not_ready_error() -> DomainStateError {
+    DomainStateError {
+        code: NOT_READY,
+        message: "Automatic recovery is waiting for the session to be ready.".into(),
+    }
+}
+
 /// CDXC:AgentProviders 2026-09-11 DECISION:
 /// User: manually switching accounts must not send a "." or start a turn, even on a prompted session. This supersedes the earlier continuation after every prompted switch.
 /// The one exception is `ghostex agents switch-account --force` (user, 2026-10-14: "also add --force but force needs to send \".\" after the switch"), which continues like an automatic switch.
@@ -75,10 +169,16 @@ pub(crate) fn start(
     Ok(())
 }
 
+/// How long a chat that is not ready is tried again before its card says so. The card that covers
+/// the chat meanwhile must not stay up for good.
+const READY_WAIT: Duration = Duration::from_secs(300);
+
 async fn deliver(state: Arc<AppState>, project: String, session_id: String, claim: uuid::Uuid) {
     let claim_text = claim.to_string();
     let detector = crate::session_chat_options::SessionChatOptionDetector::new(&state);
     let mut shutdown = state.shutdown_tx.subscribe();
+    let give_up = tokio::time::Instant::now() + READY_WAIT;
+    let mut sent_at = Value::Null;
     let result = loop {
         let row = {
             let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
@@ -122,6 +222,7 @@ async fn deliver(state: Arc<AppState>, project: String, session_id: String, clai
                     == crate::session_chat_composer::SessionChatComposerState::Ready
             {
                 super::api_errors::note_continuation(&project, &session_id, &claim_text, ".");
+                sent_at = json!(chrono::Utc::now().to_rfc3339());
                 let sent = crate::session_chat_queue_runtime::send_session_chat_message_internal(
                     &state,
                     &project,
@@ -134,14 +235,16 @@ async fn deliver(state: Arc<AppState>, project: String, session_id: String, clai
                 )
                 .await;
                 match sent {
-                    Err(error)
-                        if matches!(
-                            error.code,
-                            "composerNotReady" | "promptWaiting" | "accountRecoveryNotReady"
-                        ) => {}
+                    Err(error) if not_ready(&error) => {}
                     result => break result.map(|_| ()),
                 }
             }
+        }
+        if tokio::time::Instant::now() >= give_up {
+            break Err(DomainStateError {
+                code: NOT_READY,
+                message: "The agent didn't get ready to carry on.".to_string(),
+            });
         }
         tokio::select! {
             _ = shutdown.recv() => return,
@@ -179,6 +282,9 @@ async fn deliver(state: Arc<AppState>, project: String, session_id: String, clai
         Err(error) => error.message,
     });
     runtime["accountRecovery"]["updatedAt"] = json!(chrono::Utc::now().to_rfc3339());
+    if ok {
+        runtime["accountRecovery"]["sentAt"] = sent_at;
+    }
     if endpoint::update_session_changes(&repo, &row, &runtime, Map::new()).is_ok() {
         let _ = endpoint::publish(&state, &repo, &row);
     }

@@ -1,5 +1,6 @@
 pub(crate) mod api_errors;
 pub(crate) mod autopilot;
+pub(crate) mod carry_on;
 pub(crate) mod claude_background;
 pub(crate) mod claude_config_folders;
 pub(crate) mod claude_connectors;
