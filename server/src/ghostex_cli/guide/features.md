@@ -4949,7 +4949,12 @@ narrow chat panes the card uses a compact layout with one row of usage pills per
 account and a short vertical step list.
 A manual switch waits for your next
 message without sending anything. An automatic switch sends a "." to continue
-the interrupted work once the new account is ready. Configured recovery after
+the interrupted work once the new account is ready. If the chat stays idle with no
+answer for a minute, Ghostex sends it once more; after that the chat shows **This chat
+didn't continue** with **Continue** and **Dismiss**, a red dot in the sidebar and a
+bell notification. Stop always ends it. When Ghostex itself restarts in the middle of
+a switch, the chat carries on by itself if Resume sessions after a restart or power
+loss is on, and shows that card if it is off. Configured recovery after
 errors can also continue work on the same account.
 Whether a session keeps going at a limit comes from When an account hits its
 limit in the provider's rules in Settings > Accounts: Switch accounts (the
@@ -4961,6 +4966,12 @@ including sessions that are already open, forks, and restored sessions, so a
 change there applies everywhere at once. To make one session behave differently,
 open More actions > More > Switch Account and click Customize under Keep going at a
 limit; Use session defaults returns it to the Settings values.
+A message sent to a Claude or Codex chat at its usage limit, by you or by another
+agent, waits in the chat with **Waiting for an account** and goes in, in order, once
+the chat has moved to another account or its limit has reset. **Send now** on the
+message sends it anyway. With Do nothing, messages don't wait: they are sent as
+usual. After Stop, waiting messages stay where they are until you press Send now or
+write to the chat again.
 After you use a reset, the sessions waiting on that login's limit continue by
 themselves: Ghostex stops the turn each one is stuck in and sends it one Continue,
 the coordinator before its threads. That happens when a reset used from the

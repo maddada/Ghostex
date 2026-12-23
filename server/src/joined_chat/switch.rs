@@ -317,12 +317,13 @@ fn agent_owns_launch_key(key: &str) -> bool {
 }
 
 /// Runtime settings that say how the agent stood when it left, which mean nothing when it returns.
-const PASSING_KEYS: [&str; 14] = [
+const PASSING_KEYS: [&str; 15] = [
     "agentActivity",
     "accountSwitch",
     "accountSwitchAttempt",
     "accountSwitchQueued",
     "accountRecovery",
+    crate::accounts::carry_on::RUNTIME_KEY,
     "quotaLimit",
     "sessionChatCompactingDetectedAt",
     "sessionChatFleetDetectedAt",

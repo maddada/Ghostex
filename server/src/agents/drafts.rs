@@ -1230,7 +1230,7 @@ mod first_activity_tests {
 }
 
 /// The runtime settings a draft's agent owns, gone when the draft gets another agent.
-const DRAFT_AGENT_RUNTIME_KEYS: [&str; 23] = [
+const DRAFT_AGENT_RUNTIME_KEYS: [&str; 24] = [
     "accountId",
     "accountName",
     "accountColor",
@@ -1241,6 +1241,7 @@ const DRAFT_AGENT_RUNTIME_KEYS: [&str; 23] = [
     "accountSwitch",
     "accountRecovery",
     "accountRecoverySuppressed",
+    crate::accounts::carry_on::RUNTIME_KEY,
     "accountPolicyDefault",
     "accountPolicyOverride",
     "agentActivity",

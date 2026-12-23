@@ -216,6 +216,7 @@ pub(crate) fn apply_session_state_update(
             "accountSwitch",
             "accountRecovery",
             "accountRecoverySuppressed",
+            crate::accounts::carry_on::RUNTIME_KEY,
             "accountPolicyOverride",
             "accountPolicyDefault",
             crate::accounts::hub::launch::RUNTIME_KEY,

@@ -53,6 +53,8 @@ export interface SessionChatQueuedPrompt {
   waitReason?: string;
   /** The status chip's few words for `waitReason` (server wait_reason.rs). */
   waitLabel?: string;
+  /** It waits for an account and can go in anyway: its card in the chat offers Send now. */
+  sendNow?: boolean;
   /**
    * The user paused it: it stays below every row that is not paused and never sends on its own
    * (server session_chat_queue.rs `deliverable_head`). Always written by a gxserver that can pause rows.

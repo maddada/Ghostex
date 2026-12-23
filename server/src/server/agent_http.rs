@@ -145,7 +145,12 @@ pub(crate) fn dispatch_agent_http_blocking(
             log_agent_hook_passive_identity_conflict(state, &endpoint_path, &params, &result);
             log_agent_activity_transition(state, &endpoint_path, &params, &result);
             crate::hookless_activity::observe_hook_event(state, &endpoint_path, &params, &result);
-            crate::accounts::api_errors::observe_agent_hook(state, &endpoint_path, &params);
+            crate::accounts::api_errors::observe_agent_hook(
+                state,
+                &endpoint_path,
+                &params,
+                &result,
+            );
             crate::notification_feed::observe_agent_activity_result(
                 state,
                 &endpoint_path,
