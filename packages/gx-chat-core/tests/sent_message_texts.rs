@@ -426,6 +426,8 @@ fn broadcast_mode_masks_a_text_that_was_read_back() {
             "{shown}"
         );
     }
+    let real = card["card"]["realPreview"].as_str().unwrap();
+    assert!(real.contains("jane.roe@example.com"), "{real}");
     // Drawn again with nothing new, the card stays as it was; with the mode off it is the text.
     rows::refresh(&mut state, &context(T0 + 91_000));
     assert_eq!(cards(&state).remove(0), card);
@@ -452,5 +454,27 @@ fn a_text_one_chat_could_not_give_is_not_borrowed_from_another() {
         .collect();
     let shown = shown.join("\n");
     assert_eq!(shown.matches("For the first.").count(), 1, "{shown}");
+    assert!(shown.contains("isn't connected"), "{shown}");
+}
+
+/// The same where the command shows most of the text: each chat has its own words.
+#[test]
+fn a_partly_shown_text_known_for_one_chat_is_shown_as_that_chats() {
+    let command = "msg=\"Go to $(hostname).\"; ghostex agents send S1u:P2alb:G1a \"$msg\"; ghostex agents send S2v:P3def:G2b \"$msg\"";
+    let output = "{\"ok\":true,\"status\":\"delivered\",\"to\":\"S1u:P2alb:G1a\",\"sendRequestId\":\"r1\"}\n{\"ok\":true,\"status\":\"delivered\",\"to\":\"S2v:P3def:G2b\",\"sendRequestId\":\"r2\"}";
+    let mut state = chat(call("c1", T0 + 1_000, command, Some(output)));
+    let (request, _) = asked(&mut state, T0 + 90_000).expect("a read");
+    answer(
+        &mut state,
+        request,
+        json!({ "c1#0": { "text": "Go to m7." }, "c1#1": { "state": "offline" } }),
+    );
+    let shown: Vec<String> = cards(&state)
+        .iter()
+        .map(|card| card["body"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(shown.len(), 1);
+    let shown = shown.join("\n");
+    assert_eq!(shown.matches("Go to m7.").count(), 1, "{shown}");
     assert!(shown.contains("isn't connected"), "{shown}");
 }

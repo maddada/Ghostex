@@ -371,9 +371,10 @@ pub(crate) fn fill_card(sent: &mut Value, facts: SentFacts) {
         .filter(|first| known.len() == asked.len() && known.iter().all(|text| text == *first));
     let body = if let Some(text) = same {
         text.to_string()
-    } else if asked
-        .iter()
-        .all(|recipient| recipient["textWritten"] == true)
+    } else if known.is_empty()
+        && asked
+            .iter()
+            .all(|recipient| recipient["textWritten"] == true)
     {
         // The command shows the text but for a variable: that stays until the real one is known.
         return;
