@@ -14,7 +14,8 @@
 //! Beside the three-valued `state` and the `counts` an older phone decodes, each row carries its board status
 //! (`status`, as the phone's `boardStatusOf` derives it) and the content the number of agents per board status
 //! (`statusCounts`, finished ones apart from waiting ones), further rows (`moreAgents`) and, where `moreCount` cannot
-//! say it, the number of sessions without a row (`hiddenCount`); an older phone ignores all four. `approval`, `page`,
+//! say it, the number of sessions without a row (`hiddenCount`); an older phone ignores all four. A content that has no
+//! room for the statuses and their counts goes out without any of the four. `approval`, `page`,
 //! `staleComputers` and `lastKnown` stay the phone's own: an approval's request and command text come only from the
 //! app's own approval data, the page from its pager, and the stale footer from the computers the phone itself reads.
 
@@ -473,7 +474,7 @@ fn finish_needs_user(row: &Value) -> bool {
             .is_some_and(|attention| flag(attention, "handoverNeedsYou"))
 }
 
-/// The board status of a mobile session row (the phone's `boardStatusOf`, which has no `Finished`): the session
+/// The board status of a mobile session row (the phone's `boardStatusOf`): the session
 /// row's dot (`rowActivityIndicator`) plus the question indicator. An approval wait wins; then a question; a quota
 /// wait shows no dot (idle); the program's reported error while in attention, or a blocked session, is `Error`; then
 /// working; attention is `Waiting`, or `Finished` for a finished turn that needs nothing; anything else is `Idle`.
@@ -906,8 +907,7 @@ fn fit(mut content: Value) -> Value {
 /// The fitted `content` with each row's `status`, the `statusCounts` and, with `extra` agents, the `hiddenCount`, or as
 /// it was when they do not fit. `moreCount` cannot count the extra agents: an older phone would show another number.
 ///
-/// CDXC:Notifications 2026-12-22 WHY: They come only after `fit`, and only all together. Fitted with them, a large
-/// content would drop rows an older phone shows; with only some of them, a phone's header and rows would disagree.
+/// CDXC:Notifications 2026-12-22 WHY: They come only after `fit`, and only all together. Fitted with them, a large content would drop rows an older phone shows; with only some of them, a phone's header and rows would disagree.
 fn with_board_statuses(content: Value, shown: &[&Shown], candidates: &Candidates) -> Value {
     let mut full = content.clone();
     let rows = full["agents"].as_array_mut().into_iter().flatten();
@@ -936,9 +936,7 @@ fn with_board_statuses(content: Value, shown: &[&Shown], candidates: &Candidates
 /// `moreAgents` takes them off, unless `hiddenCount` says how many have no row. A content without its statuses gets
 /// none, so that a phone's header and rows agree.
 ///
-/// CDXC:Notifications 2026-12-22 WHY: They have a field of their own because an older phone draws every row in `agents`
-/// and has room for four. The most urgent come first: in the order of `agents` a new approval stands behind every older
-/// wait and would be the first one left out.
+/// CDXC:Notifications 2026-12-22 WHY: They have a field of their own because an older phone draws every row in `agents` and has room for four. The most urgent come first: in the order of `agents` a new approval stands behind every older wait and would be the first one left out.
 fn with_more_rows(mut content: Value, rest: Vec<(BoardStatus, Value)>) -> Value {
     if content.get("statusCounts").is_none() {
         return content;
@@ -971,9 +969,7 @@ fn with_more_rows(mut content: Value, rest: Vec<(BoardStatus, Value)>) -> Value 
 
 /// The content without its data time, to tell a change from a newer read of the same content.
 ///
-/// CDXC:Notifications 2026-12-22 WHY: The fields an older phone does not read are left out too. Counted as a change,
-/// they would send that phone urgent pushes that show nothing new and use up iOS's budget for them. They arrive with
-/// the next push that changes a row or a count, or with the keep-alive.
+/// CDXC:Notifications 2026-12-22 WHY: The fields an older phone does not read are left out too. Counted as a change, they would send that phone urgent pushes that show nothing new and use up iOS's budget for them. They arrive with the next push that changes something it reads, or with the keep-alive.
 pub(crate) fn shape_of(content: &Value) -> String {
     let mut shape = content.clone();
     if let Some(map) = shape.as_object_mut() {

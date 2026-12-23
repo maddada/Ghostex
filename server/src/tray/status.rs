@@ -83,7 +83,7 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
 
 /// A phone summary row's state by the phone banner's rules (`live_activity::content::candidate_for`):
 /// a question, an approval or any attention that is not a finish waits for you; a finish is done,
-/// also one whose last message needs you, which the phone banner keeps as waiting; idle sessions are
+/// also one whose last message needs you, which only the banner's `status` calls waiting; idle sessions are
 /// left out.
 fn tray_state_of(
     activity: &str,

@@ -3,7 +3,8 @@
 //! CDXC:Notifications 2026-11-11 DECISION: User, on the Lock Screen banner that said "Not current": "yes sure
 //! do it now". While the phone is locked only a push to the activity keeps it current, so gxserver builds the
 //! banner's content itself (`content.rs`) and sends it through the relay that holds Apple's key:
-//! - an update when what the banner shows changed, at most one per token every `min_interval` (the newest
+//! - an update when something in the content that every phone reads changed (`content::shape_of`; the newer
+//!   fields wait for it), at most one per token every `min_interval` (the newest
 //!   content wins; nothing goes out when it did not change), plus a keep-alive every `keep_alive` while an
 //!   agent works or waits, so the stale date (`stale_after`) moves on and a computer that went to sleep leaves
 //!   the banner saying when it last heard instead of "working" for hours;
@@ -992,7 +993,7 @@ fn phone_pass(
     }
     let stale = active.then_some(now + timings.stale_after_ms);
     let mut body = request(token, phone, "update", now, Some(&content), stale);
-    // A keep-alive (nothing the banner shows changed) goes at Apple's low priority, which iOS does not count
+    // A keep-alive (nothing that every phone reads changed) goes at Apple's low priority, which iOS does not count
     // against the activity's update budget; a change goes at once (priority 10, the relay's default).
     if !changed {
         body["priority"] = json!(5);
