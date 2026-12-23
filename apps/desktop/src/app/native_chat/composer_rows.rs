@@ -30,7 +30,8 @@ pub(super) const ROW_GAP: f32 = 8.0;
 const TEXT_SIZE: f32 = 14.0;
 /// Room the field keeps right of its text: the scrollbar's 2px and the caret.
 const FIELD_SLACK: f32 = 10.0;
-/// More of a draft than this never changes how many lines are counted (`MAX_COUNTED_LINES`).
+/// How much of a draft is measured. Past it only its line breaks count: any visible text this long
+/// already has `MAX_COUNTED_LINES` lines, but characters without a width have none.
 const MEASURED_BYTES: usize = 4_000;
 const MAX_COUNTED_LINES: usize = EXPAND_SHOWS_FROM_LINES;
 
@@ -119,7 +120,8 @@ impl NativeChatView {
                 end -= 1;
             }
             text.push_str(&part[..end]);
-            end == part.len()
+            let breaks = part[end..].matches('\n').take(MAX_COUNTED_LINES).count();
+            text.extend(std::iter::repeat_n('\n', breaks));
         };
         let mut pills: Vec<_> = self
             .composer_references
@@ -137,9 +139,8 @@ impl NativeChatView {
             let Some(before) = draft.get(from..range.start) else {
                 continue;
             };
-            if !push(&mut text, before) || !push(&mut text, pill) {
-                return text;
-            }
+            push(&mut text, before);
+            push(&mut text, pill);
             from = range.end;
         }
         push(&mut text, draft.get(from..).unwrap_or_default());

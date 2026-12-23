@@ -112,6 +112,26 @@ fn key_label(chord: &str) -> String {
     super::keyboard::chat_chord_label(&chord)
 }
 
+/// A chat notice's title and detail in the app's language: the ones an extension's refused or failed
+/// action raises (gx-chat-core `extras/chat_extensions.rs`). Anything else stays as it came.
+pub(super) fn translated_notice(title: String, detail: String) -> (String, String) {
+    // A long action title leaves the whole message in the title (`toast_title_and_detail`).
+    let (title, detail) = match title.split_once(" didn't finish. ") {
+        Some((extension, reason)) if detail.is_empty() => {
+            (format!("{extension} didn't finish"), format!("{reason}."))
+        }
+        _ => (title, detail),
+    };
+    let title = match title.strip_suffix(" didn't finish") {
+        Some(extension) => {
+            ghostex_i18n::tr_args("{extension} didn't finish", &[("extension", extension)])
+        }
+        None => title,
+    };
+    let detail = ghostex_i18n::tr(&detail).to_owned();
+    (title, detail)
+}
+
 impl NativeChatView {
     fn chat_extensions_pill(&self) -> Option<&Value> {
         self.snapshot["chatPills"]

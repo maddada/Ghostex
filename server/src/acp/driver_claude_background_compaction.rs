@@ -241,18 +241,52 @@ pub(super) fn add_plugin(
 }
 
 /// Says in the host's log how the chat compacted. `offered`: a summary was waiting in place.
-pub(super) fn report_compaction(offered: bool, metadata: &Value) {
+/// `row`: the compaction's own row id. One Claude took over by itself is kept as Quick Compact's
+/// (chat_compactions.rs); a `/compact` that found the summary waiting stays its sender's.
+pub(super) fn report_compaction(
+    offered: bool,
+    metadata: &Value,
+    target: Option<&crate::acp::child_lifetime::ChildRecordTarget>,
+    row: Option<&str>,
+) {
     let ms = metadata.get("duration_ms").and_then(Value::as_u64);
     let Some(ms) = ms.filter(|_| offered) else {
         return;
     };
     // Writing a summary takes many seconds; taking one over takes milliseconds.
     if ms < 1_500 {
+        if metadata.get("trigger").and_then(Value::as_str) == Some("auto") {
+            if let (Some(target), Some(row)) = (target, row) {
+                keep_quick(target, vec![row.to_string()], false);
+            }
+        }
         println!("\r\n[Claude Native] Moved onto the summary prepared in the background, without a restart ({ms} ms).");
     } else {
         println!("\r\n[Claude Native] The summary prepared in the background did not fit; Claude compacted the usual way ({:.1}s).", ms as f64 / 1000.0);
     }
     let _ = std::io::stdout().flush();
+}
+
+/// Keeps whose compactions `rows` are, off the calling thread: it writes to gxserver's database.
+fn keep_quick(
+    target: &crate::acp::child_lifetime::ChildRecordTarget,
+    rows: Vec<String>,
+    asked: bool,
+) {
+    let (project, session) = (target.project_id.clone(), target.session_id.clone());
+    thread::spawn(move || {
+        crate::chat_compactions::record_quick(&project, &session, &rows, asked);
+    });
+}
+
+/// The compaction records after the row `cut` in a prepared copy.
+fn compaction_row_ids(copy: &str, cut: &str) -> Vec<String> {
+    copy.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .skip_while(|row| row.get("uuid").and_then(Value::as_str) != Some(cut))
+        .filter(|row| row.get("subtype").and_then(Value::as_str) == Some("compact_boundary"))
+        .filter_map(|row| row.get("uuid").and_then(Value::as_str).map(str::to_string))
+        .collect()
 }
 
 /// Everything the watcher needs to start a copy the way the chat was started.
@@ -948,6 +982,7 @@ pub(super) fn apply_before_send(
         if switched {
             s.background.usage.clear();
             s.usage_used_tokens = None;
+            s.resumed_size = None;
         }
         if message == rules::MessageKind::Compact {
             s.working = false;
@@ -958,6 +993,13 @@ pub(super) fn apply_before_send(
         }
     }
     activity.sync();
+    if let (true, Some(target), Some(copy)) = (switched, record_target, &written) {
+        keep_quick(
+            target,
+            compaction_row_ids(copy, &ready.cut),
+            message == rules::MessageKind::Compact,
+        );
+    }
     if !switched {
         println!("\r\n[Claude Native] The summary prepared in the background could not be used; compacting the usual way.");
         let _ = std::io::stdout().flush();

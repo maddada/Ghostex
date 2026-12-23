@@ -80,6 +80,15 @@ pub(super) async fn route_chat_http(
             )
             .await
         }
+        super::sent_agent_messages::READ_SENT_AGENT_MESSAGES_ENDPOINT => {
+            super::sent_agent_messages::handle_read_sent_agent_messages_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/readSessionChatToolOutput" => {
             crate::session_chat_tool_outputs::handle_read_tool_output_http(
                 &state,
@@ -199,6 +208,10 @@ pub(super) async fn route_chat_http(
                 &body_json,
             )
             .await
+        }
+        crate::chat_compactions::SET_ENDPOINT => {
+            crate::chat_compactions::handle_set_http(&state, endpoint.path, request_id, &body_json)
+                .await
         }
         "/api/agentModelPickerOpened" => {
             crate::agent_model_reads::handle_picker_opened_http(
@@ -1075,6 +1088,15 @@ pub(super) async fn route_chat_http(
                 &body_json,
             )
             .await
+        }
+        crate::visual_pages::REPORT_VISUAL_PAGE_CARD_ENDPOINT => {
+            crate::visual_pages::handle_report_visual_page_card_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
         }
         crate::visual_pages::WITHDRAW_VISUAL_PAGE_ENDPOINT => {
             crate::visual_pages::handle_withdraw_http(&state, endpoint.path, request_id, &body_json)

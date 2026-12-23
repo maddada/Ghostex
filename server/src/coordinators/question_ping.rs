@@ -660,6 +660,11 @@ pub(crate) fn launched_as_v2_coordinator() -> bool {
         && std::env::var(super::COORDINATOR_GENERATION_ENV).as_deref() == Ok("v2")
 }
 
+/// Codex CLI config override that skips preloading repository `AGENTS.md` on Coordinator v2
+/// sessions (Q1115 `quick-wins-plus-rollover-spike`): worker threads still load repo `AGENTS.md`
+/// automatically, while coordinators keep their context floor slim.
+pub(crate) const CODEX_SKIP_PROJECT_DOC_CONFIG: &str = "project_doc_max_bytes=0";
+
 /// `claudeMdExcludes` glob patterns that stop Claude Code from preloading the project repository's
 /// `CLAUDE.md` and `AGENTS.md` into a Coordinator v2 session while keeping the user's own
 /// `~/.claude/CLAUDE.md` intact (Q1094 `slim-coordinator-instructions`).

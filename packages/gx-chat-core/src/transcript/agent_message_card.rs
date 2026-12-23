@@ -651,13 +651,23 @@ pub fn dress_sent(sent: &mut Value) {
 
 /// A sent message's `card.preview`: what its bubble shows before Show more where messages between
 /// agents are bubbles (`extras::agent_message_bubbles`); absent when it is short.
+/// In Broadcast mode the masked text gives the preview and the real one its twin, for Copy.
 fn add_preview(sent: &mut Value) {
-    let body = match text(sent, "markdown") {
-        "" => text(sent, "body"),
-        marked => marked,
+    let twin = crate::transcript::screen_mask::real_twin_key;
+    let folded = |markdown: &str, body: &str| {
+        let body = match text(sent, markdown) {
+            "" => text(sent, body),
+            marked => marked,
+        };
+        crate::transcript::long_prompt::collapsed_agent_message(body)
     };
-    if let Some(preview) = crate::transcript::long_prompt::collapsed_agent_message(body) {
+    let preview = folded("markdown", "body");
+    let real = folded(&twin("markdown"), &twin("body"));
+    if let Some(preview) = preview {
         sent["card"]["preview"] = preview.into();
+        if let Some(real) = real {
+            sent["card"][twin("preview")] = real.into();
+        }
     }
 }
 

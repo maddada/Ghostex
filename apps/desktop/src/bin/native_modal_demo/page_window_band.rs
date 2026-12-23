@@ -3,7 +3,7 @@
 //! with Close buttons on the right, and on the left with the close button first as without it.
 //! Run it with `GHOSTEX_NATIVE_MODAL_DEMO=page-window-band`; dashed guides mark the inset from the
 //! top and from the side, which match.
-use super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE, TOP_BAND_HEIGHT};
+use super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE, PAGE_BAND_HEIGHT};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window,
@@ -32,7 +32,7 @@ fn band(left: bool) -> impl IntoElement {
     div()
         .relative()
         .w(px(460.0))
-        .h(px(TOP_BAND_HEIGHT + 60.0))
+        .h(px(PAGE_BAND_HEIGHT + 60.0))
         .rounded(px(12.0))
         .bg(rgb(0x1d1b1e))
         .border_1()
@@ -40,7 +40,7 @@ fn band(left: bool) -> impl IntoElement {
         .child(
             div()
                 .absolute()
-                .top(px(TOP_BAND_HEIGHT))
+                .top(px(PAGE_BAND_HEIGHT))
                 .left_0()
                 .right_0()
                 .bottom_0()
@@ -83,7 +83,7 @@ impl Render for PageWindowBandDemo {
             .text_color(rgb(0xe7e7ea))
             .text_size(px(12.0))
             .child(format!(
-                "Band {TOP_BAND_HEIGHT}pt, controls {CONTROL_SIZE}pt, {CONTROL_INSET}pt from the top and from the side"
+                "Band {PAGE_BAND_HEIGHT}pt, controls {CONTROL_SIZE}pt, {CONTROL_INSET}pt from the top and from the side"
             ))
             .child("Close buttons on the right: on")
             .child(band(false))
