@@ -255,10 +255,13 @@ fn auto_sleep_reads_the_screen_and_leaves_a_waiting_approval_awake() {
     let fixture = Fixture::new();
     let daemon = ScreenDaemon::serve(&fixture.zmx_name, APPROVAL_SCREEN);
     assert_eq!(fixture.awaiting_approval(), None);
-    assert!(waits(&fixture));
+    assert_eq!(waits(&fixture), Some(true));
     assert_eq!(fixture.awaiting_approval(), Some(json!(true)));
     daemon.show(&answered_screen());
-    assert!(!waits(&fixture));
+    assert_eq!(waits(&fixture), Some(false));
+    // A screen that can't be read is no answer either way.
+    drop(daemon);
+    assert_eq!(waits(&fixture), None);
 }
 
 #[test]
