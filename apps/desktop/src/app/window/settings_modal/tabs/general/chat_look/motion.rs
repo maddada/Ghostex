@@ -25,7 +25,6 @@ pub(super) enum Part {
     // The Chat Box page.
     /// The chat box as a whole; outlined while a row about its size is pointed at.
     Composer,
-    ModePicker,
     TerminalButton,
     MaximizeButton,
     /// The card above the chat box when the folder left the chat's branch.
@@ -73,7 +72,6 @@ impl Part {
     pub(super) fn label(self) -> &'static str {
         match self {
             Part::Composer => "Chat box",
-            Part::ModePicker => "Mode picker",
             Part::TerminalButton => "Terminal button",
             Part::MaximizeButton => "Maximize button",
             Part::BranchCard => "Branch changed card",
@@ -103,7 +101,6 @@ impl Part {
 /// The parts a setting changes, lit in the preview while its row is pointed at.
 pub(super) fn parts_of(key: &str) -> &'static [Part] {
     match key {
-        "chatComposerModePicker" => &[Part::ModePicker],
         "chatComposerTerminalButton" => &[Part::TerminalButton],
         "chatComposerMaximize" => &[Part::MaximizeButton],
         "chatComposerMatchesTranscriptWidth" => &[Part::Composer],
@@ -141,7 +138,6 @@ pub(super) fn parts(values: &SettingsValues, status_line: bool) -> HashMap<Part,
     let band = values.string("chatUserMessageStyle") == "band";
     [
         (Part::Composer, true),
-        (Part::ModePicker, on("chatComposerModePicker")),
         (Part::TerminalButton, on("chatComposerTerminalButton")),
         (Part::MaximizeButton, on("chatComposerMaximize")),
         (Part::BranchCard, on("chatBranchChangedCard")),

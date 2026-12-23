@@ -393,9 +393,9 @@ pub fn note_shown_sessions_report(holder_id: &str) {
 /// Whether the sweep may run now.
 ///
 /// CDXC:SessionSleep 2026-09-25 WHY:
-/// A connected client that does not report what it shows (an app built before this sweep moved here, which still runs its own) could be looking at any idle session, so the sweep waits while one is connected and no reporting client has spoken within a lease. With no client connected at all (the app is closed), nothing is on screen and the sweep runs.
-pub fn sweep_allowed(open_event_streams: usize, now_ms: i64) -> bool {
-    if open_event_streams == 0 {
+/// A connected client that does not report what it shows (an app built before this sweep moved here, which still runs its own) could be looking at any idle session, so the sweep waits while one is connected and no reporting client has spoken within a lease. With no client connected at all (the app is closed), nothing is on screen and the sweep runs. `open_viewers` is `GxserverEventHub::viewer_count`: client sockets only, never gxserver's own listeners.
+pub fn sweep_allowed(open_viewers: usize, now_ms: i64) -> bool {
+    if open_viewers == 0 {
         return true;
     }
     let last = last_shown_sessions_report_ms().load(std::sync::atomic::Ordering::Relaxed);

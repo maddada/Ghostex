@@ -174,6 +174,27 @@ impl Shown {
     }
 }
 
+/// What a gxserver without Tailscale answers (server/src/connected_computers/pairs.rs), and what
+/// the ones up to 14.1.0 answer whatever the number of computers.
+const NO_TAILSCALE: [&str; 2] = [
+    "Connect your computers to Tailscale first.",
+    "Connect all three computers to Tailscale first.",
+];
+
+/// `error` for a mesh that would have `computers`: only this app knows how many that is.
+fn with_count(error: String, computers: usize) -> String {
+    if !NO_TAILSCALE.contains(&error.as_str()) {
+        error
+    } else if computers <= 2 {
+        ghostex_i18n::tr("Connect both computers to Tailscale first.").to_owned()
+    } else {
+        ghostex_i18n::tr_args(
+            "Connect all {count} computers to Tailscale first.",
+            &[("count", &computers.to_string())],
+        )
+    }
+}
+
 const CHANGED: &str = "Your mesh just changed. Try again.";
 const UNCONFIRMED: &str = "Answer “Are these all your computers?” in Settings › Devices first.";
 /// How gxserver's refusal starts (server/src/connected_computers/mesh/manage.rs).
@@ -388,10 +409,16 @@ impl Change {
         on: bool,
         wish: Option<&Wanted>,
     ) -> Result<String, String> {
+        // The new one with those already in the mesh, or with this one in a new mesh.
+        let others = self.shown.mesh.iter().flat_map(|mesh| mesh.members());
+        let others = others.filter(|m| m.member.end.server_id != new.server);
+        let computers = others.count().max(1) + 1;
         let there = async |mut params: Value| {
             params["expected"] = json!(new.server);
             params["background"] = json!(self.background);
-            call(new.target.clone(), &new.name, params).await
+            call(new.target.clone(), &new.name, params)
+                .await
+                .map_err(|error| with_count(error, computers))
         };
         let (server, done) = (new.server.clone(), wish.cloned());
         let settled = async || {
@@ -442,7 +469,10 @@ impl Change {
         }
         let (mesh, me) = match self.shown.mesh {
             Some(_) => self.mine().await?,
-            None => self.start(on).await?,
+            None => self
+                .start(on)
+                .await
+                .map_err(|error| with_count(error, computers))?,
         };
         let records = mesh
             .add(&me, member, on, now_ms())

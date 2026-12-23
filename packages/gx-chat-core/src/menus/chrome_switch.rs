@@ -2,7 +2,7 @@
 //! the action that moves it.
 //!
 //! CDXC:SessionChat 2026-11-28 DECISION:
-//! GitHub #790, the user's picks on the Chrome switch page: at the bottom of the Mode pill menu
+//! GitHub #790, the user's picks on the Chrome switch page: at the bottom of the Mode list
 //! under the approval levels (Q5313 B), labelled "Claude in Chrome" with "Browser tools for this
 //! chat" under it (Q5314 B), restarting Claude when idle (Q5315 A), on the desktop, the browser
 //! build and the phone alike. gxserver owns the restart and says whether the chat has the switch
@@ -78,7 +78,7 @@ fn line(switch: &ClaudeChromeSwitch) -> String {
     }
 }
 
-/// What the mode pill adds while a Chrome restart waits, as the Full permissions switch's does
+/// What the Mode row adds while a Chrome restart waits, as the Full permissions switch's does
 /// (menus/mode_restart.rs `pill_note`): "Chrome on when idle", and what holds it.
 pub fn pill_suffix(state: &ChatState) -> Option<String> {
     let switch = &state.session.claude_chrome;

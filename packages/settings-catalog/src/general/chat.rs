@@ -42,7 +42,6 @@ pub(crate) fn chat_box() -> Section {
         "Chat Box",
         vec![
             // CDXC:Experience 2026-11-15 SEE-ALSO: the chat box rows Experience sets (packages/settings-catalog/src/experience.rs has the user's Q3281 and Q3282 decisions).
-            row("chatComposerModePicker", "Mode in the chat box", "Show the mode picker (Auto, Plan, Full permissions and the like) in the chat box. Off, new chats follow the permission level in Settings > Permissions. The phone has its own switch."),
             row("chatComposerTerminalButton", "Terminal button in the chat box", "Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem."),
             row("chatComposerContextRing", "Context ring in the phone's chat box", "Show how full the agent's context is as a ring in the phone's chat box. Off, it stays in ••• › More. On the computer the Session Details button at the top of the window shows it."),
             row("chatComposerMaximize", "Maximize chat box button", "Show the Maximize chat box button beside a message of four lines or more. It makes the chat box fill the chat. Off, Maximize chat box is in the ••• menu."),

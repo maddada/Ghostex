@@ -82,6 +82,18 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "filesZoomPercent"
         | "terminalFontSize"
         | "linuxDisplayScale" => INTERFACE_SCALE,
+        // What people call the mesh, and the buttons and menu rows of its card.
+        "computerMesh" => &[
+            "add to mesh",
+            "remove from mesh",
+            "leave mesh",
+            "mesh network",
+            "meshnet",
+            "hub",
+            "link computers",
+            "connect computers together",
+            "connect all my computers",
+        ],
         "secretReferenceCheck" => &["check a reference"],
         // Its name until 2026-12-17 (CDXC:CefRuntime 2026-12-17 in help/mod.rs) and the menu row.
         "windowlessWebViews" => &[

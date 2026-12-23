@@ -11,7 +11,7 @@ use crate::session_chat_interactive::{
 };
 
 /// CDXC:SessionStatus 2026-10-27 DECISION:
-/// User: "Please for permissions let's show a new red dot so user knows stuff is stuck and waiting on him to approve ... This sub thread for outdated dependeincies audit was stuck on this for a long time and i didn't know!!". A running session waits for approval while it holds the approval card a PermissionRequest hook stored (Claude, Codex, ZCode, Mastra, Droid, Kimi, Devin and the other hook agents) and its agent is not working, the same rule that puts a coordinator thread in `waiting`; a working title means the user already approved and the tool runs. An approval that exists only on the screen (a permission prompt that holds the agent's input: Copilot, Antigravity, Grok, Empryo, Cursor, and an OMP approval its hooks never announce) counts for every running session, also while its hooks say working: a coordinator's thread from the supervisor's screen reading, any session from the screen marker (`screen_shows_approval`). The flag is `awaitingApproval` on the presentation session: its row draws the red dot ahead of every other status, and its orchestrator's crew badge turns red.
+/// User: "Please for permissions let's show a new red dot so user knows stuff is stuck and waiting on him to approve ... This sub thread for outdated dependeincies audit was stuck on this for a long time and i didn't know!!". A running session waits for approval while it holds the approval card a PermissionRequest hook stored (Claude, Codex, ZCode, Mastra, Droid, Kimi, Devin and the other hook agents) and its agent is not working, the same rule that puts a coordinator thread in `waiting`; a working title means the user already approved and the tool runs. An approval that exists only on the screen (a permission prompt that holds the agent's input: Copilot, Antigravity, Grok, Empryo, Cursor, Codex, and an OMP approval its hooks never announce) counts for every running session, also while its hooks say working: a coordinator's thread from the supervisor's screen reading, any session from the screen marker (`screen_shows_approval`). The flag is `awaitingApproval` on the presentation session: its row draws the red dot ahead of every other status, and its orchestrator's crew badge turns red.
 /// SEE-ALSO: server/src/coordinators/state.rs (`classify_thread_session`, `screen_waits_on_approval`), server/src/session_chat_options/detector.rs (sets the screen marker), server/src/session_chat_compacting.rs (`refresh_screen_approval_marker_from_screen`), packages/gx-core/src/sidebar_view/view.rs (`CoordinatorBadgeTone::Approval`), apps/desktop/src/app/native_sidebar/status.rs (`APPROVAL_COLOR`).
 pub fn session_awaits_approval(session: &Value, generated_at: &str) -> bool {
     session_awaits_reported_approval(session, generated_at)
@@ -80,7 +80,7 @@ pub(crate) fn screen_approval_transition(
     captured: bool,
     notice: Option<&crate::session_chat_notice::SessionChatTerminalNotice>,
 ) -> (Option<bool>, Option<Option<String>>) {
-    let approval = notice.filter(|notice| notice.is_screen_approval());
+    let approval = notice.filter(|notice| notice.shows_approval());
     let projected = if captured {
         Some(approval.is_some())
     } else {
@@ -209,6 +209,47 @@ mod tests {
             screen_approval_transition(None, true, Some(&auto)),
             (Some(false), Some(None))
         );
+    }
+
+    /// Codex 0.157's command approval, drawn two columns in under its transcript.
+    const CODEX_COMMAND_APPROVAL_SCREEN: &str = "\
+• I'll remove the old build folder.
+
+
+  Would you like to run the following command?
+
+  Reason: the folder is outside the workspace
+
+  $ rm -rf /srv/build
+
+
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel
+";
+
+    #[test]
+    fn a_codex_approval_only_on_the_screen_sets_the_mark_until_it_is_gone() {
+        let classify = |screen: &str| {
+            crate::session_chat_notice::classify_session_chat_terminal_notice(Some("codex"), screen)
+        };
+        let notice = classify(CODEX_COMMAND_APPROVAL_SCREEN).expect("the approval notice");
+        assert!(notice.shows_approval(), "{notice:?}");
+        assert_eq!(
+            screen_approval_transition(None, true, Some(&notice)),
+            (Some(true), Some(Some(notice.detected_at.clone())))
+        );
+        assert_eq!(
+            screen_approval_transition(Some(true), true, None),
+            (Some(false), Some(None))
+        );
+        // Codex holding its input for something else is no approval.
+        let other = CODEX_COMMAND_APPROVAL_SCREEN.replace(
+            "Would you like to run the following command?",
+            "Select Model and Effort",
+        );
+        assert!(!classify(&other).is_some_and(|notice| notice.shows_approval()));
     }
 
     #[test]

@@ -1,12 +1,11 @@
-//! The chat box's shape: one row (model, words, buttons) while the text fits beside its controls,
-//! else the text on top and the controls on a row of their own, and how many lines it shows.
+//! The chat box's shape: always the text on top and the model and buttons on a row below it, and how
+//! many lines of text it shows.
 //! The numbers are the chat core's (`packages/gx-chat-core/src/composer/layout.rs`, which also has
 //! the user's decision).
 
-use super::{appearance::ChatAppearance, option_pills::PillFit, state::NativeChatView};
+use super::{appearance::ChatAppearance, state::NativeChatView};
 use ghostex_gx_chat_core::composer::layout::{
-    EXPAND_SHOWS_FROM_LINES, INBOX_FOLDS_PAST_LINES, ONE_ROW_MIN_TEXT_ROOM_PX,
-    ONE_ROW_TEXT_ROOM_PX, composer_max_lines,
+    EXPAND_SHOWS_FROM_LINES, INBOX_FOLDS_PAST_LINES, composer_max_lines,
 };
 use gpui::{Context, Window, px};
 
@@ -16,13 +15,16 @@ pub(super) const COMPOSER_RADIUS: f32 = 12.0;
 pub(super) const BUTTON_SIZE: f32 = 30.0;
 /// The space between those buttons.
 pub(super) const BUTTON_GAP: f32 = 6.0;
-/// The box's inner edge to its controls: a 30px button centred in the 46px under the pills strip.
+/// The box's inner edge to its controls.
 pub(super) const PAD: f32 = 8.0;
-/// What the text adds to `PAD` on either side when it has the box's width to itself.
+/// What the text adds to `PAD` on either side.
 pub(super) const TEXT_INSET: f32 = 6.0;
-/// The room above the first thing in the box when that is not the one row.
-pub(super) const PAD_TOP: f32 = 11.0;
-/// The space between the options, the text and the buttons on one row.
+/// The room above the first thing in the box.
+pub(super) const PAD_TOP: f32 = 10.0;
+/// The space between the text and the controls below it. The text's line box and the buttons' round
+/// shape already leave air there, so it is tighter than the gap between the box's other parts.
+pub(super) const CONTROLS_GAP: f32 = 4.0;
+/// The space between the options and the buttons, and between the text and its expand button.
 pub(super) const ROW_GAP: f32 = 8.0;
 /// The text's own size, unscaled.
 const TEXT_SIZE: f32 = 14.0;
@@ -35,29 +37,23 @@ const MAX_COUNTED_LINES: usize = EXPAND_SHOWS_FROM_LINES;
 /// The box's shape this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ComposerRows {
-    pub(super) one_row: bool,
     /// The text's lines at the box's full width, counted no further than `MAX_COUNTED_LINES`.
     pub(super) lines: usize,
     /// How many lines the box shows before its text scrolls.
     pub(super) max_lines: usize,
-    /// How short the model's name is drawn so the one row keeps room for text.
-    pub(super) pills: PillFit,
 }
 
 impl Default for ComposerRows {
     fn default() -> Self {
         Self {
-            one_row: true,
             lines: 1,
             max_lines: 7,
-            pills: PillFit::Full,
         }
     }
 }
 
 impl NativeChatView {
-    /// Decides the shape from the text and the room alone, never from the shape drawn last, so a
-    /// text at the edge cannot flip between the two.
+    /// Counts the lines from the text and the room alone, never from what was drawn last.
     pub(super) fn sync_composer_rows(
         &mut self,
         p: &ChatAppearance,
@@ -71,32 +67,15 @@ impl NativeChatView {
             .map(|input| input.read(cx).value().to_string())
             .unwrap_or_default();
         let text = self.composer_text_as_drawn(&draft);
-        let two_rows_only = self.maximized_window.is_some() || self.collab_guest();
         let width = self.composer_bounds.get().size.width.as_f32();
         let inner = (width - 2.0 - PAD * 2.0 * s).max(0.0);
         let full = (inner - (TEXT_INSET * 2.0 + FIELD_SLACK) * s).max(1.0);
-        // Before the first paint there is no width to fit: the box starts as its usual one row.
-        let known = width > 0.0;
-        let controls = self.composer_toolbar_width(p) + ROW_GAP * 2.0 * s;
-        let room = |fit| inner - controls - self.option_pills_width(fit, true, p, window);
-        let wanted = ONE_ROW_TEXT_ROOM_PX as f32 * s;
-        let pills = [PillFit::Full, PillFit::Name, PillFit::Icon]
-            .into_iter()
-            .find(|fit| !known || room(*fit) >= wanted)
-            .unwrap_or(PillFit::Icon);
-        let lines = if known {
+        // Before the first paint there is no width to wrap at.
+        let lines = if width > 0.0 {
             composer_lines(&text, full, p, window)
         } else {
             1 + text.matches('\n').count().min(MAX_COUNTED_LINES - 1)
         };
-        let one_row = !two_rows_only
-            && !text.contains('\n')
-            && lines == 1
-            && (!known || {
-                let room = room(pills);
-                room >= ONE_ROW_MIN_TEXT_ROOM_PX as f32 * s
-                    && line_width(&text, p, window) + FIELD_SLACK * s <= room
-            });
         let pane = self.bounds.get().size.height.as_f32();
         let pane = if pane > 0.0 {
             pane
@@ -114,12 +93,7 @@ impl NativeChatView {
         {
             input.update(cx, |input, cx| input.set_auto_grow(1, max_lines, cx));
         }
-        self.composer_rows = ComposerRows {
-            one_row,
-            lines,
-            max_lines,
-            pills: if one_row { pills } else { PillFit::Full },
-        };
+        self.composer_rows = ComposerRows { lines, max_lines };
     }
 
     /// Whether the box shows the button that fills the chat with it: beside a long text, unless
@@ -177,19 +151,6 @@ fn text_run(text: &str, p: &ChatAppearance, window: &Window) -> gpui::TextRun {
     let mut style = window.text_style();
     style.font_family = p.font.clone().into();
     style.to_run(text.len())
-}
-
-fn line_width(line: &str, p: &ChatAppearance, window: &Window) -> f32 {
-    window
-        .text_system()
-        .shape_line(
-            line.to_owned().into(),
-            px(TEXT_SIZE * p.scale),
-            &[text_run(line, p, window)],
-            None,
-        )
-        .width
-        .as_f32()
 }
 
 fn composer_lines(text: &str, width: f32, p: &ChatAppearance, window: &Window) -> usize {

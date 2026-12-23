@@ -404,7 +404,7 @@ history, and a session started with `--yolo` prints `permissions: YOLO mode` und
 the newest such line since the last Codex title is the current mode. The scan stops at the title so
 a line an earlier Codex run printed into the same terminal never describes this one; nothing found
 leaves the transcript and the launch flags to answer.
-SEE-ALSO: `codex_permissions` (the Mode button) in packages/gx-chat-core/src/menus/option_catalog.rs, `drive_permissions_option` in server/src/session_chat_selection_options.rs.
+SEE-ALSO: `codex_permissions` (the Mode row) in packages/gx-chat-core/src/menus/option_catalog.rs, `drive_permissions_option` in server/src/session_chat_selection_options.rs.
 */
 pub(crate) fn codex_permissions_on_screen(text: &str) -> Option<SessionChatDetectedChoice> {
     match newest_codex_permissions_sign(text)? {
@@ -837,7 +837,7 @@ pub(super) fn match_grok_segment(segment: &str) -> Option<SessionChatDetectedSel
 }
 
 /// CDXC:AgentProviders 2026-10-17 WHY:
-/// Grok Build's Shift+Tab cycles default → plan → auto-review → always-approve (1.0.62), and the composer border names every mode but the default after the model (`Grok 4.7 (high) · plan`), so a model segment with no mode beside it is the default mode. The chat's Mode pill steps the cycle from this reading.
+/// Grok Build's Shift+Tab cycles default → plan → auto-review → always-approve (1.0.62), and the composer border names every mode but the default after the model (`Grok 4.7 (high) · plan`), so a model segment with no mode beside it is the default mode. The chat's Mode row steps the cycle from this reading.
 /// SEE-ALSO: `grok_mode` in packages/gx-chat-core/src/menus/option_catalog.rs (the same values, in cycle order).
 pub(super) fn grok_mode_choice(segments: &[String]) -> SessionChatDetectedChoice {
     let value = segments
@@ -877,7 +877,7 @@ pub(super) fn grok_mode_choice(segments: &[String]) -> SessionChatDetectedChoice
 const ANTIGRAVITY_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
 
 /// The footer names a non-default mode in front of the model (`plan · Gemini 3.8 Flash · high`).
-/// The values match the mode pill's choices in `packages/gx-chat-core/src/menus/option_catalog.rs`.
+/// The values match the Mode row's choices in `packages/gx-chat-core/src/menus/option_catalog.rs`.
 ///
 /// CDXC:AgentScreenDetection 2026-10-17 WHY:
 /// Antigravity CLI 1.4.0 added `auto` (edits and safe commands auto-approved) to its Shift+Tab cycle, which is now default → accept-edits → auto → plan. The chat counted presses through the old three-mode order, so picking Plan left agy in `auto` while the pill said Plan, and an unknown `auto` footer read as default. gxserver now presses once at a time and reads this footer back until it names the mode that was asked for (`drive_mode_option`), so a mode agy adds later is never landed on by mistake.

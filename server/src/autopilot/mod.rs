@@ -202,6 +202,28 @@ pub async fn signalled() {
     signals().1.notified().await;
 }
 
+fn nudges_due() -> &'static Mutex<HashSet<(String, String)>> {
+    static DUE: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
+    DUE.get_or_init(Default::default)
+}
+
+/// The sessions Autopilot will carry on once their idle round is over, as its last look left them.
+pub fn set_nudges_due(sessions: HashSet<(String, String)>) {
+    *nudges_due().lock().unwrap_or_else(PoisonError::into_inner) = sessions;
+}
+
+/// Whether Autopilot is waiting to carry this session on, so no automatic sleep takes it first.
+///
+/// CDXC:Autopilot 2026-12-23 DECISION:
+/// User (Q2341): "Merge, then fix the Autopilot limit". A chat that ended its turn saying it waits on a background job is carried on after 10 minutes, and a sleeping chat only when its turn was cut off, so an Auto Sleep of 5 or 10 minutes slept it first and Autopilot then left it asleep for good. It stays awake until Autopilot has sent that message; an explicit Sleep still goes through.
+/// SEE-ALSO: server/src/server/autopilot_runtime.rs (`decide`), server/src/zmx/endpoint.rs (the decline).
+pub fn nudge_due(project_id: &str, session_id: &str) -> bool {
+    nudges_due()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&(project_id.to_string(), session_id.to_string()))
+}
+
 fn left_for_user_marks() -> &'static Mutex<HashSet<(String, String)>> {
     static LEFT: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
     LEFT.get_or_init(|| Mutex::new(HashSet::new()))
@@ -234,16 +256,20 @@ pub fn left_for_user(project_id: &str, session_id: &str) -> bool {
 /// Whether Autopilot is healing this session's not-moving red dot, so it does not alert yet: the
 /// switch covers it, its rules have not left it for the user, and the user did not take it back.
 pub fn heals_stuck(project_id: &str, session_id: &str) -> bool {
+    looks_after(project_id, session_id) && !left_for_user(project_id, session_id)
+}
+
+/// Whether the switch covers this session and the user did not take it back.
+pub fn looks_after(project_id: &str, session_id: &str) -> bool {
     current().covers(
         project_id,
         remembered_main_project(project_id).as_deref(),
         session_id,
-    ) && !left_for_user(project_id, session_id)
-        && !user_has_it(
-            project_id,
-            session_id,
-            chrono::Utc::now().timestamp_millis(),
-        )
+    ) && !user_has_it(
+        project_id,
+        session_id,
+        chrono::Utc::now().timestamp_millis(),
+    )
 }
 
 /// Whether Autopilot answers this session's approval cards itself: it covers the session, may
