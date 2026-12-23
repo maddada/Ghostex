@@ -486,6 +486,13 @@ How to use this file:
 - **Browser Action** `browserAction` (Settings UI row without a settings key; use `ghostex settings open`): Add browser actions to open saved URLs in browser panes.
 - **Custom actions** `actionShortcuts` (Settings UI row without a settings key; use `ghostex settings open`): Actions are custom shortcuts for repeat work, shared between a main project and its worktrees.
 - **Global Actions** `globalActions` (Settings UI row without a settings key; use `ghostex settings open`): Global actions apply to every project, are stored by the Ghostex daemon, and appear under Global in every project's Start menu.
+## Broadcast Mode (tab `broadcastMode`)
+
+### Broadcast Mode
+
+- **Broadcast mode** `screenshotMode` (boolean, default false): Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.
+- **Turn on Broadcast mode automatically** `broadcastAutoOn` (boolean, default true) [not agent-writable]: Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone.
+- **Hide emails** `hideAccountEmails` (boolean, default false) [not agent-writable]: Mask your account email addresses in Ghostex, also while Broadcast mode is off. Account names stay.
 ## Accounts (tab `accounts`)
 
 ### Configuration
@@ -501,11 +508,6 @@ How to use this file:
 
 - **Claude and Codex sign-ins** `agentSignIns` (structured value; change it in Settings, not with `ghostex settings set`): Allow Ghostex to read your Claude and Codex sign-ins to show your usage and limits, switch accounts at a limit, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice. Don't allow turns those off; the rest of Ghostex keeps working.
 - **Read chats from outside Ghostex** `readChatsOutsideGhostex` (boolean, default true) [not agent-writable]: Search by Prompt, Import Chats, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.
-### Broadcast privacy
-
-- **Hide emails** `hideAccountEmails` (boolean, default false) [not agent-writable]: Hide account email addresses in Accounts and account switchers. Find this in Accounts > Privacy.
-- **Broadcast mode** `screenshotMode` (boolean, default false): Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy.
-- **Turn on Broadcast mode automatically** `broadcastAutoOn` (boolean, default true) [not agent-writable]: Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone. Find it in Accounts > Privacy.
 ## Coordinators (tab `coordinators`)
 
 ### Thread models
