@@ -281,7 +281,7 @@ pub(crate) enum PushStoreError {
     /// The write failed after `push-registrations.json` was already replaced.
     PartlySaved(io::Error),
     /// `push-relay-registrations.json` could not be read or is damaged, so no phone can register
-    /// for the push relay or sign off.
+    /// for the push relay, and only a phone registered with Expo can sign off.
     RelayDamaged,
     /// One of the two registration files was replaced and the other could not be.
     HalfSaved(io::Error),

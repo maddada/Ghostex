@@ -432,15 +432,21 @@ fn apply_push_token_request(
                     ));
                 }
             }
+            let held = registrations
+                .iter()
+                .any(|registration| registration.machine_id == machine_id);
             registrations.retain(|registration| registration.machine_id != machine_id);
             if registrations.len() != stored {
                 data.sounds.remove(&machine_id);
                 store.write(&data)?;
             }
-            // The unreadable file may still hold this phone, whose pushes would go on once it reads
-            // again: an error, as for an unreadable push-registrations.json, so the phone does not
-            // take itself for signed off.
-            if data.relay_file.damaged {
+            // While the relay file cannot be read, `held` is an Expo registration. Its removal, once
+            // saved, is confirmed: a released app that hears an error keeps taking itself for
+            // registered and sends nothing when its notifications are turned on again. An earlier
+            // registration of that phone in the unreadable file counts again once it reads. A phone
+            // without an Expo registration may still be in that file: an error, as for an unreadable
+            // push-registrations.json, so it does not take itself for signed off.
+            if data.relay_file.damaged && !held {
                 return Err(PushStoreError::RelayDamaged.into());
             }
         }

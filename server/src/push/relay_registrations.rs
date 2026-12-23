@@ -63,7 +63,8 @@ impl fmt::Debug for ApnsRoute {
 pub(crate) struct RelayFile {
     /// The file could not be read or is damaged, a key it does not know included: its phones are
     /// missing from the store and a write leaves the file alone. Until it reads again or is
-    /// deleted, a phone can neither register for the relay nor sign off.
+    /// deleted, no phone can register for the relay, and only a phone registered with Expo can
+    /// sign off.
     pub(crate) damaged: bool,
 }
 
