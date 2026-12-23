@@ -85,6 +85,7 @@ mod user_start;
 pub(crate) const GBOT_PLAYBOOK_MD: &str = include_str!("playbook.md");
 
 pub(crate) use api::{is_api_chat, is_api_chat_session, serve_bot_api, BOT_API_ROUTE_PREFIX};
+pub(crate) use brief::refresh_instruction_files;
 pub(crate) use apps_access::{project_reads_apps_only, read_only_refusal};
 pub(crate) use assign::{
     report_heading as assignment_report_heading, settle_report as settle_assignment_report,
@@ -117,7 +118,7 @@ pub(crate) use project::{
     add_create_project_path, gbots_bot_id as gbots_project_bot_id, refuse_bot_project_create,
     BOT_PROJECT_KEY,
 };
-pub(crate) use record::{find_bot, read_bot};
+pub(crate) use record::{find_bot, read_bot, Bot};
 pub(crate) use retire::retire_previous_gbots;
 pub(crate) use routine_runs::{
     routine_folder, routine_gate, routine_run_settled, start_routine_run, RoutineGate,

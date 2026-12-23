@@ -6105,9 +6105,9 @@ version of the Projects features in Cursor and Claude Code.
   as Approve / Always allow / Deny or Yes / Yes, and don't ask again / No.
   A usage limit's card ("Codex is out of room") says why in one line and lists
   its ways out as choices, each with what it does: Switch to Claude (or Codex,
-  when the other agent has an account you can use; the coordinator starts a
-  thread of that agent that picks up the work done so far and closes the old
-  one), another account (Use, or Turn on), Wait until the limit resets, and
+  when the other agent has an account you can use; the same thread goes on with
+  that agent, or for a thread on another computer the coordinator starts a new
+  one that picks up the work done so far), another account (Use, or Turn on), Wait until the limit resets, and
   Stop. The first is picked; press Continue.
   Hover a lasting choice (Always allow, "don't ask again", Trust and Remember)
   to see what it changes: Always allow on a Connectors card allows that tool

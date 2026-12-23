@@ -316,6 +316,11 @@ pub(crate) fn fresh_row(
             .unwrap_or_default()
     };
     let mut runtime = settings("runtimeSettings");
+    // The chat keeps its name, also one whose source is not recorded (a thread's, from its
+    // coordinator), which the launch above would mark as a stand-in.
+    if session.pointer("/runtimeSettings/titleSource").is_none() {
+        runtime.remove("titleSource");
+    }
     // The first message is still ahead of the new agent, whatever the chat's own first one was.
     runtime.insert(
         "agentActivity".to_string(),
