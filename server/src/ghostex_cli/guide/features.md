@@ -3472,7 +3472,8 @@ holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar: at the top on a computer, across
 from the window's round buttons (at the end of a long page, Submit is also right there
 under the last answer), and flat on the bottom edge on a phone (it
-reads "N suggested" until you change something, and turns green once you have
+reads "N suggested" until you change something, then "1 answered · 21 suggested",
+counting only the cards you touched yourself, and turns green once you have
 answered every question), along with **Ask for changes** beside Skip all and Submit.
 In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
@@ -3527,7 +3528,15 @@ for anything else you want the agent to know, and every Live page with questions
 with an "Anything else?" box just above its **Submit** button (**Send to agent** once
 you have typed something), whatever the agent wrote.
 Recommended answers start picked, and one press of that button sends them as they are;
-they are never sent until you press it. You
+they are never sent until you press it.
+On a Live page with five or more questions every card also has **Send this one**: it sends
+only that card, so the agent can start on it while you go through the rest. For five
+seconds you can press **Unsend**; then the card folds to one line that says Sent, then
+Working with a link to the thread that does it, then Finished with a link to the result.
+Until it is finished, **Change** on that line opens the card again and tells the agent what
+is different. Cards
+whose answers belong together go together (**Send both**). Submit then sends only the
+cards you have not sent, and the page keeps its one row in the Inbox ("1 of 22 sent"). You
 can paste a picture (a screenshot or a copied image) into any note or text
 box, in a Ghostex form or page: it shows as an Image #1 pill (as a
 thumbnail you can remove in a page's "Anything else?" box) and goes to the

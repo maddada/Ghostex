@@ -204,6 +204,16 @@ async fn route_http_unboxed(
         .await;
     }
 
+    if method == Method::POST && crate::visual_pages::is_card_route(&path) {
+        return crate::visual_pages::submit_card_http(
+            state.clone(),
+            path,
+            parts.headers.clone(),
+            body,
+        )
+        .await;
+    }
+
     if method == Method::POST && crate::visual_pages::is_draft_route(&path) {
         return crate::visual_pages::save_draft(state.clone(), path, body).await;
     }

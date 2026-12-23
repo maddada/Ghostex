@@ -535,6 +535,8 @@ fn push_state_script(
         if let Some(jobs) = record["answerDeliveries"].as_object() {
             let failures: serde_json::Map<String, serde_json::Value> = jobs
                 .iter()
+                // A card sent on its own shows its own state (`sentCards`).
+                .filter(|(key, _)| !super::cards::is_card_job(key))
                 .filter_map(|(key, job)| {
                     job["failure"]
                         .as_str()
@@ -550,6 +552,9 @@ fn push_state_script(
             {
                 state["deliveryPending"] = serde_json::Value::Bool(true);
             }
+        }
+        if let Some(cards) = super::cards::served_cards(record) {
+            state["sentCards"] = cards;
         }
         if let Some(cr) = record.get("changeRequest") {
             state["changeRequest"] = cr.clone();

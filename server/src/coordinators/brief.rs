@@ -159,7 +159,7 @@ pub fn without_foreign_agent_blocks(body: &str) -> String {
 
 /// The tags and links a chat or gxserver acts on inside a message, and where a zero-width space
 /// goes to break each (after the `<`, between `](` and `boost:`, or inside a pill's scheme).
-const CONTROL_MARKERS: [(&str, usize); 14] = [
+const CONTROL_MARKERS: [(&str, usize); 16] = [
     ("<ghostex-system>", 1),
     ("</ghostex-system>", 1),
     ("<held-note>", 1),
@@ -168,6 +168,8 @@ const CONTROL_MARKERS: [(&str, usize); 14] = [
     ("</ghostex-page-answers>", 1),
     ("<ghostex-page-change", 1),
     ("</ghostex-page-change>", 1),
+    ("<ghostex-page-card", 1),
+    ("</ghostex-page-card>", 1),
     ("<ghostex-page-withdrawn", 1),
     ("</ghostex-page-withdrawn>", 1),
     ("](boost:", 2),

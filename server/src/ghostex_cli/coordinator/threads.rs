@@ -230,6 +230,11 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         .ok_or_else(|| {
             CliError::Other("start-thread needs --task \"<brief>\" or --body-file <path>.".into())
         })?;
+    // `--card`: the thread does what one card of a Live page asked for, and the card says so
+    // (visual_pages/cards.rs). Checked before anything starts.
+    let card = flag_text(&parsed.flags, "card")
+        .map(|raw| crate::ghostex_cli::page::card_ref(&raw))
+        .transpose()?;
     // `--page`: the thread's Live page is on the user's Being built list under that title, so the
     // thread gives its page that <title> and the coordinator's show of it takes it off
     // (coordinators/coming_pages.rs).
@@ -460,6 +465,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         if let Some(work) = &work_note {
             result["work"] = json!(work);
         }
+        if let Some((page, card)) = &card {
+            result["card"] = json!(format!("Its card {card} does not show it yet. Once the thread has started, run ghostex page card {page} {card} working --thread <its ref>."));
+        }
         if parsed.flags.truthy("json") {
             print_json(&result);
         } else {
@@ -475,6 +483,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             }
             if let Some(work) = &work_note {
                 compact["work"] = json!(work);
+            }
+            if card.is_some() {
+                compact["card"] = result["card"].clone();
             }
             println!("{compact}");
         }
@@ -741,6 +752,18 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             ))
         })?;
     }
+    // Just before it gets its task: a thread that fails to start is resolved, which would show the
+    // card as finished, and one that has its task may report before this would. The thread is there
+    // whether or not its card can be marked, so a failure is only told.
+    let card_note = card.as_ref().and_then(|(page, card)| {
+        call_gxserver_rpc(
+            crate::visual_pages::REPORT_VISUAL_PAGE_CARD_ENDPOINT,
+            &json!({"page": page, "card": card, "state": "working", "thread": reference}),
+            &local_flags,
+        )
+        .err()
+        .map(|error| format!("Its card {card} does not show it as working: {error}"))
+    });
     let queued = call_gxserver_rpc(
         "/api/queueSessionChatPrompt",
         &json!({
@@ -796,6 +819,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     if let Some(work) = &work_note {
         result["work"] = json!(work);
     }
+    if let Some(note) = &card_note {
+        result["card"] = json!(note);
+    }
     if let Some(branch) = branch.filter(|branch| !branch.is_empty()) {
         result["thread"]["branch"] = json!(branch);
     }
@@ -825,7 +851,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         if status == "pending" {
             compact["note"] = json!(note);
         }
-        for key in ["account", "work", "itemRef"] {
+        for key in ["account", "work", "itemRef", "card"] {
             if let Some(value) = result.get(key) {
                 compact[key] = value.clone();
             }
