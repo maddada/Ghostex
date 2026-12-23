@@ -24,8 +24,10 @@ fn waiting_asks<'a>(
     })
 }
 
-/// How many asks of a coordinator's active work items wait on the user now. A snoozed one waits
-/// again once `snoozed_until` has passed, unless it was marked as read.
+/// How many asks of a coordinator's work items wait on the user now, dropped work left out. A
+/// snoozed one waits again once `snoozed_until` has passed, unless it was marked as read.
+///
+/// CDXC:Coordinators 2026-12-23 WHY: Finished work counts too: its open cards stay in the Inbox, so a dot that left them out said nothing waits while something did.
 pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
     if super::v2_rollout::is_v1_silenced(db, key) {
         return 0;
@@ -33,7 +35,7 @@ pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
     let Ok(mut statement) = db.prepare_cached(
         "SELECT itemNumber, asksJson FROM coordinator_work_items \
          WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
-         AND finishedAt IS NULL AND droppedAt IS NULL",
+         AND droppedAt IS NULL",
     ) else {
         return 0;
     };
@@ -53,8 +55,7 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
     let mut counts: HashMap<SessionKey, usize> = HashMap::new();
     let Ok(mut statement) = db.prepare_cached(
         "SELECT coordinatorProjectId, coordinatorSessionId, itemNumber, asksJson \
-         FROM coordinator_work_items \
-         WHERE finishedAt IS NULL AND droppedAt IS NULL",
+         FROM coordinator_work_items WHERE droppedAt IS NULL",
     ) else {
         return counts;
     };
