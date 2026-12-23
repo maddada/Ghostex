@@ -398,7 +398,7 @@ fn look_text(p: &SettingsPalette, look: Look) -> Rgba {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compact_button<V: 'static>(
     p: &SettingsPalette,
-    id: impl Into<ElementId>,
+    id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     leading: Option<AnyElement>,
     look: Look,
@@ -410,12 +410,17 @@ pub(super) fn compact_button<V: 'static>(
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let id: SharedString = id.into();
+    let label: SharedString = label.into();
     let fills = look_colors(p, look);
     let text = color.unwrap_or_else(|| look_text(p, look));
     let side = if height <= 24.0 { 10.0 } else { 12.0 };
     let has_leading = leading.is_some();
     h_flex()
-        .id(id)
+        .id(id.clone())
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .accessibility_id(id)
         .flex_shrink_0()
         .h(px(height))
         .px(px(side))
@@ -439,12 +444,10 @@ pub(super) fn compact_button<V: 'static>(
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
                 .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
-                    on_click(page, window, cx);
-                }))
+                .on_press(cx, on_click)
         })
         .children(leading)
-        .child(label.into())
+        .child(label)
         .into_any_element()
 }
 

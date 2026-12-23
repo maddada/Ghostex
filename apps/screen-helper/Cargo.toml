@@ -15,6 +15,8 @@ path = "src/main.rs"
 [dependencies]
 # `pulseaudio`: the computer's sound on Linux, through libpulse-simple loaded at run time.
 voxl-server = { version = "=0.4.0", default-features = false, features = ["pulseaudio"] }
+# The system's own "keep the display on" request while a viewer watches (src/main.rs).
+ghostex-power-hold = { path = "../../packages/power-hold" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # posix_spawn with responsibility disclaimed (src/main.rs, become_own_privacy_identity).

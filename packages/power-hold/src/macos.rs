@@ -198,3 +198,43 @@ fn wake_display(wake: &mut Option<Assertion>) {
         }
     }
 }
+
+/// Turns a sleeping main display on for a person about to watch this computer from elsewhere, and
+/// waits up to `wait` for it to come on (a zero wait only asks). Returns whether the display is
+/// awake.
+///
+/// CDXC:RemoteScreen 2026-12-22 WHY: ScreenCaptureKit leaves a sleeping display out, so opening the
+/// screen from another room after the display went dark failed with "wake the display there".
+/// IOPMLib.h says declaring user activity causes the display to power on, and that the user type
+/// changes which parts are powered; the local type is the one for someone at the computer, which
+/// the capture needs, and the viewer's own clicks and keys reach macOS as local events anyway.
+/// SEE-ALSO: apps/screen-helper/src/main.rs (`--ghostex-wake-display`), server/src/remote_screen/helper/launch.rs.
+pub fn wake_sleeping_display(wait: std::time::Duration) -> bool {
+    const LOCAL_USER: u32 = 0;
+    // SAFETY: plain IOKit and CoreGraphics calls; the name is created and released here.
+    unsafe {
+        let main = CGMainDisplayID();
+        if main == 0 || CGDisplayIsAsleep(main) == 0 {
+            return true;
+        }
+        let name =
+            CFStringCreateWithCString(std::ptr::null(), c"Ghostex Remote screen".as_ptr(), UTF8);
+        let mut id = 0;
+        let result = IOPMAssertionDeclareUserActivity(name, LOCAL_USER, &mut id);
+        CFRelease(name);
+        if result != 0 {
+            return false;
+        }
+    }
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        // SAFETY: as above.
+        if unsafe { CGDisplayIsAsleep(CGMainDisplayID()) } == 0 {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}

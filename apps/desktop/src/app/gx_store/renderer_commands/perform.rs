@@ -539,6 +539,8 @@ impl GhostexGpuiApp {
             }
             // Another device updating this computer's Ghostex (os_integration/app_update_remote_control.rs).
             RendererVerb::AppUpdate(op) => Ok(self.answer_app_update_renderer_command(op, cx)),
+            // Another device watching or driving Freefall remotely (app/freefall/mod.rs).
+            RendererVerb::FreefallCommand(op) => Ok(self.answer_freefall_renderer_command(op, cx)),
             // The `ghostex` session group verbs, made on the document this app pushes, like a
             // sidebar gesture (gx-core `workspace_groups/verb_edits.rs`).
             RendererVerb::SessionGroups(request) => {

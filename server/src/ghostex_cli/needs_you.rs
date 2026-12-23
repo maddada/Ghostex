@@ -52,7 +52,7 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
             if parsed.flags.truthy("holds") {
                 params.insert("holds".into(), json!(true));
             }
-            for key in ["detail", "command", "recommended"] {
+            for key in ["detail", "command", "recommended", "window"] {
                 if let Some(value) = flag(&parsed, key) {
                     params.insert(key.into(), json!(value));
                 }
@@ -144,18 +144,22 @@ fn print_answer(subcommand: &str, answer: &Value) {
             } else {
                 "Pings"
             };
+            let window_note = window_note(answer);
             println!(
-                "{} added to your coordinator's {bucket} ({}). The user's answer routes directly back to you as \"{}: <answer>\".",
+                "{} added to your coordinator's {bucket} ({}){window_note}. The user's answer routes directly back to you as \"{}: <answer>\".",
                 text("tag"),
                 text("item"),
                 text("tag"),
             );
         }
-        "add" => println!(
-            "{} added above the chat box. The user's answer arrives as a message: \"{}: Done\".",
-            text("tag"),
-            text("tag"),
-        ),
+        "add" => {
+            let window_note = window_note(answer);
+            println!(
+                "{} added above the chat box{window_note}. The user's answer arrives as a message: \"{}: Done\".",
+                text("tag"),
+                text("tag"),
+            );
+        }
         "suggest" if answer["coordinator"] == true => println!(
             "{} added under Statuses in your coordinator's Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches your coordinator as a message.",
             text("id"),
@@ -288,6 +292,25 @@ fn print_answer(subcommand: &str, answer: &Value) {
             }
         }
         _ => println!("{} cleared.", text("tag")),
+    }
+}
+
+/// " (linked to <app> window <id>)" for a to-do about one window.
+fn window_note(answer: &Value) -> String {
+    let Some(win) = answer.get("window").and_then(Value::as_object) else {
+        return String::new();
+    };
+    let Some(id) = win.get("windowId").and_then(Value::as_u64) else {
+        return String::new();
+    };
+    let app = win
+        .get("appName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match app {
+        Some(name) => format!(" (linked to {name} window {id})"),
+        None => format!(" (linked to window {id})"),
     }
 }
 
