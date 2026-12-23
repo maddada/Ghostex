@@ -37,7 +37,7 @@
 //! both noted through `settle`), Pop out and the card's next step. The phone keeps its full screen
 //! card with the same bar and no list. Supersedes the 2026-12-08 strip along the top and Q653 A's
 //! ask opened in its own panel.
-//! CDXC:Coordinators 2026-12-23 DECISION: User, on the Catch up page (W860), kept "List and card"
+//! CDXC:Coordinators 2026-12-23 DECISION: User, on the Catch up page, kept "List and card"
 //! and picked all ten small improvements: a thread's approval is answered inside (`ask.approval`,
 //! no longer only Open approval); every item can be snoozed, finished ones and approvals too
 //! (`row_snooze.rs`); answers can be undone (`held.rs`); the counts use the list's words, "3 pings,
