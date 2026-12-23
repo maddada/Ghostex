@@ -1259,7 +1259,10 @@ project's sessions only; its browser tabs are slept and closed from the tab
 strip above the view, where they live.
 Sleep Inactive and Close Inactive leave sessions with unanswered question cards
 awake, for every agent, as well as sessions that are working, waiting for
-approval or running a background shell. A session's More > Sleep Below
+approval or running a background shell. On this computer's sidebar they also
+leave a coordinator alone while one of its threads is working, waiting on you or
+running a background shell; Close on the coordinator itself still closes it with
+its threads. A session's More > Sleep Below
 also skips unanswered question cards, approvals and background shells.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
@@ -8044,11 +8047,26 @@ waiting on a question or an approval, but not about a coordinator's threads
 on this computer (their approvals included; a call about the coordinator still
 hears those). On a connected computer it can't tell threads from sessions: it
 lists a coordinator's threads there as sessions of their own and tells you
-about them like any session, approvals included. A
-session that finished its turn counts as waiting on a question only for the
-questions that turn asked: open questions from earlier turns, after you
-moved the session on, leave it idle (the sidebar's pink dot still shows them,
-and the agent mentions them when you ask about open questions). The conversation keeps going while you
+about them like any session, approvals included. A session counts as waiting on
+you whenever its pink dot does: open questions in its chat (however many
+messages came after them), its Needs you to-dos and, on a coordinator, its open
+cards (also from finished work); snoozed ones, ones put off for later and ones
+you marked read, cards included, don't count. An approval that only the agent's
+screen shows counts too; the agent tells you to answer it in Ghostex. The list
+says how many of each, never what they ask, also for a session that is still
+working, which it still calls working. Asked about one, the agent reads what its
+cards and to-dos ask, unless you set questions to be left out of the read-out,
+and tells you to answer them in the app. A sleeping session's open items and a
+coordinator's cards on a connected computer aren't counted. When an agent only
+rings, the call first looks what for. It says the session is waiting for your
+approval when the agent's program says so itself (Codex 0.164 and later) or, for
+Grok and Copilot, when the session's screen shows it; your computer reads that
+screen only during a call, at most every five seconds, and sends none of its
+text for this. Otherwise it says the session needs a look and may be waiting for
+your approval. A session that needs a sign-in, whose agent exited or that is at
+its usage limit is called just that. Otherwise announcements stay with a
+finished turn, a new question from that turn or an approval. The conversation
+keeps going while you
 switch projects and chats. A small panel under the header shows what it is
 doing, live captions of both sides and the tools it runs, with a microphone
 button (mutes you), a speaker button (mutes the agent's voice for this call: its

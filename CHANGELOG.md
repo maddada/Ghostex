@@ -3,6 +3,10 @@
 ## Unreleased
 
 - **Add to Session Context is now called Reference in Session,** in the Files view's right-click menu and in Files on the phone. It works as before: the file's text goes into the session's message box, or its terminal when it shows one, and nothing is sent until you send it.
+- **Voice call status matches the pink dot.** Asked who is waiting, the voice agent now names every session the pink dot counts, with how many open questions, cards and Needs you to-dos each holds, including coordinators whose cards wait in your Inbox and questions that later messages pushed down. It no longer answers “nothing is waiting” for a session with open cards.
+- **The voice agent says what is.** When an agent only rings, it looks what for before it says “waiting for your approval”, and otherwise says the session needs a look. A session that needs a sign-in, whose agent exited or that is at its usage limit is no longer called waiting for your approval or on a question.
+- **Cards you marked read leave the pink dot**, on the computer and the phone, as questions and to-dos already did. Open cards from finished work now count in it.
+- **Close Inactive and Sleep Inactive leave a coordinator alone** while anything still runs in its threads or waits on you.
 
 ## 14.1.0 - 2026-12-23
 
