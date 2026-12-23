@@ -293,7 +293,11 @@ pub(crate) struct RemoteTab {
     /// Turn on is on its way (app/remote_screen_state.rs).
     pub(super) remote_screen_off_machines: HashSet<String>,
     pub(super) remote_screen_turning_on: HashSet<String>,
+    open_page: Option<OpenSettingsPage>,
 }
+
+/// Opens another page of the Settings window from this one.
+pub(crate) type OpenSettingsPage = Rc<dyn Fn(SettingsTabId, &mut Window, &mut gpui::App)>;
 
 impl super::HoldsUnsavedInput for RemoteTab {
     /// An open Add a machine / edit dialog, an unsaved Advanced edit or a device removal
@@ -326,6 +330,12 @@ impl SettingsPage for RemoteTab {
 }
 
 impl RemoteTab {
+    /// CDXC:Settings 2026-12-23 WHY: Devices' page has a store of its own (`make_remote_store`), so choosing a page there moved nothing in the Settings window and the "Matches on" buttons looked dead. The app that draws the page passes how to move the window.
+    pub(crate) fn opening_pages_with(mut self, open_page: OpenSettingsPage) -> Self {
+        self.open_page = Some(open_page);
+        self
+    }
+
     pub(crate) fn new(
         store: Entity<SettingsStore>,
         window: &mut Window,
@@ -440,6 +450,7 @@ impl RemoteTab {
             remote_screen_machines: HashSet::new(),
             remote_screen_off_machines: HashSet::new(),
             remote_screen_turning_on: HashSet::new(),
+            open_page: None,
             computer_icons: Default::default(),
             kept_machine_form: None,
             machines_bounds: Rc::new(Cell::new(None)),
@@ -1250,12 +1261,14 @@ impl Render for RemoteTab {
         let mut blocks: Vec<PageBlock> = Vec::new();
         if searching && !search.has_matches() {
             let store = self.store.clone();
+            let open_page = self.open_page.clone();
             blocks.push(PageBlock::plain(render_no_matches(
                 &t.p,
                 SettingsTabId::Remote,
                 &matching,
-                move |tab, _window, cx| {
-                    store.update(cx, |store, cx| store.set_active_tab(tab, cx));
+                move |tab, window, cx| match &open_page {
+                    Some(open_page) => open_page(tab, window, cx),
+                    None => store.update(cx, |store, cx| store.set_active_tab(tab, cx)),
                 },
             )));
         } else {
