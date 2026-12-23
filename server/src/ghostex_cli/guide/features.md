@@ -4982,8 +4982,9 @@ limit; Use session defaults returns it to the Settings values.
 A message sent to a Claude or Codex chat at its usage limit, by you or by another
 agent, waits in the chat with **Waiting for an account** and goes in, in order, once
 the chat has moved to another account or its limit has reset. **Send now** on the
-message sends it anyway. After Stop, waiting messages stay where they are until you
-press Send now or write to the chat again.
+message sends it anyway. With Do nothing, messages don't wait: they are sent as
+usual. After Stop, waiting messages stay where they are until you press Send now or
+write to the chat again.
 After you use a reset, the sessions waiting on that login's limit continue by
 themselves: Ghostex stops the turn each one is stuck in and sends it one Continue,
 the coordinator before its threads. That happens when a reset used from the
