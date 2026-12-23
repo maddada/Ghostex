@@ -13,7 +13,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   var phoneApp=!!window.ReactNativeWebView;
   /* A phone app whose own ⋯ menu has Ask for changes says so on <html>, and the page leaves it there; phones that never say keep it in the page. */
   function askInMenu(){return html.hasAttribute("data-gx-ask-menu");}
-  var fold=0,place="",closed=false,told="",LAST=5,view=window.visualViewport,lift=0;
+  var fold=0,place="",closed=false,told="",LAST=5,view=window.visualViewport,lift=0,zoomKept=false;
   bar.setAttribute("role","group");bar.setAttribute("aria-label","Send your answers");
   var more=el("button","gx-bar-more");more.type="button";more.setAttribute("aria-label","More");more.setAttribute("aria-haspopup","menu");more.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
   var menu=el("div","gx-bar-menu"),noteCard=el("div","gx-bar-note"),line=el("div","gx-bar-line"),end=el("div","gx-end"),endButton=el("button","gx-end-button");
@@ -137,22 +137,25 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   new MutationObserver(render).observe(html,{attributes:true,attributeFilter:["data-gx-ask-menu"]});
   bar.addEventListener("focusin",tell);bar.addEventListener("focusout",function(){setTimeout(tell,0);});
   /* CDXC:SessionChat 2026-12-24 DECISION: User, of a phone: "When I type in that thing, then it hides the bottom bar for the submit. So I need to click outside that text box in order to get it back so I can click submit. So please fix this." The phone's bar never steps aside for typing: it sits right above the keyboard, and the box being typed in scrolls clear of it. Supersedes hiding it while a box has the focus (#2150).
-     A web view that shrinks for its keyboard needs nothing here. One that only shows less of the page (iPhone, a phone's browser) leaves a bar on the bottom edge behind the keyboard, so it is lifted by what the visual viewport lost. The focus is never asked: a press on Submit takes it from the box, and a bar that moved then would lose the press. An iPhone also zooms into a small box, so there the bar takes the width that shows. */
+     A web view that shrinks for its keyboard needs nothing here. One that only shows less of the page (iPhone, a phone's browser) leaves a bar on the bottom edge behind the keyboard, so it is lifted by what the visual viewport lost. The focus is never asked: a press on Submit takes it from the box, and a bar that moved then would lose the press. An iPhone also zooms into a small box and stays zoomed when the keyboard goes, so until it zooms out the bar takes the part of the page that shows; a zoom the reader makes on their own leaves the bar alone. */
   function typing(e){return !!(e&&e.matches&&e.matches("textarea,[contenteditable]:not([contenteditable=false]),input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=range],[type=color],[type=file])"));}
   function liftBar(){
     var up=0,room=0,zoomed=false;
     if(view&&place==="bottom"&&bar.offsetHeight){
       var rest=bar.getBoundingClientRect().bottom+lift;room=Math.round(rest-view.height*view.scale);
       /* Less than any keyboard: rounding. */
-      if(room<20)room=0;else{up=Math.max(0,Math.round(rest-view.offsetTop-view.height));zoomed=view.scale>1.01;}
+      if(room<20)room=0;
+      zoomed=view.scale>1.01&&(room>0||zoomKept);if(room||zoomed)up=Math.max(0,Math.round(rest-view.offsetTop-view.height));
     }
-    lift=up;set("data-gx-keyboard",room?"":null);
+    lift=up;zoomKept=zoomed;set("data-gx-keyboard",room?"":null);
     /* A phone on its side: the keyboard leaves a line or two, so the bar gets slim and leaves one to the text. */
     set("data-gx-tight",view&&place==="bottom"&&view.height*view.scale<180?"":null);
-    [["--gx-keyboard",up],["--gx-keyboard-room",room],["--gx-view-left",zoomed&&view.offsetLeft],["--gx-view-width",zoomed&&view.width]].forEach(function(v){if(v[1]===false||!room)html.style.removeProperty(v[0]);else if(html.style.getPropertyValue(v[0])!==v[1]+"px")html.style.setProperty(v[0],v[1]+"px");});
+    var shows={"--gx-keyboard":up,"--gx-keyboard-room":room,"--gx-view-left":zoomed?view.offsetLeft:0,"--gx-view-right":zoomed?Math.max(0,html.clientWidth-view.offsetLeft-view.width):0};
+    for(var name in shows){var v=shows[name]?shows[name]+"px":"";if(html.style.getPropertyValue(name)!==v)html.style.setProperty(name,v);}
   }
   /* Where the caret is in a box too tall to show whole; null when the browser does not say. */
   function caretRect(box){
+    if(box.tagName==="TEXTAREA"){var a=box.getBoundingClientRect();return box.selectionEnd===box.value.length&&box.value?{top:a.bottom-28,bottom:a.bottom}:null;}
     var sel=box.isContentEditable&&getSelection(),r=sel&&sel.rangeCount?sel.getRangeAt(0):null;if(!r||!box.contains(r.endContainer))return null;
     r=r.cloneRange();r.collapse(false);var c=r.getClientRects()[0];if(c&&c.height)return c;
     r.selectNodeContents(box);r.setStart(sel.getRangeAt(0).endContainer,sel.getRangeAt(0).endOffset);
@@ -167,9 +170,11 @@ function sendBar(root,bar,send,label,count,status,info,panels){
     if(Math.abs(by)>1)scrollBy({left:0,top:by,behavior:"instant"});
   }
   /* Only a keyboard or a turned phone moves the page to its box: a browser's own bars come and go while the reader scrolls away from it. */
-  var roomWas=0;
+  var most=0,was=0,wide=0;
   function resized(){
-    render();var now=view?view.height*view.scale:innerHeight,less=now<roomWas-80;if(less||now>roomWas)roomWas=now;if(less)clearOfBar();
+    render();var now=view?view.height*view.scale:innerHeight,turned=wide!==innerWidth,less=now<was;
+    most=turned?Math.max(now,innerHeight):Math.max(now,most);wide=innerWidth;was=now;
+    if(turned||less&&now<most-80)clearOfBar();
   }
   if(view){view.addEventListener("resize",resized);view.addEventListener("scroll",liftBar);}
   addEventListener("resize",resized);

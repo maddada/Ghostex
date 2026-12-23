@@ -2481,15 +2481,24 @@ mod tests {
               box.focus();shows({height:300});
               frame().then(function(){at("typing");bar.querySelector(".gx-send-button").focus();return frame();})
               .then(function(){at("pressed");box.focus();shows({scale:1.25,height:240,width:wide/1.25,offsetLeft:20,offsetTop:10});return frame();})
-              .then(function(){at("zoomed");shows({scale:1,height:full,width:wide,offsetLeft:0,offsetTop:0});return frame();})
-              .then(function(){at("closed");out.full=full;out.wide=wide;done(JSON.stringify(out));});})"#;
+              .then(function(){at("zoomed");shows({height:full/1.25,offsetLeft:0,offsetTop:0});return frame();})
+              .then(function(){at("stayedZoomed");shows({scale:1,height:full,width:wide,offsetLeft:0,offsetTop:0});return frame();})
+              .then(function(){at("closed");return [710,620,530,460].reduce(function(p,h){return p.then(function(){shows({height:h});return frame();});},Promise.resolve());})
+              .then(function(){at("inSteps");out.full=full;out.wide=wide;done(JSON.stringify(out));});})"#;
         let Some(seen) = eval_in_page(&body, expression) else {
             return;
         };
-        for state in ["typing", "pressed", "zoomed", "closed"] {
+        for state in [
+            "typing",
+            "pressed",
+            "zoomed",
+            "stayedZoomed",
+            "closed",
+            "inSteps",
+        ] {
             assert_eq!(seen[state]["shown"], true, "{state}: {seen}");
         }
-        for state in ["typing", "pressed", "zoomed"] {
+        for state in ["typing", "pressed", "zoomed", "inSteps"] {
             assert_eq!(seen[state]["clear"], true, "{state}: {seen}");
             assert_eq!(seen[state]["inView"], true, "{state}: {seen}");
         }
@@ -2502,6 +2511,13 @@ mod tests {
             (seen["wide"].as_f64().unwrap() / 1.25).round() as i64,
             "{seen}"
         );
+        assert_eq!(seen["stayedZoomed"]["width"], seen["zoomed"]["width"]);
+        assert_eq!(
+            seen["stayedZoomed"]["bottom"],
+            (seen["full"].as_f64().unwrap() / 1.25).round() as i64,
+            "{seen}"
+        );
         assert_eq!(seen["closed"]["bottom"], seen["full"], "{seen}");
+        assert_eq!(seen["inSteps"]["bottom"], 460, "{seen}");
     }
 }

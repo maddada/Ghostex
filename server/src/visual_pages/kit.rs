@@ -572,7 +572,7 @@ html[data-gx-bar] body>.gx-send{position:fixed;left:0;right:0;z-index:40;box-siz
 html[data-gx-bar=top] body>.gx-send{top:0;height:42px;padding:0 8px;justify-content:flex-end;border-bottom:1px solid transparent}
 html[data-gx-bar=top][data-gx-controls=right] body>.gx-send{justify-content:flex-start}
 html[data-gx-bar=top][data-gx-scrolled] body>.gx-send{border-bottom-color:var(--gx-line)}
-html[data-gx-bar=bottom] body>.gx-send{bottom:var(--gx-keyboard,0px);left:var(--gx-view-left,0px);width:var(--gx-view-width,auto);padding:8px max(16px,env(safe-area-inset-right,0px)) max(8px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));border-top:1px solid var(--gx-line)}
+html[data-gx-bar=bottom] body>.gx-send{bottom:var(--gx-keyboard,0px);left:var(--gx-view-left,0px);right:var(--gx-view-right,0px);padding:8px max(16px,env(safe-area-inset-right,0px)) max(8px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));border-top:1px solid var(--gx-line)}
 html[data-gx-bar=bottom][data-gx-keyboard] body>.gx-send{padding-bottom:8px}
 html[data-gx-bar=window] body>:is(.gx-send,.gx-window-keys){position:fixed;left:0;top:0;right:auto;width:1px;height:1px;padding:0;overflow:hidden;opacity:0;clip-path:inset(50%);pointer-events:none}
 html[data-gx-bar] body>.gx-send>*{flex:none}
@@ -608,7 +608,7 @@ html[data-gx-bar=window][data-gx-scrolled] .gx-bar-line{display:block;position:f
 .gx-bar-panels>.gx-change-drawer{max-height:calc(100vh - 62px - var(--gx-bar-bottom,0px) - var(--gx-keyboard,0px))}
 html[data-gx-controls=right] .gx-bar-panels{left:8px;right:auto;align-items:flex-start}
 html[data-gx-bar=top] .gx-bar-panels{top:46px}
-html[data-gx-bar=bottom] .gx-bar-panels{top:auto;left:0;right:0;bottom:calc(var(--gx-bar-bottom,57px) + var(--gx-keyboard,0px) + 8px);width:min(720px,calc(100% - 28px));margin:0 auto;align-items:flex-end}
+html[data-gx-bar=bottom] .gx-bar-panels{top:auto;left:var(--gx-view-left,0px);right:var(--gx-view-right,0px);bottom:calc(var(--gx-bar-bottom,57px) + var(--gx-keyboard,0px) + 8px);width:min(720px,calc(100% - var(--gx-view-left,0px) - var(--gx-view-right,0px) - 28px));margin:0 auto;align-items:flex-end}
 /* No room for both: what opened lies over the bar until it closes. */
 html[data-gx-bar=bottom][data-gx-tight] .gx-bar-panels{bottom:calc(var(--gx-keyboard,0px) + 3px)}
 html[data-gx-tight] .gx-bar-panels>.gx-change-drawer{max-height:calc(100vh - var(--gx-keyboard,0px) - 6px);gap:4px;padding:4px 8px}
