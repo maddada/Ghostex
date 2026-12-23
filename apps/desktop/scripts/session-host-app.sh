@@ -14,7 +14,8 @@
 # - It is made from an allow-list of the app's keys, so a document type, link or update key the app
 #   gains later cannot reach it. A claim would put every clone in Finder's Open With.
 # - CFBundleVersion is 0. Of two apps with one identifier LaunchServices prefers the higher
-#   version, and at the same version it picked this app over Ghostex (tried on 2026-12-23).
+#   version, and at the same version the path that sorts first (tried on 2026-12-23): a clone's
+#   path, when Ghostex is installed in the home folder.
 # - The name, icon and usage strings are the app's: permission prompts show them.
 # Its program carries the app program's LC_UUID, because Local Network privacy finds an app's
 # program by that id (Apple TN3179) and both answer to one identifier.
@@ -24,7 +25,7 @@
 # SESSION_HOST_IN_APP in server/src/zmx/session_host.rs.
 stage_session_host_app() {
 	local session_host_app="$APP_PATH/Contents/Helpers/GhostexSessionHost.app"
-	local build_dir="$GPUI_DIR/build/macos-session-host/$GHOSTEX_MACOS_ARCH"
+	local build_dir="$GPUI_DIR/build/macos-session-host/$GHOSTEX_MACOS_ARCH/$APP_NAME"
 	local sessions_source="$GXSERVER_SOURCE_DIR/GhostexSessions.app"
 
 	if [[ "${GHOSTEX_GPUI_SIGN_IDENTITY:--}" == "-" ]]; then
@@ -80,7 +81,7 @@ def replace_if_changed(path, content):
 with open(os.path.join(app_path, "Contents/Info.plist"), "rb") as file:
     app_info = plistlib.load(file)
 with open(os.path.join(app_path, "Contents/MacOS", app_info["CFBundleExecutable"]), "rb") as file:
-    app_program = file.read()
+    app_program = file.read(1 << 16)  # LC_UUID is among the load commands at the start.
 with open(os.path.join(build_dir, "program.new"), "rb") as file:
     program = bytearray(file.read())
 program[uuid_range(program)] = app_program[uuid_range(app_program)]

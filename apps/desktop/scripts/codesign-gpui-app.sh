@@ -346,7 +346,7 @@ sign_nested_resource_code "$APP_PATH/Contents/Resources/Web"
 sign_gxserver_bundles "$APP_PATH/Contents/Resources/Web/gxserver"
 sign_nested_resource_code "$APP_PATH/Contents/Resources/CLI"
 
-# The session host app shares the app's identifier, so it is signed with the app's entitlements too: macOS reads the ones that allow the microphone and camera from the app it judges a session by.
+# The session host app is signed with the app's entitlements, as the whole copy of the app that sessions ran from before it was.
 SESSION_HOST_APP="$APP_PATH/Contents/Helpers/GhostexSessionHost.app"
 if [[ -d "$SESSION_HOST_APP" ]]; then
 	sign_gxserver_bundles "$SESSION_HOST_APP/Contents/Resources/Web/gxserver"

@@ -19,15 +19,17 @@
 //! that carries only zmx (`stage_session_host_app` in apps/desktop/scripts/session-host-app.sh).
 //! For every permission check of a session's program, tccd looks up the app its zmx sits in and
 //! LaunchServices registers that app. The clones used to be whole copies of Ghostex.app, so each
-//! one showed in Finder's Open With (GitHub #738) and, at the same version, also won the lookup of
-//! Ghostex by identifier and by `ghostex:` link. gxserver took them off the list a second after
-//! each change to it, and the next check put them back: about 40 registrations a minute with one
+//! one showed in Finder's Open With (GitHub #738). At the same version LaunchServices names the
+//! path that sorts first, so a clone also won the lookup of a Ghostex installed in the home folder
+//! by identifier and by `ghostex:` link. gxserver took the clones off the list a second after each
+//! change to it, and the next check put them back: about 40 registrations a minute with one
 //! session that asks twice a second, each of which woke 15 processes that follow the list (Finder,
 //! Spotlight and Siri among them) on the Mac this was measured on. The session host app has
 //! Ghostex's identifier and signature, so macOS gives it Ghostex's grants, but it claims no
 //! documents or links and its version is 0, so it can stay on the list. Nothing watches the list
 //! now; a clone leaves it once, when it is deleted. Do not bring the watcher back for the whole
-//! copies that sessions from before this still run from: they go with those sessions.
+//! copies that sessions from before this still run from: the first cleanup after those sessions end
+//! deletes them (`remove_unused`: at gxserver's start, when a new clone is made, and once a day).
 //! An app without a session host app (gxserver swapped into an older app by `cargo xtask
 //! start-server`, an ad hoc signed build) is cloned whole, as before: folder access after an update
 //! matters more than a second Ghostex in Open With. This supersedes the notes of 2026-11-14 and
