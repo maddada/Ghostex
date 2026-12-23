@@ -12482,7 +12482,9 @@ work saved to a hidden git commit first), **Clear build output in idle worktrees
 **Remove leftover test copies** and **Clear agent temp folders**; **Warn when a computer is
 low on space** (on by default) sends the low-disk notification under 20 GB free, on the phone too; and
 **Clean up now…** lists what the switched-on cleanups would remove before it removes
-anything. The scanner is based on disktree by Tobi Lütke (MIT License). Settings keys:
+anything. Without Storage or any switch, Ghostex also clears its own old server files after
+an update: it keeps the version in use, the one before it and any version an open chat
+still uses. The scanner is based on disktree by Tobi Lütke (MIT License). Settings keys:
 `cleanUpMergedThreads`, `storageWorktreeIdleDays`, `storageClearBuildOutput`,
 `storageBuildOutputIdleDays`, `storageRemoveTestCopies`, `storageClearAgentTemp`,
 `storageLowSpaceWarning`.
