@@ -20,7 +20,6 @@ fn rows(
 ) -> Vec<AnyElement> {
     let s = SECTION;
     let mut rows: Vec<(&'static str, Option<AnyElement>)> = Vec::new();
-    rows.push(("chatComposerModePicker", page.toggle(g, s, "chatComposerModePicker", "Mode in the chat box", "Show the mode picker (Auto, Plan, Full permissions and the like) in the chat box. Off, sessions run in Auto, or in Full permissions while Agent approvals is set to Full permissions. The phone has its own switch.", false, cx)));
     rows.push(("chatComposerTerminalButton", page.toggle(g, s, "chatComposerTerminalButton", "Terminal button in the chat box", "Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem.", false, cx)));
     // CDXC:SessionDetails 2026-11-27 DECISION: User: "remove the circle from the chat box for desktop". The computer's chat box draws no context ring, so its switch (`chatComposerContextRing`, which the phone keeps for its own chat box) has no row here; the header's Session Details button shows the context use.
     rows.push((

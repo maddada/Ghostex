@@ -59,7 +59,7 @@ fn codex_mode_button_lists_codex_permission_modes_and_checks_the_detected_one() 
         rows[2]["description"],
         "Only ask for actions detected as potentially unsafe"
     );
-    // The permission mode lives on the Mode button, not in the options pill.
+    // The permission mode lives on the Mode row, not in the options pill.
     let options = serde_json::to_value(&menus.options).unwrap();
     assert!(!options.to_string().contains("Ask for approval"));
     let pills = option_pill_values(&model_catalog, Some(&catalog), &descriptors, &state);

@@ -26,11 +26,11 @@ impl ReadOnlyStart {
     fn card_text(&self) -> (&'static str, &str) {
         match self {
             Self::Unreadable(error) => (
-                "Codex could not report its sandbox settings, so this chat can read files but not change them. Pick a level on the Mode button to change that.",
+                "Codex could not report its sandbox settings, so this chat can read files but not change them. Pick a level under Mode in the model list to change that.",
                 error,
             ),
             Self::ProfileNotUsed(why) => (
-                "Ghostex could not use your Codex permission profile for this chat, so it can read files but not change them. Pick a level on the Mode button to change that.",
+                "Ghostex could not use your Codex permission profile for this chat, so it can read files but not change them. Pick a level under Mode in the model list to change that.",
                 why,
             ),
         }

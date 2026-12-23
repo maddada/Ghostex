@@ -440,7 +440,7 @@ pub(super) async fn send_session_chat_message_attempt(
                 },
             );
         };
-        // CDXC:AgentScreenDetection 2026-10-17 WHY: the Mode pill cycles Cursor with Shift+Tab, which
+        // CDXC:AgentScreenDetection 2026-10-17 WHY: the Mode row cycles Cursor with Shift+Tab, which
         // on Cursor's command approval is "Run Everything" and would turn approvals off for the
         // whole session, so a mode step waits until the approval is answered.
         if key == "shift-tab"

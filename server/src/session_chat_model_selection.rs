@@ -50,7 +50,7 @@ impl SelectionOptions {
 /// `default` for Plan off) and not one of the Native approval levels.
 ///
 /// CDXC:SessionChat 2026-11-29 DECISION:
-/// User (agent GUI picks, item 1): "Plan off must no longer become Ask." A Native Codex chat has two controls that send `mode`: the Mode button's approval level and the Plan mode row, which sends `plan` and `default` as it does for a Codex terminal. Every Native `mode` was read as an approval level, where `default` is an old name for Ask, so turning Plan off put the chat on Ask and turning it on was refused. For a Native Codex chat those two values are now the collaboration mode; the approval levels keep their own names (`ask`, `auto-edits`, `auto`, `full-access`), and phones and desktops that predate this send the same two values, so their Plan row works too.
+/// User (agent GUI picks, item 1): "Plan off must no longer become Ask." A Native Codex chat has two controls that send `mode`: the Mode row's approval level and the Plan mode row, which sends `plan` and `default` as it does for a Codex terminal. Every Native `mode` was read as an approval level, where `default` is an old name for Ask, so turning Plan off put the chat on Ask and turning it on was refused. For a Native Codex chat those two values are now the collaboration mode; the approval levels keep their own names (`ask`, `auto-edits`, `auto`, `full-access`), and phones and desktops that predate this send the same two values, so their Plan row works too.
 /// SEE-ALSO: `CodexTurnOptions` in server/src/acp/driver_codex_turn_options.rs.
 pub(crate) fn native_codex_plan_mode(provider: &str, is_acp: bool, mode: &str) -> Option<bool> {
     if !is_acp || provider != "codex" {
