@@ -2833,6 +2833,7 @@ fn spawn_codex_stdout_reader(
                     return;
                 };
                 t_out.spool_reply(&msg);
+                super::screen_input::watch(&msg);
                 if gen_out.load(Ordering::Acquire) != my_gen {
                     return;
                 }

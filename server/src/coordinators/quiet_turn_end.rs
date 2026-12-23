@@ -123,7 +123,6 @@ pub(crate) fn quiet_coordinator_turn_end(
     if !update_enters_turn_complete_attention(update)
         || update.activity.get("sessionChatPrompt").is_some()
         || crate::agents::session_chat_prompt_setting(session).is_some()
-        || crate::session_approval::session_has_question(session)
     {
         return false;
     }
@@ -133,8 +132,15 @@ pub(crate) fn quiet_coordinator_turn_end(
     if !read_coordinator(db, &key.0, &key.1).is_ok_and(|record| record.is_some()) {
         return false;
     }
-    let quiet_reason =
-        coordinator_threads_still_working(repository, &key) || is_quiet_internal_ack_turn(session);
+    // CDXC:Coordinators 2026-12-23 DECISION (Q1129 `one-place-no-auto-mirror`):
+    // An internal wake/report turn ending in bare `ok` / `noted` must always settle quietly even
+    // while unrelated Live pages or Pings wait in Inbox; otherwise every internal wake with an
+    // open page bypassed `is_quiet_internal_ack_turn` and wrote an `"ok"` Finished feed row.
+    let quiet_ack = is_quiet_internal_ack_turn(session);
+    if !quiet_ack && crate::session_approval::session_has_question(session) {
+        return false;
+    }
+    let quiet_reason = quiet_ack || coordinator_threads_still_working(repository, &key);
     if !quiet_reason {
         return false;
     }

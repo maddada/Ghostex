@@ -47,6 +47,7 @@ pub mod extension_panel;
 pub mod extensions;
 mod extensions_builtin;
 mod feedback;
+pub(crate) mod free_computers;
 mod gbots_api_cli;
 mod gbots_cli;
 mod gbots_computer_cli;

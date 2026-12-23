@@ -470,11 +470,7 @@ pub fn dismissal_name(state: &ChatState, id: &str) -> String {
                 .records()
                 .iter()
                 .find(|entry| entry.id == id)
-                .map(|entry| {
-                    let seen_only =
-                        entry.kind == "page" && (entry.awaits_seen || entry.tags.is_empty());
-                    (entry.tags.clone(), entry.title.clone(), seen_only)
-                })
+                .map(|entry| (entry.tags.clone(), entry.title.clone(), entry.seen_only()))
         })
         .unwrap_or_default();
     let title = title

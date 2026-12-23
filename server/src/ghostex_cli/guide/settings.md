@@ -193,7 +193,7 @@ How to use this file:
 - **System notification when a session needs you** `showMacOSAttentionNotifications` (boolean, default true): Show a system notification when a session needs attention.
 - **Unread count on app icon** `showAppIconUnreadBadge` (boolean, default true) [power user flag]: Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).
 - **Alert me for** `attentionAlertsFor` (one of all | needsYou; default all): A red dot (an approval, a stuck or blocked session) always alerts. All plays the sound and shows the system notification whenever an agent finishes, and for a coordinator only once none of its workers is still working; Needs you only does that only when it asks you something, waits for approval, or ends with Blocked or Needs you. Workers follow the Workers setting instead. The bell keeps a row either way. Option labels: all = All, needsYou = Needs you only.
-- **Workers** `workerNotifications` (one of off | silent | sound; default off) [power user flag]: How a coordinator's workers reach you. A worker shows only a yellow dot while it works, and its questions go to the coordinator that started it: one that still blocks the worker after a minute also shows in that coordinator's Inbox, where you can answer it. Off: when they finish, ask a question, can't take a message, stop moving or hit an error, only their coordinator is told, with no bell alerts. Silent: they also show in the bell, without the sound or system notification. Sound: they alert like any other agent. An approval, every account out of usage and a sign-in that stopped working always reach you. Option labels: off = Off, silent = Silent, sound = Sound.
+- **Workers** `workerNotifications` (one of off | silent | sound; default off) [power user flag]: How a coordinator's workers reach you. A worker shows only a yellow dot while it works, and its built-in questions go to the coordinator that started it first; one still waiting after a minute moves into that coordinator's Inbox. Off: when workers finish, can't take a message, stop moving or hit an error, only their coordinator is told, with no bell alerts. Silent: those also show in the bell, without the sound or system notification. Sound: they alert like any other agent. Any worker question sent to your coordinator's Inbox (Blocked, Pings, Live pages, or a built-in question still waiting after a minute), plus approvals, every account out of usage and a sign-in that stopped working, always reach you via the coordinator. Option labels: off = Off, silent = Silent, sound = Sound.
 - **Quiet the phone while I'm at a computer** `quietPhoneWhileActive` (boolean, default true): Pause phone push notifications while you are typing, clicking or focusing Ghostex on this or any connected computer. Phone pushes resume after 2 minutes away. Approval requests, alerts to check an action was you, and the Lock Screen Live Activity still go through.
 - **Finished-work border** `showFinishedWorkBorder` (boolean, default false): Outline a session's pane in a colour when its agent finishes work or needs you, until you look at it. The sidebar dot, sounds and notifications stay either way.
 - **Finished-work border colour** `finishedWorkBorderColor` (text, default #95d7f6) [power user flag]: The colour of the border a session's pane gets when its agent finishes work or needs you. Shown while Finished-work border is on.
@@ -486,6 +486,13 @@ How to use this file:
 - **Browser Action** `browserAction` (Settings UI row without a settings key; use `ghostex settings open`): Add browser actions to open saved URLs in browser panes.
 - **Custom actions** `actionShortcuts` (Settings UI row without a settings key; use `ghostex settings open`): Actions are custom shortcuts for repeat work, shared between a main project and its worktrees.
 - **Global Actions** `globalActions` (Settings UI row without a settings key; use `ghostex settings open`): Global actions apply to every project, are stored by the Ghostex daemon, and appear under Global in every project's Start menu.
+## Broadcast Mode (tab `broadcastMode`)
+
+### Broadcast Mode
+
+- **Broadcast mode** `screenshotMode` (boolean, default false): Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.
+- **Turn on Broadcast mode automatically** `broadcastAutoOn` (boolean, default true) [not agent-writable]: Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone.
+- **Hide emails** `hideAccountEmails` (boolean, default false) [not agent-writable]: Mask your account email addresses in Ghostex, also while Broadcast mode is off. Account names stay.
 ## Accounts (tab `accounts`)
 
 ### Configuration
@@ -501,11 +508,6 @@ How to use this file:
 
 - **Claude and Codex sign-ins** `agentSignIns` (structured value; change it in Settings, not with `ghostex settings set`): Allow Ghostex to read your Claude and Codex sign-ins to show your usage and limits, switch accounts at a limit, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice. Don't allow turns those off; the rest of Ghostex keeps working.
 - **Read chats from outside Ghostex** `readChatsOutsideGhostex` (boolean, default true) [not agent-writable]: Search by Prompt, Import Chats, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.
-### Broadcast privacy
-
-- **Hide emails** `hideAccountEmails` (boolean, default false) [not agent-writable]: Hide account email addresses in Accounts and account switchers. Find this in Accounts > Privacy.
-- **Broadcast mode** `screenshotMode` (boolean, default false): Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show. Find it in Accounts > Privacy.
-- **Turn on Broadcast mode automatically** `broadcastAutoOn` (boolean, default true) [not agent-writable]: Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone. Find it in Accounts > Privacy.
 ## Coordinators (tab `coordinators`)
 
 ### Thread models
@@ -520,7 +522,10 @@ How to use this file:
 - **Keep every account under** `coordinatorWeeklyCap` (Settings UI row without a settings key; use `ghostex settings open`): No cap, or a share of the weekly limit no new thread starts above (85% of weekly and the like). Also ghostex coordinator setup weekly-cap.
 ### Where threads run
 
-- **Computers threads may run on** `coordinatorComputers` (Settings UI row without a settings key; use `ghostex settings open`): This computer and every connected computer whose agents are shared, each with a switch.
+- **When agents may start work on each computer** `coordinatorComputers` (Settings UI row without a settings key; use `ghostex settings open`): Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.
+- **I'm away after** `coordinatorAwayAfter` (Settings UI row without a settings key; use `ghostex settings open`): How long without mouse or keyboard input counts as away, 15 minutes unless you change it. A locked or sleeping screen counts at once.
+- **Keep memory free** `coordinatorKeepMemoryFree` (Settings UI row without a settings key; use `ghostex settings open`): No thread starts on a computer with less memory than this left.
+- **Keep storage free** `coordinatorKeepStorageFree` (Settings UI row without a settings key; use `ghostex settings open`): No thread starts on a computer with less storage than this left.
 - **Accounts threads may use** `coordinatorAccounts` (Settings UI row without a settings key; use `ghostex settings open`): Set on each account in Settings > Accounts.
 ### Playbook
 

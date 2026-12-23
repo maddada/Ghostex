@@ -22,5 +22,9 @@ pub(crate) mod screenshot;
 
 pub(crate) use api::{call_ghostex_tool, cancel_ghostex_tool_call, ghostex_tool_rules};
 pub(crate) use card::command_on_card;
-pub(crate) use catalog::tool_list;
-pub(crate) use launch::{native_tool_args, MCP_SERVER_NAME, SERVER_ABOUT};
+pub(crate) use catalog::tool_list_for;
+pub(crate) use launch::{
+    acp_ghostex_mcp_server, acp_ghostex_mcp_servers_bundled,
+    ensure_antigravity_acp_cli_sandbox_read_allow, is_bundled_ghostex_mcp_permission,
+    native_tool_args, ANTIGRAVITY_TOOLS_NOTE, MCP_SERVER_NAME, SERVER_ABOUT,
+};

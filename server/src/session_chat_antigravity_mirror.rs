@@ -274,6 +274,44 @@ fn split_harness_envelopes(text: &str) -> (String, Vec<String>) {
     (rest.trim().to_string(), system_messages)
 }
 
+/// Strips leaked `<USER_REQUEST>...</USER_REQUEST>` harness echoes (often preceded by a lone
+/// `user` role token, e.g. `ok user <USER_REQUEST>...`) that Gemini / Antigravity occasionally
+/// emits inside `MODEL` `PLANNER_RESPONSE` replies (Q1129).
+fn strip_leaked_user_request_tail(text: &str) -> String {
+    if !text.contains(USER_REQUEST_OPEN) {
+        return text.to_string();
+    }
+    let mut rest = text.to_string();
+    while let Some(open_idx) = rest.find(USER_REQUEST_OPEN) {
+        let prefix = &rest[..open_idx];
+        let trimmed_prefix = prefix.trim_end();
+        let cut_start = if let Some(before_user) = trimmed_prefix
+            .strip_suffix("user")
+            .or_else(|| trimmed_prefix.strip_suffix("USER"))
+        {
+            if before_user.is_empty()
+                || before_user
+                    .chars()
+                    .last()
+                    .is_some_and(|ch| ch.is_whitespace())
+            {
+                before_user.trim_end().len()
+            } else {
+                open_idx
+            }
+        } else {
+            open_idx
+        };
+        let body_start = open_idx + USER_REQUEST_OPEN.len();
+        let cut_end = match rest[body_start..].find(USER_REQUEST_CLOSE) {
+            Some(rel) => body_start + rel + USER_REQUEST_CLOSE.len(),
+            None => rest.len(),
+        };
+        rest.replace_range(cut_start..cut_end, "");
+    }
+    rest.trim().to_string()
+}
+
 /// A text field of a step without agy's harness envelopes. What an envelope leaves behind with no
 /// word in it is dropped: Gemini sometimes echoes the system message it was given as its reply,
 /// and once the echo is gone a stray `}` was all that remained.
@@ -647,7 +685,9 @@ fn mirror_rows_for_step(
                 ));
             }
             let tool_calls = antigravity_tool_calls(record);
-            let text = step_text(record, "content").filter(|text| !text.trim().is_empty());
+            let text = step_text(record, "content")
+                .map(|text| strip_leaked_user_request_tail(&text))
+                .filter(|text| !text.trim().is_empty());
             if text.is_some() || !tool_calls.is_empty() {
                 let mut extra = Map::new();
                 if let Some(text) = text {

@@ -40,6 +40,15 @@ pub fn account_indicator(accounts: Option<&AccountsState>) -> Option<String> {
     }
 }
 
+/// Whether `value` is a short account mark: up to two letters or digits, as gxserver accepts them,
+/// or a slot number (`12`, a hub login's `H3`). Broadcast mode shows an account's mark only when it
+/// is one, so a longer value from an older or another computer never puts a name on screen.
+pub fn is_account_mark(value: &str) -> bool {
+    let slot = value.strip_prefix('H').unwrap_or(value);
+    let short = value.chars().count() <= 2 && value.chars().all(char::is_alphanumeric);
+    !value.is_empty() && (short || (!slot.is_empty() && slot.chars().all(|c| c.is_ascii_digit())))
+}
+
 /// The model pill's tooltip line while the account this session is bound to needs signing in on
 /// the session's computer: gxserver reads it `loginRequired` or `identityChanged`, or
 /// `unavailable` for an account synced from another computer that was never signed in on this one
