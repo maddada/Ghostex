@@ -303,7 +303,7 @@ fn run(spec: EngineSpec, rx: mpsc::Receiver<Command>, ready: mpsc::Sender<Result
     for (_, call) in engine.calls.drain() {
         let _ = call
             .reply
-            .send(CallOutcome::Failed("The extension stopped.".to_string()));
+            .send(CallOutcome::Failed(super::refusals::STOPPED.to_string()));
     }
 }
 
