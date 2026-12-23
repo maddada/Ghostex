@@ -648,6 +648,8 @@ async fn send_message_attempt(
         }
         return queued;
     }
+    let waits_for_account =
+        !interrupt && crate::accounts::limit_hold::hold_sent(state, &target.session, &text).await;
     // A message never reaches the agent ahead of the model change the user picked before it
     // (2026-09-27 decision in session_chat_model_selection_alert.rs): it waits behind the change in
     // the queue, which applies the change first. A sleeping session keeps the wake path, which
@@ -793,6 +795,18 @@ async fn send_message_attempt(
                 &target,
                 &text,
                 Some("accountRecovery"),
+            );
+        }
+        // A chat at its usage limit: the message waits for an account (limit_hold.rs).
+        if waits_for_account {
+            return crate::session_chat_send_wake::queue_startup_send_with_reason(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
+                Some(crate::accounts::limit_hold::QUEUED_REASON),
             );
         }
     }
