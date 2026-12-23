@@ -1640,11 +1640,11 @@ async fn answer_session_chat_prompt(
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                let tool_use_id = match native_question_answer_id(&target, &params).await {
-                    Ok(id) => id,
+                let native = match native_question_answer(&target, &params).await {
+                    Ok(native) => native,
                     Err(error) => return domain_error_response(endpoint_path, request_id, error),
                 };
-                let tool_use_id = tool_use_id.as_deref();
+                let tool_use_id = native.tool_use_id.as_deref();
                 let blocking_res = crate::acp::channel::answer_question(
                     &target.project_id,
                     &target.session_id,
@@ -1654,6 +1654,9 @@ async fn answer_session_chat_prompt(
                 .await;
                 let final_res = match blocking_res {
                     Ok(ok) => Ok(ok),
+                    Err(err) if err.code == "noPendingQuestion" && !native.may_be_message => {
+                        Err(prompt_changed())
+                    }
                     Err(err) if err.code == "noPendingQuestion" => {
                         // Turn-ending question tools (e.g. Antigravity's `ask_question` over ACP)
                         // finish the turn and expect the user's selection as the next prompt.

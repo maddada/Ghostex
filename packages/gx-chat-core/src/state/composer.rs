@@ -286,6 +286,9 @@ pub struct Submission {
     /// a message of typed answers goes as (`questions::inline_answers::typed_answers`). A send that
     /// did not leave gives these back to the chat box.
     pub typed: Option<String>,
+    /// The compact card's countdown pressed Compact, not the user, so the compaction goes as
+    /// Ghostex's own (`transcript/compaction.rs`).
+    pub auto_compact: bool,
     /// The pictures this send waits for, which were still on their way into the chat box when
     /// Enter was pressed (`crate::composer::attaching`).
     pub attaching: Option<crate::composer::attaching::AttachingHold>,

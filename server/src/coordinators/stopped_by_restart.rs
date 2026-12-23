@@ -599,9 +599,14 @@ pub(crate) async fn answer_stopped_threads(
     for (thread, command) in sends {
         let key = thread.key.clone();
         if let Some(command) = command {
-            if let Err(error) =
-                crate::carry_on_compaction::send_like_coordinator(state, &key.0, &key.1, command)
-                    .await
+            if let Err(error) = crate::carry_on_compaction::send_compaction(
+                state,
+                &key.0,
+                &key.1,
+                command,
+                crate::chat_compactions::RESTART,
+            )
+            .await
             {
                 failed.push(error);
                 failed_threads.push(thread);

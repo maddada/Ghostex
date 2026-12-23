@@ -85,10 +85,11 @@ impl GpuiSpaceEditorModalWindow {
             return false;
         }
         let read = crate::app::helpers::gpui_read_clipboard(cx, "spaceLogoPaste");
-        self.logo_load = Some(cx.spawn(async move |this, cx| {
+        // Not in `logo_load`: a picture still loading goes on unless the clipboard has another one.
+        self.logo_paste = Some(cx.spawn(async move |this, cx| {
             let clipboard = read.await;
             let _ = this.update(cx, |this, cx| {
-                this.logo_load = None;
+                this.logo_paste = None;
                 if let Some(clipboard) = clipboard {
                     this.paste_logo(&clipboard, cx);
                 }
@@ -108,6 +109,17 @@ impl GpuiSpaceEditorModalWindow {
         }
     }
 
+    /// Whether a picture, or the clipboard that may hold one, is still being read.
+    pub(super) fn logo_pending(&self) -> bool {
+        self.logo_load.is_some() || self.logo_paste.is_some()
+    }
+
+    /// Drops what [`Self::logo_pending`] waits for.
+    pub(super) fn cancel_logo_load(&mut self) {
+        self.logo_load = None;
+        self.logo_paste = None;
+    }
+
     /// Checks and shrinks the picture off the UI thread. A newer picture, Remove logo or another
     /// choice in the dropdown drops one still loading, and Save waits for it.
     fn load_logo(
@@ -115,6 +127,7 @@ impl GpuiSpaceEditorModalWindow {
         load: impl FnOnce() -> Result<String, &'static str> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.logo_paste = None;
         let logo = cx.background_spawn(async move { load() });
         self.logo_load = Some(cx.spawn(async move |this, cx| {
             let logo = logo.await;

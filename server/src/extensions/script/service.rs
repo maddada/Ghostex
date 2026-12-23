@@ -176,10 +176,7 @@ async fn answer_request(
         if grants.contains(&permission) {
             Ok(())
         } else {
-            Err(format!(
-                "{id} needs the {} permission. Grant it in Settings > Extensions.",
-                permission.as_str()
-            ))
+            Err(super::refusals::refusal(permission))
         }
     };
     match kind {

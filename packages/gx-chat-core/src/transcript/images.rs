@@ -88,10 +88,16 @@ fn download_file_name(label: &str, path: &str, url: &str) -> String {
 
 /**
  * Why `readSessionChatImage` refused a picture, so the viewer can say so instead of one sentence for
- * every failure: `missing` (the file has gone), `tooLarge` (empty, or over the read cap), `notImage`
- * (bytes nothing recognises as a picture) and `unreadable` (anything else, the server's own message
- * standing in). Renderers add `unsupported` and `damaged` for bytes that arrived but did not decode,
- * and `unavailable` for a block with no transport at all.
+ * every failure: `missing` (the machine that owns the file looked and it is not there),
+ * `unreachable` (that machine, or the address on it, did not answer), `tooLarge` (empty, or over
+ * the read cap), `notImage` (bytes nothing recognises as a picture) and `unreadable` (anything
+ * else, [`image_read_failure_words`] saying what). Renderers add `unsupported` and `damaged` for
+ * bytes that arrived but did not decode, and `unavailable` for a block with no transport at all.
+ *
+ * CDXC:SessionChat 2026-12-23 WHY:
+ * Only `missing` says "moved or deleted", so it is only the owning machine's own word that the file
+ * does not exist. A path it could not read as one, and an address that did not answer, counted as
+ * `missing` too, and pictures that were there read as deleted.
  *
  * CDXC:SessionChat 2026-10-01 SEE-ALSO:
  * The messages matched here are the refusals in server/src/session_chat_files.rs
@@ -99,12 +105,14 @@ fn download_file_name(label: &str, path: &str, url: &str) -> String {
  * apps/desktop/src/app/native_chat/image_viewer/unavailable.rs and
  * apps/mobile/app/src/chat/native/cards/ImageUnavailable.tsx, which must keep the same words.
  */
-pub fn image_read_failure_reason(code: &str, message: &str) -> &'static str {
-    if code == "notFound" {
-        return "missing";
+pub fn image_read_failure_reason(code: Option<&str>, message: &str) -> &'static str {
+    if crate::session::reads::is_unreachable(code) {
+        return "unreachable";
     }
     let message = ascii_lower(message);
-    if message.contains("absolute path") {
+    if message.contains("did not answer") {
+        "unreachable"
+    } else if code == Some("notFound") && message.contains("does not exist") {
         "missing"
     } else if message.contains("between 1 byte") {
         "tooLarge"
@@ -112,6 +120,21 @@ pub fn image_read_failure_reason(code: &str, message: &str) -> &'static str {
         "notImage"
     } else {
         "unreadable"
+    }
+}
+
+/// The sentence a failed read shows under its title where the reason alone says too little: plain
+/// words for the refusals gxserver words for a developer, its own sentence otherwise.
+pub fn image_read_failure_words(reason: &str, message: &str) -> String {
+    let lower = ascii_lower(message);
+    if lower.contains("absolute path") {
+        "Ghostex couldn't tell where this file is.".to_string()
+    } else if lower.contains("did not answer") {
+        "The address it comes from didn't answer.".to_string()
+    } else if reason == "unreachable" {
+        "Ghostex couldn't reach the computer it's on.".to_string()
+    } else {
+        message.to_string()
     }
 }
 

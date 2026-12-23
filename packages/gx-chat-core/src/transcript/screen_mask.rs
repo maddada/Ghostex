@@ -16,7 +16,7 @@ use crate::screen_mask::{
     MaskStyle,
 };
 use crate::state::ChatState;
-use crate::transcript::native_markdown::NATIVE_MARK;
+use crate::transcript::native_markdown::{NATIVE_IMAGE_OPEN, NATIVE_MARK};
 use crate::transcript::run_command::{RUN_COMMAND_HREF_PREFIX, SHAPE_COMMAND_HREF_PREFIX};
 
 /// `Some` (with the private values' generation) while Broadcast mode is on, which is what every
@@ -853,6 +853,8 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
                 return;
             }
             let command_input = holds_command_input(entries);
+            let message_text = entries.contains_key("markdownReferences");
+            let marked_body = holds_marked_body(entries);
             let mut twins: Vec<(String, Value)> = Vec::new();
             for (name, entry) in entries.iter_mut() {
                 if is_action_payload(name, entry) {
@@ -869,7 +871,12 @@ fn mask_value(value: &mut Value, key: Option<&str>, keep: &[&str]) {
                 match entry {
                     Value::String(text) => {
                         let command = command_field(Some(command_input), name);
-                        if let Cow::Owned(masked) = mask_field_text(command, text) {
+                        let masked = if marked_field(name, message_text, marked_body) {
+                            mask_marked_text(text)
+                        } else {
+                            mask_field_text(command, text)
+                        };
+                        if let Cow::Owned(masked) = masked {
                             let real = std::mem::replace(text, masked);
                             twins.push((real_twin_key(name), Value::String(real)));
                         }
@@ -1105,12 +1112,26 @@ fn whole_mask(text: &str, spans: &[MaskSpan], style: MaskStyle) -> String {
 /// in every string the core had masked, which could hand one message's key to another. They are
 /// action payloads, like a card's `command` object, so they keep the real command.
 pub fn chat_spans(text: &str) -> Vec<MaskSpan> {
+    spans_outside(text, action_ranges)
+}
+
+/// [`chat_spans`] of a field [`marked_field`] names, without its pictures' addresses either.
+fn marked_spans(text: &str) -> Vec<MaskSpan> {
+    spans_outside(text, |text| {
+        let mut kept = action_ranges(text);
+        kept.extend(picture_address_ranges(text));
+        kept.sort_by_key(|range| range.start);
+        kept
+    })
+}
+
+fn spans_outside(text: &str, kept: impl Fn(&str) -> Vec<Range<usize>>) -> Vec<MaskSpan> {
     // Read as Markdown, so markup that splits a value does not hide it (`screen_mask/markup.rs`).
     let spans = markdown_spans(text);
     if spans.is_empty() {
         return spans;
     }
-    let kept = action_ranges(text);
+    let kept = kept(text);
     if kept.is_empty() {
         return spans;
     }
@@ -1214,6 +1235,79 @@ pub fn mask_chat_text(text: &str) -> Cow<'_, str> {
     } else {
         Cow::Owned(apply_spans(text, &spans, MaskStyle::Fixed))
     }
+}
+
+/// A field `native_markdown` wrote, masked for drawing with its pictures' addresses left real
+/// ([`marked_field`]). Borrowed when nothing is masked.
+fn mask_marked_text(text: &str) -> Cow<'_, str> {
+    let spans = marked_spans(text);
+    if spans.is_empty() {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(apply_spans(text, &spans, MaskStyle::Fixed))
+    }
+}
+
+/// The flag an object sets when its `body` went through `native_markdown` (a held Collab message,
+/// `dock_stack::held_body`); every other `body` is somebody's raw text.
+pub const MARKED_BODY_KEY: &str = "bodyIsMarked";
+
+fn holds_marked_body(entries: &serde_json::Map<String, Value>) -> bool {
+    entries.get(MARKED_BODY_KEY).and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether field `name` holds Markdown `native_markdown` wrote, whose picture marks are the
+/// core's own: a `…Markdown` field, a projected message's `text` and `collapsedText` (its object
+/// carries `markdownReferences`, `message_text`), and a `body` flagged [`MARKED_BODY_KEY`].
+///
+/// CDXC:ScreenshotMode 2026-12-23 WHY: a picture's address sits in its mark inside the text
+/// (`native_markdown::image_mark`), so hiding the home folder and the user name in the text hid
+/// them there too: the renderers then read `~/…` or `/home/•••/…`, and every picture written into
+/// a message showed as "Image not found. The file was moved or deleted." while Broadcast mode was
+/// on. The address loads the picture and is never drawn from the text (the preview's card masks
+/// the one it shows), so it stays real like an `images` entry's `path`; the picture's words are
+/// still masked. Only in these fields: raw text (a tool's output) can hold a mark somebody wrote,
+/// drawn as it is, while `native_markdown` drops those before it writes its own.
+fn marked_field(name: &str, message_text: bool, marked_body: bool) -> bool {
+    name == "markdown"
+        || name.ends_with("Markdown")
+        || (message_text && matches!(name, "text" | "collapsedText"))
+        || (marked_body && name == "body")
+}
+
+/// Where the addresses of the pictures marked into `text` sit: the `path`, `url` and `copyPath`
+/// values of each picture mark's JSON (`native_markdown::image_mark`).
+fn picture_address_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find(NATIVE_IMAGE_OPEN) {
+        let start = from + at + NATIVE_IMAGE_OPEN.len();
+        let Some(len) = text[start..].find(NATIVE_MARK) else {
+            break;
+        };
+        let json = &text[start..start + len];
+        from = start + len + NATIVE_MARK.len_utf8();
+        let Ok(Value::Object(mark)) = serde_json::from_str::<Value>(json) else {
+            continue;
+        };
+        for key in ["path", "url", "copyPath"] {
+            let Some(address) = mark
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|address| !address.is_empty())
+            else {
+                continue;
+            };
+            // Found as it was written, key and value together: a quote inside a value is escaped,
+            // so no label can hold this text.
+            let written = format!("\"{key}\":{}", Value::from(address));
+            if let Some(found) = json.find(&written) {
+                let end = start + found + written.len() - 1;
+                ranges.push(start + found + key.len() + 4..end);
+            }
+        }
+    }
+    ranges
 }
 
 /// Where the commands a reply's Markdown carries for its buttons sit: the address of each

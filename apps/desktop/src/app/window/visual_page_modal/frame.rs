@@ -286,7 +286,7 @@ fn reachable(main: Bounds<Pixels>, frame: Bounds<Pixels>, screens: &Screens) -> 
     let frame = Bounds::new(frame.origin, frame.size.max(&MIN_SIZE));
     let band = Bounds::new(
         frame.origin,
-        size(frame.size.width, px(super::TOP_BAND_HEIGHT)),
+        size(frame.size.width, px(super::PAGE_BAND_HEIGHT)),
     );
     match screens
         .shown_on(frame)
@@ -422,7 +422,7 @@ fn parked_off_screen(main: Bounds<Pixels>, screens: &Screens) -> bool {
     !screens.all.iter().any(|display| {
         let width = main.right().min(display.right()) - main.left().max(display.left());
         let height = main.bottom().min(display.bottom()) - main.top().max(display.top());
-        width >= px(GRAB_WIDTH) && height >= px(super::TOP_BAND_HEIGHT)
+        width >= px(GRAB_WIDTH) && height >= px(super::PAGE_BAND_HEIGHT)
     })
 }
 

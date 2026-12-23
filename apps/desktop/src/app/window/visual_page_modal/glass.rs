@@ -21,7 +21,7 @@
 //! SEE-ALSO: .dependencies/zed/crates/gpui_macos/src/window_wallpaper.rs (`jpeg`), app/helpers/window_art.rs (`window_art_snapshot`), server/src/visual_pages/theme.rs (`data-gx-glass`, `--gx-glass-tint-dark` / `-light`, `--gx-backdrop-top`).
 
 use super::{
-    CONTROL_INSET, GpuiVisualPageModalWindow, RESIZE_EDGE, TOP_BAND_HEIGHT, controls_side_attr,
+    CONTROL_INSET, GpuiVisualPageModalWindow, PAGE_BAND_HEIGHT, RESIZE_EDGE, controls_side_attr,
 };
 use base64::Engine as _;
 use gpui::{App, Bounds, Context, Pixels, Point, Rgba, Size, Window, point, px, size};
@@ -1120,7 +1120,7 @@ s.setProperty(\"--gx-glass-tint-{theme}\",\"{}\");s.removeProperty(\"--gx-glass-
             page_px(rect.size.width),
             page_px(rect.size.height),
             page_px(rect.origin.x - px(RESIZE_EDGE)),
-            page_px(rect.origin.y - px(TOP_BAND_HEIGHT)),
+            page_px(rect.origin.y - px(PAGE_BAND_HEIGHT)),
             css_rgba(tint),
         ),
         None => "s.removeProperty(\"--gx-glass-tint-light\");s.removeProperty(\"--gx-glass-tint-dark\");"
@@ -1204,7 +1204,7 @@ mod tests {
         // The page starts under the header (and inside the resize edge), so its picture starts
         // that much higher (and further left).
         let left = -400.0 - RESIZE_EDGE;
-        let top = -150.0 - TOP_BAND_HEIGHT;
+        let top = -150.0 - PAGE_BAND_HEIGHT;
         assert!(
             look.contains(&format!("\"--gx-glass-position\",\"{left}px {top}px\"")),
             "{look}"

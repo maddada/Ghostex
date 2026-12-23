@@ -32,6 +32,10 @@ pub(super) struct Delivery {
     pub notice_raised: bool,
     #[serde(default)]
     ping: Option<DeliveryPing>,
+    /// Waits for `next_at` so the reader can still press Unsend (cards.rs); an older gxserver
+    /// ignores this and sends the message at the same moment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
     #[serde(skip)]
     pub delivered: bool,
 }
@@ -54,6 +58,7 @@ impl Delivery {
             failure: None,
             notice_raised: false,
             ping: None,
+            held: false,
             delivered: false,
         }
     }
@@ -176,6 +181,10 @@ async fn run(state: Arc<AppState>, guard: Active) {
             tokio::time::sleep(Duration::from_millis(wait as u64)).await;
             continue;
         }
+        if job.held {
+            end_unsend_window(&state, &id, &key).await;
+            continue;
+        }
         let started = Instant::now();
         let result = attempt(&state, &id, &key, &record, job).await;
         let (saving, page_id, delivery_id) = (state.clone(), id.clone(), key.clone());
@@ -221,6 +230,26 @@ async fn run(state: Arc<AppState>, guard: Active) {
         );
         if job.failure.is_some() || job.delivered {
             return;
+        }
+    }
+}
+
+/// The Unsend window of cards sent on their own is over: they go out on the next pass, and the page
+/// counts as answered when they were its last ones.
+async fn end_unsend_window(state: &Arc<AppState>, id: &str, key: &str) {
+    let (worker, page_id, batch) = (state.clone(), id.to_string(), key.to_string());
+    let claimed =
+        tokio::task::spawn_blocking(move || super::cards::claim(&worker, &page_id, &batch)).await;
+    match claimed {
+        Ok(super::cards::Claim::Ready) => {}
+        Ok(super::cards::Claim::Settled(record, answers)) => {
+            super::answers::note_answered(&record, id, false);
+            super::answers::start_after_approval(state, &record, id).await;
+            super::answers::refresh_after_answers(state.clone(), record, answers, id.to_string());
+        }
+        // The record could not be written (a full disk); the cards wait on it.
+        Ok(super::cards::Claim::Failed) | Err(_) => {
+            tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }
 }
@@ -418,7 +447,14 @@ async fn send_to_thread(
         );
         return Ok(());
     }
-    let (pick_summary, autopilot) = summarize_answer_picks(&job.message);
+    let one_card = super::cards::is_card_job(key);
+    let (pick_summary, autopilot) = if one_card {
+        (super::cards::digest_words(record, key), false)
+    } else {
+        summarize_answer_picks(&job.message)
+    };
+    // A page with cards left still waits on the reader.
+    let page_open = one_card && !super::questions::answered_in(record);
     let reopened = match plan {
         Some(plan) => {
             crate::session_chat_send::apply_page_answer_reopen(state, plan, job.message, request_id)
@@ -439,11 +475,18 @@ async fn send_to_thread(
     );
     let _ = tokio::task::spawn_blocking(move || {
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-            crate::coordinators::forget_unlinked_coordinator_pages(
-                &db,
-                &target.coordinator,
-                std::slice::from_ref(&page_id),
-            );
+            if !page_open {
+                crate::coordinators::forget_unlinked_coordinator_pages(
+                    &db,
+                    &target.coordinator,
+                    std::slice::from_ref(&page_id),
+                );
+            }
+            let answered = if one_card {
+                "sent one part of Live page"
+            } else {
+                "answered Live page"
+            };
             let source_note = if autopilot { ", autopilot" } else { "" };
             let reopened_note = if reopened { ", which it reopened" } else { "" };
             let summary_suffix = match pick_summary {
@@ -454,7 +497,7 @@ async fn send_to_thread(
                 &db,
                 &target.coordinator,
                 &format!(
-                    "User answered Live page \"{page_title}\" (sent straight to thread \"{}\"{reopened_note}{source_note}){summary_suffix}",
+                    "User {answered} \"{page_title}\" (sent straight to thread \"{}\"{reopened_note}{source_note}){summary_suffix}",
                     target.title,
                 ),
             );

@@ -939,6 +939,17 @@ impl GhostexGpuiApp {
             Some("openSettingsPage") => self.web_chat_needs_app_toast(
                 "Settings are in the Ghostex app",
                 match message["page"].as_str() {
+                    // An automatic compaction's row names its setting; the compact card, only the
+                    // row that says when it asks.
+                    Some("extensions") => {
+                        "Quick Compact is in Settings > Extensions in the Ghostex app."
+                    }
+                    Some("agents")
+                        if message["setting"].is_string()
+                            && message["setting"] != "offerCompactBeforeSending" =>
+                    {
+                        "Search for compact in Settings > Agents in the Ghostex app."
+                    }
                     Some("agents") if message["search"].is_string() => {
                         "Choose when it asks in Settings > Agents > Defaults in the Ghostex app."
                     }
