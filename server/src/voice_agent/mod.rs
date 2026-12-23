@@ -6,6 +6,7 @@
 
 mod announcements;
 mod approvals;
+mod attention;
 pub(crate) mod call_language;
 mod chatgpt_signin;
 mod clip;

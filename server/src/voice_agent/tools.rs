@@ -39,7 +39,7 @@ fn all_definitions() -> Value {
         {
             "type": "function",
             "name": "list_sessions",
-            "description": "List the user's open agent sessions with title, project, agent and state (working, waiting on a question, waiting on an approval, idle, sleeping). Waiting sessions come first. A coordinator (orchestrator true) is followed by its sub-threads, the sessions it runs for the user: each has subThreadOf (its coordinator's title) and is not a top-level session. A session on another computer the user connected has computer (that computer's name); unavailableComputers names connected computers whose sessions could not be read, and why. waitingForYou counts what waits on the user in a session, as the pink dot in the app counts it (openQuestions in its chat, a coordinator's cards, needsYou to-dos): such a session waits on the user even while it is working, and so does a working one with questionCardOpen (its agent's question card). get_pending_prompt reads what they ask.",
+            "description": "List the user's open agent sessions with title, project, agent and state (working, waiting on a question, waiting on an approval, needs a look, agent exited, at its usage limit, idle, sleeping). Waiting sessions come first. A coordinator (orchestrator true) is followed by its sub-threads, the sessions it runs for the user: each has subThreadOf (its coordinator's title) and is not a top-level session. A session on another computer the user connected has computer (that computer's name); unavailableComputers names connected computers whose sessions could not be read, and why. waitingForYou counts what waits on the user in a session, as the pink dot in the app counts it (openQuestions in its chat, a coordinator's cards, needsYou to-dos): such a session waits on the user even while it is working, and so does a working one with questionCardOpen (its agent's question card). get_pending_prompt reads what they ask. Say of a session that needs a look, whose agent exited or that is at its usage limit just that, never that it waits on a question or an approval; when its state says it may be waiting for the user's approval, say that too.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1034,8 +1034,16 @@ async fn list_sessions(state: &Arc<AppState>, args: &Value) -> Result<Value, Str
         }
     }
     let total = all.len();
-    let count =
-        |state: sessions::VoiceState| all.iter().filter(|s| s.shown_state() == state).count();
+    let count = |state: sessions::VoiceState| {
+        all.iter()
+            .filter(|s| s.attention().is_none() && s.shown_state() == state)
+            .count()
+    };
+    let counted = |key: &str| {
+        all.iter()
+            .filter(|s| s.attention().is_some_and(|it| it.key() == key))
+            .count()
+    };
     // The ones that wait on the user are never cut off: one that still works stands far down.
     let past_the_bound = all.iter().skip(LIST_MAX).filter(|s| s.waits_on_user());
     let mut result = json!({
@@ -1044,6 +1052,9 @@ async fn list_sessions(state: &Arc<AppState>, args: &Value) -> Result<Value, Str
         "working": count(sessions::VoiceState::Working),
         "waitingOnQuestion": count(sessions::VoiceState::WaitingOnQuestion),
         "waitingOnApproval": count(sessions::VoiceState::WaitingOnApproval),
+        "needsALook": counted("needsALook"),
+        "agentExited": counted("agentExited"),
+        "atUsageLimit": counted("atUsageLimit"),
         "idle": count(sessions::VoiceState::Finished),
         "sleeping": count(sessions::VoiceState::Sleeping),
         "sessions": all.iter().take(LIST_MAX).chain(past_the_bound).map(SessionInfo::to_tool_value).collect::<Vec<_>>(),

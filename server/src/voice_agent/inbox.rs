@@ -47,10 +47,20 @@ pub(super) async fn waiting(
 }
 
 /// `get_pending_prompt`'s answer while the chat shows no prompt: what else waits there, an
-/// approval that can't be read included, or that nothing does.
+/// approval that can't be read included, why it waits without asking anything, or that nothing
+/// does.
 pub(super) fn without_prompt(session: &SessionInfo, forms: bool, for_you: bool) -> Value {
-    let (kind, note) = if session.shown.state == Some(VoiceState::WaitingOnApproval) {
+    let (kind, note) = if let Some(attention) = session.attention() {
+        let kind = match (forms, for_you) {
+            (true, _) => "questionForms",
+            (_, true) => "waitingForYou",
+            _ => attention.key(),
+        };
+        (kind, attention.note())
+    } else if session.shown_state() == VoiceState::WaitingOnApproval {
         ("approval", "An approval waits here that can't be read from this call. Tell the user to answer it in Ghostex.")
+    } else if !forms && session.shown.state == Some(VoiceState::WaitingOnQuestion) {
+        ("question", "A question waits here that can't be read from this call. Tell the user to answer it in Ghostex.")
     } else if forms {
         ("questionForms", "")
     } else if for_you {

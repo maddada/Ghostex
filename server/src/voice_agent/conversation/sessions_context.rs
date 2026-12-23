@@ -56,6 +56,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::super::attention::Attention;
 use super::super::sessions::{ForYou, SessionInfo, SessionsRead, VoiceState};
 use super::{Conversation, Ended};
 
@@ -101,17 +102,21 @@ struct Row {
     project: String,
     agent: String,
     state: VoiceState,
+    attention: Option<Attention>,
     sub_threads: Option<usize>,
     for_you: ForYou,
     question_card: bool,
 }
+
+/// What a session is listed with: its state, why it waits without asking, what waits there.
+type Listed = (VoiceState, Option<Attention>, ForYou);
 
 fn cut(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
 impl Row {
-    fn of(session: &SessionInfo, (state, for_you): (VoiceState, ForYou)) -> Self {
+    fn of(session: &SessionInfo, (state, attention, for_you): Listed) -> Self {
         Self {
             reference: session.reference(),
             project_id: session.project_id.clone(),
@@ -122,6 +127,7 @@ impl Row {
             project: session.project.clone(),
             agent: session.agent.clone(),
             state,
+            attention,
             sub_threads: session.threads,
             for_you,
             question_card: state == VoiceState::Working && session.asks_while_working(),
@@ -174,7 +180,10 @@ impl Row {
 
     /// Its state in words, with how many of each kind wait on the user.
     fn spoken_state(&self) -> String {
-        let mut state = self.state.as_str().to_string();
+        let words = self
+            .attention
+            .map_or(self.state.as_str(), Attention::as_str);
+        let mut state = words.to_string();
         if self.question_card {
             state.push_str(", with a question card open");
         }
@@ -197,7 +206,7 @@ impl Row {
             "title": self.title,
             "project": self.project,
             "agent": self.agent,
-            "state": client_state(self.state),
+            "state": self.client_state(),
             // A call can be about one session of this computer only (`FocusScope::from_sessions`).
             "focusable": self.server_id.is_none(),
         });
@@ -210,18 +219,34 @@ impl Row {
         if let Some(threads) = self.sub_threads {
             value["subThreads"] = json!(threads);
         }
+        if let Some(attention) = self.attention {
+            value["attention"] = json!(attention.key());
+        }
         value
     }
-}
 
-/// The `state` of a `sessions` frame row.
-fn client_state(state: VoiceState) -> &'static str {
-    match state {
-        VoiceState::Working => "working",
-        VoiceState::WaitingOnQuestion => "waitingOnQuestion",
-        VoiceState::WaitingOnApproval => "waitingOnApproval",
-        VoiceState::Finished => "idle",
-        VoiceState::Sleeping => "sleeping",
+    /// The `state` of a `sessions` frame row, one an app of any version knows (it drops a row with
+    /// another): `attention` beside it says what it is. What may wait on the user never reads as
+    /// idle.
+    fn client_state(&self) -> &'static str {
+        match self.attention {
+            Some(Attention::Rang) => return "waitingOnApproval",
+            Some(Attention::AgentExited | Attention::AtUsageLimit) => {
+                return if self.for_you.total() > 0 {
+                    "waitingOnQuestion"
+                } else {
+                    "idle"
+                }
+            }
+            Some(Attention::NeedsALook) | None => {}
+        }
+        match self.state {
+            VoiceState::Working => "working",
+            VoiceState::WaitingOnQuestion => "waitingOnQuestion",
+            VoiceState::WaitingOnApproval => "waitingOnApproval",
+            VoiceState::Finished => "idle",
+            VoiceState::Sleeping => "sleeping",
+        }
     }
 }
 
@@ -259,7 +284,7 @@ pub(super) struct SessionsContext {
     /// Both follow a change of that turn state together once it held for two reads, so a card that
     /// opens as a turn begins is never said of an idle session.
     seen: HashMap<String, VoiceState>,
-    settled: HashMap<String, (VoiceState, ForYou)>,
+    settled: HashMap<String, Listed>,
     /// The settled list, in the watcher's order (waiting first); `None` before the first list.
     rows: Option<Vec<Row>>,
     /// The connected computers the last read could not reach, with why, by name.
@@ -294,7 +319,7 @@ impl SessionsContext {
         {
             let reference = session.reference();
             let previous = self.seen.insert(reference.clone(), session.state);
-            let shown = (session.shown_state(), session.for_you);
+            let shown = (session.shown_state(), session.attention(), session.for_you);
             let settled = match (previous, self.settled.get(&reference)) {
                 // A session seen for the first time is listed as it is.
                 (None, _) | (_, None) => shown,
@@ -605,6 +630,7 @@ fn model_changes(known: &Told, now: &Told) -> Option<Vec<String>> {
                     ));
                 }
                 if before.state != row.state
+                    || before.attention != row.attention
                     || before.for_you != row.for_you
                     || before.question_card != row.question_card
                 {

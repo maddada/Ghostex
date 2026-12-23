@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use super::attention::{self, Attention};
 use super::computers::{self, Computer, Unavailable};
 use crate::coordinators::{
     classify_thread_session, thread_needs_user_approval, thread_prompt, ThreadProgress, ThreadState,
@@ -115,8 +116,10 @@ impl ForYou {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Shown {
     /// The state it is listed in whatever `state` says: an approval waits there, as its red dot
-    /// says, also one only its agent's screen shows.
+    /// says, also one only its agent's screen shows, or its agent rang and said what for.
     pub(super) state: Option<VoiceState>,
+    /// Why it waits without a question or an approval to answer ([`SessionInfo::attention`]).
+    pub(super) attention: Option<Attention>,
     /// Its turn is over, so only what waits on the user ([`ForYou`]) keeps it from being idle.
     pub(super) turn_over: bool,
     /// Its agent's own question card is open while its title still says working.
@@ -170,6 +173,15 @@ impl SessionInfo {
             None if self.for_you.total() > 0 => VoiceState::WaitingOnQuestion,
             None => VoiceState::Finished,
         }
+    }
+
+    /// Why it is listed in words of its own instead of [`SessionInfo::shown_state`]'s. An approval
+    /// or a question that is there to answer goes first, unless its agent exited.
+    pub(super) fn attention(&self) -> Option<Attention> {
+        let asks = self.shown.turn_over && self.shown_state() == VoiceState::WaitingOnQuestion;
+        self.shown.attention.filter(|attention| {
+            *attention == Attention::AgentExited || !(self.shown.state.is_some() || asks)
+        })
     }
 
     /// Whether its own question card is open behind a title that still says working.
@@ -226,7 +238,7 @@ impl SessionInfo {
             "title": self.title,
             "project": self.project,
             "agent": self.agent,
-            "state": self.shown_state().as_str(),
+            "state": self.attention().map_or(self.shown_state().as_str(), Attention::as_str),
         });
         if let Some(computer) = &self.computer {
             value["computer"] = json!(computer.name);
@@ -317,12 +329,21 @@ fn agent_label(agent: &str) -> String {
 /// the runtime.
 pub(super) fn list_sessions(state: &AppState) -> Result<Vec<SessionInfo>, String> {
     let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
-    list_sessions_in(&db, state.metadata.server_id.as_str())
+    let server_id = state.metadata.server_id.as_str();
+    let mut bells = Vec::new();
+    let rows = list_sessions_in(&db, server_id, &mut bells)?;
+    // An approval found on a screen is marked on its session, which is read again for it.
+    if attention::look_at_screens(state, bells) {
+        return list_sessions_in(&db, server_id, &mut Vec::new());
+    }
+    Ok(rows)
 }
 
+/// `bells` takes the sessions only a look at their screen can tell about.
 fn list_sessions_in(
     db: &rusqlite::Connection,
     server_id: &str,
+    bells: &mut Vec<attention::Bell>,
 ) -> Result<Vec<SessionInfo>, String> {
     let repository = DomainRepository::new(db, server_id);
     let projects: Vec<ProjectInfo> = project_rows(&repository)?;
@@ -339,7 +360,11 @@ fn list_sessions_in(
     let now = crate::presentation::now_iso();
     let mut rows: Vec<SessionInfo> = sessions
         .iter()
-        .filter_map(|session| session_info(session, &projects, &now))
+        .filter_map(|session| {
+            let mut row = session_info(session, &projects, &now)?;
+            bells.extend(attention::name_bell(session, &mut row.shown));
+            Some(row)
+        })
         .collect();
     // A coordinator's dot adds its open cards; a v1 coordinator kept as a silenced backup shows no
     // dot at all (`insert_coordinator_presentation_payload` in coordinators/presentation.rs).
@@ -427,6 +452,7 @@ pub(super) fn session_info(
     let shown = Shown {
         state: crate::session_approval::session_awaits_approval(session, now)
             .then_some(VoiceState::WaitingOnApproval),
+        attention: attention::attention(session, thread),
         turn_over: thread == ThreadState::Finished,
         question_card: crate::session_approval::session_awaits_answer(session),
     };
