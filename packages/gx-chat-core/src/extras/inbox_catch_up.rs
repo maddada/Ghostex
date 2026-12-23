@@ -602,9 +602,6 @@ pub fn value(
             shown["preview"] = json!("");
         }
         out["phase"] = json!("ask");
-        if now.statuses_left.is_empty() {
-            out["counts"] = json!(format!("Ping {place} of {}", run.asks.len()));
-        }
         out["ask"] = json!({
             "key": key,
             "title": if approval.is_object() { approval["title"].clone() } else { row["title"].clone() },
