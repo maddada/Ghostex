@@ -158,9 +158,14 @@ pub(super) fn prepare(home: &Path, language: Option<&str>, run: &Run) -> Result<
             }
         }
         if grew.1.elapsed() > STALLED {
-            super::fetch::manifest()?;
-            // Online, and Hex is only slow (checking the file, or loading it): keep waiting.
             grew.1 = Instant::now();
+            // Hex waits for minutes on a connection the network dropped. Asked again, it goes on
+            // from its partial file. A whole file is only being checked or loaded: that waits.
+            if preparing && bytes < size - size / 100 {
+                ask(home, &["model", "cancel"]);
+                asked = false;
+            }
+            super::fetch::manifest()?;
         }
         run.pause(POLL).or_else(|stop| {
             ask(home, &["model", "cancel"]);
