@@ -29,7 +29,7 @@
 #                      last `run` wrote to $SMOKE_ROOT/current)
 #   SMOKE_PROJECT_ID   project for the sessions (default: `ghostex agents whoami --json`)
 #   SMOKE_STATE_DIR    Ghostex state folder for the crash baseline (default
-#                      $GHOSTEX_HOME/state on a test server, else ~/.local/state/ghostex)
+#                      $GHOSTEX_HOME/state, logs in $GHOSTEX_HOME/logs, on a test server, else ~/.local/state/ghostex)
 #   SMOKE_CLAUDE_SETTINGS, SMOKE_CODEX_CONFIG   the defaults files (default
 #                      ~/.claude/settings.json and ~/.codex/config.toml)
 #   SMOKE_REPLY_TIMEOUT  seconds a reply may take (default 120)
@@ -58,6 +58,8 @@ else
   esac
 fi
 LOGS="$STATE_DIR/logs"
+# With GHOSTEX_HOME (a test server) the logs sit beside the state folder, not in it.
+if [ -z "${SMOKE_STATE_DIR:-}" ] && [ -n "${GHOSTEX_HOME:-}" ]; then LOGS="$GHOSTEX_HOME/logs"; fi
 if [[ "$(uname -s)" == Darwin && -z "${SMOKE_STATE_DIR:-}" && -z "${GHOSTEX_HOME:-}" && "${XDG_STATE_HOME:-}" != /* ]]; then
   native_state="$HOME/Library/Application Support/Ghostex/State"
   if [[ ! -e "$STATE_DIR" || "$STATE_DIR" -ef "$native_state" ]]; then
@@ -207,7 +209,7 @@ crash_snapshot() { # crash_snapshot <suffix>: before|now
     echo "absent" > "$W/panic-$sfx.txt"
   fi
   ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i ghostex > "$W/diag-$sfx.txt"
-  ls -la "$LOGS/crash-reports/" 2>&1 | grep -v '^total' > "$W/crashreports-$sfx.txt"
+  ls -lA "$LOGS/crash-reports/" 2>&1 | grep -v '^total' > "$W/crashreports-$sfx.txt"
 }
 check_crash() {
   crash_snapshot now
@@ -617,7 +619,7 @@ cmd_page() {
 </body>
 </html>
 EOF
-  out="$(ghostex show "$page" --no-check --json 2>&1)"
+  out="$(ghostex show "$page" --json 2>&1)"
   printf '%s\n' "$out" > "$W/page.json"
   local id block
   id="$(printf '%s' "$out" | jq -r '.id // empty' 2>/dev/null)"
