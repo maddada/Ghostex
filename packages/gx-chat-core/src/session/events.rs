@@ -595,6 +595,7 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
                     state.session.session_agent_id.clone(),
                     state.session.available_agents.clone(),
                     state.session.switchable_agents.clone(),
+                    state.session.chat_agents.clone(),
                 );
                 apply_draft_agent_carriage(state, &own);
                 moved |= carries_new_agents(&own)
@@ -603,6 +604,7 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
                             state.session.session_agent_id.clone(),
                             state.session.available_agents.clone(),
                             state.session.switchable_agents.clone(),
+                            state.session.chat_agents.clone(),
                         );
             }
             apply_authoritative(state, &own, true, true, context);
@@ -974,11 +976,11 @@ fn apply_read_result(
 /// freshly parsed array.
 fn carries_new_agents(read: &ghostex_gx_protocol::ReadSessionChatResult) -> bool {
     read.available_agents.is_some()
-        || read
-            .switchable_agents
-            .as_ref()
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|rows| !rows.is_empty())
+        || [&read.switchable_agents, &read.chat_agents]
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_array)
+            .any(|rows| !rows.is_empty())
 }
 
 /// The resync read's answer.

@@ -1,0 +1,62 @@
+//! The rows that say what changed: "Switched from Claude to Codex", "Moved from laptop to studio".
+
+use crate::session_chat::{
+    SessionChatBlock, SessionChatMessage, SessionChatRole, SessionChatSource,
+};
+
+/// Every divider's id starts like a fork's (`FORK_BOUNDARY_MESSAGE_ID_PREFIX`), so chats that know
+/// no better (phones back to 11.2.1) draw it as the line they already have. What follows names the
+/// icon: `fork-boundary:switched:<agent logo>:<id>`, `fork-boundary:moved::<id>` (a computer) or
+/// `fork-boundary:moved:folder:<id>` (a project).
+/// SEE-ALSO: packages/gx-chat-core/src/transcript/system_cards.rs (reads it).
+const SWITCHED: &str = "fork-boundary:switched:";
+const MOVED: &str = "fork-boundary:moved:";
+
+pub(crate) fn is_joined_divider(id: &str) -> bool {
+    id.starts_with(SWITCHED) || id.starts_with(MOVED)
+}
+
+pub(crate) fn switched(
+    from: &str,
+    to: &str,
+    icon: &str,
+    back: bool,
+    at: i64,
+) -> SessionChatMessage {
+    let text = if back {
+        format!("Switched back to {to}")
+    } else {
+        format!("Switched from {from} to {to}")
+    };
+    row(format!("{SWITCHED}{icon}:{}", id()), text, at)
+}
+
+pub(crate) fn moved(from: &str, to: &str, folder: bool, at: i64) -> SessionChatMessage {
+    let icon = if folder { "folder" } else { "" };
+    row(
+        format!("{MOVED}{icon}:{}", id()),
+        format!("Moved from {from} to {to}"),
+        at,
+    )
+}
+
+fn id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+fn row(id: String, text: String, at: i64) -> SessionChatMessage {
+    SessionChatMessage {
+        id,
+        role: SessionChatRole::System,
+        blocks: vec![SessionChatBlock::Text { text }],
+        timestamp: Some(at),
+        source: SessionChatSource::Transcript,
+        turn_id: None,
+        byte_offset: Some(0),
+        async_questions: None,
+        queued: false,
+        api_error: None,
+        custom_message: None,
+        compaction: None,
+    }
+}

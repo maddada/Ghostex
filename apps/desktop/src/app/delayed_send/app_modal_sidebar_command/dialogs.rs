@@ -183,9 +183,7 @@ impl GhostexGpuiApp {
             "revealExportedTranscript" => {
                 self.reveal_gpui_exported_transcript(cx);
             }
-            "cancelExportSessionTranscript"
-            | "startExportedTranscriptConversation"
-            | "runExportSessionTranscript" => {
+            "cancelExportSessionTranscript" | "runExportSessionTranscript" => {
                 self.forward_gpui_export_transcript_modal_command_to_sidebar(
                     command_type,
                     command,

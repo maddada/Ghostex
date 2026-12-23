@@ -590,6 +590,7 @@ fn is_known_command(name: &str) -> bool {
         "toggle-agent-prompt-favorite",
         "resolve-agent-prompt-launch",
         "read-session-chat",
+        "switch-chat-agent",
         "switch-draft-agent",
         "move-session-to-project",
         "send-session-chat-key",
@@ -1143,6 +1144,12 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "bring-back-fork" => run_bridge_action(
             "bringBackFork",
             Parser::SessionSelector,
+            fail_on_not_ok,
+            args,
+        ),
+        "switch-chat-agent" => run_bridge_action(
+            "switchChatAgent",
+            Parser::SessionChatDraftAgent,
             fail_on_not_ok,
             args,
         ),

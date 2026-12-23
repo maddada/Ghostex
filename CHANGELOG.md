@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **One chat, whichever agent or computer it's on.** Pick another agent's model and the same chat goes on with it: same row, same title, same place, everything you both said still there. A line shows where it changed, like "Switched from Claude to Codex". Switch back and the first agent picks up its own conversation, with only what it missed. Ghostex asks first only while the agent is working.
+- **Move a chat to another project or computer.** Click the pill above the chat box that names the project, then the project or the computer. The same chat opens there with its history, unsent text, pictures and files. Your code stays where it is, and Ghostex says so when the branches differ. Dragging a chat onto another project moves it too.
+- **Handoff / Export is now just Export,** under More in a chat's menu. It saves the chat to a Markdown file.
 - **Your text is alone on its line in the chat box.** It starts at the left edge even when you type one word, and the model, its effort and the buttons are always the row below. This is the same on the computer, in the browser and on the phone.
 - **The permission mode moved into the model list.** Click the model in the chat box: the Mode row shows the current mode and changes it, also from the keyboard with the arrow keys and Enter. The two small triangles beside the model are gone, and so is the setting Mode in the chat box.
 - **Add to Session Context is now called Reference in Session,** in the Files view's right-click menu and in Files on the phone. It works as before: the file's text goes into the session's message box, or its terminal when it shows one, and nothing is sent until you send it.

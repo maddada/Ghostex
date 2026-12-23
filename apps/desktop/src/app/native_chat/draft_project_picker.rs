@@ -11,8 +11,8 @@
 use super::{appearance::ChatAppearance, option_menu, reply_popover, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use ghostex_gx_core::unified_sidebar::{
-    ProjectPickerRow, UnifiedChoiceWorktree, UnifiedProjectChoice, add_listed_worktrees,
-    project_picker_row_of, project_picker_rows,
+    ProjectPickerRow, UnifiedChoiceMachine, UnifiedChoiceWorktree, UnifiedProjectChoice,
+    add_listed_worktrees, project_picker_row_of, project_picker_rows,
 };
 use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
@@ -635,15 +635,40 @@ impl NativeChatView {
             return app.read(cx).gx_store_no_project_choice(machine_id);
         }
         let choices = app.read(cx).gx_store_project_choices();
+        // A started chat's list also names the computers that don't have the project, dimmed, so
+        // it says why the chat can't go there.
+        let mut elsewhere: Vec<UnifiedChoiceMachine> = Vec::new();
+        for machine in choices.iter().flat_map(|choice| &choice.machines) {
+            if !elsewhere
+                .iter()
+                .any(|known| known.machine_id == machine.machine_id)
+            {
+                elsewhere.push(UnifiedChoiceMachine {
+                    connected: false,
+                    project_id: String::new(),
+                    worktrees: Vec::new(),
+                    ..machine.clone()
+                });
+            }
+        }
         // A worktree project is its repository's row too (CDXC:Worktrees 2026-12-08).
         let mut choice = choices
             .into_iter()
             .find(|choice| choice.holds(machine_id, project_id))?;
+        elsewhere.retain(|machine| {
+            !choice
+                .machines
+                .iter()
+                .any(|has| has.machine_id == machine.machine_id)
+        });
         choice.selected = choice
             .machines
             .iter()
             .position(|machine| machine.machine_id == machine_id)
             .unwrap_or(choice.selected);
+        if self.where_movable() {
+            choice.machines.extend(elsewhere);
+        }
         Some(choice)
     }
 
@@ -748,12 +773,10 @@ impl NativeChatView {
         let appearance = ChatAppearance::current(&self.snapshot);
         let width = match &machines_of {
             Some(choice) => card_width(
-                choice.machines.iter().map(|machine| {
-                    (
-                        machine.label.as_str(),
-                        (!machine.connected).then_some("Not connected"),
-                    )
-                }),
+                choice
+                    .machines
+                    .iter()
+                    .map(|machine| (machine.label.as_str(), machine_note(machine))),
                 true,
                 &appearance,
                 window,
@@ -1023,6 +1046,16 @@ impl NativeChatView {
         if self.pending_target_move_in_flight {
             return;
         }
+        // A started chat goes to a project on the computer it is on, when the project is there.
+        let chip = if self.where_movable() && !picked_machine {
+            let (current_machine_id, _) = self.effective_draft_target();
+            row.machines
+                .iter()
+                .position(|machine| machine.machine_id == current_machine_id)
+                .unwrap_or(chip)
+        } else {
+            chip
+        };
         let Some(machine) = row.machines.get(chip) else {
             return;
         };
@@ -1052,6 +1085,10 @@ impl NativeChatView {
             }
             return;
         }
+        if self.where_movable() {
+            self.move_started_chat(row, machine, &machine.project_id, cx);
+            return;
+        }
         let is_main_hub = row.repo_key == "no-project"
             || self
                 .config
@@ -1072,6 +1109,43 @@ impl NativeChatView {
             },
             cx,
         );
+    }
+
+    /// Whether the chat has started and its where pill's lists move it (`wherePill.movable`).
+    fn where_movable(&self) -> bool {
+        self.where_pill()
+            .is_some_and(|pill| pill["movable"] == true)
+    }
+
+    /// A started chat goes to a project, there or on another computer. The core asks what has to
+    /// be asked first (gx-chat-core extras/chat_move.rs).
+    fn move_started_chat(
+        &mut self,
+        row: &UnifiedProjectChoice,
+        machine: &UnifiedChoiceMachine,
+        project_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if project_id.is_empty() {
+            return;
+        }
+        let current = self.effective_draft_target().0.to_string();
+        let from = self
+            .where_pill()
+            .and_then(|pill| pill["machine"]["name"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let command = serde_json::json!({
+            "type": "wherePill",
+            "do": "move",
+            "machineId": machine.machine_id,
+            "projectId": project_id,
+            "project": row.label,
+            "computer": machine.label,
+            "fromComputer": from,
+            "sameComputer": machine.machine_id == current,
+        });
+        self.close_pill_menu(cx);
+        self.invoke(command, cx);
     }
 
     /// A worktree row: the chat moves to the worktree's own project, or, for a worktree that is
@@ -1103,6 +1177,10 @@ impl NativeChatView {
         if machine.machine_id == current_machine_id && worktree.project_id == current_project_id {
             return;
         }
+        if self.where_movable() {
+            self.move_started_chat(row, machine, &worktree.project_id, cx);
+            return;
+        }
         self.set_pending_draft_target(
             super::state::PendingDraftTarget {
                 repo_key: row.repo_key.clone(),
@@ -1113,6 +1191,15 @@ impl NativeChatView {
             },
             cx,
         );
+    }
+}
+
+/// Why a computer of the list can't be picked.
+fn machine_note(machine: &UnifiedChoiceMachine) -> Option<&'static str> {
+    if machine.project_id.is_empty() {
+        Some("Project isn't there")
+    } else {
+        (!machine.connected).then_some("Not connected")
     }
 }
 
@@ -1398,13 +1485,13 @@ impl ProjectPickerCard {
                             .whitespace_nowrap()
                             .child(machine.label.clone()),
                     )
-                    .when(!machine.connected, |row| {
+                    .when_some(machine_note(machine), |row, note| {
                         row.child(
                             div()
                                 .flex_shrink_0()
                                 .text_size(px(11.5 * s))
                                 .text_color(p.muted)
-                                .child("Not connected"),
+                                .child(note),
                         )
                     })
                     .when(index == choice.selected, |row| {

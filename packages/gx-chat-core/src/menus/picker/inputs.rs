@@ -258,6 +258,10 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
         disabled: !options.can_pick_model,
         session_key: options.session_key.clone(),
         draft,
+        keeps_agent: agent_tabs.is_empty()
+            && !crate::extras::coordinator_threads::is_chief(
+                state.session.coordinator_threads.as_deref(),
+            ),
         coordinator: crate::menus::options::is_orchestrator(state),
         picks_session_only: state.core.model_picks_session_only,
         raw: Value::Object(raw),
@@ -273,6 +277,7 @@ fn draft_context_without_models(
     state: &ChatState,
     agent_tabs: Vec<crate::menus::picker::agent_tabs::ModelMenuAgentTab>,
 ) -> ModelMenuContext {
+    let draft = state.session.available_agents.is_some();
     let draft_agent_id = state.session.session_agent_id.clone();
     let model_label = agent_tabs
         .iter()
@@ -280,7 +285,7 @@ fn draft_context_without_models(
         .map(|agent| agent.name.clone());
     ModelMenuContext {
         model_label: model_label.clone(),
-        draft: true,
+        draft,
         raw: json!({
             "provider": Value::Null,
             "modelLabel": model_label,
@@ -288,7 +293,7 @@ fn draft_context_without_models(
             "state": {},
             "selectionError": Value::Null,
             "disabled": false,
-            "draft": true,
+            "draft": draft,
             "nonCliMode": state.session.non_cli_mode,
         }),
         agent_tabs,

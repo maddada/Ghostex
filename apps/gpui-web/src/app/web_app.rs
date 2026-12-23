@@ -109,7 +109,7 @@ pub(crate) struct GhostexGpuiApp {
     /// The side chat drawn beside the chat (`web_host/side_chat.rs`), opened by `openSideChat`.
     pub(crate) side_chat_open: Option<ghostex_gx_core::SessionKey>,
     pub(crate) changes_width: f32,
-    /// Handoff / Export's Reveal path; an export never lands on a page's disk, so it stays empty.
+    /// Export's Reveal path; an export never lands on a page's disk, so it stays empty.
     pub(crate) pending_export_transcript_reveal_path: Option<String>,
     /// The agents a worktree or New Thread dialog offers (the HUD's `agents`).
     pub(crate) new_thread_picker_agents: Option<Vec<Value>>,

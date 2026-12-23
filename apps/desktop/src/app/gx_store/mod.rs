@@ -60,6 +60,7 @@ mod attention;
 mod autopilot;
 mod burst;
 mod capture_targets;
+mod chat_move;
 mod client_document;
 pub(crate) mod client_presence;
 mod client_storage_init;

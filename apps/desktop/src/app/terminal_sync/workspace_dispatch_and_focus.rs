@@ -216,7 +216,7 @@ impl GhostexGpuiApp {
     }
 
     /// CDXC:RemoteMachines 2026-10-25 WHY:
-    /// The chat's "…" menu and the terminal bar only looked a session up among this computer's tabs, so on a remote session Handoff / Export, Fork, Full Reload and Note did nothing while the sidebar row's menu worked. A remote session's action is the sidebar row's own command, sent through the sidebar's dispatch, so both menus run one path (the machine's tunnel, gx_store/sidebar_remote.rs; the export dialog, gx_store/git/export_transcript.rs).
+    /// The chat's "…" menu and the terminal bar only looked a session up among this computer's tabs, so on a remote session Export, Fork, Full Reload and Note did nothing while the sidebar row's menu worked. A remote session's action is the sidebar row's own command, sent through the sidebar's dispatch, so both menus run one path (the machine's tunnel, gx_store/sidebar_remote.rs; the export dialog, gx_store/git/export_transcript.rs).
     fn dispatch_gpui_remote_session_runtime_action(
         &mut self,
         action: &str,
@@ -293,39 +293,6 @@ impl GhostexGpuiApp {
         )
     }
 
-    /// The chat model picker chose another agent's model. It takes the Handoff / Export route, carrying the target so the dialog opens with that agent selected.
-    /// SEE-ALSO: apps/desktop/src/app/gx_store/git/export_transcript.rs (`git_export_session_transcript`).
-    pub(crate) fn dispatch_gpui_workspace_terminal_handoff_to_model(
-        &mut self,
-        shell_session_id: TerminalSessionId,
-        provider: &str,
-        model: &str,
-        effort: &str,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        // The picked model must name a model family and a model (`normalizeGpuiWorkspaceTerminalRuntimeAction`).
-        let provider_known = matches!(
-            provider,
-            "claude" | "codex" | "cursor" | "grok" | "antigravity" | "opencode"
-        );
-        if !provider_known || model.trim().is_empty() {
-            return false;
-        }
-        let Some(session) = self.workspace_terminal_session_key(shell_session_id) else {
-            return false;
-        };
-        self.git_export_session_transcript(
-            &session.to_sidebar_session_id(),
-            Some(crate::app::gx_store::git::HandoffTarget {
-                provider: provider.to_string(),
-                model: model.trim().to_string(),
-                effort: (!effort.trim().is_empty()).then(|| effort.to_string()),
-            }),
-            cx,
-        );
-        true
-    }
-
     fn dispatch_gpui_workspace_session_key_runtime_action_with_agent(
         &mut self,
         action: &str,
@@ -340,14 +307,14 @@ impl GhostexGpuiApp {
         {
             return performed;
         }
-        // Handoff / Export opens its dialog in Rust (gx_store/git/export_transcript.rs). Nothing
+        // Export opens its dialog in Rust (gx_store/git/export_transcript.rs). Nothing
         // else reaches the old runtime from here any more.
         if action != "exportTranscript" {
             return false;
         }
         let session =
             ghostex_gx_core::SessionKey::local(key.project_id.as_str(), key.session_id.as_str());
-        self.git_export_session_transcript(&session.to_sidebar_session_id(), None, cx);
+        self.git_export_session_transcript(&session.to_sidebar_session_id(), cx);
         true
     }
 

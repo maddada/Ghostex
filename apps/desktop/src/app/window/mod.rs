@@ -67,7 +67,6 @@ pub(crate) mod rename_worktree_modal;
 pub(crate) mod resources_style;
 pub(crate) mod round_close_button;
 pub(crate) mod security_upgrade_modal;
-pub(crate) mod session_handoff_modal;
 pub(crate) mod session_links_card;
 pub(crate) mod session_note_modal;
 pub(crate) mod settings_modal;
@@ -128,7 +127,6 @@ pub(crate) use remote_gxserver_install_modal::*;
 pub(crate) use rename_session_modal::*;
 pub(crate) use rename_worktree_modal::*;
 pub(crate) use security_upgrade_modal::*;
-pub(crate) use session_handoff_modal::*;
 pub(crate) use session_note_modal::*;
 #[cfg(not(ghostex_web))]
 pub(crate) use space_editor_modal::*;

@@ -146,13 +146,12 @@ impl GhostexGpuiApp {
                     .and_then(|hud| hud.agents.as_array().cloned())
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, _cx| {
                 this.new_thread_picker_agents_refresh_in_flight = false;
                 let Some(agents) = agents else {
                     return;
                 };
                 this.new_thread_picker_agents = Some(agents);
-                this.push_gpui_export_transcript_modal_agents(cx);
             });
         })
         .detach();

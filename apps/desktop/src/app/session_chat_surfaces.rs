@@ -763,7 +763,7 @@ impl GhostexGpuiApp {
         if focus {
             self.request_keyboard_handoff_for_session(session_id);
         }
-        // A staged first-input draft (Handoff / Export's transcript mention)
+        // A staged first-input draft (a continued chat's transcript mention)
         // belongs in the chat composer the user is about to see, not in the
         // terminal this launch parks. See `request_session_chat_launch_draft`.
         self.request_session_chat_launch_draft(session_id, cx);

@@ -1,0 +1,766 @@
+//! A chat goes to another computer, as the same chat. The computers never talk to each other: the
+//! app that is connected to both carries it, in three steps.
+//!
+//! 1. `/api/packChatMove { projectId, sessionId, fromName, toName, stopWorking? }`, where the chat
+//!    is: the agent stops, and the answer is everything the chat is made of (`pack`). Until the
+//!    next step the chat takes no messages here.
+//! 2. `/api/unpackChatMove { projectId, pack }`, where it goes: makes the chat in that project,
+//!    with its whole history above the line, and answers its ids. The same pack twice makes one.
+//! 3. `/api/finishChatMove { projectId, sessionId, moveId, to }`, where it was: the row closes and
+//!    leaves every list. `/api/cancelChatMove` instead when step 2 failed: the chat goes on here.
+//!
+//! CDXC:SessionChat 2026-12-23 DECISION:
+//! User (Q2395 `move the row`): "keep in mind the default is merging the same project on different
+//! computers into 1 thing in the sidebar so row wouldn't move for most peeps". The chat leaves the
+//! old computer's list and has its row on the new one, with its title, pin, tag, place, draft,
+//! queue and links. Supersedes the kept copy (2026-10-25, Q548) and the transcript-only handoff
+//! (Q546). The code and changes that were not pushed stay.
+//!
+//! CDXC:SessionChat 2026-12-23 WHY:
+//! The history goes along as Ghostex's saved rows, not as the agent's own transcript: an agent's
+//! file names folders, ids and logins of the old computer. So the agent starts a new conversation
+//! there and reads the chat from the handover. The old computer keeps its files and the closed row
+//! (`movedTo`), so nothing is lost when the new one is.
+
+use std::collections::HashMap;
+use std::io::{Read as _, Write as _};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use super::leave::{self, Change};
+use super::record::{JoinedChat, LeadIn};
+use super::switch::{self, blocking, open, refuse};
+use super::{history, lead_in, place};
+use crate::agents::object_field;
+use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
+use crate::protocol::rpc_success;
+use crate::server::{
+    domain_error_response, internal_rpc, read_runtime_text, read_session_text, routed_json,
+    AppState, RoutedResponse,
+};
+use crate::session_chat::{SessionChatBlock, SessionChatMessage};
+
+/// `runtimeSettings` of a chat that went to another computer: `{ moveId, serverId, projectId,
+/// sessionId, computer, movedAt }`.
+pub(crate) const MOVED_TO_KEY: &str = "movedTo";
+/// `runtimeSettings` of a chat that came from one: `{ moveId, computer }`.
+const MOVED_IN_KEY: &str = "movedIn";
+const PACK_VERSION: u64 = 1;
+pub(crate) const UNPACK_ENDPOINT: &str = "/api/unpackChatMove";
+/// The most a pack may be as JSON: 32 MiB of carried files as base64, and the zipped history.
+pub(crate) const PACK_MAX_BYTES: usize = 96 * 1024 * 1024;
+/// The most text a pack's history may unzip to.
+const HISTORY_MAX_BYTES: u64 = 1024 * 1024 * 1024;
+/// How long a packed chat waits for the app to finish or cancel before it goes on here.
+const HOLD: Duration = Duration::from_secs(5 * 60);
+/// Runtime settings about the chat that mean the same on every computer.
+const CARRIED_RUNTIME_KEYS: [&str; 6] = [
+    "titleSource",
+    "restoreTitleSource",
+    "sessionLinks",
+    "firstUserMessage",
+    "autoTitleFromFirstPrompt",
+    "markedHandovers",
+];
+/// The row's own columns that go along.
+const CARRIED_COLUMNS: [&str; 5] = [
+    "isPinned",
+    "isParked",
+    "isFavorite",
+    "sessionTag",
+    "sidebarOrder",
+];
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Pack {
+    version: u64,
+    move_id: String,
+    /// The chat's ref on the computer it leaves, and the ones it had before.
+    refs: Vec<String>,
+    from_name: String,
+    to_name: String,
+    agent_id: String,
+    agent_family: String,
+    agent_name: String,
+    model: Option<String>,
+    effort: Option<String>,
+    title: String,
+    row: Map<String, Value>,
+    runtime_settings: Map<String, Value>,
+    draft: Option<String>,
+    queue: Vec<QueuedMessage>,
+    /// The saved rows, line included: gzip, then base64.
+    history: String,
+    since: i64,
+    divider: String,
+    files: Vec<PackedFile>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct QueuedMessage {
+    text: String,
+    images: Vec<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct PackedFile {
+    /// Where the rows say it is.
+    path: String,
+    base64_data: String,
+}
+
+fn internal(error: impl std::fmt::Display) -> DomainStateError {
+    DomainStateError::corrupt_state(format!("This chat could not be moved: {error}"))
+}
+
+fn required(params: &Map<String, Value>, key: &str) -> Result<String, DomainStateError> {
+    place::text_of(params, key)
+        .ok_or_else(|| DomainStateError::bad_request(format!("Moving a chat needs {key}.")))
+}
+
+pub(crate) fn is_endpoint(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/packChatMove" | "/api/unpackChatMove" | "/api/finishChatMove" | "/api/cancelChatMove"
+    )
+}
+
+pub(crate) async fn handle(
+    state: Arc<AppState>,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+) -> RoutedResponse {
+    let params = match read_domain_rpc_params(body) {
+        Ok(params) => params,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
+    let path = endpoint_path.clone();
+    // Its own task, so an app that goes away half way never leaves a step half done.
+    let done = tokio::spawn(async move {
+        match path.as_str() {
+            "/api/packChatMove" => pack(&state, params).await,
+            "/api/unpackChatMove" => unpack(&state, params).await,
+            "/api/finishChatMove" => finish(&state, params).await,
+            _ => cancel(&state, params).await,
+        }
+    })
+    .await
+    .unwrap_or_else(|error| Err(internal(error)));
+    match done {
+        Ok(result) => routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, result),
+        ),
+        Err(error) => domain_error_response(endpoint_path, request_id, error),
+    }
+}
+
+/// A packed chat: its sends wait and its agent stays stopped until the move ends.
+struct Held {
+    move_id: String,
+    was_running: bool,
+    _sends_wait: tokio::sync::OwnedMutexGuard<()>,
+    _guard: crate::agents::DraftAgentSwitch,
+}
+
+type Key = (String, String);
+
+fn held() -> &'static Mutex<HashMap<Key, Held>> {
+    static HELD: OnceLock<Mutex<HashMap<Key, Held>>> = OnceLock::new();
+    HELD.get_or_init(Default::default)
+}
+
+fn release(key: &Key, move_id: &str) -> Option<Held> {
+    let mut held = held().lock().unwrap_or_else(|error| error.into_inner());
+    if held.get(key).is_none_or(|held| held.move_id != move_id) {
+        return None;
+    }
+    held.remove(key)
+}
+
+/// Lets the chat go on here, running again when it was running.
+async fn give_back(state: &Arc<AppState>, key: &Key, was_running: bool) {
+    if was_running {
+        let _ = switch::lifecycle(state, "/api/wakeSession", &key.0, &key.1).await;
+    }
+    crate::session_chat_queue_runtime::kick_session_chat_queue();
+}
+
+async fn pack(
+    state: &Arc<AppState>,
+    params: Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let key = (
+        required(&params, "projectId")?,
+        required(&params, "sessionId")?,
+    );
+    let sends_wait = crate::acp::channel::session_switch_lock(&key.0, &key.1)
+        .lock_owned()
+        .await;
+    let guard = crate::agents::DraftAgentSwitch::begin(&key.0, &key.1)?;
+    let (worker, wanted) = (state.clone(), key.clone());
+    let session = blocking(move || {
+        let db = open(&worker)?;
+        let session = DomainRepository::new(&db, &worker.metadata.server_id)
+            .get_session(&wanted.0, &wanted.1)?
+            .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))?;
+        match switch::kept_apart(&db, &session) {
+            Some(reason) => Err(refuse(reason)),
+            None => Ok(session),
+        }
+    })
+    .await?;
+    if switch::is_working(&session).await {
+        if params.get("stopWorking").and_then(Value::as_bool) != Some(true) {
+            return Err(DomainStateError {
+                code: switch::AGENT_WORKING,
+                message: "The agent is still working.".to_string(),
+            });
+        }
+        switch::stop_turn(state, &key.0, &key.1).await;
+    }
+    let was_running = crate::presentation::effective_lifecycle_state(&session) == "running";
+    if was_running {
+        switch::lifecycle(state, "/api/sleepSession", &key.0, &key.1)
+            .await
+            .map_err(|error| refuse(format!("The agent could not be stopped: {error}")))?;
+    }
+    let (worker, wanted) = (state.clone(), key.clone());
+    let packed = blocking(move || make_pack(&worker, &wanted, &params)).await;
+    let (move_id, pack) = match packed {
+        Ok(packed) => packed,
+        Err(error) => {
+            drop((guard, sends_wait));
+            give_back(state, &key, was_running).await;
+            return Err(error);
+        }
+    };
+    held()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(
+            key.clone(),
+            Held {
+                move_id: move_id.clone(),
+                was_running,
+                _sends_wait: sends_wait,
+                _guard: guard,
+            },
+        );
+    let (worker, wanted, id) = (state.clone(), key, move_id.clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(HOLD).await;
+        if let Some(held) = release(&wanted, &id) {
+            let was_running = held.was_running;
+            drop(held);
+            give_back(&worker, &wanted, was_running).await;
+        }
+    });
+    Ok(json!({ "moveId": move_id, "pack": pack }))
+}
+
+fn make_pack(
+    state: &AppState,
+    key: &Key,
+    params: &Map<String, Value>,
+) -> Result<(String, Value), DomainStateError> {
+    let (from_name, to_name) = (required(params, "fromName")?, required(params, "toName")?);
+    let db = open(state)?;
+    let repository = DomainRepository::new(&db, &state.metadata.server_id);
+    let project = repository
+        .get_project(&key.0)?
+        .ok_or_else(|| DomainStateError::not_found("That chat's project no longer exists."))?;
+    let session = repository
+        .get_session(&key.0, &key.1)?
+        .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))?;
+    let agent_id = read_session_text(&session, "agentId")
+        .or_else(|| read_runtime_text(&session, "launchAgentId"))
+        .ok_or_else(|| refuse("This chat has no agent yet."))?;
+    if super::current_transcript(&session).is_none() && JoinedChat::of_session(&session).is_none() {
+        return Err(refuse("Nothing was said in this chat yet."));
+    }
+    let joined = leave::save(
+        state,
+        &session,
+        &agent_id,
+        Change::Place {
+            from: &from_name,
+            to: &to_name,
+            folder: false,
+        },
+    )?;
+    let mut rows = history::read_all(&PathBuf::from(&joined.history), joined.history_bytes)
+        .map_err(internal)?;
+    let queue = crate::session_chat_queue::read_snapshot(&db, &key.0, &key.1)?;
+    let mut queued: Vec<QueuedMessage> = queue
+        .queue
+        .iter()
+        .map(|prompt| QueuedMessage {
+            text: lead_in::without_lead_in(&prompt.text).unwrap_or_else(|| prompt.text.clone()),
+            images: prompt.image_paths.clone(),
+        })
+        .collect();
+    let mut draft =
+        crate::session_chat_queue::read_session_chat_draft_content(&db, &key.0, &key.1)?;
+    let files = {
+        let mut texts: Vec<&mut String> = Vec::new();
+        for row in &mut rows {
+            collect_texts(row, &mut texts);
+        }
+        for message in &mut queued {
+            texts.push(&mut message.text);
+            texts.extend(message.images.iter_mut());
+        }
+        texts.extend(draft.as_mut());
+        let folder = history::folder(&state.paths.app_data_dir, &key.0, &key.1).join("files");
+        let project_path = read_session_text(&project, "path").map(PathBuf::from);
+        crate::session_transcript_export::carry_files_of_texts(
+            texts,
+            &state.paths.app_data_dir,
+            project_path.as_deref(),
+            &super::current_transcript(&session)
+                .map(|(_, path)| path)
+                .unwrap_or_else(|| PathBuf::from(&joined.history)),
+            &folder,
+        )
+    };
+    let mut lines = Vec::new();
+    for row in &rows {
+        serde_json::to_writer(&mut lines, row).map_err(internal)?;
+        lines.push(b'\n');
+    }
+    let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    zip.write_all(&lines).map_err(internal)?;
+    let runtime = object_field(&session, "runtimeSettings");
+    let mut refs = vec![format!("{}:{}:{}", state.metadata.server_id, key.0, key.1)];
+    refs.extend(
+        runtime
+            .get(crate::no_project::moved_refs::MOVED_FROM_REFS_KEY)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string),
+    );
+    let (model, effort) = place::model_of(&db, &project, &session)?;
+    let move_id = uuid::Uuid::new_v4().simple().to_string();
+    let pack = Pack {
+        version: PACK_VERSION,
+        move_id: move_id.clone(),
+        refs,
+        from_name,
+        to_name,
+        agent_name: switch::agent_name(&project, &agent_id),
+        agent_family: crate::agents::session_agent_family_id(&project, &session)
+            .unwrap_or_else(|| agent_id.clone()),
+        agent_id,
+        model,
+        effort,
+        title: read_session_text(&session, "title").unwrap_or_default(),
+        row: CARRIED_COLUMNS
+            .iter()
+            .filter_map(|column| Some((column.to_string(), session.get(*column)?.clone())))
+            .filter(|(_, value)| !value.is_null())
+            .collect(),
+        runtime_settings: runtime
+            .into_iter()
+            .filter(|(key, _)| CARRIED_RUNTIME_KEYS.contains(&key.as_str()))
+            .collect(),
+        draft,
+        queue: queued,
+        history: BASE64.encode(zip.finish().map_err(internal)?),
+        since: joined.since,
+        divider: joined.divider,
+        files: files
+            .into_iter()
+            .filter_map(|path| {
+                Some(PackedFile {
+                    base64_data: BASE64.encode(std::fs::read(&path).ok()?),
+                    path: path.to_string_lossy().into_owned(),
+                })
+            })
+            .collect(),
+    };
+    let bytes = pack.history.len()
+        + pack
+            .files
+            .iter()
+            .map(|file| file.base64_data.len())
+            .sum::<usize>()
+        + pack
+            .queue
+            .iter()
+            .map(|message| message.text.len())
+            .sum::<usize>()
+        + pack.draft.as_ref().map_or(0, String::len);
+    if bytes > PACK_MAX_BYTES - 1024 * 1024 {
+        return Err(refuse("This chat is too big to move to another computer."));
+    }
+    serde_json::to_value(pack)
+        .map(|pack| (move_id, pack))
+        .map_err(internal)
+}
+
+/// The texts of a row a file can be named in: what was said, and its pictures.
+fn collect_texts<'a>(row: &'a mut SessionChatMessage, texts: &mut Vec<&'a mut String>) {
+    for block in &mut row.blocks {
+        match block {
+            SessionChatBlock::Text { text } => texts.push(text),
+            SessionChatBlock::ImageRef {
+                path: Some(path), ..
+            } => texts.push(path),
+            _ => {}
+        }
+    }
+}
+
+async fn unpack(
+    state: &Arc<AppState>,
+    params: Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let project_id = required(&params, "projectId")?;
+    let pack: Pack = params
+        .get("pack")
+        .cloned()
+        .and_then(|pack| serde_json::from_value(pack).ok())
+        .filter(|pack: &Pack| !pack.move_id.is_empty() && !pack.history.is_empty())
+        .ok_or_else(|| DomainStateError::bad_request("Moving a chat needs its pack."))?;
+    if pack.version != PACK_VERSION {
+        return Err(refuse(format!(
+            "Update Ghostex on {} first.",
+            if pack.to_name.is_empty() {
+                "this computer"
+            } else {
+                &pack.to_name
+            }
+        )));
+    }
+    let worker = state.clone();
+    let (pack, project_id, made) = blocking(move || {
+        let db = open(&worker)?;
+        let repository = DomainRepository::new(&db, &worker.metadata.server_id);
+        let made = repository
+            .list_sessions(Some(&project_id))?
+            .into_iter()
+            .find(|session| {
+                session
+                    .pointer(&format!("/runtimeSettings/{MOVED_IN_KEY}/moveId"))
+                    .and_then(Value::as_str)
+                    == Some(pack.move_id.as_str())
+            });
+        Ok((pack, project_id, made))
+    })
+    .await?;
+    let answer = |session_id: &str| {
+        json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+            "serverId": state.metadata.server_id,
+        })
+    };
+    if let Some(session_id) = made.and_then(|row| read_session_text(&row, "sessionId")) {
+        return Ok(answer(&session_id));
+    }
+
+    let mut runtime = pack.runtime_settings.clone();
+    runtime.retain(|key, _| CARRIED_RUNTIME_KEYS.contains(&key.as_str()));
+    runtime.insert(
+        MOVED_IN_KEY.into(),
+        json!({ "moveId": pack.move_id, "computer": pack.from_name }),
+    );
+    runtime.insert(
+        crate::no_project::moved_refs::MOVED_FROM_REFS_KEY.into(),
+        json!(pack.refs),
+    );
+    let created = create(state, &project_id, &pack, runtime).await?;
+    let session = created.get("session").cloned().unwrap_or(created);
+    let session_id = read_session_text(&session, "sessionId")
+        .ok_or_else(|| internal("the new row has no id"))?;
+    let (worker, project, id) = (state.clone(), project_id.clone(), session_id.clone());
+    let filled = blocking(move || fill(&worker, &project, &id, pack)).await;
+    let (draft, queue) = match filled {
+        Ok(filled) => filled,
+        Err(error) => {
+            // Half a chat is worse than none: the whole one is still where it was.
+            let _ = switch::lifecycle(state, "/api/removeSession", &project_id, &session_id).await;
+            return Err(error);
+        }
+    };
+    if let Some(draft) = draft {
+        let _ = internal_rpc(
+            state,
+            "/api/setSessionChatDraft",
+            json!({
+                "projectId": project_id,
+                "sessionId": session_id,
+                "content": draft,
+                "clientId": "chat-move",
+            }),
+        )
+        .await;
+    }
+    for message in queue {
+        let _ = internal_rpc(
+            state,
+            "/api/queueSessionChatPrompt",
+            json!({
+                "projectId": project_id,
+                "sessionId": session_id,
+                "text": message.text,
+                "imagePaths": message.images,
+            }),
+        )
+        .await;
+    }
+    Ok(answer(&session_id))
+}
+
+/// Makes the row with the chat's own agent, on its model when this computer has it. A custom agent
+/// this computer does not know becomes the agent it is based on.
+async fn create(
+    state: &Arc<AppState>,
+    project_id: &str,
+    pack: &Pack,
+    runtime: Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let mut last_error = String::new();
+    let mut agents = vec![pack.agent_id.as_str()];
+    if !pack.agent_family.eq_ignore_ascii_case(&pack.agent_id) {
+        agents.push(&pack.agent_family);
+    }
+    for agent in agents {
+        for model in [pack.model.as_deref(), None] {
+            let mut params = json!({
+                "projectId": project_id,
+                "agentId": agent,
+                "title": pack.title,
+                "draft": false,
+                "requireLaunchCommand": true,
+                "runtimeSettings": runtime,
+            });
+            if let Some(model) = model {
+                params["agentModel"] = json!(model);
+                if let Some(effort) = pack.effort.as_deref() {
+                    params["agentEffort"] = json!(effort);
+                }
+            }
+            match internal_rpc(state, "/api/createAgentSession", params).await {
+                Ok(created) => return Ok(created),
+                Err(error) => last_error = error,
+            }
+        }
+    }
+    let _ = state.logger.log(crate::logging::GxserverLogInput {
+        level: crate::logging::LogLevel::Warn,
+        event: "chatMoveCreateFailed".to_string(),
+        server_id: Some(state.metadata.server_id.clone()),
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: Some(last_error),
+        details: Some(json!({ "agent": pack.agent_id })),
+    });
+    Err(refuse(format!(
+        "{} could not start on {}. Check that it is installed there.",
+        pack.agent_name, pack.to_name
+    )))
+}
+
+/// Puts the chat's history, files and settings onto its new row, and answers what is still to be
+/// sent through the chat box: its draft and its queue.
+fn fill(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    pack: Pack,
+) -> Result<(Option<String>, Vec<QueuedMessage>), DomainStateError> {
+    let db = open(state)?;
+    let repository = DomainRepository::new(&db, &state.metadata.server_id);
+    let folder = history::folder(&state.paths.app_data_dir, project_id, session_id);
+    let files = folder.join("files");
+    let mut copies: Vec<(String, String)> = Vec::new();
+    for file in &pack.files {
+        let Ok(bytes) = BASE64.decode(&file.base64_data) else {
+            continue;
+        };
+        let name = file
+            .path
+            .rsplit(['/', '\\'])
+            .next()
+            .map(|name| {
+                name.replace(
+                    |character: char| {
+                        !(character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-'))
+                    },
+                    "-",
+                )
+            })
+            .map(|name| name.trim_start_matches('.').to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "file".to_string());
+        let path = files.join(name);
+        std::fs::create_dir_all(&files).map_err(internal)?;
+        std::fs::write(&path, bytes).map_err(internal)?;
+        copies.push((file.path.clone(), path.to_string_lossy().into_owned()));
+    }
+    // Longest first, so a path that begins another one never rewrites part of it.
+    copies.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
+    let here = |text: &mut String| {
+        for (there, copy) in &copies {
+            if text.contains(there.as_str()) {
+                *text = text.replace(there.as_str(), copy);
+            }
+        }
+    };
+    let mut lines = String::new();
+    flate2::read::GzDecoder::new(BASE64.decode(&pack.history).map_err(internal)?.as_slice())
+        .take(HISTORY_MAX_BYTES)
+        .read_to_string(&mut lines)
+        .map_err(internal)?;
+    let mut rows = lines
+        .lines()
+        .map(serde_json::from_str::<SessionChatMessage>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    for row in &mut rows {
+        let mut texts = Vec::new();
+        collect_texts(row, &mut texts);
+        texts.into_iter().for_each(here);
+    }
+    let written = history::append(&folder, None, &rows).map_err(internal)?;
+    let session = repository
+        .get_session(project_id, session_id)?
+        .ok_or_else(|| internal("the new row is gone"))?;
+    let mut joined = JoinedChat {
+        history: written.path.to_string_lossy().into_owned(),
+        history_bytes: written.bytes,
+        last_agent_id: pack.agent_id.clone(),
+        divider: pack.divider.clone(),
+        since: pack.since,
+        ..JoinedChat::default()
+    };
+    let project_path = read_session_text(&session, "cwd").map(PathBuf::from);
+    let handover =
+        leave::write_handover(state, &session, &mut joined, project_path.as_deref(), None)?;
+    joined.lead_in = handover.map(|handover| LeadIn {
+        text: lead_in::for_moved_chat(
+            &pack.title,
+            &format!("the computer {}", pack.from_name),
+            &handover.recent,
+            handover.whole.as_deref(),
+        ),
+        sent_at: None,
+    });
+    let mut runtime = object_field(&session, "runtimeSettings");
+    joined.write_to(&mut runtime);
+    let mut update = Map::new();
+    for column in CARRIED_COLUMNS {
+        if let Some(value) = pack.row.get(column) {
+            update.insert(column.to_string(), value.clone());
+        }
+    }
+    update.insert("projectId".into(), json!(project_id));
+    update.insert("sessionId".into(), json!(session_id));
+    update.insert("runtimeSettings".into(), Value::Object(runtime));
+    repository.update_session(&update)?;
+    crate::server::schedule_presentation_session_delta(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+    )?;
+    let mut draft = pack.draft;
+    if let Some(draft) = draft.as_mut() {
+        here(draft);
+    }
+    let mut queue = pack.queue;
+    for message in &mut queue {
+        here(&mut message.text);
+        message.images.iter_mut().for_each(here);
+    }
+    Ok((draft, queue))
+}
+
+async fn finish(
+    state: &Arc<AppState>,
+    params: Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let key = (
+        required(&params, "projectId")?,
+        required(&params, "sessionId")?,
+    );
+    let move_id = required(&params, "moveId")?;
+    let to = params
+        .get("to")
+        .and_then(Value::as_object)
+        .cloned()
+        .ok_or_else(|| DomainStateError::bad_request("Moving a chat needs to."))?;
+    // Still held or not: the chat is on the other computer now, so it closes here either way.
+    let held = release(&key, &move_id);
+    let (worker, wanted) = (state.clone(), key.clone());
+    blocking(move || {
+        let db = open(&worker)?;
+        let repository = DomainRepository::new(&db, &worker.metadata.server_id);
+        let session = repository
+            .get_session(&wanted.0, &wanted.1)?
+            .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))?;
+        let mut moved_to = Map::new();
+        for field in ["serverId", "projectId", "sessionId", "computer"] {
+            moved_to.insert(field.into(), json!(place::text_of(&to, field)));
+        }
+        moved_to.insert("moveId".into(), json!(move_id));
+        moved_to.insert("movedAt".into(), json!(crate::coordinators::now_iso()));
+        let mut runtime = object_field(&session, "runtimeSettings");
+        runtime.insert(MOVED_TO_KEY.into(), Value::Object(moved_to));
+        let mut update = Map::new();
+        update.insert("projectId".into(), json!(wanted.0));
+        update.insert("sessionId".into(), json!(wanted.1));
+        update.insert("runtimeSettings".into(), Value::Object(runtime));
+        for column in ["isPinned", "isParked", "isFavorite"] {
+            update.insert(column.into(), json!(false));
+        }
+        repository.update_session(&update)?;
+        // They went along; nothing here may still send them.
+        crate::session_chat_queue::forget_session_chat_queue(&db, &wanted.0, Some(&wanted.1))
+    })
+    .await?;
+    let closed = switch::lifecycle(state, "/api/killSession", &key.0, &key.1).await;
+    drop(held);
+    closed.map_err(|error| refuse(format!("The chat moved, but its old row stayed: {error}")))?;
+    Ok(json!({ "moved": true }))
+}
+
+async fn cancel(
+    state: &Arc<AppState>,
+    params: Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let key = (
+        required(&params, "projectId")?,
+        required(&params, "sessionId")?,
+    );
+    let held = release(&key, &required(&params, "moveId")?);
+    let was_running = held.as_ref().is_some_and(|held| held.was_running);
+    drop(held);
+    give_back(state, &key, was_running).await;
+    Ok(json!({ "cancelled": true }))
+}
+
+/// Where a chat of this computer went, when it left for another one.
+pub(crate) fn moved_away(session: &Value) -> bool {
+    session
+        .pointer(&format!("/runtimeSettings/{MOVED_TO_KEY}"))
+        .is_some_and(Value::is_object)
+}

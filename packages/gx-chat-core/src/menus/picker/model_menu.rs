@@ -298,10 +298,6 @@ pub struct ModelMenuTab {
     pub icon: Option<String>,
     pub name: String,
     pub active: bool,
-    /// Another agent's tab in a started session: its models hand the conversation off to that
-    /// agent's CLI. Set by [`crate::menus::picker::projection::model_menu_projection`].
-    #[serde(default)]
-    pub handoff: bool,
 }
 
 /// `modelMenuFavoriteKey`.
@@ -432,7 +428,6 @@ pub fn model_menu_tabs_in(
             icon: Some(first.icon.clone()),
             name: first.agent_name.clone(),
             active: tab == ModelMenuTabId::Provider(provider),
-            handoff: false,
         });
     }
     tabs
@@ -445,7 +440,6 @@ pub fn model_menu_favorites_tab(active: bool) -> ModelMenuTab {
         icon: None,
         name: "Favorites".to_string(),
         active,
-        handoff: false,
     }
 }
 

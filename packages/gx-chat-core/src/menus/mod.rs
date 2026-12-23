@@ -16,6 +16,7 @@ pub mod accounts_presentation;
 pub mod actions;
 pub mod busy_switch;
 pub mod catalog;
+pub mod chat_switch;
 pub mod chrome_switch;
 pub mod cloud_box;
 pub mod context;

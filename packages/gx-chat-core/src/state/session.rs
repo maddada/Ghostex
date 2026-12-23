@@ -112,6 +112,9 @@ pub struct SessionState {
     pub session_agent_id: Option<String>,
     /// A draft session's agent choices, carried by reads alone; an omission promotes the draft.
     pub available_agents: Option<Value>,
+    /// The agents a started chat can go on with in the same chat (`menus/chat_switch.rs`), reads
+    /// alone.
+    pub chat_agents: Option<Value>,
     /// The same-family accounts a prompted session can resume under, reads alone.
     pub switchable_agents: Option<Value>,
     /// The session runs on its own login (its command sets the profile or runs a wrapper), so it
@@ -282,6 +285,7 @@ impl Default for SessionState {
             agent_session_id: None,
             session_agent_id: None,
             available_agents: None,
+            chat_agents: None,
             switchable_agents: None,
             uses_own_login: false,
             enabled_agent_icons: None,
