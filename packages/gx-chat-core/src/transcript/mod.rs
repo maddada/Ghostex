@@ -85,6 +85,7 @@ pub mod search_results;
 pub mod secret_lines;
 pub mod sent_message;
 pub mod sent_message_script;
+pub mod sent_texts;
 pub mod session_mentions;
 pub mod settled;
 pub mod shell_script;

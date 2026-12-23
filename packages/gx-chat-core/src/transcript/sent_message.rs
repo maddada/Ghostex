@@ -22,7 +22,8 @@ use crate::transcript::jsstr::{ascii_lower, js_trim, last_path_segment};
 use crate::transcript::line_breaks::{agent_line_breaks, AgentLineBreaks};
 use crate::transcript::markdown_links::markdown_references;
 use crate::transcript::native_markdown::native_markdown;
-use crate::transcript::sent_message_script::{send_error_line, Resolved, Script, SCRIPTED_BODY};
+use crate::transcript::sent_message_script::{send_error_line, Resolved, Script};
+use crate::transcript::sent_texts::{fill_card, AskLog, FoundTexts, SentText, TextAsk};
 use crate::transcript::session_mentions::{dress_session_reference, SESSION_REFERENCE_KIND};
 use crate::transcript::shell_script::ShellCommand;
 use crate::transcript::tool_fold::ToolPair;
@@ -54,6 +55,28 @@ pub struct SentAgentMessage {
     /// `target` is a name the agent called its teammate by (Claude's `SendMessage`), not a
     /// reference, so it may head the card when nothing else names the recipient.
     pub by_name: bool,
+    /// The command does not spell the whole text out, so gxserver is asked for it
+    /// (`sent_texts.rs`); `body` is what the command shows of it.
+    pub scripted: bool,
+    /// Where a scripted text comes from, the same for sends of one text.
+    pub source: String,
+    /// `send`, `create` or `start`.
+    pub kind: &'static str,
+    /// The send's place among its call's sends.
+    pub place: usize,
+}
+
+/// The delivery word, text and other outside facts a sent card is completed with.
+#[derive(Clone, Copy, Default)]
+pub struct SentFacts<'a> {
+    /// gxserver's word on the sends that were left waiting (`apply_live_delivery`).
+    pub deliveries: Option<&'a Value>,
+    /// The texts gxserver read back (`sent_texts.rs`); `None` where nothing is asked.
+    pub texts: Option<&'a FoundTexts>,
+    pub line_breaks: AgentLineBreaks,
+    /// Broadcast mode is on: the rows were masked when they were projected, so the words a card is
+    /// completed with after that are masked here.
+    pub masked: bool,
 }
 
 /// Every message one tool call sent, in the order it sent them. `written` is the files the same
@@ -85,8 +108,15 @@ pub fn sent_agent_messages(pair: &ToolPair<'_>, written: &[(&str, &str)]) -> Vec
     if sent.is_empty() {
         return Vec::new();
     }
+    for (place, (_, message)) in sent.iter_mut().enumerate() {
+        message.place = place;
+    }
     let output = pair.result_output().unwrap_or_default();
     let results = send_results(output);
+    let aligned = align_results(
+        &results,
+        &sent.iter().map(|(_, sent)| sent).collect::<Vec<_>>(),
+    );
     let receipts = if results.is_empty() {
         let sends: Vec<SentAgentMessage> =
             sent.iter().map(|(_, message)| message.clone()).collect();
@@ -94,8 +124,11 @@ pub fn sent_agent_messages(pair: &ToolPair<'_>, written: &[(&str, &str)]) -> Vec
     } else {
         Vec::new()
     };
+    if results.is_empty() {
+        name_from_filtered_output(output, &mut sent);
+    }
     for (index, (at, message)) in sent.iter_mut().enumerate() {
-        match results.get(index) {
+        match aligned[index] {
             Some(result) => {
                 let recipient = result
                     .get("recipient")
@@ -168,10 +201,14 @@ pub fn sent_agent_messages(pair: &ToolPair<'_>, written: &[(&str, &str)]) -> Vec
                     .unwrap_or_default();
                 if !echoed.is_empty() {
                     message.body = echoed.to_string();
+                    message.scripted = false;
                 }
             }
             // `coordinator start-thread` without `--json` prints one line that names the thread.
-            None if message.target.is_empty() && started_thread_line(output).is_some() => {
+            None if message.target.is_empty()
+                && message.global_ref.is_empty()
+                && started_thread_line(output).is_some() =>
+            {
                 if let Some((title, reference, started)) = started_thread_line(output) {
                     message.global_ref = reference.to_string();
                     message.session_title = title.to_string();
@@ -180,7 +217,12 @@ pub fn sent_agent_messages(pair: &ToolPair<'_>, written: &[(&str, &str)]) -> Vec
             }
             // No result read back (the agent filtered it, or the call is still running).
             None => match receipts.get(index).cloned().flatten() {
-                Some(Receipt::Status(status)) => message.status = status,
+                Some(Receipt::Status(status)) => {
+                    message.status = match status.as_str() {
+                        "started" => "delivered".to_string(),
+                        _ => status,
+                    }
+                }
                 Some(Receipt::Failed(failure)) => {
                     message.failed = true;
                     message.failure = failure;
@@ -198,6 +240,49 @@ pub fn sent_agent_messages(pair: &ToolPair<'_>, written: &[(&str, &str)]) -> Vec
     sent.into_iter().map(|(_, message)| message).collect()
 }
 
+/// The printed result of each send. With one result per send they come in order; when some are
+/// missing (a refused send, an output cut by `tail`) a result belongs to the sends of the
+/// recipient it names, and only when that recipient has as many results as sends.
+fn align_results<'r>(results: &'r [Value], sends: &[&SentAgentMessage]) -> Vec<Option<&'r Value>> {
+    if results.len() >= sends.len() {
+        return (0..sends.len()).map(|index| results.get(index)).collect();
+    }
+    let last = |reference: &str| {
+        let reference = directory_key(reference);
+        reference.rsplit(':').next().unwrap_or_default().to_string()
+    };
+    let named = |result: &Value| {
+        let reference = result["to"]
+            .as_str()
+            .or_else(|| result["recipient"]["globalRef"].as_str())
+            .or_else(|| result["session"]["globalRef"].as_str())
+            .or_else(|| result["thread"]["globalRef"].as_str())
+            .unwrap_or_default();
+        last(reference)
+    };
+    sends
+        .iter()
+        .enumerate()
+        .map(|(index, send)| {
+            let to = last(&send.target);
+            if to.is_empty() {
+                return None;
+            }
+            let mine: Vec<&Value> = results
+                .iter()
+                .filter(|result| named(result) == to)
+                .collect();
+            let same: Vec<usize> = (0..sends.len())
+                .filter(|other| last(&sends[*other].target) == to)
+                .collect();
+            (mine.len() == same.len())
+                .then(|| same.iter().position(|other| *other == index))
+                .flatten()
+                .map(|at| mine[at])
+        })
+        .collect()
+}
+
 /// `Started thread "<title>" (<ref>)…` or `Created thread "<title>" (<ref>)…, pending`, the line
 /// `ghostex coordinator start-thread` prints without `--json`: the title, the ref, and whether
 /// the brief started.
@@ -213,6 +298,41 @@ fn started_thread_line(output: &str) -> Option<(&str, &str, bool)> {
         ghostex_gx_protocol::parse_global_session_ref(reference)?;
         Some((title, reference, started))
     })
+}
+
+/// The chats a filtered output names (`grep -oE '"status":…|"to":"[^"]+"'` prints `"to":"S1:P2:G3"`
+/// on a line of its own), given to the sends that name none, when there is exactly one for each.
+fn name_from_filtered_output(output: &str, sent: &mut [(usize, SentAgentMessage)]) {
+    let targets: Vec<String> = sent
+        .iter()
+        .map(|(_, send)| directory_key(&send.target))
+        .filter(|target| !target.is_empty())
+        .collect();
+    let mut named: Vec<&str> = Vec::new();
+    for (at, marker) in output.match_indices("\"to\"") {
+        let rest = output[at + marker.len()..].trim_start();
+        let reference = rest
+            .strip_prefix(':')
+            .and_then(|rest| rest.trim_start().strip_prefix('"'))
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_default();
+        if ghostex_gx_protocol::parse_global_session_ref(reference).is_some()
+            && !named.contains(&reference)
+            && !targets.contains(&directory_key(reference))
+        {
+            named.push(reference);
+        }
+    }
+    let unnamed: Vec<&mut SentAgentMessage> = sent
+        .iter_mut()
+        .map(|(_, send)| send)
+        .filter(|send| send.target.is_empty())
+        .collect();
+    if named.len() == unnamed.len() {
+        for (send, reference) in unnamed.into_iter().zip(named) {
+            send.global_ref = reference.to_string();
+        }
+    }
 }
 
 /// What a filtered output says about one send.
@@ -419,22 +539,36 @@ fn cli_send(shell: &ShellCommand, at: usize, script: &Script<'_>) -> Option<Sent
     } else {
         positional.get(1).copied()
     };
-    let body = match (body, body_file) {
-        (Some(word), _) => match script.value(word, at, shell) {
-            Resolved::Text(body) => body,
-            Resolved::Unknown => SCRIPTED_BODY.to_string(),
-        },
-        (None, Some(path)) => script
-            .file_text(path, shell)
-            .unwrap_or_else(|| SCRIPTED_BODY.to_string()),
+    let (body, source) = match (body, body_file) {
+        (Some(word), _) => (script.value(word, at, shell), script.source(word, at)),
+        (None, Some(path)) => (
+            script.file_value(path, at, shell),
+            Some(script.file_source(path, at)),
+        ),
         // `create` without a task starts an agent; it sends it nothing.
         (None, None) if create => return None,
-        (None, None) => String::new(),
+        (None, None) => (Resolved::Text(String::new()), None),
+    };
+    let (body, scripted) = match body {
+        Resolved::Text(body) => (body, false),
+        Resolved::Partly(body) => (body, true),
+        Resolved::Unknown => (String::new(), true),
     };
     Some(SentAgentMessage {
         target,
         session_title: title.unwrap_or_default().to_string(),
         body: js_trim(&body).to_string(),
+        scripted,
+        source: if scripted {
+            source.unwrap_or_else(|| format!("command {at}"))
+        } else {
+            String::new()
+        },
+        kind: match (start_thread, create) {
+            (true, _) => "start",
+            (_, true) => "create",
+            _ => "send",
+        },
         ..SentAgentMessage::default()
     })
 }
@@ -530,18 +664,22 @@ pub fn project_sent_messages(
         .iter()
         .enumerate()
         .flat_map(|(tool, pair)| {
-            let run = match pair.call {
+            let call = match pair.call {
                 Some(ChatBlock::ToolCall {
                     call_id: Some(id), ..
-                }) => spans.get(id).copied(),
-                _ => None,
+                }) => id.as_str(),
+                _ => "",
             };
+            // A call still running has no answer to time it by.
+            let run = spans
+                .get(call)
+                .map(|(called, answered)| (*called, pair.result.is_some().then_some(*answered)));
             group_by_body(sent_agent_messages(pair, &written))
                 .into_iter()
-                .map(move |group| (tool, run, group))
+                .map(move |group| (tool, call, run, group))
         })
         .enumerate()
-        .map(|(index, (tool, run, group))| {
+        .map(|(index, (tool, call, run, group))| {
             let first = &group[0];
             let body = agent_line_breaks(&first.body, line_breaks);
             let markdown = native_markdown(&body, false);
@@ -568,8 +706,28 @@ pub fn project_sent_messages(
                         recipient["fingerprint"] = message_fingerprint(&sent.body).into();
                         if let Some((called, answered)) = run {
                             recipient["calledAt"] = called.into();
-                            recipient["answeredAt"] = answered.into();
+                            if let Some(answered) = answered {
+                                recipient["answeredAt"] = answered.into();
+                            }
                         }
+                        let key = match call {
+                            "" => String::new(),
+                            call => format!("{call}#{}", sent.place),
+                        };
+                        if sent.scripted {
+                            recipient["textKey"] = key.clone().into();
+                            recipient["textKind"] = sent.kind.into();
+                            recipient["textWritten"] = (!sent.body.is_empty()).into();
+                            recipient["textNamed"] = [&sent.global_ref, &sent.target]
+                                .into_iter()
+                                .any(|reference| {
+                                    ghostex_gx_protocol::parse_global_session_ref(reference)
+                                        .is_some()
+                                })
+                                .into();
+                        }
+                        recipient["sendKey"] = key.into();
+                        recipient["sendStarts"] = (sent.kind != "send").into();
                         recipient
                     })
                     .collect::<Vec<_>>(),
@@ -582,7 +740,10 @@ pub fn project_sent_messages(
                     log: None,
                 },
                 &HostDirectory::default(),
-                None,
+                SentFacts {
+                    line_breaks,
+                    ..SentFacts::default()
+                },
                 std::slice::from_mut(&mut card),
             );
             card
@@ -597,7 +758,7 @@ fn group_by_body(sent: Vec<SentAgentMessage>) -> Vec<Vec<SentAgentMessage>> {
     for message in sent {
         let Some(group) = groups
             .iter_mut()
-            .find(|group| group[0].body == message.body)
+            .find(|group| group[0].body == message.body && group[0].source == message.source)
         else {
             groups.push(vec![message]);
             continue;
@@ -660,6 +821,18 @@ pub struct RecipientLookups {
     hosts: HashMap<String, Option<KnownSession>>,
     /// Whether the host's list was loaded, when a row read it to draw a session as gone.
     hosts_loaded: Option<bool>,
+    /// The texts gxserver was asked for, with what it had said (`sent_texts.rs`).
+    texts: HashMap<String, Option<SentText>>,
+    /// The sends met, until [`AskLog::finish`] makes them [`Self::asks`].
+    sends: AskLog,
+    asks: Vec<TextAsk>,
+}
+
+impl RecipientLookups {
+    /// The sends of these rows whose text gxserver is asked for.
+    pub fn asks(&self) -> &[TextAsk] {
+        &self.asks
+    }
 }
 
 /// The names a resolution reads: the Subagents roster first, then what each stretch of rows taught,
@@ -703,6 +876,19 @@ impl Names<'_> {
             log.borrow_mut().hosts_loaded = Some(hosts.loaded);
         }
         hosts.loaded
+    }
+
+    fn note_text(&self, recipient: &Value, texts: Option<&FoundTexts>) {
+        let Some(log) = &self.log else {
+            return;
+        };
+        let mut log = log.borrow_mut();
+        log.sends.note(recipient);
+        if let Some(key) = recipient["textKey"].as_str().filter(|key| !key.is_empty()) {
+            log.texts
+                .entry(key.to_string())
+                .or_insert_with(|| texts.and_then(|texts| texts.get(key)).cloned());
+        }
     }
 
     fn note_delivery(&self, recipient: &Value, deliveries: Option<&Value>) {
@@ -1065,20 +1251,24 @@ fn name_recipient(directory: &Names, hosts: &HostDirectory, recipient: &mut Valu
     recipient["name"] = name.into();
 }
 
-/// Names each card's recipients, brings their status up to date from gxserver's delivery watch
-/// (`deliveries`), and writes its `card`.
-fn complete(
-    directory: &Names,
-    hosts: &HostDirectory,
-    deliveries: Option<&Value>,
-    cards: &mut [Value],
-) {
+/// Names each card's recipients, brings their status up to date from gxserver's delivery watch,
+/// fills in a text the command did not show, and writes its `card`.
+fn complete(directory: &Names, hosts: &HostDirectory, facts: SentFacts, cards: &mut [Value]) {
+    let deliveries = facts.deliveries;
     for sent in cards.iter_mut() {
         if let Some(recipients) = sent["recipients"].as_array_mut() {
             for recipient in recipients.iter_mut() {
                 name_recipient(directory, hosts, recipient);
+                // The watch knows a send whose id was lost by its text.
+                if let Some(SentText::Text(body)) = recipient["textKey"]
+                    .as_str()
+                    .and_then(|key| facts.texts?.get(key))
+                {
+                    recipient["fingerprint"] = message_fingerprint(body).into();
+                }
                 directory.note_delivery(recipient, deliveries);
                 apply_live_delivery(recipient, deliveries);
+                directory.note_text(recipient, facts.texts);
             }
             if let Some(first) = recipients.first() {
                 let (status, failure) = (first["status"].clone(), first["failure"].clone());
@@ -1090,7 +1280,11 @@ fn complete(
                 sent["failed"] = failed.into();
             }
         }
+        fill_card(sent, facts);
         dress_sent(sent);
+        if facts.masked {
+            crate::transcript::screen_mask::mask_model(&mut sent["card"]);
+        }
     }
 }
 
@@ -1134,16 +1328,16 @@ fn messages_mut(item: &mut TranscriptItem) -> Vec<&mut ProjectedMessage> {
 
 /// Names every message between agents by what the host's session list and the whole transcript
 /// know about the other session: an agent that filtered away its send's result, or addressed a
-/// session by reference only, still gets that session's title. `deliveries` is gxserver's word on
-/// the sends that were left waiting (`apply_live_delivery`).
+/// session by reference only, still gets that session's title. Returns the sends whose text
+/// gxserver is asked for.
 pub fn resolve_recipients(
     items: &mut [TranscriptItem],
     agent_fleet: Option<&Value>,
     sessions: &[KnownSession],
-    deliveries: Option<&Value>,
-) {
+    facts: SentFacts,
+) -> Vec<TextAsk> {
     let learned = learn_names(items);
-    resolve_recipients_after(items, agent_fleet, sessions, deliveries, &[&learned], false);
+    resolve_recipients_after(items, agent_fleet, sessions, facts, &[&learned]).asks
 }
 
 /// What `items` teach about the sessions and agents their messages name.
@@ -1158,18 +1352,17 @@ pub fn learn_names(items: &[TranscriptItem]) -> LearnedNames {
 }
 
 /// [`resolve_recipients`] for rows whose names are spread over several stretches of the transcript:
-/// `learned` is what each stretch taught, oldest first, `items`' own stretch among them. With
-/// `log`, every lookup is recorded, so a later pass can tell whether these rows would still
-/// resolve the same ([`lookups_hold`]).
+/// `learned` is what each stretch taught, oldest first, `items`' own stretch among them. Every
+/// lookup is recorded, so a later pass can tell whether these rows would still resolve the same
+/// ([`NameCheck::holds`]).
 pub fn resolve_recipients_after(
     items: &mut [TranscriptItem],
     agent_fleet: Option<&Value>,
     sessions: &[KnownSession],
-    deliveries: Option<&Value>,
+    facts: SentFacts,
     learned: &[&LearnedNames],
-    log: bool,
 ) -> RecipientLookups {
-    RecipientDirectory::new(agent_fleet, sessions).resolve(items, deliveries, learned, log)
+    RecipientDirectory::new(agent_fleet, sessions).resolve(items, facts, learned)
 }
 
 /// The host's session list and the Subagents roster as [`resolve_recipients_after`] reads them,
@@ -1197,38 +1390,39 @@ impl<'a> RecipientDirectory<'a> {
     pub fn resolve(
         &self,
         items: &mut [TranscriptItem],
-        deliveries: Option<&Value>,
+        facts: SentFacts,
         learned: &[&LearnedNames],
-        log: bool,
     ) -> RecipientLookups {
         let directory = Names {
             fleet: self.fleet.clone(),
             learned,
-            log: log.then(|| std::cell::RefCell::new(RecipientLookups::default())),
+            log: Some(std::cell::RefCell::new(RecipientLookups::default())),
         };
         let directory = &directory;
         for item in items.iter_mut() {
             for message in messages_mut(item) {
-                resolve_message(directory, &self.hosts, deliveries, message);
+                resolve_message(directory, &self.hosts, facts, message);
             }
             // A finished turn's hoisted cards are copies of its work rows' own.
             match item {
                 TranscriptItem::CompletedWork { sent_messages, .. } => {
-                    complete(directory, &self.hosts, deliveries, sent_messages);
+                    complete(directory, &self.hosts, facts, sent_messages);
                 }
                 TranscriptItem::GroupedWork { turns, .. } => {
                     for turn in turns {
-                        complete(directory, &self.hosts, deliveries, &mut turn.sent_messages);
+                        complete(directory, &self.hosts, facts, &mut turn.sent_messages);
                     }
                 }
                 _ => {}
             }
         }
-        directory
+        let mut lookups = directory
             .log
             .as_ref()
             .map(|log| log.take())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        lookups.asks = std::mem::take(&mut lookups.sends).finish();
+        lookups
     }
 }
 
@@ -1238,7 +1432,7 @@ impl<'a> RecipientDirectory<'a> {
 fn resolve_message(
     directory: &Names,
     hosts: &HostDirectory,
-    deliveries: Option<&Value>,
+    facts: SentFacts,
     message: &mut ProjectedMessage,
 ) {
     match message.get("interAgentMessage").map(Value::is_object) {
@@ -1261,7 +1455,7 @@ fn resolve_message(
         .filter(|cards| !cards.is_empty())
         .and_then(|cards| {
             let mut named = cards.clone();
-            complete(directory, hosts, deliveries, &mut named);
+            complete(directory, hosts, facts, &mut named);
             (named != *cards).then_some(named)
         });
     if let Some(cards) = cards {
@@ -1285,7 +1479,7 @@ impl LearnedNames {
 /// in transcript order. Built once for every chunk a pass checks.
 pub struct NameCheck<'a> {
     names: Names<'a>,
-    deliveries: Option<&'a Value>,
+    facts: SentFacts<'a>,
     hosts: HostDirectory<'a>,
 }
 
@@ -1293,7 +1487,7 @@ impl<'a> NameCheck<'a> {
     pub fn new(
         agent_fleet: Option<&Value>,
         learned: &'a [&'a LearnedNames],
-        deliveries: Option<&'a Value>,
+        facts: SentFacts<'a>,
         sessions: &'a [KnownSession],
     ) -> Self {
         let mut fleet = Directory::new();
@@ -1304,7 +1498,7 @@ impl<'a> NameCheck<'a> {
                 learned,
                 log: None,
             },
-            deliveries,
+            facts,
             hosts: HostDirectory::new(sessions),
         }
     }
@@ -1330,7 +1524,10 @@ impl<'a> NameCheck<'a> {
             && lookups
                 .deliveries
                 .iter()
-                .all(|(key, found)| delivery_lookup(self.deliveries, key) == *found)
+                .all(|(key, found)| delivery_lookup(self.facts.deliveries, key) == *found)
+            && lookups.texts.iter().all(|(key, found)| {
+                self.facts.texts.and_then(|texts| texts.get(key)) == found.as_ref()
+            })
             && lookups
                 .hosts_loaded
                 .is_none_or(|loaded| loaded == self.hosts.loaded)
@@ -1502,7 +1699,7 @@ mod session_pill_tests {
             },
         ];
         let sessions = vec![known("G2ab", "Fix login"), known("G9zz", "Other thread")];
-        resolve_recipients(&mut items, None, &sessions, None);
+        resolve_recipients(&mut items, None, &sessions, SentFacts::default());
         let rows: Vec<&Value> = items
             .iter()
             .map(|item| match item {
@@ -1542,7 +1739,12 @@ mod session_pill_tests {
 
         // The sender's session closed: its pill keeps its title, muted, and opens nothing.
         let mut items = vec![items.remove(1)];
-        resolve_recipients(&mut items, None, &[known("G9zz", "Other thread")], None);
+        resolve_recipients(
+            &mut items,
+            None,
+            &[known("G9zz", "Other thread")],
+            SentFacts::default(),
+        );
         let TranscriptItem::Message { message } = &items[0] else {
             unreachable!()
         };

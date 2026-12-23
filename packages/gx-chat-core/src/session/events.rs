@@ -782,6 +782,10 @@ fn rpc_settled(
     if crate::transcript::output_cut::settle(state, request_id, outcome, context) {
         return Vec::new();
     }
+    // The text of a message this session sent (transcript/sent_texts.rs).
+    if crate::transcript::sent_texts::settle(state, request_id, outcome, context) {
+        return Vec::new();
+    }
     // Any answer, a refusal included, means the service is there again.
     let answered = match outcome {
         RpcOutcome::Ok { .. } => true,
