@@ -22,7 +22,8 @@ const ESCAPES: usize = 3;
 pub enum ClaudeQuestionScreen {
     /// No read of the terminal came back.
     Unreadable,
-    /// No selector for these questions is on screen; the answer goes as a message.
+    /// No selector for these questions is on screen; the answer goes as a message, or is refused
+    /// when it names its card (`questionBind`).
     Gone,
     /// The selector and where its highlight stands.
     Placed(ClaudeQuestionSelectorPosition),
