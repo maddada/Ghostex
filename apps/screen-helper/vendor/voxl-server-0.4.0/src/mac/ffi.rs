@@ -10,6 +10,7 @@ pub type CFStringRef = *const c_void;
 pub type CFArrayRef = *const c_void;
 pub type CFDictionaryRef = *const c_void;
 pub type CFDataRef = *const c_void;
+pub type AXUIElementRef = *const c_void;
 pub type CGEventRef = *mut c_void;
 pub type CGEventSourceRef = *mut c_void;
 pub type CGDisplayModeRef = *mut c_void;
@@ -51,6 +52,13 @@ extern "C" {
     pub fn CFDataGetBytePtr(d: CFDataRef) -> *const u8;
     pub fn CFDataGetLength(d: CFDataRef) -> isize;
     pub fn CFStringGetCString(s: CFStringRef, buf: *mut c_char, size: isize, enc: u32) -> bool;
+    pub fn CFStringCreateWithCString(
+        alloc: CFTypeRef,
+        c_str: *const c_char,
+        encoding: u32,
+    ) -> CFStringRef;
+    pub fn CFBooleanGetValue(b: CFTypeRef) -> bool;
+    pub static kCFBooleanTrue: CFTypeRef;
     pub fn CFEqual(a: CFTypeRef, b: CFTypeRef) -> bool;
 }
 pub const kCFNumberSInt64Type: isize = 4;
@@ -150,7 +158,23 @@ extern "C" {
     ) -> CGContextRef;
     pub fn CGContextDrawImage(c: CGContextRef, r: CGRect, image: CGImageRef);
     pub fn CGContextRelease(c: CGContextRef);
+
+    pub fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> CFArrayRef;
+    pub static kCGWindowNumber: CFStringRef;
+    pub static kCGWindowSharingState: CFStringRef;
+    pub static kCGWindowOwnerPID: CFStringRef;
+    pub static kCGWindowOwnerName: CFStringRef;
+    pub static kCGWindowBounds: CFStringRef;
+    pub static kCGWindowLayer: CFStringRef;
+    pub static kCGWindowIsOnscreen: CFStringRef;
+    pub static kCGWindowAlpha: CFStringRef;
 }
+
+pub const kCGWindowListOptionAll: u32 = 0;
+pub const kCGWindowListOptionOnScreenAboveWindow: u32 = 1 << 1;
+pub const kCGWindowListOptionIncludingWindow: u32 = 1 << 3;
+pub const kCGWindowListExcludeDesktopElements: u32 = 1 << 4;
+pub const kCGWindowSharingNone: i64 = 0;
 
 pub const kCGEventSourceStateHIDSystemState: i32 = 1;
 pub const kCGHIDEventTap: u32 = 0;
@@ -180,6 +204,7 @@ pub const kCGEventFlagMaskShift: u64 = 0x0002_0000;
 pub const kCGEventFlagMaskControl: u64 = 0x0004_0000;
 pub const kCGEventFlagMaskAlternate: u64 = 0x0008_0000;
 pub const kCGEventFlagMaskCommand: u64 = 0x0010_0000;
+pub const kCGEventFlagMaskSecondaryFn: u64 = 0x0080_0000;
 /// Device-dependent bits telling left and right modifiers apart (IOKit's NX_DEVICE*KEYMASK).
 pub const NX_DEVICELCTLKEYMASK: u64 = 0x0001;
 pub const NX_DEVICELSHIFTKEYMASK: u64 = 0x0002;
@@ -199,6 +224,63 @@ pub const kCGBitmapByteOrder32Big: u32 = 4 << 12;
 extern "C" {
     pub fn AXIsProcessTrusted() -> bool;
     pub fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
+    pub fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
+    pub fn AXUIElementCreateSystemWide() -> AXUIElementRef;
+    pub fn AXUIElementCopyAttributeValue(
+        element: AXUIElementRef,
+        attribute: CFStringRef,
+        value: *mut CFTypeRef,
+    ) -> i32;
+    pub fn AXUIElementSetAttributeValue(
+        element: AXUIElementRef,
+        attribute: CFStringRef,
+        value: CFTypeRef,
+    ) -> i32;
+    pub fn AXUIElementPerformAction(element: AXUIElementRef, action: CFStringRef) -> i32;
+    pub fn AXUIElementCopyElementAtPosition(
+        application: AXUIElementRef,
+        x: f32,
+        y: f32,
+        element: *mut AXUIElementRef,
+    ) -> i32;
+    pub fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> i32;
+}
+
+pub const kAXErrorSuccess: i32 = 0;
+
+extern "C" {
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+/// macOS `<dlfcn.h>` `RTLD_DEFAULT` (`(void *)-2`).
+const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
+
+type AxElementGetWindowFn = unsafe extern "C" fn(AXUIElementRef, *mut u32) -> i32;
+
+/// Resolves macOS HIServices `_AXUIElementGetWindow` once via `dlsym` and returns the exact
+/// CoreGraphics `CGWindowID` for an Accessibility window element, or `None` when unavailable or
+/// unreadable (callers must fail closed rather than falling back to bounds matching).
+pub unsafe fn ax_ui_element_window_id(element: AXUIElementRef) -> Option<u32> {
+    if element.is_null() {
+        return None;
+    }
+    static FN: std::sync::OnceLock<Option<AxElementGetWindowFn>> = std::sync::OnceLock::new();
+    let get_window = (*FN.get_or_init(|| {
+        let sym = dlsym(RTLD_DEFAULT, c"_AXUIElementGetWindow".as_ptr());
+        if sym.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute::<*mut c_void, AxElementGetWindowFn>(
+                sym,
+            ))
+        }
+    }))?;
+    let mut wid: u32 = 0;
+    if get_window(element, &mut wid) == kAXErrorSuccess && wid != 0 {
+        Some(wid)
+    } else {
+        None
+    }
 }
 
 #[link(name = "CoreVideo", kind = "framework")]
@@ -207,6 +289,8 @@ extern "C" {
     pub fn CVPixelBufferRelease(pb: CVPixelBufferRef);
     pub fn CVPixelBufferLockBaseAddress(pb: CVPixelBufferRef, flags: u64) -> i32;
     pub fn CVPixelBufferUnlockBaseAddress(pb: CVPixelBufferRef, flags: u64) -> i32;
+    pub fn CVPixelBufferGetBaseAddress(pb: CVPixelBufferRef) -> *const u8;
+    pub fn CVPixelBufferGetBytesPerRow(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetBaseAddressOfPlane(pb: CVPixelBufferRef, plane: usize) -> *const u8;
     pub fn CVPixelBufferGetBytesPerRowOfPlane(pb: CVPixelBufferRef, plane: usize) -> usize;
     pub fn CVPixelBufferGetWidth(pb: CVPixelBufferRef) -> usize;
@@ -216,6 +300,8 @@ extern "C" {
 pub const kCVPixelBufferLock_ReadOnly: u64 = 1;
 /// '420v': NV12, video range.
 pub const kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange: u32 = 0x3432_3076;
+/// 'BGRA': 32-bit BGRA for crisp single-frame snapshots without 4:2:0 chroma subsampling.
+pub const kCVPixelFormatType_32BGRA: u32 = 0x4247_5241;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]

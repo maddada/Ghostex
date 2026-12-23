@@ -120,6 +120,9 @@ struct EventHubInner {
     presentation_changes: AtomicU64,
     /// Client sockets open now that can show a chat (`viewer_count`).
     viewers: AtomicUsize,
+    /// Authenticated client event-stream WebSockets open now across all stream modes
+    /// (`client_socket_count`), excluding gxserver's own internal `subscribe()` listeners.
+    client_sockets: AtomicUsize,
     pending_renderer_commands: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     renderer_clients: Mutex<VecDeque<RendererClient>>,
     server_id: String,
@@ -134,6 +137,21 @@ pub(crate) struct EventViewerGuard {
 impl Drop for EventViewerGuard {
     fn drop(&mut self) {
         self.hub.inner.viewers.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// One counted client event-stream socket (`GxserverEventHub::client_socket_opened`); dropping it
+/// uncounts the socket however its handler ended.
+pub(crate) struct EventClientSocketGuard {
+    hub: GxserverEventHub,
+}
+
+impl Drop for EventClientSocketGuard {
+    fn drop(&mut self) {
+        self.hub
+            .inner
+            .client_sockets
+            .fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -174,6 +192,7 @@ impl GxserverEventHub {
                 tray_changes: AtomicU64::new(0),
                 presentation_changes: AtomicU64::new(0),
                 viewers: AtomicUsize::new(0),
+                client_sockets: AtomicUsize::new(0),
                 pending_renderer_commands: Mutex::new(HashMap::new()),
                 renderer_clients: Mutex::new(VecDeque::new()),
                 server_id: server_id.into(),
@@ -238,6 +257,18 @@ impl GxserverEventHub {
         self.inner.viewers.load(Ordering::Relaxed)
     }
 
+    /// Counts one authenticated client event-stream WebSocket until the returned guard is dropped.
+    pub(crate) fn client_socket_opened(&self) -> EventClientSocketGuard {
+        self.inner.client_sockets.fetch_add(1, Ordering::Relaxed);
+        EventClientSocketGuard { hub: self.clone() }
+    }
+
+    /// Authenticated client event-stream WebSockets open right now (all modes, including phone
+    /// notification sockets, excluding gxserver's own internal `subscribe()` listeners).
+    pub(crate) fn client_socket_count(&self) -> usize {
+        self.inner.client_sockets.load(Ordering::Relaxed)
+    }
+
     pub fn client_channel(&self) -> (EventClientSender, EventClientReceiver) {
         /*
         Match the hub's 256-event broadcast retention with one bounded
@@ -279,6 +310,10 @@ impl GxserverEventHub {
             .lock()
             .await
             .retain(|client| client.client_id != client_id);
+    }
+
+    pub async fn has_renderer_client(&self) -> bool {
+        self.open_renderer_client().await.is_some()
     }
 
     async fn open_renderer_client(&self) -> Option<RendererClient> {
@@ -455,6 +490,7 @@ fn event_affects_tray_status(event: &Value) -> bool {
             | "workspaceGroupsChanged"
             | "remoteScreenStateChanged"
             | "remoteScreenApprovalRequested"
+            | "freefallStateChanged"
             | "approvalsChanged"
             | "switchRequest"
             | "switchRequestChanged"
@@ -485,6 +521,7 @@ fn event_affects_presentation_snapshot(event: &Value) -> bool {
             | "cloudBoxesChanged"
             | "remoteScreenStateChanged"
             | "remoteScreenApprovalRequested"
+            | "freefallStateChanged"
             | "approvalsChanged"
             | "approvalRequestsChanged"
             | "switchRequest"

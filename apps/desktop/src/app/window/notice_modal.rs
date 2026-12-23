@@ -78,6 +78,16 @@ pub(crate) struct NoticeModalItem {
     /// its three words and Not my phone beside Approve (CDXC:RemotePairing 2026-11-10 in
     /// window/connect_device_modal.rs).
     pub(crate) pairing: Option<NoticeModalPairing>,
+    /// Optional segmented choice shown between the message and buttons (Remote screen's
+    /// "View and control" / "View only" selector).
+    pub(crate) choice: Option<NoticeModalChoice>,
+}
+
+/// One segmented choice inside a notice modal: `(segment label, explanatory hint line)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NoticeModalChoice {
+    pub(crate) options: Vec<(&'static str, &'static str)>,
+    pub(crate) selected: usize,
 }
 
 /// The pairing a notice asks about.
@@ -105,6 +115,9 @@ pub(crate) enum NoticeModalCommand {
     Middle { id: String },
     /// Close, Escape or the corner X: an approval stays waiting, anything else is done.
     Close { id: String },
+    /// The user switched an inline choice on the shown notice (such as View and control / View
+    /// only on a Remote screen request).
+    SelectChoice { id: String, index: usize },
 }
 
 pub(crate) type NoticeModalHost = Rc<dyn Fn(NoticeModalCommand, &mut App)>;
@@ -720,6 +733,41 @@ impl Render for GpuiNoticeModalWindow {
         let mut content = vec![self.header(&item)];
         content.extend(self.pairing(&item));
         content.extend(self.source(&item));
+        if let Some(choice) = item.choice.as_ref() {
+            if !choice.options.is_empty() {
+                let selected = choice.selected.min(choice.options.len() - 1);
+                let segments: Vec<ModalSegmentedItem> = choice
+                    .options
+                    .iter()
+                    .map(|(label, _)| ModalSegmentedItem { icon: None, label })
+                    .collect();
+                let hint_line = choice.options[selected].1;
+                content.push(
+                    v_flex()
+                        .w_full()
+                        .gap(px(8.0))
+                        .child(modal_segmented_control(
+                            &p,
+                            "notice-modal-choice",
+                            &segments,
+                            selected,
+                            |this: &mut Self, index, _window, cx| {
+                                if let Some(front) = this.items.first_mut() {
+                                    if let Some(ch) = front.choice.as_mut() {
+                                        ch.selected = index;
+                                    }
+                                    let id = front.id.clone();
+                                    (this.host)(NoticeModalCommand::SelectChoice { id, index }, cx);
+                                    cx.notify();
+                                }
+                            },
+                            cx,
+                        ))
+                        .child(modal_hint(&p, hint_line))
+                        .into_any_element(),
+                );
+            }
+        }
         content.extend(
             item.hint
                 .clone()
@@ -814,6 +862,7 @@ mod tests {
                 words: Vec::new(),
                 check: "Approve only if m7-arch shows the same PIN.".to_string(),
             }),
+            choice: None,
         }
     }
 
@@ -830,6 +879,7 @@ mod tests {
             hint: None,
             middle_label: None,
             pairing: None,
+            choice: None,
         }
     }
 

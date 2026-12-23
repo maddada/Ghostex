@@ -872,10 +872,13 @@ pub fn spawn_input(
                         );
                     }
                     InputEvent::Key { keysym, down } => {
-                        let _: Result<(), _> = rd.call(
-                            "NotifyKeyboardKeysym",
-                            &(sess_handle, &empty, keysym as i32, u32::from(down)),
-                        );
+                        // macOS Fn / Globe (`XF86XK_Fn` = `_EVDEVK(0x1d0)`) is ignored on Linux.
+                        if keysym != 0x1008_11d0 {
+                            let _: Result<(), _> = rd.call(
+                                "NotifyKeyboardKeysym",
+                                &(sess_handle, &empty, keysym as i32, u32::from(down)),
+                            );
+                        }
                     }
                     InputEvent::Clipboard(content) => {
                         if let Some(clip) = &clipboard {

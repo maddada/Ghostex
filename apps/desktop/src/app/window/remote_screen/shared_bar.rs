@@ -23,17 +23,73 @@ pub(crate) struct SharedBarColors {
     pub(crate) wash: Hsla,
 }
 
-/// "Your screen is shared with <viewer>" ("Your screen and sound are shared" while a viewer has its
-/// sound on) and Stop sharing. `leading` keeps the text clear of the
-/// Mac's traffic lights.
+/// Live sharing state rendered by [`shared_screen_bar`].
+pub(crate) struct SharedBarState<'a> {
+    pub(crate) viewer: &'a str,
+    pub(crate) other_viewers: usize,
+    pub(crate) controlling: bool,
+    pub(crate) scope_label: Option<&'a str>,
+    pub(crate) scope_is_window: bool,
+    pub(crate) listening: bool,
+    pub(crate) mic_active: bool,
+    pub(crate) mic_muted_for_session: bool,
+}
+
+/// "Your screen is shared with <viewer> · Controlling · Display 1" ("Your screen and sound are
+/// shared" while a viewer has its sound on), optional live microphone chip + session Mute/Unmute,
+/// and Stop sharing. `leading` keeps the text clear of the Mac's traffic lights.
 pub(crate) fn shared_screen_bar(
-    viewer: &str,
-    listening: bool,
+    state: SharedBarState<'_>,
     colors: SharedBarColors,
     leading: f32,
+    on_toggle_mic_mute: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_stop: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let SharedBarColors { text, muted, wash } = colors;
+    let masked = crate::app::screenshot_mode::screenshot_mode_on();
+    let red: Hsla = rgb(0xef4444).into();
+    let red_ink: Hsla = if text.l < 0.5 {
+        rgb(0xb91c1c).into()
+    } else {
+        rgb(0xff9b9b).into()
+    };
+
+    let viewer_part = if masked {
+        match state.other_viewers {
+            0 => ghostex_i18n::tr("with another device").to_string(),
+            1 => "with another device and 1 other".to_string(),
+            n => format!("with another device and {n} others"),
+        }
+    } else {
+        match state.other_viewers {
+            0 => format!("with {}", state.viewer),
+            1 => format!("with {} and 1 other", state.viewer),
+            n => format!("with {} and {n} others", state.viewer),
+        }
+    };
+    let mode_part = if state.controlling {
+        "Controlling"
+    } else {
+        "Watching"
+    };
+    let mut detail = format!("{viewer_part} · {mode_part}");
+    if let Some(scope) = state.scope_label.filter(|s| !s.trim().is_empty()) {
+        let shown_scope = if masked && state.scope_is_window {
+            "Only one window"
+        } else {
+            scope
+        };
+        detail.push_str(" · ");
+        detail.push_str(shown_scope);
+    }
+
+    let mic_live = state.mic_active && !state.mic_muted_for_session;
+    let mic_speaker = if masked {
+        "Another device"
+    } else {
+        state.viewer
+    };
+
     h_flex()
         .id("remote-screen-shared-bar")
         .flex_none()
@@ -60,7 +116,7 @@ pub(crate) fn shared_screen_bar(
                         .flex_none()
                         .text_color(text)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(if listening {
+                        .child(if state.listening {
                             "Your screen and sound are shared"
                         } else {
                             "Your screen is shared"
@@ -74,12 +130,72 @@ pub(crate) fn shared_screen_bar(
                         .text_color(muted)
                         // A device's name often holds its owner's name: Broadcast mode leaves it
                         // out (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
-                        .child(if crate::app::screenshot_mode::screenshot_mode_on() {
-                            ghostex_i18n::tr("with another device").to_string()
-                        } else {
-                            format!("with {viewer}")
-                        }),
+                        .child(detail),
                 ),
+        )
+        .children(mic_live.then(|| {
+            h_flex()
+                .id("remote-screen-mic-live")
+                .flex_none()
+                .h(px(22.0))
+                .pl(px(7.0))
+                .pr(px(9.0))
+                .gap(px(5.0))
+                .items_center()
+                .rounded(px(6.0))
+                .bg(red.opacity(0.18))
+                .text_color(red_ink)
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(
+                    gpui::svg()
+                        .path("titlebar/microphone.svg")
+                        .size(px(13.0))
+                        .text_color(red_ink),
+                )
+                .child(format!("{mic_speaker} is using the microphone"))
+        }))
+        .children(state.mic_muted_for_session.then(|| {
+            h_flex()
+                .id("remote-screen-mic-muted")
+                .flex_none()
+                .h(px(22.0))
+                .pl(px(7.0))
+                .pr(px(9.0))
+                .gap(px(5.0))
+                .items_center()
+                .rounded(px(6.0))
+                .bg(text.opacity(0.08))
+                .text_color(muted)
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child("Microphone muted")
+        }))
+        .children(
+            (mic_live || state.mic_muted_for_session)
+                .then_some(on_toggle_mic_mute)
+                .flatten()
+                .map(|on_toggle| {
+                    let muted = state.mic_muted_for_session;
+                    div()
+                        .id(if muted {
+                            "remote-screen-mic-unmute"
+                        } else {
+                            "remote-screen-mic-mute"
+                        })
+                        .flex_none()
+                        .h(px(22.0))
+                        .px(px(10.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(text.opacity(0.18))
+                        .text_color(text)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .cursor_pointer()
+                        .hover(move |this| this.bg(text.opacity(0.08)))
+                        .child(if muted { "Unmute" } else { "Mute" })
+                        .on_click(move |event, window, cx| on_toggle(event, window, cx))
+                }),
         )
         .child(
             div()

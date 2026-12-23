@@ -265,6 +265,16 @@ fn record_attention_row(
                 .map(str::to_string),
         },
     )?;
+    // Additive screenTarget metadata: recorded before push announce so both the authenticated
+    // feed overlay and the privacy-safe push payload pick it up.
+    super::screen_target::record_from_attention_with_db(
+        &state.paths,
+        Some(&db),
+        session,
+        &row,
+        activity,
+        params,
+    );
     // CDXC:Notifications 2026-11-08: the row is the bell's either way; an attention the rule says
     // does not alert (a thread's finished turn, a coordinator's with nothing for the user, an
     // approval Autopilot answers) is written already read and goes to no phone, so the bell, the
@@ -466,6 +476,7 @@ fn record_attention_left(
     session_id: &str,
     include_deferred: bool,
 ) -> Result<bool, DomainStateError> {
+    super::screen_target::clear_ephemeral_for_session(session_id);
     let db = open_gxserver_database_with_busy_timeout(&state.paths, OBSERVER_BUSY_TIMEOUT)
         .map_err(|error| DomainStateError {
             code: "internalError",

@@ -37,6 +37,7 @@ pub(super) enum ViewerEvent {
     /// The screen connected, closed, or changed what it offers.
     Info(ScreenInfo),
     SoundFailed,
+    ClipboardRefused,
 }
 
 /// The connection's status and what arrived, shared between the WebSocket/decoder thread and GPUI.
@@ -48,6 +49,7 @@ struct ViewerShared {
     info: ScreenInfo,
     status: ViewerStatus,
     incoming_clipboard: VecDeque<String>,
+    clipboard_refused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,6 +105,7 @@ impl NativeRemoteScreenViewer {
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
             incoming_clipboard: VecDeque::new(),
+            clipboard_refused: false,
         }));
         let (cmd_tx, cmd_rx) = mpsc::channel::<String>();
         let stop = Arc::new(AtomicBool::new(false));
@@ -164,7 +167,11 @@ impl NativeRemoteScreenViewer {
                             changed = true;
                         }
                         let mut info = sh.info.clone();
+                        let clip_refused = std::mem::take(&mut sh.clipboard_refused);
                         drop(sh);
+                        if clip_refused {
+                            cx.emit(ViewerEvent::ClipboardRefused);
+                        }
                         if view.sound.failed.swap(false, Ordering::Relaxed) {
                             cx.emit(ViewerEvent::SoundFailed);
                         }
@@ -412,10 +419,19 @@ impl NativeRemoteScreenViewer {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.view_only || self.info.read_only {
+            return;
+        }
         // Sync local clipboard before forwarding Ctrl+V / Cmd+V so remote paste gets fresh text.
+        // If Clipboard is off on the remote computer, refuse the paste locally instead of letting
+        // Ctrl+V / Cmd+V paste the remote computer's stale clipboard.
         if (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
             && event.keystroke.key.eq_ignore_ascii_case("v")
         {
+            if !self.info.clipboard {
+                cx.emit(ViewerEvent::ClipboardRefused);
+                return;
+            }
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
                     self.send(format!("c,{text}"));
@@ -744,16 +760,22 @@ fn run_viewer_loop(
                                 })
                                 .unwrap_or_else(|| if h > 0 { vec![(0, h)] } else { Vec::new() });
                             if w > 0 && h > 0 {
-                                remote_w = w;
-                                remote_h = h;
-                                stripes = if parsed_stripes.is_empty() {
+                                let next_stripes = if parsed_stripes.is_empty() {
                                     vec![(0, h)]
                                 } else {
                                     parsed_stripes
                                 };
-                                decoders.clear();
-                                let alone = stripes.len() == 1;
-                                decoders.extend(stripes.iter().map_while(|_| Decoder::new(alone)));
+                                let geometry_changed =
+                                    w != remote_w || h != remote_h || next_stripes != stripes;
+                                if geometry_changed {
+                                    remote_w = w;
+                                    remote_h = h;
+                                    stripes = next_stripes;
+                                    decoders.clear();
+                                    let alone = stripes.len() == 1;
+                                    decoders
+                                        .extend(stripes.iter().map_while(|_| Decoder::new(alone)));
+                                }
                                 let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
                                 sh.remote_size = (w, h);
                                 sh.info = ScreenInfo {
@@ -761,13 +783,19 @@ fn run_viewer_loop(
                                     ..ScreenInfo::default()
                                 }
                                 .with_shared(&val);
+                                if geometry_changed {
+                                    let _ = socket.send(Message::Text("v,1".into()));
+                                }
                             }
-                            let _ = socket.send(Message::Text("v,1".into()));
                             offer_sound(val.get("audio").and_then(Value::as_bool) == Some(true));
                         }
                         // The computer's Sound switch was turned on or off while it is viewed.
                         Some("audio") => {
                             offer_sound(val.get("on").and_then(Value::as_bool) == Some(true));
+                        }
+                        Some("clipRefused") => {
+                            let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
+                            sh.clipboard_refused = true;
                         }
                         Some("ping") => {
                             if let Some(s) = val.get("s").and_then(Value::as_u64) {

@@ -31,6 +31,25 @@ pub(super) use ghostex_gx_protocol::remote_screen::RemoteScreenPermissions as Pe
 
 static CACHE: Mutex<Option<(Instant, Permissions)>> = Mutex::new(None);
 
+/// Whether the helper's signature carries Apple's Persistent Content Capture entitlement, as its
+/// last permission check said (`None`: not checked, or a helper that does not say).
+static PERSISTENT_CONTENT_CAPTURE: Mutex<Option<bool>> = Mutex::new(None);
+
+/// Whether GhostexScreen is signed with the Persistent Content Capture entitlement, which lets a
+/// Mac keep it under Privacy & Security > Remote Desktop instead of asking every month.
+///
+/// CDXC:RemoteScreen 2026-12-22 WHY: whether Remote Desktop itself is turned on cannot be read:
+/// Apple's DTS answered "AFAICT there's no API that specifically returns the state of that
+/// privilege" (developer forums thread 841530), `CGPreflightScreenCaptureAccess` ignores it, and a
+/// ScreenCaptureKit call shows a system alert. Jump Desktop's own guide says "Connect cannot detect
+/// this permission, so verify it manually". So only the entitlement is reported, and the Mac's
+/// guide asks the person to check the row once.
+pub(crate) fn persistent_content_capture() -> Option<bool> {
+    *PERSISTENT_CONTENT_CAPTURE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
 /// The permissions as last checked (`None` off macOS, without a helper, or before a check).
 pub(crate) fn cached() -> Option<Permissions> {
     if !cfg!(target_os = "macos") {
@@ -78,7 +97,12 @@ pub(super) fn guide_probe() -> Value {
     else {
         return Value::Null;
     };
-    json!({"bundle": app, "permissions": now, "changedSignature": signature_changed(app, now)})
+    json!({
+        "bundle": app,
+        "permissions": now,
+        "changedSignature": signature_changed(app, now),
+        "persistentContentCapture": persistent_content_capture().unwrap_or(false),
+    })
 }
 
 fn run_helper() -> Option<Permissions> {
@@ -109,6 +133,11 @@ fn run_helper() -> Option<Permissions> {
         screen_recording: value.get("screenRecording")?.as_bool()?,
         accessibility: value.get("accessibility")?.as_bool()?,
     };
+    *PERSISTENT_CONTENT_CAPTURE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = value
+        .get("persistentContentCapture")
+        .and_then(Value::as_bool);
     if permissions.all_on() {
         if let Some(app) = binary
             .ancestors()

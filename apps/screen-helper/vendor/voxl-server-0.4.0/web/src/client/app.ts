@@ -13,12 +13,20 @@ export interface App {
 	kbd: HTMLTextAreaElement;
 	tools: HTMLElement;
 	isMac: boolean;
+	/** Primary input is touch (phone/tablet): keep soft keyboard closed until requested. */
+	isTouch: boolean;
 	/** The desktop is a Mac (from the server's hello). */
 	remoteMac: boolean;
 	/** The server only shows the desktop (--read-only), from the server's hello. */
 	readOnly: boolean;
 	/** The person chose to only watch (host.ts): nothing they do reaches the desktop. */
 	viewOnly: boolean;
+	/** True while connection health has paused input (connecting, stale picture, or disconnected). */
+	inputPaused: boolean;
+	/** Whether clipboard sync is permitted for this lease (defaults true for older servers). */
+	clipboardEnabled: boolean;
+	/** Optional callback when a paste is blocked because clipboard sync is off. */
+	onClipboardRefused?: () => void;
 	/** CSS px the window around the page covers at its top (host.ts). */
 	inset: number;
 	inIframe: boolean;

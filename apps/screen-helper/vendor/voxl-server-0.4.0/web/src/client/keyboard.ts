@@ -26,18 +26,38 @@ const NAMED: Record<string, number> = {
 	PrintScreen: 0xff61,
 	ContextMenu: 0xff67,
 	AltGraph: 0xfe03,
+	Fn: 0x100811d0,
 	' ': 0x20,
 };
 for (let i = 1; i <= 24; i++) NAMED['F' + i] = 0xffbd + i;
 const XK_BACKSPACE = 0xff08,
+	XK_TAB = 0xff09,
 	XK_RETURN = 0xff0d,
 	XK_DELETE = 0xffff;
 
+/** Invisible sentinel kept in #kbd on touch devices so Backspace on an empty field still fires input on Android Gboard. */
+const SOFT_SENTINEL = '\u200b';
+
 /** Keysym of a printable character (Latin-1 directly, Unicode via 0x01000000 + code point). */
-const charKeysym = (cp: number) =>
+export const charKeysym = (cp: number) =>
 	(cp >= 0x20 && cp <= 0x7e) || (cp >= 0xa0 && cp <= 0xff)
 		? cp
-		: 0x01000000 + cp;
+		: cp > 0xff
+			? 0x01000000 + cp
+			: 0;
+
+export interface SoftKeyEvent {
+	keysym: number;
+	text?: string;
+}
+
+export interface KeyboardHostHooks {
+	onSoftKey?: (ev: SoftKeyEvent) => void;
+	onSoftText?: (text: string) => void;
+	onModifierUsed?: (by: 'pointer', keysyms: number[]) => void;
+	onOneShotConsumed?: (by: 'pointer', keysyms: number[]) => void;
+	onReleasedAll?: () => void;
+}
 
 async function toPng(file: File): Promise<ArrayBuffer> {
 	if (file.type === 'image/png') return file.arrayBuffer();
@@ -46,6 +66,8 @@ async function toPng(file: File): Promise<ArrayBuffer> {
 	c.getContext('2d')!.drawImage(bmp, 0, 0);
 	return (await c.convertToBlob({ type: 'image/png' })).arrayBuffer();
 }
+
+export type KeyboardController = ReturnType<typeof setupKeyboard>;
 
 export function setupKeyboard(
 	app: App,
@@ -89,33 +111,47 @@ export function setupKeyboard(
 		const k = e.key;
 		if (NAMED[k] !== undefined) return NAMED[k];
 		if (!k || k === 'Dead' || k === 'Unidentified' || k === 'Process') return 0;
-		if ([...k].length !== 1) return 0;
-		return charKeysym(k.codePointAt(0)!);
+		const normalized = k.normalize('NFC');
+		if ([...normalized].length !== 1) return 0;
+		return charKeysym(normalized.codePointAt(0)!);
 	}
 
-	const down = new Map<string, number>(); // code -> keysym
+	const down = new Map<string, number>(); // keyId -> keysym
+	const bridgeDown = new Set<number>();
+	let armedKeysyms: number[] = [];
+	let armedOneShot = new Set<number>();
+	let hostHooks: KeyboardHostHooks = {};
 	let pendingPaste: {
 		code: string;
 		ks: number;
 		timer: ReturnType<typeof setTimeout>;
 	} | null = null;
-	const press = (code: string, ks: number) => {
-		down.set(code, ks);
+	let lastHandledSoftKey = { ks: 0, at: -Infinity };
+
+	const press = (keyId: string, ks: number) => {
+		down.set(keyId, ks);
 		send(cmd.key(ks, true));
 	};
 	const tap = (ks: number) => {
+		if (!ks) return;
 		send(cmd.key(ks, true));
 		send(cmd.key(ks, false));
 	};
-	function release(code: string) {
-		const ks = down.get(code);
+	function release(keyId: string) {
+		const ks = down.get(keyId);
 		if (ks === undefined) return;
-		down.delete(code);
+		down.delete(keyId);
 		send(cmd.key(ks, false));
 	}
-	function releaseAll() {
+	function releaseAll(notifyHost = true) {
+		const hadAny =
+			down.size > 0 || bridgeDown.size > 0 || armedKeysyms.length > 0;
 		down.clear();
+		bridgeDown.clear();
+		armedKeysyms = [];
+		armedOneShot.clear();
 		send(cmd.releaseAll);
+		if (notifyHost && hadAny) hostHooks.onReleasedAll?.();
 	}
 	function flushPaste() {
 		if (!pendingPaste) return;
@@ -125,30 +161,196 @@ export function setupKeyboard(
 		press(p.code, p.ks);
 	}
 
+	function keyDown(ks: number) {
+		if (!ks) return;
+		onInteract();
+		bridgeDown.add(ks);
+		send(cmd.key(ks, true));
+	}
+	function keyUp(ks: number) {
+		if (!ks) return;
+		bridgeDown.delete(ks);
+		send(cmd.key(ks, false));
+	}
+	function tapKeys(keys: number[]) {
+		onInteract();
+		for (const k of keys) if (k) send(cmd.key(k, true));
+		for (const k of [...keys].reverse()) if (k) send(cmd.key(k, false));
+	}
+	function setArmedModifiers(keysyms: number[], oneShot: number[] = []) {
+		const deduped: number[] = [];
+		for (const k of keysyms) {
+			if (k && !deduped.includes(k)) deduped.push(k);
+		}
+		armedKeysyms = deduped;
+		armedOneShot = new Set(oneShot.filter((k) => deduped.includes(k)));
+	}
+	function onBeforePointerDown() {
+		if (armedKeysyms.length === 0) return;
+		const activated: number[] = [];
+		for (const ks of armedKeysyms) {
+			if (!bridgeDown.has(ks)) {
+				bridgeDown.add(ks);
+				send(cmd.key(ks, true));
+				activated.push(ks);
+			}
+		}
+		if (activated.length > 0) {
+			hostHooks.onModifierUsed?.('pointer', [...armedKeysyms]);
+		}
+	}
+	function onAfterPointerUp() {
+		if (armedOneShot.size === 0) return;
+		const released: number[] = [];
+		for (const ks of [...armedOneShot].reverse()) {
+			if (bridgeDown.delete(ks)) send(cmd.key(ks, false));
+			released.push(ks);
+		}
+		armedKeysyms = armedKeysyms.filter((k) => !armedOneShot.has(k));
+		armedOneShot.clear();
+		if (released.length > 0) {
+			hostHooks.onOneShotConsumed?.('pointer', released);
+		}
+	}
+
+	const stripSentinel = (value: string) => value.split(SOFT_SENTINEL).join('');
+
+	function resetSoftBuffer() {
+		if (!app.isTouch || !softOpen) {
+			kbd.value = '';
+			return;
+		}
+		kbd.value = SOFT_SENTINEL;
+		try {
+			kbd.setSelectionRange(SOFT_SENTINEL.length, SOFT_SENTINEL.length);
+		} catch {}
+	}
+
+	function typeText(text: string) {
+		onInteract();
+		const normalized = stripSentinel(text)
+			.replace(/\r\n?/g, '\n')
+			.normalize('NFC');
+		for (const ch of normalized) {
+			if (ch === '\n') {
+				tap(XK_RETURN);
+				continue;
+			}
+			if (ch === '\t') {
+				tap(XK_TAB);
+				continue;
+			}
+			const cp = ch.codePointAt(0);
+			if (cp === undefined) continue;
+			const ks = charKeysym(cp);
+			if (ks) tap(ks);
+		}
+	}
+
+	function deliverSoftKey(ks: number, text?: string) {
+		if (!ks) return;
+		onInteract();
+		if (armedKeysyms.length > 0 && hostHooks.onSoftKey) {
+			hostHooks.onSoftKey(
+				text !== undefined ? { keysym: ks, text } : { keysym: ks }
+			);
+			return;
+		}
+		tap(ks);
+	}
+
+	function deliverSoftText(raw: string) {
+		const normalized = stripSentinel(raw)
+			.replace(/\r\n?/g, '\n')
+			.normalize('NFC');
+		if (!normalized) return;
+		onInteract();
+		if (armedKeysyms.length > 0) {
+			const chars = [...normalized];
+			if (chars.length === 1 && hostHooks.onSoftKey) {
+				const ch = chars[0];
+				const ks =
+					ch === '\n'
+						? XK_RETURN
+						: ch === '\t'
+							? XK_TAB
+							: charKeysym(ch.codePointAt(0)!);
+				if (ks) {
+					hostHooks.onSoftKey({ keysym: ks, text: ch });
+					return;
+				}
+			}
+			if (hostHooks.onSoftText) {
+				hostHooks.onSoftText(normalized);
+				return;
+			}
+		}
+		typeText(normalized);
+	}
+
 	function onKeyDown(e: KeyboardEvent) {
 		if (e.isComposing) return;
 		onInteract();
 		const ks = keysymOf(e);
 		if (!ks) return;
+		const hasPhysicalMod = e.metaKey || e.ctrlKey || e.altKey;
+		// When on-screen modifiers are armed and no physical hardware modifier is held,
+		// route soft-keyboard keys to the native chord controller (confirmations + 1x/LOCK/HELD).
+		if (
+			armedKeysyms.length > 0 &&
+			!hasPhysicalMod &&
+			hostHooks.onSoftKey &&
+			!modifierKeysym(e.code)
+		) {
+			e.preventDefault();
+			lastHandledSoftKey = { ks, at: performance.now() };
+			const normKey = e.key ? e.key.normalize('NFC') : '';
+			const text = [...normKey].length === 1 ? normKey : undefined;
+			hostHooks.onSoftKey(
+				text !== undefined ? { keysym: ks, text } : { keysym: ks }
+			);
+			return;
+		}
+		// Virtual on-screen keyboards report an empty e.code and may drop keyups on fast input.
+		if (app.isTouch && !e.code && !hasPhysicalMod) {
+			e.preventDefault();
+			lastHandledSoftKey = { ks, at: performance.now() };
+			tap(ks);
+			return;
+		}
 		const accel = isMac ? e.metaKey : e.ctrlKey;
 		if (accel && !e.altKey && (e.key === 'v' || e.key === 'V') && !e.repeat) {
+			if (app.readOnly || app.viewOnly) {
+				e.preventDefault();
+				return;
+			}
+			if (!app.clipboardEnabled) {
+				// Never forward Cmd+V / Ctrl+V when clipboard sync is disabled, or the remote
+				// computer would paste its own unrelated clipboard.
+				e.preventDefault();
+				app.onClipboardRefused?.();
+				return;
+			}
 			// Let the browser deliver a paste event to the hidden textarea first, so the
 			// remote clipboard holds the local contents before the shortcut lands.
 			pendingPaste = { code: e.code, ks, timer: setTimeout(flushPaste, 150) };
 			return;
 		}
 		e.preventDefault();
-		const held = down.get(e.code);
+		const keyId = e.code || `k:${ks}`;
+		const held = down.get(keyId);
 		if (e.repeat && held !== undefined) {
 			send(cmd.key(held, true));
 			return;
 		}
-		press(e.code, ks);
+		press(keyId, ks);
 	}
 	function onKeyUp(e: KeyboardEvent) {
 		e.preventDefault();
 		if (pendingPaste && pendingPaste.code === e.code) flushPaste();
-		release(e.code);
+		const ks = keysymOf(e);
+		const keyId = e.code || (ks ? `k:${ks}` : '');
+		if (keyId) release(keyId);
 		// macOS swallows keyups of keys released while Cmd is held.
 		if (isMac && (e.code === 'MetaLeft' || e.code === 'MetaRight')) {
 			for (const code of down.keys())
@@ -162,6 +364,21 @@ export function setupKeyboard(
 
 	kbd.addEventListener('paste', (e) => {
 		e.preventDefault();
+		if (!app.clipboardEnabled) {
+			if (pendingPaste) {
+				clearTimeout(pendingPaste.timer);
+				pendingPaste = null;
+			}
+			app.onClipboardRefused?.();
+			return;
+		}
+		if (app.readOnly || app.viewOnly || !app.desk.w || app.inputPaused) {
+			if (pendingPaste) {
+				clearTimeout(pendingPaste.timer);
+				pendingPaste = null;
+			}
+			return;
+		}
 		const dt = e.clipboardData;
 		const text = dt?.getData('text/plain');
 		if (text) {
@@ -191,32 +408,173 @@ export function setupKeyboard(
 	});
 
 	// Text that arrives without usable keydowns (IME, dead-key composition, mobile
-	// keyboards, insertText) is typed as individual keysyms.
-	function typeText(text: string) {
-		for (const ch of text)
-			tap(ch === '\n' ? XK_RETURN : charKeysym(ch.codePointAt(0)!));
+	// keyboards, Turkish/accented popups, Gboard swipe/autocorrect) is typed via
+	// NFC-normalized keysyms, with incremental composition diffing so live typing works.
+	let composing = false;
+	let composedSent = '';
+	let ignoreNextCompositionInput = false;
+
+	function diffComposition(nextRaw: string) {
+		const next = stripSentinel(nextRaw)
+			.replace(/\r\n?/g, '\n')
+			.normalize('NFC');
+		if (next === composedSent) return;
+		const prevChars = [...composedSent];
+		const nextChars = [...next];
+		let common = 0;
+		const limit = Math.min(prevChars.length, nextChars.length);
+		while (common < limit && prevChars[common] === nextChars[common]) common++;
+		for (let i = common; i < prevChars.length; i++) tap(XK_BACKSPACE);
+		if (common < nextChars.length) {
+			typeText(nextChars.slice(common).join(''));
+		}
+		composedSent = next;
 	}
+
+	kbd.addEventListener('compositionstart', () => {
+		composing = true;
+		composedSent = '';
+		ignoreNextCompositionInput = false;
+	});
+	kbd.addEventListener('compositionupdate', (e) => {
+		if (armedKeysyms.length > 0) return;
+		diffComposition(e.data ?? kbd.value);
+	});
 	kbd.addEventListener('compositionend', (e) => {
-		if (e.data) typeText(e.data);
-		kbd.value = '';
+		composing = false;
+		const finalRaw = e.data ?? kbd.value;
+		if (armedKeysyms.length > 0) {
+			deliverSoftText(finalRaw);
+		} else {
+			diffComposition(finalRaw);
+		}
+		composedSent = '';
+		ignoreNextCompositionInput = true;
+		resetSoftBuffer();
 	});
 	kbd.addEventListener('input', (e) => {
 		const ie = e as InputEvent;
-		if (ie.isComposing) return;
+		if (composing || ie.isComposing) return;
+		if (ignoreNextCompositionInput) {
+			ignoreNextCompositionInput = false;
+			if (
+				ie.inputType === 'insertFromComposition' ||
+				ie.inputType === 'insertCompositionText' ||
+				!ie.data
+			) {
+				resetSoftBuffer();
+				return;
+			}
+		}
+		const duplicateOfKeyDown = (ks: number) =>
+			lastHandledSoftKey.ks === ks &&
+			performance.now() - lastHandledSoftKey.at < 25;
 		// On-screen keyboards often deliver text and edits only as input events.
-		if (ie.inputType === 'insertText' && ie.data) typeText(ie.data);
-		else if (ie.inputType === 'deleteContentBackward') tap(XK_BACKSPACE);
-		else if (ie.inputType === 'deleteContentForward') tap(XK_DELETE);
-		else if (
+		if (
+			(ie.inputType === 'insertText' ||
+				ie.inputType === 'insertReplacementText') &&
+			ie.data
+		) {
+			deliverSoftText(ie.data);
+		} else if (ie.inputType === 'deleteContentBackward') {
+			if (!duplicateOfKeyDown(XK_BACKSPACE)) deliverSoftKey(XK_BACKSPACE);
+		} else if (ie.inputType === 'deleteContentForward') {
+			if (!duplicateOfKeyDown(XK_DELETE)) deliverSoftKey(XK_DELETE);
+		} else if (
 			ie.inputType === 'insertLineBreak' ||
 			ie.inputType === 'insertParagraph'
-		)
-			tap(XK_RETURN);
-		kbd.value = '';
+		) {
+			if (!duplicateOfKeyDown(XK_RETURN)) deliverSoftKey(XK_RETURN);
+		} else if (app.isTouch && kbd.value === '') {
+			// Sentinel deleted on Android Gboard without a specific inputType.
+			if (!duplicateOfKeyDown(XK_BACKSPACE)) deliverSoftKey(XK_BACKSPACE);
+		} else {
+			const added = stripSentinel(kbd.value);
+			if (added) deliverSoftText(added);
+		}
+		resetSoftBuffer();
 	});
-	window.addEventListener('blur', releaseAll);
-	surface.addEventListener('focus', () => kbd.focus({ preventScroll: true }));
-	if (!app.inIframe) kbd.focus({ preventScroll: true });
 
-	return { releaseAll };
+	let softOpen = false;
+	let lastBlurAt = -Infinity;
+	const softListeners = new Set<(open: boolean) => void>();
+	const notifySoft = () => {
+		for (const cb of softListeners) cb(softOpen);
+	};
+
+	if (app.isTouch) {
+		// Prevent tapping the desktop surface from focusing it or raising the phone keyboard.
+		surface.removeAttribute('tabindex');
+		kbd.readOnly = true;
+		kbd.addEventListener('focus', () => {
+			if (!softOpen) {
+				kbd.readOnly = true;
+				kbd.blur();
+				return;
+			}
+			resetSoftBuffer();
+			notifySoft();
+		});
+		kbd.addEventListener('blur', () => {
+			softOpen = false;
+			composing = false;
+			composedSent = '';
+			lastBlurAt = performance.now();
+			kbd.readOnly = true;
+			kbd.value = '';
+			delete kbd.dataset.soft;
+			notifySoft();
+		});
+	}
+
+	window.addEventListener('blur', () => releaseAll(true));
+	surface.addEventListener('focus', () => {
+		if (!app.isTouch) kbd.focus({ preventScroll: true });
+	});
+	if (!app.inIframe && !app.isTouch) kbd.focus({ preventScroll: true });
+
+	function openSoft() {
+		softOpen = true;
+		kbd.readOnly = false;
+		kbd.dataset.soft = '1';
+		resetSoftBuffer();
+		kbd.focus({ preventScroll: true });
+		notifySoft();
+	}
+	function closeSoft() {
+		softOpen = false;
+		composing = false;
+		composedSent = '';
+		kbd.readOnly = true;
+		kbd.value = '';
+		delete kbd.dataset.soft;
+		kbd.blur();
+		notifySoft();
+	}
+	function isSoftOpen() {
+		return softOpen || performance.now() - lastBlurAt < 120;
+	}
+	function onSoftChange(cb: (open: boolean) => void) {
+		softListeners.add(cb);
+		cb(softOpen);
+	}
+	function setHostHooks(hooks: KeyboardHostHooks) {
+		hostHooks = hooks;
+	}
+
+	return {
+		releaseAll,
+		openSoft,
+		closeSoft,
+		isSoftOpen,
+		onSoftChange,
+		keyDown,
+		keyUp,
+		tapKeys,
+		typeText,
+		setArmedModifiers,
+		onBeforePointerDown,
+		onAfterPointerUp,
+		setHostHooks,
+	};
 }

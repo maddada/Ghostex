@@ -43,6 +43,7 @@ mod paired_devices;
 mod reach;
 mod relay;
 mod remote_screen;
+mod remote_screen_mic;
 mod server_links;
 mod ssh_form;
 mod ssh_row;
@@ -287,6 +288,8 @@ pub(crate) struct RemoteTab {
     server_links: HashMap<String, server_links::LinksView>,
     /// This computer's Remote screen (remote_screen.rs).
     pub(super) remote_screen: remote_screen::RemoteScreenView,
+    /// This computer's Remote screen virtual microphone row (remote_screen_mic.rs).
+    pub(super) remote_screen_mic: remote_screen_mic::RemoteScreenMicView,
     /// The connected computers with Remote screen on, whose dialog shows Open screen.
     pub(super) remote_screen_machines: HashSet<String>,
     /// The connected computers with Remote screen off whose dialog offers Turn on, and those whose
@@ -447,6 +450,7 @@ impl RemoteTab {
             computer_menu: None,
             server_links: HashMap::new(),
             remote_screen: Default::default(),
+            remote_screen_mic: Default::default(),
             remote_screen_machines: HashSet::new(),
             remote_screen_off_machines: HashSet::new(),
             remote_screen_turning_on: HashSet::new(),
@@ -1203,11 +1207,11 @@ impl RemoteTab {
     /// The preview binary's page states (dialogs, popovers and disclosures no open message reaches).
     fn apply_preview_state(&mut self, state: &str, window: &mut Window, cx: &mut Context<Self>) {
         match state {
-            "remote-screen"
-            | "remote-screen-off"
-            | "remote-screen-mac"
-            | "remote-screen-mac-control" => {
+            s if s.starts_with("remote-screen") && !s.starts_with("remote-screen-machine") => {
                 self.pending_scroll = Some(ScrollTarget::Folds);
+                if s == "remote-screen-menu" {
+                    self.remote_screen.access_menu_device = Some("dev-1".to_string());
+                }
             }
             "remote-tailscale-qr" => {
                 self.qr_preview = Some(PathCard::Tailscale);

@@ -112,8 +112,48 @@ fn status_command(args: &[String]) -> CliResult<()> {
             .and_then(Value::as_str)
             .unwrap_or("unknown");
         println!("Remote screen: enabled={enabled} running={running} locked={locked} platform={platform}");
+        if let Some(line) = format_mic_driver_status_line(&result) {
+            println!("{line}");
+        }
     }
     Ok(())
+}
+
+fn format_mic_driver_status_line(status: &Value) -> Option<String> {
+    let driver = status.get("micDriver")?.as_object()?;
+    let ready = driver.get("ready").and_then(Value::as_bool) == Some(true);
+    let installed = driver.get("driverInstalled").and_then(Value::as_bool) == Some(true);
+    let loaded = driver.get("driverLoaded").and_then(Value::as_bool) == Some(true);
+    let device_name = driver
+        .get("deviceName")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let hint = driver
+        .get("installHint")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+
+    const RELOAD_FALLBACK_HINT: &str = "Installed, but this Mac has not picked it up yet. Click Restart sound in Settings > Devices > Remote screen: sound stops for a moment, so calls and music cut off and apps that were using sound may need reopening. If it still is not there afterwards, restart this Mac to finish.";
+
+    if loaded {
+        Some("Ghostex Microphone: ready.".to_string())
+    } else if installed && ready {
+        let detail = hint.unwrap_or(RELOAD_FALLBACK_HINT);
+        Some(match device_name {
+            Some(name) => format!("Ghostex Microphone: ready (using {name}). {detail}"),
+            None => format!("Ghostex Microphone: ready. {detail}"),
+        })
+    } else if installed {
+        let detail = hint.unwrap_or(RELOAD_FALLBACK_HINT);
+        Some(format!("Ghostex Microphone: {detail}"))
+    } else if ready {
+        Some(match device_name {
+            Some(name) => format!("Ghostex Microphone: ready (using {name})."),
+            None => "Ghostex Microphone: ready.".to_string(),
+        })
+    } else {
+        Some("Ghostex Microphone: not installed.".to_string())
+    }
 }
 
 /// `ghostex screen enable|disable`: `/api/remoteScreenSwitch`, here or (with `--computer`) through
@@ -388,4 +428,25 @@ fn scroll_command(args: &[String]) -> CliResult<()> {
         print_json(&result);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_line_keeps_fallback_ready_with_reload_hint_when_driver_installed_not_loaded() {
+        let payload = json!({
+            "micDriver": {
+                "ready": true,
+                "driverInstalled": true,
+                "driverLoaded": false,
+                "deviceName": "BlackHole 2ch",
+                "installHint": "Installed, but this Mac has not picked it up yet. Click Restart sound in Settings > Devices > Remote screen (takes a moment and cuts off calls and music). If it still is not there afterwards, restart this Mac to finish."
+            }
+        });
+        let line = format_mic_driver_status_line(&payload).expect("status line");
+        assert!(line.contains("ready (using BlackHole 2ch)"), "{line}");
+        assert!(line.contains("Restart sound"), "{line}");
+    }
 }

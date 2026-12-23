@@ -118,6 +118,8 @@ pub enum AppUpdateOp {
     Install,
 }
 
+pub use ghostex_gx_protocol::freefall::FreefallCommandOp;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenPathsMode {
     Open,
@@ -243,6 +245,9 @@ pub enum RendererVerb {
     /// `appUpdate`, sent only by gxserver's own `/api/appUpdate*` endpoints, never the CLI's
     /// renderer-command door.
     AppUpdate(AppUpdateOp),
+    /// `freefallCommand`, sent only by gxserver's own `/api/freefallCommand` endpoint, never the
+    /// CLI's renderer-command door.
+    FreefallCommand(FreefallCommandOp),
     /// `sessionGroups`: the `ghostex` session group verbs (`workspace_groups/verb_edits.rs`).
     SessionGroups(SessionGroupRequest),
     /// `showDebugModal` (`ghostex debug show-modal <name>`): one of [`DEBUG_SHOW_MODALS`] as a
@@ -480,6 +485,7 @@ pub fn plan_renderer_command(
             Some("install") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Install)),
             _ => Err(RendererCommandError::Unsupported),
         },
+        "freefallCommand" => freefall_command(payload),
         "sessionGroups" => session_groups(core, payload).map(RendererVerb::SessionGroups),
         "showDebugModal" => trimmed(payload, "name")
             .filter(|name| DEBUG_SHOW_MODALS.contains(&name.as_str()))
@@ -777,6 +783,15 @@ fn open_paths(payload: &Value) -> Result<RendererVerb, RendererCommandError> {
         return Err(RendererCommandError::NoPaths);
     }
     Ok(RendererVerb::OpenPaths { mode, targets })
+}
+
+fn freefall_command(payload: &Value) -> Result<RendererVerb, RendererCommandError> {
+    let obj = payload
+        .as_object()
+        .ok_or(RendererCommandError::Unsupported)?;
+    FreefallCommandOp::parse_params(obj, "op", None)
+        .map(RendererVerb::FreefallCommand)
+        .map_err(|_| RendererCommandError::Unsupported)
 }
 
 #[cfg(test)]

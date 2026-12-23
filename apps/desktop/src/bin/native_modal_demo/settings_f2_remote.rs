@@ -22,8 +22,12 @@
 //! (`initialRemoteSection`: the card opens and scrolls to the top), `remote-machine-failed` (the
 //! Remote machines tab with Macbook's setup failed: its tile's short status) and
 //! `remote-machine-failed-sheet` (Macbook's sheet with the status panel, Reinstall included),
-//! `remote-screen` (the Remote screen row open with it on, shared with a phone, two always allowed
-//! devices and a saved desktop permission), `remote-screen-off` (the same row with the switch off)
+//! `remote-screen` (the Remote screen row open with it on, Phone microphone ready, shared with a
+//! phone, two always allowed devices with `accessLevel` control/view and ready Mac permissions),
+//! `remote-screen-off` (the same row with the switch off), `remote-screen-menu` (per-device
+//! View and control / View only menu open), `remote-screen-mic-install` / `remote-screen-mic-ready`
+//! / `remote-screen-mic-update` / `remote-screen-mic-reinstall` / `remote-screen-mic-linux` /
+//! `remote-screen-mic-windows` (each virtual microphone driver state in one command),
 //! and `remote-screen-machine` (the connected machine's dialog with Open screen),
 //! `remote-screen-mac` / `remote-screen-mac-control` (a Mac where GhostexScreen has neither
 //! permission / only Screen Recording) and `remote-screen-machine-permission` (the dialog of a Mac
@@ -48,6 +52,8 @@ struct RemoteFixture {
     pending: Vec<Value>,
     /// `/api/remoteScreenStatus` (tabs/remote/remote_screen.rs).
     screen: Value,
+    /// `/api/remoteScreenMicStatus` (tabs/remote/remote_screen_mic.rs).
+    mic_status: Value,
 }
 
 thread_local! {
@@ -104,6 +110,88 @@ fn demo_relay() -> Value {
     }
 }
 
+fn mic_status_with(overrides: &[(&str, Value)]) -> Value {
+    let mut base = json!({
+        "platform": "macos",
+        "backend": "ghostex-driver",
+        "ready": true,
+        "deviceName": "Ghostex Microphone",
+        "driverInstalled": true,
+        "driverLoaded": true,
+        "driverBundled": true,
+        "installedVersion": "1.0.0",
+        "bundledVersion": "1.0.0",
+        "updateAvailable": false,
+        "fallbackDevice": null,
+        "pipewireFifo": null,
+        "installHint": null,
+        "setupUrl": null,
+    });
+    if let Some(obj) = base.as_object_mut() {
+        for (k, v) in overrides {
+            obj.insert((*k).to_string(), v.clone());
+        }
+    }
+    base
+}
+
+fn mic_status_for(state: &str) -> Value {
+    let env_mode = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_MIC").ok();
+    let mode = state
+        .strip_prefix("remote-screen-mic-")
+        .or(env_mode.as_deref())
+        .unwrap_or("ready");
+    match mode {
+        "install" => mic_status_with(&[
+            ("ready", json!(false)),
+            ("deviceName", Value::Null),
+            ("driverInstalled", json!(false)),
+            ("driverLoaded", json!(false)),
+            ("installedVersion", Value::Null),
+            (
+                "installHint",
+                json!(
+                    "macOS needs a small sound driver for this. It asks for your password once and stops sound for a moment."
+                ),
+            ),
+        ]),
+        "reload" | "reinstall" => mic_status_with(&[
+            ("ready", json!(false)),
+            ("deviceName", Value::Null),
+            ("driverLoaded", json!(false)),
+        ]),
+        "update" => mic_status_with(&[
+            ("bundledVersion", json!("1.1.0")),
+            ("updateAvailable", json!(true)),
+        ]),
+        "linux" => mic_status_with(&[
+            ("platform", json!("linux")),
+            ("backend", json!("pipewire")),
+            ("driverInstalled", json!(false)),
+            ("driverBundled", json!(false)),
+            ("installedVersion", Value::Null),
+            ("bundledVersion", Value::Null),
+        ]),
+        "windows" => mic_status_with(&[
+            ("platform", json!("windows")),
+            ("backend", json!("none")),
+            ("ready", json!(false)),
+            ("deviceName", Value::Null),
+            ("driverInstalled", json!(false)),
+            ("driverLoaded", json!(false)),
+            ("driverBundled", json!(false)),
+            ("installedVersion", Value::Null),
+            ("bundledVersion", Value::Null),
+            (
+                "installHint",
+                json!("Windows needs a virtual microphone, such as VB-CABLE."),
+            ),
+            ("setupUrl", json!("https://vb-audio.com/Cable/")),
+        ]),
+        _ => mic_status_with(&[]),
+    }
+}
+
 fn fixture_for(state: &str) -> RemoteFixture {
     let easy_connect_enabled = !matches!(state, "remote-ec-off" | "remote-ec-off-waiting");
     let waiting = state == "remote-ec-off-waiting";
@@ -111,6 +199,31 @@ fn fixture_for(state: &str) -> RemoteFixture {
         state,
         "remote-ssh-off" | "remote-ssh-popover" | "remote-ssh-link"
     );
+    let mic_status = mic_status_for(state);
+    let mic_on = state == "remote-screen"
+        || state == "remote-screen-menu"
+        || state.starts_with("remote-screen-mic-");
+    let platform = match state {
+        "remote-screen-mic-linux" => "linux-wayland-portal",
+        "remote-screen-mic-windows" => "windows",
+        s if s == "remote-screen"
+            || s == "remote-screen-menu"
+            || s == "remote-screen-mac"
+            || s.starts_with("remote-screen-mac-")
+            || s.starts_with("remote-screen-mic-") =>
+        {
+            "macos"
+        }
+        _ => "linux-wayland-portal",
+    };
+    let permissions = match state {
+        "remote-screen-mac" => json!({ "screenRecording": false, "accessibility": false }),
+        "remote-screen-mac-control" => {
+            json!({ "screenRecording": true, "accessibility": false })
+        }
+        _ if platform == "macos" => json!({ "screenRecording": true, "accessibility": true }),
+        _ => Value::Null,
+    };
     RemoteFixture {
         screen: json!({
             "enabled": state != "remote-screen-off",
@@ -119,27 +232,36 @@ fn fixture_for(state: &str) -> RemoteFixture {
             "locked": false,
             "viewerDeviceId": "dev-1",
             "viewerName": "Pixel 9 Pro",
-            "platform": if state.starts_with("remote-screen-mac-") || state == "remote-screen-mac" {
-                "macos"
-            } else {
-                "linux-wayland-portal"
-            },
-            "permissions": match state {
-                "remote-screen-mac" => json!({ "screenRecording": false, "accessibility": false }),
-                "remote-screen-mac-control" => {
-                    json!({ "screenRecording": true, "accessibility": false })
-                }
-                _ => Value::Null,
-            },
+            "viewerCount": if state == "remote-screen" { 1 } else { 0 },
+            "platform": platform,
+            "permissions": permissions,
             "portalTokenSaved": true,
             "fileTransferEnabled": true,
+            "soundEnabled": true,
+            "clipboardEnabled": state == "remote-screen",
+            "micEnabled": mic_on,
+            "micMuted": false,
+            "micDriver": mic_status.clone(),
+            "lockOnEndEnabled": false,
+            "notificationTargetMode": "windowOnly",
             "agentAccessEnabled": false,
             "approvedDevices": [
-                { "deviceId": "dev-1", "deviceName": "Pixel 9 Pro", "approvedAtMs": 0 },
-                { "deviceId": "dev-2", "deviceName": "Studio", "approvedAtMs": 0 },
+                {
+                    "deviceId": "dev-1",
+                    "deviceName": "Pixel 9 Pro",
+                    "approvedAtMs": 0,
+                    "accessLevel": "control",
+                },
+                {
+                    "deviceId": "dev-2",
+                    "deviceName": "Studio",
+                    "approvedAtMs": 0,
+                    "accessLevel": "view",
+                },
             ],
             "pendingApprovals": [],
         }),
+        mic_status,
         easy_connect: json!({
             "allowedClientKeys": [],
             "binaryFound": true,
@@ -220,6 +342,12 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             "remoteScreenEnabled".into(),
             json!(state != "remote-screen-off"),
         );
+        if state == "remote-screen"
+            || state == "remote-screen-menu"
+            || state.starts_with("remote-screen-mic-")
+        {
+            settings.insert("remoteScreenMic".into(), json!(true));
+        }
     }
     if state.starts_with("remote-machine-failed") {
         settings.insert(
@@ -233,21 +361,16 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
         );
         return;
     }
-    // Only the Remote story saves a machine; the SSH-off and Easy-Connect-off stories have none.
-    if !matches!(
+    let omit_remote_machines = matches!(
         state,
         "remote-ssh-off"
             | "remote-ssh-popover"
             | "remote-ec-off"
             | "remote-ec-off-waiting"
             | "remote-empty"
-            // The Remote screen row's states leave them out, so the page is short enough to show
-            // the whole row.
-            | "remote-screen"
-            | "remote-screen-off"
-            | "remote-screen-mac"
-            | "remote-screen-mac-control"
-    ) {
+    ) || (state.starts_with("remote-screen")
+        && !state.starts_with("remote-screen-machine"));
+    if !omit_remote_machines {
         settings.insert(
             "remoteMachines".into(),
             json!([
@@ -331,6 +454,53 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
             }
             "/api/remoteAccessStatus" => Ok(fixture.access.clone()),
             "/api/remoteScreenStatus" => Ok(fixture.screen.clone()),
+            "/api/remoteScreenMicStatus" => Ok(fixture.mic_status.clone()),
+            ep @ ("/api/remoteScreenMicInstall" | "/api/remoteScreenMicReload") => {
+                let is_reload = ep == "/api/remoteScreenMicReload";
+                fixture.mic_status["ready"] = json!(true);
+                fixture.mic_status["driverInstalled"] = json!(true);
+                fixture.mic_status["driverLoaded"] = json!(true);
+                fixture.mic_status["updateAvailable"] = json!(false);
+                fixture.mic_status["deviceName"] = json!("Ghostex Microphone");
+                fixture.mic_status["installedVersion"] = fixture.mic_status["bundledVersion"]
+                    .clone();
+                fixture.screen["micDriver"] = fixture.mic_status.clone();
+                Ok(json!({
+                    "outcome": if is_reload { "reloaded" } else { "installed" },
+                    "message": "Ghostex Microphone is ready.",
+                    "status": fixture.mic_status,
+                }))
+            }
+            "/api/remoteScreenMicUninstall" => {
+                fixture.mic_status["ready"] = json!(false);
+                fixture.mic_status["driverInstalled"] = json!(false);
+                fixture.mic_status["driverLoaded"] = json!(false);
+                fixture.mic_status["updateAvailable"] = json!(false);
+                fixture.mic_status["deviceName"] = Value::Null;
+                fixture.mic_status["installedVersion"] = Value::Null;
+                fixture.screen["micDriver"] = fixture.mic_status.clone();
+                Ok(json!({
+                    "outcome": "uninstalled",
+                    "message": "Ghostex Microphone was removed.",
+                    "status": fixture.mic_status,
+                }))
+            }
+            "/api/remoteScreenApprove" => {
+                let id = params.get("deviceId").cloned().unwrap_or(Value::Null);
+                let access = params
+                    .get("accessLevel")
+                    .and_then(Value::as_str)
+                    .unwrap_or("control");
+                let mut updated = Value::Null;
+                if let Some(devices) = fixture.screen["approvedDevices"].as_array_mut() {
+                    if let Some(device) = devices.iter_mut().find(|d| d.get("deviceId") == Some(&id))
+                    {
+                        device["accessLevel"] = json!(access);
+                        updated = device.clone();
+                    }
+                }
+                Ok(json!({ "updated": !updated.is_null(), "device": updated }))
+            }
             "/api/remoteScreenRevoke" => {
                 let id = params.get("deviceId").cloned().unwrap_or(Value::Null);
                 if let Some(devices) = fixture.screen["approvedDevices"].as_array_mut() {

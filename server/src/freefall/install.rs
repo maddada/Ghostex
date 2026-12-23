@@ -36,7 +36,7 @@ pub(super) enum Client {
 
 impl Client {
     /// This gxserver's own platform's client.
-    fn native() -> Self {
+    pub(super) fn native() -> Self {
         if cfg!(windows) {
             Self::Windows
         } else if cfg!(target_os = "linux") {
