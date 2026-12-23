@@ -23,7 +23,7 @@ use linux::Holder;
 #[cfg(target_os = "macos")]
 use macos::Holder;
 #[cfg(target_os = "macos")]
-pub use macos::RemoteDisplay;
+pub use macos::{wake_sleeping_display, RemoteDisplay};
 #[cfg(target_os = "windows")]
 use windows::Holder;
 

@@ -90,6 +90,13 @@ impl NativeChatView {
         self.note_image_viewer_action("Path copied", cx);
     }
 
+    /// Reads the picture the preview could not show again.
+    pub(super) fn try_viewer_picture_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(image) = self.image_viewer_current() {
+            self.try_chat_image_again(&image, cx);
+        }
+    }
+
     /// Opens the file behind a picture the preview could not show, or its folder, through the
     /// host's own file routes, which know the session's machine, then closes the preview.
     pub(super) fn open_viewer_file(&mut self, locate: bool, cx: &mut Context<Self>) {

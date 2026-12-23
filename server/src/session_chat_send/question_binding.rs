@@ -98,10 +98,25 @@ pub(crate) fn is_bound(params: &serde_json::Map<String, Value>) -> bool {
     params.contains_key(QUESTION_BIND_PARAM)
 }
 
-/// SHA-256 (lowercase hex) of what a question card shows and the call that asked it: per question
-/// its text, header, single or multiple choice, whether typed text is taken (absent reads as
-/// taken, as the card draws it), the preview layout and the option labels, in order. Option
-/// descriptions and previews are left out, so a notification may drop them to fit.
+/// `contentHash`: SHA-256, as 64 lowercase hex digits, of what a question card shows and the call
+/// that asked it. A phone has to hash the same bytes, the UTF-8 of this JSON without any spaces
+/// between its parts:
+///
+/// `[toolUseId,[[question,header,multiSelect,allowCustom,previewLayout,[label,…]],…]]`
+///
+/// - It is arrays only, so there are no keys to order: the fields stand in the order above, the
+///   questions and their option labels in the card's order.
+/// - `toolUseId` is the card's own, never null: a card without one takes no bound answer.
+/// - Fields the card leaves out: `header` is `null`, `allowCustom` is `true` (the card draws the
+///   text field then), `previewLayout` is `false`.
+/// - Texts go in exactly as the card has them, not trimmed or normalized. Only `"`, `\` and the
+///   characters below U+0020 are escaped: `\b`, `\t`, `\n`, `\f` and `\r` that way, the others as
+///   `\u00` and two lowercase hex digits. `/` and everything outside ASCII stay as they are.
+///   JavaScript's `JSON.stringify` writes the same bytes.
+/// - Option descriptions and previews, `toolName` and `recommended` are not in it, so a
+///   notification may drop them to fit.
+///
+/// `a_phone_can_build_the_content_hash` below has one card with its JSON and hash.
 pub(crate) fn question_content_hash(
     questions: &[SessionChatQuestion],
     tool_use_id: Option<&str>,
@@ -226,32 +241,75 @@ pub(crate) fn bound_card(
     Ok(card)
 }
 
-/// The call id a Native chat's question answer goes to its host with. A bound answer is checked
-/// against the question the host waits on first, or, when the host waits on another kind of
-/// request or none, against the stored card (a question some agents ask at the end of their turn,
-/// with nothing left waiting in the host); it goes with that card's id, so the host takes it only
-/// for that question. Any other answer goes with the id it names.
-pub(crate) async fn native_question_answer_id(
+/// How a Native chat's question answer goes to its host.
+pub(crate) struct NativeQuestionAnswer {
+    /// The call id it goes with.
+    pub(crate) tool_use_id: Option<String>,
+    /// Whether it may be sent as a chat message when the host holds no such question.
+    pub(crate) may_be_message: bool,
+}
+
+/// A bound answer is checked against the question the host waits on first, or, when the host waits
+/// on another kind of request or none, against the stored card (a question some agents ask at the
+/// end of their turn, with nothing left waiting in the host); it goes with that card's id, so the
+/// host takes it only for that question. It may become a message only when the host said it waits on
+/// nothing: a question the host held at this check and not when the answer arrives was answered or
+/// withdrawn in between, so the answer is refused. Any other answer goes with the id it names.
+pub(crate) async fn native_question_answer(
     target: &SessionChatSendTarget,
     params: &serde_json::Map<String, Value>,
-) -> Result<Option<String>, DomainStateError> {
+) -> Result<NativeQuestionAnswer, DomainStateError> {
+    use crate::acp::waiting_request::{host_front_request, HostRequest};
     let Some(bind) = read_question_bind(params)? else {
-        return Ok(params
-            .get("toolUseId")
-            .and_then(Value::as_str)
-            .map(str::to_string));
+        return Ok(NativeQuestionAnswer {
+            tool_use_id: params
+                .get("toolUseId")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            may_be_message: true,
+        });
     };
     let (project_id, session_id) = (target.project_id.clone(), target.session_id.clone());
-    let front = tokio::task::spawn_blocking(move || {
-        crate::acp::waiting_request::host_front_prompt(&project_id, &session_id)
-    })
-    .await
-    .ok()
-    .flatten()
-    .filter(|front| matches!(front, SessionChatInteractivePrompt::Question { .. }));
+    let front = tokio::task::spawn_blocking(move || host_front_request(&project_id, &session_id))
+        .await
+        .unwrap_or(HostRequest::NoAnswer);
+    let may_be_message = matches!(front, HostRequest::Nothing);
     let card = match front {
-        Some(front) => Some(front),
-        None => bound_card(&serde_json::Map::new(), &target.session, None)?,
+        HostRequest::Waiting(front @ SessionChatInteractivePrompt::Question { .. }) => Some(front),
+        _ => bound_card(&serde_json::Map::new(), &target.session, None)?,
     };
-    check_bind(&bind, &target.session, card.as_ref(), false).map(Some)
+    let card_id = check_bind(&bind, &target.session, card.as_ref(), false)?;
+    Ok(NativeQuestionAnswer {
+        tool_use_id: Some(card_id),
+        may_be_message,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fixed example of [`question_content_hash`] for a phone to test its own hash against.
+    #[test]
+    fn a_phone_can_build_the_content_hash() {
+        let card = json!([
+            {
+                "question": "Which \"look\"?\nPick one/two — é 🎨\u{1f}",
+                "header": "Look",
+                "multiSelect": true,
+                "allowCustom": false,
+                "previewLayout": true,
+                "options": [
+                    { "label": "Blue", "description": "Left out", "preview": "Left out" },
+                    { "label": "C:\\Yellow" },
+                ],
+            },
+            { "question": "Ship it?", "multiSelect": false, "options": [{ "label": "Yes" }] },
+        ]);
+        let questions: Vec<SessionChatQuestion> = serde_json::from_value(card).unwrap();
+        let hashed = r#"["toolu_01",[["Which \"look\"?\nPick one/two — é 🎨\u001f","Look",true,false,true,["Blue","C:\\Yellow"]],["Ship it?",null,false,true,false,["Yes"]]]]"#;
+        let hash = "c231790f2131265b3dd79b597696c0717ab5d66e9e7af306b0a9e4e866d0ce8c";
+        assert_eq!(hex::encode(Sha256::digest(hashed.as_bytes())), hash);
+        assert_eq!(question_content_hash(&questions, Some("toolu_01")), hash);
+    }
 }

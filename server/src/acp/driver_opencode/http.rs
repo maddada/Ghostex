@@ -215,7 +215,8 @@ impl OpenCodeHttp {
     pub(super) fn open_event_stream(&self) -> Result<ureq::http::Response<ureq::Body>, String> {
         let agent: ureq::Agent = crate::http_agent::config()
             .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_recv_body(Some(SSE_SILENT_TIMEOUT))
+            // Per read, not `timeout_recv_body`: that one limits the whole stream, however busy.
+            .timeout_per_read(Some(SSE_SILENT_TIMEOUT))
             .max_redirects(0)
             .build()
             .into();

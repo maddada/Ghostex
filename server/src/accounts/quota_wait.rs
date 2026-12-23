@@ -122,6 +122,17 @@ fn applies_to_session(project: &Value, session: &Value) -> bool {
     launch::provider(project, session).is_none()
 }
 
+/// [`applies_to_session`] for a session whose project is not at hand.
+///
+/// CDXC:AgentProviders 2026-12-23 WHY:
+/// `clear_for_session` used to record every session's banner as `suppressed`, Claude and Codex ones too, and `is_suppressed_notice` then hid each later limit that used the same words. A chat the user (or an agent) had written to at its limit therefore never showed that limit again, so nothing moved it to another account. Their limits belong to account recovery, so nothing is recorded for them here, and a record an older version stored is dropped.
+fn belongs_here(repo: &DomainRepository<'_>, session: &Value) -> bool {
+    session["projectId"]
+        .as_str()
+        .and_then(|id| repo.get_project(id).ok().flatten())
+        .is_some_and(|project| applies_to_session(&project, session))
+}
+
 /// Observes the latest terminal detection for a session: records a new quota-blocked episode,
 /// sends a deduplicated Grok Bot alert for coordinators, or clears the episode when a real reply
 /// clears the notice.
@@ -327,6 +338,12 @@ pub(crate) fn clear_for_session(state: &AppState, project_id: &str, session_id: 
         .filter(|v| v.is_object())
         .cloned()
         .or(cached);
+    if !belongs_here(&repo, &session) {
+        if existing.is_some() {
+            let _ = save_state(state, &repo, &session, None);
+        }
+        return;
+    }
     let detected_at = existing
         .as_ref()
         .and_then(|e| e["detectedAt"].as_str())
@@ -606,6 +623,10 @@ pub(crate) fn restore(state: &AppState, repo: &DomainRepository<'_>, session: &V
     else {
         return;
     };
+    if !belongs_here(repo, session) {
+        let _ = save_state(state, repo, session, None);
+        return;
+    }
     match record["status"].as_str() {
         Some("resuming") => {
             // Restart interrupted an in-flight continuation: return to blocked so the user sees it
@@ -787,10 +808,7 @@ pub(crate) fn finish_delivery(
         }
         Err(error) => {
             let now = Utc::now();
-            if matches!(
-                error.code,
-                "composerNotReady" | "promptWaiting" | "accountRecoveryNotReady"
-            ) {
+            if super::continuation::not_ready(&error) {
                 let next = now + chrono::Duration::minutes(2);
                 record["status"] = json!("waiting");
                 record["claim"] = Value::Null;

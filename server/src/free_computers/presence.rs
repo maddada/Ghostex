@@ -140,6 +140,14 @@ impl Tracker {
         }
     }
 
+    /// When the newest input of `look` came, unless an agent made it.
+    pub(super) fn person_input(&self, look: Look) -> Option<i64> {
+        match look.input {
+            Input::At(at) | Input::NoScreen(Some(at)) if !self.was_agent(at) => Some(at),
+            _ => None,
+        }
+    }
+
     /// Takes one look in and answers the state and since when (epoch milliseconds, `None` when
     /// only a lower bound or nothing is known).
     pub(crate) fn look(&mut self, look: Look, now: i64, away_after_ms: i64) -> (Use, Option<i64>) {

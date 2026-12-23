@@ -2,6 +2,7 @@
 // unchanged). The view is a CSS transform on the surface, so pointer input, which
 // maps client positions through the surface's on-screen box, follows it.
 import type { App } from './app';
+import type { FrameBounds } from './frame';
 
 /** Zoom in until one desktop pixel covers this many CSS pixels. */
 const MAX_CSS_PX_PER_DESK_PX = 4;
@@ -16,7 +17,11 @@ function place(t: number, at: number, size: number, view: number, start = 0) {
 	return Math.min(start - at, Math.max(start + view - size - at, t));
 }
 
-export function createZoom(app: App) {
+export function createZoom(
+	app: App,
+	onChange?: (scale: number) => void,
+	getFrameBounds?: () => FrameBounds | null
+) {
 	const { surface } = app;
 	/** Actual size: one desktop pixel per screen pixel, however small the window. */
 	let actual = false;
@@ -28,35 +33,55 @@ export function createZoom(app: App) {
 	/** The view and the fingers' centroid and spread when the pinch began. */
 	let from = { z: 1, tx: 0, ty: 0, x: 0, y: 0, spread: 1 };
 
+	function containerBounds() {
+		const explicit = getFrameBounds?.();
+		if (explicit && explicit.width > 0 && explicit.height > 0) return explicit;
+		const parent = surface.parentElement;
+		if (parent && parent !== document.body && parent !== document.documentElement) {
+			const r = parent.getBoundingClientRect();
+			if (r.width > 0 && r.height > 0) {
+				return { left: r.left, top: r.top, width: r.width, height: r.height };
+			}
+		}
+		return {
+			left: 0,
+			top: -app.inset,
+			width: window.innerWidth,
+			height: window.innerHeight + app.inset,
+		};
+	}
+
 	function measure() {
 		const r = surface.getBoundingClientRect();
 		box = { x: r.left - tx, y: r.top - ty, w: r.width / z, h: r.height / z };
 	}
 
-	const limit = (nz: number) =>
-		Math.min(
-			Math.max(1, MAX_CSS_PX_PER_DESK_PX / app.view.scale),
+	const limit = (nz: number) => {
+		const viewScale =
+			app.desk.w > 0 && box.w > 0 ? box.w / app.desk.w : app.view.scale;
+		return Math.min(
+			Math.max(1, MAX_CSS_PX_PER_DESK_PX / Math.max(0.01, viewScale)),
 			Math.max(1, nz)
 		);
+	};
 
 	function set(nz: number, ntx: number, nty: number) {
+		const prev = z;
 		z = limit(nz);
 		// Trackpad mode's cursor scales back by this to keep its size (index.html).
 		surface.style.setProperty('--zoom', String(z));
-		if (z === 1) {
+		if (z <= 1.005) {
+			z = 1;
 			tx = ty = 0;
+			surface.style.setProperty('--zoom', '1');
 			surface.style.transform = '';
-			return;
+		} else {
+			const bounds = containerBounds();
+			tx = place(ntx, box.x, box.w * z, bounds.width, bounds.left);
+			ty = place(nty, box.y, box.h * z, bounds.height, bounds.top);
+			surface.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
 		}
-		tx = place(ntx, box.x, box.w * z, window.innerWidth);
-		ty = place(
-			nty,
-			box.y,
-			box.h * z,
-			window.innerHeight + app.inset,
-			-app.inset
-		);
-		surface.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+		if (Math.abs(z - prev) > 0.005 || (z === 1 && prev !== 1)) onChange?.(z);
 	}
 
 	return {
@@ -86,6 +111,14 @@ export function createZoom(app: App) {
 			measure();
 			if (actual) z = Math.max(1, 1 / devicePixelRatio / app.view.scale);
 			set(z, tx, ty);
+		},
+		/** Return the view to fit-to-screen (1×). */
+		reset() {
+			actual = false;
+			set(1, 0, 0);
+		},
+		get scale() {
+			return z;
 		},
 		get actual() {
 			return actual;

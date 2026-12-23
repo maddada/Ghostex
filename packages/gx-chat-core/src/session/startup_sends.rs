@@ -92,6 +92,10 @@ pub fn pending_with_startup_sends(
         if !startup_send && !answers && by_receipt.is_none() {
             continue;
         }
+        // Ghostex's own `/compact`, waiting for a waking agent (`transcript/compaction.rs`).
+        if queue_field(prompt, "compactReason").is_some() {
+            continue;
+        }
         // A queue broadcast can beat the send response. Pair identical local sends one at a time
         // until their receipts arrive; the persisted identity is the row id.
         let row_text = agent_text(queue_field(prompt, "text").unwrap_or_default());

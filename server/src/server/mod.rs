@@ -154,6 +154,7 @@ mod coordinator_remote_note;
 mod coordinator_remote_runtime;
 mod coordinator_work_menu;
 mod machine_settings;
+mod sent_agent_messages;
 mod title_agent_menu;
 pub(crate) use coordinator_remote_runtime::{
     deliver_remote_page_answers, remote_rpc, sync_moved_remote_thread_peer,
@@ -188,6 +189,7 @@ pub mod presentation_delta;
 mod previous_session_restore_http;
 pub(crate) use previous_session_restore_http::handle_restore_previous_session_http;
 mod held_answers;
+mod inbox_http;
 mod project_docs_http;
 pub mod project_paths;
 mod project_picker;

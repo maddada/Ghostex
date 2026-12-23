@@ -103,8 +103,12 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT,
     // The owner's same-click Approve of a server link's way back (remote_access/server_link_back.rs).
     crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT,
-    // The desktop answers "Allow screen control?" with its door session (is_door_call).
+    // The desktop answers "Allow screen control?" and installs/removes the virtual microphone
+    // driver with its owner door session (is_door_call), never via a LocalAgent token file.
     crate::remote_screen::REMOTE_SCREEN_APPROVE_ENDPOINT,
+    crate::remote_screen::mic::REMOTE_SCREEN_MIC_INSTALL_ENDPOINT,
+    crate::remote_screen::mic::REMOTE_SCREEN_MIC_RELOAD_ENDPOINT,
+    crate::remote_screen::mic::REMOTE_SCREEN_MIC_UNINSTALL_ENDPOINT,
     // Settings > Connectors: Executor CLI install/sign-in/sign-out/cleanup, connector rules and
     // adding a remote MCP server (`OWNER_ONLY` in server/src/server/route_http/connectors.rs).
     "/api/executorSetup",

@@ -591,15 +591,21 @@ pub(super) fn store_answers(
     id: &str,
     answers: &serde_json::Value,
 ) -> Result<serde_json::Value, StoreAnswersError> {
-    store_answers_with_delivery(gxserver_state_dir, id, answers, None)
+    store_composed_answers(gxserver_state_dir, id, |_| Some((answers.clone(), None)))?
+        .ok_or(StoreAnswersError::NotFound)
 }
 
-pub(super) fn store_answers_with_delivery(
+/// [`store_answers`] whose answers, and the job that hands them to the agent, `compose` makes from the record as it is
+/// at that moment, so a card another device sent on its own a moment before is never sent twice
+/// (cards.rs `take_rest`). `compose` may change the record too; nothing is stored, and the result is
+/// `None`, when it gives none.
+pub(super) fn store_composed_answers(
     gxserver_state_dir: &Path,
     id: &str,
-    answers: &serde_json::Value,
-    delivery: Option<&super::delivery::Delivery>,
-) -> Result<serde_json::Value, StoreAnswersError> {
+    compose: impl FnOnce(
+        &mut serde_json::Value,
+    ) -> Option<(serde_json::Value, Option<super::delivery::Delivery>)>,
+) -> Result<Option<serde_json::Value>, StoreAnswersError> {
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -607,7 +613,10 @@ pub(super) fn store_answers_with_delivery(
     if let Some(answered_at) = record.get("answeredAt").and_then(serde_json::Value::as_str) {
         return Err(StoreAnswersError::AlreadyAnswered(answered_at.to_string()));
     }
-    record["answers"] = answers.clone();
+    let Some((answers, delivery)) = compose(&mut record) else {
+        return Ok(None);
+    };
+    record["answers"] = answers;
     record["answeredAt"] =
         json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
     // The answers replace the draft they were written from.
@@ -619,7 +628,7 @@ pub(super) fn store_answers_with_delivery(
         record["answerDeliveries"]["owner"] = json!(delivery);
     }
     write_answers_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)?;
-    Ok(record)
+    Ok(Some(record))
 }
 
 /// Maximum number of outside visitor answer records stored per Live page.
@@ -1024,6 +1033,22 @@ pub(super) fn update_record<R>(
     let mut record = read_record(gxserver_state_dir, id)?;
     let result = change(&mut record)?;
     write_record(gxserver_state_dir, id, &record).ok()?;
+    Some(result)
+}
+
+/// [`update_record`] whose change reached the disk before it returns, as answers do: for cards sent
+/// on their own (cards.rs).
+pub(super) fn update_answers_record<R>(
+    gxserver_state_dir: &Path,
+    id: &str,
+    change: impl FnOnce(&mut serde_json::Value) -> Option<R>,
+) -> Option<R> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(gxserver_state_dir, id)?;
+    let result = change(&mut record)?;
+    write_answers_record(gxserver_state_dir, id, &record).ok()?;
     Some(result)
 }
 

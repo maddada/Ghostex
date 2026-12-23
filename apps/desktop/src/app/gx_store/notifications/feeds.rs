@@ -410,7 +410,8 @@ impl NotificationFeedsHost {
 
 /// Where a computer's feed calls go: `Some(None)` is this computer, `Some(Some(_))` a remote one
 /// through its tunnel, and `None` a computer that cannot be reached now.
-pub(super) type NotificationFeedRoute = Option<Option<GpuiRemoteGxserverRequestTarget>>;
+pub(in crate::app::gx_store) type NotificationFeedRoute =
+    Option<Option<GpuiRemoteGxserverRequestTarget>>;
 
 impl GhostexGpuiApp {
     pub(crate) fn gx_store_mark_notification_item_seen(
@@ -424,7 +425,7 @@ impl GhostexGpuiApp {
             .mark_item_seen(machine, id, kind);
     }
 
-    pub(super) fn gx_store_notification_feed_route(
+    pub(in crate::app::gx_store) fn gx_store_notification_feed_route(
         &self,
         machine: &MachineId,
     ) -> NotificationFeedRoute {
@@ -490,7 +491,9 @@ impl GhostexGpuiApp {
 
     /// This computer, then every remote computer in the sidebar, with its name and whether it is
     /// online.
-    fn gx_store_notification_machine_list(&self) -> Vec<(MachineId, String, bool)> {
+    pub(in crate::app::gx_store) fn gx_store_notification_machine_list(
+        &self,
+    ) -> Vec<(MachineId, String, bool)> {
         let mut machines = vec![(MachineId::Local, String::new(), true)];
         machines.extend(
             self.gx_store_notification_remote_machines()

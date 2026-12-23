@@ -64,7 +64,7 @@ pub(crate) fn allowed<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
         }
         Method::POST => matches!(
             suffix,
-            "/draft" | "/scroll" | "/image" | "/answers" | "/notice" | "/request-changes"
+            "/draft" | "/scroll" | "/image" | "/answers" | "/card" | "/notice" | "/request-changes"
         ),
         _ => false,
     };

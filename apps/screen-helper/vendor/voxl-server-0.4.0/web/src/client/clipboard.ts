@@ -1,13 +1,37 @@
 // Clipboard from the desktop to the browser. Browsers only allow clipboard writes
 // while the page has focus, so a pending write waits for the next interaction.
+// Under `?bar=1` on a phone host (`suppressBrowserWrite`), the page never writes
+// the phone clipboard silently: it caches the computer's latest clipboard in memory
+// and forwards it to the native Clipboard sheet so the user decides when to copy.
 import type { App } from './app';
+
+export interface RemoteClipboardSnapshot {
+	text: string | null;
+	hasImage: boolean;
+}
+
+export interface ClipboardHostBridge {
+	/** When true, never call `navigator.clipboard.write*` automatically. */
+	suppressBrowserWrite: boolean;
+	onRemoteChange: (snapshot: RemoteClipboardSnapshot) => void;
+}
 
 export function createClipboard(app: App) {
 	let last: string | null = null;
+	let remoteText: string | null = null;
+	let remoteHasImage = false;
 	let pending: string | Blob | null = null;
+	let suppressBrowserWrite = false;
+	let onRemoteChange: ((snapshot: RemoteClipboardSnapshot) => void) | null =
+		null;
+
+	function snapshot(): RemoteClipboardSnapshot {
+		return { text: remoteText, hasImage: remoteHasImage };
+	}
 
 	function flush() {
 		if (
+			suppressBrowserWrite ||
 			pending === null ||
 			!navigator.clipboard ||
 			(app.inIframe && !document.hasFocus())
@@ -16,6 +40,7 @@ export function createClipboard(app: App) {
 		void write(pending);
 	}
 	async function write(c: string | Blob) {
+		if (suppressBrowserWrite) return;
 		try {
 			if (typeof c === 'string') await navigator.clipboard.writeText(c);
 			else if (typeof ClipboardItem !== 'undefined')
@@ -32,20 +57,51 @@ export function createClipboard(app: App) {
 
 	return {
 		flush,
+		snapshot,
+		setHostBridge(bridge: ClipboardHostBridge) {
+			suppressBrowserWrite = bridge.suppressBrowserWrite;
+			if (suppressBrowserWrite) pending = null;
+			onRemoteChange = bridge.onRemoteChange;
+		},
 		onRemoteText(text: string) {
-			if (text === last) return;
+			if (!app.clipboardEnabled) return;
+			if (text === last && !remoteHasImage) return;
 			last = text;
-			pending = text;
-			flush();
+			remoteText = text.length > 0 ? text : null;
+			remoteHasImage = false;
+			onRemoteChange?.(snapshot());
+			if (!suppressBrowserWrite) {
+				pending = text;
+				flush();
+			}
 		},
 		/** Clipboard image message: type byte, then PNG. */
 		onRemoteImage(buf: ArrayBuffer) {
-			pending = new Blob([new Uint8Array(buf, 1)], { type: 'image/png' });
-			flush();
+			if (!app.clipboardEnabled) return;
+			last = null;
+			remoteText = null;
+			remoteHasImage = true;
+			onRemoteChange?.(snapshot());
+			if (!suppressBrowserWrite) {
+				pending = new Blob([new Uint8Array(buf, 1)], { type: 'image/png' });
+				flush();
+			}
 		},
-		/** Text the user pasted locally, so it isn't echoed back when the desktop reports it. */
+		/** Text sent locally, so it isn't echoed back when the desktop reports it. */
 		noteLocal(text: string) {
 			last = text;
+			remoteText = text.length > 0 ? text : null;
+			remoteHasImage = false;
+		},
+		/** Clear cached remote state on disconnect so stale clipboard text never lingers. */
+		reset() {
+			const hadAny =
+				last !== null || remoteText !== null || remoteHasImage || pending !== null;
+			last = null;
+			remoteText = null;
+			remoteHasImage = false;
+			pending = null;
+			if (hadAny) onRemoteChange?.(snapshot());
 		},
 	};
 }

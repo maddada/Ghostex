@@ -900,17 +900,37 @@ pub(super) async fn route_sessions_http(
         // `ghostex needs-you`: a session's to-dos for the user (session_needs_you/).
         crate::session_needs_you::SESSION_NEEDS_YOU_ENDPOINT => {
             let caller = caller.clone();
+            let resolved_window = match crate::session_needs_you::resolve_http_window_for_request(
+                &state, &caller, &body_json,
+            )
+            .await
+            {
+                Ok(target) => target,
+                Err((status, code, message)) => {
+                    return Ok(routed_json(
+                        Some(endpoint.path),
+                        status,
+                        rpc_error(code, message, Some(request_id)),
+                    ));
+                }
+            };
             handle_domain_http(
                 &state,
                 endpoint.path,
                 request_id,
                 &body_json,
                 |repository, db, params, _| {
-                    crate::session_needs_you::handle_needs_you_request(
-                        &state, &caller, db, repository, params,
+                    crate::session_needs_you::handle_needs_you_request_with_window(
+                        &state,
+                        &caller,
+                        db,
+                        repository,
+                        params,
+                        resolved_window.clone(),
                     )
                 },
-            ).await
+            )
+            .await
         }
         // Per-session standing role line (agents/standing_role): set, show, clear.
         crate::agents::standing_role::SESSION_STANDING_ROLE_ENDPOINT => {

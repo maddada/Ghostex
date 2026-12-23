@@ -44,6 +44,7 @@ mod choice_rows;
 mod clear_armed;
 mod collab;
 mod compact_prompt;
+mod compaction_row;
 mod completed_work_row;
 mod composer_animation;
 mod composer_attach;

@@ -696,6 +696,7 @@ pub async fn run_gxserver_foreground(
         crate::session_chat_model_selection::sender(&state),
         session_chat_queue_publisher_factory(&state),
         session_chat_queue_notice_reader(&state),
+        crate::session_chat_queue_runtime::session_chat_queue_limit_reader(&state),
         session_chat_queue_composer_reader(&state),
         session_chat_queue_compacting_refresher(&state),
         session_chat_queue_waker(&state),
@@ -810,6 +811,7 @@ pub async fn run_gxserver_foreground(
         crate::session_chat_async_questions::spawn_async_question_status_task(&state);
     crate::session_chat_mention_paths::install(&state.paths, &state.metadata.server_id);
     crate::chat_message_numbers::install(&state);
+    crate::chat_compactions::install(&state.paths, &state.metadata.server_id);
     let session_chat_open_questions_task =
         crate::session_chat_open_questions::spawn_open_questions_task(&state);
     let freebuff_activity_task = crate::freebuff_activity::spawn_freebuff_activity_task(&state);
@@ -946,6 +948,16 @@ pub async fn run_gxserver_foreground(
     */
     let shutdown_tail_started = std::time::Instant::now();
     let mut shutdown_tail_steps: Vec<(&str, u128)> = Vec::new();
+    let step_started = std::time::Instant::now();
+    // A phone's Voice panel made Ghostex Microphone the default input: it goes back now, or the
+    // computer would keep a silent microphone after gxserver stops (a call nobody hears). Costs
+    // nothing when no phone switched it; bounded so it cannot hold the exit.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        tokio::task::spawn_blocking(crate::remote_screen::mic::input_route::give_back_for_shutdown),
+    )
+    .await;
+    shutdown_tail_steps.push(("remoteScreenInput", step_started.elapsed().as_millis()));
     let step_started = std::time::Instant::now();
     agent_metadata_title_sync_task.abort();
     session_lifecycle_sweep_task.abort();

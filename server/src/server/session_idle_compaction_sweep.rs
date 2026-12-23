@@ -2,7 +2,7 @@
 //! Antigravity, OpenCode and Grok chats that have sat idle for 25 minutes, and to its long Native
 //! Claude chats on a 1-hour cache that have sat idle for 52 (the rules and the
 //! user's decision: `crate::agents::idle_compaction`). The command goes the way a coordinator's
-//! message does (`carry_on_compaction::send_like_coordinator`), so the chat shows the compaction
+//! message does (`carry_on_compaction::send_compaction`), so the chat shows the compaction
 //! as it shows one the user asked for, and a message sent meanwhile waits until it ends.
 //!
 //! CDXC:AgentProviders 2026-11-30 WHY:
@@ -97,11 +97,12 @@ async fn run_sweep(state: &Arc<AppState>) {
         if !set_marks(state, &target, true) {
             continue;
         }
-        let sent = crate::carry_on_compaction::send_like_coordinator(
+        let sent = crate::carry_on_compaction::send_compaction(
             state,
             &target.project_id,
             &target.session_id,
             target.agent.command(),
+            crate::chat_compactions::idle_cause(target.agent.agent_id()),
         )
         .await;
         if sent.is_err() {

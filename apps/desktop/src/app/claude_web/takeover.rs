@@ -422,7 +422,8 @@ impl GhostexGpuiApp {
             | TakeoverPage::AllAutomations
             | TakeoverPage::Usage
             | TakeoverPage::Storage
-            | TakeoverPage::MediaGen => {
+            | TakeoverPage::MediaGen
+            | TakeoverPage::Inbox => {
                 if self.takeover_page_on() == Some(page) {
                     self.turn_claude_off(cx);
                 } else {
@@ -456,6 +457,9 @@ impl GhostexGpuiApp {
         }
         if page != TakeoverPage::MediaGen {
             self.media_gen_takeover = None;
+        }
+        if page != TakeoverPage::Inbox {
+            self.inbox_takeover = None;
         }
         let mut switched_from = None;
         if let Some(takeover) = self
@@ -538,6 +542,7 @@ impl GhostexGpuiApp {
         // And Storage, which reads each computer's last scan again (native_storage/).
         self.storage_takeover = None;
         self.media_gen_takeover = None;
+        self.inbox_takeover = None;
         self.focus_default_surface_for_active_mode(cx);
         self.reconcile_agents_pane_surfaces(cx);
         self.update_active_mode_cef_child_visibility(cx);

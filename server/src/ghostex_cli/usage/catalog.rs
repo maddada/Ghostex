@@ -52,6 +52,8 @@ Examples:
   ghostex page retire 0123456789abcdef0123456789abcdef
   ghostex page retire http://127.0.0.1:8899/visual/0123456789abcdef0123456789abcdef --json
   ghostex page retire /path/to/old-page.html
+  ghostex page card 0123456789abcdef0123456789abcdef Q12 working --thread S1u:P2:G3
+  ghostex page card 0123456789abcdef0123456789abcdef Q12 finished --link https://github.com/o/r/pull/7
 
 Use it for a page you replaced with another file, or that is out of date. You do not need it after
 publishing a newer version of the same file with ghostex show: the newest card already replaces
@@ -59,6 +61,9 @@ the older ones. You can also pass --replaces <page-id|url|file.html> to ghostex 
 publishing a replacement from a different file. Active worker threads may retire Live pages held
 by their own parent coordinator (noted in the coordinator's passive digest). The page's card then
 reads Replaced; nothing is sent to you.
+
+page card is for one card the reader sent on its own while the rest of the page stays open: it
+shows on that card whether its work is running, done or left alone.
 ";
 
 const READ_SESSION_CHAT_HELP: &str = "
@@ -331,8 +336,8 @@ pub fn usage() -> String {
             "Connect the Ghostex bot in Grok Bot (xAI) so the user can drive agents from it and agents can reach them: connect keeps its webhook routine's address and key (asked without showing it, never printed), notify sends the user a note through it, brief is the bot's current command list",
         ),
         format_help_command(
-            "needs-you add \"what to do\" [--detail text] [--command text] [--answer label]... | list [--all] | done Q<n> | drop Q<n>",
-            "Put a step only the user can do (a sudo command, a tap on their phone, a sign-in, a check by eye) above this session's chat box as a to-do with a Done button; it stays until they press Done or you clear it, and their answer arrives as \"Q61: Done\". Add one without being asked whenever such a step blocks your work",
+            "needs-you add \"what to do\" [--detail text] [--command text] [--window id|app] [--answer label]... | list [--all] | done Q<n> | drop Q<n>",
+            "Put a step only the user can do (a sudo command, a tap on their phone, a sign-in, a check by eye) above this session's chat box as a to-do with a Done button; it stays until they press Done or you clear it, and their answer arrives as \"Q61: Done\". Add one without being asked whenever such a step blocks your work. Pass --window <id|app> on a Mac when the step happens in another window on this computer so tapping its notification opens that window only",
         ),
         format_help_command(
             "message show <M12|G9jt7.M12> | list [--last N] [--grep words]",
@@ -369,6 +374,10 @@ pub fn usage() -> String {
         format_help_command(
             "page retire <page|url|file.html>... [--discard-answers] [--json]",
             "Retire Live pages you published and then replaced or no longer need: each page (its id, its address, or its HTML file path) and its open questions stop waiting on the reader in every chat that shows it (also one that printed its block after yours), so they leave the dock, the ? pill, the board's Needs you and the sidebar's dot on every computer and phone; the page still opens. Active worker threads may retire Live pages held by their own parent coordinator (including imported pages). A newer ghostex show of the same file already retires its older pages by itself, in every chat that shows them. A page where the reader typed answers they have not sent stays in their Inbox; pass --discard-answers to retire it anyway and drop those answers",
+        ),
+        format_help_command(
+            "page card <page> <Q12> working|finished|left [--thread ref] [--link url] [--text words] [--json]",
+            "Show on a Live page how the work of one card goes, after the reader sent that card on its own (a <ghostex-page-card> message): working with the session that does it, finished with a link to the result, or left when they asked to leave it. The card names its question's tag, or its name. A card whose thread is marked done shows Finished by itself",
         ),
         format_help_command(
             "visual check <file.json|-|page.html> [--width N] [--text-scale P] [--light] [--out file.png]",

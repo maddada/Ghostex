@@ -1879,7 +1879,7 @@ pub struct BoardInputs {
     board_answers: std::collections::BTreeMap<String, String>,
     board_answer_versions: std::collections::BTreeMap<String, String>,
     board_answer_unsent: std::collections::BTreeSet<String>,
-    page_question_counts: std::collections::BTreeMap<String, (u64, u64)>,
+    page_question_counts: std::collections::BTreeMap<String, (u64, u64, u64)>,
     answered_page_ids: std::collections::BTreeSet<String>,
     pending_page_submits: std::collections::BTreeMap<String, crate::state::PendingPageSubmit>,
     board_focus: Option<(String, u64)>,

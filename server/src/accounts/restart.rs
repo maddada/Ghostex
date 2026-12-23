@@ -792,6 +792,11 @@ fn fail(
     );
     if endpoint::update_session_changes(repo, row, &runtime, Map::new()).is_ok() {
         let _ = endpoint::publish(state, repo, row);
+        // A chat that was to carry on there gets its red dot and alert (carry_on.rs `check`).
+        state.accounts.recovery.wake(
+            row["projectId"].as_str().unwrap_or_default(),
+            row["sessionId"].as_str().unwrap_or_default(),
+        );
     }
 }
 

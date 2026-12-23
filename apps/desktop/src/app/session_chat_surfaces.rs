@@ -861,12 +861,22 @@ impl GhostexGpuiApp {
         sidebar_session_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.request_open_ask_details(sidebar_session_id, None, cx);
+    }
+
+    /// The same for one ask of the chat, as a click on it in the Inbox opens it.
+    pub(crate) fn request_open_ask_details(
+        &mut self,
+        sidebar_session_id: &str,
+        item: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let trimmed = sidebar_session_id.trim();
         if trimmed.is_empty() {
             return;
         }
         self.pending_notification_ask_session =
-            Some((trimmed.to_string(), web_time::Instant::now()));
+            Some((trimmed.to_string(), item, web_time::Instant::now()));
         let visible = self.native_chat_visible_sessions.clone();
         self.flush_pending_notification_ask_details(&visible, cx);
     }
@@ -876,14 +886,14 @@ impl GhostexGpuiApp {
         visible_session_ids: &HashSet<TerminalSessionId>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some((target_id, at)) = self.pending_notification_ask_session.as_ref() else {
+        let Some((target_id, item, at)) = self.pending_notification_ask_session.as_ref() else {
             return;
         };
         if at.elapsed().as_secs() > 8 {
             self.pending_notification_ask_session = None;
             return;
         }
-        let target_id = target_id.clone();
+        let (target_id, item) = (target_id.clone(), item.clone());
         let matched = visible_session_ids.iter().copied().find(|shell_id| {
             self.workspace_terminal_key_for_shell_session(*shell_id)
                 .is_some_and(|key| {
@@ -912,7 +922,7 @@ impl GhostexGpuiApp {
             return;
         };
         self.pending_notification_ask_session = None;
-        view.update(cx, |view, cx| view.request_open_first_ask_details(cx));
+        view.update(cx, |view, cx| view.request_open_ask_details(item, cx));
     }
 
     /// Starts the chat's Find with `query` for `sidebar_session_id` after opening a chat-text

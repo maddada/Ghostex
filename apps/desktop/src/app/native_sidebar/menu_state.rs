@@ -679,6 +679,10 @@ impl SidebarMenuPanel {
                 if item["supportsChat"] == true {
                     extra += 18.0;
                 }
+                // A row's chip ("Recommended"): 11px text in 5px of padding, 4px after the label.
+                if let Some(tag) = item["tag"].as_str() {
+                    extra += 16.0 + tag.chars().count() as f32 * 7.0;
+                }
                 CHROME
                     + extra
                     + (label.chars().count() + suffix.chars().count()) as f32 * PX_PER_CHAR

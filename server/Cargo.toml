@@ -139,6 +139,9 @@ rustix = { version = "1", features = ["fs"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 # Converts a Live page's MP4s to WebM on a Mac without ffmpeg: AVFoundation decodes, libvpx and libopus (built from source with cmake and make) encode (server/src/visual_pages/videos/native.rs).
 ghostex-video-convert = { path = "../packages/video-convert" }
+# Reads the one Skydive shortcut key the phone's Voice buttons press (server/src/remote_screen/mic/voice_shortcuts.rs); both are already linked through security-framework.
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 ghostex-editor-client = { path = "../packages/editor-client" }

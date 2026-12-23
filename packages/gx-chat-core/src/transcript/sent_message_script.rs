@@ -2,15 +2,12 @@
 //! not spell it out, and whether a failed call means the send itself failed.
 //!
 //! CDXC:SessionChat 2026-10-10 WHY:
-//! User: "NOT SENT isn't aligned center vertically in the header of the card ... and i see $msg instead of the message". Agents on Windows send with `$msg = @'…'@; ghostex agents send <ref> $msg 2>&1 | Select-String '"status"'`, and on POSIX with `"$(cat file)"`, so the card read the literal `$msg` and, finding no receipt in the filtered output, called a delivered message NOT SENT. The body now comes from the CLI's echoed `message`, else from the variable's assignment, here-string or file in the same script, and never shows a bare `$var` (it says the script set it). NOT SENT needs a printed send error or a failed exit status that belongs to the send itself; a filtered or chained command whose status says nothing about the send shows no status instead of a wrong one.
+//! User: "NOT SENT isn't aligned center vertically in the header of the card ... and i see $msg instead of the message". Agents on Windows send with `$msg = @'…'@; ghostex agents send <ref> $msg 2>&1 | Select-String '"status"'`, and on POSIX with `"$(cat file)"`, so the card read the literal `$msg` and, finding no receipt in the filtered output, called a delivered message NOT SENT. The body now comes from the CLI's echoed `message`, else from the variable's assignment, here-string or file in the same script, and never shows a bare `$var` (gxserver is asked for the text that went out, `sent_texts.rs`). NOT SENT needs a printed send error or a failed exit status that belongs to the send itself; a filtered or chained command whose status says nothing about the send shows no status instead of a wrong one.
 //! SEE-ALSO: sent_message.rs reads the cards; script_loops.rs unrolls the loops a send sits in; server/src/ghostex_cli/agents/delivery.rs echoes `message` in its full JSON receipt; lifecycle.rs echoes `task`.
 
 use crate::transcript::jsstr::ascii_lower;
 use crate::transcript::script_loops::{powershell_loops, unroll_loops};
 use crate::transcript::shell_script::{parse_shell, ShellCommand};
-
-/// What the card says for a message whose text only a script variable held.
-pub const SCRIPTED_BODY: &str = "The message text was set by a script, so it isn't shown here.";
 
 /// The word a lifted here-string reads as in the script the shell reader sees.
 const HERE_STRING_MARK: &str = "__gx_here_string_";
@@ -18,6 +15,8 @@ const HERE_STRING_MARK: &str = "__gx_here_string_";
 /// A send's message as far as the script tells.
 pub enum Resolved {
     Text(String),
+    /// The text as far as the script shows it, with something in it the shell filled in.
+    Partly(String),
     /// A variable or substitution whose value the script does not show.
     Unknown,
 }
@@ -73,10 +72,9 @@ impl<'a> Script<'a> {
                 Some((index, words)) if words.len() == 1 => {
                     self.value(&words[0], index, &self.commands[index])
                 }
-                Some((_, words)) => self
+                Some((index, words)) => self
                     .file_read(&words)
-                    .and_then(|path| self.file_text(path, send))
-                    .map_or(Resolved::Unknown, Resolved::Text),
+                    .map_or(Resolved::Unknown, |path| self.file_value(path, index, send)),
                 None => Resolved::Unknown,
             };
         }
@@ -88,19 +86,88 @@ impl<'a> Script<'a> {
             return read
                 .first()
                 .and_then(|shell| self.file_read(&shell.words))
-                .and_then(|path| self.file_text(path, send))
-                .map_or(Resolved::Unknown, Resolved::Text);
+                .map_or(Resolved::Unknown, |path| self.file_value(path, at, send));
         }
         if is_expansion(word) {
             return Resolved::Unknown;
         }
-        Resolved::Text(self.interpolate(word, at, send))
+        self.interpolate(word, at, send)
+    }
+
+    /// What a file held when command `at` read it. Another command that wrote to it (`cat more >>
+    /// file`, `sed -i … file`) leaves the text known only in part.
+    pub fn file_value(&self, path: &str, at: usize, send: &ShellCommand) -> Resolved {
+        let Some(text) = self.file_text(path, send) else {
+            return Resolved::Unknown;
+        };
+        let written_here = self.commands.iter().any(|shell| {
+            shell.heredoc.is_some()
+                && (shell
+                    .stdout_file
+                    .as_deref()
+                    .is_some_and(|file| same_file(file, path))
+                    || shell.words.first().is_some_and(|word| word == "tee"))
+        });
+        if self.touches(path, at) > usize::from(written_here) {
+            Resolved::Partly(text)
+        } else {
+            Resolved::Text(text)
+        }
+    }
+
+    /// How many commands before `at` may have changed the file `path`.
+    fn touches(&self, path: &str, at: usize) -> usize {
+        self.commands[..at.min(self.commands.len())]
+            .iter()
+            .filter(|shell| {
+                let reads = matches!(
+                    shell.words.first().map(String::as_str),
+                    Some("cat" | "echo" | "wc" | "head" | "ls" | "grep" | "test" | "[")
+                ) || shell
+                    .words
+                    .iter()
+                    .any(|word| matches!(word.as_str(), "agents" | "start-thread"));
+                shell
+                    .stdout_file
+                    .as_deref()
+                    .is_some_and(|file| same_file(file, path))
+                    || (!reads && shell.words.iter().any(|word| same_file(word, path)))
+            })
+            .count()
+    }
+
+    /// Where the text of a send at command `at` comes from: two sends with the same source sent
+    /// the same text. `None` for a source that may answer differently each time it is read.
+    pub fn source(&self, word: &str, at: usize) -> Option<String> {
+        let file = |path: &str| format!("file {path} {}", self.touches(path, at));
+        if let Some(name) = variable_name(word) {
+            let assigned = self.commands[..at.min(self.commands.len())]
+                .iter()
+                .rposition(|shell| assignment(shell).is_some_and(|(known, _)| known == name));
+            return Some(format!("variable {name} {assigned:?}"));
+        }
+        if let Some(inner) = word
+            .strip_prefix("$(")
+            .and_then(|inner| inner.strip_suffix(')'))
+        {
+            return parse_shell(inner)
+                .first()
+                .and_then(|shell| self.file_read(&shell.words))
+                .map(file);
+        }
+        None
+    }
+
+    /// [`Self::source`] of a `--body-file`.
+    pub fn file_source(&self, path: &str, at: usize) -> String {
+        format!("file {path} {}", self.touches(path, at))
     }
 
     /// A word with each `$name` / `${name}` inside it replaced by the variable's value where the
     /// script shows it (`S8g:P2uwo:$t` in a loop over session ids); one it does not show stays as
     /// written.
-    fn interpolate(&self, word: &str, at: usize, send: &ShellCommand) -> String {
+    fn interpolate(&self, word: &str, at: usize, send: &ShellCommand) -> Resolved {
+        let mut partly = false;
         let mut text = String::with_capacity(word.len());
         let mut rest = word;
         while let Some(start) = rest.find('$') {
@@ -122,16 +189,30 @@ impl<'a> Script<'a> {
             .then(|| self.value(&format!("${name}"), at, send))
             .and_then(|resolved| match resolved {
                 Resolved::Text(value) => Some(value),
+                Resolved::Partly(value) => {
+                    partly = true;
+                    Some(value)
+                }
                 Resolved::Unknown => None,
             });
             match value {
                 Some(value) => text.push_str(&value),
-                None => text.push_str(&rest[start..start + 1 + length]),
+                None => {
+                    // `$name` or `$(command)`; a price (`$5`) or a lone `$` is itself.
+                    partly |= after.starts_with(|next: char| {
+                        next.is_alphabetic() || matches!(next, '_' | '{' | '(')
+                    });
+                    text.push_str(&rest[start..start + 1 + length]);
+                }
             }
             rest = &rest[start + 1 + length..];
         }
         text.push_str(rest);
-        text
+        if partly {
+            Resolved::Partly(text)
+        } else {
+            Resolved::Text(text)
+        }
     }
 
     fn here_string(&self, word: &str) -> Option<&str> {
