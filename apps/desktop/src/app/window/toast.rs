@@ -300,17 +300,11 @@ pub(crate) enum GpuiAppToastAction {
         machine_id: String,
         request: Box<ghostex_gx_protocol::approval::ApprovalRequest>,
     },
-    /// "Let <device> see this screen?": Decline, Allow once or Always allow on a device's request
-    /// to see or control this computer's screen (app/remote_screen_state.rs); the notice sets
-    /// `decision` and `selected_access_level`.
+    /// "Allow screen control?": Decline, Allow once or Always allow on a device's request to see
+    /// this computer's screen (app/remote_screen_state.rs); the notice sets `decision`.
     RemoteScreenApproval {
         approval_id: String,
         decision: RemoteScreenDecision,
-        requested_access_level: ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel,
-        selected_access_level: ghostex_gx_protocol::remote_screen::RemoteScreenAccessLevel,
-        is_control_upgrade: bool,
-        /// Mirrors this computer's Sound switch so the card keeps the 2026-12-17 CDXC sound line.
-        sound_enabled: bool,
         /// Host `sharingEpoch` active when this request card was presented, sent back on answer
         /// so a late click after an off/on cycle cannot match a newer epoch.
         sharing_epoch: Option<u64>,

@@ -1,7 +1,8 @@
 //! Preview of Remote screen's shared-screen bar (app/window/remote_screen/shared_bar.rs) across the
 //! top of a window, over a plain work area. Stop sharing is printed. State `locked`: a remote screen
 //! window with its "This computer is locked" strip above the screen. State `listening`: the viewer
-//! has its sound on.
+//! has its sound on. States `mic` and `mic-muted`: the phone's microphone is live or muted. State
+//! `agent`: only an agent uses the screen.
 use super::remote_screen_shared_bar::{
     SharedBarColors, SharedBarState, locked_strip, shared_screen_bar,
 };
@@ -17,6 +18,7 @@ struct BarPreview {
     listening: bool,
     mic_active: bool,
     mic_muted: bool,
+    agent: bool,
 }
 
 impl Render for BarPreview {
@@ -52,10 +54,9 @@ impl Render for BarPreview {
             .bg(p.surface)
             .child(shared_screen_bar(
                 SharedBarState {
-                    viewer: "Pixel 9 Pro",
+                    viewer: (!self.agent).then_some("Pixel 9 Pro"),
                     other_viewers: 0,
-                    controlling: true,
-                    scope_label: Some("Display 1"),
+                    scope_label: (!self.agent).then_some("Display 1"),
                     scope_is_window: false,
                     listening: self.listening,
                     mic_active,
@@ -87,6 +88,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let listening = demo.state == "listening" || demo.state == "mic" || demo.state == "mic-muted";
     let mic_active = demo.state == "mic";
     let mic_muted = demo.state == "mic-muted";
+    let agent = demo.state == "agent";
     super::open_modal_window(
         1650.0,
         962.0,
@@ -97,6 +99,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 listening,
                 mic_active,
                 mic_muted,
+                agent,
             })
         },
         cx,

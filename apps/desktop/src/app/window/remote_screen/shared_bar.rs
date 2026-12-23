@@ -25,9 +25,9 @@ pub(crate) struct SharedBarColors {
 
 /// Live sharing state rendered by [`shared_screen_bar`].
 pub(crate) struct SharedBarState<'a> {
-    pub(crate) viewer: &'a str,
+    /// The device that sees the screen; `None` while only an agent uses it.
+    pub(crate) viewer: Option<&'a str>,
     pub(crate) other_viewers: usize,
-    pub(crate) controlling: bool,
     pub(crate) scope_label: Option<&'a str>,
     pub(crate) scope_is_window: bool,
     pub(crate) listening: bool,
@@ -35,9 +35,10 @@ pub(crate) struct SharedBarState<'a> {
     pub(crate) mic_muted_for_session: bool,
 }
 
-/// "Your screen is shared with <viewer> · Controlling · Display 1" ("Your screen and sound are
-/// shared" while a viewer has its sound on), optional live microphone chip + session Mute/Unmute,
-/// and Stop sharing. `leading` keeps the text clear of the Mac's traffic lights.
+/// "Your screen is shared with <viewer> · Display 1" ("Your screen and sound are shared" while a
+/// viewer has its sound on, "Your screen is used by an agent" while only an agent uses it), the
+/// live microphone chip with this sharing's Mute/Unmute, and Stop sharing. `leading` keeps the text
+/// clear of the Mac's traffic lights.
 pub(crate) fn shared_screen_bar(
     state: SharedBarState<'_>,
     colors: SharedBarColors,
@@ -54,25 +55,27 @@ pub(crate) fn shared_screen_bar(
         rgb(0xff9b9b).into()
     };
 
-    let viewer_part = if masked {
-        match state.other_viewers {
-            0 => ghostex_i18n::tr("with another device").to_string(),
-            1 => "with another device and 1 other".to_string(),
-            n => format!("with another device and {n} others"),
-        }
-    } else {
-        match state.other_viewers {
-            0 => format!("with {}", state.viewer),
-            1 => format!("with {} and 1 other", state.viewer),
-            n => format!("with {} and {n} others", state.viewer),
-        }
+    let viewer = match state.viewer {
+        Some(_) if masked => "another device",
+        Some(viewer) => viewer,
+        None => "an agent",
     };
-    let mode_part = if state.controlling {
-        "Controlling"
-    } else {
-        "Watching"
+    let (headline, mut detail) = match (state.viewer, state.other_viewers) {
+        (None, _) => ("Your screen is used", format!("by {viewer}")),
+        (Some(_), 0) if masked => (
+            shared_words(state.listening),
+            ghostex_i18n::tr("with another device").to_string(),
+        ),
+        (Some(_), 0) => (shared_words(state.listening), format!("with {viewer}")),
+        (Some(_), 1) => (
+            shared_words(state.listening),
+            format!("with {viewer} and 1 other"),
+        ),
+        (Some(_), n) => (
+            shared_words(state.listening),
+            format!("with {viewer} and {n} others"),
+        ),
     };
-    let mut detail = format!("{viewer_part} · {mode_part}");
     if let Some(scope) = state.scope_label.filter(|s| !s.trim().is_empty()) {
         let shown_scope = if masked && state.scope_is_window {
             "Only one window"
@@ -84,10 +87,10 @@ pub(crate) fn shared_screen_bar(
     }
 
     let mic_live = state.mic_active && !state.mic_muted_for_session;
-    let mic_speaker = if masked {
-        "Another device"
+    let mic_speaker = if state.viewer.is_some() && !masked {
+        viewer
     } else {
-        state.viewer
+        "Another device"
     };
 
     h_flex()
@@ -116,11 +119,7 @@ pub(crate) fn shared_screen_bar(
                         .flex_none()
                         .text_color(text)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(if state.listening {
-                            "Your screen and sound are shared"
-                        } else {
-                            "Your screen is shared"
-                        }),
+                        .child(headline),
                 )
                 .child(
                     div()
@@ -216,6 +215,14 @@ pub(crate) fn shared_screen_bar(
                 .on_click(on_stop),
         )
         .into_any_element()
+}
+
+fn shared_words(listening: bool) -> &'static str {
+    if listening {
+        "Your screen and sound are shared"
+    } else {
+        "Your screen is shared"
+    }
 }
 
 /// "This computer is locked": the strip above the screen while its lock screen is up (the phone's

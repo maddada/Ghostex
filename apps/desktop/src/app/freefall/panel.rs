@@ -581,7 +581,7 @@ impl FreefallPanel {
             .into_any_element()
     }
 
-    /// A step Freefall asks about first (Mac, Linux and Windows; also mirrored to remote clients).
+    /// A step Freefall asks about first (Linux and Windows; a Mac asks in Freefall's own overlay).
     fn confirm_card(&self, confirm: &super::FreefallConfirm, colors: &Colors) -> AnyElement {
         let answer = |approved: bool| {
             Self::on_app(self.app.clone(), move |app, cx| {
@@ -645,6 +645,7 @@ impl FreefallPanel {
         let confirm = view
             .confirm
             .as_ref()
+            .filter(|_| !cfg!(target_os = "macos"))
             .map(|confirm| self.confirm_card(confirm, colors));
         let stop = Self::button(
             "freefall-stop",

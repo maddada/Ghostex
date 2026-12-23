@@ -97,22 +97,22 @@ pub(crate) fn remote_screen() -> Section {
             row("remoteScreenCapture", "Screen capture permission", "Whether this computer can share its screen, and the permission it needs."),
             row("remoteScreenQuality", "Picture while things move", "How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 60 on a fast connection and 30 on a slower one, Smooth always up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once.").options(&[opt("Sharp", "sharp"), opt("Balanced", "balanced"), opt("Smooth", "smooth")]),
             row("remoteScreenSound", "Sound", "Let viewers hear this computer. Nothing is captured until one turns sound on."),
-            row("remoteScreenMic", "Phone microphone", "Let a viewer with control talk into this computer. Apps here hear it as Ghostex Microphone."),
-            row("remoteScreenMicDriver", "Ghostex Microphone", "Virtual microphone driver on this computer: install, update or remove on Mac, automatic via PipeWire on Linux, or set up a virtual microphone such as VB-CABLE on Windows."),
-            row("remoteScreenClipboard", "Clipboard", "On between computers; off for phones until turned on. The phone shows the text and asks before each transfer."),
+            row("remoteScreenMic", "Phone microphone", "Let a viewer talk into this computer. Apps here hear it as Ghostex Microphone."),
+            row("remoteScreenMicDriver", "Ghostex Microphone", "The microphone your apps pick to hear your phone. Install or remove it on a Mac, set up VB-CABLE on Windows; Linux needs nothing."),
+            row("remoteScreenClipboard", "Clipboard on phones", "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your other computers always can."),
             row("remoteScreenFileTransfer", "File transfers", "Allow viewers to send and download files while connected."),
             row("remoteScreenAgentAccess", "Allow agents to use this screen", "Off by default. Lets agents take screenshots and click when you ask."),
             row(
                 "remoteScreenNotificationTarget",
                 "Opened from a notification",
-                "What opening a window-linked to-do notification shows on your phone (Mac). That window shows only that window and keeps the rest of the screen hidden; Whole screen shows the whole screen, zoomed to it. If the window is gone, the phone says so and offers the chat instead of the whole screen. Approvals inside Ghostex still open the chat.",
+                "What your phone shows when you tap a to-do about one window: only that window, or the whole screen zoomed to it.",
             )
             .options(&[
                 opt("That window", "windowOnly"),
                 opt("Whole screen", "fullDisplayZoom"),
             ]),
-            row("remoteScreenLockOnEnd", "Lock this computer when sharing ends", "Locks the screen once the last viewer leaves after control was used. A viewer with control can also choose it when ending."),
-            row("remoteScreenApprovedDevices", "Always allowed devices", "The devices you answered Always allow, each set to View and control or View only. Change a device's level or remove it so it asks again next time."),
+            row("remoteScreenLockOnEnd", "Lock this computer when sharing ends", "Locks the screen when the last viewer leaves."),
+            row("remoteScreenApprovedDevices", "Always allowed devices", "The devices you answered Always allow. Remove one and it asks again next time."),
         ],
     )
 }

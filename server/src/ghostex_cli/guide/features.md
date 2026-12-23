@@ -8358,10 +8358,16 @@ model that works out the steps (or your own with Custom), the quick checks
 model, how it acts, Allow Drive, and an app to keep it to (not on Linux yet). Its API keys are
 saved there too: they stay on your computer (or are read from 1Password with an
 op:// reference) and are never shown again. The OpenAI key is the same one the
-Voice agent uses. Paired phones can also read Freefall's live status remotely
-while Ghostex is open on the computer; with Remote screen control, they can
-send typed or dictated requests, switch between Live and Ask or input modes,
-and answer safety confirmations.
+Voice agent uses.
+
+You can also use Freefall from your phone, in an open Remote screen, while
+Ghostex is open on the computer. Type or dictate what you want, watch what it
+does, switch between Live and Ask, choose how it acts, stop it, and answer the
+questions it asks before it sends, deletes or buys something. It needs Allow
+remote screen on (Settings > Devices > Remote screen) and a phone that computer
+has allowed; any other paired phone can only see what Freefall does, stop it and
+turn it off. Turning the Freefall extension on, saving keys, choosing models and
+Allow Drive are done on the computer.
 
 Settings: `freefallEnabled` (off by default), `freefallStartIn`, `freefallLiveModel`, `freefallModel`, `freefallCustomModel`, `freefallDecider`, `freefallInputMode`, `freefallAllowDrive`, `freefallTargetApp`.
 
@@ -9478,17 +9484,13 @@ Balanced, the default, shows up to 60 on a fast connection and 30 on a slower
 one, Smooth always up to 60 but text can turn blocky on a slow connection;
 typing and small changes always show at once), Sound
 (viewers can hear this computer, on by default), Phone microphone (off by
-default; lets a viewer with control talk into this computer as Ghostex
-Microphone, with its Ghostex Microphone driver row for Install, Update or
-Remove on Mac, automatic PipeWire on Linux, or Set up on Windows), Clipboard
-(on between computers and off for phones until turned on; the phone shows the
-text and asks before each transfer), File transfers (viewers can send and
-download files, on by default), Allow agents to use this screen (off by
-default), Opened from a notification (That window by default, or Whole screen),
-Lock this computer when sharing ends (off by default; locks the screen once the
-last viewer leaves after control was used), and Always allowed devices (each
-set to View and control or View only, with Remove). The rows under the switch
-hide while Remote screen is off.
+default; lets a viewer talk into this computer), Clipboard on phones (off by
+default; the phone shows the text and asks each time; your other computers can
+always copy and paste), File transfers (viewers can send and download files, on
+by default), Allow agents to use this screen (off by default), Opened from a
+notification (on a Mac; That window by default, or Whole screen), Lock this
+computer when sharing ends (off by default) and the devices you always allow,
+each with Remove. Those rows hide while Remote screen is off.
 
 You don't have to be at a computer to turn its Remote screen on. While another
 of your computers is connected and has Remote screen off, its card in
@@ -9518,30 +9520,22 @@ the monitor button above the chat box, right after the project and branch, opens
 that computer's screen too. In a chat over a computer link, the project and
 computer icon stay visible and the monitor button opens computer setup.
 The screen opens in its own window. The first time a
-device asks, the computer being viewed asks whether to approve it as View and
-control or View only (Decline, Allow once, or Always allow); the viewer waits
-for the answer (about a minute). A View only device can only watch the
-screen—computer sound, file access, clipboard, mouse, keyboard, display or
-window switching, microphone input, and locking the computer are all off for
-it—and you can change any Always allowed device between View and control and
-View only in Settings > Devices > Remote screen. Only one viewer holds control
-at a time: a second viewer watches until it takes control. Each viewer holds
-its own lease, so one viewer disconnecting leaves other active viewers running,
-and an unwatched stream stops automatically after 90 seconds idle. A viewer
-with control can also lock the computer when ending its session, and Lock this
-computer when sharing ends locks it automatically once the last viewer leaves
-after control was used. While the computer you view is locked, its window says
-so above the screen until someone unlocks it. While a viewer or an agent uses
-this computer's screen, a thin bar across the top of the Ghostex window shows
-who is watching or controlling it and which display or window is shared, with
-Stop sharing (which ends sharing for everyone at once) and Mute/Unmute whenever
-a viewer uses the phone microphone (silences the microphone for this session
-without changing your setting). Turning Remote screen off also stops sharing.
+device asks, the computer being viewed shows "Allow screen control?" with
+Decline, Allow once and Always allow; the viewer waits for the answer (about a
+minute). An allowed device sees and controls the screen. Several devices can
+watch and control at the same time, and closing one leaves the others open.
+When you end a session on the phone you can also lock the computer, and Lock
+this computer when sharing ends does it every time the last viewer leaves.
+While the computer you view is locked, its window says so above the screen
+until someone unlocks it. While someone uses this computer's screen, a thin bar
+across the top of the Ghostex window says who and which display or window they
+see, with Stop sharing, which ends it for everyone at once, and Mute while a
+viewer uses the microphone. Turning Remote screen off also stops sharing.
 
 The window's top bar has the computer's name, how long it takes to answer (a
 green dot, amber when it is slow, red when it is not connected) and, from left
 to right: copy a screenshot of its whole screen at full size, ready to paste
-into a chat; View only, so your mouse and keyboard stop reaching it; Send keys,
+into a chat; Send keys,
 for the ones your own computer catches first (Alt+Tab, the Super or Windows
 key, Cmd+Space, locking a Mac or Linux computer; Windows takes neither that nor
 Ctrl+Alt+Del from another computer); Actual size, which shows the screen at full size instead of fitting the window (move
@@ -9565,46 +9559,29 @@ computer in Settings > Devices > Remote screen; it stops at once for whoever is
 watching. No speaker shows when that computer's Ghostex is too old for sound,
 its Sound is off, or it is Linux without PulseAudio or PipeWire installed.
 
-You can also send your phone's microphone to the computer while Phone microphone
-(`remoteScreenMic`) is on and you hold control. On a Mac, Ghostex includes a
-virtual microphone driver (Ghostex Microphone) installed with one administrator
-prompt from Settings > Devices > Remote screen; it appears only in Sound Input
-so it never interrupts your speakers, and existing loopback devices such as
-BlackHole also work. On a Mac, Ghostex Microphone becomes the computer's input
-when you press to talk (or turn Keep on), so apps that follow the system input
-hear you without picking it, and the input that was there comes back as soon as
-your last word has been played, or at once when the phone leaves or its link goes
-quiet for a few seconds. Each word waits up to 2.5 seconds for an app on the
-computer to listen, also after you let go, so none are lost while it opens the
-microphone; words nobody heard by then are dropped. If the link drops for less
-than 10 seconds while Keep on is on, Keep on comes back by itself as long as the
-Voice panel stays open and nothing else happens meanwhile.
-On Linux, Ghostex creates a managed PipeWire microphone
-source while sharing and removes it when sharing ends, with no driver install
-or root prompt. On Windows, install a virtual audio cable such as VB-CABLE.
+You can also talk into the computer from your phone, for example into a call or
+a dictation app there. Turn on Phone microphone in Settings > Devices > Remote
+screen on that computer. On a Mac, click Install beside Ghostex Microphone: it
+asks for your password and sound stops for a moment. Linux needs nothing more;
+on Windows, install a virtual microphone such as VB-CABLE. On the phone, hold to
+talk, or turn on Keep on. On a Mac the computer switches to Ghostex Microphone
+while you talk and back afterwards; if an app doesn't follow that, pick Ghostex
+Microphone in the app. Remove, in the same place, takes it off the Mac again;
+deleting Ghostex alone leaves it installed.
 
-On a Mac, when an agent adds a to-do for a step you do in another window on
-this computer (`ghostex needs-you add "<what to do>" --window <id or app>`),
-Opened from a notification (`remoteScreenNotificationTarget`) controls what
-tapping its notification on your phone shows. By default (That window), the
-phone opens a fresh snapshot of only that window with input off and lets you
-open a live stream of just that window while keeping the rest of the screen
-hidden; choosing Whole screen opens a snapshot of the whole display zoomed to
-that window instead. The link drops when the to-do finishes or the window
-closes; if the window is gone when you tap, the phone says so and offers the
-chat instead of the whole screen. Approvals and questions inside Ghostex keep
-opening the chat.
+On a Mac, when an agent adds a to-do for a step in another window on this
+computer (`ghostex needs-you add "<what to do>" --window <id or app>`), tapping
+its notification on your phone shows a picture of only that window, and you can
+open it live with the rest of the screen hidden. Choose Whole screen under
+Opened from a notification (`remoteScreenNotificationTarget`) to see everything,
+zoomed to that window. If the window is gone, the phone says so and offers the
+chat. Approvals and questions inside Ghostex keep opening the chat.
 
-On a Mac, Remote screen uses hardware VideoToolbox H.264/HEVC encoding when
-available. On every computer, the viewer pauses input automatically if frames
-stop arriving so clicks cannot land on a stale picture. On the phone (iOS and
-Android), tap the computer you are on in the computer strip for its card with
-Open screen, or open a computer's page and tap Open screen. Tapping the remote
-screen clicks without opening the phone's keyboard (open the keyboard only from
-its own button), pressing and holding sends a right click without triggering
-phone text selection, two fingers scroll, and pinching zooms. On Android, the
-hardware or gesture Back button steps down through open viewer overlays before
-leaving the screen.
+While the picture is behind, the viewer waits with clicks and typing until it
+catches up. On the phone, tap the computer you are on in the computer strip for
+its card with Open screen, or open a computer's page and tap Open screen. A tap
+clicks without opening the phone's keyboard (its own button opens it), press and
+hold is a right click, two fingers scroll, and pinching zooms.
 
 When a screen can't open, or opens without mouse and keyboard, its window (and
 the phone) says why and what to do on that computer. On a Mac, drag
@@ -9634,11 +9611,10 @@ closed-lid mode (below), or in clamshell mode with power, an external screen,
 keyboard and mouse connected. If the screen helper itself fails, retry and use
 Copy fix steps if it fails again.
 
-If the link to a phone goes quiet for three seconds, the computer lets go of
-any keys or mouse button that phone was holding, and the phone says so while
-it reconnects. When sharing stops on the computer, the phone shows why at
-once. On a Mac, the phone opens the display you last looked at, or the main
-display if that one is gone.
+When the link to a phone drops, the computer lets go of any keys or mouse button
+that phone was holding, and the phone says so while it reconnects. When sharing
+stops on the computer, the phone shows why. On a Mac, the phone opens the
+display you last looked at.
 
 On Linux, the computer needs a signed-in
 desktop. GNOME, KDE and similar desktops also need PipeWire and their desktop

@@ -316,15 +316,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "auto lock",
             "end session",
         ],
-        "remoteScreenApprovedDevices" => &[
-            "remote screen",
-            "view only",
-            "view and control",
-            "watch only",
-            "control",
-            "access level",
-            "trusted devices",
-        ],
+        "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
         _ => &[],
     }
 }

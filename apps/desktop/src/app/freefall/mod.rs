@@ -14,7 +14,7 @@ mod driver;
 pub(crate) mod panel;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use ghostex_gx_core::FreefallCommandOp;
@@ -38,6 +38,10 @@ const INSTALL_POLL: Duration = Duration::from_millis(1200);
 const MAX_ROWS: usize = 200;
 /// Maximum remote text instructions queued while Freefall finishes starting.
 const MAX_PENDING_REMOTE_TEXT: usize = 10;
+/// How often the words of a sentence still being spoken are published.
+const PARTIAL_PUBLISH_EVERY: Duration = Duration::from_millis(250);
+/// The longest a remote client's hold to talk keeps the microphone open.
+const REMOTE_TALK_LIMIT: Duration = Duration::from_secs(60);
 
 fn next_desktop_instance_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -163,8 +167,8 @@ pub(crate) struct FreefallRow {
     pub(crate) text: String,
 }
 
-/// A step Freefall asks about before it does it (a send, a delete, a purchase). Both the desktop
-/// panel (and on a Mac, Freefall's own overlay) and remote clients can answer it.
+/// A step Freefall asks about before it does it (a send, a delete, a purchase). The desktop panel
+/// (on a Mac, Freefall's own overlay) and remote clients can answer it.
 #[derive(Clone, Debug)]
 pub(crate) struct FreefallConfirm {
     pub(crate) id: String,
@@ -211,6 +215,10 @@ pub(crate) struct Freefall {
     input_mode_override: Option<String>,
     /// Remote text instructions queued while Freefall finishes starting.
     pending_remote_text: Vec<String>,
+    /// Counts the talk button's presses, so a remote press nobody let go of ends only itself.
+    talk_press: u64,
+    /// When the words of a sentence still being spoken were last published.
+    partial_published_at: Option<Instant>,
 }
 
 impl Default for Freefall {
@@ -241,6 +249,8 @@ impl Default for Freefall {
             start_live_override: None,
             input_mode_override: None,
             pending_remote_text: Vec::new(),
+            talk_press: 0,
+            partial_published_at: None,
         }
     }
 }
@@ -258,6 +268,15 @@ impl Freefall {
         self.rows.push(FreefallRow { kind, text });
         let excess = self.rows.len().saturating_sub(MAX_ROWS);
         self.rows.drain(..excess);
+    }
+
+    /// The remote text still waiting for the start won't be sent: one line says so, as the phone
+    /// has already emptied its field.
+    fn drop_pending_remote_text(&mut self) {
+        let unsent = std::mem::take(&mut self.pending_remote_text);
+        if !unsent.is_empty() {
+            self.push(RowKind::Note, format!("Not sent: {}", unsent.join(" / ")));
+        }
     }
 
     fn wire_row(row: &FreefallRow) -> WireRow {
@@ -507,7 +526,7 @@ impl GhostexGpuiApp {
                 self.freefall_failed(text(install, "message"), lines, cx);
             }
             _ => {
-                self.freefall.pending_remote_text.clear();
+                self.freefall.drop_pending_remote_text();
                 self.freefall.phase = FreefallPhase::NeedsInstall {
                     version: text(install, "version"),
                 };
@@ -568,7 +587,7 @@ impl GhostexGpuiApp {
         self.freefall.partial = None;
         self.freefall.start_live_override = None;
         self.freefall.input_mode_override = None;
-        self.freefall.pending_remote_text.clear();
+        self.freefall.drop_pending_remote_text();
         self.publish_freefall_remote_state(cx);
         cx.notify();
     }
@@ -725,6 +744,16 @@ impl GhostexGpuiApp {
                     state.push(line.kind, line.text);
                 } else {
                     state.partial = Some(line);
+                    // Every publish sends the whole state to each client: words still being
+                    // spoken go out a few times a second.
+                    if state
+                        .partial_published_at
+                        .is_some_and(|at| at.elapsed() < PARTIAL_PUBLISH_EVERY)
+                    {
+                        cx.notify();
+                        return;
+                    }
+                    state.partial_published_at = Some(Instant::now());
                 }
             }
             "label" => state.label = Some(text(event, "label")),
@@ -774,6 +803,18 @@ impl GhostexGpuiApp {
             _ => return,
         }
         if connected_now {
+            // A Start sent again while it was starting, after the start read the first one.
+            if let Some(mode) = self.freefall.input_mode_override.take()
+                && mode != self.freefall.input_mode
+                && (mode != "background" || self.freefall.background_available)
+            {
+                self.set_freefall_input_mode(&mode, cx);
+            }
+            if let Some(live) = self.freefall.start_live_override.take()
+                && live != self.freefall.live
+            {
+                self.set_freefall_live(live, cx);
+            }
             let queued = std::mem::take(&mut self.freefall.pending_remote_text);
             for line in queued {
                 let _ = self.send_freefall_text(&line, cx);
@@ -819,6 +860,7 @@ impl GhostexGpuiApp {
 
     pub(crate) fn set_freefall_talking(&mut self, down: bool, cx: &mut gpui::Context<Self>) {
         self.freefall.listening = down;
+        self.freefall.talk_press = self.freefall.talk_press.wrapping_add(1);
         self.freefall_send(json!({ "cmd": "talk", "down": down }));
         self.publish_freefall_remote_state(cx);
         cx.notify();
@@ -991,14 +1033,18 @@ impl GhostexGpuiApp {
                         self.freefall_remote_accepted()
                     }
                     FreefallPhase::Checking | FreefallPhase::Starting => {
-                        if self.freefall.pending_remote_text.len() < MAX_PENDING_REMOTE_TEXT {
-                            self.freefall.pending_remote_text.push(text);
+                        if self.freefall.pending_remote_text.len() >= MAX_PENDING_REMOTE_TEXT {
+                            return self.freefall_remote_refused(
+                                "notRunning",
+                                "Freefall is still starting. Try again in a moment.",
+                            );
                         }
+                        self.freefall.pending_remote_text.push(text);
                         self.freefall_remote_accepted()
                     }
                     FreefallPhase::NeedsInstall { .. } => self.freefall_remote_refused(
                         "notInstalled",
-                        "Freefall isn't installed yet. Install it from the Freefall drawer or Settings > Extensions > Freefall.",
+                        "Freefall isn't installed yet. Install it in Settings > Extensions > Freefall.",
                     ),
                     FreefallPhase::Installing { .. } => self.freefall_remote_refused(
                         "notInstalled",
@@ -1079,6 +1125,19 @@ impl GhostexGpuiApp {
                     );
                 }
                 self.set_freefall_talking(down, cx);
+                if down {
+                    // A client that went away never lets go: the microphone closes by itself.
+                    let press = self.freefall.talk_press;
+                    cx.spawn(async move |app, cx| {
+                        cx.background_executor().timer(REMOTE_TALK_LIMIT).await;
+                        let _ = app.update(cx, |app, cx| {
+                            if app.freefall.talk_press == press && app.freefall.listening {
+                                app.set_freefall_talking(false, cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
                 self.freefall_remote_accepted()
             }
             FreefallCommandOp::AnswerConfirm { id, approved } => {

@@ -16461,7 +16461,7 @@
     {
       "key": "remoteScreenMic",
       "title": "Phone microphone",
-      "subtitle": "Let a viewer with control talk into this computer. Apps here hear it as Ghostex Microphone.",
+      "subtitle": "Let a viewer talk into this computer. Apps here hear it as Ghostex Microphone.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
@@ -16473,7 +16473,7 @@
     {
       "key": "remoteScreenMicDriver",
       "title": "Ghostex Microphone",
-      "subtitle": "Virtual microphone driver on this computer: install, update or remove on Mac, automatic via PipeWire on Linux, or set up a virtual microphone such as VB-CABLE on Windows.",
+      "subtitle": "The microphone your apps pick to hear your phone. Install or remove it on a Mac, set up VB-CABLE on Windows; Linux needs nothing.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
@@ -16483,8 +16483,8 @@
     },
     {
       "key": "remoteScreenClipboard",
-      "title": "Clipboard",
-      "subtitle": "On between computers; off for phones until turned on. The phone shows the text and asks before each transfer.",
+      "title": "Clipboard on phones",
+      "subtitle": "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your other computers always can.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
@@ -16520,7 +16520,7 @@
     {
       "key": "remoteScreenNotificationTarget",
       "title": "Opened from a notification",
-      "subtitle": "What opening a window-linked to-do notification shows on your phone (Mac). That window shows only that window and keeps the rest of the screen hidden; Whole screen shows the whole screen, zoomed to it. If the window is gone, the phone says so and offers the chat instead of the whole screen. Approvals inside Ghostex still open the chat.",
+      "subtitle": "What your phone shows when you tap a to-do about one window: only that window, or the whole screen zoomed to it.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
@@ -16537,12 +16537,13 @@
           "value": "fullDisplayZoom"
         }
       ],
-      "agentWritable": false
+      "agentWritable": false,
+      "availability": "Only on macOS."
     },
     {
       "key": "remoteScreenLockOnEnd",
       "title": "Lock this computer when sharing ends",
-      "subtitle": "Locks the screen once the last viewer leaves after control was used. A viewer with control can also choose it when ending.",
+      "subtitle": "Locks the screen when the last viewer leaves.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
@@ -16554,7 +16555,7 @@
     {
       "key": "remoteScreenApprovedDevices",
       "title": "Always allowed devices",
-      "subtitle": "The devices you answered Always allow, each set to View and control or View only. Change a device's level or remove it so it asks again next time.",
+      "subtitle": "The devices you answered Always allow. Remove one and it asks again next time.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",

@@ -37,7 +37,6 @@ pub(super) enum ViewerEvent {
     /// The screen connected, closed, or changed what it offers.
     Info(ScreenInfo),
     SoundFailed,
-    ClipboardRefused,
 }
 
 /// The connection's status and what arrived, shared between the WebSocket/decoder thread and GPUI.
@@ -49,7 +48,6 @@ struct ViewerShared {
     info: ScreenInfo,
     status: ViewerStatus,
     incoming_clipboard: VecDeque<String>,
-    clipboard_refused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,8 +71,6 @@ pub(crate) struct NativeRemoteScreenViewer {
     info: ScreenInfo,
     /// What the window last showed.
     status: ViewerStatus,
-    /// The person chose to only watch: nothing they do reaches the computer.
-    view_only: bool,
     /// One pixel of the screen on one of this window's, instead of fitting it.
     actual_size: bool,
     /// Where the top left of a screen larger than the window is, in logical pixels from the
@@ -105,7 +101,6 @@ impl NativeRemoteScreenViewer {
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
             incoming_clipboard: VecDeque::new(),
-            clipboard_refused: false,
         }));
         let (cmd_tx, cmd_rx) = mpsc::channel::<String>();
         let stop = Arc::new(AtomicBool::new(false));
@@ -167,11 +162,7 @@ impl NativeRemoteScreenViewer {
                             changed = true;
                         }
                         let mut info = sh.info.clone();
-                        let clip_refused = std::mem::take(&mut sh.clipboard_refused);
                         drop(sh);
-                        if clip_refused {
-                            cx.emit(ViewerEvent::ClipboardRefused);
-                        }
                         if view.sound.failed.swap(false, Ordering::Relaxed) {
                             cx.emit(ViewerEvent::SoundFailed);
                         }
@@ -209,7 +200,6 @@ impl NativeRemoteScreenViewer {
             sound,
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
-            view_only: false,
             actual_size: false,
             pan: Point::default(),
             scale_factor: window.scale_factor(),
@@ -219,9 +209,9 @@ impl NativeRemoteScreenViewer {
         }
     }
 
-    /// Something the person did, unless they only watch.
+    /// Something the person did, unless that computer can only be watched.
     fn send(&self, cmd: String) {
-        if !self.view_only && !self.info.read_only {
+        if !self.info.read_only {
             let _ = self.cmd_tx.send(cmd);
         }
     }
@@ -242,11 +232,6 @@ impl NativeRemoteScreenViewer {
                         .spawn(async move { sound.save() })
                         .detach();
                 }
-            }
-            ScreenCommand::ViewOnly(on) => {
-                // Whatever is held down is let go before nothing more gets through.
-                self.send("r".into());
-                self.view_only = on;
             }
             ScreenCommand::ActualSize(on) => {
                 self.actual_size = on;
@@ -402,7 +387,7 @@ impl NativeRemoteScreenViewer {
             ScrollDelta::Lines(l) => (-l.x as f64 * 48.0, -l.y as f64 * 48.0),
         };
         // Only watching: the wheel moves the view, since it reaches nothing over there.
-        if self.actual_size && (self.view_only || self.info.read_only) {
+        if self.actual_size && self.info.read_only {
             if self.pan_by(-dx as f32, -dy as f32) {
                 cx.notify();
             }
@@ -419,19 +404,10 @@ impl NativeRemoteScreenViewer {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view_only || self.info.read_only {
-            return;
-        }
         // Sync local clipboard before forwarding Ctrl+V / Cmd+V so remote paste gets fresh text.
-        // If Clipboard is off on the remote computer, refuse the paste locally instead of letting
-        // Ctrl+V / Cmd+V paste the remote computer's stale clipboard.
         if (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
             && event.keystroke.key.eq_ignore_ascii_case("v")
         {
-            if !self.info.clipboard {
-                cx.emit(ViewerEvent::ClipboardRefused);
-                return;
-            }
             if let Some(item) = cx.read_from_clipboard() {
                 if let Some(text) = item.text() {
                     self.send(format!("c,{text}"));
@@ -792,10 +768,6 @@ fn run_viewer_loop(
                         // The computer's Sound switch was turned on or off while it is viewed.
                         Some("audio") => {
                             offer_sound(val.get("on").and_then(Value::as_bool) == Some(true));
-                        }
-                        Some("clipRefused") => {
-                            let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
-                            sh.clipboard_refused = true;
                         }
                         Some("ping") => {
                             if let Some(s) = val.get("s").and_then(Value::as_u64) {

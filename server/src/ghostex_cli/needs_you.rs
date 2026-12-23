@@ -295,7 +295,7 @@ fn print_answer(subcommand: &str, answer: &Value) {
     }
 }
 
-/// Every value of a flag given more than once (`--answer A --answer B`), each kept whole.
+/// " (linked to <app> window <id>)" for a to-do about one window.
 fn window_note(answer: &Value) -> String {
     let Some(win) = answer.get("window").and_then(Value::as_object) else {
         return String::new();
@@ -314,6 +314,7 @@ fn window_note(answer: &Value) -> String {
     }
 }
 
+/// Every value of a flag given more than once (`--answer A --answer B`), each kept whole.
 fn repeated(args: &[String], name: &str) -> Vec<String> {
     let flag = format!("--{name}");
     let inline = format!("--{name}=");

@@ -1209,9 +1209,6 @@ impl RemoteTab {
         match state {
             s if s.starts_with("remote-screen") && !s.starts_with("remote-screen-machine") => {
                 self.pending_scroll = Some(ScrollTarget::Folds);
-                if s == "remote-screen-menu" {
-                    self.remote_screen.access_menu_device = Some("dev-1".to_string());
-                }
             }
             "remote-tailscale-qr" => {
                 self.qr_preview = Some(PathCard::Tailscale);

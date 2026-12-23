@@ -23,9 +23,8 @@
 //! Remote machines tab with Macbook's setup failed: its tile's short status) and
 //! `remote-machine-failed-sheet` (Macbook's sheet with the status panel, Reinstall included),
 //! `remote-screen` (the Remote screen row open with it on, Phone microphone ready, shared with a
-//! phone, two always allowed devices with `accessLevel` control/view and ready Mac permissions),
-//! `remote-screen-off` (the same row with the switch off), `remote-screen-menu` (per-device
-//! View and control / View only menu open), `remote-screen-mic-install` / `remote-screen-mic-ready`
+//! phone, two always allowed devices and ready Mac permissions), `remote-screen-off` (the same row
+//! with the switch off), `remote-screen-mic-install` / `remote-screen-mic-ready`
 //! / `remote-screen-mic-update` / `remote-screen-mic-reinstall` / `remote-screen-mic-linux` /
 //! `remote-screen-mic-windows` (each virtual microphone driver state in one command),
 //! and `remote-screen-machine` (the connected machine's dialog with Open screen),
@@ -151,7 +150,7 @@ fn mic_status_for(state: &str) -> Value {
             (
                 "installHint",
                 json!(
-                    "macOS needs a small sound driver for this. It asks for your password once and stops sound for a moment."
+                    "macOS needs a small sound driver for this. It asks for your password and stops sound for a moment."
                 ),
             ),
         ]),
@@ -200,14 +199,11 @@ fn fixture_for(state: &str) -> RemoteFixture {
         "remote-ssh-off" | "remote-ssh-popover" | "remote-ssh-link"
     );
     let mic_status = mic_status_for(state);
-    let mic_on = state == "remote-screen"
-        || state == "remote-screen-menu"
-        || state.starts_with("remote-screen-mic-");
+    let mic_on = state == "remote-screen" || state.starts_with("remote-screen-mic-");
     let platform = match state {
         "remote-screen-mic-linux" => "linux-wayland-portal",
         "remote-screen-mic-windows" => "windows",
         s if s == "remote-screen"
-            || s == "remote-screen-menu"
             || s == "remote-screen-mac"
             || s.starts_with("remote-screen-mac-")
             || s.starts_with("remote-screen-mic-") =>
@@ -246,18 +242,8 @@ fn fixture_for(state: &str) -> RemoteFixture {
             "notificationTargetMode": "windowOnly",
             "agentAccessEnabled": false,
             "approvedDevices": [
-                {
-                    "deviceId": "dev-1",
-                    "deviceName": "Pixel 9 Pro",
-                    "approvedAtMs": 0,
-                    "accessLevel": "control",
-                },
-                {
-                    "deviceId": "dev-2",
-                    "deviceName": "Studio",
-                    "approvedAtMs": 0,
-                    "accessLevel": "view",
-                },
+                { "deviceId": "dev-1", "deviceName": "Pixel 9 Pro", "approvedAtMs": 0 },
+                { "deviceId": "dev-2", "deviceName": "Studio", "approvedAtMs": 0 },
             ],
             "pendingApprovals": [],
         }),
@@ -342,10 +328,7 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             "remoteScreenEnabled".into(),
             json!(state != "remote-screen-off"),
         );
-        if state == "remote-screen"
-            || state == "remote-screen-menu"
-            || state.starts_with("remote-screen-mic-")
-        {
+        if state == "remote-screen" || state.starts_with("remote-screen-mic-") {
             settings.insert("remoteScreenMic".into(), json!(true));
         }
     }
@@ -484,22 +467,6 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                     "message": "Ghostex Microphone was removed.",
                     "status": fixture.mic_status,
                 }))
-            }
-            "/api/remoteScreenApprove" => {
-                let id = params.get("deviceId").cloned().unwrap_or(Value::Null);
-                let access = params
-                    .get("accessLevel")
-                    .and_then(Value::as_str)
-                    .unwrap_or("control");
-                let mut updated = Value::Null;
-                if let Some(devices) = fixture.screen["approvedDevices"].as_array_mut() {
-                    if let Some(device) = devices.iter_mut().find(|d| d.get("deviceId") == Some(&id))
-                    {
-                        device["accessLevel"] = json!(access);
-                        updated = device.clone();
-                    }
-                }
-                Ok(json!({ "updated": !updated.is_null(), "device": updated }))
             }
             "/api/remoteScreenRevoke" => {
                 let id = params.get("deviceId").cloned().unwrap_or(Value::Null);

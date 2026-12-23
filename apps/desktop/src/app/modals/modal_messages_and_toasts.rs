@@ -330,17 +330,9 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::RemoteScreenApproval {
                 approval_id,
                 decision,
-                selected_access_level,
                 sharing_epoch,
-                ..
             } => {
-                self.remote_screen_answer(
-                    approval_id.clone(),
-                    *decision,
-                    *selected_access_level,
-                    *sharing_epoch,
-                    cx,
-                );
+                self.remote_screen_answer(approval_id.clone(), *decision, *sharing_epoch, cx);
             }
         }
     }

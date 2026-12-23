@@ -18,11 +18,11 @@ use super::super::super::fields::{RowCardTone, row_card, settings_icon};
 use super::RemoteTab;
 use super::paired_devices::remote_row;
 use super::style::*;
-use ghostex_gx_protocol::remote_screen::{RemoteScreenAccessLevel, RemoteScreenStatus};
+use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, anchored, deferred, div, px,
+    Styled as _, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -44,12 +44,12 @@ const NOTIFICATION_TARGETS: [(&str, &str, &str); 2] = [
     (
         "windowOnly",
         "That window",
-        "For to-dos linked to a window on this computer: shows only that window and keeps the rest of the screen hidden. Approvals inside Ghostex still open the chat.",
+        "Your phone shows only the window the to-do is about.",
     ),
     (
         "fullDisplayZoom",
         "Whole screen",
-        "For to-dos linked to a window on this computer: shows the whole screen, zoomed to that window. Approvals inside Ghostex still open the chat.",
+        "Your phone shows the whole screen, zoomed to the window the to-do is about.",
     ),
 ];
 
@@ -80,15 +80,11 @@ pub(crate) struct RemoteScreenView {
     pub(super) status: Option<RemoteScreenStatus>,
     /// The always allowed device whose Remove is on its way.
     pub(super) removing: Option<String>,
-    /// The always allowed device whose access-level change is on its way.
-    pub(super) updating_access: Option<String>,
-    /// Which always allowed device currently has its View/Control menu open.
-    pub(super) access_menu_device: Option<String>,
     pub(super) resetting: bool,
     /// The host is opening the shared permission guide.
     pub(super) asking: bool,
     pub(super) guide_error: Option<String>,
-    /// Why the last Remove or access-level change did not work.
+    /// Why the last Remove did not work.
     pub(super) error: Option<String>,
     /// Why the last Reset permission did not work.
     pub(super) reset_error: Option<String>,
@@ -103,16 +99,6 @@ impl RemoteTab {
             .value(key)
             .as_bool()
             .unwrap_or(matches!(key, FILE_TRANSFER | SOUND))
-    }
-
-    /// Raw saved `remoteScreenClipboard` setting (`None` when never explicitly saved on disk).
-    fn remote_screen_clipboard_saved(&self, cx: &gpui::App) -> Option<bool> {
-        self.store
-            .read(cx)
-            .raw_values()
-            .map()
-            .get(CLIPBOARD)
-            .and_then(Value::as_bool)
     }
 
     /// The Picture while things move choice, as an index into [`QUALITIES`] (Balanced when unset).
@@ -143,14 +129,6 @@ impl RemoteTab {
         self.store.update(cx, |store, cx| {
             store.apply_patch(patch, "settings:control", cx)
         });
-        if key == ENABLED {
-            // Invalidate any pre-toggle `sharingEpoch` and refresh so changing a device's access
-            // right after an off/on cycle uses the fresh epoch on the first try.
-            if let Some(status) = self.remote_screen.status.as_mut() {
-                status.sharing_epoch = None;
-            }
-            self.refresh_remote_screen(cx);
-        }
     }
 
     /// Opened from a notification choice, as an index into [`NOTIFICATION_TARGETS`] (`windowOnly`
@@ -176,96 +154,11 @@ impl RemoteTab {
         });
     }
 
-    fn set_remote_screen_device_access(
-        &mut self,
-        device_id: String,
-        access_level: RemoteScreenAccessLevel,
-        cx: &mut Context<Self>,
-    ) {
-        self.remote_screen.access_menu_device = None;
-        self.remote_screen.updating_access = Some(device_id.clone());
-        self.remote_screen.error = None;
-        cx.notify();
-        self.post_remote_screen_device_access(device_id, access_level, true, cx);
-    }
-
-    fn post_remote_screen_device_access(
-        &mut self,
-        device_id: String,
-        access_level: RemoteScreenAccessLevel,
-        allow_epoch_retry: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let sent_epoch = self
-            .remote_screen
-            .status
-            .as_ref()
-            .and_then(|s| s.sharing_epoch);
-        let mut params = json!({ "deviceId": device_id, "accessLevel": access_level.as_str() });
-        if let Some(epoch) = sent_epoch {
-            params["sharingEpoch"] = json!(epoch);
-        }
-        self.rpc(
-            "/api/remoteScreenApprove",
-            params,
-            TIMEOUT,
-            cx,
-            move |this, answer, cx| {
-                if let Err(error) = answer {
-                    if allow_epoch_retry && sent_epoch.is_some() {
-                        // Sharing may have been switched off and back on since this page last read
-                        // status: fetch the fresh epoch once and retry transparently if the device
-                        // is still approved under the newer epoch.
-                        this.rpc(
-                            "/api/remoteScreenStatus",
-                            json!({}),
-                            TIMEOUT,
-                            cx,
-                            move |this, status_answer, cx| {
-                                if let Ok(fresh) = status_answer.and_then(|value| {
-                                    serde_json::from_value::<RemoteScreenStatus>(value)
-                                        .map_err(|e| e.to_string())
-                                }) {
-                                    let retry = should_retry_device_access_after_epoch_change(
-                                        sent_epoch, &fresh, &device_id,
-                                    );
-                                    this.remote_screen.status = Some(fresh);
-                                    if retry {
-                                        this.post_remote_screen_device_access(
-                                            device_id,
-                                            access_level,
-                                            false,
-                                            cx,
-                                        );
-                                        return;
-                                    }
-                                }
-                                this.remote_screen.updating_access = None;
-                                this.remote_screen.error = Some(error);
-                                cx.notify();
-                            },
-                        );
-                        return;
-                    }
-                    this.remote_screen.updating_access = None;
-                    this.remote_screen.error = Some(error);
-                    this.refresh_remote_screen(cx);
-                    cx.notify();
-                    return;
-                }
-                this.remote_screen.updating_access = None;
-                this.refresh_remote_screen(cx);
-                cx.notify();
-            },
-        );
-    }
-
     /// Reads this computer's Remote screen status (the page's slow refresh and after a change).
     pub(super) fn refresh_remote_screen(&mut self, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             return;
         }
-        self.refresh_remote_screen_mic(cx);
         self.rpc(
             "/api/remoteScreenStatus",
             json!({}),
@@ -277,6 +170,7 @@ impl RemoteTab {
                     .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string()))
                 {
                     this.remote_screen.status = Some(status);
+                    this.refresh_remote_screen_mic_if_shown(cx);
                     // The preview binary's Remote screen states scroll to the row once its rows
                     // are laid out (mod.rs `apply_preview_state`).
                     if this
@@ -362,9 +256,8 @@ pub(super) fn remote_screen_summary(tab: &RemoteTab, cx: &gpui::App) -> String {
     match tab.remote_screen.status.as_ref() {
         Some(status) if status.running => {
             let primary = status
-                .control_holder_name
+                .viewer_name
                 .clone()
-                .or_else(|| status.viewer_name.clone())
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or_else(|| "another device".to_string());
             let others = (status.viewer_count as usize).saturating_sub(1);
@@ -374,7 +267,7 @@ pub(super) fn remote_screen_summary(tab: &RemoteTab, cx: &gpui::App) -> String {
                 n => format!("On · Shared with {primary} and {n} others"),
             }
         }
-        Some(status) if status.agent_active => "On · Shared with Agent".to_string(),
+        Some(status) if status.agent_active => "On · An agent is using it".to_string(),
         _ => "On · Each new device asks first".to_string(),
     }
 }
@@ -397,6 +290,9 @@ pub(super) fn remote_screen_rows(
     )];
     // The rows under the switch hide while it is off (AGENTS.md, dependent Settings rows).
     if !enabled {
+        rows.extend(super::remote_screen_mic::installed_microphone_row(
+            tab, t, cx,
+        ));
         return rows;
     }
     let reset_card = tab.remote_screen.reset_error.clone().map(|error| {
@@ -434,13 +330,12 @@ pub(super) fn remote_screen_rows(
         cx,
     ));
     rows.extend(super::remote_screen_mic::remote_screen_mic_rows(tab, t, cx));
-    let (clipboard_line, clipboard_on) = clipboard_row_state(tab.remote_screen_clipboard_saved(cx));
     rows.push(switch_row(
         t,
         "remote-screen-clipboard",
-        "Clipboard",
-        clipboard_line,
-        clipboard_on,
+        "Clipboard on phones",
+        "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your other computers always can.",
+        tab.remote_screen_switch(CLIPBOARD, cx),
         CLIPBOARD,
         cx,
     ));
@@ -462,12 +357,20 @@ pub(super) fn remote_screen_rows(
         AGENT_ACCESS,
         cx,
     ));
-    rows.push(notification_target_row(tab, t, cx));
+    // One window can be shown alone only on a Mac (server/src/remote_screen/windows.rs).
+    if tab
+        .remote_screen
+        .status
+        .as_ref()
+        .is_some_and(|status| status.platform == "macos")
+    {
+        rows.push(notification_target_row(tab, t, cx));
+    }
     rows.push(switch_row(
         t,
         "remote-screen-lock-on-end",
         "Lock this computer when sharing ends",
-        "Locks the screen once the last viewer leaves after control was used. A viewer with control can also choose it when ending.",
+        "Locks the screen when the last viewer leaves.",
         tab.remote_screen_switch(LOCK_ON_END, cx),
         LOCK_ON_END,
         cx,
@@ -476,9 +379,9 @@ pub(super) fn remote_screen_rows(
         row_card(
             "remote-screen-remove-error",
             RowCardTone::Error,
-            "Couldn't update the device",
+            "Couldn't remove the device",
         )
-        .body("Ghostex couldn't save that change for the always allowed device. Try again.")
+        .body("Ghostex couldn't remove it from the always allowed devices. Try again.")
         .detail(Some(error))
         .render(&t.p)
     });
@@ -487,45 +390,6 @@ pub(super) fn remote_screen_rows(
         remove_card,
     ));
     rows
-}
-
-/// Whether a failed device-access change from Settings should transparently retry once with the
-/// fresh `sharingEpoch` after an off/on cycle. Never retries when sharing is off, when the epoch
-/// did not advance, or when the device is no longer in `approved_devices`.
-fn should_retry_device_access_after_epoch_change(
-    sent_epoch: Option<u64>,
-    fresh: &RemoteScreenStatus,
-    device_id: &str,
-) -> bool {
-    let Some(sent) = sent_epoch else {
-        return false;
-    };
-    fresh.enabled
-        && fresh.sharing_epoch.is_some_and(|now| now != sent)
-        && fresh
-            .approved_devices
-            .iter()
-            .any(|dev| dev.device_id == device_id)
-}
-
-/// Truthful description and switch state for the Clipboard row (`remoteScreenClipboard`): when
-/// never saved (`None`), clipboard stays on between computers and off for phones until turned on
-/// (`server/src/remote_screen/gate.rs` `remote_screen_clipboard_for_viewer`).
-fn clipboard_row_state(saved: Option<bool>) -> (&'static str, bool) {
-    match saved {
-        None => (
-            "On between computers; off for phones until turned on. The phone shows the text and asks before each transfer.",
-            false,
-        ),
-        Some(true) => (
-            "On for computers and phones. The phone shows the text and asks before each transfer.",
-            true,
-        ),
-        Some(false) => (
-            "Off for both computers and phones. Turn on to let viewers send and copy text.",
-            false,
-        ),
-    }
 }
 
 /// A Remote row with its warning or error card under it, as one child of its frame, lined up with
@@ -671,190 +535,6 @@ fn notification_target_row(
             NOTIFICATION_TARGETS[selected].2.to_string(),
         ))
         .child(div().flex_shrink_0().w(px(260.0)).child(picker))
-        .into_any_element()
-}
-
-/// One option row inside [`device_access_menu`].
-fn device_access_menu_item(
-    t: &RemoteTokens,
-    device_id: &str,
-    current: RemoteScreenAccessLevel,
-    level: RemoteScreenAccessLevel,
-    title: &'static str,
-    line: &'static str,
-    cx: &mut Context<RemoteTab>,
-) -> AnyElement {
-    let picked = current == level;
-    let pick_device_id = device_id.to_string();
-    let item_id = SharedString::from(format!(
-        "remote-screen-access-{}-{}",
-        device_id,
-        level.as_str()
-    ));
-    let hover_bg = hsla(t.p.popup_hover);
-    h_flex()
-        .id(item_id.clone())
-        .role(gpui::Role::Button)
-        .aria_label(title)
-        .aria_toggled(a11y_toggled(picked))
-        .accessibility_id(item_id)
-        .w_full()
-        .items_center()
-        .gap(px(10.0))
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded(px(UI_RADIUS_SMALL))
-        .cursor_pointer()
-        .when(picked, |this| this.bg(hsla(t.p.popup_selected)))
-        .hover(move |this| this.bg(hover_bg))
-        .on_bound_press(stopping_press(bind_press(
-            cx,
-            move |tab: &mut RemoteTab, _window, cx| {
-                if picked {
-                    tab.remote_screen.access_menu_device = None;
-                    cx.notify();
-                } else {
-                    tab.set_remote_screen_device_access(pick_device_id.clone(), level, cx);
-                }
-            },
-        )))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
-                        .text_color(hsla(t.foreground))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(16.0))
-                        .text_color(hsla(css_fade(t.foreground, 0.66)))
-                        .child(line),
-                ),
-        )
-        .child(div().w(px(14.0)).children(
-            picked.then(|| settings_icon("modals/settings/check.svg", 14.0, t.foreground)),
-        ))
-        .into_any_element()
-}
-
-/// Per-device access level menu ("View and control" / "View only") on an always allowed device.
-fn device_access_menu(
-    tab: &RemoteTab,
-    t: &RemoteTokens,
-    device_id: &str,
-    current: RemoteScreenAccessLevel,
-    cx: &mut Context<RemoteTab>,
-) -> AnyElement {
-    let open = tab.remote_screen.access_menu_device.as_deref() == Some(device_id);
-    let busy = tab.remote_screen.updating_access.as_deref() == Some(device_id);
-    let label = match current {
-        RemoteScreenAccessLevel::Control => "View and control",
-        RemoteScreenAccessLevel::View => "View only",
-    };
-    let toggle_id = device_id.to_string();
-    let trigger_id = SharedString::from(format!("remote-screen-access-trigger-{device_id}"));
-    let fills = neutral_button_fills(t.p.light);
-    let trigger = h_flex()
-        .id(trigger_id.clone())
-        .role(gpui::Role::Button)
-        .aria_label(label)
-        .accessibility_id(trigger_id)
-        .flex_shrink_0()
-        .h(px(24.0))
-        .pl(px(10.0))
-        .pr(px(6.0))
-        .gap(px(4.0))
-        .items_center()
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .bg(hsla(fills.rest))
-        .text_size(px(12.0))
-        .line_height(px(16.0))
-        .text_color(hsla(t.p.foreground))
-        .whitespace_nowrap()
-        .when(!busy, |this| {
-            this.cursor_pointer()
-                .hover(move |this| this.bg(hsla(fills.hover)))
-                .on_bound_press(stopping_press(bind_press(
-                    cx,
-                    move |tab: &mut RemoteTab, _window, cx| {
-                        if tab.remote_screen.access_menu_device.as_deref()
-                            == Some(toggle_id.as_str())
-                        {
-                            tab.remote_screen.access_menu_device = None;
-                        } else {
-                            tab.remote_screen.access_menu_device = Some(toggle_id.clone());
-                        }
-                        cx.notify();
-                    },
-                )))
-        })
-        .children(busy.then(|| spinner("remote-screen-access-spinner", 12.0, t.muted, 800)))
-        .child(label)
-        .child(settings_icon(
-            "modals/settings/chevron-down.svg",
-            12.0,
-            t.muted,
-        ));
-
-    let popup = open.then(|| {
-        let control_item = device_access_menu_item(
-            t,
-            device_id,
-            current,
-            RemoteScreenAccessLevel::Control,
-            "View and control",
-            "Move the pointer, type, use files",
-            cx,
-        );
-        let view_item = device_access_menu_item(
-            t,
-            device_id,
-            current,
-            RemoteScreenAccessLevel::View,
-            "View only",
-            "See the screen, nothing else",
-            cx,
-        );
-        div().absolute().top_full().right_0().child(
-            deferred(
-                anchored()
-                    .anchor(gpui::Anchor::TopRight)
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(
-                        super::super::super::fields::settings_menu_panel(&t.p, v_flex())
-                            .id(SharedString::from(format!(
-                                "remote-screen-access-menu-{device_id}"
-                            )))
-                            .occlude()
-                            .mt(px(4.0))
-                            .w(px(264.0))
-                            .p(px(6.0))
-                            .gap(px(2.0))
-                            .on_mouse_down_out(cx.listener(
-                                |tab, _: &gpui::MouseDownEvent, _window, cx| {
-                                    tab.remote_screen.access_menu_device = None;
-                                    cx.notify();
-                                },
-                            ))
-                            .child(control_item)
-                            .child(view_item),
-                    ),
-            )
-            .with_priority(3),
-        )
-    });
-
-    div()
-        .relative()
-        .flex_shrink_0()
-        .child(trigger)
-        .children(popup)
         .into_any_element()
 }
 
@@ -1027,7 +707,6 @@ fn approved_devices_row(
             device.device_name.clone()
         };
         let device_id = device.device_id.clone();
-        let access_menu = device_access_menu(tab, t, &device.device_id, device.access_level, cx);
         list = list.child(
             h_flex()
                 .w_full()
@@ -1046,7 +725,6 @@ fn approved_devices_row(
                         .text_color(hsla(t.foreground))
                         .child(name),
                 )
-                .child(access_menu)
                 .child(compact_button(
                     &t.p,
                     SharedString::from(format!("remote-screen-remove-{}", device.device_id)),

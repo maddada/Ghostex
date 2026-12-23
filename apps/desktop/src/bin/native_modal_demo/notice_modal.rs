@@ -34,7 +34,6 @@ fn item(
         hint: None,
         middle_label: None,
         pairing: None,
-        choice: None,
     }
 }
 
@@ -157,21 +156,11 @@ fn case(state: &str) -> NoticeModalItem {
         "remote-screen-ask" => NoticeModalItem {
             deny_label: Some("Decline".to_string()),
             middle_label: Some("Allow once".to_string()),
-            choice: Some(NoticeModalChoice {
-                options: vec![
-                    (
-                        "View and control",
-                        "It can move the pointer, type and use files.",
-                    ),
-                    ("View only", "It sees the screen, nothing else."),
-                ],
-                selected: 0,
-            }),
             ..item(
                 "remote-screen-ask",
                 Approval,
-                "Let Pixel 9 Pro see this screen?",
-                "You can stop sharing at any time.",
+                "Allow screen control?",
+                "Pixel 9 Pro wants to view and control this computer's screen. You can stop sharing at any time.",
                 Some("Always allow"),
                 None,
             )
@@ -352,9 +341,6 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let host_slot = slot.clone();
     let host: NoticeModalHost = Rc::new(move |command, cx: &mut App| {
         eprintln!("{command:?}");
-        if matches!(command, NoticeModalCommand::SelectChoice { .. }) {
-            return;
-        }
         let Some(view) = host_slot.borrow().clone() else {
             return;
         };

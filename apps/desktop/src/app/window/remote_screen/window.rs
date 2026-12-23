@@ -7,9 +7,9 @@
 //!
 //! The app starts the stream on the computer's gxserver (`/api/remoteScreenStart`, this computer's
 //! or a connected one's through its tunnel), shows the viewer address it answers in the system web
-//! view (web_view.rs), and closing the window ends the stream (`/api/remoteScreenStop`). It is
-//! opened by `ghostex screen open`, and since 2026-12-06 by Open screen on a connected computer
-//! (app/remote_screen_state.rs).
+//! view (web_view.rs), and closing the window ends its own viewer (`/api/remoteScreenLeave`,
+//! or `/api/remoteScreenStop` on an older computer). It is opened by `ghostex screen open`, and since
+//! 2026-12-06 by Open screen on a connected computer (app/remote_screen_state.rs).
 //!
 //! CDXC:RemoteScreen 2026-12-06 WHY: the computer can hold the start for up to a minute while
 //! someone there answers the ask-once prompt, so the window opens at once with a "Waiting for
@@ -164,13 +164,7 @@ impl ScreenServer {
     /// Starts (or joins) the stream at the computer's full size and answers the viewer address,
     /// with what works only in part there (watch without control).
     fn start(&self) -> Result<ScreenStart, ScreenProblem> {
-        // Explicit `accessLevel` + `takeControl: false` lets newer servers keep an active phone's
-        // control until the desktop clicks Control; older servers ignore extra keys.
-        let result = self.post(
-            "/api/remoteScreenStart",
-            &json!({ "accessLevel": "control", "takeControl": false }),
-            START_TIMEOUT,
-        )?;
+        let result = self.post("/api/remoteScreenStart", &json!({}), START_TIMEOUT)?;
         let path = result
             .get("path")
             .and_then(Value::as_str)
@@ -188,14 +182,6 @@ impl ScreenServer {
                     .collect()
             })
             .unwrap_or_default();
-        let has_control = result
-            .get("hasControl")
-            .and_then(Value::as_bool)
-            .unwrap_or(result.get("viewOnly").and_then(Value::as_bool) != Some(true));
-        let granted_read_only = result
-            .get("grantedAccessLevel")
-            .and_then(Value::as_str)
-            .map(|lvl| lvl == "view");
         Ok(ScreenStart {
             url: format!("{}{path}", self.origin().unwrap_or_default()),
             problems,
@@ -207,8 +193,6 @@ impl ScreenServer {
                 .filter(|id| !id.is_empty())
                 .map(str::to_string),
             idle_timeout_secs: result.get("idleTimeoutSecs").and_then(Value::as_u64),
-            has_control,
-            granted_read_only,
         })
     }
 
@@ -240,33 +224,6 @@ impl ScreenServer {
             );
         }
     }
-
-    /// Releases or re-acquires the server-side exclusive control lease when the top bar toggles
-    /// View only, returning `(has_control, granted_read_only)` or the server's refusal.
-    fn set_control(
-        &self,
-        lease_id: &str,
-        control: bool,
-    ) -> Result<(bool, Option<bool>), ScreenProblem> {
-        if matches!(self, ScreenServer::Given) {
-            return Ok((control, None));
-        }
-        let action = if control { "acquire" } else { "release" };
-        let result = self.post(
-            "/api/remoteScreenControl",
-            &json!({ "action": action, "leaseId": lease_id, "takeControl": control }),
-            STOP_TIMEOUT,
-        )?;
-        let has_control = result
-            .get("hasControl")
-            .and_then(Value::as_bool)
-            .unwrap_or(control);
-        let granted_read_only = result
-            .get("grantedAccessLevel")
-            .and_then(Value::as_str)
-            .map(|lvl| lvl == "view");
-        Ok((has_control, granted_read_only))
-    }
 }
 
 /// The stream's address, and what works only in part there.
@@ -279,10 +236,6 @@ struct ScreenStart {
     lease_id: Option<String>,
     /// Server idle timeout in seconds (used to pace lease heartbeats).
     idle_timeout_secs: Option<u64>,
-    /// Whether this window initially holds exclusive control.
-    has_control: bool,
-    /// `Some(true)` when the host restricted this viewer's grant to View only.
-    granted_read_only: Option<bool>,
 }
 
 /// Why the screen did not open, or opened without control: the computer's own title and steps
@@ -390,7 +343,7 @@ struct RemoteScreenWindowRoot {
     /// When the computer started the open stream: its status then says what still works only in
     /// part, and the strip follows it.
     started_at_ms: Option<u64>,
-    /// This window's own viewer lease id, used for `/api/remoteScreenControl` and heartbeats.
+    /// This window's own viewer lease id, kept alive by the heartbeats.
     lease_id: Option<String>,
     /// Periodic lease heartbeat task; dropped automatically when the window closes.
     _heartbeat: Option<gpui::Task<()>>,
@@ -685,8 +638,6 @@ impl GhostexGpuiApp {
                     started_at_ms: None,
                     lease_id: None,
                     idle_timeout_secs: None,
-                    has_control: true,
-                    granted_read_only: None,
                 }),
                 None => background.spawn(async move { starter.start() }).await,
             };
@@ -743,8 +694,6 @@ impl RemoteScreenWindowRoot {
                 started_at_ms,
                 lease_id,
                 idle_timeout_secs,
-                has_control,
-                granted_read_only,
             }) => {
                 if let Some(problem) = problems.first() {
                     log::warn!(
@@ -756,9 +705,6 @@ impl RemoteScreenWindowRoot {
                 self.partial = problems.into_iter().next();
                 self.started_at_ms = started_at_ms;
                 self.lease_id = lease_id.clone();
-                self.bar.update(cx, |bar, cx| {
-                    bar.set_control_state(!has_control, granted_read_only, None, cx)
-                });
                 self._heartbeat = lease_id.map(|id| {
                     let server = self.server.clone();
                     let every =
@@ -811,7 +757,6 @@ impl RemoteScreenWindowRoot {
                             root.bar.update(cx, |bar, cx| match event {
                                 ViewerEvent::Info(info) => bar.set_info(info.clone(), window, cx),
                                 ViewerEvent::SoundFailed => bar.sound_failed(window, cx),
-                                ViewerEvent::ClipboardRefused => bar.clipboard_refused(cx),
                             })
                         },
                     ));
@@ -931,41 +876,6 @@ impl RemoteScreenWindowRoot {
     }
 
     fn run(&mut self, command: ScreenCommand, cx: &mut Context<Self>) {
-        if let ScreenCommand::ViewOnly(on) = &command
-            && let Some(lease_id) = self.lease_id.clone()
-        {
-            let want_view_only = *on;
-            let server = self.server.clone();
-            let bar = self.bar.clone();
-            let call = cx
-                .background_executor()
-                .spawn(async move { server.set_control(&lease_id, !want_view_only) });
-            cx.spawn(async move |root, cx| {
-                let answer = call.await;
-                let _ = root.update(cx, |root, cx| match answer {
-                    Ok((has_control, granted_ro)) => {
-                        let _ = bar.update(cx, |bar, cx| {
-                            bar.set_control_state(!has_control, granted_ro, None, cx)
-                        });
-                        root.tell_viewer(ScreenCommand::ViewOnly(!has_control), cx);
-                    }
-                    Err(problem) => {
-                        log::warn!("remote screen: control toggle failed: {}", problem.title);
-                        let revert_view_only = !want_view_only;
-                        let _ = bar.update(cx, |bar, cx| {
-                            bar.set_control_state(revert_view_only, None, Some(problem.title), cx)
-                        });
-                        root.tell_viewer(ScreenCommand::ViewOnly(revert_view_only), cx);
-                    }
-                });
-            })
-            .detach();
-            return;
-        }
-        self.tell_viewer(command, cx);
-    }
-
-    fn tell_viewer(&mut self, command: ScreenCommand, cx: &mut Context<Self>) {
         #[cfg(target_os = "linux")]
         if let Some(viewer) = &self.native_viewer {
             viewer.update(cx, |viewer, cx| viewer.run(command, cx));
@@ -1066,9 +976,6 @@ impl RemoteScreenWindowRoot {
             }
             "edge" if window.is_fullscreen() => {
                 self.show_bar_over_screen(message["top"].as_bool() == Some(true), cx);
-            }
-            "clipRefused" => {
-                self.bar.update(cx, |bar, cx| bar.clipboard_refused(cx));
             }
             _ => {}
         }
