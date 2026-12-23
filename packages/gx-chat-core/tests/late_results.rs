@@ -353,6 +353,69 @@ fn a_harness_row_after_a_late_result_does_not_make_a_reply_of_the_words_before()
     assert!(!shape(&items).join(" ").contains("RESULT"));
 }
 
+/// The same with a thread's Live page between the result and the harness row, which the wake looks
+/// past.
+#[test]
+fn a_page_before_the_harness_row_does_not_make_a_reply_of_the_words_either() {
+    let rows = with_pages(
+        vec![
+            text("u1", "user", 0, "Go"),
+            call("c1", 1),
+            text("w1", "assistant", 2, "While that runs, one note."),
+            result("c1", 6),
+            text(
+                "n1",
+                "user",
+                9,
+                "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"Build\" completed</summary>\n</task-notification>",
+            ),
+            call("c2", 10),
+            result("c2", 11),
+            text("a1", "assistant", 12, "Done."),
+        ],
+        vec![page("a", 7, false)],
+    );
+    let items = opened(rows, View::default());
+    let turns = items.iter().filter(|item| item["work"].is_array()).count();
+    assert_eq!(turns, 1, "one turn: {:?}", shape(&items));
+    assert!(!shape(&items).join(" ").contains("RESULT"));
+}
+
+/// Grok names no call ids: its results join their calls in order, live and reopened.
+#[test]
+fn results_without_ids_join_their_calls_across_a_page() {
+    let unnamed = |row: ChatRow| {
+        let mut value = serde_json::to_value(&*row).unwrap();
+        value["blocks"][0].as_object_mut().unwrap().remove("callId");
+        Arc::new(serde_json::from_value(value).unwrap())
+    };
+    let rows: Vec<ChatRow> = vec![
+        text("u1", "user", 0, "Go"),
+        unnamed(call("c1", 1)),
+        unnamed(call("c2", 2)),
+        unnamed(result("c1", 6)),
+        unnamed(result("c2", 7)),
+        unnamed(call("c3", 8)),
+        unnamed(result("c3", 9)),
+        text("a1", "assistant", 12, "Done."),
+    ];
+    let mut live = ChatState::default();
+    for count in 5..=rows.len() {
+        let view = View {
+            summary: false,
+            working: count < rows.len(),
+        };
+        let list = with_pages(rows[..count].to_vec(), vec![page("a", 4, false)]);
+        let kept = show(&mut live, list.clone(), view);
+        let fresh = opened(list, view);
+        assert_eq!(kept, fresh, "{count} rows");
+        let words = shape(&fresh).join(" ");
+        assert!(!words.contains("RESULT"), "{words}");
+        assert!(count < rows.len() || words.contains("c1+"), "{words}");
+        assert!(count < rows.len() || words.contains("c2+"), "{words}");
+    }
+}
+
 /// The rows arriving one by one draw, at every step, what opening the chat then draws.
 fn live_is_reopened(cases: std::ops::Range<u64>, steps: usize, from: usize) {
     // A small fixed generator: the cases are the same on every run.

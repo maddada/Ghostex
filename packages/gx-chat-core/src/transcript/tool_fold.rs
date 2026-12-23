@@ -224,7 +224,12 @@ pub fn pair_tool_blocks<'a>(blocks: impl IntoIterator<Item = &'a ChatBlock>) -> 
         match block {
             ChatBlock::ToolCall { call_id, .. } => {
                 if let Some(id) = call_id.as_deref() {
-                    slots_by_id.entry(id).or_insert(pairs.len());
+                    // An agent that uses an id again means its newer call, once the older one has
+                    // its result.
+                    let slot = slots_by_id.entry(id).or_insert(pairs.len());
+                    if pairs.get(*slot).is_some_and(|pair| pair.result.is_some()) {
+                        *slot = pairs.len();
+                    }
                 }
                 call_slots.push(pairs.len());
                 pairs.push(ToolPair {

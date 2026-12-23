@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::state::ChatRow;
+use crate::transcript::published_pages::is_published_page_row;
 use crate::transcript::tool_fold::{is_tool_only_message, tool_burst_step_for, ToolBurstStep};
 use crate::transcript::turns::{is_omp_wake_kind, is_settled_reply, is_subagent_report};
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
@@ -20,6 +21,7 @@ use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LateResult {
     pub call_row: usize,
+    pub call_block: usize,
     pub result_row: usize,
     pub result_block: usize,
 }
@@ -29,14 +31,19 @@ fn in_a_run(message: &ChatMessage) -> bool {
 }
 
 /// Every late result of `rows`, in order. A result pairs with the newest call of its id; one whose
-/// call is not here, or already has a result, stays where it is.
+/// call is not here, or already has a result, stays where it is. Some agents (Grok) name no ids:
+/// there a result answers the oldest open call of its own run, or else of the newest run before it
+/// that has one.
 pub(crate) fn late_results(rows: &[ChatRow]) -> Vec<LateResult> {
     struct Call {
         row: usize,
+        block: usize,
         run: usize,
         answered: bool,
     }
     let mut calls: HashMap<&str, Call> = HashMap::new();
+    // The open calls without an id, by run, row and block.
+    let mut unnamed: Vec<(usize, usize, usize)> = Vec::new();
     let mut late = Vec::new();
     let mut run = 0;
     for (at, row) in rows.iter().enumerate() {
@@ -56,6 +63,7 @@ pub(crate) fn late_results(rows: &[ChatRow]) -> Vec<LateResult> {
                         id,
                         Call {
                             row: at,
+                            block: index,
                             run,
                             answered: false,
                         },
@@ -72,6 +80,23 @@ pub(crate) fn late_results(rows: &[ChatRow]) -> Vec<LateResult> {
                     if call.run != run {
                         late.push(LateResult {
                             call_row: call.row,
+                            call_block: call.block,
+                            result_row: at,
+                            result_block: index,
+                        });
+                    }
+                }
+                ChatBlock::ToolCall { call_id: None, .. } => unnamed.push((run, at, index)),
+                ChatBlock::ToolResult { call_id: None, .. } => {
+                    let Some(newest) = unnamed.last().map(|(run, ..)| *run) else {
+                        continue;
+                    };
+                    let oldest = unnamed.partition_point(|(run, ..)| *run < newest);
+                    let (call_run, call_row, call_block) = unnamed.remove(oldest);
+                    if call_run != run {
+                        late.push(LateResult {
+                            call_row,
+                            call_block,
                             result_row: at,
                             result_block: index,
                         });
@@ -97,21 +122,15 @@ pub(crate) fn join_late_results(rows: Vec<ChatRow>) -> Vec<ChatRow> {
     // What goes in after the block of a row, in the order it arrived.
     let mut added: HashMap<(usize, usize), Vec<ChatBlock>> = HashMap::new();
     for result in &late {
-        let id = call_id(&rows[result.result_row].blocks[result.result_block]);
-        let call_block = rows[result.call_row]
-            .blocks
-            .iter()
-            .rposition(|block| matches!(block, ChatBlock::ToolCall { .. }) && call_id(block) == id)
-            .expect("a late result's call is in its row");
         let (from, to) = if keeps_words_commentary(&rows, result.result_row) {
             (
-                (result.call_row, call_block),
+                (result.call_row, result.call_block),
                 (result.result_row, result.result_block),
             )
         } else {
             (
                 (result.result_row, result.result_block),
-                (result.call_row, call_block),
+                (result.call_row, result.call_block),
             )
         };
         taken.entry(from.0).or_default().push(from.1);
@@ -120,11 +139,12 @@ pub(crate) fn join_late_results(rows: Vec<ChatRow>) -> Vec<ChatRow> {
             .or_default()
             .push(rows[from.0].blocks[from.1].clone());
     }
+    let grown: HashSet<usize> = added.keys().map(|(row, _)| *row).collect();
     rows.into_iter()
         .enumerate()
         .filter_map(|(at, mut row)| {
             let gone = taken.get(&at);
-            if gone.is_none() && !added.keys().any(|(to, _)| *to == at) {
+            if gone.is_none() && !grown.contains(&at) {
                 return Some(row);
             }
             let message = Arc::make_mut(&mut row);
@@ -149,40 +169,49 @@ pub(crate) fn join_late_results(rows: Vec<ChatRow>) -> Vec<ChatRow> {
 }
 
 /// `kept`, the rows of a turn a collapsed chat holds in view, without the calls and results that
-/// `loaded`, the joined rows of its opened fold, holds together: those are drawn from there, so
-/// neither half shows a second time.
-pub(crate) fn without_answers_of(kept: &[ChatRow], loaded: &[ChatRow]) -> Vec<ChatRow> {
-    let answered: HashSet<&str> = loaded
-        .iter()
-        .flat_map(|row| {
-            row.blocks.iter().filter_map(|block| match block {
-                ChatBlock::ToolResult { .. } => {
-                    call_id(block).filter(|id| row.blocks.iter().any(|call| is_call_of(call, id)))
-                }
-                _ => None,
-            })
-        })
-        .collect();
-    let here: HashSet<&str> = loaded.iter().map(|row| row.id.as_str()).collect();
+/// its opened fold holds: those are drawn from there, so neither half shows a second time. `loaded`
+/// is the fold's rows as they were read, `joined` the same after [`join_late_results`]. A kept row
+/// with a result that came after the fold was read stays.
+pub(crate) fn without_loaded_tools(
+    kept: &[ChatRow],
+    loaded: &[ChatRow],
+    joined: &[ChatRow],
+) -> Vec<ChatRow> {
+    let results = |rows: &[ChatRow]| -> HashSet<String> {
+        rows.iter()
+            .flat_map(|row| row.blocks.iter())
+            .filter(|block| matches!(block, ChatBlock::ToolResult { .. }))
+            .filter_map(|block| call_id(block).map(str::to_string))
+            .collect()
+    };
+    let read: HashSet<&str> = loaded.iter().map(|row| row.id.as_str()).collect();
+    let answered = results(joined);
     kept.iter()
         .filter_map(|row| {
-            let twice = |block: &ChatBlock| call_id(block).is_some_and(|id| answered.contains(id));
-            if row.role == ChatRole::User || !row.blocks.iter().any(twice) {
+            let is_tool = |block: &ChatBlock| {
+                matches!(
+                    block,
+                    ChatBlock::ToolCall { .. } | ChatBlock::ToolResult { .. }
+                )
+            };
+            if row.role == ChatRole::User || !row.blocks.iter().any(is_tool) {
                 return Some(row.clone());
             }
-            // The loaded copy of the same row has all of it.
-            if here.contains(row.id.as_str()) {
-                return None;
+            if read.contains(row.id.as_str()) {
+                let newer = results(std::slice::from_ref(row))
+                    .iter()
+                    .any(|id| !answered.contains(id));
+                return newer.then(|| row.clone());
+            }
+            let twice = |block: &ChatBlock| call_id(block).is_some_and(|id| answered.contains(id));
+            if !row.blocks.iter().any(twice) {
+                return Some(row.clone());
             }
             let mut row = row.clone();
             Arc::make_mut(&mut row).blocks.retain(|block| !twice(block));
             (!row.blocks.is_empty()).then_some(row)
         })
         .collect()
-}
-
-fn is_call_of(block: &ChatBlock, id: &str) -> bool {
-    matches!(block, ChatBlock::ToolCall { .. }) && call_id(block) == Some(id)
 }
 
 fn call_id(block: &ChatBlock) -> Option<&str> {
@@ -195,10 +224,12 @@ fn call_id(block: &ChatBlock) -> Option<&str> {
 }
 
 /// Whether the result at `at` is what keeps the words before it from reading as a finished reply a
-/// harness row right after it woke the agent from.
+/// harness row right after it woke the agent from, looking past a thread's Live page as the wake
+/// does (`turns::passed_over_before_wake`).
 fn keeps_words_commentary(rows: &[ChatRow], at: usize) -> bool {
-    let before = rows[..at].iter().rev().find(|row| !in_a_run(row));
-    let after = rows[at + 1..].iter().find(|row| !in_a_run(row));
+    let speaks = |row: &&ChatRow| !in_a_run(row) && !is_published_page_row(row);
+    let before = rows[..at].iter().rev().find(speaks);
+    let after = rows[at + 1..].iter().find(speaks);
     before.is_some_and(|row| is_settled_reply(row))
         && after.is_some_and(|row| {
             is_omp_wake_kind(row)
@@ -208,18 +239,22 @@ fn keeps_words_commentary(rows: &[ChatRow], at: usize) -> bool {
         })
 }
 
-/// The ids of the calls in `rows` that have no result there, which a later row may bring.
+/// The ids of the calls in `rows` that have no result there, which a later row may bring; empty for
+/// a call without an id.
 pub(crate) fn unanswered_calls(rows: &[ChatRow]) -> Vec<String> {
     let mut open: Vec<&str> = Vec::new();
     for row in rows.iter().filter(|row| row.role != ChatRole::User) {
         for block in &row.blocks {
             match block {
-                ChatBlock::ToolCall {
-                    call_id: Some(id), ..
-                } => open.push(id),
-                ChatBlock::ToolResult {
-                    call_id: Some(id), ..
-                } => open.retain(|open| open != id),
+                ChatBlock::ToolCall { .. } => open.push(call_id(block).unwrap_or_default()),
+                ChatBlock::ToolResult { .. } => match call_id(block) {
+                    Some(id) => open.retain(|open| *open != id),
+                    None => {
+                        if let Some(at) = open.iter().rposition(|open| open.is_empty()) {
+                            open.remove(at);
+                        }
+                    }
+                },
                 _ => {}
             }
         }
@@ -233,6 +268,7 @@ pub(crate) fn answers_earlier_call(rows: &[ChatRow], open: &[&str]) -> bool {
         return false;
     }
     let mut here: Vec<&str> = Vec::new();
+    let mut unnamed = 0;
     rows.iter()
         .filter(|row| row.role != ChatRole::User)
         .flat_map(|row| row.blocks.iter())
@@ -248,6 +284,15 @@ pub(crate) fn answers_earlier_call(rows: &[ChatRow], open: &[&str]) -> bool {
             ChatBlock::ToolResult {
                 call_id: Some(id), ..
             } => open.contains(&id.as_str()) && !here.contains(&id.as_str()),
+            ChatBlock::ToolCall { call_id: None, .. } => {
+                unnamed += 1;
+                false
+            }
+            ChatBlock::ToolResult { call_id: None, .. } => {
+                let earlier = unnamed == 0 && open.contains(&"");
+                unnamed -= usize::from(unnamed > 0);
+                earlier
+            }
             _ => false,
         })
 }

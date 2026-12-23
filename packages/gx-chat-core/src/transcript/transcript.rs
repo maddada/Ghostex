@@ -7,7 +7,7 @@ use ghostex_gx_protocol::ChatMessage;
 
 use crate::transcript::foreign::{merge_messages_with, order_messages};
 use crate::transcript::image_markers::normalize_image_transcript_messages;
-use crate::transcript::late_results::{join_late_results, late_results, without_answers_of};
+use crate::transcript::late_results::{join_late_results, late_results, without_loaded_tools};
 use crate::transcript::local_command::{fold_shell_commands, normalize_local_command_messages};
 use crate::transcript::noise::{
     classify_suppressed_turn, drop_hidden_messages, fold_compaction_pairs, fold_model_effort_pairs,
@@ -71,7 +71,8 @@ pub fn completed_chat_work(turn: &CompletedWorkTurn, deferred: Option<&[ChatRow]
     let joined = deferred
         .filter(|section| !late_results(section).is_empty())
         .map(|section| join_late_results(normalize_chat_transcript(section)));
-    let section = joined.as_deref().or(deferred);
+    let loaded = deferred;
+    let section = joined.as_deref().or(loaded);
     let rows = match section.map(|section| section_part(turn, section)) {
         Some(deferred) => {
             let final_id = turn
@@ -98,11 +99,12 @@ pub fn completed_chat_work(turn: &CompletedWorkTurn, deferred: Option<&[ChatRow]
                 filtered,
                 turn.answer_id.as_deref(),
             );
-            match &joined {
-                Some(section) => {
-                    merge_messages_with(&filtered, &without_answers_of(&turn.work, section))
-                }
-                None => merge_messages_with(&filtered, &turn.work),
+            match (&joined, loaded) {
+                (Some(joined), Some(loaded)) => merge_messages_with(
+                    &filtered,
+                    &without_loaded_tools(&turn.work, loaded, joined),
+                ),
+                _ => merge_messages_with(&filtered, &turn.work),
             }
         }
         None => turn.work.clone(),
