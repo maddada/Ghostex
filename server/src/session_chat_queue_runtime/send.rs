@@ -695,6 +695,9 @@ pub(crate) async fn send_session_chat_message_with_draft(
     } else {
         Vec::new()
     };
+    // Who asked for a `/compact`, written down before it is typed (chat_compactions.rs).
+    let compaction =
+        crate::chat_compactions::record_request(&state.paths, project_id, session_id, text);
     let sent = send_session_chat_message_locked(
         state,
         project_id,
@@ -708,6 +711,9 @@ pub(crate) async fn send_session_chat_message_with_draft(
         skill_request.as_ref().map(|request| request.note.as_str()),
     )
     .await;
+    if sent.is_err() {
+        crate::chat_compactions::withdraw_request(&state.paths, compaction);
+    }
     if sent.is_ok() {
         // Record real user requests before `settle_work_replies` consumes `sender_mark`
         // (work-items review Card 1).

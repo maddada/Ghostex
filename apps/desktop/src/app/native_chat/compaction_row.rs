@@ -1,0 +1,147 @@
+//! What an automatic compaction's row adds to a status row: the ⋯ menu at its end, and under it the
+//! reason with an Undo once it was turned off from here.
+//!
+//! CDXC:SessionChat 2026-12-23 SEE-ALSO: packages/gx-chat-core/src/transcript/compaction.rs (the
+//! user's decision, the words and the menu's rows) and
+//! apps/mobile/app/src/chat/native/transcript/CompactionRow.tsx (the phone's row).
+
+use super::{
+    appearance::ChatAppearance, cards::SINGLE_LINE_CARD, cursor::ChatCursor as _,
+    state::NativeChatView, status_rows::tone_color, transcript::text,
+};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px, svg,
+};
+use serde_json::Value;
+
+/// The trigger id the ⋯ menu toggles shut on a second press.
+const COMPACTION_MENU_TRIGGER: &str = "compaction-row-menu";
+const MENU_WIDTH: f32 = 230.0;
+
+impl NativeChatView {
+    /// The ⋯ at the row's end, or nothing when there is nothing to turn off or open.
+    pub(super) fn compaction_menu_button(
+        &self,
+        id: &str,
+        compaction: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let s = p.scale;
+        let menu = compaction["menu"]
+            .as_array()
+            .filter(|rows| !rows.is_empty())?;
+        let menu = menu.clone();
+        Some(
+            div()
+                .id(SharedString::from(format!("compaction-menu:{id}")))
+                .role(gpui::Role::Button)
+                .aria_label("Automatic compaction options")
+                .flex_shrink_0()
+                .size(px(24.0 * s))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0 * s))
+                .chat_cursor_pointer()
+                .hover(|style| style.bg(p.foreground.opacity(0.08)))
+                .child(
+                    svg()
+                        .path("titlebar/dots.svg")
+                        .size(px(14.0 * s))
+                        .text_color(p.card_muted),
+                )
+                .on_click(
+                    cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        if chat.chat_menu_toggled_shut(COMPACTION_MENU_TRIGGER, cx) {
+                            return;
+                        }
+                        let at = event.position();
+                        let in_main = chat
+                            .open_main_window(cx)
+                            .is_none_or(|main| main == window.window_handle());
+                        if in_main {
+                            chat.show_chat_menu_at(menu.clone(), at, MENU_WIDTH, window, cx);
+                        } else {
+                            chat.show_chat_menu_in_window_at(
+                                menu.clone(),
+                                at,
+                                MENU_WIDTH,
+                                window,
+                                cx,
+                            );
+                        }
+                    }),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The line under the row, in line with its words: why it happened, or what a change made
+    /// from the menu did, with Undo.
+    pub(super) fn compaction_note(
+        &self,
+        id: &str,
+        compaction: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let s = p.scale;
+        let note = text(compaction, "note");
+        if note.is_empty() {
+            return None;
+        }
+        let card = &*SINGLE_LINE_CARD;
+        let undo = compaction["undo"].is_object().then(|| {
+            let command = compaction["undo"].clone();
+            div()
+                .id(SharedString::from(format!("compaction-undo:{id}")))
+                .role(gpui::Role::Button)
+                .aria_label("Undo")
+                .flex_shrink_0()
+                .px(px(8.0 * s))
+                .my(px(-2.0 * s))
+                .py(px(2.0 * s))
+                .rounded(px(6.0 * s))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.primary)
+                .hover(|style| style.bg(p.primary.opacity(0.14)))
+                .chat_cursor_pointer()
+                .child("Undo")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.handle_action(
+                        &super::actions::NativeChatAction {
+                            command: command.clone(),
+                        },
+                        window,
+                        cx,
+                    )
+                }))
+        });
+        let failed = compaction["failed"] == true;
+        Some(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(6.0 * s))
+                .min_w_0()
+                .pl(px(card.text_inset() * s))
+                .pr(px(card.padding_x * s))
+                .text_size(px(12.5 * s))
+                .line_height(px(18.0 * s))
+                .text_color(p.muted)
+                .when(failed, |line| line.text_color(tone_color("error", p)))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(self.find_label(&format!("compaction-note:{id}"), note)),
+                )
+                .children(undo)
+                .into_any_element(),
+        )
+    }
+}

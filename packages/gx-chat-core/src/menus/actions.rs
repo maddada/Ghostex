@@ -54,21 +54,30 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         }],
         ActionKind::OpenAgentSettings => vec![Effect::HostAction {
             action: "openSettingsPage".to_string(),
-            // `search` names one row to open the page on (the compact card's Settings).
-            params: Box::new(
-                match action.param("search").and_then(serde_json::Value::as_str) {
-                    Some(search) => serde_json::json!({ "page": "agents", "search": search }),
-                    None => serde_json::json!({ "page": "agents" }),
-                },
-            ),
+            // `search` names one row to open the page on (the compact card's Settings), `setting`
+            // its settings key, and `page` another page than Agents (an automatic compaction's row).
+            params: Box::new({
+                let mut params = serde_json::json!({ "page": "agents" });
+                for key in ["page", "search", "setting"] {
+                    if let Some(value) = action.param(key).and_then(serde_json::Value::as_str) {
+                        params[key] = serde_json::json!(value);
+                    }
+                }
+                params
+            }),
         }],
         ActionKind::SwitchToTerminal => vec![Effect::HostAction {
             action: "switchToTerminal".to_string(),
             params: Box::new(serde_json::json!({})),
         }],
         ActionKind::SelectOption => select_option(state, action, context),
+        ActionKind::SetDraftCoordinator => {
+            crate::menus::draft_coordinator::set(state, action);
+            Vec::new()
+        }
         ActionKind::RestartInMode => crate::menus::mode_restart::toggle(state, action),
         ActionKind::SetClaudeChrome => crate::menus::chrome_switch::toggle(state, action),
+        ActionKind::SetAutomaticCompaction => crate::transcript::compaction::set(state, action),
         ActionKind::RestartWaitingNow => crate::menus::mode_restart::restart_now(state, action),
 
         _ => Vec::new(),
@@ -283,7 +292,11 @@ pub fn switch_settled(
 /// The decision tree is `option-dispatch.ts`'s `plan_dispatch`; the plan's steps are then walked
 /// one answer at a time by `crate::menus::dispatch_run`, because the TypeScript awaited them in
 /// order (a `command-confirm-picker` types the command and only then presses Enter).
-fn select_option(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
+pub(super) fn select_option(
+    state: &mut ChatState,
+    action: &UserAction,
+    context: &ChatContext,
+) -> Vec<Effect> {
     let Some(descriptor_id) = action.params.get("descriptorId").and_then(Value::as_str) else {
         return Vec::new();
     };

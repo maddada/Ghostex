@@ -257,6 +257,7 @@ export type GxserverEndpointPath =
   | '/api/catchUpSession'
   | '/api/readSessionFilesLinks'
   | '/api/readSessionChatSent'
+  | '/api/readSentAgentMessages'
   | '/api/readSessionChatSkills'
   | '/api/readSessionChatFiles'
   | '/api/readSessionChatPullRequests'

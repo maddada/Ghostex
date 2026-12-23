@@ -254,6 +254,10 @@ async fn send_after_compaction(
     };
     let mut compact = params.clone();
     compact.insert("text".to_string(), json!(compaction.command));
+    compact.insert(
+        crate::chat_compactions::CAUSE_PARAM.to_string(),
+        json!(crate::chat_compactions::WORKER),
+    );
     compact.remove("imagePaths");
     compact.remove("interrupt");
     compact.remove("draftVersion");

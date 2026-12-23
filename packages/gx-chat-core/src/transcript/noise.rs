@@ -609,8 +609,13 @@ pub fn fold_compaction_pairs(messages: &[ChatRow]) -> Vec<ChatRow> {
             {
                 let boundary = folded.pop().expect("checked last");
                 let mut merged = message.clone();
-                if merged.compaction.is_none() && boundary.compaction.is_some() {
-                    std::sync::Arc::make_mut(&mut merged).compaction = boundary.compaction.clone();
+                if let Some(counts) = &boundary.compaction {
+                    // The notice says why (`transcript/compaction.rs`), the record how much.
+                    let info = std::sync::Arc::make_mut(&mut merged)
+                        .compaction
+                        .get_or_insert_with(Default::default);
+                    info.tokens_before = info.tokens_before.or(counts.tokens_before);
+                    info.tokens_after = info.tokens_after.or(counts.tokens_after);
                 }
                 folded.push(merged);
                 continue;
@@ -873,8 +878,37 @@ fn compaction_tokens_detail(compaction: Option<&CompactionInfo>) -> Option<Strin
     }
 }
 
-/// Also Claude's idle compaction notice, which gxserver keeps as a system row
-/// (`claude_idle_compaction_notice`), and Pi/OMP's `compaction` entries that carry token counts.
+/// Claude Code's own "Compacted while idle" line, which gxserver keeps as a system row
+/// (`claude_idle_compaction_notice`).
+pub(crate) fn is_idle_compaction_notice(message: &ChatMessage) -> bool {
+    message.role == ChatRole::System
+        && message.source == ChatSource::Transcript
+        && js_trim(&joined_text(&message.blocks)).starts_with(IDLE_COMPACTION_PREFIX)
+}
+
+/// A user row that is only `/compact`: the words themselves, or the envelope Claude records.
+pub(crate) fn is_compact_command_row(message: &ChatMessage) -> bool {
+    if message.role != ChatRole::User {
+        return false;
+    }
+    is_compact_command(js_trim(&joined_text(&message.blocks)))
+}
+
+fn is_compact_command(text: &str) -> bool {
+    is_compact_command_text(text)
+        || parse_command_envelope(text)
+            .is_some_and(|envelope| ascii_lower(&envelope.name) == "/compact")
+}
+
+/// User-row text that is only a compaction's: the `/compact` or what it printed. Not a turn.
+pub fn is_compaction_user_text(text: &str) -> bool {
+    let text = js_trim(text);
+    is_compact_command(text)
+        || (harness_injected_turn_label(text).as_deref() == Some("Local command output")
+            && is_compaction_command_output(text))
+}
+
+/// Also Claude's idle compaction notice, and Pi/OMP's `compaction` entries that carry token counts.
 fn is_context_compaction_record(message: &ChatMessage, text: &str) -> bool {
     if message.role != ChatRole::System || message.source != ChatSource::Transcript {
         return false;
@@ -1397,6 +1431,13 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
 
     if kind == "collapsed" && label == "Local command output" {
         return command_output_note(&raw_text);
+    }
+
+    if kind == "status" && status_subject(&label) == "compaction" {
+        let tokens = compaction_tokens_detail(message.compaction.as_ref());
+        if let Some(row) = crate::transcript::compaction::presentation(message, tokens) {
+            return row;
+        }
     }
 
     if kind == "status" && raw_text.starts_with(IDLE_COMPACTION_PREFIX) {

@@ -3459,7 +3459,8 @@ holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar: at the top on a computer, across
 from the window's round buttons (at the end of a long page, Submit is also right there
 under the last answer), and flat on the bottom edge on a phone (it
-reads "N suggested" until you change something, and turns green once you have
+reads "N suggested" until you change something, then "1 answered · 21 suggested",
+counting only the cards you touched yourself, and turns green once you have
 answered every question), along with **Ask for changes** beside Skip all and Submit.
 In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
@@ -3514,7 +3515,15 @@ for anything else you want the agent to know, and every Live page with questions
 with an "Anything else?" box just above its **Submit** button (**Send to agent** once
 you have typed something), whatever the agent wrote.
 Recommended answers start picked, and one press of that button sends them as they are;
-they are never sent until you press it. You
+they are never sent until you press it.
+On a Live page with five or more questions every card also has **Send this one**: it sends
+only that card, so the agent can start on it while you go through the rest. For five
+seconds you can press **Unsend**; then the card folds to one line that says Sent, then
+Working with a link to the thread that does it, then Finished with a link to the result.
+Until it is finished, **Change** on that line opens the card again and tells the agent what
+is different. Cards
+whose answers belong together go together (**Send both**). Submit then sends only the
+cards you have not sent, and the page keeps its one row in the Inbox ("1 of 22 sent"). You
 can paste a picture (a screenshot or a copied image) into any note or text
 box, in a Ghostex form or page: it shows as an Image #1 pill (as a
 thumbnail you can remove in a page's "Anything else?" box) and goes to the
@@ -4258,11 +4267,11 @@ ended, under the same switch and size, quietly (no finished notice). Agent Auto 
 waits for a qualifying Claude chat's idle compaction to finish (or until its 1-hour cache ends) before sleeping it, while smaller chats,
 already-compacted chats and other agents sleep on the normal schedule. A busy coordinator whose context
 reaches Compact chats above also compacts when it is idle between reports (while Compact idle chats
-before the prompt cache expires is on, for any agent with a compact command): Ghostex queues thread
+automatically is on, for any agent with a compact command): Ghostex queues thread
 reports and notes that arrive while it compacts (urgent reports that need you or are blocked still go
 through right away) and delivers them in arrival order once compaction finishes and the
 coordinator is idle. Expand Claude Code's row in
-Settings > Agents: its Context group has Compact idle chats before the prompt cache expires (on by
+Settings > Agents: its Context group has Compact idle chats automatically (on by
 default), its own Compact chats above (Inherit by default), Compact workers before a coordinator returns to them (on by
 default; waits for Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
 prompt cache (off by default). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
@@ -4273,19 +4282,17 @@ you never touched leaves your own Claude settings in charge. They apply to Claud
 or resumed afterwards. On the phone they are in Settings › Chat › Claude Code, for the computer
 picked there (a computer needs this Ghostex version or later). The Session details Cache card shows
 the cache length, when the chat will be compacted if it stays idle, or that a 5-minute cache never
-compacts while idle; a compaction shows in the chat as Context compacted with a note saying it
-happened while idle. Antigravity, OpenCode and Grok Build do not compact an idle chat themselves, so
+compacts while idle. Antigravity, OpenCode and Grok Build do not compact an idle chat themselves, so
 Ghostex does it for them: a chat of theirs at or above Compact chats above that has sat idle for 25
-minutes (counted from the end of its last turn) gets the agent's own compact command, once, and
-shows the compaction like one you asked for. It raises no notification and leaves the chat read or
-unread as it was. Each of the three has Compact idle chats (on by default) in its row's Context group in
+minutes (counted from the end of its last turn) gets the agent's own compact command, once. It raises no notification and leaves the chat read or
+unread as it was. Each of the three has Compact idle chats automatically (on by default) in its row's Context group in
 Settings > Agents; a custom agent that works like one of them follows that agent's settings.
 Compact chats above, under Defaults on Settings > Agents, is the size at and above which a chat
 counts as long for every agent (100K to 500K, 200K by default): idle chats are compacted, and
 Ghostex compacts before carrying a session on. The card before sending has a size of its own, Offer
 to compact before sending. Claude Code,
 Antigravity, OpenCode and Grok Build each also have their own Compact chats above in their row,
-shown while their Compact idle chats is on: Inherit (the default, shown with the shared size, as
+shown while their Compact idle chats automatically is on: Inherit (the default, shown with the shared size, as
 in Inherit (200K)) follows the shared size, and a size chosen there sets when that agent's idle
 chats are compacted. A chat
 idle for more than 30 minutes is left as it is, a Terminal-based chat with text typed in its
@@ -4296,6 +4303,17 @@ Copilot chat. Settings: `claudeIdleCompaction`, `claudeIdleCompactAbove`,
 `antigravityIdleCompaction`, `opencodeIdleCompaction`, `grokIdleCompaction`,
 `claudeCodeIdleCompactAbove`, `antigravityIdleCompactAbove`, `opencodeIdleCompactAbove`,
 `grokIdleCompactAbove`.
+
+Why was my chat compacted: when a chat is compacted without you asking, it shows one quiet line that
+says what happened, how much smaller the chat got and why: while idle, before a coordinator's
+message, before your message (the compact card's countdown ran out), by Quick Compact, when the chat
+was full, after a restart or a usage limit. It never shows as a `/compact` you typed; one you typed
+or pressed stays yours. The line's three dots turn that kind of compaction off for every chat it
+covers, with Undo, and open its setting. Turning it off counts for the open chat at once, except for
+a Terminal-based Claude chat, which keeps it until you reopen it; the line says so. An agent that
+compacts by itself because it ran out of room can't be stopped from Ghostex. Compactions from before
+this version, whose reason was never recorded, say only Chat compacted. On the phone the line and
+its menu are the same.
 
 Files & Links: More actions > Files & Links (or its shortcut, Option+Ctrl+L
 on macOS and Ctrl+Alt+Shift+L on Windows and Linux, changeable in Settings >
@@ -5754,7 +5772,9 @@ the other session's title: Message from <session title> for one another agent
 sent (thread reports included), Message to <session title> for one this
 session's agent sent with `agents send`, `agents create --task` or
 `coordinator start-thread`. Click the title to switch to that session; click the
-rest of the line to read the whole message. A mention of a session in a message
+rest of the line to read the whole message: the text that was really sent, also
+when the agent's command built it from files or variables. If Ghostex can't find
+it, the card says why and links to the other chat. A mention of a session in a message
 (from Copy > Ghostex Session ID or the `+` list) shows as the agent's logo and the session's
 current title with a faint dotted underline, which grows stronger under the
 pointer, and a dot while the session is busy (amber while it works, red when it
@@ -5887,7 +5907,8 @@ version of the Projects features in Cursor and Claude Code.
   `/clear` and the agent's other own commands work in its chat as usual.
   A project can have several coordinators, one per stream of work. In a
   coordinator's chat the effort picker offers Low to XHigh and starts on High. Max, Ultra and
-  Ultracode are dimmed there: a coordinator can't use them (its threads can). From a terminal: `ghostex coordinator
+  Ultracode are dimmed there: a coordinator can't use them (its threads can). In a new chat they
+  dim as soon as you switch **Coordinator** on, and a chat already on one of them goes to High. From a terminal: `ghostex coordinator
   create [--agent <id>] [--goal <text>] [--task <first request>]
   [--model <model>] [--effort <effort>]` (without `--model` or `--effort` it
   starts on the remembered model and effort).
@@ -6491,8 +6512,8 @@ version of the Projects features in Cursor and Claude Code.
   event) is held instead of waking the coordinator, and rides along with the
   thread's next real report (or is flushed if the thread closes, stays idle
   without follow-up work, or after 30 minutes). When a coordinator's context
-  reaches **Compact chats above** while **Compact idle chats before the prompt
-  cache expires** is on, Ghostex lets it compact once idle between reports,
+  reaches **Compact chats above** while **Compact idle chats
+  automatically** is on, Ghostex lets it compact once idle between reports,
   holds non-urgent thread reports and notes that arrive while it compacts
   (questions, Needs you and Blocked reports still go through right away), and
   delivers them in arrival order once compaction finishes and the coordinator is
@@ -10921,7 +10942,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Ghostex on your computer and get only what you allowed when you installed
   them: Read your draft, Change your draft, Ask your Background model (it uses
   the model set in Settings > Background model and says so when that is Off), and Read
-  your chats (a chat's title and its last reply). One whose code keeps failing
+  your chats (a chat's title and its last reply). When one tries something it isn't
+  allowed to, the message says what was refused and which permission it needs. One whose code keeps failing
   is switched off, and its page in Settings > Extensions says why; turn it back
   on there. The phone shows the same actions and strips. Extension authors run
   a folder in place with `ghostex extensions dev <folder>` from their own

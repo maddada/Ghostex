@@ -292,6 +292,11 @@ impl ChatCore {
         // An answered Live page's questions, for its receipt (`page_labels`), once the rows above
         // say which pages were answered.
         effects.extend(crate::transcript::page_labels::ask_missing(&mut self.state));
+        // The text of a sent message its command does not show, for its card.
+        effects.extend(crate::transcript::sent_texts::ask_missing(
+            &mut self.state,
+            &self.context,
+        ));
         if tick_pre
             .as_ref()
             .is_some_and(|pre| pre.is_noop(self, &effects))

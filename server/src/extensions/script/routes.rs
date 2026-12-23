@@ -56,8 +56,38 @@ fn response(ok: bool, effects: Vec<ChatExtensionEffect>, message: Option<String>
     .unwrap_or_else(|_| json!({ "ok": false }))
 }
 
+/// The error code of a handler that did not finish, and of one refused for a missing permission.
+const FAILED_CODE: &str = "extensionFailed";
+const DENIED_CODE: &str = "permissionDenied";
+
+/// CDXC:Extensions 2026-12-23 WHY: The desktop and web chats read `ok: false` as a failed call and look for its `error` code; without one they take it that Ghostex never answered, so a refused action said "Couldn't reach Ghostex. It may be restarting." Every `ok: false` therefore carries a code. SEE-ALSO: `humanize_unreachable` in packages/gx-chat-core/src/session/reads.rs.
+fn coded(code: &str, mut answer: Value) -> Value {
+    if let Some(answer) = answer.as_object_mut() {
+        answer.insert("error".to_string(), json!(code));
+    }
+    answer
+}
+
 fn failed(message: impl Into<String>) -> Value {
-    response(false, Vec::new(), Some(message.into()))
+    failed_with(Vec::new(), message)
+}
+
+/// [`failed`], with what the handler had already asked for.
+fn failed_with(effects: Vec<ChatExtensionEffect>, message: impl Into<String>) -> Value {
+    let message = message.into();
+    // A handler that let `ctx.ai.quick` or `ctx.session` refuse it.
+    let code = if super::refusals::is_refusal(&message) {
+        DENIED_CODE
+    } else {
+        FAILED_CODE
+    };
+    coded(code, response(false, effects, Some(message)))
+}
+
+/// The refusal of a draft change, with whatever else the handler asked for.
+fn draft_change_denied(effects: Vec<ChatExtensionEffect>) -> Value {
+    let message = super::refusals::CHANGE_MESSAGE.to_string();
+    coded(DENIED_CODE, response(false, effects, Some(message)))
 }
 
 /// What the handler sees of the draft: all of it with `composer.read`, only its revision without.
@@ -139,10 +169,7 @@ async fn invoke(
         && data.get("type").and_then(Value::as_str) == Some("__setDraft")
     {
         if !target.grants.contains(&ExtensionPermission::ComposerWrite) {
-            return Ok(failed(format!(
-                "{} can't change your message: it needs the composer.write permission.",
-                target.manifest.title
-            )));
+            return Ok(draft_change_denied(Vec::new()));
         }
         let text = data.get("text").and_then(Value::as_str).unwrap_or_default();
         return Ok(response(
@@ -163,7 +190,7 @@ async fn invoke(
         reply,
     });
     if !sent {
-        return Ok(failed(format!("{} stopped.", target.manifest.title)));
+        return Ok(failed(super::refusals::STOPPED));
     }
     let outcome = tokio::time::timeout(HANDLER_LIMIT + Duration::from_secs(5), answer).await;
     Ok(match outcome {
@@ -174,25 +201,16 @@ async fn invoke(
         })) => {
             let (effects, refused) = checked_effects(effects, draft, &target.grants);
             if refused {
-                response(
-                    false,
-                    effects,
-                    Some(format!(
-                        "{} can't change your message: it needs the composer.write permission.",
-                        target.manifest.title
-                    )),
-                )
+                draft_change_denied(effects)
+            } else if ok {
+                response(true, effects, message)
             } else {
-                response(ok, effects, message)
+                failed_with(effects, message.unwrap_or_default())
             }
         }
-        Ok(Ok(CallOutcome::TimedOut)) | Err(_) => failed(format!(
-            "{} took longer than {} seconds.",
-            target.manifest.title,
-            HANDLER_LIMIT.as_secs()
-        )),
+        Ok(Ok(CallOutcome::TimedOut)) | Err(_) => failed(super::refusals::TOO_LONG),
         Ok(Ok(CallOutcome::Failed(message))) => failed(message),
-        Ok(Err(_)) => failed(format!("{} stopped.", target.manifest.title)),
+        Ok(Err(_)) => failed(super::refusals::STOPPED),
     })
 }
 

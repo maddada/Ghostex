@@ -866,6 +866,8 @@ pub struct Projection {
     /// and nothing was sent after it: the working card's line above the composer
     /// (`extras::working_card`, `latest_worked_turn`).
     pub worked_turn: Option<(String, String)>,
+    /// The sent messages whose text gxserver is asked for (`sent_texts.rs`), oldest first.
+    pub text_asks: Vec<crate::transcript::sent_texts::TextAsk>,
 }
 
 /// When a finished turn ended, as its "Worked for" label times it. `loaded` is the turn's part of
@@ -1001,6 +1003,10 @@ pub struct ProjectionScope<'a> {
     pub question_tags: Vec<QuestionTag>,
     /// How the messages this session sent other agents and left waiting ended, by send id.
     pub agent_message_deliveries: Option<&'a Value>,
+    /// The texts of the messages this session sent, where only gxserver knows them
+    /// (`sent_texts.rs`), and the revision that moves with them.
+    pub sent_texts: Option<&'a crate::transcript::sent_texts::FoundTexts>,
+    pub sent_texts_revision: u64,
     /// The ids this instance's backfill batches already projected
     /// ([`TranscriptViewState::backfilled`]).
     pub backfilled: &'a std::collections::BTreeSet<String>,
@@ -1094,6 +1100,16 @@ impl<'a> RunningTurnIndex<'a> {
 }
 
 impl<'a> ProjectionScope<'a> {
+    /// What the cards of the messages this session sent are completed with.
+    pub fn sent_facts(&self) -> crate::transcript::sent_message::SentFacts<'a> {
+        crate::transcript::sent_message::SentFacts {
+            deliveries: self.agent_message_deliveries,
+            texts: self.sent_texts,
+            line_breaks: self.line_breaks,
+            masked: self.screen_mask.is_some(),
+        }
+    }
+
     /// Materializes [`Self::timeline_index`] once a pass does enough lookups over a non-trivial
     /// transcript to amortize building the `HashMap` (leaving single-message streaming deltas at
     /// zero allocation cost while turning cold loads and backfill passes from O(N^2) to O(N)).
@@ -1196,6 +1212,8 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         question_tags: linkable_tags(&found),
         askers: found,
         agent_message_deliveries: state.session.agent_message_deliveries.as_ref(),
+        sent_texts: Some(&view.sent_texts.found),
+        sent_texts_revision: view.sent_texts.revision,
         backfilled: &view.backfilled,
         question_forms: std::cell::OnceCell::new(),
         tool_cards: view.effective_tool_cards(),
@@ -1670,11 +1688,11 @@ pub fn build_scope(
     );
 
     drop_hidden_rows(&mut items, &projection, scope.coordinator);
-    resolve_recipients(
+    let text_asks = resolve_recipients(
         &mut items,
         scope.agent_fleet,
         scope.session_directory,
-        scope.agent_message_deliveries,
+        scope.sent_facts(),
     );
 
     let Builder { backfill, used, .. } = builder;
@@ -1713,6 +1731,7 @@ pub fn build_scope(
         backfill,
         minimap,
         worked_turn,
+        text_asks,
     }
 }
 

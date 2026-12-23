@@ -785,6 +785,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/refreshAgentModelLineup"
         // CDXC:AgentProviders 2026-12-22 WHY: remote-allowed like refreshAgentModelLineup: an opened model picker lists the models of the computer it is for (agent_model_reads.rs). It carries only an agent id and whether to wait.
         | "/api/agentModelPickerOpened"
+        // CDXC:SessionChat 2026-12-23 WHY: remote-allowed like restartSessionInMode: a compaction's row turns its setting off on the computer that did it. It takes only the compaction settings (chat_compactions.rs).
+        | "/api/setAutomaticCompaction"
         // CDXC:SessionChat 2026-11-14 WHY: remote-allowed like reloadSessionAgent: the Mode menu's "Restart in Bypass when idle" restarts the agent on the machine that runs it; it carries only ids, the mode and on or off (session_chat_mode_restart.rs).
         | "/api/restartSessionInMode"
         // CDXC:Connectors 2026-12-11 WHY: remote-allowed like restartSessionInMode: Session details' Reload connectors restarts the agent on the machine that runs it; it carries only ids (connectors/reload/api.rs).
@@ -811,6 +813,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/readSessionChatToolOutput"
         // CDXC:SessionChat 2026-11-26 WHY: remote-allowed like readSessionChat: the History pill's list of sent messages reads the transcript of the machine that runs the session (session_chat_sent.rs).
         | "/api/readSessionChatSent"
+        // CDXC:SessionChat 2026-12-23 WHY: remote-allowed like readSessionChat: a phone or another computer showing the chat asks the machine that runs it, and it answers only messages that session itself sent (server/sent_agent_messages.rs).
+        | "/api/readSentAgentMessages"
         | "/api/answerSessionChatPrompt"
         // CDXC:AgentProviders 2026-12-01 WHY: remote-allowed like answerSessionChatPrompt, so the owner's paired phone can paste the code its sign-in page showed into the computer's running login (Q216). The route itself takes only the user's own devices (route_http/agents.rs), and the body carries an agent id and the code.
         | "/api/agentSignInCode"
@@ -1576,7 +1580,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:Coordinators 2026-11-29 WHY: a coordinator on another computer reads its thread's page, or the page file the thread names, to publish it in its own chat (visual_pages/forward.rs); it is on the peer list (connected_computers/scope.rs).
         crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT => remote_allowed(path),
         // CDXC:ServerApi 2026-11-17 WHY: `ghostex page retire` (visual_pages/retire.rs) is what an agent on this computer runs for a page it published here, like publishing, so only this computer's own clients accept it; it was handled in route_http/chat.rs but never registered here, so it answered "No gxserver endpoint" from 11.8.0 on.
-        crate::visual_pages::RETIRE_VISUAL_PAGES_ENDPOINT => full_local(path),
+        crate::visual_pages::RETIRE_VISUAL_PAGES_ENDPOINT
+        | crate::visual_pages::REPORT_VISUAL_PAGE_CARD_ENDPOINT => full_local(path),
         // CDXC:RemoteMachines 2026-11-03 WHY: the desktop app registers the computers it is connected to (and, through its tunnel, how a connected computer reaches this one back); it carries a loopback address and that computer's token, so only this computer's own clients and the tunnel may call these.
         crate::connected_computers::pairs::ENDPOINT
         | crate::connected_computers::mesh::ENDPOINT

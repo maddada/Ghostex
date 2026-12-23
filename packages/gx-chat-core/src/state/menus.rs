@@ -76,6 +76,8 @@ pub struct MenusState {
     /// What stands between a started chat and another agent: the question while its agent works,
     /// or why the switch did not happen (`menus/chat_switch.rs`).
     pub chat_switch: crate::menus::chat_switch::ChatSwitchState,
+    /// The Coordinator switch of a new chat (`menus/draft_coordinator.rs`).
+    pub draft_coordinator: crate::menus::draft_coordinator::DraftCoordinator,
     /// The Run on row of a draft (where it will run: this computer or an agentbox box).
     pub run_location: crate::menus::run_location::RunLocationState,
     /// The worktree tray of a draft (This folder, a new worktree or an existing one).
@@ -158,6 +160,7 @@ impl Default for MenusState {
             panel_clock_ms: None,
             draft_agent_switch: None,
             chat_switch: Default::default(),
+            draft_coordinator: Default::default(),
             run_location: Default::default(),
             draft_worktree: Default::default(),
             options: OptionStore::default(),

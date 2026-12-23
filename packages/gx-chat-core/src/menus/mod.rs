@@ -23,6 +23,7 @@ pub mod context;
 pub mod controls;
 pub mod dispatch_run;
 pub mod document;
+pub mod draft_coordinator;
 pub mod draft_worktree;
 pub mod effort_guide;
 pub mod folder_branch;

@@ -55,6 +55,15 @@ pub fn session_page_url(global_ref: &str) -> String {
     format!("{SESSION_PAGE_PREFIX}{global_ref}")
 }
 
+/// The `ghostex://session/<global ref>` link that page address ([`session_page_url`]) opens, for an
+/// app that opens it itself instead of sending the reader through the website; `None` for any
+/// other address.
+pub fn session_link_of_page(url: &str) -> Option<String> {
+    let reference = url.strip_prefix(SESSION_PAGE_PREFIX)?;
+    parse_global_session_ref(reference)?;
+    Some(format!("{SESSION_LINK_PREFIX}{reference}"))
+}
+
 fn is_link_route(url: &str, route: &str) -> bool {
     url.get(..route.len())
         .is_some_and(|start| start.eq_ignore_ascii_case(route))
