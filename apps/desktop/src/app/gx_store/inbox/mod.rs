@@ -183,6 +183,7 @@ impl GhostexGpuiApp {
             store.inbox.joined = Rc::new(joined);
         }
         self.refresh_open_inbox_projects_menu();
+        self.sync_inbox_tour(cx);
         cx.notify();
     }
 

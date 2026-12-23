@@ -979,6 +979,10 @@ the command it allows), **Choices** for a question, **Read** for finished work. 
 to open it in its chat. On the phone, tap an item to open it, or hold it for its answers. A
 coordinator's threads aren't listed on their own: what they need is in their coordinator's Inbox.
 
+- **Catch up on every project**: the play button on the Inbox row, or **Catch up** at the top of the
+  list. It opens each chat in turn and goes through its pings, then its finished work, one card at a
+  time. Between two projects a card names the next one: **Go on**, or **Stop here** to leave the rest
+  in the Inbox. Muted and unticked projects are left out. At the end you are back in the Inbox.
 - **Mute a project**: its **⋯** (or a right-click; hold it on the phone) and **Mute project**. It leaves
   the list and the number until you press **Unmute** under **Muted projects** at the list's end.
 - **Show only some projects**: **All projects** at the top right, then untick the others. Ghostex

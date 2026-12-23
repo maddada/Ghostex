@@ -97,6 +97,7 @@ pub(crate) struct GhostexGpuiApp {
     /// The Inbox (the desktop's `app/native_inbox/`), drawn in the work area while `inbox_open`
     /// (`web_host/inbox.rs`).
     pub(crate) inbox_takeover: Option<Entity<crate::app::native_inbox::InboxPage>>,
+    pub(crate) inbox_tour: Option<crate::app::native_inbox::InboxTour>,
     pub(crate) inbox_open: bool,
     /// The Storage page (the desktop's `app/native_storage/`), drawn in the work area while
     /// `storage_open` (`web_host/storage.rs`).
@@ -179,6 +180,7 @@ impl GhostexGpuiApp {
             beads_open: false,
             beads_width: 980.0,
             inbox_takeover: None,
+            inbox_tour: None,
             inbox_open: false,
             storage_takeover: None,
             storage_open: false,

@@ -18,8 +18,10 @@ mod page;
 mod parts;
 mod render;
 mod rows;
+mod tour;
 
 pub(crate) use page::InboxPage;
+pub(crate) use tour::InboxTour;
 
 #[cfg(not(ghostex_web))]
 use ghostex_gx_core::SessionKey;
@@ -72,6 +74,12 @@ impl GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     pub(crate) fn toggle_inbox_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_takeover_page(crate::app::claude_web::TakeoverPage::Inbox, window, cx);
+        self.gx_store_join_inbox(cx);
+    }
+
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn show_inbox_page(&mut self, cx: &mut Context<Self>) {
+        self.show_takeover_page(crate::app::claude_web::TakeoverPage::Inbox, cx);
         self.gx_store_join_inbox(cx);
     }
 

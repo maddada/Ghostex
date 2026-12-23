@@ -111,16 +111,20 @@ impl NativeChatView {
             "pause" => {
                 let pause = &value["pause"];
                 let stop = pause["stop"]["command"].clone();
+                let hint = |button: &Value, usual: &str| match text(button, "hint") {
+                    hint if hint.is_empty() => usual.to_string(),
+                    hint => hint,
+                };
                 left.push(
                     quiet_button("inbox-catch-up-stop", &text(&pause["stop"], "label"), p)
-                        .with_tip("Close; the asks stay in your Inbox")
+                        .with_tip(&hint(&pause["stop"], "Close; the asks stay in your Inbox"))
                         .on_click(cx.listener(move |this, _, _, cx| this.invoke(stop.clone(), cx)))
                         .into_any_element(),
                 );
                 right.push(key_button(
                     "inbox-catch-up-go",
                     &text(&pause["go"], "label"),
-                    "Go on to the questions",
+                    &hint(&pause["go"], "Go on to the pings"),
                     &bound_key("catchUpRead"),
                     false,
                     pause["go"]["command"].clone(),
