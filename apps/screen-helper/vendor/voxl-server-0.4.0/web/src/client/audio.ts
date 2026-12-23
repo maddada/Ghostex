@@ -96,9 +96,12 @@ export function createAudio(app: App, withStats: boolean) {
 		starting = true;
 		try {
 			// iOS plays a page's sound under the silent switch only as 'playback'.
+			// Never overwrite 'play-and-record' while the phone microphone is active or armed.
 			const session = (navigator as { audioSession?: { type: string } })
 				.audioSession;
-			if (session) session.type = 'playback';
+			if (session && session.type !== 'play-and-record') {
+				session.type = 'playback';
+			}
 			mode = await audioMode();
 			ac = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
 			ac.addEventListener('statechange', sync);

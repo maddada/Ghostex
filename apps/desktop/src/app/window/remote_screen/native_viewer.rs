@@ -71,8 +71,6 @@ pub(crate) struct NativeRemoteScreenViewer {
     info: ScreenInfo,
     /// What the window last showed.
     status: ViewerStatus,
-    /// The person chose to only watch: nothing they do reaches the computer.
-    view_only: bool,
     /// One pixel of the screen on one of this window's, instead of fitting it.
     actual_size: bool,
     /// Where the top left of a screen larger than the window is, in logical pixels from the
@@ -202,7 +200,6 @@ impl NativeRemoteScreenViewer {
             sound,
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
-            view_only: false,
             actual_size: false,
             pan: Point::default(),
             scale_factor: window.scale_factor(),
@@ -212,9 +209,9 @@ impl NativeRemoteScreenViewer {
         }
     }
 
-    /// Something the person did, unless they only watch.
+    /// Something the person did, unless that computer can only be watched.
     fn send(&self, cmd: String) {
-        if !self.view_only && !self.info.read_only {
+        if !self.info.read_only {
             let _ = self.cmd_tx.send(cmd);
         }
     }
@@ -235,11 +232,6 @@ impl NativeRemoteScreenViewer {
                         .spawn(async move { sound.save() })
                         .detach();
                 }
-            }
-            ScreenCommand::ViewOnly(on) => {
-                // Whatever is held down is let go before nothing more gets through.
-                self.send("r".into());
-                self.view_only = on;
             }
             ScreenCommand::ActualSize(on) => {
                 self.actual_size = on;
@@ -395,7 +387,7 @@ impl NativeRemoteScreenViewer {
             ScrollDelta::Lines(l) => (-l.x as f64 * 48.0, -l.y as f64 * 48.0),
         };
         // Only watching: the wheel moves the view, since it reaches nothing over there.
-        if self.actual_size && (self.view_only || self.info.read_only) {
+        if self.actual_size && self.info.read_only {
             if self.pan_by(-dx as f32, -dy as f32) {
                 cx.notify();
             }
@@ -744,16 +736,22 @@ fn run_viewer_loop(
                                 })
                                 .unwrap_or_else(|| if h > 0 { vec![(0, h)] } else { Vec::new() });
                             if w > 0 && h > 0 {
-                                remote_w = w;
-                                remote_h = h;
-                                stripes = if parsed_stripes.is_empty() {
+                                let next_stripes = if parsed_stripes.is_empty() {
                                     vec![(0, h)]
                                 } else {
                                     parsed_stripes
                                 };
-                                decoders.clear();
-                                let alone = stripes.len() == 1;
-                                decoders.extend(stripes.iter().map_while(|_| Decoder::new(alone)));
+                                let geometry_changed =
+                                    w != remote_w || h != remote_h || next_stripes != stripes;
+                                if geometry_changed {
+                                    remote_w = w;
+                                    remote_h = h;
+                                    stripes = next_stripes;
+                                    decoders.clear();
+                                    let alone = stripes.len() == 1;
+                                    decoders
+                                        .extend(stripes.iter().map_while(|_| Decoder::new(alone)));
+                                }
                                 let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
                                 sh.remote_size = (w, h);
                                 sh.info = ScreenInfo {
@@ -761,8 +759,10 @@ fn run_viewer_loop(
                                     ..ScreenInfo::default()
                                 }
                                 .with_shared(&val);
+                                if geometry_changed {
+                                    let _ = socket.send(Message::Text("v,1".into()));
+                                }
                             }
-                            let _ = socket.send(Message::Text("v,1".into()));
                             offer_sound(val.get("audio").and_then(Value::as_bool) == Some(true));
                         }
                         // The computer's Sound switch was turned on or off while it is viewed.

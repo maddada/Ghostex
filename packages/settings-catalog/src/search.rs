@@ -439,4 +439,54 @@ mod tests {
             });
         assert!(found);
     }
+
+    #[test]
+    fn canonical_search_finds_all_remote_screen_settings_rows() {
+        let queries = [
+            ("allow remote screen", "remoteScreenEnabled"),
+            ("screen capture permission", "remoteScreenCapture"),
+            ("picture while things move", "remoteScreenQuality"),
+            ("sound", "remoteScreenSound"),
+            ("phone microphone", "remoteScreenMic"),
+            ("ghostex microphone", "remoteScreenMicDriver"),
+            ("clipboard sharing", "remoteScreenClipboard"),
+            ("file transfers", "remoteScreenFileTransfer"),
+            ("allow agents to use this screen", "remoteScreenAgentAccess"),
+            ("waiting window", "remoteScreenNotificationTarget"),
+            (
+                "lock this computer when sharing ends",
+                "remoteScreenLockOnEnd",
+            ),
+            ("always allowed devices", "remoteScreenApprovedDevices"),
+        ];
+        let remote_page = extra_pages(Platform::MacOs)
+            .into_iter()
+            .find(|page| page.id == "remote")
+            .expect("remote page exists");
+        for (query, expected_key) in queries {
+            let pattern = SearchPattern::new(query);
+            let found = remote_page.sections.iter().any(|section| {
+                section.settings.iter().any(|row| {
+                    let option_refs: Vec<&str> = row
+                        .options
+                        .iter()
+                        .flat_map(|o| [o.label.as_str(), o.value.as_str()])
+                        .collect();
+                    row.key == expected_key
+                        && item_matches_with(
+                            &pattern,
+                            &row.title,
+                            &row.subtitle,
+                            &option_refs,
+                            &row.keywords,
+                            &id,
+                        )
+                })
+            });
+            assert!(
+                found,
+                "canonical settings-catalog search did not find {expected_key} for query {query:?}"
+            );
+        }
+    }
 }

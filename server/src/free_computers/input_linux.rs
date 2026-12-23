@@ -393,34 +393,8 @@ delegate_noop!(SeatWatch: ignore ext_idle_notifier_v1::ExtIdleNotifierV1);
 
 // ---- lock, screens, sound, full screen ----
 
-const LOCK_SCREENS: &[&str] = &[
-    "hyprlock",
-    "swaylock",
-    "gtklock",
-    "waylock",
-    "i3lock",
-    "xsecurelock",
-    "kscreenlocker_g",
-];
-
 fn locked() -> bool {
-    let uid = unsafe { libc::getuid() };
-    let lock_screen = std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.bytes().all(|b| b.is_ascii_digit()))
-        })
-        .any(|entry| {
-            std::fs::read_to_string(entry.path().join("comm"))
-                .is_ok_and(|comm| LOCK_SCREENS.contains(&comm.trim()))
-                && entry.metadata().is_ok_and(|meta| meta.uid() == uid)
-        });
-    lock_screen || crate::remote_screen::is_screen_locked()
+    crate::remote_screen::is_screen_locked()
 }
 
 /// Every connected screen is switched off. With no screen connected (a headless desktop) nothing

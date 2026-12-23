@@ -475,6 +475,7 @@ fn notify(state: &AppState, title: String, body: String, push: bool) -> bool {
             worker: false,
             open_session_id: None,
             url: Some("ghostex://computer-load".to_string()),
+            screen_target: None,
         });
     }
     true

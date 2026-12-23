@@ -14,12 +14,20 @@ use super::{
     tools::{self, Source, Status, ToolId},
 };
 
-pub(crate) fn brew_executable(home: &Path) -> Option<PathBuf> {
+/// Homebrew is in one of its usual folders.
+pub(crate) fn installed() -> bool {
+    usual_brew().is_some()
+}
+
+fn usual_brew() -> Option<PathBuf> {
     ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
         .into_iter()
         .map(PathBuf::from)
         .find(|path| path.is_file())
-        .or_else(|| tools::locate("brew", home).map(|(path, _)| path))
+}
+
+pub(crate) fn brew_executable(home: &Path) -> Option<PathBuf> {
+    usual_brew().or_else(|| tools::locate("brew", home).map(|(path, _)| path))
 }
 
 /// Homebrew's installer needs `sudo`, which only administrators have.

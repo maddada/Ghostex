@@ -2703,13 +2703,12 @@ free local dictation app from anomalyco/hex (macOS on Apple silicon, Windows and
 Linux): it transcribes with its own models while it runs on that computer, with
 no key and no internet, and the recording never leaves it. Ghostex no longer has
 a speech model of its own; Hex replaced it. To set Hex up, pick Hex as the
-engine and follow its row: Install Hex asks you to confirm (the dialog shows the exact
-command from Hex's own installer: Homebrew's cask on a Mac, Hex's install script on
-Linux and Windows), then your computer's own prompt (Touch ID, Windows Hello or
-your password), and installs Hex 3 for you; a link beside it opens Hex's
-website (anoma.ly/hex) to download it yourself, and a Mac without Homebrew is
-sent there too. If the install fails the row shows the installer's last lines
-and the command to run by hand. An older Hex without Hex 3's local API counts
+engine and follow its row: Install Hex asks you to confirm, then your
+computer's own prompt (Touch ID, Windows Hello or your password), and Ghostex
+downloads Hex 3 from anoma.ly, checks that it is the official version and installs
+it for you. A Mac needs no Homebrew for it. A link beside it opens Hex's website
+(anoma.ly/hex) to download it yourself. If the install fails, the row says why and
+Install Hex tries again. An older Hex without Hex 3's local API counts
 as not installed. Then open Hex (Open Hex starts it and checks again by itself),
 allow the microphone and download a model in Hex's
 settings (Parakeet v3 for English and 24 European languages, Whisper for the
@@ -4659,20 +4658,26 @@ usage in the sidebar**. To hide the strip, right-click a meter and choose
 **Hide all usage meters**. Point at the chart icon near the bottom of the
 sidebar to peek, or click it to pin the strip again. Adding a new account
 pins the strip. Resuming a paused account keeps your choice.
-For Claude Swap, the sidebar and pop-up show the newest readable limits for
-the same account across connected computers. The pop-up names the source
+Each meter shows the agent's logo, the account's session badge and how much of
+its limits is used. A limit that is used up is red. A small round arrow means a
+saved limit reset is worth using now: a limit is used up, or the reset expires
+within 2 days. The pop-up lists every saved reset. A meter without numbers says
+why: **Sign in** when no computer is signed in to the account (click it for the
+sign-in), **Offline**, or **No usage**; two grey bars mean Ghostex is still
+reading it.
+For Claude Swap and Codex Swap, the sidebar and pop-up show the newest readable
+limits for the same account across connected computers. The pop-up names the source
 when another computer supplied the numbers. If it goes offline, the last
 reading stays visible with its age while available. Refresh asks the source
-computer. You still sign in separately wherever you want to run Claude.
+computer. You still sign in separately wherever you want to run Claude or Codex.
 On the phone, **Usage > Limits** also shows readings from other computers.
-When an account saved on several computers is signed out on one of them, its
-meter gets an amber dot. At the top of its usage pop-up, a bar says where it is
-signed out ("Signed out on 2 of 3 computers"; just "Signed in on 3 computers"
+An account signed out on only some of your computers looks the same in the
+sidebar. At the top of its usage pop-up, a bar says where it is signed out ("Signed out on 2 of 3 computers"; just "Signed in on 3 computers"
 when all is well). Click it for the list of computers: **Sign in** on each one
 where it is signed out, and a settings button on every row that opens Settings >
 Accounts on that account on that computer. If you don't use the account on a computer, open the account
 in Settings > Accounts and press **Don't use there** on that computer under
-**Computers**: it stops warning until the account signs in there again.
+**Computers**: it is left out until the account signs in there again.
 **Use here again** undoes it. When new sessions of that agent start on a
 CLIProxyAPI hub, the pop-up shows no computers bar, since you sign in once in
 the hub for every computer.
@@ -4971,7 +4976,12 @@ narrow chat panes the card uses a compact layout with one row of usage pills per
 account and a short vertical step list.
 A manual switch waits for your next
 message without sending anything. An automatic switch sends a "." to continue
-the interrupted work once the new account is ready. Configured recovery after
+the interrupted work once the new account is ready. If the chat stays idle with no
+answer for a minute, Ghostex sends it once more; after that the chat shows **This chat
+didn't continue** with **Continue** and **Dismiss**, a red dot in the sidebar and a
+bell notification. Stop always ends it. When Ghostex itself restarts in the middle of
+a switch, the chat carries on by itself if Resume sessions after a restart or power
+loss is on, and shows that card if it is off. Configured recovery after
 errors can also continue work on the same account.
 Whether a session keeps going at a limit comes from When an account hits its
 limit in the provider's rules in Settings > Accounts: Switch accounts (the
@@ -4983,6 +4993,12 @@ including sessions that are already open, forks, and restored sessions, so a
 change there applies everywhere at once. To make one session behave differently,
 open More actions > More > Switch Account and click Customize under Keep going at a
 limit; Use session defaults returns it to the Settings values.
+A message sent to a Claude or Codex chat at its usage limit, by you or by another
+agent, waits in the chat with **Waiting for an account** and goes in, in order, once
+the chat has moved to another account or its limit has reset. **Send now** on the
+message sends it anyway. With Do nothing, messages don't wait: they are sent as
+usual. After Stop, waiting messages stay where they are until you press Send now or
+write to the chat again.
 After you use a reset, the sessions waiting on that login's limit continue by
 themselves: Ghostex stops the turn each one is stuck in and sends it one Continue,
 the coordinator before its threads. That happens when a reset used from the
@@ -8390,6 +8406,15 @@ saved there too: they stay on your computer (or are read from 1Password with an
 op:// reference) and are never shown again. The OpenAI key is the same one the
 Voice agent uses.
 
+You can also use Freefall from your phone, in an open Remote screen, while
+Ghostex is open on the computer. Type or dictate what you want, watch what it
+does, switch between Live and Ask, choose how it acts, stop it, and answer the
+questions it asks before it sends, deletes or buys something. It needs Allow
+remote screen on (Settings > Devices > Remote screen) and a phone that computer
+has allowed; any other paired phone can only see what Freefall does, stop it and
+turn it off. Turning the Freefall extension on, saving keys, choosing models and
+Allow Drive are done on the computer.
+
 Settings: `freefallEnabled` (off by default), `freefallStartIn`, `freefallLiveModel`, `freefallModel`, `freefallCustomModel`, `freefallDecider`, `freefallInputMode`, `freefallAllowDrive`, `freefallTargetApp`.
 
 ## Remote machines, web, and mobile
@@ -9496,17 +9521,22 @@ keeps a machine that must stay reachable from going to sleep by itself.
 
 Remote screen lets your other computers and your phone see and control this
 computer's whole screen, not only Ghostex. It is off until you turn on Allow
-remote screen in Settings > Devices > Remote screen. With it on, the same row
-shows whether this computer can capture its screen (on Linux with GNOME or KDE
-the desktop asks for screen sharing once, and Reset permission makes it ask
-again), Picture while things move (how viewers see this screen while you
+remote screen in Settings > Devices > Remote screen. With it on, the same
+section shows whether this computer can capture its screen (on Linux with GNOME
+or KDE the desktop asks for screen sharing once, and Reset permission makes it
+ask again), Picture while things move (how viewers see this screen while you
 scroll or move a window: Sharp keeps text readable at up to 15 frames a second,
 Balanced, the default, shows up to 60 on a fast connection and 30 on a slower
-one, Smooth always up to 60 but text can turn blocky on a slow connection; typing and small changes always show at once), Sound
-(viewers can hear this computer, on by default), File transfers
-(viewers can send and download files, on by default),
-Allow agents to use this screen (off by default) and the devices you always
-allow, each with Remove. Those rows hide while Remote screen is off.
+one, Smooth always up to 60 but text can turn blocky on a slow connection;
+typing and small changes always show at once), Sound
+(viewers can hear this computer, on by default), Phone microphone (off by
+default; lets a viewer talk into this computer), Clipboard on phones (off by
+default; the phone shows the text and asks each time; your other computers can
+always copy and paste), File transfers (viewers can send and download files, on
+by default), Allow agents to use this screen (off by default), Opened from a
+notification (on a Mac; That window by default, or Whole screen), Lock this
+computer when sharing ends (off by default) and the devices you always allow,
+each with Remove. Those rows hide while Remote screen is off.
 
 You don't have to be at a computer to turn its Remote screen on. While another
 of your computers is connected and has Remote screen off, its card in
@@ -9538,16 +9568,20 @@ computer icon stay visible and the monitor button opens computer setup.
 The screen opens in its own window. The first time a
 device asks, the computer being viewed shows "Allow screen control?" with
 Decline, Allow once and Always allow; the viewer waits for the answer (about a
-minute). While the computer you view is locked, its window says so above the
-screen until someone unlocks it. While someone views this computer, a thin bar across the top of the
-Ghostex window says "Your screen is shared with" the device, with Stop
-sharing, which ends it for every viewer at once. Turning Remote screen off also
-stops sharing.
+minute). An allowed device sees and controls the screen. Several devices can
+watch and control at the same time, and closing one leaves the others open.
+When you end a session on the phone you can also lock the computer, and Lock
+this computer when sharing ends does it every time the last viewer leaves.
+While the computer you view is locked, its window says so above the screen
+until someone unlocks it. While someone uses this computer's screen, a thin bar
+across the top of the Ghostex window says who and which display or window they
+see, with Stop sharing, which ends it for everyone at once, and Mute while a
+viewer uses the microphone. Turning Remote screen off also stops sharing.
 
 The window's top bar has the computer's name, how long it takes to answer (a
 green dot, amber when it is slow, red when it is not connected) and, from left
 to right: copy a screenshot of its whole screen at full size, ready to paste
-into a chat; View only, so your mouse and keyboard stop reaching it; Send keys,
+into a chat; Send keys,
 for the ones your own computer catches first (Alt+Tab, the Super or Windows
 key, Cmd+Space, locking a Mac or Linux computer; Windows takes neither that nor
 Ctrl+Alt+Del from another computer); Actual size, which shows the screen at full size instead of fitting the window (move
@@ -9571,23 +9605,62 @@ computer in Settings > Devices > Remote screen; it stops at once for whoever is
 watching. No speaker shows when that computer's Ghostex is too old for sound,
 its Sound is off, or it is Linux without PulseAudio or PipeWire installed.
 
-On the phone, tap the computer you are on in the computer strip for its card
-with Open screen, or open a computer's page and tap Open screen.
+You can also talk into the computer from your phone, for example into a call or
+a dictation app there. Turn on Phone microphone in Settings > Devices > Remote
+screen on that computer. On a Mac, click Install beside Ghostex Microphone: it
+asks for your password and sound stops for a moment. Linux needs nothing more;
+on Windows, install a virtual microphone such as VB-CABLE. On the phone, hold to
+talk, or turn on Keep on. On a Mac the computer switches to Ghostex Microphone
+while you talk and back afterwards; if an app doesn't follow that, pick Ghostex
+Microphone in the app. Remove, in the same place, takes it off the Mac again;
+deleting Ghostex alone leaves it installed.
+
+On a Mac, when an agent adds a to-do for a step in another window on this
+computer (`ghostex needs-you add "<what to do>" --window <id or app>`), tapping
+its notification on your phone shows a picture of only that window, and you can
+open it live with the rest of the screen hidden. Choose Whole screen under
+Opened from a notification (`remoteScreenNotificationTarget`) to see everything,
+zoomed to that window. If the window is gone, the phone says so and offers the
+chat. Approvals and questions inside Ghostex keep opening the chat.
+
+While the picture is behind, the viewer waits with clicks and typing until it
+catches up. On the phone, tap the computer you are on in the computer strip for
+its card with Open screen, or open a computer's page and tap Open screen. A tap
+clicks without opening the phone's keyboard (its own button opens it), press and
+hold is a right click, two fingers scroll, and pinching zooms.
 
 When a screen can't open, or opens without mouse and keyboard, its window (and
 the phone) says why and what to do on that computer. On a Mac, drag
 GhostexScreen from the floating window into Screen & System Audio Recording,
-then Accessibility for control. The guide skips permissions already on and
-opens the next list automatically. If a switch looks on after an update but
-the guide still asks, select the old GhostexScreen entry, click minus and
-drag in the new icon. Leave the viewer open while you do this. It resumes
-automatically. Reopen the guide in Ghostex under Settings > Devices >
-Remote screen > Set up permissions.
-A Mac can list a sleeping display that it cannot share. Open the lid, wake the
-display and open Remote screen again. Leave recording permission alone if it
-is already on. For an external screen with the lid closed, connect power,
-an external keyboard and mouse and make sure the screen is active. If the
-screen helper itself fails, retry and use Copy fix steps if it fails again.
+then Accessibility (called Device Control and Data Access on macOS 27) for
+control. The guide skips permissions already on and opens the next list
+automatically. If a switch looks on after an update but the guide still asks,
+select the old GhostexScreen entry, click minus and drag in the new icon.
+Leave the viewer open while you do this. It resumes automatically. Reopen the
+guide in Ghostex under Settings > Devices > Remote screen > Set up permissions.
+On macOS 15 and later, macOS asks at the Mac about once a month whether
+GhostexScreen may keep recording the screen; nobody far away can answer it, so
+if a screen opened from another room shows no picture, someone at the Mac has
+to click Allow.
+
+While someone watches a computer, it keeps its display on and stops it from
+locking by itself (on Sway the screen still locks), so a person who only talks
+into it or watches an agent from another room is not locked out; when the last
+viewer leaves, the computer's own display and lock timers apply again. On a
+Mac, opening the screen also wakes a sleeping display. A computer that is
+already locked stays locked: the phone cannot type its password. To use it from
+far away without that, turn on Keep the screen from locking (Settings > Power &
+Sleep > Power); then anyone at the computer can use it too. A Mac cannot share
+a display that is asleep or behind a closed lid; leave recording permission
+alone if it is already on. With the lid closed, it shares in Keep Awake's
+closed-lid mode (below), or in clamshell mode with power, an external screen,
+keyboard and mouse connected. If the screen helper itself fails, retry and use
+Copy fix steps if it fails again.
+
+When the link to a phone drops, the computer lets go of any keys or mouse button
+that phone was holding, and the phone says so while it reconnects. When sharing
+stops on the computer, the phone shows why. On a Mac, the phone opens the
+display you last looked at.
 
 On Linux, the computer needs a signed-in
 desktop. GNOME, KDE and similar desktops also need PipeWire and their desktop
@@ -9597,11 +9670,14 @@ with the details, ready to paste to an agent on that computer or into Send Bug /
 Feedback. Each failed start is logged on the computer being viewed (`ghostex
 logs --file remote-screen-connect.jsonl`).
 
-Related settings and commands: `remoteScreenEnabled`, `remoteScreenQuality`, `remoteScreenSound`,
-`remoteScreenFileTransfer`, `remoteScreenAgentAccess`; `ghostex screen enable|disable [--computer <name>]`,
+Related settings and commands: `remoteScreenEnabled`, `remoteScreenQuality`,
+`remoteScreenSound`, `remoteScreenMic`, `remoteScreenClipboard`,
+`remoteScreenFileTransfer`, `remoteScreenNotificationTarget`,
+`remoteScreenLockOnEnd`, `remoteScreenAgentAccess`;
+`ghostex screen enable|disable [--computer <name>]`,
 `ghostex screen status`, `ghostex screen stop`,
 `ghostex screen open --machine <id>`, and, with agent access on, `ghostex screen
-screenshot`, `wait`, `click`, `type`, `key` and `scroll`.
+displays`, `screenshot`, `wait`, `click`, `type`, `key` and `scroll`.
 
 ## Claude cloud sessions (Claude Code on the web, in the sidebar)
 
@@ -12513,7 +12589,9 @@ work saved to a hidden git commit first), **Clear build output in idle worktrees
 **Remove leftover test copies** and **Clear agent temp folders**; **Warn when a computer is
 low on space** (on by default) sends the low-disk notification under 20 GB free, on the phone too; and
 **Clean up now…** lists what the switched-on cleanups would remove before it removes
-anything. The scanner is based on disktree by Tobi Lütke (MIT License). Settings keys:
+anything. Without Storage or any switch, Ghostex also clears its own old server files after
+an update: it keeps the version in use, the one before it and any version an open chat
+still uses. The scanner is based on disktree by Tobi Lütke (MIT License). Settings keys:
 `cleanUpMergedThreads`, `storageWorktreeIdleDays`, `storageClearBuildOutput`,
 `storageBuildOutputIdleDays`, `storageRemoveTestCopies`, `storageClearAgentTemp`,
 `storageLowSpaceWarning`.

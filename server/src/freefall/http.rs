@@ -2,7 +2,9 @@
 //! saved (never a key); `/api/installFreefall` starts the install; `/api/startFreefall` starts the
 //! brain and answers what the desktop's driver needs; `/api/stopFreefall` stops the brain;
 //! `/api/setFreefallKey` saves or removes an Anthropic, Gemini or OpenRouter key (the OpenAI key is
-//! the Voice agent's, `/api/setVoiceAgentKey`). Install, start and keys are the user's alone
+//! the Voice agent's, `/api/setVoiceAgentKey`); `/api/freefallCommand` lets the user's own devices
+//! watch and drive Freefall remotely; `/api/reportFreefallState` accepts live state snapshots from
+//! this computer's desktop app. Install, start, remote commands and keys are the user's alone
 //! (`owner_only`, server/security_gates.rs): an agent may not make Freefall click on the screen.
 
 use axum::http::StatusCode;
@@ -11,9 +13,10 @@ use serde_json::{json, Value};
 use super::brain::{self, Launch};
 use super::install::Client;
 use super::keys::{self, Vendor};
-use super::{feature, install};
+use super::{feature, install, remote};
 use crate::domain::{read_domain_rpc_params, DomainStateError};
-use crate::protocol::rpc_success;
+use crate::protocol::{rpc_error, rpc_success};
+use crate::security::Principal;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 
 fn failure(code: &'static str, message: impl Into<String>) -> DomainStateError {
@@ -23,29 +26,68 @@ fn failure(code: &'static str, message: impl Into<String>) -> DomainStateError {
     }
 }
 
+fn remote_error_status(code: &str) -> StatusCode {
+    match code {
+        "invalidParams" | "badRequest" => StatusCode::BAD_REQUEST,
+        "forbidden" | "driveNotAllowed" | "remoteScreenApprovalRequired" | "remoteScreenOff" => {
+            StatusCode::FORBIDDEN
+        }
+        "turnedOff" | "notInstalled" | "notRunning" | "missingKey" | "confirmExpired"
+        | "confirmMismatch" => StatusCode::CONFLICT,
+        "dependencyUnavailable" => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
 pub(crate) async fn handle_freefall_http(
     state: &AppState,
+    caller: &Principal,
     endpoint_path: String,
     request_id: String,
     body: &Value,
 ) -> RoutedResponse {
-    let paths = state.paths.clone();
-    let path = endpoint_path.clone();
-    let body = body.clone();
-    let result = tokio::task::spawn_blocking(move || route(&paths, &path, &body))
-        .await
-        .unwrap_or_else(|error| Err(failure("internalError", error.to_string())));
+    let is_remote_route = matches!(
+        endpoint_path.as_str(),
+        super::COMMAND_ENDPOINT | super::REPORT_STATE_ENDPOINT
+    );
+    let result = match endpoint_path.as_str() {
+        super::COMMAND_ENDPOINT => remote::handle_command(state, caller, body).await,
+        super::REPORT_STATE_ENDPOINT => remote::handle_report_state(state, caller, body).await,
+        _ => {
+            let paths = state.paths.clone();
+            let path = endpoint_path.clone();
+            let body_clone = body.clone();
+            let client = Client::of_request(body);
+            let result = tokio::task::spawn_blocking(move || route(&paths, &path, &body_clone))
+                .await
+                .unwrap_or_else(|error| Err(failure("internalError", error.to_string())));
+            if result.is_ok() {
+                if endpoint_path == super::STOP_ENDPOINT {
+                    remote::note_server_state_changed(state, client, true).await;
+                } else if endpoint_path == super::INSTALL_ENDPOINT {
+                    remote::note_server_state_changed(state, client, false).await;
+                }
+            }
+            result
+        }
+    };
     match result {
         Ok(result) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
             rpc_success(request_id, result),
         ),
+        Err(error) if is_remote_route => routed_json(
+            Some(endpoint_path),
+            remote_error_status(error.code),
+            rpc_error(error.code, error.message, Some(request_id)),
+        ),
         Err(error) => domain_error_response(endpoint_path, request_id, error),
     }
 }
 
-fn read(paths: &crate::paths::GxserverPaths, client: Client) -> Value {
+/// The server-owned Freefall fields shared by `/api/readFreefall` and `/api/freefallCommand`.
+pub(super) fn read_server_facts(paths: &crate::paths::GxserverPaths, client: Client) -> Value {
     let mut keys_view = serde_json::Map::new();
     for vendor in Vendor::ALL {
         keys_view.insert(vendor.id().to_string(), keys::key_view(paths, vendor));
@@ -70,10 +112,10 @@ fn route(
 ) -> Result<Value, DomainStateError> {
     let client = Client::of_request(body);
     match endpoint_path {
-        super::READ_ENDPOINT => Ok(read(paths, client)),
+        super::READ_ENDPOINT => Ok(read_server_facts(paths, client)),
         super::STOP_ENDPOINT => {
             brain::stop();
-            Ok(read(paths, client))
+            Ok(read_server_facts(paths, client))
         }
         super::SET_KEY_ENDPOINT => set_key(paths, body),
         super::INSTALL_ENDPOINT => {
@@ -81,7 +123,7 @@ fn route(
                 return Err(failure("turnedOff", feature::off_message()));
             }
             install::start(paths, client).map_err(|message| failure("installFailed", message))?;
-            Ok(read(paths, client))
+            Ok(read_server_facts(paths, client))
         }
         super::START_ENDPOINT => start(paths, client),
         _ => Err(failure("notFound", "Unknown Freefall route.")),

@@ -302,6 +302,9 @@ pub fn resolve_session_chat_terminal_notice(
             screen,
         ),
     }
+    // A chat that moved to another account and did not carry on
+    // (CDXC:AgentProviders 2026-12-23 in server/src/accounts/carry_on.rs).
+    .or_else(|| crate::accounts::carry_on::card(project_id, session_id).filter(visible))
     // A coordinator whose threads a restart cut off, when nothing else needs the card
     // (CDXC:Coordinators 2026-11-14 in server/src/coordinators/stopped_by_restart.rs).
     .or_else(|| crate::coordinators::stopped_threads_card(project_id, session_id).filter(visible))
