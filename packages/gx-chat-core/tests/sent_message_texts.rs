@@ -135,15 +135,9 @@ fn a_thread_started_from_joined_files_shows_the_brief_that_went_out() {
             send["to"].as_str(),
             send["kind"].as_str(),
             send["named"].as_bool(),
-            send["contested"].as_bool()
+            send["nearestMs"].as_i64()
         ),
-        (
-            Some("c1#0"),
-            Some(THREAD),
-            Some("start"),
-            Some(true),
-            Some(false)
-        )
+        (Some("c1#0"), Some(THREAD), Some("start"), Some(true), None)
     );
     // One read at a time.
     assert!(asked(&mut state, T0 + 90_000).is_none());
@@ -184,9 +178,9 @@ fn a_filtered_output_still_names_the_thread_it_started() {
         (
             sends[0]["to"].as_str(),
             sends[0]["named"].as_bool(),
-            sends[0]["contested"].as_bool()
+            sends[0]["nearestMs"].as_i64()
         ),
-        (Some(THREAD), Some(true), Some(false))
+        (Some(THREAD), Some(true), None)
     );
 }
 
@@ -330,7 +324,7 @@ fn several_sends_in_one_command_keep_their_own_texts() {
     // The two to one chat ran side by side, so their time alone could not tell them apart.
     assert!(sends
         .iter()
-        .all(|send| { (send["contested"] == true) == (send["to"] == "S1u:P2alb:G1a") }));
+        .all(|send| { (send["nearestMs"] == 0) == (send["to"] == "S1u:P2alb:G1a") }));
     answer(
         &mut state,
         request,
@@ -477,4 +471,17 @@ fn a_partly_shown_text_known_for_one_chat_is_shown_as_that_chats() {
     let shown = shown.join("\n");
     assert_eq!(shown.matches("Go to m7.").count(), 1, "{shown}");
     assert!(shown.contains("isn't connected"), "{shown}");
+}
+
+/// Two sends to one chat, one after the other: gxserver hears how close they ran.
+#[test]
+fn a_send_says_how_close_another_one_to_that_chat_ran() {
+    let command = "ghostex agents send S1u:P2alb:G1a \"$(python3 a.py)\"";
+    let mut calls = call("c1", T0 + 1_000, command, Some("{\"ok\":true"));
+    calls.extend(call("c2", T0 + 4_500, command, Some("{\"ok\":true")));
+    let mut state = chat(calls);
+    let (_, sends) = asked(&mut state, T0 + 90_000).expect("a read");
+    assert_eq!(sends.len(), 2);
+    // The first answered 2 seconds after its call.
+    assert!(sends.iter().all(|send| send["nearestMs"] == 1_500));
 }

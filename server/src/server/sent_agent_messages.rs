@@ -61,13 +61,19 @@ struct Send {
     status: String,
     called_at: Option<i64>,
     answered_at: Option<i64>,
-    /// Another send to the same chat ran beside it.
-    contested: bool,
+    /// How far in time the nearest other send to the same chat ran, 0 when they ran at once.
+    nearest_ms: Option<i64>,
 }
 
 impl Send {
     fn run(&self) -> Option<(i64, i64)> {
         Some((self.called_at?, self.answered_at?))
+    }
+
+    /// Whether another send's message can sit in this one's run, which reaches `slack` past both of
+    /// its ends: time alone cannot tell the two apart.
+    fn contested(&self, slack: i64) -> bool {
+        self.nearest_ms.is_some_and(|gap| gap <= 2 * slack)
     }
 
     fn waits(&self) -> bool {
@@ -452,7 +458,10 @@ fn pick(
     let in_run = |at: i64| at >= called - slack && at <= answered + slack;
     // A send left waiting whose id was not printed: the one the watch took from this run.
     let own = own.or_else(|| {
-        if !send.send_request_id.is_empty() || send.status == "delivered" || send.contested {
+        if !send.send_request_id.is_empty()
+            || send.status == "delivered"
+            || send.contested(LOCAL_SLACK_MS)
+        {
             return None;
         }
         // Registered on this computer, so by this computer's clock.
@@ -483,7 +492,7 @@ fn pick(
 
     // By time: the message arrived before its send answered.
     let timed = send.status == "delivered" || (send.status.is_empty() && age < REGISTERED_FOR_MS);
-    if !timed || send.contested || !rows.comparable {
+    if !timed || send.contested(slack) || !rows.comparable {
         return absent(false);
     }
     let of_another_send = |body: &str| {
@@ -526,7 +535,7 @@ fn recipient_of(
             .find(|thread| thread.eq_ignore_ascii_case(&send.to));
         return match (known, &started[..]) {
             (Some(thread), _) => Some(thread.clone()),
-            (None, [only]) if !send.contested => Some(only.clone()),
+            (None, [only]) if !send.contested(LOCAL_SLACK_MS) => Some(only.clone()),
             _ => None,
         };
     }
@@ -601,7 +610,7 @@ fn read_texts(
 }
 
 /// `{projectId, sessionId, sends: [{key, to, named, kind, sendRequestId, status, calledAt,
-/// answeredAt, contested}]}` answers `{messages: {<key>: {text} | {state}}}`, where `state` is
+/// answeredAt, nearestMs}]}` answers `{messages: {<key>: {text} | {state}}}`, where `state` is
 /// `waiting`, `offline`, `later` or `missing`.
 pub(super) async fn handle_read_sent_agent_messages_http(
     state: std::sync::Arc<AppState>,
@@ -767,11 +776,17 @@ mod tests {
         ]);
         let delivered = send("send", "delivered");
         assert_eq!(pick(&delivered, &one, &[], None, NOW), text("This one."));
-        let contested = Send {
-            contested: true,
+        let beside = |gap: i64| Send {
+            nearest_ms: Some(gap),
             ..delivered.clone()
         };
-        assert_eq!(pick(&contested, &one, &[], None, NOW), Answer::Missing);
+        assert_eq!(pick(&beside(0), &one, &[], None, NOW), Answer::Missing);
+        // Sent right after another one, whose message may be the one that is there.
+        assert_eq!(pick(&beside(3_000), &one, &[], None, NOW), Answer::Missing);
+        assert_eq!(
+            pick(&beside(9_000), &one, &[], None, NOW),
+            text("This one.")
+        );
 
         let two = chat(vec![
             row(CALLED + 5_000, ME, "First."),

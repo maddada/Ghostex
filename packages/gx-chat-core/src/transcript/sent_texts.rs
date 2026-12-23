@@ -57,8 +57,9 @@ pub struct TextAsk {
     pub status: String,
     pub called_at: Option<i64>,
     pub answered_at: Option<i64>,
-    /// Another send to the same chat ran at the same time, so time alone cannot tell them apart.
-    pub contested: bool,
+    /// How far in time the nearest other send to the same chat ran, 0 when they ran at once: how
+    /// close is too close to tell them apart by time is gxserver's to say.
+    pub nearest_ms: Option<i64>,
 }
 
 impl TextAsk {
@@ -83,7 +84,7 @@ impl TextAsk {
             status: text("status"),
             called_at: recipient["calledAt"].as_i64(),
             answered_at: recipient["answeredAt"].as_i64(),
-            contested: false,
+            nearest_ms: None,
         })
     }
 
@@ -94,15 +95,18 @@ impl TextAsk {
             && (!self.to.is_empty() || self.kind == "start")
     }
 
-    fn overlaps(&self, other: &Run) -> bool {
-        let (Some(called), Some(answered)) = (self.called_at, self.answered_at) else {
-            return true;
-        };
+    /// The time between this send and another to the same chat; `None` for one to another chat.
+    fn gap(&self, other: &Run) -> Option<i64> {
         // A send never lands in a chat another one is only creating.
-        other.starts == (self.kind != "send")
-            && other.called.is_none_or(|at| at <= answered)
-            && other.answered.is_none_or(|at| at >= called)
-            && (other.to.is_empty() || self.to.is_empty() || other.to == self.to)
+        let same_chat = other.starts == (self.kind != "send")
+            && (other.to.is_empty() || self.to.is_empty() || other.to == self.to);
+        same_chat.then(|| {
+            let after = |from: Option<i64>, to: Option<i64>| Some((to? - from?).max(0));
+            // A time that is not known may be any.
+            after(self.answered_at, other.called)
+                .unwrap_or(0)
+                .max(after(other.answered, self.called_at).unwrap_or(0))
+        })
     }
 }
 
@@ -152,13 +156,15 @@ impl AskLog {
         }
     }
 
-    /// The asks, each marked when another send to the same chat ran beside it.
+    /// The asks, each with how close another send to the same chat ran.
     pub(crate) fn finish(mut self) -> Vec<TextAsk> {
         for ask in &mut self.asks {
-            ask.contested = self
+            ask.nearest_ms = self
                 .runs
                 .iter()
-                .any(|run| run.key != ask.key && ask.overlaps(run));
+                .filter(|run| run.key != ask.key)
+                .filter_map(|run| ask.gap(run))
+                .min();
         }
         self.asks
     }
@@ -238,7 +244,7 @@ pub fn ask_missing(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> 
             "status": ask.status,
             "calledAt": ask.called_at,
             "answeredAt": ask.answered_at,
-            "contested": ask.contested,
+            "nearestMs": ask.nearest_ms,
         }));
     }
     texts.request = Some((request_id, wanted.into_iter().map(|ask| ask.key).collect()));
