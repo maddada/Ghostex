@@ -118,6 +118,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         approval_wait: crate::transcript::approval_wait::approval_wait(state),
         session_directory_revision: state.transcript_view.session_directory_revision,
         agent_message_deliveries: state.session.agent_message_deliveries.clone(),
+        sent_texts_revision: state.transcript_view.sent_texts.revision,
         worked_line_shown: worked_line_shown(state, context),
         screen_mask: crate::transcript::screen_mask::mask_key(state),
     };
@@ -211,6 +212,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         .set_if_changed(projection.question_forms);
     view.page_answers.set_if_changed(projection.page_answers);
     view.askers.set_if_changed(projection.askers);
+    view.sent_texts.asks = projection.text_asks;
     view.backfill = projection.backfill;
     if view.backfill.is_empty() {
         // The run is over: a row that changes from here on queues again like any other.

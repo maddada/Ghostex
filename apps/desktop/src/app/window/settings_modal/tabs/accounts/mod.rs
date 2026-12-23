@@ -406,6 +406,8 @@ impl AccountsTab {
             self.hub_account_remove = None;
             self.client
                 .update(cx, |client, cx| client.show_machine(picked.clone(), cx));
+            // After the client, which sends the read to the computer it shows.
+            self.reset_helper_tools(cx);
         }
         let Some(machine) = picked else {
             return MachineShown::Local;
@@ -528,16 +530,20 @@ impl AccountsTab {
             &self.client.clone(),
             params,
             move |result, cx| {
-                let Ok(state) = result else {
-                    return;
-                };
-                let jobs: Vec<Value> = state["setupJobs"].as_array().cloned().unwrap_or_default();
                 let _ = this.update(cx, |page, cx| {
-                    if source.as_deref() != page.client.read(cx).machine()
-                        || page.sign_ins_denied(cx)
-                    {
+                    if source.as_deref() != page.client.read(cx).machine() {
                         return;
                     }
+                    let Ok(state) = result else {
+                        page.helpers.missed = true;
+                        return;
+                    };
+                    page.reload_missed_helpers(cx);
+                    if page.sign_ins_denied(cx) {
+                        return;
+                    }
+                    let jobs: Vec<Value> =
+                        state["setupJobs"].as_array().cloned().unwrap_or_default();
                     page.pending_job = jobs
                         .iter()
                         .filter(|job| {
