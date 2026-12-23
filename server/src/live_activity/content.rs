@@ -173,6 +173,16 @@ pub(crate) struct Source<'a> {
     pub(crate) read_at: i64,
 }
 
+impl Candidate {
+    /// Gives a remembered finish the status its session has now.
+    fn set_status(&mut self, status: BoardStatus) {
+        self.status = status;
+        if let Some(shown) = self.shown.as_mut() {
+            shown.status = status;
+        }
+    }
+}
+
 impl Candidates {
     pub(crate) fn active(&self) -> bool {
         self.working + self.waiting > 0
@@ -620,17 +630,17 @@ pub(crate) fn collect_candidates(
     memory: &mut FinishedMemory,
 ) -> Candidates {
     let mut candidates = Candidates::default();
-    // A finish that needed the user and was read since is only a finish; one still unread comes anew from its row.
+    memory.retain(|_, candidate| {
+        candidate
+            .finished_at_ms
+            .is_some_and(|finished| now - finished < FINISHED_ROW_MS)
+    });
+    // Whatever a finish waited for, once read it is only a finish. One still unread, and one whose session still asks or
+    // is blocked, gets its status anew from its row below. A usage-limit wait stays the idle it is.
     for candidate in memory.values_mut() {
-        if matches!(
-            candidate.status,
-            BoardStatus::Waiting | BoardStatus::Question
-        ) {
-            candidate.status = BoardStatus::Finished;
+        if candidate.status != BoardStatus::Idle {
+            candidate.set_status(BoardStatus::Finished);
             candidate.more = None;
-            if let Some(shown) = candidate.shown.as_mut() {
-                shown.status = BoardStatus::Finished;
-            }
         }
     }
     for source in sources {
@@ -686,8 +696,12 @@ pub(crate) fn collect_candidates(
                 if !waits || agent_name.is_empty() {
                     continue;
                 }
-                if memory.contains_key(&key) {
-                    count_status(&mut candidates.status_counts, status);
+                if let Some(finish) = memory.get_mut(&key) {
+                    // Its finish is still on the banner, so that one row says it and it counts once.
+                    finish.set_status(status);
+                    if finish.shown.is_none() {
+                        finish.more = waiting();
+                    }
                     continue;
                 }
                 candidates.extra.push(Candidate {
@@ -715,11 +729,6 @@ pub(crate) fn collect_candidates(
             candidates.list.push(candidate);
         }
     }
-    memory.retain(|_, candidate| {
-        candidate
-            .finished_at_ms
-            .is_some_and(|finished| now - finished < FINISHED_ROW_MS)
-    });
     for (key, candidate) in memory.iter() {
         let server_id = key.split('\n').next().unwrap_or_default();
         if candidates.read_at.contains_key(server_id) {
