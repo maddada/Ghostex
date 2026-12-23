@@ -60,7 +60,7 @@ pub(crate) fn error(message: impl Into<String>) -> DomainStateError {
     }
 }
 
-/// A failed request: the error to report and, when the service answered with one, its HTTP status.
+/// A failed request: the error to report and the HTTP status, set only for a 4xx or 5xx answer.
 pub(crate) struct RequestFailure {
     pub(crate) error: DomainStateError,
     pub(crate) status: Option<u16>,
