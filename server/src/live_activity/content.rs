@@ -664,7 +664,7 @@ pub(crate) fn collect_candidates(
             let candidate = candidate_for(row, &agent_name, status, now).map(|candidate| {
                 let shown = candidate.shown.map(here);
                 let asks = matches!(status, BoardStatus::Approval | BoardStatus::Question);
-                let more = if asks && shown.is_none() && candidate.state != RowState::Working {
+                let more = if asks && shown.is_none() {
                     waiting()
                 } else {
                     None
