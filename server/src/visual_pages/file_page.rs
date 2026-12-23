@@ -400,8 +400,11 @@ pub(crate) fn linked_page_summary(
             .to_string(),
         cover,
         awaits_seen: record.get("awaitsSeen") == Some(&Value::Bool(true)),
+        // An imported page's questions count from its import, as a published page's do.
         created_ms: record
-            .get("createdAt")
+            .get("importedAt")
+            .filter(|at| !at.is_null())
+            .or_else(|| record.get("createdAt"))
             .and_then(Value::as_str)
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
             .map(|at| at.timestamp_millis()),

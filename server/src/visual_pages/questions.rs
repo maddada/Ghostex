@@ -74,7 +74,7 @@ fn questions_cache() -> &'static Mutex<QuestionsCache> {
 ///
 /// CDXC:SessionChat 2026-12-08 WHY:
 /// The 10-second open-questions sweep, the Inbox, `readVisualPageSource` and the coordinator panels read every published page's whole HTML (inline images included, up to 8 MB) and parsed its questions on every call: about 330 MB read per sweep on the user's computer, held under a session's ledger lock, which stalled `sessionNeedsYou` for 6 to 13 s. A page's HTML only changes when it is published or refreshed (store.rs `write_page`, `replace_page_html`), each of which gives the file a new length or modification time, so the parse is kept per file version here instead.
-pub(crate) fn stored_page_questions(
+pub(super) fn stored_page_questions(
     gxserver_state_dir: &Path,
     id: &str,
 ) -> Option<Arc<Vec<PageQuestion>>> {
@@ -620,7 +620,7 @@ fn label_text(inner: &str) -> String {
     decode(&plain.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-pub(super) fn decode(text: &str) -> String {
+fn decode(text: &str) -> String {
     text.replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&lt;", "<")
@@ -630,7 +630,7 @@ pub(super) fn decode(text: &str) -> String {
 }
 
 /// An attribute's value in a start tag's text (`tag="Q1"` or `tag='Q1'`).
-pub(super) fn attribute(head: &str, name: &str) -> Option<String> {
+fn attribute(head: &str, name: &str) -> Option<String> {
     let mut search = head;
     while let Some(at) = search.find(name) {
         let before = search[..at].chars().next_back();

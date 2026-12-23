@@ -1160,7 +1160,7 @@ fn highest_tag(tags: &[String]) -> Option<u64> {
 /// Three consecutive pages reused colliding tags Q1-Q6 after compaction, knocking open questions
 /// out of the dock. Now also checks open and settled chat tags and previously published pages
 /// from other files (including same-turn `ghostex show` calls not yet pasted into chat).
-fn taken_tag_refusal(
+pub(super) fn taken_tag_refusal(
     state: &AppState,
     key: &(String, String),
     tags: &[String],
@@ -1172,8 +1172,10 @@ fn taken_tag_refusal(
     let chat_tags = crate::session_chat_open_questions::asked_question_tags(&key.0, &key.1);
     let published_ids =
         crate::session_chat_open_questions::read_published_page_ids(&db, &key.0, &key.1);
+    let linked_ids = crate::session_chat_open_questions::read_linked_page_ids(&db, &key.0, &key.1);
     let published: Vec<PublishedPageSummary> = published_ids
         .iter()
+        .chain(&linked_ids)
         .filter_map(|id| published_page_summary(&state.paths.root_dir, id, &key.0, &key.1))
         .collect();
     // Tags on an earlier unanswered copy of this exact file are replaced on republish, not taken.

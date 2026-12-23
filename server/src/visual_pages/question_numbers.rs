@@ -6,18 +6,25 @@
 //! CDXC:LivePages 2026-12-24 WHY:
 //! Only `ghostex show` numbered questions. A section opened through a cover's link, and any page refreshed from its file, was stored with `tag="auto"` as written, so its answers reached the agent with "auto" for a tag, and the agent could not name or withdraw its questions.
 
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, ops::Range, path::Path};
+
+use serde_json::Value;
 
 use super::{
     markup::{tokens, Token},
-    publish::{find_tag_attr_value, rewrite_question_tags_if_needed},
-    questions::{attribute, decode, parse_questions},
+    publish::{find_tag_attr_value, rewrite_question_tags_if_needed, taken_tag_refusal},
+    questions::{page_tags, parse_questions, PageQuestion},
+    store::{read_page, read_record_shared, replace_page_html},
 };
 use crate::server::AppState;
 
 /// `html` (prepared from `file`) with every question numbered in the chat of `session_ref`, those
 /// the stored page `id` already numbered keeping theirs. `id` is empty for a page not stored yet;
 /// a page that answers to no session keeps what it has and gets nothing new.
+///
+/// A page made by a cover's link has no author at hand to refuse a tag to, as `ghostex show` does:
+/// a tag it writes that another question of the chat has gets a free number instead, and keeps that
+/// number when the file is read again.
 pub(super) fn numbered(
     state: &AppState,
     session_ref: Option<&str>,
@@ -25,8 +32,13 @@ pub(super) fn numbered(
     html: &str,
     file: &Path,
 ) -> String {
-    let stored = super::store::read_page(&state.paths.root_dir, id).unwrap_or_default();
-    let html = keep_question_numbers(&String::from_utf8_lossy(&stored), html);
+    let root = &state.paths.root_dir;
+    let stored = read_page(root, id).unwrap_or_default();
+    let stored = String::from_utf8_lossy(&stored);
+    let linked = id.is_empty()
+        || read_record_shared(root, id)
+            .is_some_and(|record| super::file_page::linked_from(&record).is_some());
+    let html = keep(&stored, html, linked);
     let (Some(project), Some(session)) = session_ref
         .map(crate::agent_hooks::probing::parse_global_session_ref)
         .unwrap_or_default()
@@ -34,52 +46,131 @@ pub(super) fn numbered(
         return html;
     };
     let owner = (project, session);
-    rewrite_question_tags_if_needed(state, &owner, &html, Some(file), false, &[]).0
+    let mut taken: HashMap<String, String> = HashMap::new();
+    if linked {
+        let own = page_tags(&stored);
+        for tag in page_tags(&html) {
+            if !own.contains(&tag)
+                && taken_tag_refusal(state, &owner, &[tag.clone()], Some(file), &[]).is_some()
+            {
+                taken.insert(tag, "auto".to_string());
+            }
+        }
+    }
+    let freed = with_tags(&html, |question| {
+        taken.get(&question.tag.to_ascii_uppercase()).cloned()
+    });
+    let mut out = rewrite_question_tags_if_needed(state, &owner, &freed, Some(file), false, &[]).0;
+    if !taken.is_empty() {
+        let before = parse_questions(&html);
+        for (old, new) in before.iter().zip(parse_questions(&out)) {
+            if taken.contains_key(&old.tag.to_ascii_uppercase()) {
+                out = rename_references(&out, &old.tag, &new.tag);
+            }
+        }
+    }
+    let highest = page_tags(&out)
+        .iter()
+        .filter_map(|tag| tag.strip_prefix('Q')?.parse::<u64>().ok())
+        .max();
+    if let (true, Some(highest)) = (linked, highest) {
+        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            let _ = crate::session_needs_you::hold_tags(&db, &owner, highest);
+        }
+    }
+    out
+}
+
+/// Numbers the questions the stored page `id` still leaves unnumbered: a page a link made before
+/// links numbered them, or one read again from Files, where nobody knows the chat's numbers. A
+/// page that was answered or taken back stays as it was sent.
+pub(crate) fn number_stored_page(state: &AppState, id: &str) {
+    let root = &state.paths.root_dir;
+    let Some(record) = read_record_shared(root, id) else {
+        return;
+    };
+    let settled = |key: &str| record.get(key).is_some_and(|at| !at.is_null());
+    let (Some(session_ref), Some(source)) = (
+        record.get("sessionRef").and_then(Value::as_str),
+        record.get("sourcePath").and_then(Value::as_str),
+    ) else {
+        return;
+    };
+    if settled("answeredAt")
+        || settled("retiredAt")
+        || !super::questions::stored_page_questions(root, id)
+            .is_some_and(|all| all.iter().any(|question| is_placeholder(&question.tag)))
+    {
+        return;
+    }
+    let Some(html) = read_page(root, id).and_then(|bytes| String::from_utf8(bytes).ok()) else {
+        return;
+    };
+    let out = numbered(state, Some(session_ref), id, &html, Path::new(source));
+    if out != html {
+        let modified = record.get("sourceModifiedMs").and_then(Value::as_u64);
+        let _ = replace_page_html(root, id, &out, modified);
+    }
 }
 
 /// `html` with each question it leaves unnumbered given the number the same question (by its
 /// answer key) has on `stored`, unless `html` uses that number for another question.
 pub(super) fn keep_question_numbers(stored: &str, html: &str) -> String {
-    let written: Vec<String> = parse_questions(html)
-        .into_iter()
-        .map(|question| question.tag.to_ascii_uppercase())
-        .collect();
+    keep(stored, html, false)
+}
+
+/// [`keep_question_numbers`]; `always` gives a question its stored number even when `html` writes
+/// another tag for it.
+fn keep(stored: &str, html: &str, always: bool) -> String {
     let mut numbers: HashMap<String, String> = parse_questions(stored)
         .into_iter()
         .filter(|question| is_number(&question.tag))
-        .filter(|question| !written.contains(&question.tag.to_ascii_uppercase()))
         .map(|question| (question.key, question.tag))
         .collect();
     if numbers.is_empty() {
         return html.to_string();
     }
+    let written = parse_questions(html);
+    let kept = |question: &PageQuestion| always || is_placeholder(&question.tag);
+    // A number the new version gives a question that has none of its own yet is that question's.
+    for question in &written {
+        if !(kept(question) && numbers.contains_key(&question.key)) {
+            numbers.retain(|_, tag| !tag.eq_ignore_ascii_case(&question.tag));
+        }
+    }
+    let mut out = with_tags(html, |question| {
+        kept(question)
+            .then(|| numbers.get(&question.key).cloned())
+            .flatten()
+    });
+    for question in &written {
+        if let Some(number) = numbers.get(&question.key) {
+            if is_number(&question.tag) && kept(question) {
+                out = rename_references(&out, &question.tag, number);
+            }
+        }
+    }
+    out
+}
+
+/// `html` with the tag of each question `tag` answers for set to that answer.
+fn with_tags(html: &str, tag: impl Fn(&PageQuestion) -> Option<String>) -> String {
+    let questions = parse_questions(html);
+    let places = question_places(html);
+    if places.len() != questions.len() {
+        return html.to_string();
+    }
     let mut out = String::with_capacity(html.len() + 32);
     let mut copied = 0;
-    for token in tokens(html) {
-        let Token::Start(tag) = token else {
+    for (question, place) in questions.iter().zip(places) {
+        let Some(new) = tag(question).filter(|new| *new != question.tag) else {
             continue;
         };
-        if tag.name != "gx-question" {
-            continue;
-        }
-        let named = |name: &str| decode(attribute(tag.head, name).unwrap_or_default().trim());
-        let key = Some(named("name"))
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| named("title"));
-        let tag_text = &html[tag.start..tag.end];
-        let place = match find_tag_attr_value(tag_text) {
-            Some((value, from, to)) if is_placeholder(value) => Some((from, to)),
-            Some(_) => continue,
-            None => None,
-        };
-        let Some(number) = numbers.remove(&key) else {
-            continue;
-        };
-        let (from, to, text) = match place {
-            Some((from, to)) => (tag.start + from, tag.start + to, number),
+        let (from, to, text) = match find_tag_attr_value(&html[place.clone()]) {
+            Some((_, from, to)) => (place.start + from, place.start + to, new),
             None => {
-                let at = tag.start + "<gx-question".len();
-                (at, at, format!(" tag=\"{number}\""))
+                let at = place.start + "<gx-question".len();
+                (at, at, format!(" tag=\"{new}\""))
             }
         };
         out.push_str(&html[copied..from]);
@@ -88,6 +179,45 @@ pub(super) fn keep_question_numbers(stored: &str, html: &str) -> String {
     }
     out.push_str(&html[copied..]);
     out
+}
+
+/// Where the start tag of each question [`parse_questions`] reads sits in `html`, in its order:
+/// those inside the first `<gx-questions>`, none inside a `<template>`.
+fn question_places(html: &str) -> Vec<Range<usize>> {
+    let mut places = Vec::new();
+    let mut templates = 0usize;
+    let mut forms = 0usize;
+    for token in tokens(html) {
+        match token {
+            Token::Start(tag) if tag.name == "template" => templates += 1,
+            Token::End(tag) if tag.name == "template" => templates = templates.saturating_sub(1),
+            _ if templates > 0 => {}
+            Token::Start(tag) if tag.name == "gx-questions" => forms += 1,
+            Token::End(tag) if tag.name == "gx-questions" && forms > 0 => {
+                forms -= 1;
+                if forms == 0 {
+                    break;
+                }
+            }
+            Token::Start(tag) if tag.name == "gx-question" && forms > 0 => {
+                places.push(tag.start..tag.end)
+            }
+            _ => {}
+        }
+    }
+    places
+}
+
+/// The picture and row references (`data-question`) to a question's tag, following it.
+fn rename_references(html: &str, old: &str, new: &str) -> String {
+    html.replace(
+        &format!("data-question=\"{old}\""),
+        &format!("data-question=\"{new}\""),
+    )
+    .replace(
+        &format!("data-question='{old}'"),
+        &format!("data-question='{new}'"),
+    )
 }
 
 /// Whether a written tag only asks for a number (`auto`, `Q?`, or nothing).
@@ -124,5 +254,25 @@ mod tests {
         let stored = page("<gx-question tag=\"Q7\" name=\"a\"></gx-question>");
         let again = page("<gx-question tag=\"auto\" name=\"a\"></gx-question><gx-question tag=\"Q7\" name=\"b\"></gx-question>");
         assert_eq!(keep_question_numbers(&stored, &again), again);
+    }
+
+    #[test]
+    fn repeated_and_untitled_questions_keep_their_numbers_and_unasked_ones_get_none() {
+        let written = page("<template><gx-question tag=\"auto\" title=\"Which?\"></gx-question></template><gx-question tag=\"auto\" title=\"Which?\"></gx-question><gx-question tag=\"auto\" title=\"Which?\"></gx-question><gx-question tag=\"auto\"></gx-question>");
+        let stored = page("<gx-question tag=\"Q7\" title=\"Which?\"></gx-question><gx-question tag=\"Q8\" title=\"Which?\"></gx-question><gx-question tag=\"Q9\"></gx-question>");
+        assert_eq!(
+            keep_question_numbers(&stored, &written),
+            page("<template><gx-question tag=\"auto\" title=\"Which?\"></gx-question></template><gx-question tag=\"Q7\" title=\"Which?\"></gx-question><gx-question tag=\"Q8\" title=\"Which?\"></gx-question><gx-question tag=\"Q9\"></gx-question>")
+        );
+    }
+
+    #[test]
+    fn a_linked_page_keeps_the_number_it_was_given_over_the_one_its_file_writes() {
+        let stored = page("<gx-question tag=\"Q5\" name=\"a\"></gx-question>");
+        let again = page("<gx-question tag=\"Q1\" name=\"a\"></gx-question><gx-pick data-question=\"Q1\"></gx-pick>");
+        assert_eq!(
+            keep(&stored, &again, true),
+            page("<gx-question tag=\"Q5\" name=\"a\"></gx-question><gx-pick data-question=\"Q5\"></gx-pick>")
+        );
     }
 }

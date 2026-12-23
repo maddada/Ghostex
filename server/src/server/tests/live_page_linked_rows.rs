@@ -33,6 +33,10 @@ impl Linked {
     /// A coordinator's chat with a cover page published into its Inbox and never put in a message,
     /// and the section page the user opened through the cover's link.
     async fn new() -> Self {
+        Self::with(FIXES).await
+    }
+
+    async fn with(section: &str) -> Self {
         let temp = tempfile::tempdir().expect("tempdir");
         let state = test_app_state(get_gxserver_paths(Some(temp.path().join("home"))));
         let transcript = temp.path().join("chat.jsonl");
@@ -51,7 +55,7 @@ impl Linked {
         let pages = temp.path().join("pages");
         std::fs::create_dir_all(&pages).expect("pages folder");
         std::fs::write(pages.join("cover.html"), COVER).expect("cover");
-        std::fs::write(pages.join("fixes.html"), FIXES).expect("section");
+        std::fs::write(pages.join("fixes.html"), section).expect("section");
         let (project_id, session_id) = {
             let db = open_gxserver_database(&state.paths).expect("db");
             let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -222,6 +226,26 @@ async fn a_linked_pages_questions_get_numbers_and_keep_them() {
         .expect("newer file");
     assert_eq!(linked.follow_link().await, linked.page);
     assert_eq!(linked.entry().tags, ["Q4", "Q2", "Q3"]);
+}
+
+/// A section that writes the cover's own Q1 would be settled by the cover's answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_linked_pages_tag_that_another_question_has_is_changed() {
+    let linked = Linked::with(&FIXES.replacen("tag=\"auto\"", "tag=\"Q1\"", 1)).await;
+    let tags = linked.entry().tags;
+    assert_eq!(tags.len(), 2);
+    assert!(!tags.contains(&"Q1".to_string()), "{tags:?}");
+    // The file still says Q1 when it is read again.
+    let file = linked.temp.path().join("pages/fixes.html");
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .and_then(|file| {
+            file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+        })
+        .expect("newer file");
+    assert_eq!(linked.follow_link().await, linked.page);
+    assert_eq!(linked.entry().tags, tags);
 }
 
 #[tokio::test(flavor = "multi_thread")]

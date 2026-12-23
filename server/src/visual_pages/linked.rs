@@ -96,6 +96,7 @@ pub(crate) async fn follow(
                 question_numbers::numbered(&state, Some(session), page, html, file)
             },
         )?;
+        question_numbers::number_stored_page(&state, &linked);
         if let Some(made_for) = made_for {
             crate::session_chat_open_questions::note_linked_page(
                 &state,
