@@ -891,6 +891,10 @@ pub(super) fn dispatch_checked(
                 runtime.insert("accountRecoverySuppressed".into(), json!(true));
                 super::switch_progress::set_phase(&mut runtime, "cancelled", None);
                 update_session(&repository, &session, runtime)?;
+                crate::pi_chat_channel::withdraw_unwanted(
+                    required(params, "projectId")?,
+                    required(params, "sessionId")?,
+                );
                 crate::session_chat_send::cancel_session_chat_sends(
                     required(params, "projectId")?,
                     required(params, "sessionId")?,
@@ -939,7 +943,15 @@ pub(super) fn dispatch_checked(
                         &project,
                         &session,
                         Some(required(params, "accountId")?),
-                        if force && session["lifecycleState"].as_str() == Some("running") {
+                        // Retry on the card of a failed switch finishes that switch, the message
+                        // that gets the chat going again included.
+                        if (force
+                            || super::continuation::retries_owed_carry_on(
+                                &session,
+                                required(params, "accountId")?,
+                            ))
+                            && session["lifecycleState"].as_str() == Some("running")
+                        {
                             SwitchSource::Forced
                         } else {
                             SwitchSource::Manual
@@ -1449,6 +1461,9 @@ pub(crate) fn select(
             "provider": provider,
             "source": if super::autopilot::switching() { "autopilot" } else if source == SwitchSource::Automatic { "automatic" } else { "manual" },
             "phase": "switching",
+            // Whether the chat still has to be told to carry on once it is there, which its Retry
+            // reads (continuation.rs `retries_owed_carry_on`); `source` says who chose the account.
+            "carriesOn": source != SwitchSource::Manual,
             "fromAccountId": from_account,
             "toAccountId": id,
             // When the session left `fromAccountId`; `updatedAt` follows every later phase (recovery::left_account).
