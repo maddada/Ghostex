@@ -625,7 +625,7 @@ pub fn settle_page_counts(
 }
 
 /// How much a page still asks, after its name in the quieter colour: answered of total ("0/14",
-/// "10/16"; a pick or words in the page's saved draft counts, sent or not), nothing for a page
+/// "10/16 picked, not sent"; a pick or words in the page's saved draft counts), nothing for a page
 /// that asks nothing and waits to be marked seen. Before its gxserver has said, the questions its
 /// block lists, none answered.
 ///
@@ -655,7 +655,33 @@ pub(crate) fn page_count(
         .get(&asker.id.to_ascii_lowercase())
         .copied()
         .unwrap_or((0, asker.tags.len() as u64));
-    answered_of(answered, total)
+    unsent_picks(answered, total).unwrap_or_else(|| answered_of(answered, total))
+}
+
+/// What a page that still waits says once some of its questions are answered in its saved draft
+/// ("3/8 picked, not sent"), `None` before the first pick.
+///
+/// CDXC:Coordinators 2026-12-23 WHY:
+/// The user answered all 8 questions of a page, never pressed Send, and could not tell: "did i submit the answers i made here or no? I don't remember". A bare "8/8" reads as finished, so the count (their 2026-11-20 answered/total) says it was not sent, on the row and on the page's card.
+fn unsent_picks(answered: u64, total: u64) -> Option<String> {
+    let count = answered_of(answered, total);
+    (answered > 0 && !count.is_empty()).then(|| format!("{count} picked, not sent"))
+}
+
+/// The Live pages whose picks wait in their draft, by page id, with what their cards say
+/// ([`unsent_picks`]). A page that was sent, dismissed or retired is not among them.
+pub fn unsent_page_picks(state: &ChatState) -> std::collections::BTreeMap<String, String> {
+    let counts = &state.extras.panels.page_question_counts;
+    if counts.is_empty() {
+        return Default::default();
+    }
+    crate::questions::open_questions::page_open_question_counts(state)
+        .into_keys()
+        .filter_map(|id| {
+            let (answered, total) = counts.get(&id.to_ascii_lowercase()).copied()?;
+            Some((id, unsent_picks(answered, total)?))
+        })
+        .collect()
 }
 
 /// A page or form row's count after its name: "answered/total", nothing when it asks nothing.

@@ -180,7 +180,7 @@ pub struct BoardRow {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub replied: String,
     /// How much a Ghostex page still asks, drawn after its title in the quieter colour
-    /// ("0/14", "10/16" answered; work_cards/questions.rs `page_count`); ""
+    /// ("0/14", "10/16 picked, not sent"; work_cards/questions.rs `page_count`); ""
     /// for anything else.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub count: String,

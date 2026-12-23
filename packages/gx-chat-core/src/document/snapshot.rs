@@ -117,6 +117,10 @@ pub struct Document {
     /// Summary view (`questions::open_questions::page_open_question_counts`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub page_open_questions: BTreeMap<String, usize>,
+    /// The waiting Live pages with picks the reader has not sent, by page id, and what their cards
+    /// say ("3/8 picked, not sent", `extras::work_cards::unsent_page_picks`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page_unsent_picks: BTreeMap<String, String>,
     /// The question pages and forms put off "For later" that still wait for answers, so their
     /// cards say so and offer "Back to unanswered" (`questions::later`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -551,6 +551,16 @@ impl NativeChatView {
                 cx,
             );
         }
+        // Picks saved in the page but not sent: the card says so while it waits, following the page's
+        // draft as its Inbox row does.
+        let unsent = page_id
+            .as_deref()
+            .filter(|_| waiting.is_some())
+            .and_then(|page_id| {
+                self.refresh_page_counts(page_id, cx);
+                self.snapshot["pageUnsentPicks"][page_id].as_str()
+            })
+            .map(str::to_string);
         let picture = page_id
             .as_deref()
             .and_then(|page_id| self.page_thumbnail(page_id, &page.url, answered, p.light, cx));
@@ -880,6 +890,22 @@ impl NativeChatView {
                                 )
                             });
                         }),
+                )
+            })
+            .when_some(unsent, |this, unsent| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .px(px(8.0 * s))
+                        .py(px(2.0 * s))
+                        .rounded_full()
+                        .bg(p.muted.opacity(0.14))
+                        .text_size(px(11.0 * s))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.muted)
+                        .child(unsent),
                 )
             })
             .when(later, |this| {
