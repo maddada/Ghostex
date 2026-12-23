@@ -196,6 +196,10 @@ pub(crate) struct PushStoreData {
     /// Whether `push-relay-registrations.json` could be read, and its keys this gxserver does not
     /// know.
     pub(crate) relay_file: RelayFile,
+    /// `push-registrations.json` still holds an entry that gave way to another phone's in the relay
+    /// file (`merge_registrations`), and `push-sounds.json` the sound it left under that phone's
+    /// computer id: neither is in this data, and the next write takes both off the disk.
+    pub(crate) gave_way: bool,
 }
 
 impl PushStoreData {
@@ -348,7 +352,8 @@ static STORE_LOCK: Mutex<()> = Mutex::new(());
 /// Unlike the work-mode credentials file, a damaged or unreadable file is reported instead of read as empty: reading it as empty would let the next registration overwrite every other phone's entry and would let an unpair report success while a token linked to that device stays behind.
 /// Holding a store handle holds the one process-wide lock, so registration, unregistration, unpair cleanup and the sender read and replace the file one at a time; the sender never holds it during a network request.
 /// A write replaces the file only after the new bytes and the rename are flushed to disk; a failed write removes its temporary file and leaves the previous file in place.
-pub(crate) struct PushRegistrationStore {
+pub(crate) struct PushRegistrationStore<'a> {
+    paths: &'a GxserverPaths,
     directory: PathBuf,
     file: PathBuf,
     temp_file: PathBuf,
@@ -361,11 +366,12 @@ pub(crate) struct PushRegistrationStore {
     _guard: MutexGuard<'static, ()>,
 }
 
-impl PushRegistrationStore {
-    pub(crate) fn open(paths: &GxserverPaths) -> Self {
+impl<'a> PushRegistrationStore<'a> {
+    pub(crate) fn open(paths: &'a GxserverPaths) -> Self {
         // The lock guards no data, so a panic in another holder leaves nothing inconsistent.
         let guard = STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         Self {
+            paths,
             directory: paths.auth_dir.clone(),
             file: paths.auth_dir.join(STORE_FILE_NAME),
             temp_file: paths.auth_dir.join(STORE_TEMP_FILE_NAME),
@@ -407,17 +413,22 @@ impl PushRegistrationStore {
             Some(relay) => (relay, RelayFile { damaged: false }),
             None => (Vec::new(), RelayFile { damaged: true }),
         };
-        let mut registrations = merge_registrations(main, relay);
+        let (mut registrations, claimed_ids) = merge_registrations(self.paths, main, relay);
         apply_alert_kinds(
             &mut registrations,
             &read_alert_kinds(&self.alert_kinds_file),
         );
+        // The sound under such an id may be the one of the entry that gave way, so the phone that
+        // keeps the id gets the standard sound until it registers again.
+        let mut sounds = read_push_sounds(&self.sounds_file);
+        sounds.retain(|machine_id, _| !claimed_ids.contains(machine_id));
         Ok(PushStoreData {
             registrations,
             budgets,
             receipts,
-            sounds: read_push_sounds(&self.sounds_file),
+            sounds,
             relay_file,
+            gave_way: !claimed_ids.is_empty(),
         })
     }
 
@@ -535,8 +546,14 @@ impl PushRegistrationStore {
     /// keep every registration as it is: it neither reads nor writes `push-sounds.json` or
     /// `push-alert-kinds.json`, so separate choices that cannot be saved never stop a push or a
     /// receipt. Fails as `write` does (`WriteFailed` before the rename, `PartlySaved` after it).
+    /// Only when it takes an entry out that gave way (`gave_way`) does it write `push-sounds.json`
+    /// first: the sound left there would become the other phone's.
     pub(crate) fn write_main_only(&self, data: &PushStoreData) -> Result<(), PushStoreError> {
         let bytes = registrations_bytes(data)?;
+        if data.gave_way {
+            self.write_sounds(data)
+                .map_err(PushStoreError::WriteFailed)?;
+        }
         self.replace_file(&self.file, &self.temp_file, &bytes)
             .map_err(PushStoreError::from)
     }
@@ -624,7 +641,8 @@ impl PushRegistrationStore {
     }
 }
 
-/// Removes every registration linked to a paired device. Returns how many were removed.
+/// Removes every registration linked to a paired device. Returns how many were removed. An entry
+/// that gave way (`gave_way`) goes too: it may be this device's and would count in the next outage.
 pub(crate) fn remove_device_push_registrations(
     store: &PushRegistrationStore,
     device_id: &str,
@@ -634,7 +652,7 @@ pub(crate) fn remove_device_push_registrations(
     data.registrations
         .retain(|registration| registration.device_id.as_deref() != Some(device_id));
     let removed = before - data.registrations.len();
-    if removed > 0 {
+    if removed > 0 || data.gave_way {
         store.write(&data)?;
     }
     Ok(removed)

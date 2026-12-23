@@ -156,7 +156,7 @@ pub(crate) fn relay_registrations_bytes(
 /// without a paired device and an Expo registration always stand. An error when the paired devices
 /// could not be read.
 ///
-/// CDXC:Notifications 2026-12-22 WHY: removing a phone must end its pushes, but while `push-relay-registrations.json` cannot be read, Remove finds no entry there to delete. Once the file read again, the leftover entry got alerts until the next start and refused the phone's registration under its new pairing. Failing Remove instead would leave a lost phone paired, so an entry whose pairing is gone counts for nothing: the sender asks this before every push, and `/api/registerPushToken` passes over such an entry. Expo registrations need no such check, since Remove fails while their file cannot be read.
+/// CDXC:Notifications 2026-12-22 WHY: removing a phone must end its pushes, but while `push-relay-registrations.json` cannot be read, Remove finds no entry there to delete. Once the file read again, the leftover entry got alerts until the next start and refused the phone's registration under its new pairing. Failing Remove instead would leave a lost phone paired, so an entry whose pairing is gone counts for nothing: the sender asks this before every push, and `/api/registerPushToken` passes over such an entry. Expo registrations need no such check, since Remove fails while their file cannot be read and also takes out an entry that gave way to another phone's (`remove_device_push_registrations`).
 /// SEE-ALSO: `registered_phones` in server/src/live_activity/runtime.rs, the same rule for the Live Activity.
 pub(crate) fn pairing_stands(
     paths: &GxserverPaths,
@@ -178,51 +178,97 @@ pub(crate) fn drop_unpaired_relay_registrations(paths: &GxserverPaths) -> Option
     let mut unpaired = Vec::new();
     for registration in &data.registrations {
         if !pairing_stands(paths, registration).ok()? {
-            unpaired.push(registration.machine_id.clone());
+            // By token: an Expo entry can hold the same computer id (`merge_registrations`).
+            unpaired.push(registration.token.clone());
         }
     }
     if unpaired.is_empty() {
         return Some(0);
     }
     data.registrations
-        .retain(|registration| !unpaired.contains(&registration.machine_id));
+        .retain(|registration| !unpaired.contains(&registration.token));
     store.write(&data).ok()?;
     Some(unpaired.len())
 }
 
-/// The registrations of both files as one list, `push-registrations.json`'s first. Each file is
-/// free of conflicts on its own; a computer id, token or paired phone in both (left by a write cut
-/// off between the two files, or registered again by an older gxserver after going back) is kept
-/// once, as its later registration, the relay file's on a tie.
+/// The registrations of both files as one list, `push-registrations.json`'s first, and the computer
+/// ids under which one of its entries gave way to another phone's in the relay file. Each file is
+/// free of conflicts on its own; a computer id or paired phone in both is kept once, as
+/// `expo_entry_counts` says, or twice while it cannot tell. An entry that gives way displaces no
+/// other.
 pub(crate) fn merge_registrations(
+    paths: &GxserverPaths,
     main: Vec<PushRegistration>,
     relay: Vec<PushRegistration>,
-) -> Vec<PushRegistration> {
-    let registered_at = |registration: &PushRegistration| {
-        chrono::DateTime::parse_from_rfc3339(&registration.registered_at).ok()
-    };
-    let main_kept: Vec<bool> = main
-        .iter()
-        .map(|entry| {
-            relay
+) -> (Vec<PushRegistration>, Vec<String>) {
+    // Whether each relay entry's pairing stands, asked only when another phone claims its id.
+    let mut held: Vec<(PushRegistration, Option<bool>)> = relay
+        .into_iter()
+        .map(|held| {
+            let claimed = main
                 .iter()
-                .filter(|other| conflict(entry, other))
-                .all(|other| registered_at(entry) > registered_at(other))
+                .any(|entry| conflict(entry, &held) && entry.device_id != held.device_id);
+            let stands = if claimed {
+                pairing_stands(paths, &held).ok()
+            } else {
+                Some(true)
+            };
+            (held, stands)
         })
         .collect();
-    let relay_kept: Vec<bool> = relay
-        .iter()
-        .map(|entry| {
-            main.iter()
-                .filter(|other| conflict(entry, other))
-                .all(|other| registered_at(entry) >= registered_at(other))
+    // Once a relay entry goes, an Expo entry that gave way to it can count and displace another.
+    loop {
+        let counting: Vec<&PushRegistration> = main
+            .iter()
+            .filter(|entry| {
+                held.iter().all(|(held, stands)| {
+                    !conflict(entry, held) || expo_entry_counts(entry, held, *stands) == Some(true)
+                })
+            })
+            .collect();
+        let before = held.len();
+        held.retain(|(held, _)| !counting.iter().any(|entry| conflict(entry, held)));
+        if held.len() == before {
+            break;
+        }
+    }
+    let (mut merged, gave_way): (Vec<_>, Vec<_>) = main.into_iter().partition(|entry| {
+        !held.iter().any(|(held, stands)| {
+            conflict(entry, held) && expo_entry_counts(entry, held, *stands) == Some(false)
         })
+    });
+    let claimed_ids = gave_way
+        .into_iter()
+        .filter(|entry| {
+            held.iter().any(|(held, _)| {
+                held.machine_id == entry.machine_id && held.device_id != entry.device_id
+            })
+        })
+        .map(|entry| entry.machine_id)
         .collect();
-    main.into_iter()
-        .zip(main_kept)
-        .chain(relay.into_iter().zip(relay_kept))
-        .filter_map(|(registration, keep)| keep.then_some(registration))
-        .collect()
+    merged.extend(held.into_iter().map(|(held, _)| held));
+    (merged, claimed_ids)
+}
+
+/// Whether the Expo entry counts, and not the relay file's entry it conflicts with; `None` while
+/// that cannot be told because the paired devices cannot be read (`stands`).
+///
+/// CDXC:Notifications 2026-12-23 WHY: `/api/registerPushToken` never lets a phone take a computer id another paired phone holds, but it cannot see the relay file's entries while that file cannot be read, and an older gxserver never sees them, so an Expo registration under such an id is taken then. Kept as the later of the two, it silenced the phone that held the id, and the next save deleted that phone's entry. So between two phones the relay file's entry stays as long as its pairing stands, whatever the clock says: that one was there first, since a registration for the relay always reads both files. An entry whose pairing is gone, or that names none, holds the id against no paired phone. Only two entries with the same pairing, or both without one, go by their time, the relay file's on a tie.
+fn expo_entry_counts(
+    entry: &PushRegistration,
+    held: &PushRegistration,
+    stands: Option<bool>,
+) -> Option<bool> {
+    if entry.device_id == held.device_id {
+        let registered_at = |registration: &PushRegistration| {
+            chrono::DateTime::parse_from_rfc3339(&registration.registered_at).ok()
+        };
+        Some(registered_at(entry) > registered_at(held))
+    } else if held.device_id.is_none() {
+        Some(true)
+    } else {
+        stands.map(|stands| !stands)
+    }
 }
 
 /// Whether two registrations claim the same computer id, token or paired phone.
