@@ -335,7 +335,7 @@ pub enum LayoutNode {
 
 const SEP: &str = "-";
 const SHARED_TILES: &[&str] = &["rename"];
-/// The phone chat's second row of tiles (the decision is at `phone_chat_more`).
+/// The phone chat's second row of tiles (the reason is at `phone_chat_more`).
 const PHONE_CHAT_LOWER_TILES: &[&str] = &["files", "changes", "newTerminal", "searchConversation"];
 const SHARED_ROWS: &[&str] = &["coordinator", "markThreadDone", "copy", "tagAs"];
 const SHARED_MORE: &[&str] = &[
@@ -476,15 +476,12 @@ fn nodes(ids: &[&'static str]) -> Vec<LayoutNode> {
 /// terminal menus have no Prompt Editor (the desktop keeps its own). Supersedes the phone chat's
 /// flat More of 2026-11-20 (Q4292); the other spots keep theirs.
 ///
-/// CDXC:ContextMenus 2026-12-23 DECISION:
-/// User (ghostex-mobile#501): the phone chat's ⋯ starts with "two rows of four tiles", first
-/// Rename, Files & Links, Side Chat and Attach, then Files, Changes, New Terminal and Search.
-/// Attach and Search "then leave the list below, so Close still fits on the smallest iPhone".
-/// Branches moves to the Chat group and Beads stays under More. Supersedes the grouping above for
-/// Files, Changes, New Terminal and Branches.
-///
 /// CDXC:ContextMenus 2026-12-23 WHY:
-/// Branches stands beside Fork because it lists this chat's forks, not Git's branches.
+/// The phone chat's ⋯ starts with two rows of four tiles (ghostex-mobile#501): Rename, Files &
+/// Links, Side Chat and Attach, then Files, Changes, New Terminal and Search, so a project's files
+/// and changes are one tap closer. Attach and Search leave the rows below, so Close still fits on
+/// the smallest iPhone. Supersedes the grouping above for Files, Changes, New Terminal and
+/// Branches. Branches stands beside Fork because it lists this chat's forks, not Git's branches.
 /// `chatToolbar` still stands for Attach too: a phone page without the tile draws it there.
 fn phone_chat_more() -> Vec<LayoutNode> {
     use LayoutNode::{Group, Row, Separator};
