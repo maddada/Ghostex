@@ -165,7 +165,7 @@ impl Chat {
         );
     }
 
-    fn sees_limit(&self) -> bool {
+    pub(super) fn sees_limit(&self) -> bool {
         crate::session_chat_options::cached_session_chat_terminal_notice(
             &self.state,
             &self.project,
