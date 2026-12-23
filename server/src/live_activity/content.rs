@@ -606,8 +606,8 @@ pub(crate) fn candidate_for(
         if now - finished_at >= FINISHED_ROW_MS {
             return None;
         }
-        let work_start = host_time(attention_text("workingStartedAt"))
-            .filter(|started| *started <= finished_at);
+        let work_start =
+            host_time(attention_text("workingStartedAt")).filter(|started| *started <= finished_at);
         return Some(found(RowState::Finished, work_start, Some(finished_at)));
     }
     if in_attention || awaiting_approval {
