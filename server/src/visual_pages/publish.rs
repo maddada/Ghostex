@@ -660,7 +660,7 @@ fn publish_page_detailed(
 /// with atomically reserved `Q<n>` tags from `session_needs_you::reserve_tag`. A question written
 /// without a tag gets one too on a worker's page and on a v2 coordinator's own, so both wait, are
 /// named and are answered alike.
-fn rewrite_question_tags_if_needed(
+pub(super) fn rewrite_question_tags_if_needed(
     state: &AppState,
     owner: &(String, String),
     html: &str,
@@ -728,9 +728,7 @@ fn rewrite_question_tags_if_needed(
         let mut replaced = tag_str.to_string();
         if let Some((old_val, val_start, val_end)) = find_tag_attr_value(tag_str) {
             let trimmed = old_val.trim();
-            let is_placeholder = trimmed.is_empty()
-                || trimmed.eq_ignore_ascii_case("auto")
-                || trimmed.eq_ignore_ascii_case("q?");
+            let is_placeholder = super::question_numbers::is_placeholder(trimmed);
             let collides = retag_collisions
                 && !trimmed.is_empty()
                 && taken_tag_refusal(state, owner, &[trimmed.to_string()], source, replaces)
@@ -883,7 +881,7 @@ fn has_question_without_tag(html: &str) -> bool {
     false
 }
 
-fn find_tag_attr_value(open_tag: &str) -> Option<(&str, usize, usize)> {
+pub(super) fn find_tag_attr_value(open_tag: &str) -> Option<(&str, usize, usize)> {
     let bytes = open_tag.as_bytes();
     let mut i = 0;
     while i + 4 < bytes.len() {

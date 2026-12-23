@@ -291,6 +291,10 @@ fn merge_and_write_with(
                         entry.status = "answered".to_string();
                     } else if crate::visual_pages::is_page_retired(root_dir, &entry.id)
                         || moved_away
+                        // A page this gxserver stored itself (`linked_from`) whose files are gone
+                        // has nothing left to open; one a reply holds may live on another computer.
+                        || (entry.linked_from.is_some()
+                            && crate::visual_pages::is_page_gone(root_dir, &entry.id))
                     {
                         entry.status = "withdrawn".to_string();
                     }

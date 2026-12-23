@@ -1351,9 +1351,11 @@ pub fn show(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effec
     {
         return effects;
     }
+    let page = id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let what = if page { "page" } else { "question" };
     vec![Effect::Toast {
         level: "info".to_string(),
-        message: "That question isn't in this chat any more.".to_string(),
+        message: format!("That {what} isn't in this chat any more."),
     }]
 }
 

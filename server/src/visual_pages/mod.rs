@@ -30,6 +30,7 @@ mod notice;
 mod pick_markdown;
 mod prepare;
 mod publish;
+mod question_numbers;
 mod questions;
 mod retire;
 mod scroll;
@@ -118,10 +119,10 @@ pub(crate) use source::{
 };
 pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{
-    note_page_purpose, page_answered_at_ms, page_exists as page_is_stored, page_from_thread,
-    page_purpose, page_records_generation, page_session_ref, page_source_path, prune_old_pages,
-    read_import_page_record, repoint_page_session, source_key_of, ImportPageRecord,
-    VISUAL_PAGE_MAX_BYTES,
+    is_page_gone, note_page_purpose, page_answered_at_ms, page_exists as page_is_stored,
+    page_from_thread, page_purpose, page_records_generation, page_session_ref, page_source_path,
+    prune_old_pages, read_import_page_record, repoint_page_session, source_key_of,
+    ImportPageRecord, VISUAL_PAGE_MAX_BYTES,
 };
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,

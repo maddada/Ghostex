@@ -138,6 +138,11 @@ pub(super) fn page_for_linked_file(
     )
 }
 
+/// Gives a page's unnumbered questions their Q numbers in the chat of a session (its global ref),
+/// keeping those the stored page `id` (empty for a new one) already has: `(session, id, html, file)`
+/// (question_numbers.rs `numbered`).
+pub(super) type NumberQuestions<'a> = dyn Fn(&str, &str, &str, &Path) -> String + 'a;
+
 /// The page a published cover's link opens for `file`, a file inside the cover's own folder
 /// (linked.rs checks that), when the cover answers to a session: the page a session published from
 /// the file with `ghostex show` when there is one (a real publisher wins), else the cover's own page
@@ -157,6 +162,7 @@ pub(super) fn page_for_cover_link(
     gxserver_state_dir: &Path,
     file: &Path,
     cover_id: &str,
+    number: &NumberQuestions,
 ) -> Result<Option<CoverLinkPage>, String> {
     let Some(cover) = read_record(gxserver_state_dir, cover_id).filter(has_session) else {
         return Ok(None);
@@ -189,7 +195,14 @@ pub(super) fn page_for_cover_link(
         if let Some((_, source, modified)) = read_page_file(&canonical) {
             if record.get("sourceModifiedMs").and_then(Value::as_u64) != modified {
                 let prepared = prepare_page(&source, canonical.parent().unwrap_or(Path::new("/")))?;
-                replace_page_html(gxserver_state_dir, &id, &prepared.html, modified)
+                let owner = record.get("sessionRef").and_then(Value::as_str);
+                let html = number(
+                    owner.unwrap_or(&session_ref),
+                    &id,
+                    &prepared.html,
+                    &canonical,
+                );
+                replace_page_html(gxserver_state_dir, &id, &html, modified)
                     .map_err(|_| "Could not save the page.".to_string())?;
             }
         }
@@ -210,7 +223,8 @@ pub(super) fn page_for_cover_link(
     }) {
         if record.get("sourceModifiedMs").and_then(Value::as_u64) != modified {
             let prepared = prepare()?;
-            replace_page_html(gxserver_state_dir, &id, &prepared.html, modified)
+            let html = number(&session_ref, &id, &prepared.html, &file);
+            replace_page_html(gxserver_state_dir, &id, &html, modified)
                 .map_err(|_| "Could not save the page.".to_string())?;
         }
         return Ok(Some(CoverLinkPage {
@@ -259,7 +273,7 @@ pub(super) fn page_for_cover_link(
     let id = super::store::write_page_marked(
         gxserver_state_dir,
         &title,
-        &prepared.html,
+        &number(&session_ref, "", &prepared.html, &file),
         Some(&session_ref),
         Some(&file),
         &marks,
@@ -352,6 +366,8 @@ pub(crate) struct LinkedPageSummary {
     pub(crate) created_ms: Option<i64>,
     /// Its answers (or its Mark as read) came back.
     pub(crate) answered: bool,
+    /// Its questions' tags, uppercase.
+    pub(crate) tags: Vec<String>,
 }
 
 /// The page `id` when a cover's link made it to answer to the session `project_id`/`session_id`,
@@ -390,6 +406,11 @@ pub(crate) fn linked_page_summary(
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
             .map(|at| at.timestamp_millis()),
         answered: record.get("answeredAt").is_some_and(|at| !at.is_null()),
+        tags: super::store::indexed_question_tags(gxserver_state_dir, id, &record)
+            .unwrap_or_else(|| super::questions::stored_page_tags(gxserver_state_dir, id))
+            .iter()
+            .map(|tag| tag.to_ascii_uppercase())
+            .collect(),
     })
 }
 
