@@ -177,7 +177,8 @@ fn lighten_hex(hex: &str, amount: f64) -> Option<String> {
 /// User, of the Send button's "Send answers [Ctrl][Enter] Pick [Ctrl][Alt][Shift][Enter]" bubble, where "Send answers" wrapped onto two lines: "bro this is very bad tooltip. put those on 2 lines please". A tooltip that names more than one action with keys shows one row per action, its label on the left without wrapping and its key caps on the right (`.gx-tip-row`, built in `showTip`), the same mini menu as the app's own tooltips (`Tooltip::row` in gpui-component's tooltip.rs). Supersedes the muted second label and caps that followed the first on one line. Since 2026-12-18 the Send button shows no Pick row (Q1885, "the hotkeys shown there should be for the one related to sending to agent"; CDXC:LivePages in kit/setup.js `stepKeys`); the rows stay for other tooltips.
 /// CDXC:SessionChat 2026-12-15 DECISION:
 /// User approved the calmer look on "Live pages: the final result" (Q1610 "Approve the look"): the eyebrow is a plain small muted line instead of an uppercase pill, the title is 28px, the lede 16px and facts are outlined chips; Recommended is the first line inside its card (its neighbours keep that line empty so titles line up) instead of floating above it; a picked card has one thin ink outline inside its box (no outer halo) and a filled Picked button; an option's trade-offs are `+`/`−` lines (`.gx-pc`) and its `.gx-stats` one quiet line under a hairline. The backdrop, glass, theme switch and every page's markup stay as they were, and pages already published take the look when they open (builtin.rs swaps the block). Supersedes the outer ring and the floating ribbon of the 2026-10-11 and 2026-11-02 decisions above.
-pub(super) const KIT_STYLE: &str = r#"<style id="ghostex-kit">
+pub(super) const KIT_STYLE: &str = concat!(
+    r#"<style id="ghostex-kit">
 gx-page,gx-questions{display:grid;grid-template-columns:minmax(var(--gx-gutter),1fr) minmax(0,var(--gx-text-width)) minmax(var(--gx-gutter),1fr);row-gap:20px;align-content:start;padding:56px 0 88px;font-size:15px;line-height:1.65;color:var(--gx-text);overflow-wrap:break-word}
 gx-page{display:grid}
 gx-page>*,gx-questions>*{grid-column:2;min-width:0}
@@ -648,7 +649,10 @@ gx-question.gx-outside-preview{border-color:color-mix(in srgb,var(--success) 26%
 gx-question.gx-outside-preview .gx-choice[aria-checked=true]{border-color:color-mix(in srgb,var(--success) 55%,transparent);background:color-mix(in srgb,var(--success) 10%,transparent)}
 gx-question.gx-outside-preview .gx-choice[aria-checked=true] .gx-mark{border-color:var(--success);background:var(--success)}
 [data-gx-preview-hidden]{display:none!important}
-</style>"#;
+"#,
+    include_str!("kit/send_one.css"),
+    "</style>",
+);
 
 /// The kit's behaviour: turns the first `<gx-questions>` into a working form once the page has
 /// loaded, after `PAGE_API` (theme.rs) has its answered state.
@@ -1371,6 +1375,7 @@ function tidyCards(questions,ties){
 }
 "#,
     include_str!("kit/send_bar.js"),
+    include_str!("kit/send_one.js"),
     include_str!("kit/setup.js"),
     r#"/* The page's theme: the attribute PAGE_BOOTSTRAP set (Ghostex's theme, else the system's). A page that paints its own background in the other theme decides instead ("follow paint"), so the kit's cards always match what the page shows; the reader's Dark / Light switch, which a v2 page gets, wins over both. */
 var html=document.documentElement,picked=false,themeSwitch=null;

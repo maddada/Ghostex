@@ -233,6 +233,31 @@ pub(super) async fn send_session_chat_message_attempt(
     body: &Value,
     is_user_device: bool,
 ) -> RoutedResponse {
+    // A `/compact` Ghostex sends names why (chat_compactions.rs).
+    let cause = body
+        .get("params")
+        .and_then(Value::as_object)
+        .and_then(crate::chat_compactions::cause_param);
+    crate::chat_compactions::with_cause(
+        cause,
+        Box::pin(send_message_attempt(
+            state,
+            endpoint_path,
+            request_id,
+            body,
+            is_user_device,
+        )),
+    )
+    .await
+}
+
+async fn send_message_attempt(
+    state: &AppState,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+    is_user_device: bool,
+) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
@@ -623,6 +648,8 @@ pub(super) async fn send_session_chat_message_attempt(
         }
         return queued;
     }
+    let waits_for_account =
+        !interrupt && crate::accounts::limit_hold::hold_sent(state, &target.session, &text).await;
     // A message never reaches the agent ahead of the model change the user picked before it
     // (2026-09-27 decision in session_chat_model_selection_alert.rs): it waits behind the change in
     // the queue, which applies the change first. A sleeping session keeps the wake path, which
@@ -768,6 +795,18 @@ pub(super) async fn send_session_chat_message_attempt(
                 &target,
                 &text,
                 Some("accountRecovery"),
+            );
+        }
+        // A chat at its usage limit: the message waits for an account (limit_hold.rs).
+        if waits_for_account {
+            return crate::session_chat_send_wake::queue_startup_send_with_reason(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
+                Some(crate::accounts::limit_hold::QUEUED_REASON),
             );
         }
     }

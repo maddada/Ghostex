@@ -28,9 +28,9 @@ pub fn normalize_chat_transcript(messages: &[ChatRow]) -> Vec<ChatRow> {
         &normalize_local_command_messages(&ordered),
     ));
     let with_images = normalize_image_transcript_messages(&with_commands);
-    fold_compaction_pairs(&fold_model_effort_pairs(&drop_hidden_messages(
-        &with_images,
-    )))
+    crate::transcript::compaction::hide_automatic_commands(fold_compaction_pairs(
+        &fold_model_effort_pairs(&drop_hidden_messages(&with_images)),
+    ))
 }
 
 /// A row that woke the agent after its reply opens a new turn, so it is not transparent: the tool

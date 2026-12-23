@@ -27,6 +27,10 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
             crate::transcript::view_sync::settle_rpc(state, *request_id, outcome.as_ref())
         {
             effects.extend(answer);
+        } else if let Some(answer) =
+            crate::transcript::picture_reads::settle_rpc(state, *request_id, outcome.as_ref())
+        {
+            effects.extend(answer);
         } else {
             match crate::transcript::page_thumbnails::settle_rpc(
                 state,
@@ -47,6 +51,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
             }
         }
     }
+    effects.extend(crate::transcript::picture_reads::settle(state, context));
     // The two transcript modes change when their write lands, which is what `await
     // composer('summary'|'verbose', …)` does.
     if let Event::StorageWritten { key, error } = event {

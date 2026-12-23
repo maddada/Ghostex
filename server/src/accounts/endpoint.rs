@@ -738,6 +738,7 @@ pub(super) fn dispatch_checked(
                     .cloned()
                     .unwrap_or_default();
                 super::switch_progress::set_phase(&mut runtime, "cancelled", None);
+                super::carry_on::forget(&mut runtime, &session);
                 update_session(&repository, &session, runtime)?;
                 changed_sessions.push(session);
             }
@@ -888,9 +889,14 @@ pub(super) fn dispatch_checked(
                 super::limit_wait::acknowledge(state, &repository, provider, &session)?;
             } else if operation == "stopRecovery" {
                 runtime.remove("accountRecovery");
+                super::carry_on::forget(&mut runtime, &session);
                 runtime.insert("accountRecoverySuppressed".into(), json!(true));
                 super::switch_progress::set_phase(&mut runtime, "cancelled", None);
                 update_session(&repository, &session, runtime)?;
+                crate::pi_chat_channel::withdraw_unwanted(
+                    required(params, "projectId")?,
+                    required(params, "sessionId")?,
+                );
                 crate::session_chat_send::cancel_session_chat_sends(
                     required(params, "projectId")?,
                     required(params, "sessionId")?,
@@ -939,7 +945,15 @@ pub(super) fn dispatch_checked(
                         &project,
                         &session,
                         Some(required(params, "accountId")?),
-                        if force && session["lifecycleState"].as_str() == Some("running") {
+                        // Retry on the card of a failed switch finishes that switch, the message
+                        // that gets the chat going again included.
+                        if (force
+                            || super::continuation::retries_owed_carry_on(
+                                &session,
+                                required(params, "accountId")?,
+                            ))
+                            && session["lifecycleState"].as_str() == Some("running")
+                        {
                             SwitchSource::Forced
                         } else {
                             SwitchSource::Manual
@@ -1449,6 +1463,9 @@ pub(crate) fn select(
             "provider": provider,
             "source": if super::autopilot::switching() { "autopilot" } else if source == SwitchSource::Automatic { "automatic" } else { "manual" },
             "phase": "switching",
+            // Whether the chat still has to be told to carry on once it is there, which its Retry
+            // reads (continuation.rs `retries_owed_carry_on`); `source` says who chose the account.
+            "carriesOn": source != SwitchSource::Manual,
             "fromAccountId": from_account,
             "toAccountId": id,
             // When the session left `fromAccountId`; `updatedAt` follows every later phase (recovery::left_account).
@@ -1456,6 +1473,39 @@ pub(crate) fn select(
             "updatedAt": chrono::Utc::now().to_rfc3339(),
         }),
     );
+    if source == SwitchSource::Manual || no_conversation {
+        super::carry_on::forget(&mut runtime, session);
+    } else {
+        let at_limit = crate::session_chat_options::cached_session_chat_terminal_notice(
+            state,
+            session["projectId"].as_str().unwrap_or_default(),
+            session["sessionId"].as_str().unwrap_or_default(),
+        )
+        .is_some_and(|notice| {
+            notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT
+        });
+        let name = registry
+            .accounts
+            .iter()
+            .find(|account| Some(account.id.as_str()) == id)
+            .map(|account| account.name.clone())
+            .unwrap_or_default();
+        super::carry_on::owe(
+            &mut runtime,
+            session,
+            Some(&name)
+                .filter(|name| !name.is_empty())
+                .map(String::as_str),
+            // A retry keeps the reason its first try had.
+            if at_limit {
+                Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT)
+            } else if retrying_failed_switch {
+                None
+            } else {
+                Some("")
+            },
+        );
+    }
     // Only what the switch changed, onto the row as stored now (CDXC:Notifications 2026-10-31 in
     // api_errors.rs): a question card or published question stored meanwhile stays.
     let launch_settings = json!({ "launchSettings": launch_settings });

@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::records::{now_iso, sql_error, SessionKey};
+use super::work_prune::prune;
 use crate::domain::DomainStateError;
 
 /// The statuses, in the order the Work panel lists them: Needs you first. `idle` (Not being worked
@@ -48,10 +49,6 @@ pub const WORK_STATUSES: [&str; 7] = [
 pub(super) const HISTORY_KEEP: usize = 40;
 /// How many of them the chat's copy carries.
 const PANEL_HISTORY: usize = 8;
-/// Finished items older than this are archived and removed from the active table (Q1131).
-const PRUNE_FINISHED_DAYS: i64 = 7;
-/// Dropped items stay this long, so `item restore` can bring one back.
-const DROPPED_KEEP_DAYS: i64 = 7;
 /// Finished and dropped items stay in the chat's copy this long, so a card in a recent turn can
 /// still be drawn; the panel shows only today's under Finished.
 const PANEL_RECENT_DAYS: i64 = 3;
@@ -606,7 +603,7 @@ fn json_list<T: for<'de> Deserialize<'de>>(row: &Row<'_>, column: &str) -> Vec<T
         .unwrap_or_default()
 }
 
-fn item_from_row(row: &Row<'_>) -> rusqlite::Result<WorkItem> {
+pub(super) fn item_from_row(row: &Row<'_>) -> rusqlite::Result<WorkItem> {
     Ok(WorkItem {
         number: row.get("itemNumber")?,
         title: row.get("title")?,
@@ -1040,6 +1037,9 @@ pub(crate) fn delete_work_item(
     key: &SessionKey,
     number: i64,
 ) -> Result<(), DomainStateError> {
+    if let Some(item) = read_item(db, key, number)? {
+        super::work_requests::mark_requests_tracked(db, key, &item)?;
+    }
     db.execute(
         "DELETE FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND itemNumber = ?3",
         params![key.0, key.1, number],
@@ -1069,50 +1069,6 @@ pub(crate) fn next_item_number(db: &Connection, key: &SessionKey) -> Result<i64,
         .unwrap_or(0);
     let archived = super::work_requests::max_archived_item_number(db, key);
     Ok(work.max(board).max(archived) + 1)
-}
-
-fn cutoff(days: i64) -> String {
-    (Utc::now() - chrono::Duration::days(days)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
-
-/// Archives finished items past `PRUNE_FINISHED_DAYS` as searchable one-line summaries instead of
-/// deleting them forever (work-items review Card 1), drops abandoned items past
-/// `DROPPED_KEEP_DAYS`, and prunes orphaned `coordinatorItemOutcome` entries (Q1131).
-pub fn prune(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> {
-    let finished_cutoff = cutoff(PRUNE_FINISHED_DAYS);
-    let dropped_cutoff = cutoff(DROPPED_KEEP_DAYS);
-    if let Ok(mut stmt) = db.prepare_cached(
-        "SELECT * FROM coordinator_work_items \
-         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
-           AND finishedAt IS NOT NULL AND finishedAt < ?3",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![key.0, key.1, finished_cutoff], item_from_row) {
-            for item in rows.flatten() {
-                if !item.for_thread {
-                    let _ = super::work_requests::archive_work_item(db, key, &item);
-                }
-            }
-        }
-    }
-    let deleted = db
-        .execute(
-            "DELETE FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND ((finishedAt IS NOT NULL AND finishedAt < ?3) OR (droppedAt IS NOT NULL AND droppedAt < ?4))",
-            params![key.0, key.1, finished_cutoff, dropped_cutoff],
-        )
-        .map_err(sql_error)?;
-    if deleted > 0 {
-        note_work_items_written();
-    }
-    if let Ok(mut stmt) = db.prepare_cached(
-        "SELECT number FROM coordinator_work_items \
-         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![key.0, key.1], |row| row.get::<_, i64>(0)) {
-            let live: std::collections::HashSet<i64> = rows.flatten().collect();
-            super::active_pipeline::prune_item_outcomes(db, key, &live);
-        }
-    }
-    Ok(())
 }
 
 /// The status a word names (`needs-you`, `in-progress`, `on-hold`…) and the Later kind it implies.
@@ -1346,7 +1302,7 @@ impl<'a> WorkContext<'a> {
             out["kind"] = json!("item");
             out["label"] = json!("another item");
             // CDXC:Coordinators 2026-12-13 FIX (W181, Q1119 `unowned-pipeline-wake`):
-            // Finished items are pruned after `PRUNE_FINISHED_DAYS` (14d). When a waited-on
+            // Finished items are pruned after `PRUNE_FINISHED_DAYS`. When a waited-on
             // `W<n>` has a lower number than existing items (so it existed and was pruned after
             // finishing), treat it as settled (`open: false`) instead of leaving waits stuck open.
             let max_num = self.items.iter().map(|it| it.number).max().unwrap_or(0);
@@ -4608,7 +4564,7 @@ pub fn handle_work_request(
     let reference = param_text(params, "item").ok_or_else(|| bad("Name the item (W7)."))?;
     let number = item_number_of(&reference)
         .ok_or_else(|| bad(format!("{reference} is not an item: name one as W7.")))?;
-    // Allow restoring an archived finished item even past 14 days (Card 1).
+    // Allow restoring an archived finished item (Card 1).
     if op == "restore" && read_item(db, key, number)?.is_none() {
         if let Some(archived) = super::work_requests::read_archived_item(db, key, number)? {
             let mut restored = WorkItem {

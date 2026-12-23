@@ -993,7 +993,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   only while the menu named `agent` has that value, `a=x; b=y` needs both;
   `<select data-look="tiles">` draws its options as logo tiles, with
   `data-logo` naming a logo class and `data-note` a small line, and
-  `data-look="seg"` as segmented buttons). Content
+  `data-look="seg"` as segmented buttons);
+  `together="<word>"`, the same word on questions whose answers only work
+  together (they are then sent together, see One card on its own). Content
   before its choices, such as a `<p>`, explains the question. Link what the
   question is about here too: a Markdown link or a bare `https://` address in
   `title` becomes a link, and a `<p>` takes an `<a href>`.
@@ -1050,6 +1052,43 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   }
   </ghostex-page-answers>
   ```
+
+### One card on its own
+
+On a page with five or more questions the reader can send one card before the
+rest ("Send this one"), so its work can start while they read on. You then get
+only that card, and the page stays open:
+
+```text
+<ghostex-page-card page="7ea5c5be1f2d68ebc9e40f790db0ef29" title="Triage" tags="Q2310" open="21">
+{
+  "Ghostex #2110": "merge",
+  "Ghostex #2110 (note)": "start a thread for this"
+}
+The user sent only this card. The other 21 questions on the page are still open: …
+</ghostex-page-card>
+```
+
+- Act on every card in the message, and on those only: cards that belong
+  together, or were sent within the same few seconds, arrive in one message.
+  The others are not answered: don't act on them, don't ask them again, and
+  don't retire or replace the page while they are open.
+  When you must publish a newer version, use `--replaces` and keep the sent
+  cards' tags, so they stay marked as sent; a question you ask anew needs a
+  new tag.
+- The card shows how its work goes when you say so:
+  `ghostex page card <page id> Q2310 working --thread <session ref>` when it
+  starts, `… finished --link <url>` with the result, `… left` when they asked
+  to leave it. A coordinator starts its thread with
+  `ghostex coordinator start-thread … --card <page id>#Q2310`, which marks the
+  card as working by itself.
+- With `change="true"` the reader changed a card they sent before: the message
+  holds what it `was` and what it is `now`. Adjust the work, and say what can't
+  be undone.
+- What they send at the end holds only the cards not sent before
+  (`already-sent="…"` names the others). A page whose every card was sent on
+  its own is finished without another message, unless they wrote in "Anything
+  else?": that comes when they press Submit.
 
 ### Lists you ask about: picks on rows
 
