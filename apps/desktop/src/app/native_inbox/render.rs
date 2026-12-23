@@ -115,6 +115,7 @@ impl InboxPage {
     fn render_project(
         &self,
         project: &InboxProject,
+        line_under: bool,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -238,8 +239,9 @@ impl InboxPage {
         let mut column = v_flex()
             .w_full()
             .py(px(8.0))
-            .border_b_1()
-            .border_color(hsla(p.hairline))
+            .when(line_under, |column| {
+                column.border_b_1().border_color(hsla(p.hairline))
+            })
             .child(head);
         if folded {
             return column.into_any_element();
@@ -574,16 +576,17 @@ impl Render for InboxPage {
                     .child(div().min_w_0().child(masked_string(line))),
             );
         }
-        let mut any = false;
-        for project in list.shown() {
-            any = true;
-            column = column.child(self.render_project(project, &p, cx));
+        let foot = self.render_foot(&p, cx);
+        let shown: Vec<_> = list.shown().collect();
+        for (at, project) in shown.iter().enumerate() {
+            let line_under = at + 1 < shown.len() || foot.is_some();
+            column = column.child(self.render_project(project, line_under, &p, cx));
         }
         // The offline line already says why nothing shows.
-        if !any && list.offline.is_empty() {
+        if shown.is_empty() && list.offline.is_empty() {
             column = column.child(render_empty(list.loaded, &p));
         }
-        let column = column.children(self.render_foot(&p, cx));
+        let column = column.children(foot);
         let bounds = record_menu_owner(&self.page_bounds);
         v_flex()
             .id("inbox-page")

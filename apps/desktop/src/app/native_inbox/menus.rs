@@ -64,7 +64,7 @@ pub(super) fn project_menu(project: &InboxProject) -> Vec<Value> {
     vec![json!({
         "label": "Mute project",
         "icon": "volume-off",
-        "detail": "Stays out of the Inbox and its count",
+        "detail": "Not shown or counted",
         "command": {
             "type": "inboxMenu",
             "op": "mute",
