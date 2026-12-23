@@ -428,6 +428,8 @@ mod tests {
                 " of 3 computers".to_string()
             )
         );
+        // Signed in on one of them: the bar stays quiet.
+        assert!(!card.signed_out_everywhere());
         assert!(!covers_shown(&sp));
     }
 
@@ -438,7 +440,7 @@ mod tests {
             computer("remote-1", "M7-Desktop", "signedIn", false),
         ]);
         let card = computers_card(&sp).unwrap();
-        assert!(!card.signed_out());
+        assert!(!card.signed_out_everywhere());
         assert_eq!(card.summary().0, "Signed in on 2 computers");
         let alone = account(vec![computer("local", "m7-arch", "signedIn", true)]);
         assert_eq!(computers_card(&alone), None);
