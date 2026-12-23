@@ -9182,21 +9182,18 @@ agents, a connection from either side is enough.
   list row, or hold for the same menu. The choice is remembered, but the outer
   display and other phones use the list.
 
-  **Waiting for you** above the Sessions list on the phone brings waiting
-  sessions to the top, longest wait first, within the list's filter and search,
-  on every phone and in every pose of the iPhone Duo. In the Project sidebar it
-  covers the selected computer, in the Unified sidebar every computer. Its cards
-  stand in one row, as many side by side as fit: two on the open Duo, laid flat
-  or half folded (as a book, one on each side of the fold), and on most phones
-  turned sideways, one with the edge of the next on the folded Duo and other
-  phones held upright; swipe sideways for more. Tap a card's heading to open its
-  session, or answer an approval or a single-choice question on the card. **Open
-  Question** takes questions needing several choices, several answers or written
-  text into the session; an approval without an answer card says to answer in
-  the session. Other waiting cards show the last screen lines and **Short
-  replies**: a tap sends the reply to that session immediately. Edit their text
-  and order in **Settings > Short Replies**. When nothing waits, "Nothing is
-  waiting for you" stays on top.
+  **Waiting for you** on the phone is a card above the Sessions screen's bottom
+  bar that holds the sessions waiting for you, longest wait first, on every
+  phone and in every pose of the iPhone Duo. It covers every computer the list
+  shows, within its filter. With several waiting, swipe the card left or right
+  for the next one ("2 of 4"); swipe it down to tuck it into one line, and tap
+  that line to open it again. Tap the card's heading to open its session, or
+  answer an approval or a single-choice question right on the card. **Open Live
+  page** opens the page a session waits on right there, full screen, and closing
+  it brings you back to the list. **Open Question** takes questions
+  needing several choices, several answers or written text into the session,
+  and **Open Chat** opens a session that needs a written reply. Nothing shows
+  when nothing waits.
 
   The project's **Actions…** menu on the phone lists **Project Actions**, then
   that computer's **Global Actions**, when available; a project with only
