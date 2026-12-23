@@ -9,6 +9,7 @@ use serde_json::Value;
 
 /// What the operating system says about input right now.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) enum Input {
     /// The last input, by any device or program, at this time (epoch milliseconds).
     At(i64),

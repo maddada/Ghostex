@@ -13,6 +13,9 @@ use std::time::Duration;
 /// Every computer reads itself this often.
 const READ_AGAIN_AFTER: Duration = Duration::from_secs(15);
 
+/// The line of a computer whose Ghostex is too old for the mesh.
+pub(super) const NEEDS_UPDATE: &str = "Needs a Ghostex update";
+
 #[derive(Default)]
 pub(super) struct Panel {
     /// `/api/listComputerStates`' rows.
@@ -34,8 +37,17 @@ impl Panel {
     /// `line` with whether the computer is in use: in place of a bare "Online", after anything
     /// else.
     pub(super) fn line(&self, server: Option<&str>, line: String) -> String {
+        // An older Ghostex reports no use; its line asks for the update, unless the row already does.
         let Some(state) = server
-            .and_then(|server| self.current(server))
+            .and_then(|server| {
+                self.current(server).or_else(|| {
+                    self.states.iter().find(|row| {
+                        row["serverId"] == server
+                            && row["olderGhostex"] == true
+                            && line != NEEDS_UPDATE
+                    })
+                })
+            })
             .and_then(|row| row["line"].as_str())
         else {
             return line;
@@ -109,7 +121,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let Some(server) = server.filter(|server| c.uses.current(server).is_some()) else {
-            return name_and_status(name, line, quiet_ink(), false);
+            return name_and_status(name, c.uses.line(server, line), quiet_ink(), false);
         };
         let open = c.uses.open.as_deref() == Some(server);
         let line = c.uses.line(Some(server), line);

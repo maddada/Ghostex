@@ -19,6 +19,7 @@ pub(crate) use endpoint::{
     handle_remote_screen_http, REMOTE_SCREEN_APPROVE_ENDPOINT, REMOTE_SCREEN_ENDPOINTS,
 };
 pub(crate) use gate::remote_screen_enabled;
+#[cfg(target_os = "linux")]
 pub(crate) use lock::is_screen_locked;
 pub(crate) use proxy::handle_remote_screen_proxy;
 pub(crate) use switch::{dispatch as remote_screen_switch, REMOTE_SCREEN_SWITCH_ENDPOINT};

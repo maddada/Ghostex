@@ -571,7 +571,7 @@ impl GhostexGpuiApp {
                     .map_or("Not checked yet", |row| state_label(row, c.stale).0)
                     .to_owned()
             } else if old {
-                "Needs a Ghostex update".to_owned()
+                super::computer_use::NEEDS_UPDATE.to_owned()
             } else {
                 add = new.filter(|_| may_add);
                 "Not in your mesh".to_owned()
@@ -643,7 +643,7 @@ impl GhostexGpuiApp {
 
 fn joins_line(old: bool) -> String {
     if old {
-        "Needs a Ghostex update".into()
+        super::computer_use::NEEDS_UPDATE.into()
     } else {
         "Joins when it’s back".into()
     }

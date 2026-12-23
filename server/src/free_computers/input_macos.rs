@@ -289,7 +289,8 @@ fn screen_filled() -> bool {
     }
 }
 
-/// A player holds "keep the display on". Ghostex's own Keep Awake and `caffeinate` do too, and
+/// A player holds "keep the display on". So do Ghostex's own Keep Awake, `caffeinate`, the apps
+/// that only keep a Mac awake and remote desktops (TwinDesk holds it for hours on Mac16), which
 /// say nothing about anybody watching.
 fn player_keeps_screen_on() -> bool {
     Command::new("/usr/bin/pmset")
@@ -303,9 +304,18 @@ fn player_keeps_screen_on() -> bool {
                 line.starts_with("pid ")
                     && (line.contains("PreventUserIdleDisplaySleep")
                         || line.contains("NoDisplaySleepAssertion"))
-                    && !["(caffeinate)", "(Ghostex", "(ghostex", "(gxserver"]
-                        .iter()
-                        .any(|own| line.contains(own))
+                    && ![
+                        "(caffeinate)",
+                        "(Ghostex",
+                        "(ghostex",
+                        "(gxserver",
+                        "(TwinDesk",
+                        "(Amphetamine",
+                        "(KeepingYouAwake",
+                        "(Lungo",
+                    ]
+                    .iter()
+                    .any(|own| line.contains(own))
             })
         })
 }
