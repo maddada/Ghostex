@@ -2122,7 +2122,9 @@ fn turn_items(
                         pending_files,
                         any_file_running,
                     ),
-                    expandable: !collapsed_work.is_empty() || turn.section.is_some(),
+                    // A section read back with nothing of this turn's in it opens onto nothing.
+                    expandable: !collapsed_work.is_empty()
+                        || (turn.section.is_some() && section.is_none()),
                     deferred: deferred_value,
                     work: collapsed_work
                         .iter()
@@ -2199,6 +2201,7 @@ fn turn_items(
                         started_ms,
                         ended_ms,
                         extends_to_ms,
+                        unread: turn.section.is_some() && section.is_none(),
                         tool_calls,
                         sent_calls,
                         changed,
