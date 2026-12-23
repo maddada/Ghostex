@@ -34,6 +34,7 @@ pub(crate) mod remote_browser;
 pub(crate) mod remote_screen_state;
 pub(crate) mod screenshot_mode;
 pub(crate) mod shell_hotkeys;
+pub(crate) mod agent_pages;
 pub(crate) mod switch_requests;
 pub(crate) mod window;
 pub(crate) mod window_activation;

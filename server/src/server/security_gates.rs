@@ -1144,6 +1144,9 @@ fn sensitive_action(
             input_action(state, caller, endpoint_path, params)
         }
         "/api/interruptSessionChat" => interrupt_action(state, caller, params),
+        "/api/setCoordinatorSettings"
+        | "/api/updateExtensionState"
+        | "/api/dispatchRendererCommand" => agent_controls_action(state, endpoint_path, params),
         _ => match security::route_access(endpoint_path) {
             RouteAccess::Presence(action) => Some(
                 ActionRequest::new(
@@ -1154,6 +1157,67 @@ fn sensitive_action(
             ),
             _ => None,
         },
+    }
+}
+
+/// The older routes to what `/api/agentControls` asks for first (new threads' model, turning a
+/// feature on), so an agent can't go around its card with them.
+fn agent_controls_action(
+    state: &AppState,
+    endpoint_path: &str,
+    params: &Map<String, Value>,
+) -> Option<ActionRequest> {
+    use ghostex_settings_catalog::built_in_extensions as features;
+    let request = |action, summary: String| {
+        Some(ActionRequest::new(action, summary).params(Value::Object(params.clone())))
+    };
+    match endpoint_path {
+        "/api/setCoordinatorSettings" => ["work", "lowUsage", "otherAgent"]
+            .iter()
+            .any(|key| params.contains_key(*key))
+            .then(|| {
+                request(
+                    SensitiveAction::ChangeThreadModels,
+                    "Change which model new threads use".to_string(),
+                )
+            })?,
+        "/api/updateExtensionState" => {
+            (params.get("patch")?.get("enabled")? == true).then_some(())?;
+            let id = text(params, "id")?;
+            let title = state
+                .extension_registry
+                .list()
+                .ok()?
+                .into_iter()
+                .find(|extension| extension.id == id && !extension.state.enabled)?
+                .manifest
+                .title;
+            request(SensitiveAction::TurnOnFeature, format!("Turn on {title}"))
+        }
+        _ => {
+            (text(params, "action")? == "updateSettingsPatch").then_some(())?;
+            let patch = params.get("payload")?.get("patch")?.as_object()?;
+            let saved = crate::shared_settings_file::read_shared_settings(&state.paths);
+            let read = |key: &str| saved.as_ref()?.get(key)?.as_bool();
+            let turned_on: Vec<&str> = patch
+                .iter()
+                .filter_map(|(key, value)| {
+                    let id = crate::agent_controls::feature_of_switch(key)?;
+                    let (_, enables) = features::switch_key(id)?;
+                    (value.as_bool() == Some(enables) && !features::enabled_with(id, read))
+                        .then_some(id)
+                })
+                .collect();
+            (!turned_on.is_empty()).then_some(())?;
+            let titles: Vec<&str> = features::switchable()
+                .filter(|(id, _)| turned_on.contains(id))
+                .map(|(_, title)| title)
+                .collect();
+            request(
+                SensitiveAction::TurnOnFeature,
+                format!("Turn on {}", titles.join(", ")),
+            )
+        }
     }
 }
 

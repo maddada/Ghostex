@@ -6,6 +6,7 @@ mod accounts_hub_setup;
 pub mod acp_agents;
 pub mod actions;
 mod agent_cli;
+mod agent_controls;
 mod agent_guide;
 mod agent_hooks;
 pub mod agent_sync;
@@ -639,6 +640,12 @@ fn is_known_command(name: &str) -> bool {
         "projects",
         "tools",
         "computer-code",
+        "changes",
+        "features",
+        "notifications",
+        "open-page",
+        "phones",
+        "spaces",
         "computers",
         "chief",
         "autopilot",
@@ -730,6 +737,12 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "agents" => agents::run(args),
         "lead" | "leads" => lead::run(args),
         "computer-code" => computer_code::run(args),
+        "changes" => agent_controls::changes(args),
+        "features" => agent_controls::features(args),
+        "notifications" => agent_controls::notifications(args),
+        "open-page" => agent_controls::open_page(args),
+        "phones" => agent_controls::phones(args),
+        "spaces" => agent_controls::spaces(args),
         "computers" => computers::run(args),
         "project" => project_status::run(args),
         "projects" => projects::run(args),

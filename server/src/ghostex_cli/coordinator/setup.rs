@@ -20,7 +20,7 @@ use crate::ghostex_cli::{
 };
 
 /// What the verbs of the retired interview answer.
-const MOVED: &str = "The coordinator setup is in Settings > Coordinators now: one setup every coordinator shares, which only the user changes there (`ghostex settings open --tab coordinators` opens it for them). There is no interview, no copy and no feature ideas step. `ghostex coordinator setup show` prints what threads use; for what this coordinator alone should do differently, save a memory note once the user says so.";
+const MOVED: &str = "The coordinator setup is in Settings > Coordinators now: one setup every coordinator shares, which the user changes there (`ghostex settings open --tab coordinators` opens it for them); when they ask you to change which model threads use, `ghostex coordinator setup threads` asks them for a tap. There is no interview, no copy and no feature ideas step. `ghostex coordinator setup show` prints what threads use; for what this coordinator alone should do differently, save a memory note once the user says so.";
 
 pub(super) fn setup(args: &[String]) -> CliResult<()> {
     let verb = args.first().map(String::as_str).unwrap_or("show");
@@ -30,10 +30,11 @@ pub(super) fn setup(args: &[String]) -> CliResult<()> {
         "show" => show(&parsed),
         "explain" => explain(rest),
         "welcome" => welcome(&parsed),
+        "threads" | "low-usage" => crate::ghostex_cli::agent_controls::thread_setup(verb, &parsed),
         "weekly-cap" => super::thread_account::weekly_cap_command(&parsed),
         "page" | "save" | "copy" | "suggest" => Err(CliError::Other(MOVED.into())),
         other => Err(CliError::Other(format!(
-            "Unknown setup command: {other}. Use show, welcome, weekly-cap or explain (ghostex coordinator setup --help)."
+            "Unknown setup command: {other}. Use show, threads, low-usage, welcome, weekly-cap or explain (ghostex coordinator setup --help)."
         ))),
     }
 }
@@ -89,7 +90,7 @@ fn show(parsed: &ParsedArgs) -> CliResult<()> {
         print_json(&json!({ "setup": setup, "computers": settings["computers"] }));
         return Ok(());
     }
-    println!("The shared setup (Settings > Coordinators, which only the user changes):");
+    println!("The shared setup (Settings > Coordinators; `setup threads` and `setup low-usage` ask the user first):");
     for (key, flag, words) in [
         ("large", "large", "Large work"),
         ("hard", "focused", "Focused work"),

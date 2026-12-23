@@ -299,6 +299,22 @@ fn wake() {
     wake_signal().notify_one();
 }
 
+/// Dials the linked computer called `name` (or with that server id) again now, however long its
+/// failures made it wait; answers its name.
+pub(crate) fn reconnect_now(paths: &GxserverPaths, name: &str) -> Option<String> {
+    let link = links::read(paths).outgoing.into_iter().find(|link| {
+        link.state == LinkState::Linked
+            && (link.name.eq_ignore_ascii_case(name)
+                || link
+                    .server_id
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(name)))
+    })?;
+    note_success(link.server_id.as_deref()?);
+    wake();
+    Some(link.name)
+}
+
 fn in_flight_links() -> &'static Mutex<HashSet<String>> {
     static IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()))

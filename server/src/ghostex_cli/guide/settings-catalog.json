@@ -12075,6 +12075,17 @@
       "agentWritable": false
     },
     {
+      "key": "agentChanges",
+      "title": "Changes by agents",
+      "subtitle": "What agents changed in Ghostex on this computer, newest first: settings, features, extensions, models, projects, Spaces and Control panel switches. Each says which chat did it and when, with Undo. `ghostex changes` reads the same list.",
+      "tab": "permissions",
+      "tabTitle": "Permissions",
+      "section": "agentChanges",
+      "sectionTitle": "Changes by agents",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "approvalsRequirePresence",
       "title": "Approve with",
       "subtitle": "One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: your computer asks for Touch ID, Windows Hello or your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.",
@@ -12089,7 +12100,7 @@
     {
       "key": "stillAsks",
       "title": "What still asks",
-      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in Approve mode, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat or turning on Send mode. Everything else works without asking, and your own clicks never ask.",
+      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in Approve mode, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.",
       "tab": "permissions",
       "tabTitle": "Permissions",
       "section": "stillAsks",

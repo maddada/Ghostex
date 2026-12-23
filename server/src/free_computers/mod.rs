@@ -229,6 +229,7 @@ fn own_reading(state: &AppState) -> Value {
     reading["state"] = json!(own.using.word());
     reading["since"] = json!(own.since);
     reading["running"] = json!(running_sessions(state));
+    reading["wakeAddresses"] = json!(crate::agent_controls::wake::own_addresses());
     reading["ageMs"] = json!((now_ms() - own.read_at).max(0));
     reading
 }

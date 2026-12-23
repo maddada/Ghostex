@@ -14,5 +14,5 @@ pub use targets::{resolve_renderer_group_project, resolve_renderer_session, Rend
 pub use verbs::{
     plan_renderer_command, settings_patch_value_allowed, AppUpdateOp, ExtensionViewOpenMode,
     FreefallCommandOp, OpenPathTarget, OpenPathsMode, RendererVerb, DEBUG_SHOW_MODALS,
-    SETTINGS_MODAL_TABS, SETTINGS_PATCH_MAX_KEYS,
+    SETTINGS_MODAL_TABS, SETTINGS_PATCH_MAX_KEYS, APP_PAGES,
 };

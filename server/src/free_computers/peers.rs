@@ -65,6 +65,9 @@ async fn ask(state: Arc<AppState>, server_id: String, name: String) {
         Ok(Err(error)) if is_older(&error) => Said::OlderGhostex,
         _ => return,
     };
+    if let Said::Reading(reading) = &said {
+        crate::agent_controls::wake::remember(&state, &server_id, &name, reading);
+    }
     let at = now_ms();
     heard().insert(server_id, Heard { name, said, at });
 }

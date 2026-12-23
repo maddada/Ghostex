@@ -607,7 +607,8 @@ pub struct GhostexGpuiApp {
         HashMap<TerminalSessionId, Entity<super::native_chat::state::NativeChatView>>,
     /// Session whose first open ask details panel should open once its chat view is visible after
     /// clicking a notification (`session_chat_surfaces.rs`).
-    pub(crate) pending_notification_ask_session: Option<(String, web_time::Instant)>,
+    /// The last value is true when the chat's Inbox should open instead.
+    pub(crate) pending_notification_ask_session: Option<(String, web_time::Instant, bool)>,
     /// Session and query whose chat Find bar should open once its chat view is visible after
     /// picking a chat-text search result (`session_chat_surfaces.rs`).
     pub(crate) pending_chat_search: Option<(String, String, web_time::Instant)>,

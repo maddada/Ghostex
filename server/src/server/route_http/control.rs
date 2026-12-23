@@ -391,6 +391,16 @@ pub(super) async fn route_control_http(
                 &body_json,
             )
         }
+        crate::agent_controls::AGENT_CONTROLS_ENDPOINT => {
+            crate::agent_controls::handle_agent_controls_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         path if crate::computer_icon::COMPUTER_ICON_ENDPOINTS.contains(&path) => {
             crate::computer_icon::handle_computer_icon_http(
                 &state,

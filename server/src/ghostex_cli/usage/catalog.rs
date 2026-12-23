@@ -292,6 +292,38 @@ pub fn usage() -> String {
             "Server links: link this computer with another one's gxserver directly, no desktop app needed (two headless servers, say); paste the code ghostex computer-code prints there; you approve in Ghostex or on your phone once for each computer (one Approve links both ways when the app you approve in owns both), so a computer with no owner yet can't approve one (add says so at once and points to Connect a Computer); remove ends it on both, and leaves a link that still waits for your approval alone unless --force; run it in your own terminal, not in a Ghostex session",
         ),
         format_help_command(
+            "computers reconnect <name> | wake <name>",
+            "Connect again to a saved computer now, or wake a sleeping one on the same network (waking asks the user first)",
+        ),
+        format_help_command(
+            "computers rename <name>|--default | icon [<icon>|default]",
+            "This computer's own name and icon, as every device shows them; icon alone lists the icons",
+        ),
+        format_help_command(
+            "changes [--since <today|30d|2026-12-01>] [--json] | undo <number>",
+            "Everything agents changed in Ghostex on this computer (settings, features, models, projects, Spaces, Control panel switches), newest first with who and when, and one Undo for each",
+        ),
+        format_help_command(
+            "features [--json] | on <name> | off <name>",
+            "Ghostex's features and installed extensions, on or off; turning one on asks the user first, off is right away",
+        ),
+        format_help_command(
+            "notifications clear [--before <today|30d|2026-12-01>] [--json]",
+            "Clear finished notifications and Inbox reports; questions, approvals, suggestions and Live pages stay",
+        ),
+        format_help_command(
+            "open-page <page> [--session <ref>] [--json]",
+            "Show the user an Open button for a page of the app: usage, notifications, inbox, control-panel, agents-hub, automations, storage, media, devices, theme, commands, gbots or ask-ghostex",
+        ),
+        format_help_command(
+            "phones [--json]",
+            "The version of each phone app that connected since Ghostex started here, and whether it is the newest",
+        ),
+        format_help_command(
+            "spaces [--json] | create <name> | rename <name> <new name> | delete <name> | add|remove <project> --space <name>",
+            "The sidebar's Spaces and which projects are in them; deleting one keeps its projects",
+        ),
+        format_help_command(
             "autopilot [status|on|off|log [--last n]|project <id> on|off|session <project-id> <session-id> on|off|read-only-plan on|off] [--json]",
             "Autopilot keeps sessions going while you are away (carries on, interrupts a hung command, reloads, switches account at a limit) and logs every decision; Settings > Autopilot has every choice",
         ),
@@ -398,6 +430,10 @@ pub fn usage() -> String {
         format_help_command(
             "projects [--all] [--json] [--computer name]",
             "List the projects with their ids, the --project-id that create-session, create-agent and the other project verbs take; --all adds parked projects (Recent Projects); read-only",
+        ),
+        format_help_command(
+            "projects close <project>|--unused-for <30d|4w> [--dry-run] | reopen <project>",
+            "Close a project, or every one not used for that long, into Recent Projects (its chats stay), or open one again; pinned projects and ones with a chat running are left alone by --unused-for",
         ),
         format_help_command(
             "project status [--computer name | --all-computers] [--project-id id] [--json]",
@@ -864,6 +900,14 @@ pub fn usage() -> String {
         format_help_command(
             "agents guide",
             "How to work with other agents: habits, Copy > Ghostex Details, other computers, stuck sessions, reading a thread, renaming",
+        ),
+        format_help_command(
+            "agents default <agent> [--model <model>] [--effort <effort>] | --reset",
+            "The model and effort new chats of an agent start on",
+        ),
+        format_help_command(
+            "agents show|hide <agent>",
+            "Show or hide an agent in the new chat menu",
         ),
         format_help_command(
             "agents switch-account <session-ref> --account <number|email> [--force] [--json]",

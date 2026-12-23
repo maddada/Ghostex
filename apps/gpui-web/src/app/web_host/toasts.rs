@@ -509,6 +509,7 @@ impl GhostexGpuiApp {
                     crate::app::helpers::gpui_open_external_url(url, cx);
                 }
             }
+            "openPage" => self.open_agent_page(&sr.request.payload, machine, cx),
             "focusGroup" | "switchProject" => {
                 if let Some(project_id) = sr.request.project_id.as_deref() {
                     if let Some(session) = self

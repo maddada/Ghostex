@@ -866,7 +866,23 @@ impl GhostexGpuiApp {
             return;
         }
         self.pending_notification_ask_session =
-            Some((trimmed.to_string(), web_time::Instant::now()));
+            Some((trimmed.to_string(), web_time::Instant::now(), false));
+        let visible = self.native_chat_visible_sessions.clone();
+        self.flush_pending_notification_ask_details(&visible, cx);
+    }
+
+    /// Opens the Inbox of the chat `sidebar_session_id` names, at once or as soon as the chat is
+    /// on screen (`ghostex open-page inbox`, agent_pages.rs).
+    pub(crate) fn request_open_chat_inbox(
+        &mut self,
+        sidebar_session_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.pending_notification_ask_session = Some((
+            sidebar_session_id.to_string(),
+            web_time::Instant::now(),
+            true,
+        ));
         let visible = self.native_chat_visible_sessions.clone();
         self.flush_pending_notification_ask_details(&visible, cx);
     }
@@ -876,14 +892,14 @@ impl GhostexGpuiApp {
         visible_session_ids: &HashSet<TerminalSessionId>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some((target_id, at)) = self.pending_notification_ask_session.as_ref() else {
+        let Some((target_id, at, inbox)) = self.pending_notification_ask_session.as_ref() else {
             return;
         };
         if at.elapsed().as_secs() > 8 {
             self.pending_notification_ask_session = None;
             return;
         }
-        let target_id = target_id.clone();
+        let (target_id, inbox) = (target_id.clone(), *inbox);
         let matched = visible_session_ids.iter().copied().find(|shell_id| {
             self.workspace_terminal_key_for_shell_session(*shell_id)
                 .is_some_and(|key| {
@@ -912,7 +928,13 @@ impl GhostexGpuiApp {
             return;
         };
         self.pending_notification_ask_session = None;
-        view.update(cx, |view, cx| view.request_open_first_ask_details(cx));
+        view.update(cx, |view, cx| {
+            if inbox {
+                view.show_inbox(cx)
+            } else {
+                view.request_open_first_ask_details(cx)
+            }
+        });
     }
 
     /// Starts the chat's Find with `query` for `sidebar_session_id` after opening a chat-text
@@ -973,7 +995,7 @@ impl GhostexGpuiApp {
         true
     }
 
-    fn sidebar_id_for_shell_session(&self, shell_id: TerminalSessionId) -> Option<String> {
+    pub(crate) fn sidebar_id_for_shell_session(&self, shell_id: TerminalSessionId) -> Option<String> {
         let key = self.workspace_terminal_key_for_shell_session(shell_id)?;
         Some(match key {
             GpuiWorkspaceTerminalSessionKey::Local(local) => {

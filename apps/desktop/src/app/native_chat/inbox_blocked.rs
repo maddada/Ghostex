@@ -17,6 +17,17 @@ pub(super) fn dock_row_opens_directly(row: &Value) -> bool {
 }
 
 impl NativeChatView {
+    /// Opens the Inbox, as a click on its closed header does.
+    pub(crate) fn show_inbox(&mut self, cx: &mut Context<Self>) {
+        if self.effective_dock_hidden() {
+            self.set_optimistic_dock_hidden(false, cx);
+        }
+        if self.board.dock_folded_for_room {
+            self.board.dock_peeked = true;
+        }
+        cx.notify();
+    }
+
     /// The blocked chip's click.
     ///
     /// CDXC:Coordinators 2026-12-07 DECISION:

@@ -455,6 +455,9 @@ pub(crate) fn handle(
                 let applied = apply(db, &k, &current.config, &defaults, params, own)?;
                 if applied.changed {
                     write_config(db, &k, &applied.config, &current.first_request)?;
+                    if op == "set" && !own {
+                        crate::agent_controls::note_panel_switch(state, db, &k, &applied.answer);
+                    }
                 }
                 let mut answer = applied.answer.clone();
                 match direct::settle_pending(&pending, &current, &applied, &defaults, &rev) {

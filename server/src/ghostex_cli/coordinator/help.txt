@@ -131,6 +131,8 @@ USAGE
   ghostex coordinator setup show [--json]
   ghostex coordinator setup welcome
   ghostex coordinator setup explain [--json] [--browser]
+  ghostex coordinator setup threads <large|focused|simple> [--agent <a>] [--model <m>] [--effort <e>]
+  ghostex coordinator setup low-usage <switch|ask|wait> [--agent <a>]
   ghostex coordinator setup weekly-cap [<percent> | off] [--json]
 
 WHAT A COORDINATOR IS
@@ -688,8 +690,8 @@ MEMORY AND INSTRUCTIONS
   Instructions and Memory editors on a coordinator's sidebar menu save.
 
 SETUP
-  The setup every coordinator shares lives in Settings > Coordinators, and
-  only the user changes it there: the agent, model and effort for large,
+  The setup every coordinator shares lives in Settings > Coordinators:
+  the agent, model and effort for large,
   focused and simple work, what happens when usage runs low (switch agent,
   ask, or wait for the reset), the weekly cap and the computers threads may
   run on. A coordinator that should differ (say "use Codex for this
@@ -702,6 +704,10 @@ SETUP
   setup explain shows "How coordinators work", the page Ghostex ships, in
   this chat like ghostex show, only when the user asks for it; Settings >
   Coordinators links it too.
+  setup threads and setup low-usage change it when the user asks in words
+  ("use Codex for simple work this week"). They change what the user spends,
+  so the user gets one card to approve first. ghostex changes lists each
+  change with Undo.
   setup weekly-cap prints the user's weekly cap for thread accounts, or sets it
   (a percent from 1 to 100, or off), for when the user states one in words:
   start-thread never picks an account at or over it.

@@ -91,6 +91,19 @@ const COMMANDS: &[Entry] = &[
     // other coordinator, and the user sees each change with Undo (coordinators/control_direct.rs).
     (&["coordinator", "panel", "set"], JSON, 2, &[]),
     (&["coordinator", "panel", "undo"], JSON, 1, &[]),
+    // What agents may do in Ghostex for the user (agent_controls/): each change is on the user's
+    // list with Undo, and what needs their Approve asks for it in gxserver.
+    (
+        &["changes"],
+        &[("json", false), ("since", true)],
+        2,
+        &["list", "undo"],
+    ),
+    (&["features"], JSON, 0, &[]),
+    (&["phones"], JSON, 0, &[]),
+    (&["spaces"], JSON, 0, &[]),
+    (&["open-page"], &[("json", false), ("session", true)], 1, &[]),
+    (&["coordinator", "setup", "show"], JSON, 0, &[]),
     (
         &["image", "peek"],
         &[

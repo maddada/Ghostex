@@ -232,6 +232,20 @@ pub fn switchable_id(id: &str) -> Option<&'static str> {
         .and_then(|entry| entry.get("id").and_then(J::as_str))
 }
 
+/// The id and title of every built-in extension with an on/off switch, in catalog order.
+pub fn switchable() -> impl Iterator<Item = (&'static str, &'static str)> {
+    GHOSTEX_OFFICIAL_EXTENSIONS
+        .as_array()
+        .iter()
+        .filter(|entry| entry.get("settingsKey").is_some())
+        .filter_map(|entry| {
+            Some((
+                entry.get("id").and_then(J::as_str)?,
+                entry.get("title").and_then(J::as_str)?,
+            ))
+        })
+}
+
 /// The ids of every built-in extension with an on/off switch that is on and whose gate is open,
 /// in catalog order, reading saved values through `read`. An entry without a switch is always on
 /// and says nothing about what someone chose, so it is left out. gxserver's daily analytics

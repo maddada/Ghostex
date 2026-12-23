@@ -96,6 +96,24 @@ pub const SETTINGS_MODAL_TABS: [&str; 46] = [
     "about",
 ];
 
+/// The pages of the app `ghostex open-page <page>` may open, by the word the command takes, with
+/// what the user calls each. Settings and the docs have their own commands.
+pub const APP_PAGES: [(&str, &str); 13] = [
+    ("usage", "Usage"),
+    ("notifications", "Notifications"),
+    ("inbox", "the Inbox"),
+    ("control-panel", "the Control panel"),
+    ("agents-hub", "Agents Hub"),
+    ("automations", "All Automations"),
+    ("storage", "Storage"),
+    ("media", "Media Gen"),
+    ("devices", "Devices"),
+    ("theme", "Theme"),
+    ("commands", "Commands"),
+    ("gbots", "GBots"),
+    ("ask-ghostex", "Ask Ghostex AI"),
+];
+
 const RENAME_TITLE_MAX_UTF16: usize = 120;
 const OPEN_BROWSER_URL_MAX_UTF16: usize = 16 * 1024;
 const SETTINGS_SEARCH_MAX_UTF16: usize = 200;
@@ -166,6 +184,17 @@ pub enum RendererVerb {
     OpenDocs {
         route: Option<String>,
         section: Option<String>,
+    },
+    /// `openPage` (`ghostex open-page`, and its toast's Open): one of [`APP_PAGES`]. The Inbox
+    /// and the Control panel are one chat's, named by its project and session.
+    OpenPage {
+        page: &'static str,
+        coordinator: Option<(String, String)>,
+    },
+    /// `reconnectComputer`, sent only by gxserver's own `/api/agentControls`: connect again to the
+    /// saved computer with this name or server id.
+    ReconnectComputer {
+        computer: String,
     },
     /// `readFocusedSession`: the session the window shows focused, and every one on screen (the
     /// voice agent's "this session", server/src/voice_agent/screen.rs).
@@ -382,6 +411,21 @@ pub fn plan_renderer_command(
             }
             Ok(RendererVerb::OpenDocs { route, section })
         }
+        "openPage" => {
+            let wanted = trimmed(payload, "page").ok_or(RendererCommandError::Failed)?;
+            let (page, _) = APP_PAGES
+                .iter()
+                .find(|(id, _)| *id == wanted)
+                .ok_or(RendererCommandError::Failed)?;
+            let coordinator = trimmed(payload, "projectId").zip(trimmed(payload, "sessionId"));
+            if matches!(*page, "inbox" | "control-panel") && coordinator.is_none() {
+                return Err(RendererCommandError::Failed);
+            }
+            Ok(RendererVerb::OpenPage { page, coordinator })
+        }
+        "reconnectComputer" => trimmed(payload, "computer")
+            .map(|computer| RendererVerb::ReconnectComputer { computer })
+            .ok_or(RendererCommandError::Failed),
         "readFocusedSession" => Ok(RendererVerb::ReadFocusedSession),
         "updateSettingsPatch" => settings_patch(payload),
         "addRemoteMachine" => {
