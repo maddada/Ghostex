@@ -1,6 +1,6 @@
 //! Approval levels and client-side permission policy for ACP (Non-CLI) sessions.
 //!
-//! Four levels live on the chat box's existing Mode button:
+//! Four levels live on the model list's Mode row:
 //! - `ask`: ask before edits and commands
 //! - `auto-edits`: auto-approve edit/delete/move strictly inside the session folder and writable
 //!   roots (symlink-resolved) using an explicit allowlist of understood tool shapes; ask for
@@ -92,7 +92,7 @@ pub(crate) fn follow_settings_level(
 const MAX_SYMLINK_HOPS: usize = 40;
 const MAX_RAW_INPUT_DEPTH: usize = 16;
 
-/// The four approval levels offered on the chat box's Mode button for ACP sessions.
+/// The four approval levels offered on the model list's Mode row for ACP sessions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AcpApprovalLevel {
     #[default]

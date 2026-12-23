@@ -1,5 +1,6 @@
-use super::super::appearance::ChatAppearance;
+use super::super::{appearance::ChatAppearance, mode_section};
 use super::window::ChatOptionMenuPanel;
+use crate::app::window::native_modal_kit::SideListPlace;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -83,6 +84,8 @@ impl ChatOptionMenuPanel {
                         .is_some_and(|row| row["context"]["details"].is_array())
                     {
                         380.0
+                    } else if mode_section::is_mode_list(&children) {
+                        mode_section::mode_list_width(&children)
                     } else if children.iter().any(|row| row["dot"].is_string()) {
                         // The branches list: a title, its time and a lifecycle dot per row.
                         288.0
@@ -477,6 +480,16 @@ impl ChatOptionMenuPanel {
             "enter" | "space" if tiles.is_some() => {
                 if let Some(index) = self.selected {
                     self.activate_quick(index, self.selected_tile, cx);
+                }
+            }
+            // The model pop-up's mode list shuts on its own, as the pop-up's other side lists do, and
+            // on the arrow that points back at the pop-up whichever side it opened on.
+            "escape" | "right" if self.depth > 0 && mode_section::is_mode_list(&self.rows) => {
+                let place = self.menu.read(cx).side_list_place;
+                if key == "escape" || place != SideListPlace::Right {
+                    let depth = self.depth;
+                    self.menu
+                        .update(cx, |menu, cx| menu.truncate(depth, true, cx));
                 }
             }
             "escape" | "tab" => self.menu.update(cx, |menu, cx| menu.close(None, cx)),

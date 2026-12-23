@@ -673,11 +673,11 @@ fn codex_mode() -> OptionDescriptor {
     descriptor
 }
 
-/// The id of Codex's permission-mode descriptor, which the composer's Mode button owns.
+/// The id of Codex's permission-mode descriptor, which the model list's Mode row owns.
 pub const CODEX_PERMISSIONS_ID: &str = "permissions";
 
 /// CDXC:SessionChat 2026-10-27 DECISION:
-/// User: Codex sessions get the same Mode button Claude sessions have ("we already have this for claude, we need to have same thing for codex"), asked for by a Codex tester who wants to pick an approval mode instead of accepting every command. The rows are the modes Codex 0.164's own `/permissions` menu lists, in its order and with its names; its descriptions are shortened to one menu line (Approve for me keeps Codex's own); gxserver types `/permissions <profile>` into the session and reads the current mode back from what Codex prints.
+/// User: Codex sessions get the same Mode row Claude sessions have ("we already have this for claude, we need to have same thing for codex"), asked for by a Codex tester who wants to pick an approval mode instead of accepting every command. The rows are the modes Codex 0.164's own `/permissions` menu lists, in its order and with its names; its descriptions are shortened to one menu line (Approve for me keeps Codex's own); gxserver types `/permissions <profile>` into the session and reads the current mode back from what Codex prints.
 /// SEE-ALSO: `CODEX_PERMISSION_MODES` and `codex_permissions_on_screen` in server/src/session_chat_options/agent_matchers.rs, `drive_permissions_option` in server/src/session_chat_codex_permissions.rs.
 fn codex_permissions() -> OptionDescriptor {
     let choices = [
@@ -806,7 +806,7 @@ fn opencode_fallback_agent() -> CatalogAgent {
 
 /// CDXC:AgentProviders 2026-10-17 WHY:
 /// Cursor CLI has no command that returns to Agent mode (`/plan` only enters Plan, `/ask` and
-/// `/debug` toggle), so the Mode pill presses Shift+Tab, which cycles Agent → Plan → Debug → Ask in
+/// `/debug` toggle), so the Mode row presses Shift+Tab, which cycles Agent → Plan → Debug → Ask in
 /// that order (2026.10.16). gxserver reads the current mode from the row Cursor prints above its
 /// footer (`match_cursor_mode_line`) and refuses the key while a command approval is open, where
 /// Shift+Tab means "Run Everything".
@@ -979,7 +979,7 @@ fn antigravity_effort(
     descriptor
 }
 
-/// The permission levels shown on the chat box's Mode button for Native (ACP) chats; switching
+/// The permission levels shown on the model list's Mode row for Native (ACP) chats; switching
 /// takes effect on the next permission request with no restart.
 ///
 /// CDXC:Permissions 2026-12-06 DECISION:

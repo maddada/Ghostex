@@ -1,4 +1,4 @@
-use super::super::{appearance::ChatAppearance, state::NativeChatView};
+use super::super::{appearance::ChatAppearance, mode_section, state::NativeChatView};
 use crate::app::window::native_modal_kit::{SideListPlace, side_list_place};
 use gpui::{
     AppContext as _, Bounds, Context, Entity, FocusHandle, Pixels, Point, ScrollHandle,
@@ -1038,6 +1038,18 @@ impl ChatOptionMenu {
                                         panel.model_menu_changed(cx)
                                     })
                                 })
+                            } else if mode_section::is_mode_list(&rows)
+                                || mode_section::has_mode_row(&rows)
+                            {
+                                menu.read(cx).chat.upgrade().map(|chat| {
+                                    cx.observe_in(
+                                        &chat,
+                                        window,
+                                        |panel: &mut ChatOptionMenuPanel, chat, window, cx| {
+                                            panel.mode_rows_changed(&chat, window, cx)
+                                        },
+                                    )
+                                })
                             } else {
                                 None
                             };
@@ -1048,13 +1060,17 @@ impl ChatOptionMenu {
                             let snooze_picker = ChatOptionMenu::panel_snooze_picker(
                                 &menu, depth, &rows, window, cx,
                             );
+                            // A mode list opens on the mode in use, so the arrows start there.
+                            let selected = mode_section::is_mode_list(&rows)
+                                .then(|| rows.iter().position(|row| row["checked"] == true))
+                                .flatten();
                             ChatOptionMenuPanel {
                                 menu,
                                 depth,
                                 rows: Arc::new(rows),
                                 heights,
                                 focus,
-                                selected: None,
+                                selected,
                                 selected_tile: 0,
                                 scroll: Default::default(),
                                 child: None,
@@ -1111,6 +1127,50 @@ impl ChatOptionMenu {
     }
 }
 
+impl ChatOptionMenuPanel {
+    /// The chat published a new snapshot while a mode list, or a plain model menu with the Mode row,
+    /// is open: the rows follow it in place, and the panel is placed again when their heights changed.
+    fn mode_rows_changed(
+        &mut self,
+        chat: &Entity<NativeChatView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let snapshot = chat.read(cx).snapshot.clone();
+        let next = if mode_section::is_mode_list(&self.rows) {
+            mode_section::mode_view(&snapshot)["rows"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            mode_section::model_rows_with_mode(&snapshot)
+        };
+        if next == *self.rows {
+            return;
+        }
+        let depth = self.depth;
+        if next.is_empty() {
+            self.menu
+                .update(cx, |menu, cx| menu.truncate(depth, true, cx));
+            return;
+        }
+        let (appearance, metrics) = {
+            let menu = self.menu.read(cx);
+            (menu.appearance.clone(), menu.metrics())
+        };
+        let width = window.bounds().size.width.as_f32() / appearance.scale;
+        match super::geometry::measure_rows(&next, width, metrics, &appearance, cx) {
+            Ok(heights) if heights == self.heights => {
+                self.rows = Arc::new(next);
+                cx.notify();
+            }
+            _ => self
+                .menu
+                .update(cx, |menu, cx| menu.reopen(depth, next, cx)),
+        }
+    }
+}
+
 impl NativeChatView {
     pub(crate) fn active_option_menu_source(&self, cx: &gpui::App) -> Option<gpui::WindowId> {
         let active = cx.active_window()?.window_id();
@@ -1130,33 +1190,26 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(rows) = self.snapshot["optionMenus"][kind]
-            .as_array()
-            .filter(|rows| !rows.is_empty())
-            .cloned()
-        else {
-            return;
+        let rows = if kind == "model" {
+            mode_section::model_rows_with_mode(&self.snapshot)
+        } else {
+            self.snapshot["optionMenus"][kind]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
         };
+        if rows.is_empty() {
+            return;
+        }
         if self.chat_menu_toggled_shut(super::super::menu_toggle::option_pill_trigger_id(kind), cx)
         {
             return;
         }
         self.menu_side = Some(MenuSide::Left);
-        // Codex's modes say what each one allows under its name (Claude's rows carry no line).
-        let described_modes = kind == "mode"
-            && rows
-                .iter()
-                .any(|row| row["description"].is_string() && row["heading"] != true);
         self.show_chat_menu(
             rows,
             trigger,
-            if kind == "model" {
-                256.0
-            } else if described_modes {
-                400.0
-            } else {
-                240.0
-            },
+            if kind == "model" { 256.0 } else { 240.0 },
             window,
             cx,
         );

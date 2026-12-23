@@ -70,7 +70,7 @@ pub struct OptionLabels {
     pub options_tooltip: String,
     pub show_model: bool,
     pub show_options: bool,
-    /// Words beside the Mode button while something about the mode waits ("Bypass when idle",
+    /// Words beside the Mode row while something about the mode waits ("Bypass when idle",
     /// `menus/mode_restart.rs`); the desktop's button is otherwise a glyph alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode_note: Option<String>,
