@@ -1067,7 +1067,7 @@ did it.
 
 pub fn needs_you_usage() -> String {
     r#"Usage:
-  ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
+  ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
   ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--details <markdown>] [--availability <text>] [--checkpoint] [--session <alias|id|title>]
   ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--details <markdown>] [--session <alias|id|title>]
   ghostex needs-you list [--all] [--session <alias|id|title>]
@@ -1084,6 +1084,11 @@ browser window that opened). It takes the session's next Q tag and stays until t
 Done or you clear it, even if the chat is cleared. The user reads it with nothing else on screen,
 often in another chat: its title names what it is about ("Run the signing setup on this computer"),
 never "it", "this" or "that" without the thing. --command shows as a chip the user clicks to copy.
+--window <id|app>: on a Mac, when the step happens in another window on this computer (a browser
+sign-in, system prompt or app dialog), pass that window's numeric id or app name (if an app has
+several windows open, pass its numeric id). Tapping the notification on the phone
+then opens only that window (and offers the chat if it closed); approvals and questions inside
+Ghostex keep opening the chat.
 --detail says what it is about and why, always, and holds everything the user needs to do it: the
 text to paste or post somewhere else (in a ``` block, which gets a Copy button), the link, the
 code, the steps. The row above the chat shows the title only; the detail is in Details.

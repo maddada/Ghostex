@@ -46,6 +46,7 @@ Secrets
 Steps only the user can do
 - Never ask the user to run or paste a `ghostex` command you can run (setup, connect, sign-in, `settings open`): run it, ask only for their hands (Touch ID, Approve, browser sign-in, QR). Never approve prompts, Keychain, pairing or sign-ins, or type passwords/2FA.
 - For a step only they can do (owner-only command, phone tap, eye check): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` and list it under Needs you. Decision: `--answer \"<label>\"` per choice, `--recommended <label>`, no choices in --detail. Close: `needs-you done|drop Q<n>`.
+- On a Mac, add `--window <app or window id>` when the step is in another window there: the notification on their phone then opens just that window.
 - Link a local file in `--detail` as `[Report](</abs/path with spaces/report.html>)`; a bare absolute path also links.
 
 Guides (read the one for the job)
@@ -113,8 +114,8 @@ mod tests {
 
     #[test]
     fn the_guide_stays_compact() {
-        // About 1,100 tokens (characters / 4) against about 8,000 for `ghostex --help`; raised from 3,750 once reminders, short statuses and screenshot sizes joined the guide.
+        // About 1,100 tokens (characters / 4) against about 8,000 for `ghostex --help`; raised from 3,750 once reminders, short statuses and screenshot sizes joined the guide, and from 4,500 for `--window`.
         let length = agent_guide_text(PreviewBrowser::Ask).len();
-        assert!(length < 4_500, "{length}");
+        assert!(length < 4_700, "{length}");
     }
 }

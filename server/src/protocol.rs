@@ -561,6 +561,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         allowed beside the other sidebar-state endpoints.
         */
         | "/api/readNotificationFeed"
+        // CDXC:Inbox 2026-12-23 WHY: remote-allowed like readNotificationFeed: the Inbox of every project is read, answered and muted on the machine that runs the sessions, from the phone and from another computer's app (server/src/inbox_list).
+        | "/api/readInbox"
+        | "/api/updateInbox"
         | "/api/updateNotificationFeed"
         | "/api/createNotification"
         | "/api/readSidebarProjectCollections"
@@ -1189,10 +1192,16 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::media::READ_MEDIA_FILE_ENDPOINT
         | crate::media::MEDIA_REMOTE_ENDPOINT => remote_allowed(path),
         crate::media::SET_MEDIA_GEN_KEY_ENDPOINT => full_local(path),
-        // Freefall (freefall/): this computer's own clients only, since it acts on this computer's
-        // screen; install, start and keys are the user's alone (server/security_gates.rs).
-        "/api/readFreefall" | "/api/installFreefall" | "/api/startFreefall" | "/api/stopFreefall"
-        | "/api/setFreefallKey" => full_local(path),
+        // Freefall (freefall/): local install/start/keys/state reporting stay FullLocal; remote
+        // command/status (`/api/freefallCommand`) is RemoteAllowed so paired phones can drive and
+        // watch Freefall while `owner_only` in server/security_gates.rs refuses agents and peers.
+        "/api/readFreefall"
+        | "/api/installFreefall"
+        | "/api/startFreefall"
+        | "/api/stopFreefall"
+        | "/api/setFreefallKey"
+        | "/api/reportFreefallState" => full_local(path),
+        "/api/freefallCommand" => remote_allowed(path),
         // Settings' Check button for an "Any ACP agent" runs the typed command on this computer;
         // the label keeps nobody out, so acp/command_check.rs checks the caller.
         crate::acp::command_check::CHECK_ENDPOINT => full_local(path),

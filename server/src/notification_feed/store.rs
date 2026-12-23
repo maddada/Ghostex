@@ -434,6 +434,20 @@ pub(crate) fn mark_unread_session_notification_needs_input(
     .map_err(sql_error)
 }
 
+/// Returns the newest unread notification feed row id for `session_id`, if any.
+pub(crate) fn latest_unread_notification_id(
+    db: &Connection,
+    session_id: &str,
+) -> DomainResult<Option<String>> {
+    db.query_row(
+        "SELECT id FROM notification_feed WHERE sessionId = ?1 AND readAt IS NULL ORDER BY createdAt DESC LIMIT 1",
+        params![session_id],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(sql_error)
+}
+
 /// Sessions of the unread rows, of one row when `id` is given; read before a mark-read so the caller knows which threads it read.
 pub(crate) fn unread_notification_session_ids(
     db: &Connection,
@@ -731,6 +745,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
         .map_err(sql_error)?;
     overlay_live_session_agent_icons(db, &mut items)?;
     super::security_actions::overlay_removable_devices(db, &mut items);
+    super::screen_target::overlay_feed_items(&mut items);
     let mut newest_by_session = std::collections::HashMap::new();
     for item in &items {
         if let (Some(session), Some(id)) = (item["sessionId"].as_str(), item["id"].as_str()) {

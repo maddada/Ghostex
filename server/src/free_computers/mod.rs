@@ -90,6 +90,8 @@ pub(crate) struct Own {
     pub(crate) since: Option<i64>,
     pub(crate) readings: readings::Readings,
     read_at: i64,
+    /// The newest input that no agent made (epoch milliseconds).
+    person_input_at: Option<i64>,
 }
 
 fn own() -> MutexGuard<'static, Option<Own>> {
@@ -173,12 +175,17 @@ fn watch(state: &AppState, stopped: &std::sync::atomic::AtomicBool) {
                 .map_or(look, |report| report.look),
             _ => look,
         };
-        let (using, since) = presence::tracker().look(look, now, rules.away_after_ms());
+        let (using, since, person_input_at) = {
+            let mut tracker = presence::tracker();
+            let (using, since) = tracker.look(look, now, rules.away_after_ms());
+            (using, since, tracker.person_input(look))
+        };
         *own() = Some(Own {
             using,
             since,
             readings: readings.clone(),
             read_at,
+            person_input_at,
         });
         if full {
             slowed.tick(state, &rules, using);
@@ -228,6 +235,15 @@ fn own_reading(state: &AppState) -> Value {
 
 pub(crate) fn own_now() -> Option<Own> {
     own().clone()
+}
+
+/// Somebody typed or moved the pointer here after `since_ms` (not an agent). `false` too when this
+/// computer's input can't be read.
+pub(crate) fn person_input_after(since_ms: u64) -> bool {
+    own()
+        .as_ref()
+        .and_then(|own| own.person_input_at)
+        .is_some_and(|at| u64::try_from(at).is_ok_and(|at| at > since_ms))
 }
 
 /// `/api/readComputerState`.
