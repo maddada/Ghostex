@@ -33,8 +33,25 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const ENABLED: &str = "remoteScreenEnabled";
 const FILE_TRANSFER: &str = "remoteScreenFileTransfer";
 const SOUND: &str = "remoteScreenSound";
+const CLIPBOARD: &str = "remoteScreenClipboard";
 const AGENT_ACCESS: &str = "remoteScreenAgentAccess";
 const QUALITY: &str = "remoteScreenQuality";
+const NOTIFICATION_TARGET: &str = "remoteScreenNotificationTarget";
+const LOCK_ON_END: &str = "remoteScreenLockOnEnd";
+
+/// What opening a window-linked to-do notification shows on the phone (`remoteScreenNotificationTarget`).
+const NOTIFICATION_TARGETS: [(&str, &str, &str); 2] = [
+    (
+        "windowOnly",
+        "That window",
+        "Your phone shows only the window the to-do is about.",
+    ),
+    (
+        "fullDisplayZoom",
+        "Whole screen",
+        "Your phone shows the whole screen, zoomed to the window the to-do is about.",
+    ),
+];
 
 /// The Picture while things move choices: the setting's value, the segment's label and what the
 /// row says it does (server/src/remote_screen/gate.rs `Quality`).
@@ -114,6 +131,29 @@ impl RemoteTab {
         });
     }
 
+    /// Opened from a notification choice, as an index into [`NOTIFICATION_TARGETS`] (`windowOnly`
+    /// when unset).
+    fn remote_screen_notification_target(&self, cx: &gpui::App) -> usize {
+        let store = self.store.read(cx);
+        let value = store.value(NOTIFICATION_TARGET);
+        let value = value.as_str().unwrap_or("windowOnly");
+        NOTIFICATION_TARGETS
+            .iter()
+            .position(|(key, _, _)| *key == value)
+            .unwrap_or(0)
+    }
+
+    fn set_remote_screen_notification_target(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((value, _, _)) = NOTIFICATION_TARGETS.get(index) else {
+            return;
+        };
+        let mut patch = serde_json::Map::new();
+        patch.insert(NOTIFICATION_TARGET.to_string(), json!(value));
+        self.store.update(cx, |store, cx| {
+            store.apply_patch(patch, "settings:control", cx)
+        });
+    }
+
     /// Reads this computer's Remote screen status (the page's slow refresh and after a change).
     pub(super) fn refresh_remote_screen(&mut self, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
@@ -130,6 +170,7 @@ impl RemoteTab {
                     .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string()))
                 {
                     this.remote_screen.status = Some(status);
+                    this.refresh_remote_screen_mic_if_shown(cx);
                     // The preview binary's Remote screen states scroll to the row once its rows
                     // are laid out (mod.rs `apply_preview_state`).
                     if this
@@ -213,14 +254,20 @@ pub(super) fn remote_screen_summary(tab: &RemoteTab, cx: &gpui::App) -> String {
             .to_string();
     }
     match tab.remote_screen.status.as_ref() {
-        Some(status) if status.running => format!(
-            "On · Shared with {}",
-            status
+        Some(status) if status.running => {
+            let primary = status
                 .viewer_name
                 .clone()
                 .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| "another device".to_string())
-        ),
+                .unwrap_or_else(|| "another device".to_string());
+            let others = (status.viewer_count as usize).saturating_sub(1);
+            match others {
+                0 => format!("On · Shared with {primary}"),
+                1 => format!("On · Shared with {primary} and 1 other"),
+                n => format!("On · Shared with {primary} and {n} others"),
+            }
+        }
+        Some(status) if status.agent_active => "On · An agent is using it".to_string(),
         _ => "On · Each new device asks first".to_string(),
     }
 }
@@ -243,6 +290,9 @@ pub(super) fn remote_screen_rows(
     )];
     // The rows under the switch hide while it is off (AGENTS.md, dependent Settings rows).
     if !enabled {
+        rows.extend(super::remote_screen_mic::installed_microphone_row(
+            tab, t, cx,
+        ));
         return rows;
     }
     let reset_card = tab.remote_screen.reset_error.clone().map(|error| {
@@ -279,6 +329,16 @@ pub(super) fn remote_screen_rows(
         SOUND,
         cx,
     ));
+    rows.extend(super::remote_screen_mic::remote_screen_mic_rows(tab, t, cx));
+    rows.push(switch_row(
+        t,
+        "remote-screen-clipboard",
+        "Clipboard on phones",
+        "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your other computers always can.",
+        tab.remote_screen_switch(CLIPBOARD, cx),
+        CLIPBOARD,
+        cx,
+    ));
     rows.push(switch_row(
         t,
         "remote-screen-file-transfer",
@@ -295,6 +355,24 @@ pub(super) fn remote_screen_rows(
         "Off by default. Lets agents take screenshots and click when you ask.",
         tab.remote_screen_switch(AGENT_ACCESS, cx),
         AGENT_ACCESS,
+        cx,
+    ));
+    // One window can be shown alone only on a Mac (server/src/remote_screen/windows.rs).
+    if tab
+        .remote_screen
+        .status
+        .as_ref()
+        .is_some_and(|status| status.platform == "macos")
+    {
+        rows.push(notification_target_row(tab, t, cx));
+    }
+    rows.push(switch_row(
+        t,
+        "remote-screen-lock-on-end",
+        "Lock this computer when sharing ends",
+        "Locks the screen when the last viewer leaves.",
+        tab.remote_screen_switch(LOCK_ON_END, cx),
+        LOCK_ON_END,
         cx,
     ));
     let remove_card = tab.remote_screen.error.clone().map(|error| {
@@ -421,6 +499,45 @@ fn quality_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
         .into_any_element()
 }
 
+/// Opened from a notification: That window (`windowOnly`) or Whole screen (`fullDisplayZoom`).
+fn notification_target_row(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let selected = tab.remote_screen_notification_target(cx);
+    let items: Vec<ModalSegmentedItem> = NOTIFICATION_TARGETS
+        .iter()
+        .map(|(_, label, _)| ModalSegmentedItem { icon: None, label })
+        .collect();
+    let picker = modal_segmented_control(
+        &t.p.modal,
+        "remote-screen-notification-target",
+        &items,
+        selected,
+        |tab: &mut RemoteTab, index, _window, cx| {
+            tab.set_remote_screen_notification_target(index, cx)
+        },
+        cx,
+    );
+    h_flex()
+        .id("remote-screen-notification-target-row")
+        .w_full()
+        .min_w_0()
+        .min_h(px(40.0))
+        .px(px(12.0))
+        .py(px(8.0))
+        .gap(px(12.0))
+        .items_center()
+        .child(titled(
+            t,
+            "Opened from a notification",
+            NOTIFICATION_TARGETS[selected].2.to_string(),
+        ))
+        .child(div().flex_shrink_0().w(px(260.0)).child(picker))
+        .into_any_element()
+}
+
 /// A row's title and line, with the muted value at its right end.
 fn titled(t: &RemoteTokens, title: &'static str, line: String) -> AnyElement {
     v_flex()
@@ -489,7 +606,7 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
             Some(permissions) => return mac_permissions_row(tab, t, permissions, cx),
             // An older gxserver can't check.
             None => (
-                "macOS asks for Screen & System Audio Recording and Accessibility, under System Settings > Privacy & Security.",
+                "macOS asks for Screen & System Audio Recording and Accessibility (Device Control and Data Access on macOS 27), under System Settings > Privacy & Security.",
                 "Needs permission",
                 false,
             ),
@@ -536,8 +653,7 @@ fn mac_permissions_row(
             titled(
                 t,
                 TITLE,
-                "Screen & System Audio Recording and Accessibility are on for GhostexScreen."
-                    .to_string(),
+                "GhostexScreen may record the screen and use the mouse and keyboard.".to_string(),
             ),
             Some(value_text(t, "Ready")),
         );
@@ -596,7 +712,7 @@ fn approved_devices_row(
                 .w_full()
                 .min_w_0()
                 .items_center()
-                .gap(px(12.0))
+                .gap(px(8.0))
                 .child(
                     div()
                         .flex_1()

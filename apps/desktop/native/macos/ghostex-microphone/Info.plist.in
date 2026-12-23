@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>GhostexMicrophone</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.madda.ghostex.microphone.driver</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Ghostex Microphone</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>MacOSX</string>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>@BUILD_VERSION@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>CFPlugInFactories</key>
+	<dict>
+		<key>EDC1754A-9FF3-406E-B56C-1B99BBBF94A6</key>
+		<string>GhostexMicrophoneDriverCreate</string>
+	</dict>
+	<key>CFPlugInTypes</key>
+	<dict>
+		<key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+		<array>
+			<string>EDC1754A-9FF3-406E-B56C-1B99BBBF94A6</string>
+		</array>
+	</dict>
+	<key>AudioServerPlugIn_MachServices</key>
+	<array/>
+</dict>
+</plist>

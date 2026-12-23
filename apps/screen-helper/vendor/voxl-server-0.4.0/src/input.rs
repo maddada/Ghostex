@@ -63,6 +63,8 @@ const SAFE_SCRATCH: &[u8] = &[
 ];
 
 const SHIFT_L: u32 = 0xffe1;
+/// macOS-only Fn / Globe keysym (`XF86XK_Fn`); ignored on X11 so it never allocates a scratch keycode.
+const XK_FN: u32 = 0x1008_11d0;
 
 /// Scroll units per wheel notch (the X server's scroll increment, as for hi-res wheels).
 const NOTCH: f64 = 120.0;
@@ -417,6 +419,9 @@ impl Injector {
                 }
             }
             InputEvent::Key { keysym, down } => {
+                if keysym == XK_FN {
+                    return;
+                }
                 if down {
                     if self.pressed.contains_key(&keysym) {
                         // Autorepeat: re-press without release is fine for X.
