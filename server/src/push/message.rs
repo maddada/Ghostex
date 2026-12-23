@@ -343,8 +343,7 @@ pub(crate) fn alert_message(
 }
 
 /// The title and body the phone shows, alike for Expo and for the text sealed for a phone on the
-/// push relay: without any name while `broadcast` is on (CDXC:ScreenshotMode 2026-12-16 on
-/// [`alert_message`]).
+/// push relay: without any name while `broadcast` is on (the reason is on [`alert_message`]).
 pub(crate) fn alert_text(
     event: &AlertEvent,
     kind: AlertKind,
@@ -361,8 +360,8 @@ pub(crate) fn alert_text(
     )
 }
 
-/// The alert's title for a phone's switches (CDXC:Notifications 2026-11-11 on [`alert_message`]):
-/// the agent's name, or the session's title with "Show session names" on, and the project unless
+/// The alert's title for a phone's switches (the reason is on [`alert_message`]): the
+/// agent's name, or the session's title with "Show session names" on, and the project unless
 /// "Hide project names" is on.
 fn alert_title_for(event: &AlertEvent, session_names: bool, hide_project_names: bool) -> String {
     let session_title = one_line(&event.session_title);

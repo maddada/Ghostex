@@ -277,8 +277,8 @@ const ENDPOINT_CAPABILITIES: [&str; 27] = [
     "pushSeparateNeedsYou",
     // `/api/registerPushToken` takes an APNs device token (`apnsToken`, `apnsEnvironment`) with
     // the phone's `pairingKey`, and this computer sends that phone's alerts through the push relay
-    // with their text sealed (CDXC:Notifications 2026-12-01 in push/registration.rs); an older
-    // daemon refuses the fields, so the phone sends them only here.
+    // with their text sealed (`read_push_target` in push/registration.rs); an older daemon refuses
+    // the fields, so the phone sends them only here.
     crate::push::PUSH_RELAY_ALERTS_CAPABILITY,
     // `/api/switchSessionCliToAcp` supports mid-reply queueing (`activity == "working"` guard) and
     // cancellation (`cancel: true`); gates the phone's one-time Native announcement sheet and remote
