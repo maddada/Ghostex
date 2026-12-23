@@ -38,7 +38,7 @@ Other agents
 - Quick help in your turn: built-in subagents.
 - Agents the user sees and talks to (e.g. Codex): `ghostex agents --help` (create, send, close; read: `ghostex read-session-chat <ref> --json`).
 - A bigger job across several agents: offer `ghostex coordinator promote` (this session becomes a coordinator, told when each thread finishes, no polling). Skip if already a coordinator or thread.
-- On a connected computer (`ghostex computers`): add `--computer <name>` to `ghostex sessions`, `agents create` and `coordinator start-thread`; its session refs work unchanged.
+- On a connected computer (`ghostex computers`): add `--computer <name>` to `ghostex sessions`, `agents create` and `coordinator start-thread`; session refs work unchanged. `auto` starts on a free one.
 
 Secrets
 - A password, API key or token: `ghostex secret request --label <what> --reason <why>`, never in chat.

@@ -280,7 +280,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "computers [--json]",
-            "List the computers this one is connected to; any agent can then start, message and read sessions there with --computer <name> (sessions, agents create/send/list, coordinator start-thread, read-session-chat, read-text and the other session verbs), or with a session ref from that computer",
+            "Which computers are free for new work (whether the user is using each one and since when, processor, memory, storage, graphics card, power, running sessions, by the rules in Settings > Coordinators > Where threads run) and which ones this one is connected to; any agent can then start, message and read sessions there with --computer <name> (sessions, agents create/send/list, coordinator start-thread, read-session-chat, read-text and the other session verbs), or with a session ref from that computer",
         ),
         format_help_command(
             "computers add <code> | remove <name> [--force] | access <name> on|off",

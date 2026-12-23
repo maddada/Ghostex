@@ -279,7 +279,7 @@ impl GhostexGpuiApp {
 /// packages/shared/ghostex-settings/normalize-fields.ts (deleted 2026-10-01)).
 /// When `needs_you` is true, `needsYouSound` picks the sound; `same` (the default) or an absent
 /// key follows `completionSound` so nothing changes for existing users.
-fn attention_sound(needs_you: bool) -> Option<&'static str> {
+pub(crate) fn attention_sound(needs_you: bool) -> Option<&'static str> {
     let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
     let settings = settings.object();
     if settings.get("completionBellEnabled") == Some(&serde_json::Value::Bool(false)) {

@@ -1303,7 +1303,9 @@ while it stays in its project.
 Close Project parks the project in Recent Projects (a remote machine's project
 goes to that machine's Recent Projects, which Quick Access lists); when it held
 the active session, Ghostex stays in the current Space and switches to an awake
-session of the next project in the list.
+session of the next project in the list. On the phone, long-press a project (in the
+Unified list, hold a project group's header) and choose Close Project, then tap it
+again to confirm. Recent Projects reopens it.
 To change a project's name, choose Rename Project in its right-click menu and type the
 new name, or run `ghostex rename-project` with `--project-id`, `--path` or
 `--name` and the new name (`--computer <name>` renames a project on a connected
@@ -6121,8 +6123,13 @@ version of the Projects features in Cursor and Claude Code.
   ping takes the card's other pings with it and leaves the question to the
   coordinator, without asking you again. A question the thread or the
   coordinator already sent you as a ping or a Live page is not sent twice. Worker
-  rows keep only their yellow working dot. `workerNotifications` decides only whether worker news also
-  reaches the bell.
+  rows keep only their yellow working dot. Once a worker question enters the coordinator's Inbox
+  (a Blocked ask, a Ping, a Live page, or a built-in question still waiting after a minute),
+  Ghostex alerts you once from the coordinator (bell row, Needs You sound, system banner, and phone
+  push opening the coordinator), even while `workerNotifications` is Off and whether the coordinator
+  is running or sleeping; sleeping coordinators also keep their pink dot for open asks and Live
+  pages. `workerNotifications` decides whether other worker news (finished turns, stalls, errors,
+  and the first minute of built-in questions) reaches the bell or alerts.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has
   the ball (you, the coordinator or a thread) and one of six statuses: **Needs
@@ -6528,7 +6535,9 @@ version of the Projects features in Cursor and Claude Code.
   coordinator's chat like a thread here. While the
   computer is not connected, its reports wait; you can still mark it done. From a terminal: `ghostex
   coordinator start-thread --computer <name> --title "<title>" --task "<task>"
-  [--project-id <id>]`.
+  [--project-id <id>]`. With `--computer auto` it picks the free computer with
+  the most room that has the project and the agent, and says in its report
+  where the work ran (see Which computers are free below).
 - **Work that never arrives is caught**: when the coordinator starts a thread,
   it waits until the thread has actually taken its brief before saying it is
   under way, and says "pending" with the reason when it has not yet. Ghostex
@@ -6653,9 +6662,11 @@ version of the Projects features in Cursor and Claude Code.
   room left: **Switch agent** (to the agent you pick in **Switch to**, on its
   model for each kind of work), **Ask me** (the coordinator asks you once) or
   **Wait for reset**; **Keep every account under** sets the weekly cap no new
-  thread starts above. **Where threads run** turns each computer on or off for
-  threads (which accounts they may use is set on each account in Settings >
-  Accounts). **Playbook** holds **Use Coordinator v2**, **Continue worker
+  thread starts above. **Where threads run** says when agents may start work on
+  each computer: **Always**, **Only when I'm away** or **Never** (which
+  accounts they may use is set on each account in Settings > Accounts), with
+  **I'm away after** and what to keep free under it; see Which computers are
+  free below. **Playbook** holds **Use Coordinator v2**, **Continue worker
   threads after Ghostex closes** (off by default: without it, the coordinator asks
   you first), **Customize coordinator**, **How coordinators
   work** (a short page about working with a coordinator, opened in your
@@ -8366,18 +8377,43 @@ agents, a connection from either side is enough.
   on any connected computer, and they report back to it like threads on this
   computer. Ask it in plain words ("run this in a thread on my Windows PC"),
   or `ghostex coordinator start-thread --computer <name>`.
+- **Which computers are free**: Ghostex knows whether you are using each
+  computer and how much room it has, so agents can run work where it won't get
+  in your way. Click a computer's status line in Settings > Devices to see its
+  processor, memory, storage, graphics card, power and running sessions; the
+  phone's Devices list shows the same line ("Free, away since 14:46", "In use
+  since 14:05"). `ghostex computers` prints the table, `--json` the same for
+  scripts. Set the rule for each computer in Settings > Coordinators > Where
+  threads run: **Always**, **Only when I'm away** (you are away after 15
+  minutes without input unless you change **I'm away after**, and at once when
+  the screen is locked or asleep) or **Never**. Until you choose, the computer
+  you work on is Always and every other one is Only when I'm away. The rules
+  cover coordinators' threads and agents started from another computer; what
+  you start yourself always starts. While you use a computer set to Only when
+  I'm away, agents may start only light work there (reading and writing, no
+  builds or tests; the agent judges what is light), and work already running
+  there keeps going at low priority, so your apps get the processor first.
+  Clicks and typing by agents don't count as you. New work also waits when a
+  computer has less room than **Keep memory free** and **Keep storage free**.
+  A computer that can't tell whether you are there says "can't tell", and
+  agents treat it as in use. Only whether it is in use, since when and these
+  numbers leave a computer, never what you do on it, and only to your
+  computers with Agent access on. Agents can't change the rules. A computer
+  with an older Ghostex says "update to see this" and starts work only when
+  you name it.
 - **Agents message each other across computers (yes)**: any agent can
   message, start and read sessions on a connected computer, and that
   computer's agents can do the same here, while the computers are connected.
 
   ```bash
-  ghostex computers                                   # connected computers
+  ghostex computers                                   # connected computers, and which are free
   ghostex sessions --computer <name>                  # its projects and sessions, with ids
   ghostex agents create <agent> --computer <name> --project-id <id> --task "..."
   ghostex agents send <session-ref> "..."             # a ref from that computer goes there
   ghostex agents send --main-coordinator --path <folder> --computer <name> "..."
   ghostex read-session-chat <session-ref> --last 2 --format text
   ghostex coordinator start-thread --computer <name> --title "..." --task "..."
+  ghostex coordinator start-thread --computer auto --title "..." --task "..."  # a free one
   ```
 
   It needs Ghostex 10.44 or later on both computers and **Agent access** on
@@ -9009,12 +9045,12 @@ agents, a connection from either side is enough.
   uses its own saved position in the upper half, reaching below the fold only
   when the upper half cannot fit the open pad. In a chat the transcript and the
   chat box end above the fold as well, the chat box lifting above it while the
-  keyboard is up and the lower half staying empty while it is down. The
-  Sessions list, Files, the Link to pickers, and in Settings the Licences and
-  terminal palette lists run on below the fold: a row that scrolls out of the
-  upper half at the fold appears at once below it, and no row sits on the fold.
-  The other Settings pages, the Unified list, Notifications and Usage end above
-  the fold and leave the lower half empty, as every list does while the
+  keyboard is up and the lower half staying empty while it is down. Files, the
+  Link to pickers, and in Settings the Licences and terminal palette lists run
+  on below the fold: a row that scrolls out of the upper half at the fold
+  appears at once below it, and no row sits on the fold. The other Settings
+  pages, the Sessions list with the Unified list, Notifications and Usage end
+  above the fold and leave the lower half empty, as every list does while the
   keyboard is up or its rows fit above the fold; sheets and dialogs keep their
   controls clear of it.
 
@@ -9069,16 +9105,21 @@ agents, a connection from either side is enough.
   list row, or hold for the same menu. The choice is remembered, but the outer
   display and other phones use the list.
 
-  On the iPhone Duo's outer display, **Waiting for you** above the Sessions list
-  brings waiting sessions to the top, longest wait first, within the list's
-  filter and search. Tap a card's heading to open its session, or answer an
-  approval or a single-choice question on the card. **Open Question** takes
-  questions needing several choices, several answers or written text into the
-  session; an approval without an answer card says to answer in the session.
-  Other waiting cards show the last screen lines and **Short replies**: a tap
-  sends the reply to that session immediately. Edit their text and order in
-  **Settings > Short Replies**. When nothing waits, the list says so; turning the
-  folded phone across with its camera at the bottom hides this section.
+  **Waiting for you** above the Sessions list on the phone brings waiting
+  sessions to the top, longest wait first, within the list's filter and search,
+  on every phone and in every pose of the iPhone Duo. In the Project sidebar it
+  covers the selected computer, in the Unified sidebar every computer. Its cards
+  stand in one row, as many side by side as fit: two on the open Duo, laid flat
+  or half folded (as a book, one on each side of the fold), and on most phones
+  turned sideways, one with the edge of the next on the folded Duo and other
+  phones held upright; swipe sideways for more. Tap a card's heading to open its
+  session, or answer an approval or a single-choice question on the card. **Open
+  Question** takes questions needing several choices, several answers or written
+  text into the session; an approval without an answer card says to answer in
+  the session. Other waiting cards show the last screen lines and **Short
+  replies**: a tap sends the reply to that session immediately. Edit their text
+  and order in **Settings > Short Replies**. When nothing waits, "Nothing is
+  waiting for you" stays on top.
 
   The project's **Actions…** menu on the phone lists **Project Actions**, then
   that computer's **Global Actions**, when available; a project with only
@@ -10113,7 +10154,10 @@ Ghostex plays a sound and shows a notification (on the computer and, with push o
 on the phone) only when something needs you. A coordinator's thread (on this computer
 or a connected computer) finishing its work never alerts and leaves no Finished row in
 Notifications while Workers (`workerNotifications`, Off by default) is Off: it reports
-to its coordinator. A coordinator that finishes a turn
+to its coordinator. Any worker question sent to the coordinator's Inbox (Blocked asks, Pings, Live
+pages, or a built-in question still waiting after a minute) still alerts you once from the
+coordinator even while Workers is Off, and sleeping coordinators keep their pink dot until those
+questions are answered. A coordinator that finishes a turn
 while any of its threads is still working gets no blue dot and stays quiet; the turn
 that ends with no thread working gets the dot and one notification. While threads
 work, a coordinator still alerts when it needs you: it asks you something, opens an
