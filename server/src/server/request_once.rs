@@ -42,7 +42,7 @@ const MAX_KEPT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone)]
-struct KeptAnswer {
+pub(super) struct KeptAnswer {
     status: StatusCode,
     headers: HeaderMap,
     body: Bytes,
@@ -167,7 +167,7 @@ async fn wait_for(
     }
 }
 
-async fn keep(response: Response<Body>) -> KeptAnswer {
+pub(super) async fn keep(response: Response<Body>) -> KeptAnswer {
     let (parts, body) = response.into_parts();
     match to_bytes(body, MAX_BODY_BYTES).await {
         Ok(body) => KeptAnswer {
@@ -185,7 +185,7 @@ async fn keep(response: Response<Body>) -> KeptAnswer {
     }
 }
 
-fn rebuild(answer: &KeptAnswer) -> Response<Body> {
+pub(super) fn rebuild(answer: &KeptAnswer) -> Response<Body> {
     let mut response = Response::new(Body::from(answer.body.clone()));
     *response.status_mut() = answer.status;
     *response.headers_mut() = answer.headers.clone();

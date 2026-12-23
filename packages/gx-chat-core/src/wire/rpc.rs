@@ -46,6 +46,9 @@ pub enum ChatRpcMethod {
     SendSessionChatMessage,
     InterruptSessionChat,
     AnswerSessionChatPrompt,
+    /// Keeps a copy of an answer waiting out its Undo in Catch up, or drops it
+    /// (`extras/inbox_catch_up/held.rs`, server/src/server/held_answers.rs).
+    HoldSessionChatAnswer,
     RewindSessionChat,
     SelectSessionChatModel,
     QueueSessionChatPrompt,
@@ -175,6 +178,7 @@ impl ChatRpcMethod {
             Self::SendSessionChatMessage => "sendSessionChatMessage",
             Self::InterruptSessionChat => "interruptSessionChat",
             Self::AnswerSessionChatPrompt => "answerSessionChatPrompt",
+            Self::HoldSessionChatAnswer => "holdSessionChatAnswer",
             Self::RewindSessionChat => "rewindSessionChat",
             Self::SelectSessionChatModel => "selectSessionChatModel",
             Self::QueueSessionChatPrompt => "queueSessionChatPrompt",
@@ -255,6 +259,7 @@ impl ChatRpcMethod {
             "sendSessionChatMessage" => Self::SendSessionChatMessage,
             "interruptSessionChat" => Self::InterruptSessionChat,
             "answerSessionChatPrompt" => Self::AnswerSessionChatPrompt,
+            "holdSessionChatAnswer" => Self::HoldSessionChatAnswer,
             "rewindSessionChat" => Self::RewindSessionChat,
             "selectSessionChatModel" => Self::SelectSessionChatModel,
             "queueSessionChatPrompt" => Self::QueueSessionChatPrompt,

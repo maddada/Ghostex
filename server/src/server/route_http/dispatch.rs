@@ -813,6 +813,16 @@ async fn route_http_unboxed(
         );
     }
 
+    // An answer that waited out its Undo (held_answers.rs), and the endpoint that keeps its copy.
+    if let Some(response) =
+        super::super::held_answers::claim(&parts.headers, &endpoint.path, &mut body_json).await
+    {
+        return response;
+    }
+    if endpoint.path == super::super::held_answers::HOLD_ANSWER_ENDPOINT {
+        return super::super::held_answers::handle(&state, &parts.headers, request_id, &body_json);
+    }
+
     // The Collab component's own calls carry the host token gxserver gave it at start, which only
     // this handler checks (server/src/collab_shim/http.rs).
     if endpoint.path == ghostex_gx_protocol::collab_component::COLLAB_HOST_ENDPOINT {

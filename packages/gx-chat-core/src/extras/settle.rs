@@ -30,11 +30,26 @@ use crate::wire::RpcOutcome;
 /// same inputs always produce the same ids and a late answer to a retired read cannot reach
 /// another family.
 pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
+    // Catch up's held answers allocate ids of their own, so they go before the ones below.
+    let mut effects = match event {
+        Event::Tick
+            if state
+                .core
+                .timer_fired(crate::extras::inbox_catch_up::held::TIMER) =>
+        {
+            crate::extras::inbox_catch_up::held::flush(state, context)
+        }
+        Event::RpcSettled {
+            request_id,
+            outcome,
+        } => crate::extras::inbox_catch_up::held::settle(state, *request_id, outcome.as_ref()),
+        _ => Vec::new(),
+    };
     let mut allocated = state.core.next_request_id;
-    let effects = settle_with_ids(state, event, context, || {
+    effects.extend(settle_with_ids(state, event, context, || {
         allocated += 1;
         allocated
-    });
+    }));
     state.core.next_request_id = allocated;
     effects
 }

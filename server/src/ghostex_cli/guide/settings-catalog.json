@@ -18341,6 +18341,14 @@
       "noTerminalBinding": true
     },
     {
+      "id": "openCatchUp",
+      "title": "Open Catch up",
+      "description": "Go through everything waiting in the focused chat's Session Inbox, one at a time.",
+      "defaultKey": "ctrl+alt+u",
+      "windowsLinuxDefaultKey": "cmd+alt+shift+u",
+      "noTerminalBinding": true
+    },
+    {
       "id": "catchUpLater",
       "title": "Catch up: Later",
       "description": "While Catch up is open, keep the current item in your Inbox for later and go on.",
@@ -18378,8 +18386,36 @@
     {
       "id": "catchUpUndo",
       "title": "Catch up: Undo",
-      "description": "While Catch up is open, undo the last Read or Later.",
+      "description": "While Catch up is open, undo the last step.",
       "defaultKey": "z",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpAnswer1",
+      "title": "Catch up: Answer 1",
+      "description": "While Catch up is open, give the first answer of the current item.",
+      "defaultKey": "1",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpAnswer2",
+      "title": "Catch up: Answer 2",
+      "description": "While Catch up is open, give the second answer of the current item.",
+      "defaultKey": "2",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpAnswer3",
+      "title": "Catch up: Answer 3",
+      "description": "While Catch up is open, give the third answer of the current item.",
+      "defaultKey": "3",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpAnswer4",
+      "title": "Catch up: Answer 4",
+      "description": "While Catch up is open, give the fourth answer of the current item.",
+      "defaultKey": "4",
       "noTerminalBinding": true
     },
     {

@@ -787,6 +787,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:SessionChat 2026-12-03 WHY: remote-allowed like readSessionChatFiles: the `#` list reads the pull requests of the project on the machine that runs the session, with that machine's `gh` (session_chat_pull_requests.rs). It carries only ids.
         | "/api/readSessionChatPullRequests"
         | "/api/sendSessionChatMessage"
+        // CDXC:Coordinators 2026-12-23 WHY: remote-allowed like sendSessionChatMessage: an answer waiting out its Undo is kept on the machine that runs the session, and goes through that machine's own gate when it is sent (server/held_answers.rs).
+        | "/api/holdSessionChatAnswer"
         // CDXC:SessionChat 2026-11-20 WHY: remote-allowed like sendSessionChatMessage, whose `--with-next` holds the messages it lists and withdraws on the machine that runs the session (session_chat_send/with_next.rs). It carries ids and the held text.
         | "/api/heldWithNext"
         // CDXC:SessionChat 2026-11-13 WHY: remote-allowed like sendSessionChatMessage: answers brought back from an exported page are a message to a session on the machine that runs it (visual_pages/import.rs).
