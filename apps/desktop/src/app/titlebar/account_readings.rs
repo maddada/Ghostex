@@ -30,16 +30,23 @@ fn read_at(copy: &Value) -> i64 {
     }
 }
 
-// CDXC:AgentProviders 2026-12-20 DECISION: Q2054 automatic readings, Claude Swap
-// first. A synced name without a local login must not mask another computer's
-// limits. Only the reading follows the source. Sign-in, resets and history stay put.
+// CDXC:AgentProviders 2026-12-23 DECISION: Q2054 automatic readings, for Claude and,
+// since the calmer tiles (Q2389 A), Codex too: a Codex account with no login here showed
+// an empty tile while another computer had its limits. A synced name without a local login
+// must not mask another computer's limits. Only the reading follows the source. Sign-in,
+// resets and history stay put. Supersedes the Claude-only rule of 2026-12-20.
 pub(super) fn meter_reading<'a>(shown: &'a Value, copies: &[&'a Value]) -> &'a Value {
-    if copies.len() < 2 || shown["provider"] != "claude" || shown["hub"] == true {
+    if copies.len() < 2 || !borrows_readings(shown) {
         return shown;
     }
     newest_reading(copies)
         .filter(|row| readable(row))
         .unwrap_or(shown)
+}
+
+/// Whether an account's limits may come from another computer's copy of it.
+pub(super) fn borrows_readings(account: &Value) -> bool {
+    matches!(account["provider"].as_str(), Some("claude" | "codex")) && account["hub"] != true
 }
 
 /// CDXC:AgentProviders 2026-12-10 DECISION:

@@ -134,6 +134,7 @@ fn check_low_space(state: &AppState) {
         worker: false,
         open_session_id: None,
         url: Some(STORAGE_LINK.to_string()),
+        screen_target: None,
     });
 }
 

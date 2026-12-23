@@ -162,12 +162,73 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/stats", get(stats))
         .route("/displays", get(get_displays).post(switch_display_http))
+        .route("/windows", get(get_windows).post(switch_window_http))
+        .route("/snapshot", get(get_snapshot_http))
         .route("/input", axum::routing::post(post_input))
+        .route("/audio-input", get(get_audio_input).post(post_audio_input))
         .route("/ws", get(ws_handler))
         .with_state(state)
         .merge(file_routes)
         .merge(record_routes)
         .merge(wait_routes)
+}
+
+/// The computer's default input and its inputs, as `ghostex-screen --ghostex-input=get` prints them.
+///
+/// CDXC:RemoteScreen 2026-12-22 WHY: the input switches on every press and goes back after the last word, so it must take milliseconds: gxserver asks this running helper (`GET` / `POST /audio-input`) instead of starting a new `--ghostex-input=` process each time (~250 ms). The one-shot stays for when no helper runs (gxserver start, a helper that died).
+async fn get_audio_input() -> Response {
+    let body = tokio::task::spawn_blocking(audio_inputs_json)
+        .await
+        .unwrap_or_else(|_| "{\"default\":null,\"inputs\":[]}".to_string());
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+/// `{"set":"<uid>"}` makes that input the computer's default: `{"ok":true}` or
+/// `{"ok":false,"error":"…"}`, as `--ghostex-input=set:<uid>` prints it.
+///
+/// Only the embedding program calls it (Ghostex's proxy keeps every viewer away from it), so
+/// `--read-only`, which is about viewers, does not apply: a helper started for a watching viewer
+/// must still let the program give the user's own microphone back.
+async fn post_audio_input(axum::Json(payload): axum::Json<serde_json::Value>) -> Response {
+    let Some(uid) = payload
+        .get("set")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+    else {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            [(header::CONTENT_TYPE, "application/json")],
+            "{\"ok\":false,\"error\":\"missing set\"}",
+        )
+            .into_response();
+    };
+    let body = tokio::task::spawn_blocking(move || set_audio_input_json(&uid))
+        .await
+        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"helper task failed\"}".to_string());
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+fn audio_inputs_json() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        crate::mac_inputs_json()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "{\"default\":null,\"inputs\":[]}".to_string()
+    }
+}
+
+fn set_audio_input_json(uid: &str) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        crate::set_mac_default_input_json(uid)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = uid;
+        "{\"ok\":false,\"error\":\"unsupported\"}".to_string()
+    }
 }
 
 async fn get_displays(State(s): State<AppState>) -> Response {
@@ -198,6 +259,20 @@ async fn switch_display_http(
         return (axum::http::StatusCode::BAD_REQUEST, "missing display id").into_response();
     };
     #[cfg(target_os = "macos")]
+    if crate::mac::window_scope_locked() {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::json!({
+                "ok": false,
+                "error": "scopeUpgradeRequired",
+                "message": "display switch requires explicit scope upgrade",
+            })
+            .to_string(),
+        )
+            .into_response();
+    }
+    #[cfg(target_os = "macos")]
     let res = crate::mac::request_display(&s.hub, id, u64::MAX);
     #[cfg(target_os = "linux")]
     let res = crate::linux::request_display(&s.hub, id, u64::MAX);
@@ -216,6 +291,328 @@ async fn switch_display_http(
             serde_json::json!({ "ok": false, "error": e }).to_string(),
         )
             .into_response(),
+    }
+}
+
+async fn get_windows() -> Response {
+    #[cfg(target_os = "macos")]
+    {
+        let res = tokio::task::spawn_blocking(crate::mac::windows::list_windows_for_viewer).await;
+        return match res {
+            Ok(Ok(windows)) => {
+                let source = crate::mac::capture_source_info();
+                let selected_window_id = match crate::mac::capture_target() {
+                    crate::mac::CaptureTarget::Window(id) => Some(id),
+                    crate::mac::CaptureTarget::Display(_) => None,
+                };
+                (
+                    [
+                        (header::CONTENT_TYPE, "application/json"),
+                        (header::CACHE_CONTROL, "no-store"),
+                    ],
+                    serde_json::json!({
+                        "windows": windows,
+                        "selectedWindowId": selected_window_id,
+                        "source": source,
+                        "windowCaptureSupported": true,
+                        "scopeLocked": crate::mac::window_scope_locked(),
+                    })
+                    .to_string(),
+                )
+                    .into_response()
+            }
+            Ok(Err(err)) => {
+                let status = match err {
+                    crate::mac::windows::WindowLookupError::PermissionDenied(_) => {
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE
+                    }
+                    _ => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                };
+                (
+                    status,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    serde_json::json!({
+                        "error": err.code(),
+                        "message": err.message(),
+                    })
+                    .to_string(),
+                )
+                    .into_response()
+            }
+            Err(err) => (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                [(header::CONTENT_TYPE, "application/json")],
+                serde_json::json!({ "error": "failed", "message": err.to_string() }).to_string(),
+            )
+                .into_response(),
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            serde_json::json!({
+                "windows": [],
+                "selectedWindowId": serde_json::Value::Null,
+                "windowCaptureSupported": false,
+                "scopeLocked": false,
+            })
+            .to_string(),
+        )
+            .into_response()
+    }
+}
+
+async fn switch_window_http(
+    State(s): State<AppState>,
+    axum::Json(payload): axum::Json<serde_json::Value>,
+) -> Response {
+    if s.read_only {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::json!({
+                "ok": false,
+                "error": "readOnly",
+                "message": "view-only session cannot switch windows",
+            })
+            .to_string(),
+        )
+            .into_response();
+    }
+    let Some(id) = payload
+        .get("id")
+        .or_else(|| payload.get("windowId"))
+        .and_then(|v| v.as_u64())
+        .map(|v| v as u32)
+    else {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::json!({ "ok": false, "error": "badRequest", "message": "missing window id" })
+                .to_string(),
+        )
+            .into_response();
+    };
+    #[cfg(target_os = "macos")]
+    {
+        // Listing the windows can take macOS seconds.
+        let res =
+            tokio::task::spawn_blocking(move || crate::mac::request_window(&s.hub, id, u64::MAX))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+        return match res {
+            Ok(switched) => (
+                [(header::CONTENT_TYPE, "application/json")],
+                serde_json::json!({ "ok": true, "switched": switched, "id": id }).to_string(),
+            )
+                .into_response(),
+            Err(e) => {
+                let (status, code) = if e.contains("protected") {
+                    (axum::http::StatusCode::FORBIDDEN, "windowProtected")
+                } else if e.contains("locked") {
+                    (axum::http::StatusCode::FORBIDDEN, "scopeLocked")
+                } else if e.contains("closed") {
+                    (axum::http::StatusCode::NOT_FOUND, "windowClosed")
+                } else {
+                    (axum::http::StatusCode::BAD_REQUEST, "windowSwitchFailed")
+                };
+                (
+                    status,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    serde_json::json!({ "ok": false, "error": code, "message": e }).to_string(),
+                )
+                    .into_response()
+            }
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = id;
+        (
+            axum::http::StatusCode::NOT_IMPLEMENTED,
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::json!({
+                "ok": false,
+                "error": "unsupported",
+                "message": "single-window capture is not available on this platform yet",
+            })
+            .to_string(),
+        )
+            .into_response()
+    }
+}
+
+async fn get_snapshot_http(
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    #[cfg(target_os = "macos")]
+    {
+        let window_id = match query.get("window") {
+            Some(raw) => match raw.trim().parse::<u32>() {
+                Ok(id) => Some(id),
+                Err(_) => {
+                    return (
+                        axum::http::StatusCode::BAD_REQUEST,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        serde_json::json!({ "error": "badRequest", "message": "invalid window id" })
+                            .to_string(),
+                    )
+                        .into_response();
+                }
+            },
+            None => None,
+        };
+        let display_id = match query.get("display") {
+            Some(raw) => match raw.trim().parse::<u32>() {
+                Ok(id) => Some(id),
+                Err(_) => {
+                    return (
+                        axum::http::StatusCode::BAD_REQUEST,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        serde_json::json!({ "error": "badRequest", "message": "invalid display id" })
+                            .to_string(),
+                    )
+                        .into_response();
+                }
+            },
+            None => None,
+        };
+        let max_pixels = query
+            .get("maxPixels")
+            .and_then(|raw| raw.trim().parse::<u64>().ok());
+
+        // Enforce single-window scope lock so a window-scoped ticket cannot snapshot another
+        // window or any display through the proxy.
+        if let Some(locked_wid) = crate::mac::locked_window_id() {
+            if display_id.is_some() || window_id.is_some_and(|w| w != locked_wid) {
+                return (
+                    axum::http::StatusCode::FORBIDDEN,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    serde_json::json!({
+                        "error": "scopeLocked",
+                        "message": "snapshot outside locked window scope is forbidden",
+                    })
+                    .to_string(),
+                )
+                    .into_response();
+            }
+        }
+
+        let target_window = window_id.or_else(|| match crate::mac::capture_target() {
+            crate::mac::CaptureTarget::Window(id) if display_id.is_none() => Some(id),
+            _ => None,
+        });
+        let target_display = display_id.or_else(|| match crate::mac::capture_target() {
+            crate::mac::CaptureTarget::Display(id) if target_window.is_none() => Some(id),
+            _ => None,
+        });
+
+        let result = tokio::task::spawn_blocking(move || {
+            if let Some(wid) = target_window {
+                crate::mac::windows::capture_window_snapshot(wid, max_pixels)
+            } else {
+                crate::mac::windows::capture_display_snapshot(target_display, max_pixels)
+            }
+        })
+        .await;
+
+        return match result {
+            Ok(Ok(shot)) => {
+                let mut res = (
+                    [
+                        (header::CONTENT_TYPE, "image/png"),
+                        (header::CACHE_CONTROL, "no-store"),
+                    ],
+                    shot.png,
+                )
+                    .into_response();
+                let headers = res.headers_mut();
+                headers.insert("x-voxl-width", header::HeaderValue::from(shot.width));
+                headers.insert("x-voxl-height", header::HeaderValue::from(shot.height));
+                headers.insert(
+                    "x-voxl-captured-at-ms",
+                    header::HeaderValue::from(shot.captured_at_ms),
+                );
+                headers.insert("x-voxl-scope", header::HeaderValue::from_static(shot.scope));
+                headers.insert(
+                    "x-voxl-display-id",
+                    header::HeaderValue::from(shot.display_id),
+                );
+                if let Ok(bounds_val) = header::HeaderValue::from_str(&format!(
+                    "{},{},{},{}",
+                    shot.display_bounds.x,
+                    shot.display_bounds.y,
+                    shot.display_bounds.width,
+                    shot.display_bounds.height
+                )) {
+                    headers.insert("x-voxl-display-bounds", bounds_val);
+                }
+                if let Some(win) = &shot.window {
+                    headers.insert("x-voxl-window-id", header::HeaderValue::from(win.id));
+                    if let Ok(json_bytes) = serde_json::to_vec(win) {
+                        use base64::Engine as _;
+                        let encoded = base64::engine::general_purpose::STANDARD.encode(json_bytes);
+                        if let Ok(val) = header::HeaderValue::from_str(&encoded) {
+                            headers.insert("x-voxl-window-b64", val);
+                        }
+                    }
+                }
+                res
+            }
+            Ok(Err(err)) => {
+                let status = match err {
+                    crate::mac::windows::WindowLookupError::Closed(_) => {
+                        axum::http::StatusCode::NOT_FOUND
+                    }
+                    crate::mac::windows::WindowLookupError::Protected(_) => {
+                        axum::http::StatusCode::FORBIDDEN
+                    }
+                    crate::mac::windows::WindowLookupError::PermissionDenied(_) => {
+                        axum::http::StatusCode::SERVICE_UNAVAILABLE
+                    }
+                    crate::mac::windows::WindowLookupError::Failed(_) => {
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+                    }
+                };
+                (
+                    status,
+                    [
+                        (header::CONTENT_TYPE, "application/json"),
+                        (header::CACHE_CONTROL, "no-store"),
+                    ],
+                    serde_json::json!({
+                        "error": err.code(),
+                        "message": err.message(),
+                    })
+                    .to_string(),
+                )
+                    .into_response()
+            }
+            Err(err) => (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                [(header::CONTENT_TYPE, "application/json")],
+                serde_json::json!({ "error": "failed", "message": err.to_string() }).to_string(),
+            )
+                .into_response(),
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = query;
+        (
+            axum::http::StatusCode::NOT_IMPLEMENTED,
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::json!({
+                "error": "unsupported",
+                "message": "direct window snapshot is not available on this platform yet",
+            })
+            .to_string(),
+        )
+            .into_response()
     }
 }
 
@@ -238,6 +635,122 @@ async fn post_input(
             .into_response();
     };
     let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    #[cfg(target_os = "macos")]
+    let single_window_geom = (*crate::mac::GEOMETRY.lock()).filter(|g| g.window.is_some());
+    #[cfg(target_os = "macos")]
+    if let Some(geom) = single_window_geom {
+        let wid = geom.window.unwrap();
+        let preflight = match action {
+            "move" => {
+                let Some(x) = payload.get("x").and_then(|v| v.as_i64()).map(|v| v as i32) else {
+                    return (axum::http::StatusCode::BAD_REQUEST, "missing x").into_response();
+                };
+                let Some(y) = payload.get("y").and_then(|v| v.as_i64()).map(|v| v as i32) else {
+                    return (axum::http::StatusCode::BAD_REQUEST, "missing y").into_response();
+                };
+                tokio::task::spawn_blocking(move || {
+                    crate::mac::windows::preflight_window_pointer(geom, x, y, false, false)
+                        .map(|_| ())
+                })
+                .await
+            }
+            "click" | "doubleClick" => {
+                let Some(x) = payload.get("x").and_then(|v| v.as_i64()).map(|v| v as i32) else {
+                    return (axum::http::StatusCode::BAD_REQUEST, "missing x").into_response();
+                };
+                let Some(y) = payload.get("y").and_then(|v| v.as_i64()).map(|v| v as i32) else {
+                    return (axum::http::StatusCode::BAD_REQUEST, "missing y").into_response();
+                };
+                tokio::task::spawn_blocking(move || {
+                    crate::mac::windows::preflight_window_pointer(geom, x, y, true, false)
+                        .map(|_| ())
+                })
+                .await
+            }
+            "scroll" => {
+                let x = payload
+                    .get("x")
+                    .and_then(|v| v.as_i64())
+                    .map(|v| v as i32)
+                    .unwrap_or((geom.width / 2) as i32);
+                let y = payload
+                    .get("y")
+                    .and_then(|v| v.as_i64())
+                    .map(|v| v as i32)
+                    .unwrap_or(40);
+                tokio::task::spawn_blocking(move || {
+                    crate::mac::windows::preflight_window_pointer(geom, x, y, true, false)
+                        .map(|_| ())
+                })
+                .await
+            }
+            "type" => {
+                tokio::task::spawn_blocking(move || {
+                    crate::mac::windows::preflight_window_keyboard(geom, true)
+                })
+                .await
+            }
+            "key" => {
+                let blocked = payload.get("key").and_then(|v| v.as_str()).and_then(|key| {
+                    let parts: Vec<&str> = key
+                        .split('+')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    let mut mod_flags = 0u64;
+                    let mut main_ks = None;
+                    for (i, part) in parts.iter().enumerate() {
+                        if i + 1 < parts.len() {
+                            if let Some(m) = named_key_to_keysym(part) {
+                                mod_flags |= crate::mac::input::modifier_flag_for_keysym(m);
+                            }
+                        } else {
+                            main_ks = named_key_to_keysym(part);
+                        }
+                    }
+                    main_ks.and_then(|ks| {
+                        crate::mac::input::is_blocked_single_window_shortcut(ks, mod_flags)
+                    })
+                });
+                if let Some(detail) = blocked {
+                    Ok(Err(crate::mac::windows::InputRefusal::simple(
+                        "systemShortcutBlocked",
+                        detail,
+                    )))
+                } else {
+                    tokio::task::spawn_blocking(move || {
+                        crate::mac::windows::preflight_window_keyboard(geom, true)
+                    })
+                    .await
+                }
+            }
+            _ => Ok(Ok(())),
+        };
+        if let Ok(Err(refusal)) = preflight {
+            let _ = tx.send(InputEvent::ReleaseAll);
+            crate::mac::set_input_refusal(Some(refusal.to_json()));
+            crate::notify_input_refused(wid, &refusal);
+            let status = match refusal.reason {
+                "protected" | "needsAccessibility" => axum::http::StatusCode::FORBIDDEN,
+                "closed" => axum::http::StatusCode::NOT_FOUND,
+                _ => axum::http::StatusCode::CONFLICT,
+            };
+            let mut body = serde_json::json!({
+                "ok": false,
+                "error": refusal.reason,
+                "message": refusal.detail,
+            });
+            if let Some(by) = refusal.covered_by {
+                body["coveredBy"] = serde_json::json!(by);
+            }
+            return (
+                status,
+                [(header::CONTENT_TYPE, "application/json")],
+                body.to_string(),
+            )
+                .into_response();
+        }
+    }
     match action {
         "move" => {
             let Some(x) = payload.get("x").and_then(|v| v.as_i64()).map(|v| v as i32) else {
@@ -425,12 +938,14 @@ async fn stats(State(s): State<AppState>) -> Response {
         .lock()
         .iter()
         .map(|c| {
+            let now = Instant::now();
             let (n, age) = c.backlog();
             serde_json::json!({"id": c.id, "video": c.video.load(Ordering::Relaxed), "audio": c.audio.load(Ordering::Relaxed), "inflight": n, "oldest_ms": age,
-                "min_rtt_ms": c.min_rtt_ms.load(Ordering::Relaxed), "queue_ms": c.delay.lock().queue_ms as u64, "delivered_kbps": (c.delivered.lock().rate_bps / 1000.0) as u64,
+                "min_rtt_ms": c.min_rtt_ms.load(Ordering::Relaxed), "recent_rtt_ms": c.current_rtt_ms(), "queue_ms": c.effective_queue_ms(now) as u64, "net_queue_ms": c.effective_net_queue_ms(now) as u64, "weak_link": c.is_weak_link(), "delivered_kbps": (c.delivered.lock().rate_bps / 1000.0) as u64, "supports_hevc": c.supports_hevc.load(Ordering::Relaxed),
                 "direct": c.direct_on.load(Ordering::Relaxed), "loss_permille": c.loss_permille.load(Ordering::Relaxed)})
         })
         .collect();
+    let vinfo = crate::video::telemetry_snapshot();
     let body = serde_json::json!({
         "captured": st.captured.load(Ordering::Relaxed),
         "encoded": st.encoded.load(Ordering::Relaxed),
@@ -446,6 +961,13 @@ async fn stats(State(s): State<AppState>) -> Response {
         "damage_events": crate::capture::DAMAGE_EVENTS.load(Ordering::Relaxed),
         "damage_wait_us_total": st.damage_wait_us.load(Ordering::Relaxed),
         "send_lat_us_total": st.send_lat_us.load(Ordering::Relaxed),
+        "encoder": vinfo.encoder,
+        "codec": vinfo.codec,
+        "hardware_encoder": vinfo.hardware,
+        "zero_copy_frames": vinfo.zero_copy_frames,
+        "codec_switches": vinfo.codec_switches,
+        "weak_link": vinfo.weak_link,
+        "mic": crate::mic::snapshot_json(),
         "clients": clients,
     });
     (
@@ -474,6 +996,8 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
         }
         s.hub.add_client(tx)
     };
+    // Dropped when this function returns, after `remove_client`, whatever ended the socket.
+    let _presence = crate::presence::ViewerPresence::enter();
     log::info!("client {} connected", client.id);
     s.hub.send_hello(&client);
     if let Some(c) = s.hub.cursor.lock().clone() {
@@ -546,8 +1070,14 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
         let epoch = s.epoch;
         tokio::spawn(async move {
             let mut iv = tokio::time::interval(Duration::from_millis(500));
+            let mut ticks = 0u32;
             loop {
                 iv.tick().await;
+                ticks = ticks.wrapping_add(1);
+                // A viewer that answers nothing is asked every 5 s, so little queues up for it.
+                if c.stalled.load(Ordering::Relaxed) && ticks % 10 != 0 {
+                    continue;
+                }
                 let t = epoch.elapsed().as_micros() as u64;
                 c.send(Out::Text(format!("{{\"t\":\"ping\",\"s\":{t}}}")));
             }
@@ -555,6 +1085,9 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
     };
     let mut rtts: std::collections::VecDeque<u32> = Default::default();
     while let Some(Ok(msg)) = stream.next().await {
+        if client.heard() {
+            s.hub.wake();
+        }
         match msg {
             Message::Text(t) => handle_text(&s, &client, t.as_str(), &mut rtts),
             // Every binary message from a viewer acts on the desktop (clipboard images,
@@ -570,13 +1103,15 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
             }
             // 0x12: microphone Opus packet, 0x13: microphone PCM (s16le mono 48 kHz).
             Message::Binary(b) if matches!(b.first(), Some(0x12 | 0x13)) && b.len() > 1 => {
-                if let Some(tx) = &s.mic {
-                    let data = b.slice(1..);
-                    let _ = tx.send(if b[0] == 0x12 {
-                        crate::mic::MicMsg::Opus(client.id, data)
-                    } else {
-                        crate::mic::MicMsg::Pcm(client.id, data)
-                    });
+                if crate::mic::allowed() {
+                    if let Some(tx) = &s.mic {
+                        let data = b.slice(1..);
+                        let _ = tx.send(if b[0] == 0x12 {
+                            crate::mic::MicMsg::Opus(client.id, data)
+                        } else {
+                            crate::mic::MicMsg::Pcm(client.id, data)
+                        });
+                    }
                 }
             }
             Message::Close(_) => break,
@@ -588,7 +1123,7 @@ async fn handle_socket(socket: WebSocket, s: AppState) {
     writer.abort();
     send_input(&s.hub, &client, InputEvent::ReleaseAll);
     if let Some(tx) = &s.mic {
-        let _ = tx.send(crate::mic::MicMsg::Stop(client.id));
+        let _ = tx.send(crate::mic::MicMsg::Gone(client.id));
     }
     s.hub.remove_client(client.id);
     log::info!("client {} disconnected", client.id);
@@ -615,10 +1150,11 @@ fn send_input(hub: &Hub, client: &Client, event: InputEvent) {
     }
 }
 
-/// Commands a --read-only viewer may send: acks, video and audio on/off, keyframe
-/// requests, ping replies and the direct route's setup. Everything else acts on the desktop (input, clipboard,
-/// microphone, resizing) and is dropped. The web client keeps the same list.
-const READ_ONLY_COMMANDS: &[&str] = &["a", "v", "au", "kf", "po", "do", "dc", "dx"];
+/// Commands a --read-only viewer may send: acks, video and audio on/off, codec capability
+/// negotiation, slow-decoder capture pixel cap, keyframe requests, ping replies and the direct
+/// route's setup. Everything else acts on the desktop (input, clipboard, microphone, resizing) and
+/// is dropped. The web client keeps the same list.
+const READ_ONLY_COMMANDS: &[&str] = &["a", "v", "au", "kf", "po", "co", "px", "do", "dc", "dx"];
 
 fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collections::VecDeque<u32>) {
     let (cmd, rest) = t.split_once(',').unwrap_or((t, ""));
@@ -651,9 +1187,30 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        "win" => {
+            if let Ok(id) = rest.trim().parse::<u32>() {
+                // Listing the windows can take macOS seconds, and this thread also serves the
+                // picture, input and pings of every viewer.
+                let (hub, c) = (s.hub.clone(), c.clone());
+                std::thread::spawn(move || match crate::mac::request_window(&hub, id, c.id) {
+                    Ok(true) => {}
+                    result => {
+                        if let Err(e) = result {
+                            log::warn!("window switch: {e}");
+                        }
+                        c.needs_keyframe.store(true, Ordering::Relaxed);
+                        hub.send_hello(&c);
+                        hub.wake();
+                    }
+                });
+            }
+        }
+        // a,<frame>[,<ms its decoder took>[,<ms it waited for repairs>]]
         "a" => {
             if let Some(id) = num::<u32>(&mut it) {
-                c.on_ack(id, 0);
+                let decode_ms = num::<f64>(&mut it);
+                c.on_ack(id, decode_ms, num(&mut it).unwrap_or(0.0));
                 s.hub.wake();
             }
         }
@@ -696,10 +1253,11 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
             let on = rest == "1";
             c.video.store(on, Ordering::Relaxed);
             if on {
-                c.inflight.lock().clear();
+                c.clear_inflight();
                 c.started.store(false, Ordering::Relaxed);
                 c.needs_keyframe.store(true, Ordering::Relaxed);
             }
+            s.hub.sync_client_max_pixels();
             s.hub.wake();
         }
         // au,1: Opus; au,2: PCM, for a browser without an Opus decoder; au,0: no sound.
@@ -717,13 +1275,41 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
                 Ordering::Relaxed,
             );
         }
+        // mi,1[,live|ptt[,preroll_ms]] | mi,0[,ptt]: viewer microphone control (gated by host
+        // `mic::allowed`). `preroll_ms`: how much of the first audio was captured before the press.
         "mi" => {
             if let Some(tx) = &s.mic {
-                let _ = tx.send(if rest == "1" {
-                    crate::mic::MicMsg::Start(c.id)
+                let state = it.next().map(str::trim).unwrap_or("");
+                let mode_arg = it.next().and_then(crate::mic::MicMode::parse);
+                let preroll_ms = it
+                    .next()
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .unwrap_or(0)
+                    .min(1000);
+                if state == "1" {
+                    if crate::mic::allowed() {
+                        let _ = tx.send(crate::mic::MicMsg::Start {
+                            client_id: c.id,
+                            mode: mode_arg.unwrap_or(crate::mic::MicMode::Live),
+                            preroll_ms,
+                        });
+                    } else {
+                        c.send(Out::Text("{\"t\":\"mic\",\"on\":false}".into()));
+                    }
+                } else if mode_arg == Some(crate::mic::MicMode::Ptt) {
+                    let _ = tx.send(crate::mic::MicMsg::PttRelease(c.id));
                 } else {
-                    crate::mic::MicMsg::Stop(c.id)
-                });
+                    let _ = tx.send(crate::mic::MicMsg::Stop(c.id));
+                }
+            }
+        }
+        // ma,1 | ma,0: the viewer opened or left its microphone panel. While armed the virtual
+        // microphone's output keeps running (a press plays at once) and the viewer is told the
+        // level the computer receives and who records from it. Nothing is sent by this alone.
+        "ma" => {
+            if let Some(tx) = &s.mic {
+                let on = it.next().map(str::trim) == Some("1");
+                let _ = tx.send(crate::mic::MicMsg::Arm(c.id, on && crate::mic::allowed()));
             }
         }
         // sz,w,h: the desktop size this client's window wants (dynamic resolution).
@@ -754,19 +1340,42 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
             c.needs_keyframe.store(true, Ordering::Relaxed);
             s.hub.wake();
         }
+        // co,hevc,h264 | co,h264: viewer announces supported hardware decode codecs.
+        "co" => {
+            let hevc = rest
+                .split(',')
+                .any(|token| matches!(token.trim().to_ascii_lowercase().as_str(), "hevc" | "h265"));
+            let prev = c.supports_hevc.swap(hevc, Ordering::Relaxed);
+            if prev != hevc {
+                log::info!("client {} codec caps: hevc={hevc}", c.id);
+                s.hub.wake();
+            }
+        }
+        // px,<maxPixels>: viewer asks for a smaller streamed picture (e.g. slow decoder); 0 clears.
+        // Never alters the host desktop's resolution or exceeds the server's startup pixel cap.
+        "px" => {
+            if let Some(px) = num::<u64>(&mut it) {
+                let clamped = if px == 0 { 0 } else { px.max(640 * 480) };
+                let prev = c.max_pixels.swap(clamped, Ordering::Relaxed);
+                if prev != clamped {
+                    log::info!("client {} requested max_pixels={clamped}", c.id);
+                    s.hub.sync_client_max_pixels();
+                }
+            }
+        }
         "po" => {
             if let Some(sent) = num::<u64>(&mut it) {
                 let now = s.epoch.elapsed().as_micros() as u64;
-                let rtt = (now.saturating_sub(sent) / 1000) as u32;
-                rtts.push_back(rtt.max(1));
-                if rtts.len() > 20 {
-                    rtts.pop_front();
-                }
-                let min = *rtts.iter().min().unwrap();
-                c.min_rtt_ms.store(min, Ordering::Relaxed);
+                let rtt = ((now.saturating_sub(sent) / 1000) as u32).max(1);
+                // The viewer echoes the time the ping went out; a garbled one counts as now.
+                let sent_at = s
+                    .epoch
+                    .checked_add(Duration::from_micros(sent))
+                    .unwrap_or_else(Instant::now);
+                c.note_ping_rtt(rtts, rtt, sent_at);
                 if let Some(direct) = &s.direct {
                     if rtts.len() >= 4 {
-                        crate::direct::offer(c, direct, min);
+                        crate::direct::offer(c, direct, c.min_rtt_ms.load(Ordering::Relaxed));
                     }
                 }
             }
@@ -804,13 +1413,21 @@ mod tests {
         "mi,1",
         "sz,640,480",
         "kf",
+        "co,hevc,h264",
+        "px,921600",
         "po,1",
         "ds,4294967295",
+        "win,4294967295",
+        "do,v=0",
+        "dc,candidate",
+        "dx",
     ];
 
     /// Sends every command to a server that has input, a microphone and resizing wired
     /// up, and returns (input events, microphone messages, a resize was asked for).
     fn drive(read_only: bool) -> (usize, usize, bool) {
+        let _gate_open = crate::mic::TEST_GATE.read_recursive();
+        crate::mic::set_allowed(true);
         let hub = Hub::new();
         hub.width.store(1280, Ordering::Relaxed);
         hub.height.store(800, Ordering::Relaxed);
@@ -868,6 +1485,135 @@ mod tests {
         assert!(input >= 9, "{input} input events");
         assert_eq!(mic, 1);
         assert!(resized);
+    }
+
+    #[test]
+    fn codec_capabilities_work_in_read_only_and_toggle_hevc() {
+        let hub = Hub::new();
+        let s = AppState {
+            hub: hub.clone(),
+            audio: false,
+            epoch: Instant::now(),
+            files: Arc::new(crate::files::Files {
+                root: std::env::temp_dir(),
+                upload: false,
+                download: false,
+                default_dir: String::new(),
+                max_upload_bytes: 0,
+            }),
+            mic: None,
+            resize: false,
+            read_only: true,
+            direct: None,
+            recorder: crate::record::Recorder::new(hub.clone(), Duration::from_secs(1)),
+            index: Bytes::new(),
+            favicon: Bytes::new(),
+            favicon_type: "image/x-icon",
+        };
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let client = hub.add_client(tx);
+        let mut rtts = Default::default();
+        assert!(!client.supports_hevc.load(Ordering::Relaxed));
+        handle_text(&s, &client, "co,hevc,h264", &mut rtts);
+        assert!(client.supports_hevc.load(Ordering::Relaxed));
+        handle_text(&s, &client, "co,h264", &mut rtts);
+        assert!(!client.supports_hevc.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn mic_host_gate_and_ptt_live_commands_are_enforced() {
+        // The gate is one switch for the whole process: tests that need it open wait meanwhile.
+        let _gate = crate::mic::TEST_GATE.write();
+        let hub = Hub::new();
+        let (mic_tx, mic_rx) = std::sync::mpsc::channel();
+        let s = AppState {
+            hub: hub.clone(),
+            audio: false,
+            epoch: Instant::now(),
+            files: Arc::new(crate::files::Files {
+                root: std::env::temp_dir(),
+                upload: false,
+                download: false,
+                default_dir: String::new(),
+                max_upload_bytes: 0,
+            }),
+            mic: Some(mic_tx),
+            resize: false,
+            read_only: false,
+            direct: None,
+            recorder: crate::record::Recorder::new(hub.clone(), Duration::from_secs(1)),
+            index: Bytes::new(),
+            favicon: Bytes::new(),
+            favicon_type: "image/x-icon",
+        };
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel();
+        let client = hub.add_client(out_tx);
+        let mut rtts = Default::default();
+
+        // Host gate closed: viewer start attempts are refused and never reach the mic thread.
+        crate::mic::set_allowed(false);
+        handle_text(&s, &client, "mi,1,ptt", &mut rtts);
+        handle_text(&s, &client, "mi,1,live", &mut rtts);
+        assert!(
+            mic_rx.try_recv().is_err(),
+            "mic start bypassed closed host gate"
+        );
+        assert!(matches!(
+            out_rx.try_recv(),
+            Ok(Out::Text(ref t)) if t == "{\"t\":\"mic\",\"on\":false}"
+        ));
+
+        // Host gate open: PTT press, PTT release, Live start, and full Stop map to distinct messages.
+        crate::mic::set_allowed(true);
+        handle_text(&s, &client, "mi,1,ptt", &mut rtts);
+        handle_text(&s, &client, "mi,0,ptt", &mut rtts);
+        handle_text(&s, &client, "mi,1,live", &mut rtts);
+        handle_text(&s, &client, "mi,0", &mut rtts);
+        assert!(matches!(
+            mic_rx.try_recv(),
+            Ok(crate::mic::MicMsg::Start {
+                client_id,
+                mode: crate::mic::MicMode::Ptt,
+                preroll_ms: 0,
+            }) if client_id == client.id
+        ));
+        assert!(matches!(
+            mic_rx.try_recv(),
+            Ok(crate::mic::MicMsg::PttRelease(id)) if id == client.id
+        ));
+        assert!(matches!(
+            mic_rx.try_recv(),
+            Ok(crate::mic::MicMsg::Start {
+                client_id,
+                mode: crate::mic::MicMode::Live,
+                preroll_ms: 0,
+            }) if client_id == client.id
+        ));
+        assert!(matches!(
+            mic_rx.try_recv(),
+            Ok(crate::mic::MicMsg::Stop(id)) if id == client.id
+        ));
+
+        // A press that carries the phone's pre-roll, and the Voice panel's arm/disarm.
+        handle_text(&s, &client, "mi,1,ptt,160", &mut rtts);
+        handle_text(&s, &client, "ma,1", &mut rtts);
+        handle_text(&s, &client, "ma,0", &mut rtts);
+        assert!(matches!(
+            mic_rx.try_recv(),
+            Ok(crate::mic::MicMsg::Start {
+                mode: crate::mic::MicMode::Ptt,
+                preroll_ms: 160,
+                ..
+            })
+        ));
+        assert!(matches!(
+            mic_rx.try_recv(),
+            Ok(crate::mic::MicMsg::Arm(id, true)) if id == client.id
+        ));
+        assert!(matches!(
+            mic_rx.try_recv(),
+            Ok(crate::mic::MicMsg::Arm(id, false)) if id == client.id
+        ));
     }
 
     #[test]
