@@ -314,7 +314,7 @@
  "Choose which sign-ins and chats Ghostex may read.": "Ghostex'in hangi oturum açma bilgilerini ve sohbetleri okuyabileceğini seçin.",
  "Covered until you show it": "Siz gösterene kadar örtülür",
  "Emails and account names": "E-postalar ve hesap adları",
- "Files such as .env, and agent config files with keys in them, until you press Show this file.": ".env gibi dosyalar ve içinde anahtar bulunan ajan yapılandırma dosyaları, siz \"Show this file\" düğmesine basana kadar.",
+ "Files such as .env, and in Agents Hub any file with a key in it, until you press Show this file.": ".env gibi dosyalar ve Ajanlar Hub'ında içinde anahtar bulunan her dosya, siz \"Show this file\" düğmesine basana kadar.",
  "Files that hold secrets": "Gizli bilgi içeren dosyalar",
  "Hidden completely": "Tamamen gizlenir",
  "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.": "Yayın yaparken, kayıt alırken veya ekran görüntüsü alırken e-postaları, anahtarları, IP'leri, ana makineleri, eşleştirme kodlarını, hesap adlarını ve ana klasörünüzü ekranda gizler; web sayfalarını ve Kod sekmesini siz izin verene kadar örter. Ajanlar gerçek metni almaya devam eder ve Kopyala gerçek metni kopyalar. Açıkken bir Broadcasting rozeti görünür. Diğer bilgisayarlarınız ve telefonunuzla eşitlenir. Her şeyi yakalayamaz: resimler, diğer uygulamalar ve sözcüğe benzeyen parolalar görünmeye devam eder.",

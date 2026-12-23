@@ -301,7 +301,7 @@
  "Choose which sign-ins and chats Ghostex may read.": "选择 Ghostex 可以读取哪些登录信息和聊天。",
  "Covered until you show it": "遮盖，直到你选择显示",
  "Emails and account names": "邮箱和账户名称",
- "Files such as .env, and agent config files with keys in them, until you press Show this file.": ".env 之类的文件，以及含有密钥的智能体配置文件，直到你按下“Show this file”。",
+ "Files such as .env, and in Agents Hub any file with a key in it, until you press Show this file.": ".env 之类的文件，以及智能体中枢里任何含有密钥的文件，直到你按下“Show this file”。",
  "Files that hold secrets": "含有机密的文件",
  "Hidden completely": "完全隐藏",
  "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.": "在你直播、录屏或截图时，隐藏屏幕上的邮箱、密钥、IP、主机、配对码、账户名称和主文件夹，并遮盖网页和代码标签页，直到你允许显示。智能体仍会收到真实文本，复制时复制的也是真实文本。开启时会显示 Broadcasting 标识。会同步到你的其他电脑和手机。它无法识别所有内容：图片、其他应用以及看起来像普通单词的密码仍会显示。",

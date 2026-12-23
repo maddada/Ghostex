@@ -2459,7 +2459,7 @@
  "Files",
  "Files & Links",
  "Files and code",
- "Files such as .env, and agent config files with keys in them, until you press Show this file.",
+ "Files such as .env, and in Agents Hub any file with a key in it, until you press Show this file.",
  "Files that hold secrets",
  "Files zoom (%)",
  "Files, screenshots and alerts your agents need from macOS.",

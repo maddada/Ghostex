@@ -314,7 +314,7 @@
  "Choose which sign-ins and chats Ghostex may read.": "Выберите, какие входы и чаты может читать Ghostex.",
  "Covered until you show it": "Закрыто, пока вы не покажете",
  "Emails and account names": "Почта и имена аккаунтов",
- "Files such as .env, and agent config files with keys in them, until you press Show this file.": "Файлы вроде .env и файлы настроек агентов с ключами, пока вы не нажмёте «Show this file».",
+ "Files such as .env, and in Agents Hub any file with a key in it, until you press Show this file.": "Файлы вроде .env, а в Agents Hub любой файл с ключом, пока вы не нажмёте «Show this file».",
  "Files that hold secrets": "Файлы с секретами",
  "Hidden completely": "Скрыто полностью",
  "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.": "Скрывает на экране почту, ключи, IP-адреса, хосты, коды сопряжения, имена аккаунтов и домашнюю папку, пока вы ведёте трансляцию, записываете экран или делаете скриншоты, и закрывает веб-страницы и вкладку «Код», пока вы их не разрешите. Агенты по-прежнему получают настоящий текст, и при копировании копируется он же. Пока режим включён, видна метка Broadcasting. Синхронизируется с другими вашими компьютерами и телефоном. Скрыть всё невозможно: картинки, другие приложения и пароли, похожие на слова, остаются видны.",

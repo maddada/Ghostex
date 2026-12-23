@@ -826,6 +826,8 @@ impl AccountsTab {
                 |page: &mut Self, _window, cx| {
                     let store = page.store.clone();
                     store.update(cx, |store, cx| {
+                        // A search that found this line would leave the page it opens empty.
+                        store.set_search_query(String::new(), cx);
                         store.set_active_tab(SettingsTabId::BroadcastMode, cx)
                     });
                 },

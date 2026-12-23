@@ -314,7 +314,7 @@
  "Choose which sign-ins and chats Ghostex may read.": "Ghostex が読み取ってよいサインイン情報とチャットを選びます。",
  "Covered until you show it": "表示するまで覆うもの",
  "Emails and account names": "メールアドレスとアカウント名",
- "Files such as .env, and agent config files with keys in them, until you press Show this file.": ".env などのファイルや、キーを含むエージェントの設定ファイルは、「Show this file」を押すまで覆われます。",
+ "Files such as .env, and in Agents Hub any file with a key in it, until you press Show this file.": ".env などのファイルと、エージェントハブではキーを含むすべてのファイルが、「Show this file」を押すまで覆われます。",
  "Files that hold secrets": "シークレットを含むファイル",
  "Hidden completely": "完全に隠すもの",
  "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.": "配信、録画、スクリーンショットの撮影中に、メールアドレス、キー、IP、ホスト、ペアリングコード、アカウント名、ホームフォルダーを画面上で隠し、Web ページとコードタブを許可するまで覆います。エージェントには実際のテキストが渡り、コピーでも実際のテキストがコピーされます。オンの間は Broadcasting ピルが表示されます。他のコンピューターとスマートフォンに同期されます。すべてを隠せるわけではありません。画像、他のアプリ、単語のように見えるパスワードは表示されたままです。",

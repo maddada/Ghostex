@@ -91,7 +91,7 @@ const INFO_GROUPS: [InfoGroup; 4] = [
             ),
             (
                 "Files that hold secrets",
-                "Files such as .env, and agent config files with keys in them, until you press Show this file.",
+                "Files such as .env, and in Agents Hub any file with a key in it, until you press Show this file.",
             ),
         ],
     },

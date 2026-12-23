@@ -300,7 +300,7 @@
  "Choose which sign-ins and chats Ghostex may read.": "Wählen Sie, welche Anmeldungen und Chats Ghostex lesen darf.",
  "Covered until you show it": "Verdeckt, bis Sie es anzeigen",
  "Emails and account names": "E-Mails und Kontonamen",
- "Files such as .env, and agent config files with keys in them, until you press Show this file.": "Dateien wie .env und Agent-Konfigurationsdateien mit Schlüsseln, bis Sie auf „Show this file“ klicken.",
+ "Files such as .env, and in Agents Hub any file with a key in it, until you press Show this file.": "Dateien wie .env und im Agents-Hub jede Datei mit einem Schlüssel, bis Sie auf „Show this file“ klicken.",
  "Files that hold secrets": "Dateien mit Geheimnissen",
  "Hidden completely": "Vollständig ausgeblendet",
  "Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.": "E-Mails, Schlüssel, IPs, Hosts, Kopplungscodes, Kontonamen und Ihren Home-Ordner auf dem Bildschirm ausblenden, während Sie streamen, aufnehmen oder Screenshots machen, und Webseiten sowie den Code-Tab verdecken, bis Sie sie zulassen. Agents erhalten weiterhin den echten Text, und beim Kopieren wird er kopiert. Eine Broadcasting-Pille wird angezeigt, solange er an ist. Wird mit Ihren anderen Computern und Ihrem Telefon synchronisiert. Er kann nicht alles erfassen: Bilder, andere Apps und Passwörter, die wie Wörter aussehen, bleiben sichtbar.",
