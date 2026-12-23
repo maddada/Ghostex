@@ -696,6 +696,7 @@ pub async fn run_gxserver_foreground(
         crate::session_chat_model_selection::sender(&state),
         session_chat_queue_publisher_factory(&state),
         session_chat_queue_notice_reader(&state),
+        crate::session_chat_queue_runtime::session_chat_queue_limit_reader(&state),
         session_chat_queue_composer_reader(&state),
         session_chat_queue_compacting_refresher(&state),
         session_chat_queue_waker(&state),
