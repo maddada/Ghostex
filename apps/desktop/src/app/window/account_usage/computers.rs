@@ -33,7 +33,7 @@ pub(super) struct ComputersCard {
 }
 
 impl ComputersCard {
-    /// The bar's words: `(before, amber count, after)`, "Signed out on " "2" " of 3 computers",
+    /// The bar's words: `(before, count, after)`, "Signed out on " "2" " of 3 computers",
     /// or a quiet "Signed in on 3 computers" with no count.
     fn summary(&self) -> (String, Option<String>, String) {
         let total = self.rows.len();
@@ -69,15 +69,16 @@ impl ComputersCard {
         }
     }
 
-    fn signed_out(&self) -> bool {
+    /// No computer can use the account, the one case the bar warns about.
+    fn signed_out_everywhere(&self) -> bool {
         self.rows
             .iter()
-            .any(|row| row.state == ComputerState::SignedOut)
+            .all(|row| row.state == ComputerState::SignedOut)
     }
 }
 
 /// CDXC:AgentProviders 2026-12-14 DECISION:
-/// User, of the amber box at the top of the usage pop-up: "the sign in area is very ugly now and i hate how it's showing there"; of the card that replaced it: "this empty space here is ugly!! i don't see a point of showing the x button there. instead we can have a setting button next to login button so we can see all stats for this account on that machine pls in settings. and also no need to say "signed out" on each one please!"; then "please make this whole accounts area at the top a dropdown instead of what ur showing now" (design page Q1537, the slim bar, recommended). So the top of the pop-up is one bar, "Signed out on 2 of 3 computers" with an amber dot and count, or a quiet "Signed in on 3 computers"; clicking it opens a menu inside the pop-up, over the limits, with one row per computer: Sign in where it is signed out, "Can't reach" where it didn't answer, and on every row a settings button that opens Settings > Accounts on this account on that computer. The bar shows while the account is saved on two or more computers or is signed out somewhere. There is no "Don't use" x: a computer marked Not used never shows here, and Settings > Accounts > the account > Computers has "Don't use there" and "Use here again". Supersedes the 2026-12-13 card and the 2026-11-20 amber banner; the 2026-11-20 "fix it with 1 click" still holds (Sign in is two clicks now, the user's choice).
+/// User, of the amber box at the top of the usage pop-up: "the sign in area is very ugly now and i hate how it's showing there"; of the card that replaced it: "this empty space here is ugly!! i don't see a point of showing the x button there. instead we can have a setting button next to login button so we can see all stats for this account on that machine pls in settings. and also no need to say "signed out" on each one please!"; then "please make this whole accounts area at the top a dropdown instead of what ur showing now" (design page Q1537, the slim bar, recommended). So the top of the pop-up is one bar, "Signed out on 2 of 3 computers", or a quiet "Signed in on 3 computers"; clicking it opens a menu inside the pop-up, over the limits, with one row per computer: Sign in where it is signed out, "Can't reach" where it didn't answer, and on every row a settings button that opens Settings > Accounts on this account on that computer. The bar shows while the account is saved on two or more computers or is signed out somewhere. There is no "Don't use" x: a computer marked Not used never shows here, and Settings > Accounts > the account > Computers has "Don't use there" and "Use here again". Supersedes the 2026-12-13 card and the 2026-11-20 amber banner; the 2026-11-20 "fix it with 1 click" still holds (Sign in is two clicks now, the user's choice). Since 2026-12-23 (the calmer accounts list, Q2389 A: "It's not an issue if I'm not signed on all of the accounts") the bar is quiet, without the amber dot and count, unless the account is signed out on every computer.
 ///
 /// The computers come from `signInComputers` (`usage_popup_account`).
 pub(super) fn computers_card(account: &Value) -> Option<ComputersCard> {
@@ -164,7 +165,7 @@ impl AccountUsagePanel {
     ) -> AnyElement {
         let p = self.palette;
         let open = self.computers_open;
-        let signed_out = card.signed_out();
+        let warns = card.signed_out_everywhere();
         let (before, count, after) = card.summary();
         let words = h_flex()
             .min_w_0()
@@ -172,12 +173,13 @@ impl AccountUsagePanel {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_size(px(12.5))
-            .text_color(if signed_out { p.ink } else { p.muted })
+            .text_color(if warns { p.ink } else { p.muted })
             .child(before)
             .children(count.map(|count| {
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(amber())
+                    .when(warns, |this| {
+                        this.font_weight(FontWeight::SEMIBOLD).text_color(amber())
+                    })
                     .child(count)
             }))
             .child(after);
@@ -210,7 +212,7 @@ impl AccountUsagePanel {
                     this.toggle_computers(cx);
                 }
             }))
-            .when(signed_out, |this| {
+            .when(warns, |this| {
                 this.child(
                     div()
                         .flex_shrink_0()

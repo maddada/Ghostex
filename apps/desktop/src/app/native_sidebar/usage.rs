@@ -14,13 +14,12 @@ use super::appearance::SidebarAppearance;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
 use crate::app::titlebar::account_usage::{
-    ACCOUNT_USAGE_BADGE_GAP, ACCOUNT_USAGE_BADGE_GLYPH_WIDTH, ACCOUNT_USAGE_BADGE_TEXT_SIZE,
     GpuiAccountUsageMeter, GpuiAccountUsageMeterHost, GpuiAccountUsageMeterRoute,
 };
 
-/// The narrowest a meter reads at: a provider glyph plus two monospace numbers.
+/// The narrowest a meter reads at: a logo, two letters and "100%".
 /// The strip fits as many of these per row as the current sidebar width allows.
-const SIDEBAR_USAGE_METER_MIN_WIDTH: f32 = 58.0;
+const SIDEBAR_USAGE_METER_MIN_WIDTH: f32 = 66.0;
 
 /// Four meters per row, whatever the sidebar's width allows below that.
 const SIDEBAR_USAGE_MAX_COLUMNS: usize = 4;
@@ -32,15 +31,6 @@ const SIDEBAR_USAGE_GAP: f32 = 4.0;
 /// and the right one (`native_sidebar_usage_inset_right`), so these are also the gaps the user sees
 /// before the first card and after the last.
 const SIDEBAR_USAGE_INSET: f32 = super::navigation::SIDEBAR_SIDE_INSET;
-
-/// One monospaced character cell as a fraction of the badge's text size. Only the clamp
-/// in `align_badge_columns` reads it, and it errs high on purpose: over-estimating a cell
-/// pads one character less, while under-estimating would let a card overflow its column.
-const SIDEBAR_USAGE_BADGE_ADVANCE: f32 = 0.65;
-
-/// The message the strip's right-click row posts, answered where the sidebar menu's own rows are
-/// (gx_store/sidebar_more_menu.rs).
-pub(crate) const HIDE_SIDEBAR_USAGE_MESSAGE_TYPE: &str = "hideSidebarAccountUsage";
 
 /// A meter card's height, before the zoom scale.
 pub(super) const SIDEBAR_USAGE_METER_HEIGHT: f32 = 26.0;
@@ -101,7 +91,7 @@ impl GhostexGpuiApp {
     /// User: hovering the account usage button at the bottom of the sidebar shows the accounts floating over the bottom of the list, without pushing the content or the scroll area, at exactly the place they take when pinned; clicking the button pins the strip there above the Commands row as before. The button keeps its bar-chart icon by default and only turns into a pin while hovered: an outline pin while unpinned (the Tabler pin, the exact outline twin of the filled pin, not the old `pin.svg` shape the user rejected), a filled pin while pinned. The near-limit dot the button carried is gone. This supersedes the 2026-09-20 rule that the chart button was a plain show/hide toggle: a click still pins and unpins, and a hover now peeks.
     ///
     /// CDXC:Sidebar 2026-09-20 DECISION:
-    /// User: each meter is a card with its own background, the cards fill their column so the rows line up, and their content is centred, which is the `space-around` look the user asked for: the gap from the sidebar's edge to the first card's content matches the gap from the last card's content to the other edge. The strip also sits lower, with more room between the session list and the first row of cards.
+    /// User: each meter is a card with its own background, the cards fill their column so the rows line up. Since 2026-12-23 (Q2389 A) a card's logo and letters sit on its left edge and its numbers on its right, instead of the whole content being centred. The strip also sits lower, with more room between the session list and the first row of cards.
     ///
     /// CDXC:Sidebar 2026-09-20 WHY:
     /// The strip itself takes no click any more. A press on a meter still opens that account's usage popup, and the strip's padding and its leftover columns are inert, so the only ways in and out are the handle and the strip's right-click menu (`render_native_sidebar_bottom`).
@@ -356,7 +346,7 @@ impl GhostexGpuiApp {
     fn render_native_sidebar_usage_strip(
         &self,
         appearance: &SidebarAppearance,
-        mut meters: Vec<GpuiAccountUsageMeter>,
+        meters: Vec<GpuiAccountUsageMeter>,
         route: Option<GpuiAccountUsageMeterRoute>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -378,14 +368,14 @@ impl GhostexGpuiApp {
             hover: card_hover,
             open: card_open,
         } = usage_card_fills(appearance.light);
-        let host = GpuiAccountUsageMeterHost {
+        let mut host = GpuiAccountUsageMeterHost {
             element_id_prefix: "native-sidebar-usage-meter",
             anchor_key_prefix: "native-sidebar-usage-meter-anchor",
             height: SIDEBAR_USAGE_METER_HEIGHT * scale,
-            padding_x: 4.0 * scale,
+            padding_x: 4.5 * scale,
             corner_radius: SIDEBAR_USAGE_CARD_RADIUS * scale,
             background: card,
-            fill_width: true,
+            cell_width: 0.0,
             hover_background: card_hover,
             // Brighter than the hovered card, so the account whose popup is open
             // stays distinct from the one merely under the pointer.
@@ -395,18 +385,14 @@ impl GhostexGpuiApp {
             tooltip_delay: appearance.tooltip_delay,
         };
 
-        align_badge_columns(
-            &mut meters,
-            &host,
-            columns,
-            self.sidebar_width,
-            self.native_sidebar_usage_inset_right(scale),
-        );
-
-        let rows = meters
-            .chunks(columns)
-            .map(|row| self.render_native_sidebar_usage_row(row, &host, scale, window, cx))
-            .collect::<Vec<_>>();
+        let row_width = self.sidebar_width
+            - (SIDEBAR_USAGE_INSET + self.native_sidebar_usage_inset_right(scale)) * scale;
+        let mut rows = Vec::new();
+        for row in meters.chunks(columns) {
+            host.cell_width =
+                (row_width - (row.len() - 1) as f32 * SIDEBAR_USAGE_GAP * scale) / row.len() as f32;
+            rows.push(self.render_native_sidebar_usage_row(row, &host, scale, window, cx));
+        }
 
         // In the frosted panel the panel's 1px border takes the first pixel of its padding.
         let (padding_left, padding_right, padding_top, padding_bottom) = if route.is_some() {
@@ -575,61 +561,5 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
-    }
-}
-
-/// CDXC:Sidebar 2026-09-20 DECISION:
-/// User: a card in one row must line up with the card above it. A card centres its glyph and its
-/// number block as one group, so a short block ("5%" over "10%") pushed its glyph right of the wider
-/// one ("100%" over "0rs") in the row above. Every line is padded on the left to the width of the
-/// longest line in the strip, which the monospaced badge font makes exact, so every card's content
-/// is the same width, every glyph sits at the same place in its column, and the numbers right-align
-/// on their last character inside a card as well.
-///
-/// CDXC:Sidebar 2026-09-20 DECISION:
-/// User: the padding is clamped to the characters a column can actually show. A Codex line like
-/// "100/45%" is seven cells, and widening all eight cards to match it would have made every card
-/// clip on a narrow sidebar instead of only that one; a strip that cannot align without clipping
-/// stays unaligned instead.
-fn align_badge_columns(
-    meters: &mut [GpuiAccountUsageMeter],
-    host: &GpuiAccountUsageMeterHost,
-    columns: usize,
-    sidebar_width: f32,
-    inset_right: f32,
-) {
-    let longest = meters
-        .iter()
-        .flat_map(|meter| meter.badge_lines.iter())
-        .map(|line| line.chars().count())
-        .max()
-        .unwrap_or(0);
-    if longest == 0 {
-        return;
-    }
-    let scale = host.scale;
-    let gap = SIDEBAR_USAGE_GAP * scale;
-    let column_width = (sidebar_width
-        - (SIDEBAR_USAGE_INSET + inset_right) * scale
-        - columns.saturating_sub(1) as f32 * gap)
-        / columns.max(1) as f32;
-    let room = column_width
-        - 2.0 * host.padding_x
-        - ACCOUNT_USAGE_BADGE_GLYPH_WIDTH * scale
-        - ACCOUNT_USAGE_BADGE_GAP * scale;
-    let cell = ACCOUNT_USAGE_BADGE_TEXT_SIZE * scale * SIDEBAR_USAGE_BADGE_ADVANCE;
-    let fits = if cell > 0.0 {
-        (room / cell).floor().max(1.0) as usize
-    } else {
-        longest
-    };
-    let width = longest.min(fits);
-    for line in meters
-        .iter_mut()
-        .flat_map(|meter| meter.badge_lines.iter_mut())
-    {
-        if line.chars().count() < width {
-            *line = format!("{line:>width$}");
-        }
     }
 }

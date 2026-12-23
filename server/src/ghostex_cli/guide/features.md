@@ -4638,20 +4638,26 @@ usage in the sidebar**. To hide the strip, right-click a meter and choose
 **Hide all usage meters**. Point at the chart icon near the bottom of the
 sidebar to peek, or click it to pin the strip again. Adding a new account
 pins the strip. Resuming a paused account keeps your choice.
-For Claude Swap, the sidebar and pop-up show the newest readable limits for
-the same account across connected computers. The pop-up names the source
+Each meter shows the agent's logo, the account's session badge and how much of
+its limits is used. A limit that is used up is red. A small round arrow means a
+saved limit reset is worth using now: a limit is used up, or the reset expires
+within 2 days. The pop-up lists every saved reset. A meter without numbers says
+why: **Sign in** when no computer is signed in to the account (click it for the
+sign-in), **Offline**, or **No usage**; two grey bars mean Ghostex is still
+reading it.
+For Claude Swap and Codex Swap, the sidebar and pop-up show the newest readable
+limits for the same account across connected computers. The pop-up names the source
 when another computer supplied the numbers. If it goes offline, the last
 reading stays visible with its age while available. Refresh asks the source
-computer. You still sign in separately wherever you want to run Claude.
+computer. You still sign in separately wherever you want to run Claude or Codex.
 On the phone, **Usage > Limits** also shows readings from other computers.
-When an account saved on several computers is signed out on one of them, its
-meter gets an amber dot. At the top of its usage pop-up, a bar says where it is
-signed out ("Signed out on 2 of 3 computers"; just "Signed in on 3 computers"
+An account signed out on only some of your computers looks the same in the
+sidebar. At the top of its usage pop-up, a bar says where it is signed out ("Signed out on 2 of 3 computers"; just "Signed in on 3 computers"
 when all is well). Click it for the list of computers: **Sign in** on each one
 where it is signed out, and a settings button on every row that opens Settings >
 Accounts on that account on that computer. If you don't use the account on a computer, open the account
 in Settings > Accounts and press **Don't use there** on that computer under
-**Computers**: it stops warning until the account signs in there again.
+**Computers**: it is left out until the account signs in there again.
 **Use here again** undoes it. When new sessions of that agent start on a
 CLIProxyAPI hub, the pop-up shows no computers bar, since you sign in once in
 the hub for every computer.
