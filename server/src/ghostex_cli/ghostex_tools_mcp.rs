@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -48,6 +49,9 @@ struct Server {
     stdio: McpStdio,
     /// By the JSON-RPC request's id.
     calls: Mutex<HashMap<String, Call>>,
+    /// The client is not Claude Code or Codex (from `initialize`'s `clientInfo`), so tool schemas
+    /// omit `additionalProperties` and union `type` arrays (matching `connectors_mcp.rs`).
+    portable_schemas: AtomicBool,
 }
 
 /// Ends a command and everything it started.
@@ -280,21 +284,36 @@ fn handle(server: &Arc<Server>, message: &Value) {
         return;
     };
     let result = match method {
-        "initialize" => json!({
-            "capabilities": { "tools": {} },
-            "instructions": crate::ghostex_tools::SERVER_ABOUT,
-            "protocolVersion": params
-                .get("protocolVersion")
-                .filter(|version| version.is_string())
-                .cloned()
-                .unwrap_or_else(|| json!("2024-11-05")),
-            "serverInfo": {
-                "name": crate::ghostex_tools::MCP_SERVER_NAME,
-                "version": env!("CARGO_PKG_VERSION"),
-            },
-        }),
+        "initialize" => {
+            let client = params
+                .pointer("/clientInfo/name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            server.portable_schemas.store(
+                !(client.contains("claude") || client.contains("codex")),
+                Ordering::SeqCst,
+            );
+            json!({
+                "capabilities": { "tools": {} },
+                "instructions": crate::ghostex_tools::SERVER_ABOUT,
+                "protocolVersion": params
+                    .get("protocolVersion")
+                    .filter(|version| version.is_string())
+                    .cloned()
+                    .unwrap_or_else(|| json!("2024-11-05")),
+                "serverInfo": {
+                    "name": crate::ghostex_tools::MCP_SERVER_NAME,
+                    "version": env!("CARGO_PKG_VERSION"),
+                },
+            })
+        }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": crate::ghostex_tools::tool_list() }),
+        "tools/list" => json!({
+            "tools": crate::ghostex_tools::tool_list_for(
+                server.portable_schemas.load(Ordering::SeqCst),
+            ),
+        }),
         "resources/list" => json!({ "resources": [] }),
         "prompts/list" => json!({ "prompts": [] }),
         "tools/call" => {
@@ -338,6 +357,7 @@ pub(super) fn run() -> CliResult<()> {
         target: target_from_env()?,
         stdio: McpStdio::new(),
         calls: Mutex::new(HashMap::new()),
+        portable_schemas: AtomicBool::new(false),
     });
     let mut buffer: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 8192];

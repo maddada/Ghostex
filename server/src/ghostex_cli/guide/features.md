@@ -6992,13 +6992,16 @@ The levels:
   project folder is always blocked. Terminal-based chats started with an
   agent's own skip flag have no delete check.
 
-**Ghostex's own tools in Native Codex chats**: an agent there uses Ghostex
-through tools instead of the `ghostex` command. Showing a page, checking it,
-adding a to-do or question for you, asking for a secret, its work item and
-reading chats, projects and settings run without asking. Messaging another
-agent, starting one, or any other Ghostex command that changes something shows a
-card first, with Approve, **Always allow in this project** and Deny; the card
-says what Always allow covers. In a chat set to Skip permissions nothing asks.
+**Ghostex's own tools in Native Codex and Antigravity chats**: an agent there
+uses Ghostex through tools instead of the `ghostex` command (in Antigravity,
+Ghostex's isolated ACP settings also mount the Ghostex binary folder read-only
+so offline shell commands like `ghostex visual build` succeed inside the
+sandbox). Showing a page, checking it, adding a to-do or question for you,
+asking for a secret, peeking at a screenshot, its work item and reading chats,
+projects and settings run without asking. Messaging another agent, starting one,
+or any other Ghostex command that changes something shows a card first, with
+Approve, **Always allow in this project** and Deny; the card says what Always
+allow covers. In a chat set to Skip permissions nothing asks.
 `ghostex tools allowed` lists what you always allow in each project, and
 `ghostex tools forget <number> --project-id <id>` (or `--all`) makes it ask
 again. Terminal-based chats use the `ghostex` command.
