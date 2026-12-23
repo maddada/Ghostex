@@ -902,7 +902,8 @@ fn send_silent(shared: &Shared, mut job: SilentJob, next_receipt_due: &mut Optio
 
 /// Checks the phone's registration and its pairing against the job under the store lock and lets
 /// `decide` charge its budget. The lock is released before any request. `decide` changes only the
-/// budgets, so only `push-registrations.json` is replaced (`write_main_only`).
+/// budgets, so only `push-registrations.json` is replaced, after `push-sounds.json` when an entry
+/// that gave way goes (`write_main_only`).
 fn charge_budget(
     shared: &Shared,
     machine_id: &str,
@@ -1096,9 +1097,10 @@ fn settle_receipts(
 
 /// Reads, changes and (when `change` says so) writes the store; false when it could not. A change
 /// that keeps every registration (a receipt stored, settled or expired) replaces only
-/// `push-registrations.json` (`write_main_only`), so separate choices that cannot be saved never
-/// hold up receipts; one that removes a registration (a dead token) writes everything, which also
-/// clears the removed phone's sound and separate choices.
+/// `push-registrations.json`, after `push-sounds.json` when an entry that gave way goes
+/// (`write_main_only`), so separate choices that cannot be saved never hold up receipts; one that
+/// removes a registration (a dead token) writes everything, which also clears the removed phone's
+/// sound and separate choices.
 fn update_store(shared: &Shared, change: impl FnOnce(&mut PushStoreData) -> bool) -> bool {
     let store = PushRegistrationStore::open(&shared.paths);
     let Ok(mut data) = store.read() else {

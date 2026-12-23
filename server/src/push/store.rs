@@ -308,11 +308,11 @@ impl fmt::Display for PushStoreError {
             ),
             Self::RelayDamaged => write!(
                 formatter,
-                "The phone push registrations file {RELAY_REGISTRATIONS_FILE_NAME} in gxserver's auth folder could not be read or is damaged, so the phones that get their pushes through the push relay get none and can neither register for it nor sign off; phones on Expo keep their pushes. Delete the file to reset those phones' push registrations; they register again."
+                "The phone push registrations file {RELAY_REGISTRATIONS_FILE_NAME} in gxserver's auth folder could not be read or is damaged, so the phones that get their pushes through the push relay get none and can neither register for it nor sign off; phones on Expo keep their pushes. Delete the file to reset those phones' push registrations; they register again, but one whose computer id another phone took over meanwhile is refused until that phone signs off or is removed."
             ),
             Self::HalfSaved(error) => write!(
                 formatter,
-                "The phone push registrations were saved in only one of their two files ({error}): a phone that moved between Expo and the push relay stays in both until the next save and gets its pushes as it registered last."
+                "The phone push registrations were saved in only one of their two files ({error}): a phone that moved between Expo and the push relay stays in both until the next save and gets its pushes as it registered last; after signing off or Remove, another phone that registered under the same computer id can get them instead."
             ),
         }
     }

@@ -477,9 +477,16 @@ fn apply_push_token_request(
             let existing = registrations
                 .iter()
                 .position(|registration| registration.machine_id == machine_id);
-            if existing.is_some_and(|index| {
-                let held = &registrations[index].device_id;
-                held.is_some() && *held != device_id
+            // While the paired devices cannot be read, an Expo entry can stand before the relay
+            // file's under the same id (`merge_registrations`). A registration for the relay asks and
+            // replaces both: with an id twice, that file reads as damaged for every phone in it.
+            let reach = existing
+                .filter(|_| apns.is_none())
+                .map_or(registrations.len(), |first| first + 1);
+            if registrations[..reach].iter().any(|held| {
+                held.machine_id == machine_id
+                    && held.device_id.is_some()
+                    && held.device_id != device_id
             }) {
                 return Err(PushTokenError::conflict(
                     "This computer id is registered with a different pairing. Unregister it, then register again.",
@@ -526,10 +533,10 @@ fn apply_push_token_request(
                 registered_at: chrono::Utc::now()
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             };
-            match existing {
-                Some(index) => registrations[index] = registration,
-                None => registrations.push(registration),
-            }
+            let beyond = registrations.split_off(reach);
+            registrations.retain(|held| held.machine_id != machine_id_key);
+            registrations.push(registration);
+            registrations.extend(beyond);
             match sounds {
                 Some(sounds) => data.sounds.insert(machine_id_key, sounds),
                 None => data.sounds.remove(&machine_id_key),
