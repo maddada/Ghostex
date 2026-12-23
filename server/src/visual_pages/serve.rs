@@ -142,23 +142,19 @@ pub(crate) async fn serve(
             None
         };
         let page = read_page(&gxserver_state_dir, &id)?;
-        let page = if assets {
-            assets::split_page_at(page, &id, &prefix)
-        } else {
-            page
-        };
-        let page = match String::from_utf8(page) {
-            Ok(html) if broadcast => super::broadcast_mask::masked_page(html).into_bytes(),
-            Ok(html) => html.into_bytes(),
-            Err(error) => error.into_bytes(),
-        };
-        // A page shown through the computer it is linked from asks that way for its recordings too.
-        let page = if prefix.is_empty() {
-            page
-        } else {
-            super::shared::with_video_prefix(page, &prefix)
-        };
-        let body = Bytes::from(render(page, record.as_ref(), page_script, &policy, note));
+        let body = Bytes::from(page_body(
+            page,
+            &id,
+            &prefix,
+            record.as_ref(),
+            &policy,
+            note,
+            PageAsked {
+                page_script,
+                assets,
+                broadcast,
+            },
+        ));
         serve_lane::keep(key, body.clone());
         Some(body)
     })
@@ -188,6 +184,48 @@ pub(crate) async fn serve(
         }
     }
     response
+}
+
+/// How a page was asked for, and whether Broadcast mode is on.
+#[derive(Clone, Copy)]
+struct PageAsked {
+    page_script: bool,
+    assets: bool,
+    broadcast: bool,
+}
+
+/// The stored `page` as this response sends it: its large pictures split out, its text masked, and
+/// today's built-in block with `policy` and `record` in it.
+fn page_body(
+    page: Vec<u8>,
+    id: &str,
+    prefix: &str,
+    record: Option<&serde_json::Value>,
+    policy: &str,
+    note: Option<&str>,
+    asked: PageAsked,
+) -> Vec<u8> {
+    let page = if asked.assets {
+        assets::split_page_at(page, id, prefix)
+    } else {
+        page
+    };
+    let page = match std::str::from_utf8(&page) {
+        Ok(html) if asked.broadcast => super::broadcast_mask::masked_page(html).into_bytes(),
+        _ => page,
+    };
+    // A page shown through the computer it is linked from asks that way for its recordings too.
+    let page = if prefix.is_empty() {
+        page
+    } else {
+        super::shared::with_video_prefix(page, prefix)
+    };
+    let body = render(page, record, asked.page_script, policy, note);
+    if asked.broadcast {
+        super::broadcast_mask::with_marker(body)
+    } else {
+        body
+    }
 }
 
 /// The read-only note of a page a v1 coordinator's Resources list opened (`?gx-readonly=1`).
@@ -589,6 +627,83 @@ mod tests {
         let start = html.find("ghostex.__state(").unwrap() + "ghostex.__state(".len();
         let end = start + html[start..].find(");</script>").unwrap();
         serde_json::from_str(&html[start..end]).unwrap()
+    }
+
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+
+    /// The page as the app asks for it (`?gx-assets=1`), published with an old block, and the
+    /// policy its response header carries.
+    fn served_with_a_picture(broadcast: bool, picture_bytes: usize) -> (String, String) {
+        use base64::Engine as _;
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(picture_bytes, 7);
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let page = format!(
+            "<!doctype html><html><head>{}<title>t</title></head><body><p>me@example.com</p>\
+             <figure><img src=\"data:image/png;base64,{data}\" alt=\"\"></figure></body></html>",
+            current_block().replace("window.", "window.old=1;window.")
+        );
+        let policy = served_policy(ID, Some("127.0.0.1:58744"), true);
+        let body = page_body(
+            page.into_bytes(),
+            ID,
+            "",
+            None,
+            &policy,
+            None,
+            PageAsked {
+                page_script: false,
+                assets: true,
+                broadcast,
+            },
+        );
+        (String::from_utf8(body).unwrap(), policy)
+    }
+
+    #[test]
+    fn a_page_in_broadcast_mode_may_load_its_own_pictures() {
+        for picture_bytes in [20_000, 6_000_000] {
+            for broadcast in [false, true] {
+                let (html, policy) = served_with_a_picture(broadcast, picture_bytes);
+                assert!(html.contains(&format!("src=\"/visual/{ID}/asset/")));
+                // The page's own policy tag is the response's, so it allows the picture's address.
+                assert_eq!(
+                    html.matches("http-equiv=\"Content-Security-Policy\"")
+                        .count(),
+                    1
+                );
+                assert!(
+                    html.contains(&format!("content=\"{policy}\"")),
+                    "{broadcast}"
+                );
+                // Today's block, not the one the page was published with.
+                assert!(!html.contains("window.old=1"), "{broadcast}");
+                assert_eq!(html.contains("window.__gxBroadcast=true"), broadcast);
+                assert_eq!(html.contains("me@example.com"), !broadcast);
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_left_in_a_masked_page_keeps_every_byte() {
+        // Base64 that holds what the detector looks for: a key's prefix and long random runs.
+        let data = format!(
+            "iVBORw0KGgo{}sk-ant-api03{}==",
+            "Ab9/".repeat(400_000),
+            "xoxb".repeat(9)
+        );
+        for tag in [
+            format!("<img src=\"data:image/png;base64,{data}\" alt=\"\">"),
+            format!("<img alt=x src='data:image/png;base64,{data}'>"),
+            format!("<img src=data:image/png;base64,{data}>"),
+            format!("<style>.a{{background:url(data:image/png;base64,{data})}}</style>"),
+            format!("<div style=\"background:url(data:image/png;base64,{data})\"></div>"),
+        ] {
+            let page = format!("<html><head></head><body>{tag}<p>me@example.com</p></body></html>");
+            let masked = super::super::broadcast_mask::masked_page(&page);
+            assert!(masked.contains(&tag), "{}", &tag[..40]);
+            assert!(!masked.contains("me@example.com"));
+        }
     }
 
     #[test]
