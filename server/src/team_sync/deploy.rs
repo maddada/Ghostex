@@ -204,9 +204,10 @@ fn write_function_files(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Records which `package.json` the folder's `node_modules` was installed from.
+/// Records which `package.json` the folder's `node_modules` was installed from. Not the earlier
+/// `.ghostex-package.json`: 14.0.0 could write that one after npm had installed an older manifest.
 fn install_stamp_path(dir: &Path) -> PathBuf {
-    dir.join("node_modules").join(".ghostex-package.json")
+    dir.join("node_modules").join(".ghostex-installed-package.json")
 }
 
 fn package_json() -> &'static str {
@@ -231,6 +232,11 @@ pub(super) fn ensure_dependencies(dir: &Path) -> Result<(), String> {
     if fs::read_to_string(install_stamp_path(dir)).ok().as_deref() == Some(package_json()) {
         return Ok(());
     }
+    // `slack-connect` installs without a deploy, so the folder may still hold the manifest of an
+    // older Ghostex: npm must install from the one the stamp below records.
+    let manifest = dir.join("package.json");
+    fs::write(&manifest, package_json())
+        .map_err(|error| format!("Could not write {}: {error}", manifest.display()))?;
     eprintln!("Installing the Convex CLI for this workspace…");
     let status = npm_command()
         .args(["install", "--no-audit", "--no-fund", "--loglevel=error"])
