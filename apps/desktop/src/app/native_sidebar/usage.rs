@@ -32,6 +32,10 @@ const SIDEBAR_USAGE_GAP: f32 = 4.0;
 /// before the first card and after the last.
 const SIDEBAR_USAGE_INSET: f32 = super::navigation::SIDEBAR_SIDE_INSET;
 
+/// The message the strip's right-click row posts, answered where the sidebar menu's own rows are
+/// (gx_store/sidebar_more_menu.rs).
+pub(crate) const HIDE_SIDEBAR_USAGE_MESSAGE_TYPE: &str = "hideSidebarAccountUsage";
+
 /// A meter card's height, before the zoom scale.
 pub(super) const SIDEBAR_USAGE_METER_HEIGHT: f32 = 26.0;
 /// A usage card's corner radius.
