@@ -472,8 +472,9 @@ impl TurnRow {
             _ => return None,
         };
         let kind = |stat: &Value| stat["kind"].as_str().unwrap_or_default().to_string();
-        // The tool calls name the turn, with gxserver's count of those still on the server;
-        // failing those, the first count of what its card holds: not the files (a Reduced line says
+        // The tool calls name the turn. While some are still on the server that is gxserver's count
+        // alone, which holds the ones here too, as the line's own words read it (`Counts::turn`).
+        // Failing those, the first count of what its card holds: not the files (a Reduced line says
         // them after the counts, with their line counts), nor what stays in view after the line
         // (the reader's answers and, in a worker thread, its messages).
         let held: usize = tally.held.iter().map(|(_, calls)| calls).sum();
@@ -490,7 +491,7 @@ impl TurnRow {
             .or_else(|| {
                 (held > 0).then(|| {
                     (
-                        crate::transcript::simple::tool_count_label(tally.tool_calls + held),
+                        crate::transcript::simple::tool_count_label(held),
                         "tools".to_string(),
                     )
                 })

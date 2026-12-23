@@ -235,7 +235,8 @@ fn a_turn_still_on_the_server_is_titled_by_its_counted_calls() {
     }
 }
 
-/// The card's title and the line's own words add up the same calls: those here and those held.
+/// The card's title and the line's own words add up the same calls: gxserver's count
+/// already holds the ones that are here.
 #[test]
 fn a_turn_partly_on_the_server_counts_all_its_calls() {
     for look in LOOKS {
@@ -243,7 +244,12 @@ fn a_turn_partly_on_the_server_counts_all_its_calls() {
         rows.extend(bash("b1", 1_000));
         rows.push(text("a1", "assistant", 2_000, "Done."));
         let (lines, items) = read(&mut chat(rows, look));
-        assert_eq!(times_inside(&lines[0], &items), ["4 tool calls"], "{look}");
+        assert_eq!(times_inside(&lines[0], &items), ["3 tool calls"], "{look}");
+        assert!(
+            !lines[0].text.contains("4 tool"),
+            "{look}: {}",
+            lines[0].text
+        );
     }
 }
 
