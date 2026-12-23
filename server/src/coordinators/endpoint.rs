@@ -638,6 +638,9 @@ pub fn handle_coordinator_endpoint(
                 .then(|| held_reply(repository, &thread))
                 .flatten();
             let changed = set_thread_resolved(db, &thread_key.0, &thread_key.1, resolved)?;
+            if resolved {
+                super::read_grants::clear_read_grants(db, &thread_key.0, &thread_key.1);
+            }
             // Seen working, so the supervisor reports the held reply once the thread is idle.
             if held.is_some() {
                 set_thread_observed_working(db, &thread_key.0, &thread_key.1)?;
@@ -1248,15 +1251,20 @@ pub(super) fn apply_update(
                     "Keep a note to one line under {COORDINATOR_MEMORY_NOTE_MAX_CHARS} characters."
                 )));
             }
-            let created_at = coordinator
+            let existing = coordinator
                 .memory
                 .iter()
-                .find(|existing| existing.text == note)
+                .find(|existing| existing.text == note);
+            let created_at = existing
                 .map(|existing| existing.created_at.clone())
                 .unwrap_or_else(now_iso);
+            let until = existing.and_then(|existing| existing.until.clone());
+            let for_release = existing.and_then(|existing| existing.for_release.clone());
             memory.push(CoordinatorMemoryNote {
                 text: note,
                 created_at,
+                until,
+                for_release,
             });
         }
         if memory.len() > COORDINATOR_MEMORY_MAX_NOTES {
@@ -1276,6 +1284,68 @@ pub(super) fn apply_update(
                 "Keep a note to one line under {COORDINATOR_MEMORY_NOTE_MAX_CHARS} characters."
             )));
         }
+        let now = now_iso();
+        let current_version = crate::constants::GXSERVER_VERSION;
+        let until = match params
+            .get("until")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => {
+                let valid = chrono::DateTime::parse_from_rfc3339(raw).is_ok()
+                    || chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").is_ok();
+                if !valid {
+                    return Err(DomainStateError::bad_request(
+                        "Invalid --until value. Use YYYY-MM-DD (for example 2026-12-31) or an RFC3339 timestamp.",
+                    ));
+                }
+                let probe = CoordinatorMemoryNote {
+                    text: String::new(),
+                    created_at: now.clone(),
+                    until: Some(raw.to_string()),
+                    for_release: None,
+                };
+                if probe.is_expired(&now, current_version) {
+                    return Err(DomainStateError::bad_request(format!(
+                        "--until {raw} is already in the past; pick today or a future date."
+                    )));
+                }
+                Some(raw.to_string())
+            }
+            None => None,
+        };
+        let for_release = match params
+            .get("forRelease")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => {
+                let Some(parsed_rel) = super::later_hygiene::parse_semver_token(raw) else {
+                    return Err(DomainStateError::bad_request(
+                        "Invalid --for-release value. Use a version like 14.2.0.",
+                    ));
+                };
+                let normalized = format!(
+                    "{}.{}.{}",
+                    parsed_rel.major, parsed_rel.minor, parsed_rel.patch
+                );
+                let probe = CoordinatorMemoryNote {
+                    text: String::new(),
+                    created_at: now.clone(),
+                    until: None,
+                    for_release: Some(normalized.clone()),
+                };
+                if probe.is_expired(&now, current_version) {
+                    return Err(DomainStateError::bad_request(format!(
+                        "Ghostex is already on {current_version}; use a future release version for --for-release or use --until <YYYY-MM-DD>."
+                    )));
+                }
+                Some(normalized)
+            }
+            None => None,
+        };
         let replace_nums = parse_replace_numbers(params)?;
         if !replace_nums.is_empty() {
             for &number in &replace_nums {
@@ -1303,6 +1373,12 @@ pub(super) fn apply_update(
                 .iter()
                 .position(|existing| existing.text.eq_ignore_ascii_case(&note));
             let final_idx = if let Some(idx) = existing_idx {
+                if until.is_some() {
+                    coordinator.memory[idx].until = until.clone();
+                }
+                if for_release.is_some() {
+                    coordinator.memory[idx].for_release = for_release.clone();
+                }
                 idx
             } else {
                 let pos = insert_at.min(coordinator.memory.len());
@@ -1310,7 +1386,9 @@ pub(super) fn apply_update(
                     pos,
                     CoordinatorMemoryNote {
                         text: note.clone(),
-                        created_at: now_iso(),
+                        created_at: now.clone(),
+                        until: until.clone(),
+                        for_release: for_release.clone(),
                     },
                 );
                 pos
@@ -1324,6 +1402,12 @@ pub(super) fn apply_update(
                 .iter()
                 .position(|existing| existing.text.eq_ignore_ascii_case(&note));
             let final_idx = if let Some(idx) = existing_idx {
+                if until.is_some() {
+                    coordinator.memory[idx].until = until.clone();
+                }
+                if for_release.is_some() {
+                    coordinator.memory[idx].for_release = for_release.clone();
+                }
                 idx
             } else {
                 if coordinator.memory.len() >= COORDINATOR_MEMORY_MAX_NOTES {
@@ -1333,7 +1417,9 @@ pub(super) fn apply_update(
                 }
                 coordinator.memory.push(CoordinatorMemoryNote {
                     text: note.clone(),
-                    created_at: now_iso(),
+                    created_at: now,
+                    until,
+                    for_release,
                 });
                 coordinator.memory.len() - 1
             };

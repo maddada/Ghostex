@@ -586,6 +586,8 @@ pub(crate) fn transfer_supplementary_handoff_state(
                         .push(super::records::CoordinatorMemoryNote {
                             text: carried_text,
                             created_at: now.clone(),
+                            until: note.until.clone(),
+                            for_release: note.for_release.clone(),
                         });
                     dest_dirty = true;
                     record_imported_item(
@@ -643,6 +645,8 @@ pub(crate) fn transfer_supplementary_handoff_state(
                             .push(super::records::CoordinatorMemoryNote {
                                 text: ref_text,
                                 created_at: now.clone(),
+                                until: None,
+                                for_release: None,
                             });
                         dest_dirty = true;
                         record_imported_item(

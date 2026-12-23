@@ -1158,10 +1158,40 @@ pub(crate) fn plan_session(
     let message_resume_at = (notice.kind == "usageLimit" && hub_reset_at.is_none())
         .then(|| notice_reset.map(notice_reset_resume_at))
         .flatten();
+    let network_outage = connection_error
+        && (notice
+            .detail
+            .as_deref()
+            .is_some_and(super::api_errors::is_network_outage_error)
+            || notice
+                .details
+                .as_deref()
+                .is_some_and(super::api_errors::is_network_outage_error)
+            || transcript_failure
+                .as_ref()
+                .is_some_and(|failure| super::api_errors::is_network_outage_error(&failure.text)));
+    if network_outage && super::api_errors::outage_backoff(attempts).is_none() {
+        let paused = json!({
+            "status": "paused",
+            "reason": "Paused automatic retries after 3 network/DNS errors. Send a message or retry once online.",
+            "trigger": notice.kind,
+            "attempt": attempts,
+            "nextAttemptAt": Value::Null,
+            "updatedAt": now.to_rfc3339(),
+            "lastAttemptAt": recovery["lastAttemptAt"],
+            "errorText": notice.detail,
+            "pausedForOutage": true,
+        });
+        save(state, repo, &session, paused)?;
+        return Ok(None);
+    }
     let delay = if let Some(at) = hub_reset_at {
         (at - now).max(chrono::Duration::minutes(1))
     } else if let Some(at) = message_resume_at {
         (at - now).max(chrono::Duration::zero())
+    } else if network_outage {
+        super::api_errors::outage_backoff(attempts)
+            .unwrap_or_else(|| super::api_errors::error_backoff(attempts))
     } else if connection_error {
         super::api_errors::error_backoff(attempts)
     } else {

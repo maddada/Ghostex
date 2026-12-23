@@ -850,7 +850,7 @@ older cards by itself. To replace an older page from a different file, pass
 carry over automatically). To take back a page that is out of date, with its
 open questions, run `ghostex page retire <page>` (newer Ghostex;
 `ghostex page --help` says how). When the reader asks for edits from a Live
-page's menu or bottom bar, Ghostex sends `<ghostex-page-change>` with their
+page's menu or send bar, Ghostex sends `<ghostex-page-change>` with their
 note, picks so far, and the exact `--replaces` command; when they withdraw a
 page, Ghostex delivers `<ghostex-page-withdrawn>` so you stop waiting for its
 answers.
@@ -1019,8 +1019,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   "Add a note (optional)" once a choice is picked; typing with no pick sends
   `"Other"` with that text, or adds a note to a pick) under every choice
   question, ends the page with
-  an "Anything else?" box (the reader can type there and paste images) just
-  above the send button, and adds the send button. Nothing is preselected
+  an "Anything else?" box (the reader can type there and paste images), and adds
+  the send bar: a row at the top of the page on a computer, flat on the bottom
+  edge on a phone. It covers nothing, so leave no space for it. Nothing is preselected
   unless you mark it `recommended` or `picked` (the reader can also click a
   pick again to clear it), and a question left blank arrives as `"skipped"` (`null` in older
   Ghostex versions). Don't write your

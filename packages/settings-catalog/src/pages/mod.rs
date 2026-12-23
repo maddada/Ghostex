@@ -6,6 +6,7 @@ mod agents;
 mod autopilot;
 mod background_model;
 mod beads;
+mod broadcast_mode;
 mod browser_profiles;
 mod browser_use;
 mod cloud_boxes;
@@ -43,6 +44,7 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         debugging::page(),
         about::page(),
         actions::page(),
+        broadcast_mode::page(),
         accounts::page(),
         coordinators::page(),
         permissions::page(),
