@@ -94,8 +94,11 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     pub(super) side_list_place: SideListPlace,
     /// Where each depth's panel was anchored, so a panel can reopen in place.
     /// Each open panel's anchor, width, whether it drops below its trigger, and whether a dropped
-    /// list lines its right edge up with the trigger's instead of its left.
-    anchors: Vec<(Bounds<Pixels>, f32, bool, bool)>,
+    /// list lines its right edge up with the trigger's instead of its left, then whether it is a
+    /// side list (`side_list`).
+    anchors: Vec<(Bounds<Pixels>, f32, bool, bool, bool)>,
+    /// The id of the row a reopened mode list or plain model menu keeps highlighted.
+    reselect: Option<Value>,
     parent: *mut std::ffi::c_void,
     /// Opened at the pointer (right-click menus), drawn with `MenuMetrics::CONTEXT`.
     compact: bool,
@@ -214,7 +217,7 @@ impl ChatOptionMenu {
     pub(super) fn panel_hangs_above(&self, depth: usize, panel: Bounds<Pixels>) -> bool {
         self.anchors
             .get(depth)
-            .is_some_and(|&(anchor, _, _, _)| panel.bottom() <= anchor.top())
+            .is_some_and(|&(anchor, ..)| panel.bottom() <= anchor.top())
     }
 
     /// Gives the panel at `depth` a new content height, keeping the edge that faces its anchor (a
@@ -227,7 +230,7 @@ impl ChatOptionMenu {
         rows: Vec<Value>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(&(anchor, _, _, _)), Some(&handle)) =
+        let (Some(&(anchor, ..)), Some(&handle)) =
             (self.anchors.get(depth), self.windows.get(depth))
         else {
             return;
@@ -596,9 +599,11 @@ impl ChatOptionMenu {
     /// Reopens the panel at `depth` with new rows, re-placed against its original anchor.
     /// The Switch Account panel uses this when it grows past the room below its top edge.
     pub(super) fn reopen(&mut self, depth: usize, rows: Vec<Value>, cx: &mut Context<Self>) {
-        if let Some(&(anchor, width, below, right)) = self.anchors.get(depth) {
+        if let Some(&(anchor, width, below, right, side_list)) = self.anchors.get(depth) {
             self.reopening = true;
+            self.side_list = side_list;
             self.open_panel_at(rows, anchor, width, depth, below, right, cx);
+            self.side_list = false;
             self.reopening = false;
         }
     }
@@ -617,7 +622,9 @@ impl ChatOptionMenu {
             return;
         }
         self.anchors.truncate(depth);
-        self.anchors.push((anchor, width, below, right_aligned));
+        self.anchors
+            .push((anchor, width, below, right_aligned, self.side_list));
+        let reselect = self.reselect.take();
         for row in &mut rows {
             if let Some(action) = row["hotkeyAction"].as_str() {
                 row["detail"] = crate::app::hotkeys::gpui_configured_hotkey_label(action).into();
@@ -1060,10 +1067,15 @@ impl ChatOptionMenu {
                             let snooze_picker = ChatOptionMenu::panel_snooze_picker(
                                 &menu, depth, &rows, window, cx,
                             );
-                            // A mode list opens on the mode in use, so the arrows start there.
-                            let selected = mode_section::is_mode_list(&rows)
-                                .then(|| rows.iter().position(|row| row["checked"] == true))
-                                .flatten();
+                            // A mode list opens on the mode in use, so the arrows start there; one
+                            // reopened in place stays on the row it was on.
+                            let selected = reselect
+                                .and_then(|id| rows.iter().position(|row| row["id"] == id))
+                                .or_else(|| {
+                                    mode_section::is_mode_list(&rows)
+                                        .then(|| rows.iter().position(|row| row["checked"] == true))
+                                        .flatten()
+                                });
                             ChatOptionMenuPanel {
                                 menu,
                                 depth,
@@ -1164,9 +1176,18 @@ impl ChatOptionMenuPanel {
                 self.rows = Arc::new(next);
                 cx.notify();
             }
-            _ => self
-                .menu
-                .update(cx, |menu, cx| menu.reopen(depth, next, cx)),
+            _ => {
+                let highlighted = self
+                    .selected
+                    .and_then(|index| self.rows.get(index))
+                    .map(|row| row["id"].clone())
+                    .filter(Value::is_string);
+                self.menu.update(cx, |menu, cx| {
+                    menu.reselect = highlighted;
+                    menu.reopen(depth, next, cx);
+                    menu.reselect = None;
+                })
+            }
         }
     }
 }
@@ -1329,6 +1350,7 @@ impl NativeChatView {
             side_list: false,
             side_list_place: SideListPlace::Right,
             anchors: vec![],
+            reselect: None,
             parent,
             compact: below,
             rekeys: 0,

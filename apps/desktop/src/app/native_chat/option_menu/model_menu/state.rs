@@ -132,6 +132,18 @@ fn selected_row(view: &Value) -> usize {
         .unwrap_or(0)
 }
 
+/// The cursor position a reopened card takes over from the one it replaces (`cursor` on its row).
+fn kept_stop(view: &Value, cursor: &Value) -> Option<usize> {
+    if cursor["mode"] == true {
+        return mode_stop(view);
+    }
+    let key = cursor["row"].as_str()?;
+    view["rows"]
+        .as_array()?
+        .iter()
+        .position(|row| row["key"].as_str() == Some(key))
+}
+
 /// The card's height without the 14px of padding and border `open_panel_at` adds for a row menu.
 pub(in crate::app::native_chat::option_menu) fn menu_height(marker: &Value) -> f32 {
     let lines = marker["lines"].as_u64().unwrap_or(0) as f32;
@@ -190,8 +202,9 @@ impl ModelMenuState {
         if view["searchEnabled"] == true {
             search.read(cx).focus_handle(cx).focus(window, cx);
         }
-        Some(Self {
-            active: selected_row(&view),
+        let kept = kept_stop(&view, &rows[0]["modelMenu"]["cursor"]);
+        let state = Self {
+            active: kept.unwrap_or_else(|| selected_row(&view)),
             view,
             flyout: None,
             button_tops: Default::default(),
@@ -203,7 +216,11 @@ impl ModelMenuState {
             shake_at: None,
             search,
             _search_subscription: search_subscription,
-        })
+        };
+        if let Some(stop) = kept {
+            state.scroll_to_stop(stop, ScrollStrategy::Nearest);
+        }
+        Some(state)
     }
 
     pub(super) fn rows(&self) -> &[Value] {
@@ -462,6 +479,14 @@ impl ChatOptionMenuPanel {
             || marker["mode"] != current["mode"]
         {
             marker["reopen"] = true.into();
+            // The card made again for the Mode row's note keeps its cursor (`kept_stop`).
+            if !buttons_changed && next["tab"] == state.view["tab"] {
+                if state.mode_stop() == Some(state.active) {
+                    marker["cursor"] = json!({"mode": true});
+                } else if let Some(row) = state.rows().get(state.active) {
+                    marker["cursor"] = json!({"row": row["key"]});
+                }
+            }
             let depth = self.depth;
             self.menu.update(cx, |menu, cx| {
                 menu.reopen(depth, vec![json!({"modelMenu":marker})], cx)

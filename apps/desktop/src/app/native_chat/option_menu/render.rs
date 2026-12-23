@@ -484,9 +484,15 @@ impl ChatOptionMenuPanel {
             }
             // The model pop-up's mode list shuts on its own, as the pop-up's other side lists do, and
             // on the arrow that points back at the pop-up whichever side it opened on.
-            "escape" | "right" if self.depth > 0 && mode_section::is_mode_list(&self.rows) => {
-                let place = self.menu.read(cx).side_list_place;
-                if key == "escape" || place != SideListPlace::Right {
+            "escape" | "left" | "right"
+                if self.depth > 0 && mode_section::is_mode_list(&self.rows) =>
+            {
+                let outward = match self.menu.read(cx).side_list_place {
+                    SideListPlace::Left => key == "left",
+                    SideListPlace::Right => key == "right",
+                    SideListPlace::Over => false,
+                };
+                if !outward {
                     let depth = self.depth;
                     self.menu
                         .update(cx, |menu, cx| menu.truncate(depth, true, cx));
