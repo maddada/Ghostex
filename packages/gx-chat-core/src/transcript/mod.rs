@@ -59,6 +59,7 @@ pub mod page_answers;
 pub mod page_change;
 pub mod page_labels;
 pub mod page_thumbnails;
+pub mod picture_reads;
 pub mod pictures;
 pub mod plan_card;
 pub mod pr_watch;

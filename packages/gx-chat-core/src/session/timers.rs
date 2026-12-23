@@ -54,6 +54,8 @@ pub fn held_while_hidden(key: &str) -> bool {
             | "menus.contextMeter"
             | "menus.switchClock"
             | "menus.accountsPoll"
+            // A picture nobody is looking at; showing the chat reads what is due.
+            | crate::transcript::picture_reads::RETRY_TIMER
             // Off-screen historical placeholder projection only serves scrolling up inside a shown
             // chat; the visible eager tail is already projected, and showing the chat fires a Tick
             // that resumes backfill immediately.
