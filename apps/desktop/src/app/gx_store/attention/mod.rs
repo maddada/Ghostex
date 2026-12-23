@@ -6,3 +6,5 @@
 mod host;
 mod pane_state;
 mod report;
+
+pub(crate) use host::attention_sound;

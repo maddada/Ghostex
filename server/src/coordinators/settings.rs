@@ -757,6 +757,8 @@ fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), Domai
                     own.join("; ")
                 ),
                 created_at: now_iso(),
+                until: None,
+                for_release: None,
             });
         }
         if record.memory.len() != before || !own.is_empty() {

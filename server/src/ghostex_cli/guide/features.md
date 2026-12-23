@@ -6128,8 +6128,13 @@ version of the Projects features in Cursor and Claude Code.
   ping takes the card's other pings with it and leaves the question to the
   coordinator, without asking you again. A question the thread or the
   coordinator already sent you as a ping or a Live page is not sent twice. Worker
-  rows keep only their yellow working dot. `workerNotifications` decides only whether worker news also
-  reaches the bell.
+  rows keep only their yellow working dot. Once a worker question enters the coordinator's Inbox
+  (a Blocked ask, a Ping, a Live page, or a built-in question still waiting after a minute),
+  Ghostex alerts you once from the coordinator (bell row, Needs You sound, system banner, and phone
+  push opening the coordinator), even while `workerNotifications` is Off and whether the coordinator
+  is running or sleeping; sleeping coordinators also keep their pink dot for open asks and Live
+  pages. `workerNotifications` decides whether other worker news (finished turns, stalls, errors,
+  and the first minute of built-in questions) reaches the bell or alerts.
 - **Work items**: a coordinator keeps each line of work as one work item (W7),
   named the way you would name it, with one line saying where it stands, who has
   the ball (you, the coordinator or a thread) and one of six statuses: **Needs
@@ -6995,13 +7000,16 @@ The levels:
   project folder is always blocked. Terminal-based chats started with an
   agent's own skip flag have no delete check.
 
-**Ghostex's own tools in Native Codex chats**: an agent there uses Ghostex
-through tools instead of the `ghostex` command. Showing a page, checking it,
-adding a to-do or question for you, asking for a secret, its work item and
-reading chats, projects and settings run without asking. Messaging another
-agent, starting one, or any other Ghostex command that changes something shows a
-card first, with Approve, **Always allow in this project** and Deny; the card
-says what Always allow covers. In a chat set to Skip permissions nothing asks.
+**Ghostex's own tools in Native Codex and Antigravity chats**: an agent there
+uses Ghostex through tools instead of the `ghostex` command (in Antigravity,
+Ghostex's isolated ACP settings also mount the Ghostex binary folder read-only
+so offline shell commands like `ghostex visual build` succeed inside the
+sandbox). Showing a page, checking it, adding a to-do or question for you,
+asking for a secret, peeking at a screenshot, its work item and reading chats,
+projects and settings run without asking. Messaging another agent, starting one,
+or any other Ghostex command that changes something shows a card first, with
+Approve, **Always allow in this project** and Deny; the card says what Always
+allow covers. In a chat set to Skip permissions nothing asks.
 `ghostex tools allowed` lists what you always allow in each project, and
 `ghostex tools forget <number> --project-id <id>` (or `--all`) makes it ask
 again. Terminal-based chats use the `ghostex` command.
@@ -10154,7 +10162,10 @@ Ghostex plays a sound and shows a notification (on the computer and, with push o
 on the phone) only when something needs you. A coordinator's thread (on this computer
 or a connected computer) finishing its work never alerts and leaves no Finished row in
 Notifications while Workers (`workerNotifications`, Off by default) is Off: it reports
-to its coordinator. A coordinator that finishes a turn
+to its coordinator. Any worker question sent to the coordinator's Inbox (Blocked asks, Pings, Live
+pages, or a built-in question still waiting after a minute) still alerts you once from the
+coordinator even while Workers is Off, and sleeping coordinators keep their pink dot until those
+questions are answered. A coordinator that finishes a turn
 while any of its threads is still working gets no blue dot and stays quiet; the turn
 that ends with no thread working gets the dot and one notification. While threads
 work, a coordinator still alerts when it needs you: it asks you something, opens an

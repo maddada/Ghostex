@@ -2936,7 +2936,7 @@
     {
       "key": "workerNotifications",
       "title": "Workers",
-      "subtitle": "How a coordinator's workers reach you. A worker shows only a yellow dot while it works, and its questions go to the coordinator that started it: one that still blocks the worker after a minute also shows in that coordinator's Inbox, where you can answer it. Off: when they finish, ask a question, can't take a message, stop moving or hit an error, only their coordinator is told, with no bell alerts. Silent: they also show in the bell, without the sound or system notification. Sound: they alert like any other agent. An approval, every account out of usage and a sign-in that stopped working always reach you.",
+      "subtitle": "How a coordinator's workers reach you. A worker shows only a yellow dot while it works, and its built-in questions go to the coordinator that started it first; one still waiting after a minute moves into that coordinator's Inbox. Off: when workers finish, can't take a message, stop moving or hit an error, only their coordinator is told, with no bell alerts. Silent: those also show in the bell, without the sound or system notification. Sound: they alert like any other agent. Any worker question sent to your coordinator's Inbox (Blocked, Pings, Live pages, or a built-in question still waiting after a minute), plus approvals, every account out of usage and a sign-in that stopped working, always reach you via the coordinator.",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",

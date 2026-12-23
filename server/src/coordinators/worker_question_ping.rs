@@ -17,8 +17,14 @@
 //! waiting worker, only while that same card still waits there, and only the first one; a failed
 //! delivery files the question again, and an early answer, a cancel, a replacement or a closed
 //! worker takes back only that card's Pings. The timer never answers a question or allows
-//! anything. Worker rows keep only their yellow working dot and their wait time (no pink dot), and
-//! a worker question adds no bell alert of its own with Workers off (worker_alerts.rs).
+//! anything. Worker rows keep only their yellow working dot and their wait time (no pink dot).
+//!
+//! CDXC:Coordinators 2026-12-23 DECISION (GitHub #2069, Q1126 `all-inbox-questions`, Q1127
+//! `alert-from-ask`): updates the Q2185 silence rule above so that once a worker's built-in
+//! question has waited 60 seconds and lands as a Ping in its coordinator's Inbox, Ghostex fires
+//! one coordinator-owned `needsInput` alert directly from the Ping (`notify_coordinator_worker_ask`,
+//! coalescing multi-question cards into one alert), even while Workers is Off. The first 60
+//! seconds remain silent while the coordinator has its chance to answer routine questions.
 //! The minute is counted on gxserver from when it first saw the card, kept in
 //! `coordinator-worker-question-pings.json`, so every client, a reconnect and a restart share it.
 //! A card with the same words asked again later is a new card once the first one was seen gone.
@@ -727,6 +733,11 @@ pub(crate) fn sweep(
                     &wait.coordinator.0,
                     &wait.coordinator.1,
                 );
+                crate::notification_feed::clear_coordinator_worker_ask_if_none_open(
+                    state,
+                    db,
+                    &wait.coordinator,
+                );
             }
             changed = true;
         }
@@ -816,6 +827,13 @@ pub(crate) fn sweep(
         changed = true;
         match file_pings(state, db, repository, &thread, &question.questions) {
             Ok(asks) => {
+                let first_tag = asks.first().map(|ask| ask.tag.clone()).unwrap_or_default();
+                let titles: Vec<String> = question
+                    .questions
+                    .iter()
+                    .enumerate()
+                    .map(|(place, q)| ask_of(q, place, question.questions.len()).title)
+                    .collect();
                 log(
                     state,
                     "coordinator.workerQuestionPing",
@@ -837,6 +855,16 @@ pub(crate) fn sweep(
                     repository,
                     &wait.coordinator.0,
                     &wait.coordinator.1,
+                );
+                crate::notification_feed::notify_coordinator_worker_ask(
+                    state,
+                    db,
+                    repository,
+                    &wait.coordinator,
+                    &wait.thread,
+                    &first_tag,
+                    &titles,
+                    false,
                 );
             }
             Err(error) => {
@@ -920,6 +948,11 @@ pub(crate) fn check_worker_question_answer(
             withdraw(db, &wait);
             guard.waits.remove(&thread_id(ask.thread()));
             save(&state.paths, &guard);
+            crate::notification_feed::clear_coordinator_worker_ask_if_none_open(
+                state,
+                db,
+                &wait.coordinator,
+            );
         }
         return Some(Err(DomainStateError::bad_request(
             "This question was already answered or ended in the worker's chat.",
@@ -964,6 +997,11 @@ pub(crate) fn take_worker_question_answer(
         if !wait.dismissed {
             wait.dismissed = true;
             withdraw(db, wait);
+            crate::notification_feed::clear_coordinator_worker_ask_if_none_open(
+                state,
+                db,
+                &wait.coordinator,
+            );
             let thread_title =
                 crate::domain::DomainRepository::new(db, state.metadata.server_id.as_str())
                     .get_session(&wait.thread.0, &wait.thread.1)
