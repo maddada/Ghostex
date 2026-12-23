@@ -15,7 +15,7 @@
 - **Send one card of a Live page before the rest.** On a page with five or more questions, every card has Send this one. It sends only that card, so the agent can start on it while the page stays open for the others. You have five seconds to press Unsend. The card then shows when the work is under way and links to the result, and Change lets you send something different. Submit sends the cards you haven’t sent yet. Pages you already have get it too, also on the phone.
 - **A Live page’s count tells your answers from its suggestions.** Touch one card of a page with 22 suggested answers and it says “1 answered · 21 suggested” instead of “22 of 22 answered”.
 - **The chat tells you when and why it was compacted automatically,** instead of showing a "/compact" you never typed. One line says what happened, how much smaller the chat got and why. Its ⋯ menu turns that off, with Undo, or opens the setting, now called Compact idle chats automatically. A coordinator no longer gets a "could not be read" report when one of its threads is compacted while idle.
-- **Beads is in the chat's ••• on the phone,** under More beside Changes, while the computer has Beads turned on. Branches moved next to Fork.
+- **The phone chat's ••• starts with two rows of tiles:** Rename, Files & Links, Side Chat and Attach, then Files, Changes, New Terminal and Search. Files, Changes and New Terminal are no longer under More. Beads is there while the computer has Beads turned on, and Branches moved next to Fork.
 
 ## 14.1.0 - 2026-12-23
 
