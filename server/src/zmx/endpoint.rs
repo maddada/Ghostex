@@ -675,8 +675,17 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 status". A session with an unanswered question card (the pink question dot) is
                 waiting on the user, so every client's inactivity sweep is declined here too; an
                 explicit Sleep on the row still goes through.
+                Cards and Needs you to-dos put the pink dot there too, and one can open after the
+                sweep picked the session.
                 */
-                if crate::session_approval::session_has_question(&session) {
+                let key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+                if crate::session_approval::session_has_question(&session)
+                    || crate::coordinators::inbox_waits_on_user(
+                        repository.connection(),
+                        &key,
+                        &session,
+                    )
+                {
                     return Ok(ZmxEndpointOutput {
                         created_workspace_terminal: None,
                         result: json!({ "declined": "pendingQuestion", "session": session }),

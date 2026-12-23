@@ -79,6 +79,18 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
     counts
 }
 
+/// Whether a card or a Needs you to-do of `session` (its stored row) waits on the user now. Those of
+/// a silenced v1 coordinator never do: its dot shows none, so they must not keep it awake.
+pub(crate) fn inbox_waits_on_user(
+    db: &Connection,
+    key: &SessionKey,
+    session: &serde_json::Value,
+) -> bool {
+    !super::v2_rollout::is_v1_silenced(db, key)
+        && (crate::session_needs_you::open_count(session) > 0
+            || open_unsnoozed_ask_count(db, key) > 0)
+}
+
 /// How many of the stored `asks` of `item` wait; `read` holds the coordinator's read asks once an
 /// open one needed them.
 fn waiting_in(
