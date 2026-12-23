@@ -194,6 +194,8 @@ impl NativeChatView {
         // This can run while a document is taken in.
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |this, cx| {
+                // Catch up's keys reach the chat that has the keyboard; the Inbox had it until now.
+                this.focus_requested = true;
                 this.invoke(
                     json!({ "type": "inboxCatchUp", "op": "start", "tour": tour }),
                     cx,
