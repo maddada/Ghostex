@@ -146,6 +146,10 @@ struct Kept {
     text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     version: Option<DraftVersion>,
+    /// Its bubble in `state.pending.sends`. One that was leaving when the app closed is kept with
+    /// the chat as sent (session/persistence.rs), and goes when the words come back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    echo: Option<String>,
     until_ms: i64,
 }
 
@@ -920,6 +924,9 @@ fn settle_rpc(
                 .as_ref()
                 .is_some_and(|version| crate::composer::send::is_consumed(state, version));
         if !sent {
+            if let Some(echo) = &left.echo {
+                sends::drop_send(state, echo);
+            }
             return give_back(state, "", left.text);
         }
     }
@@ -1027,6 +1034,7 @@ fn kept(state: &ChatState) -> Vec<Kept> {
                 id: ticket.id.clone(),
                 text: masked(submission.typed_text()),
                 version: submission.version.clone(),
+                echo: submission.pending_id.clone(),
                 until_ms: 0,
             })
         });
@@ -1034,6 +1042,7 @@ fn kept(state: &ChatState) -> Vec<Kept> {
         id: waiting.id.clone(),
         text: masked(text_of(&waiting.action)),
         version: version_of(&waiting.action),
+        echo: waiting.pending_id.clone(),
         until_ms: waiting.due_ms + COPY_GRACE_MS,
     });
     composer
