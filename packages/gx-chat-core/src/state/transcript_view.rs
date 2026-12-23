@@ -136,6 +136,8 @@ pub struct TranscriptViewState {
     pub question_forms: crate::state::Stamped<Vec<crate::transcript::question_forms::QuestionForm>>,
     /// The answers that arrived, for pages and forms alike.
     pub page_answers: crate::state::Stamped<Vec<crate::transcript::page_answers::PageAnswers>>,
+    /// The texts of sent messages their commands do not show (`transcript/sent_texts.rs`).
+    pub sent_texts: crate::transcript::sent_texts::SentTexts,
     /// The forms and question pages, oldest first (`transcript/open_questions.rs`).
     pub askers: crate::state::Stamped<Vec<crate::transcript::open_questions::Asker>>,
     /// The `loadWork` reads in flight or failed, keyed by the turn's user-message id. This is the
@@ -306,6 +308,8 @@ pub struct ProjectionInputs {
     pub session_directory_revision: u64,
     /// `SessionState::agent_message_deliveries`: the statuses on sent agent message cards.
     pub agent_message_deliveries: Option<serde_json::Value>,
+    /// `SentTexts::revision`: the texts of sent messages gxserver was asked for.
+    pub sent_texts_revision: u64,
     /// The bar above the chat box still shows the newest finished turn's "Worked for"
     /// (`rows::worked_line_shown`), so that turn's own fold leaves its time out.
     pub worked_line_shown: bool,
@@ -351,6 +355,7 @@ impl Default for TranscriptViewState {
             answered_pages: Vec::new(),
             question_forms: Default::default(),
             page_answers: Default::default(),
+            sent_texts: Default::default(),
             askers: Default::default(),
             deferred_work: Default::default(),
             detail_revision: 0,

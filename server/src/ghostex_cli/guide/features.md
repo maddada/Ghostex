@@ -5773,7 +5773,9 @@ the other session's title: Message from <session title> for one another agent
 sent (thread reports included), Message to <session title> for one this
 session's agent sent with `agents send`, `agents create --task` or
 `coordinator start-thread`. Click the title to switch to that session; click the
-rest of the line to read the whole message. A mention of a session in a message
+rest of the line to read the whole message: the text that was really sent, also
+when the agent's command built it from files or variables. If Ghostex can't find
+it, the card says why and links to the other chat. A mention of a session in a message
 (from Copy > Ghostex Session ID or the `+` list) shows as the agent's logo and the session's
 current title with a faint dotted underline, which grows stronger under the
 pointer, and a dot while the session is busy (amber while it works, red when it

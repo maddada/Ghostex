@@ -80,6 +80,15 @@ pub(super) async fn route_chat_http(
             )
             .await
         }
+        super::sent_agent_messages::READ_SENT_AGENT_MESSAGES_ENDPOINT => {
+            super::sent_agent_messages::handle_read_sent_agent_messages_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/readSessionChatToolOutput" => {
             crate::session_chat_tool_outputs::handle_read_tool_output_http(
                 &state,
