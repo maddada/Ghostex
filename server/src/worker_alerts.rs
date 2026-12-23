@@ -10,11 +10,25 @@
 //! - Q3242: a message that has waited on the thread's input box goes to the coordinator only.
 //! - Q3243: an approval still reaches the user (row, banner, sound, push), and opens the
 //!   coordinator, where the card is relayed (`openSessionId` on the row and the push).
-//! - Q3244: a question card goes to the coordinator first (it already gets a "waiting for an
-//!   answer" report). Since 2026-12-21 (GitHub #1999, Q2184 and Q2185) the worker's row shows no
-//!   pink dot (only its yellow working dot and its wait time), a question still blocking the worker
-//!   after a minute becomes a Ping in that coordinator's Inbox (coordinators/worker_question_ping.rs),
-//!   and Off adds no bell alert for it; this replaces "the user sees the pink dot only".
+//! - Q3244: a built-in question card (`AskUserQuestion`, `request_user_input`) goes to the
+//!   coordinator first (it already gets a "waiting for an answer" report). Since 2026-12-21
+//!   (GitHub #1999, Q2184 and Q2185) the worker's row shows no pink dot (only its yellow working
+//!   dot and its wait time), and a question still blocking the worker after a minute becomes a Ping
+//!   in that coordinator's Inbox (coordinators/worker_question_ping.rs); this replaces "the user
+//!   sees the pink dot only".
+//! - CDXC:Notifications 2026-12-23 DECISION (GitHub #2069, Q1126 `all-inbox-questions` and Q1127
+//!   `alert-from-ask`, `sleeping-pink-dot`, `settings-help-copy`):
+//!   User chose Option A ("Every worker question sent to your Inbox") plus all three structural
+//!   fixes: whenever a worker files a question directly into its coordinator's Inbox (`needs-you
+//!   add --holds`, `needs-you add`, worker `coordinator item ask`, or a built-in question still
+//!   blocking after 60s via `worker_question_ping.rs`), Ghostex fires one coordinator-owned
+//!   `needsInput` alert directly from the ask (bell row, Needs You sound, system banner, and phone
+//!   `Question` push opening the coordinator's Inbox), coalescing multiple asks in one worker turn,
+//!   even while Workers is Off and whether the coordinator is idle, working, sleeping, or already
+//!   in attention. Sleeping/released coordinators keep their pink `pendingQuestionCount` dot for
+//!   open asks and Live pages (`coordinators/presentation.rs`). Worker finished turns, errors,
+//!   stalls, and 0-60s routine built-in questions stay silent while Workers is Off (Q3241-Q3243,
+//!   Q3245-Q3247 unchanged; updates the worker-question silence parts of Q3244 and Q2185).
 //! - Q3245: not moving, an error Ghostex could not get past, and a memory-guard stop are the
 //!   coordinator's to handle; the user sees the red dot only. Every account out of usage and a
 //!   sign-in that stopped working still alert: only the user can fix those.

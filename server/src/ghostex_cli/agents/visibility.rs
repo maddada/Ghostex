@@ -64,3 +64,25 @@ pub(crate) fn require_launchable_agent(
         ))),
     }
 }
+
+/// `require_launchable_agent` for a computer Ghostex picks itself: the agent must be installed and
+/// signed in there too. A computer on an older Ghostex says neither, and passes.
+pub(crate) fn require_startable_agent(
+    agent_id: &str,
+    allow_hidden: bool,
+    flags: &Flags,
+) -> CliResult<Value> {
+    let row = require_launchable_agent(agent_id, allow_hidden, flags)?;
+    for (mark, why) in [
+        ("cliMissing", "isn't installed"),
+        ("signedOut", "is signed out"),
+    ] {
+        if row[mark] == true {
+            return Err(CliError::Other(format!(
+                "{} {why} there",
+                text(&row, "name")
+            )));
+        }
+    }
+    Ok(row)
+}

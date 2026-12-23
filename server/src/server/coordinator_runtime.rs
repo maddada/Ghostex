@@ -4611,6 +4611,101 @@ pub(crate) fn handle_coordinator_http_with_caller(
     }
     let mut output =
         coordinators::handle_coordinator_endpoint(endpoint_path, db, repository, params)?;
+    // CDXC:Notifications 2026-12-23 (GitHub #2069, Q1126/Q1127): a worker filing an ask directly
+    // via `coordinator item ask` alerts once from its coordinator, matching `needs-you add` and
+    // 60s built-in question Pings.
+    if endpoint_path == "/api/coordinatorWork"
+        && params.get("op").and_then(Value::as_str) == Some("ask")
+        && output.result.get("workerScoped") == Some(&Value::Bool(true))
+        && output.result.get("alreadyOpen").is_none()
+    {
+        let text = |v: &Value, key: &str| {
+            v.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let coord = (
+            text(&output.result, "coordinatorProjectId"),
+            text(&output.result, "coordinatorSessionId"),
+        );
+        let worker = (
+            params
+                .get("projectId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        );
+        let ask_title = params
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let holds = params.get("holds").and_then(Value::as_bool) == Some(true);
+        let tag = output.result["asks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|ask| ask["open"] == true)
+            .filter_map(|ask| ask["tag"].as_str())
+            .max_by_key(|tag| tag.trim_start_matches('Q').parse::<u64>().unwrap_or(0))
+            .unwrap_or_default()
+            .to_string();
+        if !coord.0.is_empty() && !coord.1.is_empty() && !ask_title.is_empty() {
+            crate::notification_feed::notify_coordinator_worker_ask(
+                state,
+                db,
+                repository,
+                &coord,
+                &worker,
+                &tag,
+                &[ask_title],
+                holds,
+            );
+        }
+    }
+    if matches!(
+        endpoint_path,
+        "/api/coordinatorBoard" | "/api/coordinatorWork"
+    ) && matches!(
+        params.get("op").and_then(Value::as_str),
+        Some("answer" | "reply" | "cancel" | "settle" | "snooze")
+    ) {
+        let coord = if output.result.get("workerScoped") == Some(&Value::Bool(true)) {
+            (
+                output.result["coordinatorProjectId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                output.result["coordinatorSessionId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        } else {
+            (
+                params
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        };
+        if !coord.0.is_empty() && !coord.1.is_empty() {
+            crate::notification_feed::clear_coordinator_worker_ask_if_none_open(state, db, &coord);
+        }
+    }
     if let Some(ask) = thread_ask {
         // The answer goes to the worker's own card, not as a message (worker_question_ping.rs).
         if let Some(forwarded) = coordinators::take_worker_question_answer(state, db, &ask, params)

@@ -657,6 +657,11 @@ pub(crate) async fn dispatch(
         Some("startupError") => startup_error(state, params),
         Some("agentUpdating") => agent_updating(params),
         Some("optionsChanged") => options_changed(state, params),
+        Some("screenInput") => {
+            let (project_id, session_id) = channel_key(params)?;
+            crate::free_computers::note_native_tool(&project_id, &session_id, params);
+            Ok(json!({ "recorded": true }))
+        }
         Some("rateLimits") => {
             let (project_id, session_id) = channel_key(params)?;
             Ok(crate::accounts::live_usage::record(
@@ -667,7 +672,7 @@ pub(crate) async fn dispatch(
             ))
         }
         _ => Err(DomainStateError::bad_request(
-            "The chat channel action is poll, ack, close, trust, readGrants, startupError, agentUpdating, rateLimits or optionsChanged.",
+            "The chat channel action is poll, ack, close, trust, readGrants, startupError, agentUpdating, rateLimits, optionsChanged or screenInput.",
         )),
     }
 }

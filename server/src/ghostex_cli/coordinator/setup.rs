@@ -115,7 +115,28 @@ fn show(parsed: &ParsedArgs) -> CliResult<()> {
         .filter(|computer| computer["allowed"] == true)
         .filter_map(|computer| computer["name"].as_str())
         .collect();
-    println!("  Computers threads may run on: {}.", allowed.join(", "));
+    // A gxserver older than the rules only knows on and off.
+    let rule_words =
+        |rule: &str| crate::free_computers::rules::Rule::from_word(rule).map(|rule| rule.label());
+    let ruled: Vec<String> = settings["computers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|computer| {
+            let rule = rule_words(computer["rule"].as_str()?)?;
+            Some(format!("{}: {rule}", computer["name"].as_str()?))
+        })
+        .collect();
+    if ruled.is_empty() {
+        println!("  Computers threads may run on: {}.", allowed.join(", "));
+        return Ok(());
+    }
+    println!("  When agents may start work: {}.", ruled.join(", "));
+    println!(
+        "  The user is away after {} minutes without input. Kept free: {} GB of memory, {} GB of storage.",
+        settings["awayAfterMinutes"], settings["keepFree"]["memoryGb"], settings["keepFree"]["storageGb"]
+    );
+    println!("  ghostex computers shows which are free now.");
     Ok(())
 }
 

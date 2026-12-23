@@ -12,6 +12,7 @@ mod coming_pages;
 mod compaction_policy;
 mod completion_gate;
 pub(crate) mod control;
+pub(crate) use control::AUTO_COMPUTER;
 mod copy_from;
 mod create;
 mod customize;

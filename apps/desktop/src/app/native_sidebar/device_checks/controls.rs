@@ -8,7 +8,7 @@ use crate::app::window::settings_modal::{
     model::SettingsTabId,
     palette::SettingsPalette,
     store::SettingsStore,
-    tabs::remote::{RemoteTab, YOUR_COMPUTERS},
+    tabs::remote::{OpenSettingsPage, RemoteTab, YOUR_COMPUTERS},
 };
 use gpui::{AnimationExt as _, Entity};
 
@@ -195,6 +195,30 @@ impl GhostexGpuiApp {
             cx,
         );
     }
+
+    /// Moves the Settings window to another page, once the click that asked is over: the window is
+    /// mid-update until then (see `route_remote`).
+    fn settings_page_opener(&self, cx: &mut Context<Self>) -> OpenSettingsPage {
+        let app = cx.weak_entity();
+        std::rc::Rc::new(move |tab, _window, cx| {
+            let app = app.clone();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    let Some(kind) = app.settings_window.as_ref().map(|modal| modal.kind) else {
+                        return;
+                    };
+                    app.update_native_app_modal(
+                        kind,
+                        cx,
+                        |settings: &mut GpuiSettingsModalWindow, window, cx| {
+                            settings.select_page(tab, window, cx)
+                        },
+                    );
+                });
+            });
+        })
+    }
+
     pub(super) fn remote_panel(
         &mut self,
         window: &mut Window,
@@ -202,7 +226,9 @@ impl GhostexGpuiApp {
     ) -> Option<AnyElement> {
         if let Some(request) = self.native_sidebar.checks.controls.request.take() {
             let store = self.make_remote_store(request, cx);
-            let view = cx.new(|cx| RemoteTab::new(store.clone(), window, cx));
+            let open_page = self.settings_page_opener(cx);
+            let view = cx
+                .new(|cx| RemoteTab::new(store.clone(), window, cx).opening_pages_with(open_page));
             let c = &mut self.native_sidebar.checks.controls;
             c.store = Some(store);
             c.view = Some(view);

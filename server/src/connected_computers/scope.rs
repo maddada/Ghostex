@@ -13,6 +13,8 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // Reads: the session list, projects, agent types, the presentation the report checker reads.
     "/api/health/server",
     super::probe::ENDPOINT,
+    // CDXC:FreeComputers 2026-12-23 DECISION: User (the page "Knowing which computers are free for agents"): your own connected computers with Agent access on may read whether this computer is in use, since when, and how much room it has; nothing says why, and nothing can be changed. A pair from before this refuses it and shows as "update to see this".
+    crate::free_computers::READ_ENDPOINT,
     "/api/listProjects",
     "/api/listRecentProjects",
     "/api/listSessions",

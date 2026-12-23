@@ -41,6 +41,9 @@ pub(super) struct Arguments {
     pub standalone: bool,
     /// `--chrome`: start a Claude Code session with `--chrome` (browser tools connected).
     pub chrome: bool,
+    /// `--light` and `--install-release`: what the start says about itself to the computer it
+    /// runs on (ghostex_cli/free_computers.rs).
+    pub start_kind: crate::ghostex_cli::free_computers::Kind,
     /// `--account`: the account number, email or id switch-account moves the session to.
     pub account: Option<String>,
     /// `--force`: switch-account interrupts a running turn and sends "." after the switch.
@@ -100,6 +103,7 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
         allow_hidden: false,
         standalone: false,
         chrome: false,
+        start_kind: Default::default(),
         account: None,
         force: false,
         user_named: false,
@@ -134,6 +138,8 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
             "--allow-hidden" => parsed.allow_hidden = true,
             "--standalone" => parsed.standalone = true,
             "--chrome" => parsed.chrome = true,
+            "--light" => parsed.start_kind.light = true,
+            "--install-release" => parsed.start_kind.release_install = true,
             "--worktree" => parsed.worktree = true,
             "--main-coordinator" => parsed.main_coordinator = true,
             "--as-user" => parsed.as_user = true,
@@ -329,6 +335,12 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
         return Err(CliError::Other(
             "--task, --title, --project-id, --path, --allow-hidden, and --standalone are only available for create."
                 .into(),
+        ));
+    }
+    if (parsed.start_kind.light || parsed.start_kind.release_install) && parsed.command != "create"
+    {
+        return Err(CliError::Other(
+            "--light and --install-release are only available for create.".into(),
         ));
     }
     if (parsed.model.is_some() || parsed.effort.is_some() || parsed.chrome)
