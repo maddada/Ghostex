@@ -696,8 +696,8 @@ view from the strip.
   and on the page shown for a file Files can't open, such as a ZIP. Folders
   can't be downloaded, and hidden files only up to 12 MB.
   Right-click a text file and choose **Reference in Session** to put its text
-  into the message box (or the terminal input) of the session last clicked in
-  the sidebar; nothing is sent until you send it.
+  into the message box (or the terminal input) of the agent session you
+  last clicked, in the sidebar or in Agents; nothing is sent until you send it.
   Hover a table to open it in a window or copy it as Markdown or CSV; a table
   wider than the pane wraps its cells to fit, and scrolls sideways with its
   scrollbar when it still cannot. In the comment box, Add (or Cmd+Enter, Ctrl+Enter
@@ -6479,11 +6479,11 @@ version of the Projects features in Cursor and Claude Code.
   Every real user message sent to a coordinator is recorded as a request (`R<n>`)
   and stays in `item list --check` (and automatic system notes) until linked to
   an item (`item add --from R<n>` or `item link W<m> --from R<n>`) or skipped
-  with a reason (`item skip R<n> "<why>"`). Linked requests sit as checklist rows
-  on the item (`item step --request R<n> --done`) and block `item done` until
+  with a reason (`item skip R<n> "<why>"`), or until it is 7 days old. Linked
+  requests sit as checklist rows on the item (`item step --request R<n> --done`) and block `item done` until
   every row is ticked; `item add` flags earlier matching live or archived items
   (`Asked before:`), supports repeatable `--link`, compacts finished items older
-  than 14 days into a searchable one-line archive (`item list --search`, `item
+  than 7 days into a searchable one-line archive (`item list --search`, `item
   restore`), moves real items on handover with `item transfer`, and blocks
   coordinator threads from writing invisible items via `coordinator board` too.
   The Work panel shows neutral pills for wait targets, due/overdue dates, repeat
