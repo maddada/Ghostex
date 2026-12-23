@@ -22,6 +22,7 @@ use super::setup_lineup::{
 };
 use super::{set_setup_default, setup_default, SETUP_NOTE_PREFIX};
 use crate::domain::{DomainRepository, DomainStateError};
+use crate::free_computers::rules::{ComputerRules, Rule};
 
 pub const COORDINATOR_SETTINGS_ENDPOINTS: &[&str] = &[
     "/api/readCoordinatorSettings",
@@ -122,28 +123,71 @@ pub(crate) fn shared_setup_as_saved(
     })
 }
 
-/// This computer's name and the connected ones agents may use, each with whether threads may run
-/// there.
-fn computers_view(setup: &Setup) -> Vec<Value> {
-    let mut names = vec![(crate::connected_computers::this_computer_name(), true)];
+/// This computer and the connected ones agents may use: `(server id, name)`, this one first.
+fn known_computers() -> Vec<(String, String)> {
+    let own = crate::ghostex_cli::rpc::local_gxserver_server_id().unwrap_or_default();
+    let mut known = vec![(own, crate::connected_computers::this_computer_name())];
     for computer in crate::connected_computers::list() {
         if computer.agent_access
             && computer.waiting_message().is_none()
             && !computer.name.is_empty()
         {
-            names.push((computer.name.clone(), false));
+            known.push((computer.server_id.clone(), computer.name.clone()));
         }
     }
-    names
-        .into_iter()
-        .map(|(name, local)| {
-            let allowed = setup
-                .computers
-                .as_ref()
-                .is_none_or(|list| list.iter().any(|picked| picked == &name));
-            json!({ "name": name, "local": local, "allowed": allowed })
+    known
+}
+
+/// Each computer with when agents may start work there. `allowed` is what an older page's
+/// switches show. A computer with a rule that isn't connected now is listed too (`offline`), so
+/// its rule can be seen and changed.
+fn computers_view(setup: &Setup, own_id: &str) -> Vec<Value> {
+    let rules = &setup.rules;
+    let known = known_computers();
+    let mut rows: Vec<Value> = known
+        .iter()
+        .enumerate()
+        .map(|(index, (id, name))| {
+            let id = if index == 0 { own_id } else { id };
+            let rule = rules.rule(id, name, index == 0);
+            json!({
+                "name": name,
+                "local": index == 0,
+                "serverId": id,
+                "allowed": rule != Rule::Never,
+                "rule": rule.word(),
+            })
         })
-        .collect()
+        .collect();
+    for (id, (name, rule)) in &rules.by_id {
+        if rows.iter().any(|row| row["serverId"] == json!(id)) {
+            continue;
+        }
+        rows.push(json!({
+            "name": name,
+            "local": false,
+            "serverId": id,
+            "allowed": *rule != Rule::Never,
+            "rule": rule.word(),
+            "offline": true,
+        }));
+    }
+    rows
+}
+
+/// The rules saved in the shared setup, for the start checks and the background watch, which
+/// need nothing of the agents' lineup.
+pub(crate) fn saved_computer_rules(db: &Connection) -> Result<ComputerRules, DomainStateError> {
+    let Some(stored) = setup_default(db)? else {
+        return Ok(ComputerRules::default());
+    };
+    let older = stored["computers"].as_array().map(|list| {
+        list.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
+    });
+    Ok(ComputerRules::from_setup(&stored, older.as_ref()))
 }
 
 pub(super) fn lineup_view(agents: &[Agent], thread_rules: bool) -> Vec<Value> {
@@ -302,7 +346,21 @@ fn read_view(
         "setup": setup_view(&setup, stored.as_ref()),
         "agents": lineup_view(&agents, false),
         "lowUsageChoices": LOW_USAGE_CHOICES,
-        "computers": computers_view(&setup),
+        "computers": computers_view(&setup, &repository.server_id),
+        "awayAfterMinutes": setup
+            .rules
+            .away_after_minutes
+            .unwrap_or(crate::free_computers::rules::DEFAULT_AWAY_AFTER_MINUTES),
+        "keepFree": {
+            "memoryGb": setup
+                .rules
+                .keep_memory_gb
+                .unwrap_or(crate::free_computers::rules::DEFAULT_KEEP_MEMORY_GB),
+            "storageGb": setup
+                .rules
+                .keep_storage_gb
+                .unwrap_or(crate::free_computers::rules::DEFAULT_KEEP_STORAGE_GB),
+        },
         "coordinators": coordinators_view(db, repository)?,
         "flowPageSeen": super::flow_page_seen(db)?.is_some(),
         // "Use Coordinator v2" (a settings-file key the phone shows and saves with
@@ -345,8 +403,9 @@ fn save(
 }
 
 /// One change from the page: `{ work: { kind, agent?, model?, effort? } }`, `{ lowUsage }`,
-/// `{ otherAgent }`, `{ weeklyCap }` (a number, or null for none) or
-/// `{ computer: { name, allowed } }`.
+/// `{ otherAgent }`, `{ weeklyCap }` (a number, or null for none),
+/// `{ computer: { serverId or name, rule } }` (an older page sends `{ name, allowed }`),
+/// `{ awayAfterMinutes }` or `{ keepFree: { memoryGb, storageGb } }`.
 pub(super) fn apply_change(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -416,22 +475,66 @@ pub(super) fn apply_change(
         }
     }
     if let Some(computer) = params.get("computer") {
-        let name = computer["name"].as_str().unwrap_or_default().trim();
-        let allowed = computer["allowed"].as_bool().unwrap_or(true);
-        let all: Vec<String> = computers_view(&setup)
+        // `rule` from this version's page and CLI; `allowed` from an older page's switch.
+        let known: Vec<(String, String)> = computers_view(&setup, &repository.server_id)
             .iter()
-            .filter_map(|row| row["name"].as_str().map(str::to_string))
+            .filter_map(|row| {
+                Some((
+                    row["serverId"].as_str()?.to_string(),
+                    row["name"].as_str()?.to_string(),
+                ))
+            })
             .collect();
-        let mut picked = setup.computers.clone().unwrap_or_else(|| all.clone());
-        picked.retain(|entry| entry != name);
-        if allowed {
-            picked.push(name.to_string());
-        }
-        setup.computers = all
+        let wanted = |key: &str| computer[key].as_str().unwrap_or_default().trim();
+        let (id, name) = known
             .iter()
-            .all(|entry| picked.contains(entry))
-            .then_some(())
-            .map_or(Some(picked), |_| None);
+            .find(|(id, name)| {
+                if wanted("serverId").is_empty() {
+                    name == wanted("name")
+                } else {
+                    id == wanted("serverId")
+                }
+            })
+            .cloned()
+            .ok_or_else(|| {
+                DomainStateError::bad_request("That computer isn't connected to this one.")
+            })?;
+        let host = id == repository.server_id;
+        let rule = match (computer["rule"].as_str(), computer["allowed"].as_bool()) {
+            (Some(rule), _) => Rule::from_word(rule).ok_or_else(|| {
+                DomainStateError::bad_request("computer.rule is always, away or never.")
+            })?,
+            (None, Some(false)) => Rule::Never,
+            // Switched back on from an older page: the rule it would have by itself.
+            (None, _) if host => Rule::Always,
+            (None, _) => Rule::WhenAway,
+        };
+        setup
+            .rules
+            .set(&id, &name, rule, &known, &repository.server_id);
+        setup.computers = setup.rules.older_list(&known);
+    }
+    if let Some(minutes) = params.get("awayAfterMinutes") {
+        setup.rules.away_after_minutes = Some(
+            minutes
+                .as_u64()
+                .filter(|minutes| (1..=24 * 60).contains(minutes))
+                .ok_or_else(|| {
+                    DomainStateError::bad_request("awayAfterMinutes is 1 to 1440 minutes.")
+                })?,
+        );
+    }
+    if let Some(keep) = params.get("keepFree") {
+        for (key, most) in [("memoryGb", 1024), ("storageGb", 10_000)] {
+            let Some(value) = keep.get(key) else { continue };
+            let value = value.as_u64().filter(|gb| *gb <= most).ok_or_else(|| {
+                DomainStateError::bad_request(format!("keepFree.{key} is 0 to {most} GB."))
+            })?;
+            match key {
+                "memoryGb" => setup.rules.keep_memory_gb = Some(value),
+                _ => setup.rules.keep_storage_gb = Some(value),
+            }
+        }
     }
     save(db, &mut setup, stored.as_ref(), weekly_cap)
 }
@@ -446,8 +549,20 @@ pub fn handle_coordinator_settings_endpoint(
     db: &Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
+    own: bool,
 ) -> Result<Value, DomainStateError> {
     if endpoint_path == "/api/setCoordinatorSettings" {
+        // CDXC:FreeComputers 2026-12-23 WHY: the rules say where agents may start work, so an agent that could change them would not be held by them.
+        if !own
+            && ["computer", "awayAfterMinutes", "keepFree"]
+                .iter()
+                .any(|key| params.contains_key(*key))
+        {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: "Only the user can change when agents may start work on a computer, in Settings > Coordinators > Where threads run (`ghostex settings open --tab coordinators`).".into(),
+            });
+        }
         apply_change(db, repository, params)?;
     }
     let mut view = read_view(db, repository)?;

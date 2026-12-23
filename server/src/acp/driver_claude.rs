@@ -1492,6 +1492,7 @@ fn spawn_and_init_claude(
                         return;
                     };
                     t_out.spool_event(&msg);
+                    super::screen_input::watch(&msg);
                     if gen_out.load(Ordering::Acquire) != my_gen {
                         return;
                     }

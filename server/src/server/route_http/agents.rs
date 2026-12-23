@@ -34,6 +34,39 @@ pub(super) async fn route_agents_http(
                 crate::computer_load::read_endpoint_value(&state),
             ),
         ),
+        crate::free_computers::READ_ENDPOINT => {
+            let blocking = state.clone();
+            let reading = tokio::task::spawn_blocking(move || {
+                crate::free_computers::read_endpoint_value(&blocking)
+            })
+            .await
+            .unwrap_or_default();
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, reading),
+            )
+        }
+        crate::free_computers::LIST_ENDPOINT => {
+            let params = read_domain_rpc_params(&body_json).unwrap_or_default();
+            let computers = crate::free_computers::list_computer_states(&state, &params).await;
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, computers),
+            )
+        }
+        crate::free_computers::REPORT_ENDPOINT => {
+            let params = read_domain_rpc_params(&body_json).unwrap_or_default();
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(
+                    request_id,
+                    crate::free_computers::report_endpoint_value(&params),
+                ),
+            )
+        }
         "/api/dismissComputerLoad" => {
             let params = read_domain_rpc_params(&body_json).unwrap_or_default();
             routed_json(

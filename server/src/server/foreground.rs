@@ -629,6 +629,8 @@ pub async fn run_gxserver_foreground(
     // The No project project and the one-time move of Main Hub's chats into it.
     crate::no_project::start_no_project_pass(state.clone());
     storage_cleanup_sweep::start_storage_cleanup_sweep(state.clone());
+    // Whether this computer is in use and how much room it has (free_computers/).
+    crate::free_computers::start(state.clone());
     // The Storage page's cleanups and low-space notice (storage_extension/).
     crate::storage_extension::start(state.clone());
     sidebar_spaces_switch::start_sidebar_spaces_switch_watch(state.clone());
