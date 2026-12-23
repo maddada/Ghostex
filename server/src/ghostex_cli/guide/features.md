@@ -10950,7 +10950,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Ghostex on your computer and get only what you allowed when you installed
   them: Read your draft, Change your draft, Ask your Background model (it uses
   the model set in Settings > Background model and says so when that is Off), and Read
-  your chats (a chat's title and its last reply). One whose code keeps failing
+  your chats (a chat's title and its last reply). When one tries something it isn't
+  allowed to, the message says what was refused and which permission it needs. One whose code keeps failing
   is switched off, and its page in Settings > Extensions says why; turn it back
   on there. The phone shows the same actions and strips. Extension authors run
   a folder in place with `ghostex extensions dev <folder>` from their own

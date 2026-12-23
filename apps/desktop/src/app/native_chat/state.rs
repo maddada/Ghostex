@@ -2274,6 +2274,7 @@ impl NativeChatView {
                             _ => "info",
                         };
                         let (title, description) = ghostex_gx_chat_core::session::error_card::toast_title_and_detail(&message);
+                        let (title, description) = super::chat_extensions::translated_notice(title, description);
                         cx.emit(NativeChatEvent::Host(json!({"type": "toast", "level": level, "title": title, "description": description})));
                     }
                 }

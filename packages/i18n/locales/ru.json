@@ -6177,5 +6177,19 @@
  "Previous month": "Предыдущий месяц",
  "Next month": "Следующий месяц",
  "Time": "Время",
- "Snooze for": "Отложить на"
+ "Snooze for": "Отложить на",
+ "Read your draft": "Читать ваш черновик",
+ "Change your draft": "Менять ваш черновик",
+ "Ask your Background model": "Обращаться к фоновой модели",
+ "Read your chats": "Читать ваши чаты",
+ "See the message you are writing when you use it in a chat.": "Видеть сообщение, которое вы пишете, когда вы используете его в чате.",
+ "Change the message you are writing when you use it in a chat.": "Менять сообщение, которое вы пишете, когда вы используете его в чате.",
+ "Send a prompt to your Background model and read its answer.": "Отправлять запрос фоновой модели и читать её ответ.",
+ "Read a chat's title and last reply, and know when a reply is done.": "Читать название и последний ответ чата и знать, когда ответ готов.",
+ "It needs the “Change your draft” permission to change your message.": "Нужно разрешение «Менять ваш черновик», чтобы изменить ваше сообщение.",
+ "It needs the “Ask your Background model” permission to use that model.": "Нужно разрешение «Обращаться к фоновой модели», чтобы использовать эту модель.",
+ "It needs the “Read your chats” permission to read this chat.": "Нужно разрешение «Читать ваши чаты», чтобы прочитать этот чат.",
+ "This extension stopped.": "Это расширение остановилось.",
+ "This extension took too long, so it was stopped.": "Это расширение работало слишком долго и было остановлено.",
+ "{extension} didn't finish": "{extension}: не удалось завершить"
 }

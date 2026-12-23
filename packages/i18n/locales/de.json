@@ -6075,5 +6075,19 @@
  "Previous month": "Vorheriger Monat",
  "Next month": "Nächster Monat",
  "Time": "Uhrzeit",
- "Snooze for": "Zurückstellen für"
+ "Snooze for": "Zurückstellen für",
+ "Read your draft": "Ihren Entwurf lesen",
+ "Change your draft": "Ihren Entwurf ändern",
+ "Ask your Background model": "Ihr Hintergrundmodell fragen",
+ "Read your chats": "Ihre Chats lesen",
+ "See the message you are writing when you use it in a chat.": "Die Nachricht sehen, die Sie gerade schreiben, wenn Sie sie in einem Chat verwenden.",
+ "Change the message you are writing when you use it in a chat.": "Die Nachricht ändern, die Sie gerade schreiben, wenn Sie sie in einem Chat verwenden.",
+ "Send a prompt to your Background model and read its answer.": "Einen Prompt an Ihr Hintergrundmodell senden und dessen Antwort lesen.",
+ "Read a chat's title and last reply, and know when a reply is done.": "Titel und letzte Antwort eines Chats lesen und erfahren, wann eine Antwort fertig ist.",
+ "It needs the “Change your draft” permission to change your message.": "Es fehlt die Berechtigung „Ihren Entwurf ändern“, um Ihre Nachricht zu ändern.",
+ "It needs the “Ask your Background model” permission to use that model.": "Es fehlt die Berechtigung „Ihr Hintergrundmodell fragen“, um dieses Modell zu nutzen.",
+ "It needs the “Read your chats” permission to read this chat.": "Es fehlt die Berechtigung „Ihre Chats lesen“, um diesen Chat zu lesen.",
+ "This extension stopped.": "Diese Erweiterung wurde angehalten.",
+ "This extension took too long, so it was stopped.": "Diese Erweiterung hat zu lange gebraucht und wurde angehalten.",
+ "{extension} didn't finish": "{extension} wurde nicht fertig"
 }

@@ -6081,5 +6081,19 @@
  "Previous month": "Bulan sebelumnya",
  "Next month": "Bulan berikutnya",
  "Time": "Waktu",
- "Snooze for": "Tunda selama"
+ "Snooze for": "Tunda selama",
+ "Read your draft": "Baca draf Anda",
+ "Change your draft": "Ubah draf Anda",
+ "Ask your Background model": "Tanya model latar belakang Anda",
+ "Read your chats": "Baca chat Anda",
+ "See the message you are writing when you use it in a chat.": "Melihat pesan yang sedang Anda tulis saat Anda menggunakannya di chat.",
+ "Change the message you are writing when you use it in a chat.": "Mengubah pesan yang sedang Anda tulis saat Anda menggunakannya di chat.",
+ "Send a prompt to your Background model and read its answer.": "Mengirim prompt ke model latar belakang Anda dan membaca jawabannya.",
+ "Read a chat's title and last reply, and know when a reply is done.": "Membaca judul dan balasan terakhir chat, serta mengetahui saat balasan selesai.",
+ "It needs the “Change your draft” permission to change your message.": "Perlu izin “Ubah draf Anda” untuk mengubah pesan Anda.",
+ "It needs the “Ask your Background model” permission to use that model.": "Perlu izin “Tanya model latar belakang Anda” untuk memakai model itu.",
+ "It needs the “Read your chats” permission to read this chat.": "Perlu izin “Baca chat Anda” untuk membaca chat ini.",
+ "This extension stopped.": "Ekstensi ini berhenti.",
+ "This extension took too long, so it was stopped.": "Ekstensi ini terlalu lama, jadi dihentikan.",
+ "{extension} didn't finish": "{extension} tidak selesai"
 }
