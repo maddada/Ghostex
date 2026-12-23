@@ -1206,7 +1206,7 @@ fn restart_codex_until_settled(
             return Ok(());
         }
     }
-    Err("Codex's sandbox setting for this folder kept changing while the chat restarted, so the message was not sent. Send it again, or pick a level on the Mode button.".to_string())
+    Err("Codex's sandbox setting for this folder kept changing while the chat restarted, so the message was not sent. Send it again, or pick a level under Mode in the model list.".to_string())
 }
 
 /// Build `(approvalPolicy, approvalsReviewer, sandboxPolicy)` for Codex `turn/start` matching

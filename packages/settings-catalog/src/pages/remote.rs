@@ -6,6 +6,7 @@ pub(crate) fn page() -> Page {
         id: "remote",
         title: "Devices",
         sections: vec![
+            your_computers(),
             current_machine(),
             easy_connect(),
             tailscale(),
@@ -14,6 +15,19 @@ pub(crate) fn page() -> Page {
             remote_advanced(),
         ],
     }
+}
+
+/// The Overview's "Your computers" card, which the app draws (mesh_card.rs in
+/// apps/desktop/src/app/native_sidebar/device_checks/), so a search finds it too.
+pub(crate) fn your_computers() -> Section {
+    section(
+        "yourComputers",
+        "Your computers",
+        vec![
+            row("computerMesh", "Your mesh", "Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale."),
+            row("computerMeshAgentAccess", "Agent access", "While it is on for two computers in your mesh, their agents can read, message and start chats on each other."),
+        ],
+    )
 }
 
 pub(crate) fn current_machine() -> Section {

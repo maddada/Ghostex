@@ -21,7 +21,7 @@ pub struct OptionCaps {
     pub queued_controls: bool,
 }
 
-/// `isShiftTabModeCycler`: the descriptor the composer's Mode button owns instead of the options
+/// `isShiftTabModeCycler`: the descriptor the model list's Mode row owns instead of the options
 /// pill. That is the Shift+Tab mode cycle of Claude, Cursor, Grok and Antigravity, and Codex's
 /// permission mode (`/permissions`).
 pub fn is_mode_button(descriptor: &OptionDescriptor) -> bool {
@@ -33,7 +33,7 @@ pub fn is_mode_button(descriptor: &OptionDescriptor) -> bool {
 /// The id of Codex's Plan mode row in a Native chat.
 ///
 /// CDXC:SessionChat 2026-11-29 DECISION:
-/// User (agent GUI picks, item 1): "Fast and Plan work ... Plan off must no longer become Ask." In a Native Codex chat the Plan mode row and the Mode button's approval levels both had the id `mode`, so they shared one stored value: the row never showed Plan on (the value was the approval level), and a pick on either was looked up as the other. The row has its own id there, and gxserver reports Plan in a field of its own (`plan`). What the row sends is unchanged (`mode: plan` or `default`), so a gxserver or a phone from before this still understands it. A Codex terminal chat keeps the id `mode`: its Mode button is `permissions`.
+/// User (agent GUI picks, item 1): "Fast and Plan work ... Plan off must no longer become Ask." In a Native Codex chat the Plan mode row and the Mode row's approval levels both had the id `mode`, so they shared one stored value: the row never showed Plan on (the value was the approval level), and a pick on either was looked up as the other. The row has its own id there, and gxserver reports Plan in a field of its own (`plan`). What the row sends is unchanged (`mode: plan` or `default`), so a gxserver or a phone from before this still understands it. A Codex terminal chat keeps the id `mode`: its Mode row is `permissions`.
 /// SEE-ALSO: `native_codex_plan_mode` in server/src/session_chat_model_selection.rs.
 pub const NATIVE_PLAN_MODE_ID: &str = "planMode";
 
