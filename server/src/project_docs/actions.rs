@@ -254,7 +254,7 @@ fn docs_action_item_path(
 }
 
 fn session_context_prompt(context: DocsContext<'_>, path: Option<&str>) -> Result<String, String> {
-    let unavailable = "Select a file to add to session context.";
+    let unavailable = "Select a file to reference in a session.";
     let (target, path, metadata) = docs_action_item(context, path, unavailable)?;
     /*
     CDXC:Docs 2026-08-09:
@@ -267,17 +267,17 @@ fn session_context_prompt(context: DocsContext<'_>, path: Option<&str>) -> Resul
         return Err(unavailable.to_string());
     }
     if metadata.len() > SESSION_CONTEXT_MAX_BYTES as u64 {
-        return Err("File is too large to add to session context.".to_string());
+        return Err("File is too large to reference in a session.".to_string());
     }
     let data = fs::read(&target).map_err(|_| unavailable.to_string())?;
     if data.len() > SESSION_CONTEXT_MAX_BYTES {
-        return Err("File is too large to add to session context.".to_string());
+        return Err("File is too large to reference in a session.".to_string());
     }
     if data.contains(&0) {
-        return Err("Only UTF-8 text files can be added to session context.".to_string());
+        return Err("Only UTF-8 text files can be referenced in a session.".to_string());
     }
     let text = String::from_utf8(data)
-        .map_err(|_| "Only UTF-8 text files can be added to session context.".to_string())?;
+        .map_err(|_| "Only UTF-8 text files can be referenced in a session.".to_string())?;
     let fence = session_context_fence(&text);
     let language = session_context_language(&relative_path);
     let fence_header = if language.is_empty() {

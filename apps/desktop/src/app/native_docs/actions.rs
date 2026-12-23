@@ -234,7 +234,7 @@ impl GhostexGpuiApp {
                 }
             });
         };
-        // Add to Session Context sends what is on disk, so a dirty open file is saved first.
+        // Reference in Session sends what is on disk, so a dirty open file is saved first.
         let dirty = self
             .native_docs
             .document(path)
@@ -421,12 +421,14 @@ impl GhostexGpuiApp {
                 command("revealInFinder"),
             )
         };
+        // CDXC:Docs 2026-12-23 DECISION:
+        // User: "change add to session context to say "Reference in Session"". The label only; the action keeps its id and its behaviour.
         if is_file {
             menu = menu.menu_with_icon(
                 if running("addToSessionContext") {
-                    "Adding context"
+                    "Adding reference"
                 } else {
-                    "Add to Session Context"
+                    "Reference in Session"
                 },
                 "titlebar/message-plus.svg",
                 busy,

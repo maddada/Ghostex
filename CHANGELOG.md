@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Add to Session Context is now called Reference in Session,** in the Files view's right-click menu and in Files on the phone. It works as before: the file's text goes into the session's message box, and nothing is sent until you send it.
+
 ## 14.0.0 - 2026-12-22
 
 **Ghostex 14.0.0 is out.** Connect two computers with an encrypted backup route, queue follow-ups while an agent works and ask for changes to a Live page.
