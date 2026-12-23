@@ -197,6 +197,8 @@ pub fn prepare(request: SendRequest, now: i64) -> Result<Prepared, Refusal> {
         aps.insert("dismissal-date".into(), json!(dismissal));
     }
     if request.event == Event::Start {
+        // Asks Apple for the new activity's update token (documented for iOS 18 and later).
+        aps.insert("input-push-token".into(), json!(1));
         aps.insert("attributes-type".into(), json!(ATTRIBUTES_TYPE));
         aps.insert("attributes".into(), json!({}));
         aps.insert(

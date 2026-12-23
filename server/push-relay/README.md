@@ -29,7 +29,7 @@ A Live Activity update (the times are examples; the relay checks them against it
 | `token` | hex, 64 to 512 characters, whole bytes; sent lowercased. For `start`, the push-to-start token. |
 | `environment` | `production` (default, `api.push.apple.com`) or `sandbox` (`api.sandbox.push.apple.com`) |
 | `timestamp` | unix seconds, from one hour ago to 5 minutes ahead |
-| `event` | `update`, `end` or `start`. A start also gets `attributes-type` `GhostexActivityAttributes`, empty `attributes` and the alert "Ghostex" / "Your agents are working." |
+| `event` | `update`, `end` or `start`. A start also gets `input-push-token` 1 (asks Apple for the new activity's update token), `attributes-type` `GhostexActivityAttributes`, empty `attributes` and the alert "Ghostex" / "Your agents are working." |
 | `contentState` | a JSON object (its fields are not checked), required for `update` and `start`, optional for `end`; sent as `content-state` |
 | `staleDate` | optional, unix seconds from one minute ago to 12 hours ahead |
 | `dismissalDate` | `end` only, from one minute ago to 4 hours ahead; on `update` or `start` the relay answers 400 `dismissalDate is for end only.` |
