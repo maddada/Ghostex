@@ -9037,12 +9037,12 @@ agents, a connection from either side is enough.
   uses its own saved position in the upper half, reaching below the fold only
   when the upper half cannot fit the open pad. In a chat the transcript and the
   chat box end above the fold as well, the chat box lifting above it while the
-  keyboard is up and the lower half staying empty while it is down. The
-  Sessions list, Files, the Link to pickers, and in Settings the Licences and
-  terminal palette lists run on below the fold: a row that scrolls out of the
-  upper half at the fold appears at once below it, and no row sits on the fold.
-  The other Settings pages, the Unified list, Notifications and Usage end above
-  the fold and leave the lower half empty, as every list does while the
+  keyboard is up and the lower half staying empty while it is down. Files, the
+  Link to pickers, and in Settings the Licences and terminal palette lists run
+  on below the fold: a row that scrolls out of the upper half at the fold
+  appears at once below it, and no row sits on the fold. The other Settings
+  pages, the Sessions list with the Unified list, Notifications and Usage end
+  above the fold and leave the lower half empty, as every list does while the
   keyboard is up or its rows fit above the fold; sheets and dialogs keep their
   controls clear of it.
 
@@ -9097,16 +9097,21 @@ agents, a connection from either side is enough.
   list row, or hold for the same menu. The choice is remembered, but the outer
   display and other phones use the list.
 
-  On the iPhone Duo's outer display, **Waiting for you** above the Sessions list
-  brings waiting sessions to the top, longest wait first, within the list's
-  filter and search. Tap a card's heading to open its session, or answer an
-  approval or a single-choice question on the card. **Open Question** takes
-  questions needing several choices, several answers or written text into the
-  session; an approval without an answer card says to answer in the session.
-  Other waiting cards show the last screen lines and **Short replies**: a tap
-  sends the reply to that session immediately. Edit their text and order in
-  **Settings > Short Replies**. When nothing waits, the list says so; turning the
-  folded phone across with its camera at the bottom hides this section.
+  **Waiting for you** above the Sessions list on the phone brings waiting
+  sessions to the top, longest wait first, within the list's filter and search,
+  on every phone and in every pose of the iPhone Duo. In the Project sidebar it
+  covers the selected computer, in the Unified sidebar every computer. Its cards
+  stand in one row, as many side by side as fit: two on the open Duo, laid flat
+  or half folded (as a book, one on each side of the fold), and on most phones
+  turned sideways, one with the edge of the next on the folded Duo and other
+  phones held upright; swipe sideways for more. Tap a card's heading to open its
+  session, or answer an approval or a single-choice question on the card. **Open
+  Question** takes questions needing several choices, several answers or written
+  text into the session; an approval without an answer card says to answer in
+  the session. Other waiting cards show the last screen lines and **Short
+  replies**: a tap sends the reply to that session immediately. Edit their text
+  and order in **Settings > Short Replies**. When nothing waits, "Nothing is
+  waiting for you" stays on top.
 
   The project's **Actions…** menu on the phone lists **Project Actions**, then
   that computer's **Global Actions**, when available; a project with only
