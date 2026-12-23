@@ -932,20 +932,25 @@ fn with_more_rows(mut content: Value, rest: Vec<(BoardStatus, Value)>) -> Value 
     if content.get("statusCounts").is_none() {
         return content;
     }
-    let used = content.to_string().len() + r#","moreAgents":[]"#.len();
-    let mut room = CONTENT_BYTES_MAX.saturating_sub(used);
+    let hidden = content["hiddenCount"].as_u64().map(|count| count as usize);
+    // The bytes that `hiddenCount` gives back once `rows` of these sessions have a row ("10" becomes "9").
+    let given_back = |rows: usize| {
+        let digits = |count: usize| count.to_string().len();
+        hidden.map_or(0, |hidden| digits(hidden) - digits(hidden - rows))
+    };
+    let mut used = content.to_string().len() + r#","moreAgents":[]"#.len();
     let mut more = Vec::new();
     for (status, mut row) in rest {
         row["status"] = json!(status.wire());
         let bytes = row.to_string().len() + usize::from(!more.is_empty());
-        if bytes > room {
+        if used + bytes - given_back(more.len() + 1) > CONTENT_BYTES_MAX {
             continue;
         }
-        room -= bytes;
+        used += bytes;
         more.push(row);
     }
-    if let Some(hidden) = content.get("hiddenCount").and_then(Value::as_u64) {
-        content["hiddenCount"] = json!(hidden as usize - more.len());
+    if let Some(hidden) = hidden {
+        content["hiddenCount"] = json!(hidden - more.len());
     }
     if !more.is_empty() {
         content["moreAgents"] = more.into();
