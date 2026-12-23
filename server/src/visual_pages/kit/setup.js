@@ -35,10 +35,11 @@ function setup(root){
     if(tipFor===button)showTip(button);
   }
   /* The reader's picks so far are kept on the host (PAGE_API's draft), so closing and reopening the page loses nothing. */
-  /* Which answers are the reader's own (`mine`), for the count: a card whose answer changed while the page was open, or that opened with another answer than the page suggests. The draft keeps their keys (`touched`), so a suggested pick the reader took off and put back still counts after a reopen. */
+  /* Which answers are the reader's own (`mine`), for the count: a card whose answer changed while the page was open, or that opened with another answer than the page suggests. The draft keeps their keys (`touched`), so a suggested pick the reader took off and put back still counts after a reopen, and the page's Inbox row and pill count the same answers (questions.rs `question_counts_in`). */
+  var listed=false;
   function answerOf(q){var out={};q.collect(out);return JSON.stringify(out);}
-  function opened(){var kept=ghostex.__draft&&ghostex.__draft("touched");questions.forEach(function(q){q.last=answerOf(q);q.mine=q.last!==q.suggested||Array.isArray(kept)&&kept.indexOf(q.key)>=0;});if(typeof tallied==="function")tallied();}
-  function touched(){var more=false;questions.forEach(function(q){var now=answerOf(q);if(now===q.last)return;q.last=now;if(!q.mine)q.mine=more=true;});if(more&&window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));}
+  function opened(){var kept=ghostex.__draft&&ghostex.__draft("touched");listed=Array.isArray(kept);questions.forEach(function(q){q.last=answerOf(q);q.mine=q.last!==q.suggested||listed&&kept.indexOf(q.key)>=0;});if(typeof tallied==="function")tallied();}
+  function touched(){var more=!listed;questions.forEach(function(q){var now=answerOf(q);if(now===q.last)return;q.last=now;if(!q.mine)q.mine=more=true;});if(more&&window.ghostex&&ghostex.__saveDraft){listed=true;ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));}}
   function changed(){touched();hideSkipConfirm();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncSeenButton();syncAnswerButton();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
   addRowChoices(root);
   var made=addCardChoices(root),orphans=[];

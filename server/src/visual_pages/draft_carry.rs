@@ -382,6 +382,7 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
         let mut count = 0;
         let mut leftover: Vec<String> = Vec::new();
         let mut used: Vec<usize> = Vec::new();
+        let mut landed: Vec<&str> = Vec::new();
         for edit in &edits {
             let old_question = old_questions.iter().find(|q| q.key == edit.key);
             let Some(at) = match_question(edit, &old_questions, &new_questions, mode)
@@ -451,7 +452,17 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                     kit.insert(note_key, json!(note));
                 }
             }
+            landed.push(question.key.as_str());
             count += 1;
+        }
+        // Where this page already lists the reader's own answers (kit/setup.js `touched`), the
+        // carried ones join it, or its count would leave them out.
+        if let Some(touched) = draft.get_mut("touched").and_then(Value::as_array_mut) {
+            for key in landed {
+                if !touched.iter().any(|here| here == key) {
+                    touched.push(json!(key));
+                }
+            }
         }
         // Free notes, and what found no question, go into the new page's note box.
         let mut carried_notes = String::new();

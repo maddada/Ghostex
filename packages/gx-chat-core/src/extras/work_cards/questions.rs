@@ -627,7 +627,7 @@ pub fn settle_page_counts(
 }
 
 /// How much a page still asks, after its name in the quieter colour: answered of total ("0/14",
-/// "10/16"; a pick or words in the page's saved draft counts, sent or not), nothing for a page
+/// "10/16"; an answer the reader gave in the page's saved draft counts, sent or not), nothing for a page
 /// that asks nothing and waits to be marked seen. Before its gxserver has said, the questions its
 /// block lists, none answered.
 ///

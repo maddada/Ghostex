@@ -251,13 +251,20 @@ fn draft_kit(record: &serde_json::Value) -> Option<&serde_json::Value> {
 
 /// How many of the page's questions the reader's draft answers, and how many it asks:
 /// `(answered, total)`, a question counting as answered once its key in the draft has a pick or
-/// text (anything but missing or `"skipped"`, as `questions_left_in` reads it). `None` for a page
+/// text (anything but missing or `"skipped"`, as `questions_left_in` reads it) and the reader
+/// touched it: the kit saves the whole form on the first change, its suggested picks included, and
+/// lists the reader's own answers in `draft.touched` (kit/setup.js; a draft without the list, from
+/// an older page, counts every pick). `None` for a page
 /// with no questions or one gxserver does not have. A draft answered on the page but not sent
 /// yet counts; once the page is sent every question counts as answered.
 ///
 /// CDXC:Coordinators 2026-11-11 DECISION:
 /// User, of a page row in the dock: "also show (10/16 answered) or (14 questions) next to the
 /// page name to know how many i need to answer" (gx-chat-core work_cards/questions.rs `page_count`).
+///
+/// CDXC:SessionChat 2026-12-23 SEE-ALSO: only touched answers count, as in the page's own count
+/// ("1 answered · 21 suggested", Q2405, the DECISION on kit/setup.js `countText`), or the page's
+/// pill would read "22/22" beside it.
 pub(crate) fn page_question_counts(gxserver_state_dir: &Path, id: &str) -> Option<(usize, usize)> {
     let record = read_record_shared(gxserver_state_dir, id)?;
     let questions = stored_page_questions(gxserver_state_dir, id)?;
@@ -276,15 +283,20 @@ pub(crate) fn question_counts_in(
         return Some((questions.len(), questions.len()));
     }
     let draft = draft_kit(record);
+    let touched = record
+        .get("draft")
+        .and_then(|draft| draft.get("touched"))
+        .and_then(serde_json::Value::as_array);
     let answered = questions
         .iter()
         .filter(|question| {
             super::cards::is_sent(record, &question.key)
-                || match draft.and_then(|draft| draft.get(&question.key)) {
-                    None => false,
-                    Some(serde_json::Value::String(value)) => value != "skipped",
-                    Some(_) => true,
-                }
+                || touched.is_none_or(|keys| keys.iter().any(|key| key == question.key.as_str()))
+                    && match draft.and_then(|draft| draft.get(&question.key)) {
+                        None => false,
+                        Some(serde_json::Value::String(value)) => value != "skipped",
+                        Some(_) => true,
+                    }
         })
         .count();
     Some((answered, questions.len()))
