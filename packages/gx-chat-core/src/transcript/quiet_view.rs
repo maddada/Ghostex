@@ -472,7 +472,7 @@ impl TurnRow {
             _ => return None,
         };
         let kind = |stat: &Value| stat["kind"].as_str().unwrap_or_default().to_string();
-        // The tool calls name the turn, those of a turn still on the server by gxserver's count;
+        // The tool calls name the turn, with gxserver's count of those still on the server;
         // failing those, the first count of what its card holds: not the files (a Reduced line says
         // them after the counts, with their line counts), nor what stays in view after the line
         // (the reader's answers and, in a worker thread, its messages).
@@ -485,12 +485,12 @@ impl TurnRow {
         let mut open_title = String::new();
         let title = stats
             .iter()
-            .find(|stat| stat["kind"] == "tools")
+            .find(|stat| held == 0 && stat["kind"] == "tools")
             .and_then(|stat| Some((stat["label"].as_str()?.to_string(), kind(stat))))
             .or_else(|| {
                 (held > 0).then(|| {
                     (
-                        crate::transcript::simple::tool_count_label(held),
+                        crate::transcript::simple::tool_count_label(tally.tool_calls + held),
                         "tools".to_string(),
                     )
                 })

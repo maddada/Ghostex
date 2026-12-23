@@ -235,6 +235,18 @@ fn a_turn_still_on_the_server_is_titled_by_its_counted_calls() {
     }
 }
 
+/// The card's title and the line's own words add up the same calls: those here and those held.
+#[test]
+fn a_turn_partly_on_the_server_counts_all_its_calls() {
+    for look in LOOKS {
+        let mut rows = vec![held("u1", 0, Some(3))];
+        rows.extend(bash("b1", 1_000));
+        rows.push(text("a1", "assistant", 2_000, "Done."));
+        let (lines, items) = read(&mut chat(rows, look));
+        assert_eq!(times_inside(&lines[0], &items), ["4 tool calls"], "{look}");
+    }
+}
+
 #[test]
 fn a_section_read_back_empty_leaves_nothing_to_open() {
     for look in LOOKS {
