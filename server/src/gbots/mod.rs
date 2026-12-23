@@ -84,7 +84,7 @@ mod user_start;
 /// User (Q4262 "B", on the skills-vs-CLI page): Ghostex's own skills are retired for CLI help, keeping one tiny `ghostex` skill that points at the CLI. The GBot playbook was the `ghostex-gbots` skill's body; it now lives here, built into the CLI with the verbs it names, so a GBot always reads the playbook of the Ghostex it runs on. Local Claude gets the same playbook in CLAUDE.md (folder.rs).
 pub(crate) const GBOT_PLAYBOOK_MD: &str = include_str!("playbook.md");
 
-pub(crate) use api::{is_api_chat_session, serve_bot_api, BOT_API_ROUTE_PREFIX};
+pub(crate) use api::{is_api_chat, is_api_chat_session, serve_bot_api, BOT_API_ROUTE_PREFIX};
 pub(crate) use apps_access::{project_reads_apps_only, read_only_refusal};
 pub(crate) use assign::{
     report_heading as assignment_report_heading, settle_report as settle_assignment_report,
@@ -124,8 +124,8 @@ pub(crate) use routine_runs::{
     SettledRoutineRun,
 };
 pub(crate) use session::{
-    bot_agent_family, bot_agent_rows_from_projects, chat_of, rewrite_queued_gbots_first_lines,
-    CHAT_KEY,
+    apply_approval, bot_agent_family, bot_agent_rows_from_projects, chat_of, check_agent,
+    check_agent_asks, edits_flags, rewrite_queued_gbots_first_lines, role_for_new_agent, CHAT_KEY,
 };
 pub(crate) use skill::install_for_visiting_chat as install_gbots_skill_for_visiting_chat;
 pub(crate) use skill::{is_gbots_skill_openai_yaml, is_unedited_gbots_skill_md};

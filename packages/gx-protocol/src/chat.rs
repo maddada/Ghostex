@@ -901,6 +901,10 @@ pub struct ReadSessionChatResult {
     /// draft.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_agents: Option<Value>,
+    /// With `chat_agents`: only the agent can change, the chat can't go to another project or
+    /// computer (a coordinator and its threads, a GBot's chat, Ghostex AI). Reads alone carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_stays: Option<bool>,
     /// Whether the session runs on its own login and offers no account; reads alone carry it,
     /// and `None` (an older daemon, or a frame) leaves what the core already knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]

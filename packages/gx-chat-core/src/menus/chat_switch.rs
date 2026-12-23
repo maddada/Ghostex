@@ -8,8 +8,10 @@
 //! picker ui", and (Q2392) "when working": picking another agent's model switches an idle chat with
 //! that one click, and asks first ("Stop and switch" or Cancel) only while the agent is working.
 //! Supersedes the Handoff dialog a pick opened (2026-09-21) and the handoff mark on other agents'
-//! tabs (2026-09-24). A chat whose gxserver does not offer it (`chatAgents` absent: an older
-//! computer, a coordinator and its threads, a GBot, a chat in a box) lists its own agent's models.
+//! tabs (2026-09-24). Since 2026-12-24 coordinators and their threads, GBots' chats and Ghostex AI
+//! change their agent this way too (user: "implement this too please", server/src/joined_chat/role.rs).
+//! A chat whose gxserver does not offer it (`chatAgents` absent: an older computer, a chat in a box
+//! that shows no messages here) lists its own agent's models.
 //! SEE-ALSO: extras/composer_cards.rs (draws the cards' document), menus/actions.rs (the switch
 //! itself, shared with a new chat's).
 

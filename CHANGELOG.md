@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **One chat, whichever agent or computer it's on.** Pick another agent's model and the same chat goes on with it: same row, same title, same place, everything you both said still there. A line shows where it changed, like "Switched from Claude to Codex". Switch back and the first agent picks up its own conversation, with only what it missed. Ghostex asks first only while the agent is working.
+- **Coordinators, their threads, GBots, Ghostex AI and Cloud Box chats change agent in the same chat too.** A coordinator keeps its goal, memory and threads, a thread its task, a GBot its instructions and approval level. Change Agent on Ghostex AI no longer starts a new chat. When a thread runs out of usage, Switch to Claude (or Codex) carries the same thread on.
 - **Move a chat to another project or computer.** Click the pill above the chat box that names the project, then the project or the computer. The same chat opens there with its history, unsent text, pictures and files. Your code stays where it is, and Ghostex says so when the branches differ. Dragging a chat onto another project moves it too.
 - **Handoff / Export is now just Export,** under More in a chat's menu. It saves the chat to a Markdown file.
 - **Your text is alone on its line in the chat box.** It starts at the left edge even when you type one word, and the model, its effort and the buttons are always the row below. This is the same on the computer, in the browser and on the phone.
